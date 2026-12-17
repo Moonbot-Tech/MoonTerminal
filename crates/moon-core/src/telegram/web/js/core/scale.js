@@ -1,6 +1,6 @@
 // The page's scale (Settings → Scale): Small, Medium or Large, set on <html> as data-ui-scale.
-// Every size token in css/tokens.css is its base times --ui-scale, so this one attribute resizes
-// type, spacing, control heights and radii on every screen at once.
+// The scaled tokens in css/tokens.css use --ui-scale, so one attribute resizes type, spacing,
+// control heights and radii while text fitted to the chart and bottom bar keeps its size.
 //
 // Owns: the choice, kept on this device (a phone and a desktop want different scales).
 // Exports: UI_SCALES, uiScale, setUiScale, applyUiScale, loadUiScaleFromDevice, onUiScale, uiPx.

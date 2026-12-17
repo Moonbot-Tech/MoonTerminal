@@ -280,6 +280,7 @@ function showStartup(message, allowRetry) {
     }));
 }
 
+/** Reveal navigation only after the session is confirmed and open Report as the first tab. */
 export function startSession() {
     showStartup(tr("mini_shell_checking"), false);
     var skel = el("div", "startup-skel");
@@ -296,9 +297,8 @@ export function startSession() {
             nav.hidden = false;
             sessionOk = true;
             if (refreshButton) refreshButton.hidden = false;
-            var heads = document.querySelectorAll(".app-header .hdr-tab");
-            var h;
-            for (h = 0; h < heads.length; h++) heads[h].hidden = false;
+            buttons.settings.hidden = false;
+            fitNavLabels();
             syncHeaderHeight();
             startUpdatedTimer();
             selectTab("report");
@@ -313,6 +313,17 @@ export function startSession() {
     });
 }
 
+/** Measure at the regular size after the hidden bar opens and whenever the viewport changes.
+ * Batch the reads so all six labels share one layout pass. */
+function fitNavLabels() {
+    if (nav.hidden) return;
+    var labels = Array.from(nav.querySelectorAll(".nav-label"));
+    labels.forEach(function (label) { label.classList.remove("compact"); });
+    var wide = labels.filter(function (label) { return label.scrollWidth > label.clientWidth; });
+    wide.forEach(function (label) { label.classList.add("compact"); });
+}
+
+/** Bind the translated navigation controls and section hooks before session startup. */
 export function bindChrome() {
     title.textContent = tr("mini_title");
     var nodes = document.querySelectorAll("#app-nav button[data-tab], .app-header button[data-tab]");
@@ -342,6 +353,7 @@ export function bindChrome() {
         found[i].addEventListener("animationend", endSlide);
     }
     window.addEventListener("resize", paintUpdated);
+    window.addEventListener("resize", fitNavLabels);
     bindRefresh();
     bindHeaderHeight();
     bindBackButton();
@@ -354,9 +366,10 @@ function bindRefresh() {
     refreshButton.addEventListener("click", refreshCurrent);
 }
 
-// Bottom-bar order of the swipeable tabs; "deals" stands for whichever pane it last showed.
-// Report and Settings sit in the header and are not on the swipe path.
-export const NAV_ORDER = ["cores", "deals", "detects", "strategies", "chart"];
+// Swipes and slides follow the visible bar. Settings stays in the header, off the swipe path.
+export const NAV_ORDER = Array.from(nav.querySelectorAll("button[data-tab]"), function (button) {
+    return button.getAttribute("data-tab");
+});
 
 export function navTabOf(name) {
     return name === "orders" || name === "trades" ? "deals" : name;

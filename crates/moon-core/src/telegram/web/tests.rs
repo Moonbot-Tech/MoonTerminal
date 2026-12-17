@@ -1092,16 +1092,10 @@ fn admission_changes_reach_the_running_listener() {
     server.stop();
 }
 
-/// The Mini App bottom bar is cores, deals, detects, strategies, chart; Report and Settings sit in
-/// the header; the balances tab is gone.
-///
-/// Mutation: put the balances section back, point the page at `/api/balances`, reorder the
-/// nav buttons, or drop Report or Settings from the header. The bottom bar would open a removed
-/// screen, or Report and Settings would be unreachable.
-/// Oracle: the nav buttons' `data-tab` values in document order, the header's, and the absence
-/// of the balances tab name and route in `index.html` and every module.
+/// Moving Report back into the header would hide the way home and remove it from swipes.
+/// Pin the bar order, keep Settings in the header and reject the retired balances route.
 #[test]
-fn mini_app_nav_is_cores_deals_detects_strategies_chart() {
+fn mini_app_nav_starts_with_report_and_keeps_settings_in_the_header() {
     const HTML: &str = include_str!("index.html");
     assert!(!HTML.contains("data-tab=\"balances\""));
     assert!(!HTML.contains("/api/balances"));
@@ -1115,11 +1109,12 @@ fn mini_app_nav_is_cores_deals_detects_strategies_chart() {
     }
     assert_eq!(
         nav_tabs(HTML),
-        ["cores", "deals", "detects", "strategies", "chart"]
+        ["report", "deals", "cores", "detects", "strategies", "chart"]
     );
     let header = &HTML[HTML.find("<header").expect("index.html has a header")
         ..HTML.find("</header>").expect("the header is closed")];
-    assert!(header.contains("data-tab=\"report\"") && header.contains("data-tab=\"settings\""));
+    assert!(header.contains("data-tab=\"settings\""));
+    assert!(!header.contains("data-tab=\"report\""));
 }
 
 /// `data-tab` values of the bottom-bar buttons, in document order.

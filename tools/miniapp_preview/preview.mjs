@@ -188,16 +188,16 @@ function strategyParamsReply(raw) {
     return { ...base, targets, sections };
 }
 
-// One page with a stubbed Telegram.WebApp and every request answered from `api`.
+/** Open a fixture-backed page with the run's scale or a per-check device preference. */
 async function openPage(browser, html, viewport, theme, api, log, contextOpts = {}) {
-    const { clock, beforeGoto, ...newContextOpts } = contextOpts;
+    const { clock, beforeGoto, scale = PREVIEW_SCALE, ...newContextOpts } = contextOpts;
     const context = await browser.newContext({ viewport, deviceScaleFactor: 2, ...newContextOpts });
     const page = await context.newPage();
     // A fake clock that still runs at real speed until a check fast-forwards it.
     if (clock) await page.clock.install();
     // The run's scale as the device's stored choice, unless a check already changed it (a reload
     // runs this again and must not undo the user's tap).
-    if (PREVIEW_SCALE) await page.addInitScript((scale) => { if (!localStorage.getItem("mt_ui_scale")) localStorage.setItem("mt_ui_scale", scale); }, PREVIEW_SCALE);
+    if (scale) await page.addInitScript((value) => { if (!localStorage.getItem("mt_ui_scale")) localStorage.setItem("mt_ui_scale", value); }, scale);
     page.on("pageerror", (error) => log.errors.push(String(error)));
     page.on("console", (msg) => {
         if (msg.type() === "error") log.errors.push(msg.text());
@@ -384,8 +384,7 @@ const openFirstGroup = async (page, tab) => {
     await settle(page);
 };
 
-// The bar is five buttons, in this order, Report and Settings sit in the header, and the removed
-// Balances tab stays gone.
+/** Catch a missing way home, a duplicate header entry or a revived Balances tab before any tap. */
 async function assertNav(page) {
     const state = await page.evaluate(() => {
         const buttons = [...document.querySelectorAll("#app-nav button")];
@@ -394,11 +393,37 @@ async function assertNav(page) {
             tabs: buttons.map((node) => node.getAttribute("data-tab")),
             header: header.map((node) => node.getAttribute("data-tab")),
             stray: !!document.querySelector('[data-tab="balances"]'),
+            startup: !document.getElementById("startup").hidden,
+            hidden: document.getElementById("app-nav").hidden,
+            home: !!document.querySelector('#app-nav button.active[data-tab="report"][aria-current="page"]'),
         };
     });
-    const wanted = "cores,deals,detects,strategies,chart";
-    if (state.tabs.join(",") !== wanted || state.header.join(",") !== "report,settings" || state.stray) {
-        throw new Error(`nav must be ${wanted}, header report,settings, no balances tab: ${JSON.stringify(state)}`);
+    const wanted = "report,deals,cores,detects,strategies,chart";
+    if (state.tabs.join(",") !== wanted || state.header.join(",") !== "settings" || state.stray
+        || state.startup !== state.hidden || (!state.hidden && !state.home)) {
+        throw new Error(`expected ${wanted} after startup, Settings in header, no balances: ${JSON.stringify(state)}`);
+    }
+}
+
+/** Scaling the text or the pill would crowd the six cells, especially with long translations. */
+async function assertNavFits(page) {
+    const cells = await page.evaluate(() => [...document.querySelectorAll("#app-nav button")].map((button) => {
+        const label = button.querySelector(".nav-label");
+        return {
+            text: label.textContent,
+            font: getComputedStyle(label).fontSize,
+            needed: label.scrollWidth,
+            available: label.clientWidth,
+            width: button.clientWidth,
+            pill: button.querySelector(".nav-icon").clientWidth,
+        };
+    }));
+    for (const cell of cells) {
+        if (!cell.text || !cell.available || cell.needed > cell.available || cell.available > cell.width
+            || !["10px", "11px"].includes(cell.font) || cell.pill > cell.width
+            || (cell.width >= 54 && cell.pill !== 52)) {
+            throw new Error(`bottom tab does not fit: ${JSON.stringify(cell)}`);
+        }
     }
 }
 
@@ -1375,8 +1400,7 @@ const TRADE_SCREENS = [
         if (sides.join(",") !== "false,false,true,false,false,true") throw new Error(`spot without a position shows Buy and Take alone: ${sides}`);
         await assertChartPans(p);
     } },
-    // The header's Report (a page of text lines) and Settings (a toothed cog) icons, plain and
-    // with each one's pill on: crops of the header beside the full shot.
+    // The gear keeps the refresh hit area and stays right-aligned even before the first read.
     { name: "header-icons", run: async (p) => {
         const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
         const w = p.viewportSize().width;
@@ -1384,19 +1408,20 @@ const TRADE_SCREENS = [
             const box = await p.locator(".app-header").boundingBox();
             await p.screenshot({ path: path.join(SHOTS_OUT, `header-${name}-${w}-${theme}.png`), clip: { x: box.x, y: box.y, width: box.width, height: box.height } });
         };
-        const boxes = await p.evaluate(() => ["report", "settings"].map((t) => {
-            const b = document.querySelector(`.app-header [data-tab="${t}"]`);
+        const gear = await p.evaluate(() => {
+            const b = document.querySelector('.app-header [data-tab="settings"]');
             const r = b.getBoundingClientRect();
             const ref = document.getElementById("app-refresh").getBoundingClientRect();
-            return { t, label: b.getAttribute("aria-label") || b.title || "", w: r.width, h: r.height, refW: ref.width, refH: ref.height };
-        }));
-        for (const b of boxes) {
-            if (!b.label) throw new Error(`the ${b.t} header button must keep its label`);
-            if (Math.abs(b.w - b.refW) > 0.5 || Math.abs(b.h - b.refH) > 0.5) throw new Error(`the ${b.t} header button must keep the refresh button's hit area: ${JSON.stringify(b)}`);
+            const age = document.getElementById("app-updated");
+            age.hidden = true;
+            const shift = b.getBoundingClientRect().right - r.right;
+            age.hidden = false;
+            return { label: b.getAttribute("aria-label"), shift, w: r.width, h: r.height, refW: ref.width, refH: ref.height };
+        });
+        if (!gear.label || Math.abs(gear.shift) > 0.5 || Math.abs(gear.w - gear.refW) > 0.5 || Math.abs(gear.h - gear.refH) > 0.5) {
+            throw new Error(`Settings must keep its label, position and refresh-sized hit area: ${JSON.stringify(gear)}`);
         }
         await crop("plain");
-        await nav(p, "report");
-        await crop("report-on");
         await nav(p, "settings");
         await crop("settings-on");
     } },
@@ -2099,7 +2124,7 @@ const SCREENS = [
         }
     } },
     // Settings → Scale: Small puts data-ui-scale on <html>, keeps the choice on the device, and
-    // every size token shrinks with it (the body face 15px → 13.125px); Medium takes it all back.
+    // shrinks the body face from 15px to 13.125px. Medium takes it all back.
     { name: "settings-scale", run: async (p) => {
         await nav(p, "settings");
         const bodyPx = () => p.evaluate(() => {
@@ -2654,8 +2679,8 @@ const activeTab = (p) => p.evaluate(() => {
 });
 const sentTo = (log, route) => log.sent.filter((s) => s.path === route);
 
-// Detects polling, lifetime and arrival, and the touch gestures: tab swipes, pull-to-refresh,
-// sheet drag-to-close and the chart's long press and double tap.
+/** Check Detects polling and lifetime, tab returns and swipes, pull-to-refresh, sheet dismissal
+ * and chart gestures. A missing Report stop would strand users off the start screen. */
 async function gestureInteractions(browser, html, texts) {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
@@ -2856,21 +2881,20 @@ async function gestureInteractions(browser, html, texts) {
 
     // Tabs: a sideways swipe moves one tab along the bar, a vertical one never does.
     ({ page, context } = await open());
-    // Report sits in the header, off the swipe path: a swipe there stays put.
-    await touchDrag(page, "#report-body", [300, 500], [80, 510]);
-    await settle(page);
-    expect(await activeTab(page) === "report", `a swipe on Report must stay there, got ${await activeTab(page)}`);
-    await nav(page, "cores");
-    await touchDrag(page, 'section[data-tab="cores"]', [300, 400], [90, 405]);
-    await settle(page);
-    expect(await activeTab(page) === "deals", `swipe left from Cores must open Deals, got ${await activeTab(page)}`);
-    await touchDrag(page, 'section[data-tab="trades"]', [300, 400], [90, 405]);
-    await settle(page);
-    expect(await activeTab(page) === "detects", `swipe left from Deals must open Detects, got ${await activeTab(page)}`);
-    await touchDrag(page, 'section[data-tab="detects"]', [80, 400], [300, 395]);
-    await settle(page);
-    expect(await activeTab(page) === "deals", `swipe right must go back to Deals, got ${await activeTab(page)}`);
-    await nav(page, "cores");
+    for (const tab of ["deals", "cores", "detects", "strategies", "chart", "settings"]) {
+        await page.click(`button[data-tab="${tab}"]`);
+        expect(await activeTab(page) === tab, `tap must open ${tab}`);
+        await page.click('#app-nav button[data-tab="report"]');
+        expect(await activeTab(page) === "report" && await page.isVisible("#report-body"), `Report must reopen from ${tab}`);
+    }
+    // A leftward finger drag advances to the right along the bar. Report is the left stop.
+    for (const [direction, target] of [
+        [-1, "report"], [1, "deals"], [-1, "report"], [1, "deals"], [1, "cores"], [1, "detects"], [-1, "cores"],
+    ]) {
+        const from = await activeTab(page);
+        await touchDrag(page, "#app-main section:not([hidden])", [190, 400], [190 - direction * 110, 405]);
+        expect(await activeTab(page) === target, `swipe from ${from} must open ${target}, got ${await activeTab(page)}`);
+    }
     await touchDrag(page, 'section[data-tab="cores"]', [200, 600], [260, 300]);
     await settle(page);
     expect(await activeTab(page) === "cores", "a vertical drag must not change the tab");
@@ -4284,7 +4308,35 @@ async function pureChecks() {
     return failures;
 }
 
-// Render, then check; the exit code is the verdict.
+/** Inject the host's labels before the shell binds its tabs. */
+function previewHtml(texts) {
+    return fs.readFileSync(path.join(WEB, "index.html"), "utf8")
+        .replace("__MODULE_PRELOADS__", () => MODULE_PRELOADS)
+        .replaceAll("__ASSET_BASE__", () => ASSET_BASE)
+        .replace("__TELEGRAM_LABELS__", () => JSON.stringify(texts).replace(/</g, "\\u003c"));
+}
+
+/** Check every shipped translation at the smallest supported Large layout, then after a resize. */
+async function checkNavLocales(browser, yaml) {
+    const log = { errors: [], sent: [], assets: new Set() };
+    for (const locale of fs.readdirSync(LOCALES).filter((code) => /^[a-z]{2}$/.test(code))) {
+        const html = previewHtml(labels(yaml, locale));
+        const { page, context } = await openPage(browser, html, { width: 360, height: 780 }, "light", defaultApi(), log, { scale: "large" });
+        try {
+            await page.waitForSelector('html[data-ui-scale="large"] #app-nav:not([hidden])');
+            await assertNav(page);
+            await assertNavFits(page);
+            await page.setViewportSize({ width: 820, height: 1180 });
+            await page.waitForFunction(() => [...document.querySelectorAll(".nav-label")].every((label) => getComputedStyle(label).fontSize === "11px"));
+            await assertNavFits(page);
+        } finally {
+            await context.close();
+        }
+    }
+    return log.errors;
+}
+
+/** Render and check the requested screens, returning a failing exit code for any broken interaction. */
 async function main() {
     const opts = args();
     const { chromium, yaml } = loadDeps();
@@ -4295,10 +4347,7 @@ async function main() {
     fs.mkdirSync(opts.out, { recursive: true });
     SHOTS_OUT = opts.out;
     const texts = labels(yaml, opts.locale);
-    const html = fs.readFileSync(path.join(WEB, "index.html"), "utf8")
-        .replace("__MODULE_PRELOADS__", () => MODULE_PRELOADS)
-        .replaceAll("__ASSET_BASE__", () => ASSET_BASE)
-        .replace("__TELEGRAM_LABELS__", () => JSON.stringify(texts).replace(/</g, "\\u003c"));
+    const html = previewHtml(texts);
     const browser = await chromium.launch({ executablePath: chromePath() });
     try {
         const { shots, assets, errors } = await shoot(browser, html, opts, texts);
@@ -4309,6 +4358,7 @@ async function main() {
         const expected = new Set([...SERVED.keys(), "/theme.css"]);
         const unloaded = [...expected].filter((p) => !assets.has(p));
         if (shots.length && unloaded.length) failures.push(`served but never loaded: ${unloaded.join(", ")}`);
+        if (!opts.only || opts.only === "header-icons") failures.push(...(await checkNavLocales(browser, yaml)));
         if (!opts.only || opts.only.startsWith("settings-")) failures.push(...(await interactions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-")) failures.push(...(await chartInteractions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("coin-")) failures.push(...(await coinInteractions(browser, html)), ...(await pureChecks()));
