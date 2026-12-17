@@ -205,6 +205,37 @@ mod linux {
         assert_eq!(unit("/.hidden/a"), "moonbot@\\x2ehidden-a.service");
     }
 
+    /// The record names the folder, and the record is the user's: root acts on nothing outside its
+    /// own home, where no other user can lay a link. Refused before anything else happens, so the
+    /// shell runs here without root.
+    #[test]
+    fn the_root_half_refuses_a_folder_of_the_user() {
+        let scratch = tempfile::tempdir().unwrap();
+        let planted = scratch.path().join("core");
+        std::fs::create_dir(&planted).unwrap();
+        std::fs::write(planted.join(".moonterminal-move"), "5101\n").unwrap();
+        for step in [
+            &["key", "5102"][..],
+            &["autostart", "on"][..],
+            &["uninstall"][..],
+        ] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", sys::ADMIN, "moonterminal-core", sys::SCRIPT, step[0]])
+                .arg(&planted)
+                .args(&step[1..])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{step:?}");
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                said.contains("is not a core of the terminal"),
+                "{step:?}: {said}"
+            );
+        }
+        assert!(planted.join(".moonterminal-move").exists());
+    }
+
     /// The core's folder is root's: the terminal finds its cores by its own records.
     #[test]
     fn a_recorded_core_is_found_again() {
