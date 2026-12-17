@@ -20,7 +20,8 @@
 //! service may change it, and the user who installed it may read it (the marker says the port, and
 //! the logs are the user's). Nobody else may write there, so nobody else can put a program in the
 //! service's place; the roots above it are locked the same way, so no folder can be renamed in its
-//! place either. The service lets that user start, stop and query it, and lets the core do the same,
+//! place either. The administrator's half follows no link on its way there (`safe_fs`): a folder of
+//! the terminal's that another user made, or laid as a junction, is refused, never taken over. The service lets that user start, stop and query it, and lets the core do the same,
 //! as its updater restarts it so (`--restart-service`). Changing its program, account or start is
 //! the administrators' alone: any of those is a way to run anything under it.
 
@@ -76,7 +77,9 @@ use windows_sys::Win32::UI::Shell::{
 use zeroize::Zeroizing;
 
 use super::{Error, Holder, LocalCore, MARKER, PROGRAM, Package, STOP_TIMEOUT, Status};
-use crate::config::paths;
+
+#[path = "safe_fs.rs"]
+mod safe_fs;
 
 /// Windows reports a program it could not start through the start itself, not an exit code.
 pub(super) const EXIT_EXEC: Option<u32> = None;
@@ -88,6 +91,11 @@ const REQUEST: &str = "request.json";
 const ANSWER: &str = "answer.json";
 /// The settings archive of an install in it.
 const SETTINGS: &str = "settings.zip";
+/// How the administrator's half ends when the shared folder is a link or is reached through one:
+/// it then writes nothing there, not even its answer.
+const SHARED_REFUSED: u32 = 3;
+/// The terminal's folder in `ProgramData`, which holds its roots of cores.
+const TERMINAL: &str = "MoonTerminal";
 /// How long a stop waits for a starting core to take it.
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often that is tried again.
@@ -337,7 +345,10 @@ fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Install
     }
     let exe = std::env::current_exe()?;
     let (verb, file) = (wide("runas"), wide(&exe));
-    let parameters = wide(format!("{ADMIN} \"{}\"", shared.0.display()));
+    // The folder as the system names it: a link above it on the user's own way to the temporary
+    // folder (a moved profile, SUBST) is resolved here, and any link the half meets is a new one.
+    let resolved = std::fs::canonicalize(&shared.0)?;
+    let parameters = wide(format!("{ADMIN} \"{}\"", resolved.display()));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
@@ -362,10 +373,14 @@ fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Install
     unsafe { GetExitCodeProcess(process.0, &mut code) };
     let answer = std::fs::read(shared.0.join(ANSWER))
         .map(Zeroizing::new)
-        .map_err(|e| {
-            Error::Local(format!(
+        .map_err(|e| match code {
+            SHARED_REFUSED => Error::Local(format!(
+                "the administrator's half refused {}: it is a link or is reached through one",
+                resolved.display()
+            )),
+            code => Error::Local(format!(
                 "the administrator's half ended with {code:#x} and no answer: {e}"
-            ))
+            )),
         })?;
     serde_json::from_slice::<Answer>(&answer)
         .map_err(|e| Error::Local(format!("the administrator's half answered: {e}")))?
@@ -380,22 +395,28 @@ pub(super) fn run_admin_if_asked() -> Option<i32> {
     let Some(shared) = args.next().map(PathBuf::from) else {
         return Some(2);
     };
-    let answer: Answer = std::fs::read(shared.join(REQUEST))
-        .map(Zeroizing::new)
-        .map_err(Error::from)
+    // Nothing is read, written or deleted in a folder that is a link or is reached through one.
+    let Ok(shared) = safe_fs::SharedDir::open(&shared) else {
+        return Some(SHARED_REFUSED as i32);
+    };
+    let answer: Answer = shared
+        .take(REQUEST)
         .and_then(|text| {
-            let _ = std::fs::remove_file(shared.join(REQUEST));
+            text.map(Zeroizing::new)
+                .ok_or(Error::Local("no request".into()))
+        })
+        .and_then(|text| {
             serde_json::from_slice::<Request>(&text).map_err(|e| Error::Local(e.to_string()))
         })
         .and_then(|request| serve(request, &shared));
     let written = serde_json::to_vec(&answer)
         .map(Zeroizing::new)
-        .is_ok_and(|text| std::fs::write(shared.join(ANSWER), text.as_slice()).is_ok());
+        .is_ok_and(|text| shared.write(ANSWER, text.as_slice()).is_ok());
     Some(if written { 0 } else { 1 })
 }
 
 /// Do `request`, as an administrator. `shared` is the folder it came in.
-fn serve(request: Request, shared: &Path) -> Answer {
+fn serve(request: Request, shared: &safe_fs::SharedDir) -> Answer {
     match request {
         Request::Install {
             root,
@@ -403,13 +424,9 @@ fn serve(request: Request, shared: &Path) -> Answer {
             reserved,
             user,
         } => {
-            let root = ours(&root, true)?;
             let user = sid(&user)?;
-            lock_root(&root, &user)?;
-            let settings = match std::fs::read(shared.join(SETTINGS)) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                read => Some(read?),
-            };
+            let root = secure_root(&root)?;
+            let settings = shared.read(SETTINGS)?;
             let package = match &package {
                 Source::File(path) => Package::File(path),
                 Source::Url { url, sha256 } => Package::Url {
@@ -453,29 +470,57 @@ fn serve(request: Request, shared: &Path) -> Answer {
     }
 }
 
-/// `path` when it is one of the terminal's roots of cores (`root`) or a folder right under one.
-/// The administrator's half touches nothing else.
-fn ours(path: &Path, root: bool) -> Result<PathBuf, Error> {
-    let refused = || {
-        let shown = path.display();
-        Error::Local(format!("{shown} is not a folder of the terminal's cores"))
-    };
-    let parent = if root { Some(path) } else { path.parent() };
-    let parent = parent.ok_or_else(refused)?;
-    let roots = [paths::local_cores_dir(), paths::local_dev_cores_dir()];
-    if !roots.iter().any(|known| same(known, parent)) || (!root && path.file_name().is_none()) {
-        return Err(refused());
-    }
-    Ok(path.to_path_buf())
+/// The terminal's roots of cores, under `ProgramData` as Windows names it: the cores of a user and
+/// of a development package.
+fn roots() -> Result<[PathBuf; 2], Error> {
+    let terminal = safe_fs::program_data()?.join(TERMINAL);
+    Ok([terminal.join("cores"), terminal.join("cores-dev")])
 }
 
-/// A core folder of the terminal's, with its marker.
+/// Make the asked `root` safe to fill, or refuse it. Only the administrators and the system may
+/// change it or the folder of the terminal's above it, so nobody else can rename either or slip a
+/// folder of theirs in a core's place, and neither is a link or reached through one. One already
+/// there is taken only when it is the administrators': one another user made is refused, never
+/// taken over. Every user may list them, to find the cores each may read.
+fn secure_root(root: &Path) -> Result<PathBuf, Error> {
+    let roots = roots()?;
+    let root = roots
+        .into_iter()
+        .find(|known| same(known, root))
+        .ok_or_else(|| not_ours(root))?;
+    let terminal = root.parent().ok_or_else(|| not_ours(&root))?;
+    let program_data = terminal.parent().ok_or_else(|| not_ours(&root))?;
+    safe_fs::check_dir(program_data)?;
+    let sddl = format!("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;{READ_RUN};;;BU)");
+    safe_fs::secure_dir(terminal, &sddl)?;
+    safe_fs::secure_dir(&root, &sddl)?;
+    Ok(root)
+}
+
+/// A core folder of the terminal's, with its marker, right under one of its roots; neither, nor
+/// any folder above them, a link or another's.
 fn core_dir(dir: &Path) -> Result<PathBuf, Error> {
-    let dir = ours(dir, false)?;
+    let roots = roots()?;
+    let root = dir
+        .parent()
+        .and_then(|parent| roots.into_iter().find(|known| same(known, parent)));
+    let (Some(root), Some(name)) = (root, dir.file_name()) else {
+        return Err(not_ours(dir));
+    };
+    let dir = root.join(name);
+    for folder in dir.ancestors().take(4) {
+        safe_fs::check_dir(folder)?;
+    }
     if !dir.join(MARKER).is_file() {
         return Err(Error::Local(format!("{} holds no core", dir.display())));
     }
     Ok(dir)
+}
+
+/// The refusal of a folder that is not one of the terminal's cores.
+fn not_ours(path: &Path) -> Error {
+    let shown = path.display();
+    Error::Local(format!("{shown} is not a folder of the terminal's cores"))
 }
 
 /// Whether `a` and `b` name one folder: Windows compares names without case.
@@ -542,22 +587,6 @@ fn register(dir: &Path, user: &str) -> Result<(), Error> {
             "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;{MODIFY};;;{core})\
              (A;OICI;{READ_RUN};;;{user})"
         ),
-    )
-}
-
-/// Make `root`, and the folder of the terminal's above it, the administrators' own: nobody else may
-/// rename either and slip a folder of theirs in a core's place. `user` may list `root`.
-fn lock_root(root: &Path, user: &str) -> Result<(), Error> {
-    std::fs::create_dir_all(root)?;
-    if let Some(parent) = root.parent() {
-        secure_folder(
-            parent,
-            &format!("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;{READ_RUN};;;BU)"),
-        )?;
-    }
-    secure_folder(
-        root,
-        &format!("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;{READ_RUN};;;{user})"),
     )
 }
 

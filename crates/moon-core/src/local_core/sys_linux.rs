@@ -28,7 +28,7 @@ use crate::config::paths;
 /// folder that may not run programs.
 pub(super) const EXIT_EXEC: Option<u32> = Some(203);
 /// The server's install script, the one copy both crates run.
-const SCRIPT: &str = include_str!("../../../moon-remote/remote/moonbot-move.sh");
+pub(super) const SCRIPT: &str = include_str!("../../../moon-remote/remote/moonbot-move.sh");
 /// Where a new core goes, as a new server core does: `/root/mbcore`, or `-2`, `-3`… beside it.
 const BASE: &str = "mbcore";
 /// The tables of the UDP sockets of this computer, IPv4 and IPv6: a core may listen on either.
@@ -49,16 +49,23 @@ const PKEXEC_NOT_AUTHORIZED: i32 = 127;
 /// - `key <dir> <port>` — the stopped core takes the key on stdin at its next start, at `port`.
 /// - `autostart <dir> on|off` — the service starts with the computer, or not.
 /// - `uninstall <dir>` — the server's `remove`, and the polkit rule.
-const ADMIN: &str = r#"set -eu
+pub(super) const ADMIN: &str = r#"set -eu
 script=$1
 op=$2
 shift 2
 step() { sh -c "$script" moonbot-move "$@"; }
 marker=.moonterminal-move
 rules=/etc/polkit-1/rules.d
+# The folder $1 without links, refused outside root's home: the user's record names it, and root
+# must not write, change or delete anything the user could have laid a link into.
+inside() {
+    dir=$(realpath -m -- "$1")
+    home=$(realpath -m -- /root)
+    case $dir in "$home"/?*) ;; *) echo "$dir is not a core of the terminal" >&2; exit 1 ;; esac
+}
 # Set dir, unit and rule for the core folder $1, refused unless the terminal's install made it.
 ours() {
-    dir=$(realpath -m -- "$1")
+    inside "$1"
     test -f "$dir/$marker" || { echo "$dir was not installed by MoonTerminal" >&2; exit 1; }
     unit=$(systemd-escape --path --template=moonbot@.service "$dir")
     rule="$rules/50-moonterminal-$(printf '%s' "$unit" | sha256sum | cut -c1-16).rules"
@@ -74,8 +81,11 @@ install)
     id -u -- "$user" >/dev/null
     step check "$port" </dev/null >/dev/null
     out=$(step install-fresh "$base" "$port" "$url" local "$@")
-    ours "$(printf '%s\n' "$out" | sed -n 's/^MOVE_DIRECTORY=//p')"
-    trap 'step remove "$dir" >/dev/null 2>&1 || true; rm -f -- "$rule"' EXIT
+    dir=$(printf '%s\n' "$out" | sed -n 's/^MOVE_DIRECTORY=//p')
+    rule=''
+    # From here on a failure takes the started core away again, a refusal of its folder too.
+    trap 'step remove "$dir" >/dev/null 2>&1 || true; test -z "$rule" || rm -f -- "$rule"' EXIT
+    ours "$dir"
     # As on a server: the core takes its MoonProto setup once it has initialized.
     deadline=$(($(date +%s) + 180))
     while :; do
@@ -129,8 +139,9 @@ autostart)
     ;;
 uninstall)
     # A folder removed outside the terminal leaves only its unit's start and its rule to take away.
-    if test ! -e "$(realpath -m -- "$1")"; then
-        unit=$(systemd-escape --path --template=moonbot@.service "$(realpath -m -- "$1")")
+    inside "$1"
+    if test ! -e "$dir"; then
+        unit=$(systemd-escape --path --template=moonbot@.service "$dir")
         systemctl disable -- "$unit" >/dev/null 2>&1 || true
         rm -f -- "$rules/50-moonterminal-$(printf '%s' "$unit" | sha256sum | cut -c1-16).rules"
         echo LOCAL_OK
