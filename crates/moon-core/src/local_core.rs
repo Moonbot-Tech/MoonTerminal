@@ -1,28 +1,32 @@
 //! A Moonbot core on this computer: install it for the current user without administrator rights,
 //! give it a connection key, start it with no window, say whether it runs, and stop it.
 //!
-//! The core is Moonbot's console build for Windows, so a connection key written to a file beside
-//! its executable is all the setup it needs: the core takes the file in at its next start and
-//! deletes it. Everything else is the settings archive the caller gives, then MoonProto.
+//! The core is Moonbot's console build: for Windows, and for Linux on x86-64 with glibc 2.38 or
+//! newer, the package a Linux server gets as well ([`unfit`] says why another Linux cannot run it).
+//! A connection key written to a file beside its executable is all the setup it needs: the core
+//! takes the file in at its next start and deletes it. Everything else is the settings archive the
+//! caller gives, then MoonProto. There is no core for macOS.
 //!
 //! # A core is its own process
 //!
-//! The process is started with no window and no inherited handle, and nothing here keeps it: the
-//! caller stops it, and a terminal that crashed or is being updated leaves it running for its next
-//! start to find. What says that a core runs is therefore never a remembered process id but the
-//! process itself, found by the full path of its executable, and the file in its folder that a core
-//! keeps to itself while it runs. A core in any other folder, the user's own Moonbot among them, is
-//! never looked at further than its path.
+//! The process is started with no window, no inherited handle and, on Linux, in a session of its
+//! own, and nothing here keeps it: the caller stops it, and a terminal that crashed or is being
+//! updated leaves it running for its next start to find. What says that a core runs is therefore
+//! never a remembered process id but the process itself, found by the full path of its executable,
+//! and the file in its folder that a core keeps to itself while it runs. A core in any other folder,
+//! the user's own Moonbot among them, is never looked at further than its path.
 //!
 //! # A stop is asked for, never forced
 //!
-//! [`LocalCore::stop`] sends the core Ctrl+Break and waits for the process to end. A core that does
-//! not end is reported as [`Error::StillRunning`] and goes on running. Closing a console window is
-//! no substitute: Windows ends the process 4.5 s later, while a core that trades takes about twice
-//! that to cancel its orders and save (measured on 7.75), so the core is never given a window.
+//! [`LocalCore::stop`] asks the core to close as the user closing Moonbot would, and waits for the
+//! process to end: Ctrl+Break on Windows, SIGTERM on Linux, where a server's service manager sends
+//! the same. A core that does not end is reported as [`Error::StillRunning`] and goes on running.
+//! Closing a console window is no substitute on Windows: it ends the process 4.5 s later, while a
+//! core that trades takes about twice that to cancel its orders and save (measured on 7.75), so the
+//! core is never given a window.
 //!
-//! Told over MoonProto to restart itself, a core comes back in a window of its own. It is still found
-//! and stopped here, but closing that window cuts it off: restart a local core with
+//! Told over MoonProto to restart itself, a Windows core comes back in a window of its own, and a
+//! Linux one refuses, as it restarts only as a service. Restart a local core with
 //! [`LocalCore::stop`] and [`LocalCore::start`] instead.
 //!
 //! # Firewall
@@ -45,14 +49,34 @@ use zeroize::Zeroizing;
 
 use crate::config::TransportVersion;
 use crate::core_move::key_packet::ConnectionPacket;
-use crate::moonbot_windows::{self, EXE};
+use crate::moonbot_windows;
 
 #[cfg(windows)]
 mod sys;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "local_core/sys_linux.rs"]
+mod sys;
+#[cfg(not(any(windows, target_os = "linux")))]
 #[path = "local_core/sys_other.rs"]
 mod sys;
 
+/// The core's program at the root of its package and folder.
+#[cfg(windows)]
+const PROGRAM: &str = moonbot_windows::EXE;
+/// The core's program at the root of its package and folder.
+#[cfg(not(windows))]
+const PROGRAM: &str = "MoonBot";
+/// The list of SHA-256 sums the Linux package carries for its own files, checked once it is
+/// unpacked as the install on a server checks it. That package is published under one address
+/// with no checksum of the archive beside it; the Windows one has its checksum given instead.
+#[cfg(not(windows))]
+const SUMS: Option<&str> = Some("SHA256SUMS");
+/// The Windows package lists no sums of its own: its whole archive has a checksum given.
+#[cfg(windows)]
+const SUMS: Option<&str> = None;
+/// The oldest glibc the Linux core runs on, as the install on a server requires it.
+#[cfg(target_os = "linux")]
+const GLIBC: (u32, u32) = (2, 38);
 /// Our file in a core's folder: what says that the folder is ours to start, change and delete.
 const MARKER: &str = "moonterminal-core.json";
 /// The file a console core takes its connection key from at start, and then deletes.
@@ -77,13 +101,27 @@ const POLL: Duration = Duration::from_millis(250);
 /// free to another thread that asks.
 static CLAIMING: Mutex<()> = Mutex::new(());
 
-/// Where a core's program comes from: a ZIP with `MoonBot.exe` at its root.
+/// Where a core's program comes from: a ZIP with the program at its root, `MoonBot.exe` for
+/// Windows, and for Linux `MoonBot` with the `SHA256SUMS` of every file beside it.
 #[derive(Clone, Copy, Debug)]
 pub enum Package<'a> {
     /// An archive on this computer.
     File(&'a Path),
-    /// An archive to download over https, with the SHA-256 it must have.
-    Url { url: &'a str, sha256: [u8; 32] },
+    /// An archive to download over https, with the SHA-256 it must have. `None` only for the Linux
+    /// package, which is checked by the sums it lists; on Windows an archive with none is refused.
+    Url {
+        url: &'a str,
+        sha256: Option<[u8; 32]>,
+    },
+}
+
+/// Why this Linux computer cannot run the core, which is built for x86-64 and glibc 2.38 on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// Another processor, by Rust's name for it.
+    Processor(&'static str),
+    /// An older glibc, by its version, or no glibc at all.
+    Glibc(Option<String>),
 }
 
 /// What a core is doing now.
@@ -118,8 +156,10 @@ struct Marker {
 /// connection key.
 #[derive(Debug)]
 pub enum Error {
-    /// This is not Windows.
+    /// There is no core for this system: it is neither Windows nor Linux.
     Unsupported,
+    /// The system is Linux, and this computer cannot run its core.
+    Unfit(Unfit),
     /// The package could not be downloaded.
     Download(String),
     /// The package is not the one the caller asked for: its SHA-256 differs.
@@ -128,7 +168,8 @@ pub enum Error {
     BadPackage(String),
     /// No room for the core's files.
     DiskFull,
-    /// An antivirus or a policy of this computer refused the core's program, or removed it.
+    /// An antivirus or a policy of this computer refused the core's program, or removed it; on
+    /// Linux, the program is gone or its folder may not run programs.
     Blocked(String),
     /// Every port offered to a core is taken.
     NoFreePort,
@@ -144,7 +185,7 @@ pub enum Error {
     /// The core runs and has to be stopped first, or it was asked to stop and goes on running.
     StillRunning,
     /// The core runs where this process cannot reach it: with administrator rights, or from a program
-    /// file renamed under it. The user has to close it.
+    /// file renamed under it; on Linux, as another user. The user has to close it.
     OutOfReach,
     /// The key given is not a connection key.
     BadKey,
@@ -156,12 +197,20 @@ impl std::fmt::Display for Error {
     /// One English line for the log.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unsupported => f.write_str("a local core needs Windows"),
+            Self::Unsupported => f.write_str("a local core needs Windows or Linux"),
+            Self::Unfit(Unfit::Processor(found)) => {
+                write!(f, "the Linux core needs an x86-64 processor, not {found}")
+            }
+            Self::Unfit(Unfit::Glibc(found)) => write!(
+                f,
+                "the Linux core needs glibc 2.38 or newer, found {}",
+                found.as_deref().unwrap_or("none")
+            ),
             Self::Download(text) => write!(f, "the core was not downloaded: {text}"),
             Self::WrongChecksum => f.write_str("the core's package has another checksum"),
             Self::BadPackage(text) => write!(f, "not a core's package: {text}"),
             Self::DiskFull => f.write_str("the disk is full"),
-            Self::Blocked(text) => write!(f, "{EXE} was blocked or removed: {text}"),
+            Self::Blocked(text) => write!(f, "{PROGRAM} was blocked or removed: {text}"),
             Self::NoFreePort => write!(f, "no free UDP port in {PORTS:?}"),
             Self::PortTaken(port) => write!(f, "another program has UDP port {port}"),
             Self::ConfigRefused => f.write_str("the core could not open its settings"),
@@ -179,16 +228,27 @@ impl std::error::Error for Error {}
 
 impl From<std::io::Error> for Error {
     /// Sort the system's refusals that have a name of their own out of the rest.
+    #[cfg(windows)]
     fn from(e: std::io::Error) -> Self {
-        // The codes are those of Windows, the only system a core runs on.
         match e.raw_os_error() {
-            // The answer of `sys` elsewhere. With a code it is some refusal of Windows itself.
-            None if e.kind() == std::io::ErrorKind::Unsupported => Self::Unsupported,
             // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
             Some(39 | 112) => Self::DiskFull,
             // ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED, ERROR_ACCESS_DISABLED_BY_POLICY,
             // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION (Smart App Control)
             Some(225 | 226 | 1260 | 4551) => Self::Blocked(e.to_string()),
+            _ => Self::Local(e.to_string()),
+        }
+    }
+
+    /// Sort the system's refusals that have a name of their own out of the rest.
+    #[cfg(not(windows))]
+    fn from(e: std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        match e.kind() {
+            // The answer of `sys` where there is no core. With a code it is a refusal of the system.
+            ErrorKind::Unsupported if e.raw_os_error().is_none() => Self::Unsupported,
+            // ENOSPC, EDQUOT
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::DiskFull,
             _ => Self::Local(e.to_string()),
         }
     }
@@ -226,8 +286,12 @@ pub fn install(
     settings: Option<&[u8]>,
     reserved: &[u16],
 ) -> Result<(LocalCore, Zeroizing<String>), Error> {
-    if cfg!(not(windows)) {
+    if cfg!(not(any(windows, target_os = "linux"))) {
         return Err(Error::Unsupported);
+    }
+    // Before the download: the package is tens of megabytes.
+    if let Some(unfit) = unfit() {
+        return Err(Error::Unfit(unfit));
     }
     let program = package.read()?;
     let _claiming = CLAIMING.lock().unwrap_or_else(|e| e.into_inner());
@@ -237,6 +301,49 @@ pub fn install(
         let _ = std::fs::remove_dir_all(&dir);
     }
     filled
+}
+
+/// Why this computer cannot run the core of its system: `None` when it can, and wherever the
+/// system decides that alone. Asks nothing slow.
+pub fn unfit() -> Option<Unfit> {
+    #[cfg(target_os = "linux")]
+    {
+        let processor = std::env::consts::ARCH;
+        if processor != "x86_64" {
+            return Some(Unfit::Processor(processor));
+        }
+        glibc_unfit(glibc().as_deref())
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// The version of the glibc this process runs on, such as `2.41`; `None` under another C library.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc() -> Option<String> {
+    // SAFETY: glibc returns a static NUL-terminated string.
+    let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+    Some(version.to_string_lossy().into_owned())
+}
+
+/// The version of the glibc this process runs on: none, under another C library.
+#[cfg(all(target_os = "linux", not(target_env = "gnu")))]
+fn glibc() -> Option<String> {
+    None
+}
+
+/// Why glibc `found` cannot run the core: it is older than [`GLIBC`], or there is none.
+#[cfg(target_os = "linux")]
+fn glibc_unfit(found: Option<&str>) -> Option<Unfit> {
+    let number = |part: Option<&str>| part.and_then(|part| part.parse::<u32>().ok());
+    let parsed = found.and_then(|found| {
+        let mut parts = found.split('.');
+        Some((number(parts.next())?, number(parts.next())?))
+    });
+    match parsed {
+        Some(version) if version >= GLIBC => None,
+        _ => Some(Unfit::Glibc(found.map(str::to_owned))),
+    }
 }
 
 impl LocalCore {
@@ -273,6 +380,10 @@ impl LocalCore {
                 sys::spawn(&self.exe()).map_err(|e| match e.kind() {
                     // It was there when the core was installed.
                     std::io::ErrorKind::NotFound => Error::Blocked(e.to_string()),
+                    // A folder Linux may not run programs from, mounted `noexec`.
+                    std::io::ErrorKind::PermissionDenied if cfg!(not(windows)) => {
+                        Error::Blocked(e.to_string())
+                    }
                     _ => e.into(),
                 })?
             }
@@ -298,7 +409,8 @@ impl LocalCore {
 
     /// Ask the core to stop and wait until its process has ended. A stopped core is fine.
     ///
-    /// The core cancels its entry orders and saves, as when the user closes Moonbot, and it obeys
+    /// The core cancels its entry orders, if its settings say so, and saves, as when the user closes
+    /// Moonbot, and it obeys
     /// with a position open too: ask the user first, or send the request MoonProto has for this
     /// (`core_move::old_core::request_stop`), which a core with active sell orders refuses.
     pub fn stop(&self) -> Result<(), Error> {
@@ -356,7 +468,7 @@ impl LocalCore {
 
     /// The core's program.
     fn exe(&self) -> PathBuf {
-        self.dir.join(EXE)
+        self.dir.join(PROGRAM)
     }
 
     /// The process of this core, if it runs.
@@ -391,9 +503,13 @@ impl Package<'_> {
                 Ok(std::fs::read(path)?)
             }
             Self::Url { url, sha256 } => {
+                // Nothing would check an archive that lists no sums of its own.
+                if sha256.is_none() && SUMS.is_none() {
+                    return Err(Error::WrongChecksum);
+                }
                 let bytes = moonbot_windows::download(url)
                     .map_err(|e| Error::Download(format!("{e:#}")))?;
-                if Sha256::digest(&bytes).as_slice() != sha256 {
+                if sha256.is_some_and(|sha256| Sha256::digest(&bytes).as_slice() != sha256) {
                     return Err(Error::WrongChecksum);
                 }
                 Ok(bytes)
@@ -409,14 +525,14 @@ fn claim_folder(root: &Path) -> Result<PathBuf, Error> {
     let mut number = 1;
     loop {
         let dir = root.join(format!("core-{number}"));
-        match std::fs::create_dir(&dir) {
+        match create_private_dir(&dir) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if !matches!(read_marker(&dir), Some(Marker { port: None })) {
                     number += 1;
                     continue;
                 }
                 std::fs::remove_dir_all(&dir)?;
-                std::fs::create_dir(&dir)?;
+                create_private_dir(&dir)?;
             }
             made => made?,
         }
@@ -425,18 +541,38 @@ fn claim_folder(root: &Path) -> Result<PathBuf, Error> {
     }
 }
 
-/// Fill the claimed `dir`: the program, the settings, then the key.
+/// Make the folder `dir`, which will hold exchange keys. On Linux nobody but the user may enter
+/// it: the user's data folder is often readable by everybody. Windows gives a folder under the
+/// user's profile the profile's own access.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(dir);
+    #[cfg(not(unix))]
+    std::fs::create_dir(dir)
+}
+
+/// Fill the claimed `dir`: the program, checked by its own sums where it lists them, the settings,
+/// then the key.
 fn fill(
     dir: &Path,
     program: &[u8],
     settings: Option<&[u8]>,
     reserved: &[u16],
 ) -> Result<(LocalCore, Zeroizing<String>), Error> {
-    for archive in std::iter::once(program).chain(settings) {
-        moonbot_windows::unpack(archive, dir).map_err(unpack_error)?;
+    moonbot_windows::unpack(program, dir).map_err(unpack_error)?;
+    if let Some(sums) = SUMS {
+        check_sums(dir, sums)?;
     }
-    if !dir.join(EXE).is_file() {
-        return Err(Error::BadPackage(format!("no {EXE} at its root")));
+    let exe = dir.join(PROGRAM);
+    if !exe.is_file() {
+        return Err(Error::BadPackage(format!("no {PROGRAM} at its root")));
+    }
+    // The unpack keeps no permission to run; the install on a server sets the same one.
+    #[cfg(unix)]
+    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    if let Some(settings) = settings {
+        moonbot_windows::unpack(settings, dir).map_err(unpack_error)?;
     }
     let port = free_port(dir, reserved)?;
     let packet = ConnectionPacket::generate(Ipv4Addr::LOCALHOST, port, TransportVersion::V0)
@@ -447,6 +583,63 @@ fn fill(
         port,
     };
     Ok((core, key))
+}
+
+/// Check every file the list `sums` in `dir` names against its SHA-256, as `sha256sum --check` on a
+/// server does: a line is the sum in hex, two characters, then the file's path inside `dir`.
+fn check_sums(dir: &Path, sums: &str) -> Result<(), Error> {
+    let bad = |what: String| Error::BadPackage(what);
+    let list = match std::fs::read_to_string(dir.join(sums)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(bad(format!("no {sums}")));
+        }
+        read => read?,
+    };
+    let mut checked = 0;
+    for line in list.lines().filter(|line| !line.trim().is_empty()) {
+        let parsed = line.split_at_checked(64).and_then(|(hex, rest)| {
+            // A space, then a space for a text file or `*` for a binary one.
+            let name = rest.strip_prefix(' ')?.strip_prefix([' ', '*'])?;
+            Some((decode_hex(hex)?, name))
+        });
+        let (want, name) = parsed.ok_or_else(|| bad(format!("{sums}: {line:?}")))?;
+        let relative = Path::new(name);
+        let inside = relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(bad(format!("{sums} names {name:?} outside the package")));
+        }
+        let mut file = match std::fs::File::open(dir.join(relative)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(bad(format!("{name} is missing")));
+            }
+            opened => opened?,
+        };
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut file, &mut hasher)?;
+        if hasher.finalize().as_slice() != want {
+            return Err(Error::WrongChecksum);
+        }
+        checked += 1;
+    }
+    if checked == 0 {
+        return Err(bad(format!("{sums} lists nothing")));
+    }
+    Ok(())
+}
+
+/// 64 hex digits as the 32 bytes they spell.
+fn decode_hex(hex: &str) -> Option<[u8; 32]> {
+    let digit = |c: u8| char::from(c).to_digit(16);
+    let mut bytes = [0; 32];
+    if hex.len() != 64 {
+        return None;
+    }
+    for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+        *byte = u8::try_from(digit(pair[0])? * 16 + digit(pair[1])?).ok()?;
+    }
+    Some(bytes)
 }
 
 /// Leave `packet` for the core in `dir` to take in at its next start, record its port, and return
@@ -480,24 +673,20 @@ fn free_port(dir: &Path, reserved: &[u16]) -> Result<u16, Error> {
     let taken = sys::udp_ports()?;
     PORTS
         .into_iter()
-        .find(|port| !given.contains(port) && !taken.iter().any(|(used, _)| used == port))
+        .find(|port| !given.contains(port) && !taken.contains(port))
         .ok_or(Error::NoFreePort)
 }
 
 /// The processes that have UDP port `port` open, on any address of this computer.
 fn port_owners(port: u16) -> Result<Vec<u32>, Error> {
-    let mut owners: Vec<u32> = sys::udp_ports()?
-        .into_iter()
-        .filter(|(used, _)| *used == port)
-        .map(|(_, pid)| pid)
-        .collect();
+    let mut owners = sys::udp_owners(port)?;
     owners.sort_unstable();
     owners.dedup();
     Ok(owners)
 }
 
 /// Why a running core could not be opened or signalled: Windows keeps a process with administrator
-/// rights from one without.
+/// rights from one without, and Linux one of another user.
 fn reach_error(e: std::io::Error) -> Error {
     match e.kind() {
         std::io::ErrorKind::PermissionDenied => Error::OutOfReach,

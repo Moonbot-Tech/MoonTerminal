@@ -227,8 +227,22 @@ fn join_console(pid: u32) -> io::Result<bool> {
     }
 }
 
+/// Every open IPv4 UDP port.
+pub(super) fn udp_ports() -> io::Result<Vec<u16>> {
+    Ok(udp_table()?.into_iter().map(|(port, _)| port).collect())
+}
+
+/// The ids of the processes that have UDP port `port` open.
+pub(super) fn udp_owners(port: u16) -> io::Result<Vec<u32>> {
+    let table = udp_table()?.into_iter();
+    Ok(table
+        .filter(|(used, _)| *used == port)
+        .map(|(_, pid)| pid)
+        .collect())
+}
+
 /// Every open IPv4 UDP port with the id of the process that has it.
-pub(super) fn udp_ports() -> io::Result<Vec<(u16, u32)>> {
+fn udp_table() -> io::Result<Vec<(u16, u32)>> {
     let mut size = 0;
     // In u32, the alignment of the table.
     let mut table: Vec<u32> = Vec::new();

@@ -1,4 +1,5 @@
-//! The other systems: there is no console core to run on them, and every call says so.
+//! The systems other than Windows and Linux: there is no console core to run on them, and every call
+//! says so.
 
 use std::io;
 use std::path::Path;
@@ -45,7 +46,12 @@ pub(super) fn ask_to_stop(_pid: u32) -> io::Result<()> {
 }
 
 /// Not supported.
-pub(super) fn udp_ports() -> io::Result<Vec<(u16, u32)>> {
+pub(super) fn udp_ports() -> io::Result<Vec<u16>> {
+    unsupported()
+}
+
+/// Not supported.
+pub(super) fn udp_owners(_port: u16) -> io::Result<Vec<u32>> {
     unsupported()
 }
 
