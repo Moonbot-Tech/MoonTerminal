@@ -78,3 +78,9 @@ local_core.error.bad_key: "The core key in the settings cannot be read. Delete t
 local_core.error.refused: "Windows refused: %{reason} Try again."
 local_core.error.refused_linux: "Linux refused: %{reason} Try again."
 local_core.error.not_saved: "The terminal settings were not saved: %{reason}. Try again."
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "Open MoonTerminal"
+local_core.tray.start: "Start \"%{name}\""
+local_core.tray.stop: "Stop \"%{name}\"…"
+local_core.tray.quit: "Quit"

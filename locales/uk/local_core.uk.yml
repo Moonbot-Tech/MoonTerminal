@@ -78,3 +78,9 @@ local_core.error.bad_key: "Ключ ядра в налаштуваннях не 
 local_core.error.refused: "Windows не дозволила це зробити: %{reason} Спробуйте знову."
 local_core.error.refused_linux: "Linux не дозволив це зробити: %{reason} Спробуйте знову."
 local_core.error.not_saved: "Налаштування термінала не збереглися: %{reason}. Спробуйте знову."
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "Відкрити МТ"
+local_core.tray.start: "Запустити «%{name}»"
+local_core.tray.stop: "Зупинити «%{name}»…"
+local_core.tray.quit: "Вийти"

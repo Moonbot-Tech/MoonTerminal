@@ -45,7 +45,7 @@ pub(crate) struct LocalCard {
 
 impl LocalCard {
     /// What the core does, in the user's language, and whether that needs attention.
-    fn status(&self) -> (String, bool) {
+    pub(crate) fn status(&self) -> (String, bool) {
         match (self.busy, &self.seen) {
             (Some(LocalAct::Start), _) => (t!("local_core.state.starting").to_string(), false),
             (Some(LocalAct::Stop), _) => (t!("local_core.state.stopping").to_string(), false),
@@ -62,7 +62,7 @@ impl LocalCard {
     }
 
     /// The one thing the user can do about it now: start a stopped core, stop a running one.
-    fn offers(&self) -> Option<LocalAct> {
+    pub(crate) fn offers(&self) -> Option<LocalAct> {
         match (self.busy, self.seen.as_ref()?) {
             (Some(_), _) | (_, Err(_)) => None,
             (None, Ok(State::Stopped)) => Some(LocalAct::Start),
@@ -240,19 +240,20 @@ impl SettingsView {
 
     /// Ask before stopping the selected core, naming what it holds.
     pub(super) fn ask_stop_local(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_local(
-            LocalAct::Stop,
-            |name| t!("local_core.ask_stop.title", name = name).to_string(),
-            |_| t!("local_core.ask_stop.body").to_string(),
-            t!("local_core.ask_stop.confirm").to_string(),
-            window,
-            cx,
-        );
+        if let Some((uid, stopped)) = self.selected_local_seen(cx) {
+            ask_stop(self.backend.clone(), uid, stopped, window, cx);
+        }
     }
 
     /// Ask before deleting the selected core with its files.
     pub(super) fn ask_remove_local(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_local(
+        let Some((uid, stopped)) = self.selected_local_seen(cx) else {
+            return;
+        };
+        ask(
+            self.backend.clone(),
+            uid,
+            stopped,
             LocalAct::Remove,
             |_| t!("conn.card.delete_title").to_string(),
             |name| t!("local_core.ask_remove.body", name = name).to_string(),
@@ -262,64 +263,89 @@ impl SettingsView {
         );
     }
 
-    /// Ask before `act`, which stops the selected core; `title` and `body` are given its name.
-    fn ask_local(
-        &self,
-        act: LocalAct,
-        title: impl Fn(&str) -> String,
-        body: impl Fn(&str) -> String,
-        yes: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(uid) = self.selected_local(cx) else {
-            return;
-        };
+    /// The selected core on this computer, and whether its card saw it stopped.
+    fn selected_local_seen(&self, cx: &App) -> Option<(u64, bool)> {
+        let uid = self.selected_local(cx)?;
         let stopped = self
             .local_watch
             .as_ref()
             .and_then(|watch| watch.seen.as_ref())
             .is_some_and(|seen| *seen == Ok(State::Stopped));
-        let b: &Backend = self.backend.read(cx);
-        let name = b
-            .config
-            .servers
-            .iter()
-            .find(|row| row.uid == uid)
-            .map(|row| row.name.clone())
-            .unwrap_or_default();
-        let mut text = vec![body(&name)];
-        if !stopped {
-            text.extend(held_text(b.session.store().core(uid).and_then(exposure)));
-        }
-        let weak = cx.entity().downgrade();
-        confirm(
-            window,
-            cx,
-            Confirm {
-                title: title(&name),
-                body: text.join("\n\n"),
-                buttons: vec![
-                    ConfirmBtn {
-                        label: t!("conn.card.cancel").to_string(),
-                        kind: ConfirmKind::Cancel,
-                        on: Rc::new(|_, _| {}),
-                    },
-                    ConfirmBtn {
-                        label: yes,
-                        kind: ConfirmKind::DangerSolid,
-                        on: Rc::new(move |window, app| {
-                            let _ = weak.update(app, |this, cx| {
-                                let asked_from = window.window_handle();
-                                this.backend
-                                    .update(cx, |b, cx| b.local_core_act(uid, act, asked_from, cx));
-                            });
-                        }),
-                    },
-                ],
-            },
-        );
+        Some((uid, stopped))
     }
+}
+
+/// Ask in `window` before stopping the core on this computer of row `uid`, naming what it holds
+/// unless it is `stopped` already. Its card asks this, and so does the tray (`window::tray`).
+pub(crate) fn ask_stop(
+    backend: Entity<Backend>,
+    uid: u64,
+    stopped: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    ask(
+        backend,
+        uid,
+        stopped,
+        LocalAct::Stop,
+        |name| t!("local_core.ask_stop.title", name = name).to_string(),
+        |_| t!("local_core.ask_stop.body").to_string(),
+        t!("local_core.ask_stop.confirm").to_string(),
+        window,
+        cx,
+    );
+}
+
+/// Ask in `window` before `act`, which stops the core of row `uid`; `title` and `body` are given its
+/// name, and what it holds follows unless it is `stopped` already. Yes does `act`, and a failure is
+/// told in `window`.
+fn ask(
+    backend: Entity<Backend>,
+    uid: u64,
+    stopped: bool,
+    act: LocalAct,
+    title: impl Fn(&str) -> String,
+    body: impl Fn(&str) -> String,
+    yes: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let b: &Backend = backend.read(cx);
+    let name = b
+        .config
+        .servers
+        .iter()
+        .find(|row| row.uid == uid)
+        .map(|row| row.name.clone())
+        .unwrap_or_default();
+    let mut text = vec![body(&name)];
+    if !stopped {
+        text.extend(held_text(b.session.store().core(uid).and_then(exposure)));
+    }
+    confirm(
+        window,
+        cx,
+        Confirm {
+            title: title(&name),
+            body: text.join("\n\n"),
+            buttons: vec![
+                ConfirmBtn {
+                    label: t!("conn.card.cancel").to_string(),
+                    kind: ConfirmKind::Cancel,
+                    on: Rc::new(|_, _| {}),
+                },
+                ConfirmBtn {
+                    label: yes,
+                    kind: ConfirmKind::DangerSolid,
+                    on: Rc::new(move |window, app| {
+                        let asked_from = window.window_handle();
+                        backend.update(app, |b, cx| b.local_core_act(uid, act, asked_from, cx));
+                    }),
+                },
+            ],
+        },
+    );
 }
 
 #[cfg(test)]

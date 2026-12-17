@@ -14,6 +14,10 @@
 //! second launch brings this window up instead of starting beside it. A core that does not stop is
 //! told to the user and goes on running.
 //!
+//! When a core that lives without the terminal is up and the tray icon is shown, the close quits
+//! nothing: the terminal goes into the tray (`window::tray`), and none of the above happens until
+//! the tray's "Quit", which comes back to [`quit`].
+//!
 //! The hook is the window's `on_window_should_close`, which every user close of a main window
 //! already passes through: on Windows the frame's cross (a `window_control_area` hit-test the
 //! platform turns into `WM_CLOSE`), Alt+F4, the system menu and the taskbar; on Linux MoonUI's
@@ -47,9 +51,21 @@ fn remove_window(window: &mut Window, _: &mut App) {
     window.remove_window();
 }
 
-/// Quit for a button that closes the terminal by what it says. Only what the cores on this computer
-/// hold is asked about. It is done in a main window: the one the button is in may go before the cores have stopped.
+/// Close the terminal for a button that says so: into the tray when a core on this computer runs on
+/// there (`window::tray`), or else quit it as [`quit`] does.
 #[cfg(windows)]
+pub(crate) fn close(backend: Entity<Backend>, app: &mut App) {
+    if crate::window::tray::takes_over(&backend, app) {
+        crate::window::tray::hide(&backend, app);
+    } else {
+        quit(backend, app);
+    }
+}
+
+/// Quit for a button that closes the terminal by what it says, the tray's "Quit" among them. Only
+/// what the cores on this computer hold is asked about. It is done in a main window: the one the
+/// button is in may go before the cores have stopped. With no main window open nothing can be
+/// asked, and the terminal quits at once.
 pub(crate) fn quit(backend: Entity<Backend>, app: &mut App) {
     // The terminal is being closed already, or asks about a core that did not stop.
     if backend.read(app).local_cores.leaving() {
@@ -58,7 +74,9 @@ pub(crate) fn quit(backend: Entity<Backend>, app: &mut App) {
     let leave: Leave = |_, app| app.quit();
     let main = backend.read(app).group_windows.values().next().copied();
     let shown = main.map(|main| {
-        main.update(app, |_, window, app| {
+        // Through the window, not its root view: the question opens a dialog on that root, which
+        // must not be leased already.
+        AnyWindowHandle::from(main).update(app, |_, window, app| {
             let at_stake = backend.read(app).local_cores_at_stake();
             if at_stake.is_empty() {
                 stop_then(window, backend.clone(), leave, app);
@@ -153,6 +171,13 @@ pub(crate) fn install(window: &mut Window, backend: Entity<Backend>, cx: &App) {
         }
         let last =
             closes_last_main_window(b.group_windows.values().map(|h| h.window_id()), closing);
+        // A core here runs on: the terminal goes into the tray instead, and nothing is asked or
+        // stopped, since it does not quit. This window closes by itself; the rest go with it.
+        if last && !b.quitting && crate::window::tray::takes_over(&backend, app) {
+            crate::window::tray::hide(&backend, app);
+            return true;
+        }
+        let b = backend.read(app);
         let at_stake = if last && !b.quitting {
             b.local_cores_at_stake()
         } else {

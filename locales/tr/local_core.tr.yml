@@ -78,3 +78,9 @@ local_core.error.bad_key: "Ayarlardaki çekirdek anahtarı okunamıyor. Çekirde
 local_core.error.refused: "Windows buna izin vermedi: %{reason} Yeniden deneyin."
 local_core.error.refused_linux: "Linux buna izin vermedi: %{reason} Yeniden deneyin."
 local_core.error.not_saved: "Terminal ayarları kaydedilemedi: %{reason}. Yeniden deneyin."
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "MoonTerminal'i aç"
+local_core.tray.start: "«%{name}» başlat"
+local_core.tray.stop: "«%{name}» durdur…"
+local_core.tray.quit: "Çık"

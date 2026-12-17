@@ -78,3 +78,9 @@ local_core.error.bad_key: "La clave del núcleo en los ajustes no se puede leer.
 local_core.error.refused: "Windows no lo permitió: %{reason} Inténtalo de nuevo."
 local_core.error.refused_linux: "Linux no lo permitió: %{reason} Inténtalo de nuevo."
 local_core.error.not_saved: "Los ajustes del terminal no se guardaron: %{reason}. Inténtalo de nuevo."
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "Abrir MoonTerminal"
+local_core.tray.start: "Iniciar «%{name}»"
+local_core.tray.stop: "Detener «%{name}»…"
+local_core.tray.quit: "Salir"
