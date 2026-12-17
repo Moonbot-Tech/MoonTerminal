@@ -1,47 +1,55 @@
-/* The Cores tab: core rows, their coins, the read-only tags and a core's detail screen.
+/* The Cores tab: core rows, their coins, status and a core's detail screen.
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
-/* Cores list rows open the core detail screen. */
+/* Keep the status line as wide as the name and balance combined. */
 .core-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--sp-0-5) var(--sp-2);
+    align-items: start;
     cursor: pointer;
 }
 
+.core-row .dot {
+    margin-top: var(--sp-1-5);
+}
+
 .core-row .row-chev {
-    grid-column: 4;
-    grid-row: 1 / span 2;
-    flex: none;
-    align-self: center;
+    grid-column: 3;
+    grid-row: 1;
     color: var(--hint);
     font-size: var(--fs-chevron);
     line-height: 1;
 }
 
-/* Balance and the coin chevron sit under the name, so the metrics stay beside the name. */
-.core-money {
-    grid-column: 2 / span 2;
-    grid-row: 2;
+.core-top {
     display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    min-width: 0;
-    gap: var(--sp-0-5);
+    align-items: baseline;
+    gap: var(--sp-1);
 }
 
-.core-row .balance-figure {
-    text-align: left;
+.core-row .core-name,
+.core-detail .core-name {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: none;
+    overflow: visible;
+    text-overflow: clip;
 }
 
 .core-balance {
     display: flex;
-    flex: 0 1 auto;
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-start;
-    align-self: center;
-    gap: var(--sp-1-5);
-    min-width: 0;
-    text-align: left;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: baseline;
+    gap: var(--sp-1);
+    max-width: 55%;
+    overflow-wrap: anywhere;
+}
+
+.core-row .balance-figure {
+    font-size: var(--fs-caption);
 }
 
 .coin-chev {
@@ -49,7 +57,7 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    align-self: center;
+    align-self: flex-start;
     width: var(--tap);
     height: var(--tap);
     margin: 0;
@@ -113,52 +121,19 @@
     opacity: 0.55;
 }
 
-/* Core row status line: connection state, then the read-only trading tag. */
 .core-sub {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: var(--sp-1-5);
-    row-gap: var(--sp-0-5);
+    grid-column: 2 / -1;
+    margin-top: 0;
+    overflow-wrap: anywhere;
 }
 
-.trade-state {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    white-space: nowrap;
+.core-sub span {
+    display: inline-block;
+    max-width: 100%;
 }
 
-/* Small non-interactive ON / OFF tag: the pill's colours at label size. */
-.tag {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: calc(30 * var(--px));
-    height: var(--sp-4);
-    padding: 0 var(--sp-1-25);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-micro);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    line-height: 1;
-}
-
-.tag.on {
-    border-color: var(--pill-on);
-    color: var(--pill-on);
-    background-color: var(--pill-on-fill);
-}
-
-.tag.off {
-    color: var(--hint);
-}
-
-.tag.unknown {
-    border-style: dashed;
-    color: var(--hint);
+.trading-off {
+    color: var(--warn);
 }
 
 .detail-back {

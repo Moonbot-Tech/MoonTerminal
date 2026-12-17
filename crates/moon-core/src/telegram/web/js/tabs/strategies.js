@@ -124,11 +124,7 @@ function strategyCoreProblem(core) {
     return false;
 }
 
-// Core header: "on N of M" checked strategies, muted at the right, and under it how many the
-// core actually runs once it reports that (MoonBot 7.73 N12: checked is not running). A core
-// that has not reported, or an older station without the field, adds nothing. The two figures
-// stack in two short lines: on one line they took a phone's row and left the core name a few
-// letters, and cores named alike differ only in that name's tail.
+/** Show checked and running counts together. Older stations omit the running state. */
 function strategyGroupSummary(items) {
     var on = 0;
     var total = 0;
@@ -145,12 +141,9 @@ function strategyGroupSummary(items) {
             if (list[j].active === true) running += 1;
         }
     }
-    var sum = el("span", "count num hint strategy-sum");
-    sum.appendChild(el("span", "strategy-sum-line", trf("mini_on_of", { on: on, total: total })));
-    if (reported) {
-        sum.appendChild(el("span", "strategy-sum-line", trf("mini_strategies_running", { n: running })));
-    }
-    return sum;
+    var text = trf("mini_on_of", { on: on, total: total });
+    if (reported) text += " · " + trf("mini_strategies_running", { n: running });
+    return el("span", "sub strategy-sum", text);
 }
 
 function openEditor(core, ids) {
@@ -303,8 +296,7 @@ function idsOf(list) {
     return out;
 }
 
-// The owner's line above a core's folders: start or stop all its strategies (the core's
-// Trading switch, as the Cores tab sends it), and the selection for a group edit.
+/** Switch the core's trading state or select strategies for a group edit. */
 function strategyCoreTools(core) {
     var line = el("div", "strategy-tools");
     if (pickingCore(core)) {
@@ -331,7 +323,7 @@ function strategyCoreTools(core) {
         return line;
     }
     [true, false].forEach(function (turnOn) {
-        var btn = button("cmd chip strategy-run" + (turnOn ? "" : " cmd-danger"), tr(turnOn ? "mini_start_all" : "mini_stop_all"), function () {
+        var btn = button("cmd group-action strategy-run" + (turnOn ? "" : " cmd-danger"), tr(turnOn ? "mini_start_all" : "mini_stop_all"), function () {
             if (commandBusy) return;
             var ask = trf(turnOn ? "mini_strategies_start_confirm" : "mini_strategies_stop_confirm", { core: core.core_name || "" });
             runCommand(ask, "/api/core/switch", { core: core.core, switch: "trading", on: turnOn });
@@ -339,7 +331,7 @@ function strategyCoreTools(core) {
         btn.disabled = commandBusy;
         line.appendChild(btn);
     });
-    line.appendChild(button("cmd text-btn", tr("mini_select"), function () {
+    line.appendChild(button("cmd text-btn group-action", tr("mini_select"), function () {
         picking = { core: core.core, ids: [] };
         paintStrategies();
     }));
@@ -476,6 +468,7 @@ function strategyCoreBody(core, canControl) {
     return box;
 }
 
+/** Rebuild the grouped list, keeping the open editor and scroll position. */
 function paintStrategies() {
     var y = window.pageYOffset || 0;
     // The list column only: the editor's pane beside it is left as it is.
@@ -510,7 +503,7 @@ function paintStrategies() {
             paintStrategies,
             strategyCoreKey,
             strategyCoreLabel,
-            "name grow core-name",
+            "name grow core-name core-full",
             strategyGroupSummary
         );
     }

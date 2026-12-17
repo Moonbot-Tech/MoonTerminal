@@ -318,6 +318,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_cores_online",
     "mini_ping",
     "mini_exch_ping",
+    "report_exchange_menu",
     "mini_cpu",
     "mini_unit_ms",
     "mini_unit_pct",

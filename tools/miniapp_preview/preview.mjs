@@ -165,7 +165,7 @@ const EDIT_OK = { ok: true, error: null, stale: [], invalid: [] };
 /**
  * The strategy editor's read for the asked ids: one strategy is the fixture as it stands; a
  * selection names every strategy (from the Strategies fixture), drops the setting a group does
- * not share and leaves the order size mixed, as the host does for kinds and values that differ.
+ * not share and leaves text, number and checkbox values mixed, as a group read can.
  */
 function strategyParamsReply(raw) {
     let asked = {};
@@ -183,7 +183,7 @@ function strategyParamsReply(raw) {
         ...section,
         fields: section.fields
             .filter((f) => f.name !== "SignalType" && f.name !== "StrategyName")
-            .map((f) => (f.name === "OrderSize" || f.name === "CoinsWhiteList" ? { ...f, value: null } : f)),
+            .map((f) => (["OrderSize", "CoinsWhiteList", "AutoBuy"].includes(f.name) ? { ...f, value: null } : f)),
     }));
     return { ...base, targets, sections };
 }
@@ -2269,8 +2269,23 @@ const SCREENS = [
         });
         await settle(p);
     } },
-    { name: "cores", run: async (p) => { await nav(p, "cores"); } },
-    { name: "cores-group-open", run: async (p) => { await nav(p, "cores"); await openFirstGroup(p, "cores"); } },
+    { name: "cores", run: async (p) => {
+        await nav(p, "cores");
+        await checkGroupLayout(p, "cores");
+    } },
+    { name: "cores-group-open", run: async (p) => {
+        await nav(p, "cores"); await openFirstGroup(p, "cores");
+        await checkGroupLayout(p, "cores");
+    } },
+    { name: "cores-long-name", api: () => {
+        const data = fixture("cores");
+        data.cores[0].name = LONG_CORE;
+        data.cores[0].balance.state = "stale";
+        return { "/api/cores": data };
+    }, run: async (p) => {
+        await nav(p, "cores"); await openFirstGroup(p, "cores");
+        await fullNameProblems(p, ".core-row .core-name");
+    } },
     { name: "core-detail", run: async (p) => {
         await nav(p, "cores"); await openFirstGroup(p, "cores");
         await p.click('section[data-tab="cores"] .core-row'); await settle(p);
@@ -2316,14 +2331,21 @@ const SCREENS = [
     // Row 2 names its strategy, row 6 carries none and is not marked manual (row 1 is manual).
     { name: "trade-sheet-strategy", run: async (p) => { await openTrade(p, 1); } },
     { name: "trade-sheet-unknown", run: async (p) => { await openTrade(p, 5); } },
-    { name: "strategies-open", run: async (p) => { await nav(p, "strategies"); await openFirstGroup(p, "strategies"); } },
+    { name: "strategies-open", run: async (p) => {
+        await nav(p, "strategies"); await openFirstGroup(p, "strategies");
+        await checkGroupLayout(p, "strategies");
+    } },
     // The editor of one strategy, then a draft typed into it.
-    { name: "strategy-editor", run: async (p) => { await openStrategyEditor(p); } },
+    { name: "strategy-editor", run: async (p) => {
+        await openStrategyEditor(p);
+        await checkEditorLayout(p);
+    } },
     // A wide screen keeps the editor beside the tree, as the terminal's Strategies window: no
     // sheet, the open row marked, a setting being typed survives the list's poll, and Close
     // empties the pane.
     { name: "strategy-editor-wide", viewports: [{ width: 1180, height: 820 }, { width: 820, height: 1180 }], run: async (p) => {
         await openStrategyEditor(p);
+        await checkEditorLayout(p);
         const state = await p.evaluate(() => ({
             inPane: !!document.querySelector(".strategy-pane .strategy-form"),
             sheet: !!document.querySelector("#sheet:not([hidden]) .strategy-form"),
@@ -2394,6 +2416,9 @@ const SCREENS = [
     { name: "strategy-editor-group", run: async (p) => {
         await selectFirstFolder(p);
         await p.click(".strategy-edit-picked"); await p.waitForSelector(".strategy-form"); await settle(p);
+        if (!await p.evaluate(() => document.querySelector(".strategy-field-check").indeterminate)) {
+            throw new Error("a mixed checkbox must not look unchecked");
+        }
     } },
     // The core moved the strategy since the read: the save is refused and the drafts stay.
     { name: "strategy-editor-stale", api: {
@@ -2599,6 +2624,72 @@ async function shoot(browser, html, opts, texts) {
     // 500 and 403 are the error and denied screens, 504 the lost-reply (checking) screen. Unknown
     // routes still answer 404.
     return { shots, assets: log.assets, errors: log.errors.filter((e) => !/status of 500|status of 403|status of 404|status of 504/.test(e)) };
+}
+
+/** Catch headers squeezed out by counts, misplaced badges and actions smaller than a finger. */
+async function checkGroupLayout(page, tab) {
+    await page.evaluate((tab) => {
+        const root = document.querySelector(`section[data-tab="${tab}"]`);
+        const head = root.querySelector(".group-head");
+        const name = head.querySelector(".name");
+        const box = name.getBoundingClientRect();
+        if (!box.width || name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1) {
+            throw new Error(`${name.textContent} clipped at ${box.width}px`);
+        }
+        if (tab === "cores") {
+            const badges = [...head.querySelectorAll(".badge")].filter((badge) => badge.getClientRects().length);
+            const expanded = head.getAttribute("aria-expanded") === "true";
+            if (badges.length !== (expanded ? 2 : 1) || badges[0].getBoundingClientRect().top < box.bottom) {
+                throw new Error("only an open exchange shows exclusions under its name");
+            }
+            if (expanded) {
+                const rows = root.querySelectorAll(".core-row");
+                const status = rows[0].querySelector(".core-sub");
+                const balance = rows[0].querySelector(".balance-figure");
+                if (balance.getBoundingClientRect().bottom > status.getBoundingClientRect().top ||
+                    status.textContent.split(" · ").length !== 4 || !status.textContent.includes("6.3")) {
+                    throw new Error("the first trading core needs its balance above status, both pings and CPU");
+                }
+                if (!rows[3].querySelector(".trading-off")) {
+                    throw new Error("a stopped core must show the trading warning");
+                }
+                if (!rows[8].querySelector(".core-sub").textContent.endsWith("—") || rows[8].querySelector(".trading-off")) {
+                    throw new Error("unknown trading must show a neutral dash");
+                }
+            }
+        } else {
+            const summary = head.querySelector(".strategy-sum");
+            if (summary.getBoundingClientRect().top < box.bottom || !summary.textContent.includes(" · ")) {
+                throw new Error("strategy counts must share a caption below the name");
+            }
+        }
+        const actions = root.querySelectorAll(".mass-pair button, .strategy-tools button");
+        if (actions.length !== (tab === "cores" ? 4 : 3)) throw new Error("missing group actions");
+        for (const action of actions) {
+            if (action.getBoundingClientRect().height < 44 || parseFloat(getComputedStyle(action).borderTopWidth)) {
+                throw new Error(`${action.textContent} must be borderless and at least 44px tall`);
+            }
+        }
+    }, tab);
+}
+
+/** A phone field fills the line below its label, while the tablet keeps both cells side by side. */
+async function checkEditorLayout(page) {
+    await page.evaluate(() => {
+        const field = document.querySelector('.strategy-field-input[aria-label="OrderSize"]');
+        const row = field.closest("tr");
+        const name = row.querySelector(".strategy-field-name");
+        const label = name.getBoundingClientRect();
+        const input = field.getBoundingClientRect();
+        if (window.innerWidth < 720) {
+            if (input.top < label.bottom || input.width < row.clientWidth * 0.85 ||
+                getComputedStyle(name).fontFamily !== getComputedStyle(document.body).fontFamily) {
+                throw new Error("phone field must fill the row below a UI-font label");
+            }
+        } else if (input.left < label.right || input.top >= label.bottom) {
+            throw new Error("tablet must keep the two editor columns");
+        }
+    });
 }
 
 /** Open the Strategies tab's first core and the editor of its first strategy. */

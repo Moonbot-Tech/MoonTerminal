@@ -11,6 +11,31 @@
     white-space: nowrap;
 }
 
+/* Shared by the all-cores switches and the strategy group's start, stop and select actions. */
+.group-action {
+    min-height: var(--group-tap);
+    padding: 0 var(--sp-1);
+    color: var(--accent);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.group-action.cmd-danger {
+    color: var(--danger);
+}
+
+.group-action:disabled {
+    opacity: .6;
+    cursor: default;
+}
+
+.group-action:enabled:hover,
+.group-action:enabled:active {
+    background: var(--tint);
+    border-radius: var(--r-ctl);
+}
+
 .chip {
     min-height: var(--tap);
     min-width: var(--tap);
