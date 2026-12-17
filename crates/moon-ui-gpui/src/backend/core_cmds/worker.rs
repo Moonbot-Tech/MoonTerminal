@@ -526,53 +526,55 @@ fn run_request(
                 }
                 Err(error) => fail(cmd, ssh_failure(error), emit),
             },
-            // Refused before the switch: once the core is on the new exchange, MoonProto has to be
-            // brought up at an address this terminal can give it.
-            CmdArgs::Exchange(_) if host.is_none() => fail(
-                cmd,
-                CmdError::Refused("the core's address is not an IPv4 address".into()),
-                emit,
-            ),
-            CmdArgs::Exchange(name) => match (runner.select_exchange(&located.dir, &name), host) {
-                (Ok(()), Some(host)) => {
-                    emit(Event::ExchangeSwitched);
-                    // The exchange comes with MoonProto settings of its own — none for a fresh
-                    // one, another key for one configured before. They are brought up at the
-                    // address this terminal reaches the core at, and the key goes to its row.
-                    match runner.moonproto_after_switch(&located.dir, &name, host, port) {
-                        Ok(key) => emit(Event::ExchangeKey(key)),
-                        // The server answered the switch: a wait that ran out or a core that
-                        // handed back no key is the core's answer, not a lost connection, and
-                        // the session and the location it found stay.
-                        Err(error) => {
-                            return fail(
-                                cmd,
-                                CmdError::Refused(format!(
-                                    "the core switched exchange, but its MoonProto did not come \
+            CmdArgs::Exchange(name) => {
+                // Refused before the switch: once the core is on the new exchange, MoonProto has
+                // to be brought up at an address this terminal can give it.
+                let Some(host) = host else {
+                    return fail(
+                        cmd,
+                        CmdError::Refused("the core's address is not an IPv4 address".into()),
+                        emit,
+                    );
+                };
+                match runner.select_exchange(&located.dir, &name) {
+                    Ok(()) => {
+                        emit(Event::ExchangeSwitched);
+                        // The exchange comes with MoonProto settings of its own — none for a fresh
+                        // one, another key for one configured before. They are brought up at the
+                        // address this terminal reaches the core at, and the key goes to its row.
+                        match runner.moonproto_after_switch(&located.dir, &name, host, port) {
+                            Ok(key) => emit(Event::ExchangeKey(key)),
+                            // The server answered the switch: a wait that ran out or a core that
+                            // handed back no key is the core's answer, not a lost connection, and
+                            // the session and the location it found stay.
+                            Err(error) => {
+                                return fail(
+                                    cmd,
+                                    CmdError::Refused(format!(
+                                        "the core switched exchange, but its MoonProto did not come \
                                      up: {error:#}"
-                                )),
-                                emit,
-                            );
-                        }
-                    }
-                    match runner.status(&located.dir) {
-                        Ok(status) => {
-                            emit(Event::Status(status));
-                            match runner.exchanges(&located.dir) {
-                                Ok(exchanges) => {
-                                    emit(Event::Exchanges(exchanges));
-                                    done(cmd, emit)
-                                }
-                                Err(error) => fail(cmd, ssh_failure(error), emit),
+                                    )),
+                                    emit,
+                                );
                             }
                         }
-                        Err(error) => fail(cmd, ssh_failure(error), emit),
+                        match runner.status(&located.dir) {
+                            Ok(status) => {
+                                emit(Event::Status(status));
+                                match runner.exchanges(&located.dir) {
+                                    Ok(exchanges) => {
+                                        emit(Event::Exchanges(exchanges));
+                                        done(cmd, emit)
+                                    }
+                                    Err(error) => fail(cmd, ssh_failure(error), emit),
+                                }
+                            }
+                            Err(error) => fail(cmd, ssh_failure(error), emit),
+                        }
                     }
+                    Err(error) => fail(cmd, ssh_failure(error), emit),
                 }
-                (Err(error), _) => fail(cmd, ssh_failure(error), emit),
-                // Never reached: a missing address is refused by the arm above.
-                (Ok(()), None) => invalid_args(cmd, emit),
-            },
+            }
             _ => invalid_args(cmd, emit),
         },
         Cmd::ApiKeys => match args {

@@ -231,6 +231,16 @@ impl ConnectWizardView {
         }
     }
 
+    /// Whether the new-core install starts on ready settings — the demo's or a settings archive's —
+    /// so its login is part of the install and no keys step comes: the install's own word while
+    /// the backend holds one, the start screen's choice before that.
+    fn ready_settings_install(&self, cx: &App) -> bool {
+        match self.backend.read(cx).core_new.as_ref() {
+            Some(job) => job.demo || job.archive,
+            None => self.demo || self.archive.is_some(),
+        }
+    }
+
     /// Show in the theme picker what the terminal runs with: a pick that was refused or not saved, or
     /// a Settings save made meanwhile, must not leave a value on screen that is not in effect.
     /// The theme names follow the language they are shown in.
