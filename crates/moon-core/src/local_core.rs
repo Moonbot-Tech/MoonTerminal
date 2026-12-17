@@ -53,7 +53,7 @@ mod sys;
 #[path = "local_core/sys_other.rs"]
 mod sys;
 #[cfg(windows)]
-use files::{decode_hex, install_files, remove_files, write_key};
+use files::{install_files, remove_files, write_key};
 
 /// The core's program at the root of its package and folder.
 #[cfg(windows)]

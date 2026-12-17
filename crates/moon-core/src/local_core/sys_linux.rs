@@ -6,7 +6,8 @@
 //! and no swap) runs as root, behind one prompt for the administrator's password (`pkexec`). That
 //! gives the core its system service `moonbot@<folder>.service`, the `mb` command, the core's own
 //! updates and its MoonProto restart, as a server has them. The same run lets the installing user
-//! start and stop that one service without a password from then on (a polkit rule); a new key, the
+//! start and stop that one service, and nothing more, without a password from then on (a polkit
+//! rule); a new key, the
 //! start with the computer and the deletion ask for the password again, as each is root's.
 //!
 //! The core's folder is root's, so the terminal keeps a record of each core it installed (its
@@ -99,7 +100,7 @@ install)
         "        action.lookup(\"unit\") == \"$js_unit\" &&" \
         "        subject.user == \"$user\") {" \
         '        var verb = action.lookup("verb");' \
-        '        if (verb == "start" || verb == "stop" || verb == "restart") {' \
+        '        if (verb == "start" || verb == "stop") {' \
         '            return polkit.Result.YES;' \
         '        }' \
         '    }' \

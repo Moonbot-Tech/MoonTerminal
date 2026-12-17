@@ -57,11 +57,11 @@ use windows_sys::Win32::System::Services::{
     CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
     QueryServiceConfigW, QueryServiceStatusEx, SC_ACTION, SC_ACTION_RESTART, SC_HANDLE,
     SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_ALL_ACCESS,
-    SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
-    SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_PRESHUTDOWN_INFO,
-    SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO,
-    SERVICE_DEMAND_START, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
-    SERVICE_NO_CHANGE, SERVICE_PRESHUTDOWN_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION,
+    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_PRESHUTDOWN_INFO,
+    SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONTROL_STOP, SERVICE_DEMAND_START,
+    SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_NO_CHANGE,
+    SERVICE_PRESHUTDOWN_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
     SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
     SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
     SERVICE_WIN32_OWN_PROCESS, SetServiceObjectSecurity, StartServiceW,
@@ -75,7 +75,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use zeroize::Zeroizing;
 
-use super::{Error, Holder, LocalCore, MARKER, PROGRAM, Package, STOP_TIMEOUT, Status, decode_hex};
+use super::{Error, Holder, LocalCore, MARKER, PROGRAM, Package, STOP_TIMEOUT, Status};
 use crate::config::paths;
 
 /// Windows reports a program it could not start through the start itself, not an exit code.
@@ -126,7 +126,10 @@ enum Request {
 #[derive(Serialize, Deserialize)]
 enum Source {
     File(PathBuf),
-    Url { url: String, sha256: Option<String> },
+    Url {
+        url: String,
+        sha256: Option<[u8; 32]>,
+    },
 }
 
 /// What an install made.
@@ -164,7 +167,7 @@ pub(super) fn install(
         Package::File(path) => Source::File(std::path::absolute(path)?),
         Package::Url { url, sha256 } => Source::Url {
             url: url.to_owned(),
-            sha256: sha256.map(|sum| sum.iter().map(|byte| format!("{byte:02x}")).collect()),
+            sha256,
         },
     };
     let request = Request::Install {
@@ -407,15 +410,12 @@ fn serve(request: Request, shared: &Path) -> Answer {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 read => Some(read?),
             };
-            let sha256 = match &package {
-                Source::Url {
-                    sha256: Some(hex), ..
-                } => Some(decode_hex(hex).ok_or(Error::WrongChecksum)?),
-                _ => None,
-            };
             let package = match &package {
                 Source::File(path) => Package::File(path),
-                Source::Url { url, .. } => Package::Url { url, sha256 },
+                Source::Url { url, sha256 } => Package::Url {
+                    url,
+                    sha256: *sha256,
+                },
             };
             let (core, key) = super::install_files(&root, package, settings.as_deref(), &reserved)?;
             if let Err(e) = register(core.dir(), &user) {
@@ -806,8 +806,7 @@ impl Service {
         Ok(service)
     }
 
-    /// Let the service start with the computer, after the system's own services (the core has
-    /// nothing to do before the network is up), or only when it is started.
+    /// Let the service start with the computer, or only when it is started.
     fn starts_with_system(&self, on: bool) -> io::Result<()> {
         let start = if on {
             SERVICE_AUTO_START
@@ -833,10 +832,7 @@ impl Service {
         if changed == 0 {
             return Err(io::Error::last_os_error());
         }
-        let delayed = SERVICE_DELAYED_AUTO_START_INFO {
-            fDelayedAutostart: i32::from(on),
-        };
-        self.configure(SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &delayed)
+        Ok(())
     }
 
     /// Set the optional configuration `level` to `info`.

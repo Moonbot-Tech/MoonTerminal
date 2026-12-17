@@ -985,14 +985,10 @@ pub fn local_cores_dir() -> PathBuf {
     local_cores_named("cores")
 }
 
-/// Where the cores installed from a development package (`MOON_LOCAL_CORE_PACKAGE`) go: apart from
-/// a user's, and on Windows just as locked.
+/// Where the Windows cores installed from a development package (`MOON_LOCAL_CORE_PACKAGE`) go:
+/// apart from a user's, and just as locked. A Linux core installs only as a server's does.
 pub fn local_dev_cores_dir() -> PathBuf {
-    if cfg!(windows) {
-        local_cores_named("cores-dev")
-    } else {
-        data_dir().join("cores")
-    }
+    local_cores_named("cores-dev")
 }
 
 /// The folder `name` of the terminal's cores, beside [`local_cores_dir`].

@@ -128,19 +128,6 @@ pub(super) fn fill(
     Ok((core, key))
 }
 
-/// 64 hex digits as the 32 bytes they spell.
-pub(super) fn decode_hex(hex: &str) -> Option<[u8; 32]> {
-    let digit = |c: u8| char::from(c).to_digit(16);
-    let mut bytes = [0; 32];
-    if hex.len() != 64 {
-        return None;
-    }
-    for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-        *byte = u8::try_from(digit(pair[0])? * 16 + digit(pair[1])?).ok()?;
-    }
-    Some(bytes)
-}
-
 /// Leave `key` for the core in `dir` to take in at its next start, and record its port.
 pub(super) fn write_key(dir: &Path, key: &str) -> Result<(), Error> {
     let packet = ConnectionPacket::parse(key).ok_or(Error::BadKey)?;

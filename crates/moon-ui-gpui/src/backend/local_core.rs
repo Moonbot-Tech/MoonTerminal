@@ -62,6 +62,10 @@ const PACKAGE_ENV: &str = "MOON_LOCAL_CORE_PACKAGE";
 
 /// The development package, when one is named.
 fn development_package() -> Option<PathBuf> {
+    // A Linux core installs only from its published package, as a server's does.
+    if !cfg!(windows) {
+        return None;
+    }
     std::env::var_os(PACKAGE_ENV).map(PathBuf::from)
 }
 
