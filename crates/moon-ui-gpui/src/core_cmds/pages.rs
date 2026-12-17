@@ -178,7 +178,8 @@ pub(super) enum Kind {
     Address,
     Update,
     NoLogin,
-    NotOurs,
+    /// The core has no command wrapper, so its settings cannot be changed from here.
+    NoWrapper,
     Egress,
 }
 

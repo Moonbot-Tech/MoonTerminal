@@ -38,14 +38,20 @@ fn login_error() -> CoreStatus {
     }
 }
 
-/// Reordering these branches could offer reconfiguration before identity or login is known.
+/// Reordering these branches could offer reconfiguration before identity or login is known, and
+/// reading the marker again would grey every core MoonBot's own installer put on a server.
 #[test]
-fn menu_form_covers_login_checking_ours_and_hand() {
+fn menu_form_follows_login_location_and_the_wrapper() {
     assert_eq!(menu_form(false, None), MenuForm::NoLogin);
     assert_eq!(menu_form(false, Some(&located(true))), MenuForm::NoLogin);
     assert_eq!(menu_form(true, None), MenuForm::Checking);
-    assert_eq!(menu_form(true, Some(&located(true))), MenuForm::Ours);
-    assert_eq!(menu_form(true, Some(&located(false))), MenuForm::Hand);
+    assert_eq!(menu_form(true, Some(&located(true))), MenuForm::Managed);
+    assert_eq!(menu_form(true, Some(&located(false))), MenuForm::Managed);
+    let no_mb = Located {
+        has_mb: false,
+        ..located(true)
+    };
+    assert_eq!(menu_form(true, Some(&no_mb)), MenuForm::NoWrapper);
 }
 
 /// A status event must feed both the Connections card and the Status page's terminal phase.
@@ -215,6 +221,46 @@ fn address_save_failure_survives_late_worker_done() {
         facts.phases.get(&Cmd::MoonProtoAddress),
         Some(CmdPhase::Failed(CmdError::Ssh(reason))) if reason == "save failed"
     ));
+}
+
+/// The exchange's key reaches the row only from the worker of the endpoint it was made for, and a
+/// row that could not take it keeps the switch failed past the worker's own Done.
+#[test]
+fn exchange_key_reaches_the_row_only_from_its_endpoint() {
+    let mut state = CoreCmdsState::default();
+    state
+        .facts
+        .insert(7, core_facts("203.0.113.7:22".into(), 3302));
+    state.workers.insert(7, command_worker("203.0.113.7", 3302));
+    let mut reconnect = Vec::new();
+    let key = || worker::Event::ExchangeKey(Zeroizing::new("TEST_EXCHANGE_KEY".into()));
+
+    let effects = state.apply_event(
+        7,
+        1,
+        key(),
+        Some(("203.0.113.7".into(), 3302)),
+        &mut reconnect,
+    );
+    assert_eq!(
+        effects.exchange_key.as_deref().map(String::as_str),
+        Some("TEST_EXCHANGE_KEY")
+    );
+    let effects = state.apply_event(
+        7,
+        1,
+        key(),
+        Some(("203.0.113.7".into(), 5502)),
+        &mut reconnect,
+    );
+    assert!(effects.exchange_key.is_none());
+
+    let facts = state.facts.get_mut(&7).unwrap();
+    facts.phases.insert(
+        Cmd::SwitchExchange,
+        CmdPhase::Failed(CmdError::Refused("not saved".into())),
+    );
+    assert!(!facts.apply(worker::Event::Phase(Cmd::SwitchExchange, CmdPhase::Done)));
 }
 
 /// Build a worker pinned to one SSH host and MoonProto port.

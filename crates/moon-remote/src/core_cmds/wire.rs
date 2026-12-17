@@ -198,8 +198,6 @@ pub enum Cmd {
 /// Why a located core cannot perform a requested command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// Reconfiguration is restricted to instances installed by MoonTerminal.
-    NotOurs,
     /// The core has no executable command wrapper.
     NoMb,
 }
@@ -378,19 +376,13 @@ pub fn gunzip_log_day(gzip: &[u8]) -> Result<Vec<u8>, LogDayUnusable> {
     Ok(day)
 }
 
-/// Refuse commands that the located installation is not allowed to perform.
+/// Refuse commands that the located installation cannot perform.
+///
+/// Who installed the core does not matter: MoonBot's own installer and this crate put the same
+/// package and service on the server, so a core whose command wrapper is there takes every
+/// command the terminal manages a core with. The installation marker ([`Located::ours`]) only
+/// tells which files and firewall rules removing the core may take with it.
 pub fn gate(located: &Located, cmd: Cmd) -> Result<(), Refusal> {
-    if matches!(
-        cmd,
-        Cmd::SwitchExchange
-            | Cmd::ApiKeys
-            | Cmd::ConnectionKey
-            | Cmd::MoonProtoAddress
-            | Cmd::UpdateCore
-    ) && !located.ours
-    {
-        return Err(Refusal::NotOurs);
-    }
     if matches!(
         cmd,
         Cmd::Status
@@ -399,6 +391,7 @@ pub fn gate(located: &Located, cmd: Cmd) -> Result<(), Refusal> {
             | Cmd::ApiKeys
             | Cmd::ConnectionKey
             | Cmd::MoonProtoAddress
+            | Cmd::UpdateCore
     ) && !located.has_mb
     {
         return Err(Refusal::NoMb);

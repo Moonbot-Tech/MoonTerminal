@@ -1115,13 +1115,10 @@ impl CoreCmdsView {
     }
 }
 
-/// Cached installation identity drives availability; an explicit missing-login error has its own page.
+/// The cached location drives availability, read the way the core menu reads it; an explicit
+/// missing-login error has its own page.
 fn form(facts: &CoreFacts) -> MenuForm {
-    match facts.located.as_ref() {
-        Some(located) if located.ours => MenuForm::Ours,
-        Some(_) => MenuForm::Hand,
-        None => MenuForm::Checking,
-    }
+    crate::backend::core_cmds::menu_form(true, facts.located.as_ref())
 }
 
 /// Read the IP part of the backend's SSH display address for session/admin login lookup.

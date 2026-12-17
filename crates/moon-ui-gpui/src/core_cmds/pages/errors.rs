@@ -1,4 +1,5 @@
-//! Errors supersede cached success; installation refusals and missing login remain distinct.
+//! Errors supersede cached success; a core without its command wrapper and a missing login
+//! remain distinct.
 
 use super::*;
 use crate::backend::core_cmds::CmdError;
@@ -15,7 +16,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Option<Page> {
     let error = match phase(facts, view) {
         CmdPhase::Failed(_) if matches!(view.confirm, Some(Confirm::Service(_))) => None,
         CmdPhase::Failed(error) => Some(error),
-        _ if view.form == MenuForm::Hand
+        _ if view.form == MenuForm::NoWrapper
             && matches!(
                 view.cmd,
                 Cmd::SwitchExchange
@@ -25,7 +26,12 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Option<Page> {
                     | Cmd::UpdateCore
             ) =>
         {
-            Some(&CmdError::NotOurs)
+            let mut page = Page::new(Kind::NoWrapper, title(view.cmd));
+            page.body = vec![
+                Block::Text(t!("core_cmds.error.no_mb").to_string()),
+                Block::Text(t!("core_cmds.error.no_mb_more").to_string()),
+            ];
+            return Some(page);
         }
         _ => None,
     }?;
@@ -43,14 +49,6 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Option<Page> {
             t!("core_cmds.error.no_core_why").to_string(),
             false,
         ),
-        CmdError::NotOurs => {
-            page.kind = Kind::NotOurs;
-            page.body = vec![
-                Block::Text(t!("core_cmds.error.refused").to_string()),
-                Block::Text(t!("core_cmds.error.refused_more").to_string()),
-            ];
-            return Some(page);
-        }
         CmdError::Timeout => (
             Tone::Warn,
             t!(

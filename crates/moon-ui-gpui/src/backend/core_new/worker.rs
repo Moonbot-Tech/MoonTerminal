@@ -12,6 +12,7 @@ use moon_remote::script::Privilege;
 use moon_remote::setup::{self, FirstAccess};
 use moon_remote::ssh::{Conn, Target};
 use rust_i18n::t;
+use zeroize::Zeroizing;
 
 use super::{Event, NewPhase};
 
@@ -35,6 +36,12 @@ pub(crate) struct NewForm {
     /// Start the core on MoonBot's demo settings: it logs in to MoonBot's demo exchange account by
     /// itself, in the emulator, so the install goes on to the connection without asking for keys.
     pub(crate) demo: bool,
+    /// A settings archive saved in MoonBot ("Get settings"), read from this file: the core starts
+    /// on that configuration and logs in with the keys it carries, so — as on a demo install — the
+    /// install goes on to the connection without asking for keys. It is how a core comes back on
+    /// a server whose system was reinstalled, at its old address and port. Never together with
+    /// `demo`.
+    pub(crate) archive: Option<std::path::PathBuf>,
     /// Turn the server's password logins off once the core is installed. Behind a password login
     /// the terminal's own key is authorized and proven first ([`key_only::close_after_password`]).
     pub(crate) close_password: bool,
@@ -154,9 +161,10 @@ pub(super) fn run(
         let result = match (&command, dir.as_deref()) {
             (NewCommand::Install { egress }, None) => match install(&mut form, *egress, &send) {
                 Ok(done) => {
-                    // A demo core is past its login already: nothing is asked of the user.
-                    let connected = if form.demo {
-                        connect_demo(&form, &done, &send)
+                    // A core started on ready settings — the demo's or the user's archive — is
+                    // on its way to its login already: nothing is asked of the user.
+                    let connected = if form.demo || form.archive.is_some() {
+                        connect_on_settings(&form, &done, &send)
                     } else {
                         Ok(())
                     };
@@ -238,25 +246,40 @@ fn install(
     egress: Option<std::net::Ipv4Addr>,
     send: &dyn Fn(Event),
 ) -> Result<String, Installing> {
+    // Read before the login: a file that cannot be read leaves the server untouched. It carries
+    // the exchange API keys, so the buffer is wiped once the install has it.
+    let archive = match &form.archive {
+        Some(path) => Some(Zeroizing::new(std::fs::read(path).map_err(|e| {
+            Installing::Nothing(anyhow::anyhow!("read {}: {e}", path.display()))
+        })?)),
+        None => None,
+    };
     let (conn, privilege) = login(form).map_err(Installing::Nothing)?;
     send(Event::Line(
-        if form.demo {
+        if archive.is_some() {
+            t!("connect_wizard.line.downloading_archive")
+        } else if form.demo {
             t!("connect_wizard.line.downloading_demo")
         } else {
             t!("connect_wizard.line.downloading")
         }
         .to_string(),
     ));
+    let settings = match archive.as_deref() {
+        Some(archive) => Some(archive.as_slice()),
+        None => form.demo.then_some(core_new::DEMO_SETTINGS),
+    };
     let installed = core_new::install(
         &conn,
         &privilege,
         &form.dir,
         form.proto_port,
         core_move::RELEASE_PACKAGE,
-        form.demo.then_some(core_new::DEMO_SETTINGS),
+        settings,
         egress,
     )
     .map_err(Installing::Nothing)?;
+    drop(archive);
     // Before the install line: the swap came first, before the core's first start.
     if let Some(line) = swap_line(&installed.swap) {
         send(Event::Line(line));
@@ -298,10 +321,13 @@ fn install(
     }
 }
 
-/// Connect a demo core: turn on MoonProto for the exchange its demo settings selected, hand the
-/// key to the backend and wait for the login those settings started to settle. The exchange is
-/// left as the settings have it — the demo account's keys belong to it.
-fn connect_demo(form: &NewForm, dir: &str, send: &dyn Fn(Event)) -> anyhow::Result<()> {
+/// Connect a core started on ready settings — the demo's or the user's archive: turn on MoonProto
+/// for the exchange the settings selected, hand the key to the backend and wait for the login
+/// those settings started to settle. The exchange is left as the settings have it — the keys they
+/// carry belong to it. An exchange whose MoonProto the archive already had set up for this address
+/// keeps its key (`--setup-moonproto` without `--rotate-key`), so a row that holds that key finds
+/// its core again.
+fn connect_on_settings(form: &NewForm, dir: &str, send: &dyn Fn(Event)) -> anyhow::Result<()> {
     let (conn, privilege) = login(form)?;
     let key = core_new::setup_moonproto(&conn, &privilege, dir, form.public_ip, form.proto_port)?;
     send(Event::Line(

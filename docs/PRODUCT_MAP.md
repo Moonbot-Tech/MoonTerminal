@@ -226,7 +226,9 @@ cannot be picked and says why before anything is downloaded. On Windows the card
 Windows package is published; there is no core for macOS. On the way to any new core the wizard offers to connect
 an AI application found on this computer. The wizard also installs a new core
 on a rented Linux server — optionally in Demo mode: Moonbot's demo account in the emulator, no
-exchange keys of the user's needed, keys can be added later — moves a core onto one, or connects
+exchange keys of the user's needed, keys can be added later; or from a settings archive saved in
+Moonbot, which brings a core back onto a reinstalled server at its old address and port and reuses
+the core's row when the key matches — moves a core onto one, or connects
 a running Linux core over SSH by selecting its instance, or an existing Moonbot core by its key, step by step (port, Moon Proto window, key); a new core's
 install or a move offers to turn off the server's password login (ticked by default) — behind
 a password login it first puts this terminal's key on the server and checks it, and server
@@ -234,9 +236,11 @@ commands then log in with that key. A core on a Linux server (a
 non-loopback literal IPv4 address) has server commands on its right-click menu: status, retry the
 exchange login, log, restart/stop/start its service, its outgoing IP (which of the server's
 addresses it reaches the exchange from; systemd 255+, picked as well on the new-core check screen
-and typed on the move's server step), and — only for a core MoonTerminal installed —
-change exchange, API keys (the page names the public key in use), show or change the connection
-key, MoonProto address, update; without a server
+and typed on the move's server step), and — for any core that has its command line (`mb`),
+whoever installed it, MoonTerminal or Moonbot's own installer — change exchange (the core's row
+follows the connection key the new exchange hands back), API keys (the page names the public key in
+use), show or change the connection key, MoonProto address (the new port is let through ufw; a rule
+the terminal did not make stays), update; without a server
 login the menu offers to add one; when the server's status reports a failed exchange login, the
 core's card shows a banner with Retry. The connection key of any connected core is changed
 from its card: the terminal makes the new key and keeps the old one until the core accepts it.

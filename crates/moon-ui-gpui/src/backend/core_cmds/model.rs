@@ -14,8 +14,10 @@ use zeroize::Zeroizing;
 /// The command menu's form for the current login and location knowledge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuForm {
-    Ours,
-    Hand,
+    /// The core has its command wrapper: every command, whoever installed the core.
+    Managed,
+    /// The core has no command wrapper (`mb`): only the service-level commands.
+    NoWrapper,
     NoLogin,
     /// A login exists but no `Located` value has been cached yet.
     Checking,
@@ -36,7 +38,6 @@ pub(crate) enum StreamPortState {
 pub(crate) enum CmdError {
     Ssh(String),
     NoCore { port: u16 },
-    NotOurs,
     Refused(String),
     Timeout,
 }
@@ -238,14 +239,16 @@ pub(crate) struct CoreCmdsState {
     pub day_rev: u64,
 }
 
-/// Choose the menu form from login presence and the cached installation identity.
+/// Choose the menu form from login presence and the cached location. The command wrapper decides,
+/// not the installation marker: MoonBot's own installer and the terminal's put the same package
+/// and service on the server.
 pub(crate) fn menu_form(has_login: bool, located: Option<&Located>) -> MenuForm {
     if !has_login {
         return MenuForm::NoLogin;
     }
     match located {
         None => MenuForm::Checking,
-        Some(located) if located.ours => MenuForm::Ours,
-        Some(_) => MenuForm::Hand,
+        Some(located) if located.has_mb => MenuForm::Managed,
+        Some(_) => MenuForm::NoWrapper,
     }
 }

@@ -650,9 +650,11 @@ fn locate_reports_none() {
     assert_eq!(stdout(&output), "LOCATE_NONE=1\n");
 }
 
-/// Broadening the unmarked `mb` allowlist would let a hand-installed core be reconfigured.
+/// A core MoonBot's own installer put on the server has no marker and must take the terminal's
+/// management commands; anything else — a key rotation that would cut off its other terminals, a
+/// command with extra words — stays refused.
 #[test]
-fn unmarked_core_allows_key_export_but_refuses_reconfiguration() {
+fn unmarked_core_takes_the_terminals_commands_and_nothing_else() {
     let Some(sandbox) = Sandbox::new() else {
         return;
     };
@@ -660,17 +662,89 @@ fn unmarked_core_allows_key_export_but_refuses_reconfiguration() {
     sandbox.executable(&dir.join("mb"), "#!/bin/sh\nexit 0\n");
     let dir = sandbox.posix(&dir);
 
-    for allowed in ["--status", "--retry-login", "--moonProtoKey"] {
-        assert_ok(&sandbox.run(&["mb", &dir, allowed]));
+    for allowed in [
+        &["--status"][..],
+        &["--retry-login"],
+        &["--moonProtoKey"],
+        &["--exchanges"],
+        &["--exchange", "binance-futures"],
+        &["--set-api-keys"],
+        &[
+            "--setup-moonproto",
+            "--host",
+            "203.0.113.11",
+            "--port",
+            "3305",
+        ],
+    ] {
+        let mut args = vec!["mb", dir.as_str()];
+        args.extend_from_slice(allowed);
+        assert_ok(&sandbox.run(&args));
     }
+    for refused in [
+        &["--moonProtoKey", "--rotate-key"][..],
+        &[
+            "--setup-moonproto",
+            "--host",
+            "203.0.113.11",
+            "--port",
+            "3305",
+            "--rotate-key",
+        ],
+        &["--setup-moonproto", "--rotate-key"],
+        &["--exchange"],
+        &["--exchange", "a", "b"],
+        &["--set-api-keys", "--file", "/etc/shadow"],
+        &["--unknown"],
+    ] {
+        let mut args = vec!["mb", dir.as_str()];
+        args.extend_from_slice(refused);
+        assert!(!sandbox.run(&args).status.success(), "{refused:?}");
+    }
+}
+
+/// A port change of a core the script did not install admits the new port and leaves the
+/// firewall's existing rules alone; writing a marker there would make remove delete the folder.
+#[test]
+fn retarget_of_an_unmarked_core_opens_the_new_port_and_deletes_nothing() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("moonbot-a");
+    sandbox.executable(&dir.join("MoonBot"), "#!/bin/sh\nexit 0\n");
+    let dir_text = sandbox.posix(&dir);
+    sandbox.answer("ufw_active", "1\n");
+    let user_rules = [
+        "3302/udp ALLOW IN Anywhere\n",
+        "3302/udp (v6) ALLOW IN Anywhere (v6)\n",
+    ];
+    sandbox.answer("ufw_rules", &user_rules.concat());
+
+    let output = sandbox.run(&["retarget", &dir_text, "3305"]);
+
+    assert_ok(&output);
+    assert_eq!(stdout(&output), "RETARGET_OK=3305\n");
+    assert!(!dir.join(".moonterminal-move").exists());
+    let rules = sandbox.read(&sandbox.root.join("ufw_rules"));
+    for rule in user_rules {
+        assert!(rules.contains(rule), "{rules}");
+    }
+    assert!(rules.contains(&format!("3305/udp ALLOW IN Anywhere # MoonBot {dir_text}")));
+    assert!(rules.contains(&format!(
+        "3305/udp (v6) ALLOW IN Anywhere (v6) # MoonBot {dir_text}"
+    )));
     assert!(
         !sandbox
-            .run(&["mb", &dir, "--moonProtoKey", "--rotate-key"])
-            .status
-            .success()
+            .read(&sandbox.root.join("ufw_calls"))
+            .contains("delete"),
+        "no rule may be deleted"
     );
-    let refused = sandbox.run(&["mb", &dir, "--exchange", "X"]);
-    assert!(!refused.status.success());
+
+    // A folder that holds no core is refused before the firewall is touched.
+    let empty = sandbox.posix(&sandbox.instance("not-a-core"));
+    let calls = sandbox.read(&sandbox.root.join("ufw_calls"));
+    assert!(!sandbox.run(&["retarget", &empty, "3306"]).status.success());
+    assert_eq!(sandbox.read(&sandbox.root.join("ufw_calls")), calls);
 }
 
 /// An instance whose wrapper leaves a trace when it runs, which here means running as root.

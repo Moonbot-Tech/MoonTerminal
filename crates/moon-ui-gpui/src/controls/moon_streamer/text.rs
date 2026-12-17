@@ -175,7 +175,6 @@ pub(crate) fn port_line(
             match error {
                 CmdError::Ssh(_) | CmdError::Timeout => t!("core_cmds.error.ssh"),
                 CmdError::NoCore { port } => t!("core_cmds.error.no_core", port = port),
-                CmdError::NotOurs => t!("core_cmds.error.refused"),
                 CmdError::Refused(reason) => t!("core_cmds.error.failed", reason = reason),
             },
         ),

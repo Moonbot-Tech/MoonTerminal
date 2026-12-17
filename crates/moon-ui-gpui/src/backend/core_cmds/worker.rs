@@ -29,6 +29,10 @@ pub(crate) enum Event {
     Key(Zeroizing<String>),
     Exchanges(Vec<Exchange>),
     ExchangeSwitched,
+    /// The connection key of the exchange the core switched to. MoonBot keeps MoonProto settings
+    /// per exchange, so an exchange configured before brings its own key back: the backend points
+    /// the core's row at it, or this terminal would lose the core.
+    ExchangeKey(Zeroizing<String>),
     AddressChanged {
         host: String,
         port: u16,
@@ -86,6 +90,15 @@ pub(crate) trait Runner {
     fn exchanges(&self, dir: &str) -> anyhow::Result<Vec<Exchange>>;
     /// Select an exchange by its core identifier.
     fn select_exchange(&self, dir: &str, name: &str) -> anyhow::Result<()>;
+    /// Wait until the switch to exchange `name` finished and bring its MoonProto server up at
+    /// `host:port`, returning that exchange's connection key.
+    fn moonproto_after_switch(
+        &self,
+        dir: &str,
+        name: &str,
+        host: Ipv4Addr,
+        port: u16,
+    ) -> anyhow::Result<Zeroizing<String>>;
     /// Send an exchange key pair as JSON over stdin.
     fn set_api_keys(
         &self,
@@ -122,6 +135,8 @@ pub(crate) trait Runner {
 
 /// The cached location facts needed to execute one request.
 pub(super) struct FactsSnapshot {
+    /// The address this terminal reaches the core at; `None` when it is not an IPv4 address.
+    host: Option<Ipv4Addr>,
     port: u16,
     located: Option<Located>,
 }
@@ -190,6 +205,16 @@ impl Runner for SshRunner {
 
     fn select_exchange(&self, dir: &str, name: &str) -> anyhow::Result<()> {
         core_cmds::select_exchange(&self.conn, &self.privilege, dir, name)
+    }
+
+    fn moonproto_after_switch(
+        &self,
+        dir: &str,
+        name: &str,
+        host: Ipv4Addr,
+        port: u16,
+    ) -> anyhow::Result<Zeroizing<String>> {
+        core_cmds::moonproto_after_switch(&self.conn, &self.privilege, dir, name, host, port)
     }
 
     fn set_api_keys(
@@ -318,6 +343,7 @@ fn serve(
         let ok = run_with(
             runner.as_ref().expect("runner opened"),
             FactsSnapshot {
+                host: target.host.parse().ok(),
                 port,
                 located: located.clone(),
             },
@@ -402,6 +428,7 @@ fn run_request(
         CmdRequest::Forget => return true,
     };
     let port = facts_snapshot.port;
+    let host = facts_snapshot.host;
     let located = match facts_snapshot.located {
         Some(located) => located,
         None => match runner.locate(port) {
@@ -415,12 +442,12 @@ fn run_request(
             Err(error) => return fail(cmd, ssh_failure(error), emit),
         },
     };
-    if let Err(refusal) = core_cmds::gate(&located, cmd) {
-        let error = match refusal {
-            Refusal::NotOurs => CmdError::NotOurs,
-            Refusal::NoMb => CmdError::Refused("the core has no command wrapper".into()),
-        };
-        return fail(cmd, error, emit);
+    if let Err(Refusal::NoMb) = core_cmds::gate(&located, cmd) {
+        return fail(
+            cmd,
+            CmdError::Refused("the core has no command wrapper".into()),
+            emit,
+        );
     }
 
     match cmd {
@@ -499,9 +526,35 @@ fn run_request(
                 }
                 Err(error) => fail(cmd, ssh_failure(error), emit),
             },
-            CmdArgs::Exchange(name) => match runner.select_exchange(&located.dir, &name) {
-                Ok(()) => {
+            // Refused before the switch: once the core is on the new exchange, MoonProto has to be
+            // brought up at an address this terminal can give it.
+            CmdArgs::Exchange(_) if host.is_none() => fail(
+                cmd,
+                CmdError::Refused("the core's address is not an IPv4 address".into()),
+                emit,
+            ),
+            CmdArgs::Exchange(name) => match (runner.select_exchange(&located.dir, &name), host) {
+                (Ok(()), Some(host)) => {
                     emit(Event::ExchangeSwitched);
+                    // The exchange comes with MoonProto settings of its own — none for a fresh
+                    // one, another key for one configured before. They are brought up at the
+                    // address this terminal reaches the core at, and the key goes to its row.
+                    match runner.moonproto_after_switch(&located.dir, &name, host, port) {
+                        Ok(key) => emit(Event::ExchangeKey(key)),
+                        // The server answered the switch: a wait that ran out or a core that
+                        // handed back no key is the core's answer, not a lost connection, and
+                        // the session and the location it found stay.
+                        Err(error) => {
+                            return fail(
+                                cmd,
+                                CmdError::Refused(format!(
+                                    "the core switched exchange, but its MoonProto did not come \
+                                     up: {error:#}"
+                                )),
+                                emit,
+                            );
+                        }
+                    }
                     match runner.status(&located.dir) {
                         Ok(status) => {
                             emit(Event::Status(status));
@@ -516,7 +569,9 @@ fn run_request(
                         Err(error) => fail(cmd, ssh_failure(error), emit),
                     }
                 }
-                Err(error) => fail(cmd, ssh_failure(error), emit),
+                (Err(error), _) => fail(cmd, ssh_failure(error), emit),
+                // Never reached: a missing address is refused by the arm above.
+                (Ok(()), None) => invalid_args(cmd, emit),
             },
             _ => invalid_args(cmd, emit),
         },

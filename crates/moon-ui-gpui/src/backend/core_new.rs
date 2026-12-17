@@ -10,7 +10,9 @@
 //!
 //! A demo install ([`NewForm::demo`]) starts the core on MoonBot's demo settings: the core logs in
 //! to MoonBot's demo account by itself, so the worker goes from the install straight to the
-//! connection key and the keys step is skipped.
+//! connection key and the keys step is skipped. An archive install ([`NewForm::archive`]) does the
+//! same on a settings archive the user saved in MoonBot, and a row that already holds the key the
+//! core hands back — the core's own, restored at its old address — is reused, not doubled.
 //!
 //! Once the core hands out its connection key — after the user picked the exchange, since MoonBot
 //! keeps MoonProto settings per exchange, or right after a demo install, for the exchange the
@@ -134,6 +136,12 @@ pub(crate) struct NewJob {
     /// keys are asked for. Cleared once keys of the user's own reached the core
     /// ([`Event::OwnKeys`]): from then on it is an ordinary install.
     pub(crate) demo: bool,
+    /// The core starts on a settings archive of the user's ([`NewForm::archive`]): like a demo
+    /// install it logs in with the keys its settings carry, so no keys are asked for.
+    pub(crate) archive: bool,
+    /// The row [`NewJob::uid`] names was there before this install — the core's key matched it —
+    /// so taking the install out again leaves it in the settings.
+    row_kept: bool,
     /// Why the row could not be added or pointed at the exchange's key. The worker goes on with
     /// the login meanwhile, so this outlives the phases it passes through and decides where the
     /// settled login lands: a core this terminal has no row for cannot be connected to.
@@ -158,6 +166,8 @@ impl NewJob {
             dir: None,
             uid: None,
             demo,
+            archive: false,
+            row_kept: false,
             row_error: None,
             commands: None,
             _task: task,
@@ -198,6 +208,8 @@ impl NewJob {
             dir: Some("mbcore".to_string()),
             uid: Some(1),
             demo: false,
+            archive: false,
+            row_kept: false,
             row_error: None,
             commands: None,
             _task: Task::ready(()),
@@ -275,6 +287,7 @@ impl Backend {
         }
         let (public_ip, proto_port) = (form.public_ip.to_string(), form.proto_port);
         let demo = form.demo;
+        let archive = form.archive.is_some();
         let (tx, rx) = mpsc::channel();
         let (commands, answers) = mpsc::channel();
         std::thread::Builder::new()
@@ -290,6 +303,9 @@ impl Backend {
             demo,
             cx,
         );
+        if let Some(job) = self.core_new.as_mut() {
+            job.archive = archive;
+        }
     }
 
     /// Pass the user's next step to the install.
@@ -425,6 +441,8 @@ impl Backend {
             dir: None,
             uid: None,
             demo,
+            archive: false,
+            row_kept: false,
             row_error: None,
             commands,
             _task: task,
@@ -486,9 +504,10 @@ impl Backend {
             Event::Installed { dir, exchanges } => {
                 job.dir = Some(dir);
                 job.exchanges = exchanges;
-                // A demo core needs no keys: its worker goes straight on to the connection, so
-                // the keys form must not come up between the two.
-                job.phase = if job.demo {
+                // A core on ready settings — the demo's or the user's archive — needs no keys: its
+                // worker goes straight on to the connection, so the keys form must not come up
+                // between the two.
+                job.phase = if job.demo || job.archive {
                     NewPhase::LoggingIn
                 } else {
                     NewPhase::Keys
@@ -497,12 +516,29 @@ impl Backend {
             Event::Exchanges(exchanges) => job.exchanges = exchanges,
             Event::OwnKeys => job.demo = false,
             Event::Key(key) => {
-                let added = match (job.uid, job.dir.clone()) {
-                    (Some(uid), _) => self.wizard_set_key(uid, &key, cx).map(|_| None),
-                    (None, dir) => {
+                // A row that holds this key at this address is this core: a core restored from
+                // its own settings archive at its old address hands back the key its row had.
+                // The same key elsewhere — the archive put on another server or port, perhaps
+                // while the original still runs — is another core and gets a row of its own.
+                let here = (job.public_ip.clone(), job.proto_port);
+                let held = self
+                    .config
+                    .servers
+                    .iter()
+                    .find(|s| {
+                        s.uid != 0
+                            && same_connection_key(s.key.expose(), &key)
+                            && crate::backend::core_cmds::core_host_port(s).as_ref() == Some(&here)
+                    })
+                    .map(|s| s.uid);
+                let added = match (job.uid, job.dir.clone(), held) {
+                    (Some(uid), _, _) => self.wizard_set_key(uid, &key, cx).map(|_| None),
+                    (None, _, Some(uid)) => Ok(Some((uid, false))),
+                    (None, dir, None) => {
                         let dir = dir.unwrap_or_default();
                         let base = dir.rsplit('/').next().unwrap_or(&dir).to_owned();
-                        self.wizard_add_row(&base, &key, "", cx).map(Some)
+                        self.wizard_add_row(&base, &key, "", cx)
+                            .map(|uid| Some((uid, true)))
                     }
                 };
                 let Some(job) = self.core_new.as_mut() else {
@@ -511,12 +547,15 @@ impl Backend {
                 match added {
                     Ok(added) => {
                         job.row_error = None;
-                        if let Some(uid) = added {
+                        if let Some((uid, new)) = added {
                             job.uid = Some(uid);
-                            push_line(
-                                &mut job.lines,
-                                t!("connect_wizard.line.row_added").to_string(),
-                            );
+                            job.row_kept = !new;
+                            let line = if new {
+                                t!("connect_wizard.line.row_added")
+                            } else {
+                                t!("connect_wizard.line.row_kept")
+                            };
+                            push_line(&mut job.lines, line.to_string());
                         }
                     }
                     Err(e) => {
@@ -555,7 +594,9 @@ impl Backend {
             Event::Removed => {
                 job.commands = None;
                 job.phase = NewPhase::Removed;
+                // A row the user had before this install is theirs, not the install's.
                 if let Some(uid) = job.uid.take()
+                    && !std::mem::take(&mut job.row_kept)
                     && let Err(e) = self.wizard_drop_row(uid, cx)
                 {
                     log::warn!(target: CORE_MOVE_TARGET, "core install: the row {uid} was not removed: {e:#}");
@@ -638,10 +679,11 @@ impl Backend {
         Ok(row.uid)
     }
 
-    /// Point the wizard's core row `uid` at connection key `key` — the key of the exchange the
-    /// user picked again after a failed login, which MoonBot may keep apart from the previous
-    /// exchange's. Saved like [`Backend::wizard_add_row`], into an open Settings draft too; an
-    /// unchanged key returns false so the caller can explicitly request a retry.
+    /// Point core row `uid` at connection key `key` — the key of the exchange the user picked, in
+    /// the wizard again after a failed login or in a core's command window, which MoonBot may keep
+    /// apart from the previous exchange's. Saved like [`Backend::wizard_add_row`], into an open
+    /// Settings draft too; an unchanged key returns false so the caller can explicitly request a
+    /// retry.
     pub(crate) fn wizard_set_key(
         &mut self,
         uid: u64,
@@ -870,6 +912,17 @@ pub(crate) fn state_text(state: &CoreState) -> String {
         CoreState::RegistrationError => t!("connect_wizard.state.registration_error").to_string(),
         CoreState::ActionRequired => t!("connect_wizard.state.action_required").to_string(),
         CoreState::Other(name) => name.clone(),
+    }
+}
+
+/// Whether connection keys `a` and `b` are one key. A core writes its packet afresh, with new
+/// random stamps, every time it hands the key out, so two texts of one key never match; the key
+/// container inside is what stays. Text that is not a packet is compared as text.
+pub(crate) fn same_connection_key(a: &str, b: &str) -> bool {
+    use moon_core::core_move::key_packet::ConnectionPacket;
+    match (ConnectionPacket::parse(a), ConnectionPacket::parse(b)) {
+        (Some(a), Some(b)) => a.same_key(&b),
+        _ => a.trim() == b.trim(),
     }
 }
 

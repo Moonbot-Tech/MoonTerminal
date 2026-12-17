@@ -77,10 +77,19 @@ fn log_drops_everything_through_the_begin_marker() {
     assert!(parse_log("no marker\n").lines.is_empty());
 }
 
-/// Weakening either ownership gate could reconfigure a hand-installed core or invoke a missing wrapper.
+/// A core installed by MoonBot's own installer carries no marker; gating on it again would grey the
+/// five settings rows of every such core, and dropping the wrapper check would send commands to a
+/// core that cannot take them.
 #[test]
-fn gate_refuses_reconfiguration_and_missing_mb() {
-    let hand = Located {
+fn gate_follows_the_wrapper_not_the_installer() {
+    let settings = [
+        Cmd::SwitchExchange,
+        Cmd::ApiKeys,
+        Cmd::ConnectionKey,
+        Cmd::MoonProtoAddress,
+        Cmd::UpdateCore,
+    ];
+    let foreign = Located {
         dir: "/opt/CORE_A".into(),
         unit: "UNIT_01.service".into(),
         ours: false,
@@ -88,23 +97,18 @@ fn gate_refuses_reconfiguration_and_missing_mb() {
         active: None,
         port_known: true,
     };
-    for cmd in [
-        Cmd::SwitchExchange,
-        Cmd::ApiKeys,
-        Cmd::ConnectionKey,
-        Cmd::MoonProtoAddress,
-        Cmd::UpdateCore,
-    ] {
-        assert_eq!(gate(&hand, cmd), Err(Refusal::NotOurs));
+    for cmd in settings {
+        assert_eq!(gate(&foreign, cmd), Ok(()), "{cmd:?}");
     }
 
     let no_mb = Located {
         ours: true,
         has_mb: false,
-        ..hand
+        ..foreign
     };
-    assert_eq!(gate(&no_mb, Cmd::Status), Err(Refusal::NoMb));
-    assert_eq!(gate(&no_mb, Cmd::RetryLogin), Err(Refusal::NoMb));
+    for cmd in settings.into_iter().chain([Cmd::Status, Cmd::RetryLogin]) {
+        assert_eq!(gate(&no_mb, cmd), Err(Refusal::NoMb), "{cmd:?}");
+    }
     assert_eq!(gate(&no_mb, Cmd::Log), Ok(()));
     assert_eq!(gate(&no_mb, Cmd::Restart), Ok(()));
 }

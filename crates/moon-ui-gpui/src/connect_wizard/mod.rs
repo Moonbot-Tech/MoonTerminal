@@ -76,6 +76,10 @@ pub(crate) struct ConnectWizardView {
     /// the wizard asks for no exchange keys. An install takes it with its first step; from then
     /// on the install's own flag speaks ([`Self::demo_install`]).
     demo: bool,
+    /// The new-core card's settings archive, saved in Moonbot: the core starts on it instead of
+    /// its defaults or the demo's ([`NewForm::archive`]). Picking one clears the demo tick, and
+    /// ticking the demo drops it.
+    archive: Option<std::path::PathBuf>,
     /// The same tick of the card for a core on this computer.
     local_demo: bool,
     /// "Connect AI", and what is left of it once the core is connected.
@@ -188,6 +192,7 @@ impl ConnectWizardView {
             branch,
             choice,
             demo: false,
+            archive: None,
             local_demo: true,
             ai,
             look_language,
@@ -385,6 +390,8 @@ impl ConnectWizardView {
             // own keys is no demo to offer again by default.
             if done_on_server {
                 self.demo = demo;
+                // A restored core is restored: the next install starts from no archive.
+                self.archive = None;
             }
             self.backend.update(cx, |b, bcx| b.core_new_forget(bcx));
         }
@@ -438,6 +445,7 @@ impl ConnectWizardView {
         self.error = None;
         // The login is in the install's hands now; the fields forget it.
         self.server.forget_secrets(window, cx);
+        let demo = self.demo_install(cx);
         let form = NewForm {
             target: access.target,
             pin,
@@ -445,7 +453,9 @@ impl ConnectWizardView {
             public_ip: access.public_ip,
             dir: access.dir,
             proto_port: access.proto_port,
-            demo: self.demo_install(cx),
+            demo,
+            // The two never go together: the demo's settings would be replaced by the archive's.
+            archive: self.archive.clone().filter(|_| !demo),
             close_password: access.close_password,
         };
         self.backend
@@ -494,6 +504,32 @@ impl ConnectWizardView {
         self.backend
             .update(cx, |b, bcx| b.core_new_command(command, bcx));
         cx.notify();
+    }
+
+    /// Pick a Moonbot settings archive through the system dialog for the new-core card; a cancel
+    /// keeps what was picked before.
+    fn browse_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t!("connect_wizard.start.archive").to_string().into()),
+        });
+        cx.spawn_in(window, async move |view, cx| match selection.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = view.update(cx, |this, cx| {
+                        this.archive = Some(path);
+                        this.demo = false;
+                        this.choice = Branch::NewCore;
+                        cx.notify();
+                    });
+                }
+            }
+            Ok(Err(error)) => log::warn!("settings archive dialog failed: {error}"),
+            _ => {}
+        })
+        .detach();
     }
 
     /// Pick the key file through the system dialog, keeping a typed path on cancel.

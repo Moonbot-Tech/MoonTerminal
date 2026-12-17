@@ -599,7 +599,7 @@ fn scenario_facts(
             })
         }
         27 => {
-            facts.located.as_mut().expect("location").ours = false;
+            facts.located.as_mut().expect("location").has_mb = false;
         }
         32 => {
             revealed = true;
