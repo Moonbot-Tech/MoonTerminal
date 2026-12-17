@@ -29,7 +29,8 @@ pub(crate) enum MenuCmd {
     AddLogin,
 }
 
-/// Build the approved menu, withholding reconfiguration until ownership is established.
+/// Build the approved menu, withholding reconfiguration until the core is located with its
+/// command wrapper.
 pub(crate) fn core_menu_rows(form: MenuForm, active: Option<bool>) -> Vec<MenuRow> {
     if form == MenuForm::NoLogin {
         return vec![
@@ -56,7 +57,7 @@ pub(crate) fn core_menu_rows(form: MenuForm, active: Option<bool>) -> Vec<MenuRo
             ("restart", "core_cmds.menu.restart", Cmd::Restart),
             ("stop", "core_cmds.menu.stop", Cmd::Stop),
             ("start", "core_cmds.menu.start", Cmd::Start),
-            // Bound through the core's systemd unit, so a hand-installed core can be bound too.
+            // Bound through the core's systemd unit, so a core without its wrapper can be too.
             ("egress", "core_cmds.menu.egress", Cmd::Egress),
         ][..],
         &[
@@ -86,23 +87,23 @@ pub(crate) fn core_menu_rows(form: MenuForm, active: Option<bool>) -> Vec<MenuRo
                 id,
                 label_key,
                 action: MenuCmd::Run(cmd),
-                enabled: hint_key.is_none() && (group != 2 || form == MenuForm::Ours),
+                enabled: hint_key.is_none() && (group != 2 || form == MenuForm::Managed),
                 hint_key,
                 accent: false,
             });
         }
     }
-    if form == MenuForm::Hand {
+    if form == MenuForm::NoWrapper {
         rows.extend([
-            MenuRow::Note("core_cmds.menu.hand_note_1"),
-            MenuRow::Note("core_cmds.menu.hand_note_2"),
-            MenuRow::Note("core_cmds.menu.hand_note_3"),
+            MenuRow::Note("core_cmds.menu.nomb_note_1"),
+            MenuRow::Note("core_cmds.menu.nomb_note_2"),
+            MenuRow::Note("core_cmds.menu.nomb_note_3"),
         ]);
     }
     rows
 }
 
-/// Whether an open menu captured while checking must be rebuilt with discovered ownership.
+/// Whether an open menu captured while checking must be rebuilt with what the location found.
 pub(crate) fn needs_reopen(previous: MenuForm, current: MenuForm) -> bool {
     previous == MenuForm::Checking && current != MenuForm::Checking
 }

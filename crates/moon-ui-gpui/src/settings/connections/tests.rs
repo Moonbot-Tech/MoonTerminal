@@ -528,7 +528,7 @@ fn ownership_discovery_replaces_the_open_menu(cx: &mut gpui::TestAppContext) {
 
     visual.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.form = MenuForm::Ours;
+            this.form = MenuForm::Managed;
             reopen_core_menu(7, window, cx);
         })
     });

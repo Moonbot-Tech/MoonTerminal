@@ -38,7 +38,11 @@ experimental migration plans.
   on one: moved from another machine (`core_move`), or fresh and set up through the core's own
   command line (`core_new`). A library the terminal calls — its connect wizard
   (`moon-ui-gpui/src/connect_wizard/`) drives a fresh install — plus a `moon-remote`
-  command-line binary. Either install can turn the server's password logins off (`key_only`):
+  command-line binary. A core's server commands (`core_cmds`) reach any core whose command line
+  (`mb`) is there, whoever installed it: MoonBot's own installer puts the same package and service
+  on the server. The install marker (`.moonterminal-move`) only tells what the terminal made —
+  which folder `remove` may delete and which firewall rules it may take back — and is never
+  written onto a core someone else installed. Either install can turn the server's password logins off (`key_only`):
   changed through the open login, checked from outside, rolled back on doubt. Behind a password
   login the terminal's app key is authorized and proven first and recorded in `hosts.toml` as
   that server's `key_login` (never its station `admin`), and the wizard logs in with it from then

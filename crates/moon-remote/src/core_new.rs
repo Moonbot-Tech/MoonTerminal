@@ -10,9 +10,11 @@
 //!
 //! The package and the service go on through the same server-side script as a moved core
 //! (`remote/moonbot-move.sh`, step `install-fresh`), so [`crate::core_move::check`] and
-//! [`crate::core_move::remove`] serve both. Reconfiguring commands reach only an instance that
-//! script made; hand-installed cores accept only status and login retry. A command runs under the
-//! account the core runs as, the only one its command channel answers.
+//! [`crate::core_move::remove`] serve both. These commands reach any core with the wrapper,
+//! whoever installed it: an instance that script did not make (MoonBot's own installer puts the
+//! same package and service on the server) takes exactly the ones this module sends, and nothing
+//! else. A command runs under the account the core runs as, the only one its command channel
+//! answers.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -396,6 +398,20 @@ pub fn switch_exchange(
     if status(conn, privilege, dir).map_or(true, |now| now.exchange != id) {
         select_exchange(conn, privilege, dir, id)?;
     }
+    moonproto_after_switch(conn, privilege, dir, id, host, port)
+}
+
+/// The second half of [`switch_exchange`], for a caller that selected exchange `id` itself and has
+/// to know that it did before this half can fail: wait until the switch finished, then bring the
+/// exchange's MoonProto server up at `host:port` and return its connection key.
+pub fn moonproto_after_switch(
+    conn: &Conn,
+    privilege: &Privilege,
+    dir: &str,
+    id: &str,
+    host: Ipv4Addr,
+    port: u16,
+) -> anyhow::Result<Zeroizing<String>> {
     wait_initialized(conn, privilege, dir, Some(id), SETTLE_TIMEOUT)?;
     setup_moonproto(conn, privilege, dir, host, port)
 }

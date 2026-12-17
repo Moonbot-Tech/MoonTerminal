@@ -53,6 +53,8 @@ struct FakeRunner {
     day_unusable: bool,
     /// Whether storing a pulled day fails.
     save_error: bool,
+    /// Whether bringing MoonProto up after an exchange switch fails.
+    switch_setup_error: bool,
 }
 
 impl FakeRunner {
@@ -69,6 +71,7 @@ impl FakeRunner {
             day: Some(b"00:00:01  CORE_A ready\n".to_vec()),
             day_unusable: false,
             save_error: false,
+            switch_setup_error: false,
         }
     }
 
@@ -178,6 +181,20 @@ impl Runner for FakeRunner {
         Ok(())
     }
 
+    fn moonproto_after_switch(
+        &self,
+        dir: &str,
+        name: &str,
+        host: Ipv4Addr,
+        port: u16,
+    ) -> anyhow::Result<Zeroizing<String>> {
+        self.record(format!("moonproto_after_switch:{dir}:{name}:{host}:{port}"));
+        if self.switch_setup_error {
+            anyhow::bail!("the core is still initializing");
+        }
+        Ok(Zeroizing::new("TEST_EXCHANGE_KEY".into()))
+    }
+
     fn set_api_keys(
         &self,
         dir: &str,
@@ -253,6 +270,7 @@ impl Runner for FakeRunner {
 /// Build a request snapshot with no cached location.
 fn snapshot() -> FactsSnapshot {
     FactsSnapshot {
+        host: Some(Ipv4Addr::new(203, 0, 113, 7)),
         port: 3302,
         located: None,
     }
@@ -261,6 +279,7 @@ fn snapshot() -> FactsSnapshot {
 /// Build a request snapshot with the fake's current location cached.
 fn cached_snapshot(fake: &FakeRunner) -> FactsSnapshot {
     FactsSnapshot {
+        host: Some(Ipv4Addr::new(203, 0, 113, 7)),
         port: 3302,
         located: Some(fake.located()),
     }
@@ -306,24 +325,113 @@ fn locate_none_fails_with_the_requested_port() {
     assert_eq!(fake.calls.borrow().as_slice(), ["locate:3302"]);
 }
 
-/// Reconfiguration must stop at the ownership gate before any exchange call reaches the server.
+/// A core MoonBot's own installer put on the server carries no marker and must still switch
+/// exchange; one without its wrapper must stop at the gate before any exchange call.
 #[test]
-fn hand_installed_switch_exchange_refuses_without_exchange_calls() {
+fn switch_exchange_follows_the_wrapper_not_the_marker() {
     let fake = FakeRunner::with_locate(LocateResult::Found(located(false)));
     let events = run(
         &fake,
         snapshot(),
         CmdRequest::Run {
             cmd: Cmd::SwitchExchange,
-            args: CmdArgs::None,
+            args: CmdArgs::Exchange("EX-YY".into()),
         },
     );
-
     assert!(matches!(
         phase(&events, Cmd::SwitchExchange),
-        CmdPhase::Failed(CmdError::NotOurs)
+        CmdPhase::Done
+    ));
+    assert!(
+        fake.calls
+            .borrow()
+            .iter()
+            .any(|call| call == "select_exchange:/root/moonbot-a:EX-YY")
+    );
+
+    let no_mb = Located {
+        has_mb: false,
+        ..located(true)
+    };
+    let fake = FakeRunner::with_locate(LocateResult::Found(no_mb));
+    let events = run(
+        &fake,
+        snapshot(),
+        CmdRequest::Run {
+            cmd: Cmd::SwitchExchange,
+            args: CmdArgs::Exchange("EX-YY".into()),
+        },
+    );
+    assert!(matches!(
+        phase(&events, Cmd::SwitchExchange),
+        CmdPhase::Failed(CmdError::Refused(_))
     ));
     assert_eq!(fake.calls.borrow().as_slice(), ["locate:3302"]);
+}
+
+/// The switched-to exchange keeps MoonProto settings of its own; without bringing them up at the
+/// terminal's address and handing its key on, this terminal loses the core after the switch.
+#[test]
+fn switch_exchange_brings_moonproto_up_and_hands_its_key_on() {
+    let fake = FakeRunner::new();
+    let events = run(
+        &fake,
+        cached_snapshot(&fake),
+        CmdRequest::Run {
+            cmd: Cmd::SwitchExchange,
+            args: CmdArgs::Exchange("EX-YY".into()),
+        },
+    );
+    assert!(
+        fake.calls
+            .borrow()
+            .iter()
+            .any(|call| call == "moonproto_after_switch:/root/moonbot-a:EX-YY:203.0.113.7:3302")
+    );
+    assert!(events.iter().any(
+        |event| matches!(event, Event::ExchangeKey(key) if key.as_str() == "TEST_EXCHANGE_KEY")
+    ));
+
+    // A setup that fails after the selection still says the core changed exchange.
+    let mut fake = FakeRunner::new();
+    fake.switch_setup_error = true;
+    let events = run(
+        &fake,
+        cached_snapshot(&fake),
+        CmdRequest::Run {
+            cmd: Cmd::SwitchExchange,
+            args: CmdArgs::Exchange("EX-YY".into()),
+        },
+    );
+    assert!(matches!(events.first(), Some(Event::ExchangeSwitched)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::ExchangeKey(_)))
+    );
+    // The core answered: the session and its location stay, which an SSH failure would drop.
+    assert!(matches!(
+        phase(&events, Cmd::SwitchExchange),
+        CmdPhase::Failed(CmdError::Refused(_))
+    ));
+
+    // Without an address to bring MoonProto up at, the core is not switched at all.
+    let fake = FakeRunner::new();
+    let mut facts = cached_snapshot(&fake);
+    facts.host = None;
+    let events = run(
+        &fake,
+        facts,
+        CmdRequest::Run {
+            cmd: Cmd::SwitchExchange,
+            args: CmdArgs::Exchange("EX-YY".into()),
+        },
+    );
+    assert!(matches!(
+        phase(&events, Cmd::SwitchExchange),
+        CmdPhase::Failed(CmdError::Refused(_))
+    ));
+    assert!(fake.calls.borrow().is_empty());
 }
 
 /// A connectable retry must retain its progress event before its successful terminal phase.
@@ -416,6 +524,7 @@ fn start_after_stop_passes_cached_unit_hint() {
     let started = run(
         &fake,
         FactsSnapshot {
+            host: Some(Ipv4Addr::new(203, 0, 113, 7)),
             port: 3302,
             located: Some(stopped),
         },
@@ -754,6 +863,7 @@ fn no_core_and_ssh_failures_invalidate_location_before_next_request() {
         let events = run(
             &fake,
             FactsSnapshot {
+                host: Some(Ipv4Addr::new(203, 0, 113, 7)),
                 port: 3302,
                 located: location,
             },
@@ -790,6 +900,7 @@ fn info_refreshes_cached_active_state_and_unit() {
     run(
         &fake,
         FactsSnapshot {
+            host: Some(Ipv4Addr::new(203, 0, 113, 7)),
             port: 3302,
             located: location,
         },
@@ -823,6 +934,7 @@ fn selected_exchange_refreshes_status_and_choices_before_done() {
         fake.calls.borrow().as_slice(),
         [
             "select_exchange:/root/moonbot-a:EX-XX",
+            "moonproto_after_switch:/root/moonbot-a:EX-XX:203.0.113.7:3302",
             "status:/root/moonbot-a",
             "exchanges:/root/moonbot-a",
         ]

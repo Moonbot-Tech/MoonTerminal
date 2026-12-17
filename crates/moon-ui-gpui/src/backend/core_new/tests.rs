@@ -163,6 +163,8 @@ fn job(phase: NewPhase) -> Option<NewJob> {
         dir: None,
         uid: None,
         demo: false,
+        archive: false,
+        row_kept: false,
         row_error: None,
         commands: None,
         _task: Task::ready(()),
@@ -189,4 +191,24 @@ fn login_reset_cancels_probe_and_waiting_jobs_only() {
     let mut installing = job(NewPhase::Installing);
     assert!(!reset_core_new_for_login(&mut installing));
     assert!(installing.is_some());
+}
+
+/// A core hands its key out in a fresh packet every time; comparing the texts would add a second
+/// row for a restored core and rewrite a row after every exchange switch for nothing.
+#[test]
+fn one_key_in_two_packets_is_one_key() {
+    use moon_core::config::TransportVersion;
+    use moon_core::core_move::key_packet::ConnectionPacket;
+    let address = std::net::Ipv4Addr::new(203, 0, 113, 24);
+    let key = ConnectionPacket::generate(address, 3312, TransportVersion::V0).unwrap();
+    let (first, second) = (key.export().unwrap(), key.export().unwrap());
+    assert_ne!(first, second, "a packet carries fresh stamps");
+    assert!(super::same_connection_key(&first, &second));
+    let other = ConnectionPacket::generate(address, 3312, TransportVersion::V0).unwrap();
+    assert!(!super::same_connection_key(
+        &first,
+        &other.export().unwrap()
+    ));
+    assert!(super::same_connection_key(" not a packet ", "not a packet"));
+    assert!(!super::same_connection_key(&first, "not a packet"));
 }

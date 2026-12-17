@@ -3,7 +3,7 @@
 use super::{MenuCmd, MenuForm, MenuRow, core_menu_rows, eligible, needs_reopen};
 use moon_remote::core_cmds::Cmd;
 
-/// The ownership forms must preserve all approved rows and withhold only reconfiguration.
+/// The located forms must preserve all approved rows and withhold only reconfiguration.
 #[test]
 fn installed_forms_keep_exact_order_and_guards() {
     let commands = [
@@ -20,10 +20,13 @@ fn installed_forms_keep_exact_order_and_guards() {
         ("addr", "core_cmds.menu.addr", Cmd::MoonProtoAddress),
         ("update", "core_cmds.menu.update", Cmd::UpdateCore),
     ];
-    for form in [MenuForm::Ours, MenuForm::Hand, MenuForm::Checking] {
+    for form in [MenuForm::Managed, MenuForm::NoWrapper, MenuForm::Checking] {
         for active in [None, Some(true), Some(false)] {
             let rows = core_menu_rows(form, active);
-            assert_eq!(rows.len(), if form == MenuForm::Hand { 17 } else { 14 });
+            assert_eq!(
+                rows.len(),
+                if form == MenuForm::NoWrapper { 17 } else { 14 }
+            );
             assert_eq!(rows[3], MenuRow::Separator);
             assert_eq!(rows[8], MenuRow::Separator);
             for (index, &(id, label_key, cmd)) in commands.iter().enumerate() {
@@ -43,20 +46,20 @@ fn installed_forms_keep_exact_order_and_guards() {
                         id,
                         label_key,
                         action: MenuCmd::Run(cmd),
-                        enabled: hint.is_none() && (index < 7 || form == MenuForm::Ours),
+                        enabled: hint.is_none() && (index < 7 || form == MenuForm::Managed),
                         hint_key: hint,
                         accent: false,
                     },
                     "{form:?} {active:?} {id}"
                 );
             }
-            if form == MenuForm::Hand {
+            if form == MenuForm::NoWrapper {
                 assert_eq!(
                     &rows[rows.len() - 3..],
                     &[
-                        MenuRow::Note("core_cmds.menu.hand_note_1"),
-                        MenuRow::Note("core_cmds.menu.hand_note_2"),
-                        MenuRow::Note("core_cmds.menu.hand_note_3"),
+                        MenuRow::Note("core_cmds.menu.nomb_note_1"),
+                        MenuRow::Note("core_cmds.menu.nomb_note_2"),
+                        MenuRow::Note("core_cmds.menu.nomb_note_3"),
                     ]
                 );
             }
@@ -104,14 +107,14 @@ fn addresses_allow_lan_ipv4_but_reject_loopback_ipv6_and_names() {
     }
 }
 
-/// Discovery must reopen the captured Checking menu with its newly known ownership.
+/// Discovery must reopen the captured Checking menu with what the location found.
 #[test]
 fn ownership_discovery_reopens_the_checking_menu() {
-    for form in [MenuForm::Ours, MenuForm::Hand, MenuForm::NoLogin] {
+    for form in [MenuForm::Managed, MenuForm::NoWrapper, MenuForm::NoLogin] {
         assert!(needs_reopen(MenuForm::Checking, form));
     }
     assert!(!needs_reopen(MenuForm::Checking, MenuForm::Checking));
-    assert!(!needs_reopen(MenuForm::Ours, MenuForm::Hand));
+    assert!(!needs_reopen(MenuForm::Managed, MenuForm::NoWrapper));
 }
 
 /// Long localized notes must remain whole inside the menu's 560 px fitted-width ceiling.
@@ -121,9 +124,9 @@ fn menu_note_rows_fit_every_locale(cx: &mut gpui::TestAppContext) {
     for language in moon_core::config::Language::ALL {
         let _locale = crate::test_locale::force(language.code());
         for key in [
-            "core_cmds.menu.hand_note_1",
-            "core_cmds.menu.hand_note_2",
-            "core_cmds.menu.hand_note_3",
+            "core_cmds.menu.nomb_note_1",
+            "core_cmds.menu.nomb_note_2",
+            "core_cmds.menu.nomb_note_3",
             "core_cmds.menu.nologin_note_1",
             "core_cmds.menu.nologin_note_2",
         ] {

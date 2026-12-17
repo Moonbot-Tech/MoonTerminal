@@ -37,6 +37,7 @@ impl ConnectWizardView {
                 .sub(t!("connect_wizard.start.sub", n = cores))
         };
         let demo_toggle = self.demo_toggle(cx);
+        let archive_choice = self.archive_choice(cx);
         screen = screen.child(self.look_row(cx));
         if shown {
             screen = screen.child(self.local_option(cx));
@@ -56,7 +57,8 @@ impl ConnectWizardView {
                     }),
                     cx,
                 )
-                .child(demo_toggle),
+                .child(demo_toggle)
+                .child(archive_choice),
             )
             .child(self.option(
                 Branch::ByKey,
@@ -173,6 +175,9 @@ impl ConnectWizardView {
                 .disabled(live.is_some())
                 .on_change(cx.listener(|this, on: &bool, _, cx| {
                     this.demo = *on;
+                    if *on {
+                        this.archive = None;
+                    }
                     this.choice = Branch::NewCore;
                     cx.notify();
                 })),
@@ -180,6 +185,58 @@ impl ConnectWizardView {
             cx,
         )
         .into_any_element()
+    }
+
+    /// The settings archive inside the new-core card: a button that picks the file, and what it
+    /// means under it — or the picked file's name with a button that drops it. Picking a file
+    /// picks the card. Like the demo tick it cannot change while an install is under way.
+    fn archive_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let live = self
+            .backend
+            .read(cx)
+            .core_new
+            .as_ref()
+            .is_some_and(|job| !job.phase.ended());
+        let picked = self.archive.as_ref().map(|path| {
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        });
+        let mut row = h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap(design::ui_px(cx, 6.0))
+            .child(
+                MoonButton::new("cw-opt-new-archive")
+                    .ghost()
+                    .disabled(live)
+                    .label(t!("connect_wizard.start.archive").to_string())
+                    .on_click(cx.listener(|this, _, window, cx| this.browse_archive(window, cx)))
+                    .render(),
+            );
+        if picked.is_some() && !live {
+            row = row.child(
+                MoonButton::new("cw-opt-new-archive-clear")
+                    .ghost()
+                    .label(t!("connect_wizard.start.archive_clear").to_string())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.archive = None;
+                        cx.notify();
+                    }))
+                    .render(),
+            );
+        }
+        let description = match picked {
+            Some(file) => t!("connect_wizard.start.archive_picked", file = file),
+            None => t!("connect_wizard.start.archive_desc"),
+        };
+        v_flex()
+            .pt(design::ui_px(cx, 8.0))
+            .gap(design::ui_px(cx, 2.0))
+            .child(row)
+            .child(note(description.to_string(), cx))
+            .into_any_element()
     }
 
     /// One way to connect a core, as a card the user picks. The card is returned as itself, so a

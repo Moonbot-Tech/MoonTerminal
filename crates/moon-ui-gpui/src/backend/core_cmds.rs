@@ -15,6 +15,7 @@ use moon_remote::core_new::CoreState;
 use moon_remote::hosts::Hosts;
 use moon_remote::setup::FirstAccess;
 use moon_remote::ssh::Target;
+use zeroize::Zeroizing;
 
 use crate::Backend;
 
@@ -30,6 +31,8 @@ struct EventEffects {
     changed: bool,
     /// A current-worker address result that still needs endpoint persistence.
     address: Option<(String, u16)>,
+    /// The connection key a current-worker exchange switch handed back, for the core's row.
+    exchange_key: Option<Zeroizing<String>>,
 }
 
 /// Resolve a saved core's current connection host and MoonProto port without DNS.
@@ -409,7 +412,42 @@ impl Backend {
             }
             effects.changed |= changed;
         }
+        if let Some(key) = effects.exchange_key.take() {
+            self.core_cmds_exchange_key(uid, &key, cx);
+            effects.changed = true;
+        }
         effects.changed
+    }
+
+    /// Point core `uid`'s row at the connection key of the exchange it switched to. The row keeps
+    /// its address: the key was made for the address this terminal reaches the core at. A row
+    /// that could not be saved fails the switch, which says so in the command window: the core
+    /// changed exchange, and this terminal still dials the previous exchange's key.
+    fn core_cmds_exchange_key(&mut self, uid: u64, key: &str, cx: &mut Context<Self>) {
+        // The same key in a fresh packet: the row already holds it, and rewriting it would only
+        // tear down a connection that works.
+        let held = self.config.servers.iter().find(|s| s.uid == uid);
+        if held.is_some_and(|row| super::core_new::same_connection_key(row.key.expose(), key)) {
+            return;
+        }
+        match self.wizard_set_key(uid, key, cx) {
+            // The window may be showing the previous key.
+            Ok(true) => self.core_cmds.forget_key(uid),
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!(
+                    "core-cmds {uid}: the exchange's connection key was not saved: {error:#}"
+                );
+                if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {
+                    facts.phases.insert(
+                        Cmd::SwitchExchange,
+                        CmdPhase::Failed(CmdError::Refused(format!(
+                            "the exchange's connection key was not saved: {error:#}"
+                        ))),
+                    );
+                }
+            }
+        }
     }
 
     /// Save the current connect host with the new port through the completed core-move edit.
@@ -478,6 +516,20 @@ impl CoreCmdsState {
                 }
                 EventEffects {
                     address: Some((host, port)),
+                    ..EventEffects::default()
+                }
+            }
+            // Like an address, a key belongs to the endpoint its worker was made for.
+            worker::Event::ExchangeKey(key) => {
+                if !self
+                    .workers
+                    .get(&uid)
+                    .is_some_and(|worker| worker_endpoint_matches(worker, endpoint))
+                {
+                    return EventEffects::default();
+                }
+                EventEffects {
+                    exchange_key: Some(key),
                     ..EventEffects::default()
                 }
             }
@@ -641,7 +693,9 @@ impl CoreFacts {
                 {
                     return false;
                 }
-                if cmd == Cmd::MoonProtoAddress
+                // A failure the backend recorded while saving the command's result — the new
+                // endpoint, the exchange's key — outlives the worker's own success after it.
+                if matches!(cmd, Cmd::MoonProtoAddress | Cmd::SwitchExchange)
                     && matches!(phase, CmdPhase::Done)
                     && matches!(self.phases.get(&cmd), Some(CmdPhase::Failed(_)))
                 {
@@ -745,7 +799,7 @@ impl CoreFacts {
             worker::Event::ExchangeSwitched => {
                 self.exchange_switched = Some(self.exchange_attempt);
             }
-            worker::Event::AddressChanged { .. } => return false,
+            worker::Event::AddressChanged { .. } | worker::Event::ExchangeKey(_) => return false,
         }
         true
     }

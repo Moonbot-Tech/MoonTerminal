@@ -303,8 +303,9 @@ impl ConnectWizardView {
         } else {
             self.branch.unwrap_or(self.choice)
         };
-        // A demo install asks for no keys: its login is part of the install.
-        let demo = branch == Branch::NewCore && self.demo_install(cx);
+        // An install on ready settings — the demo's or an archive's — asks for no keys: its login
+        // is part of the install.
+        let demo = branch == Branch::NewCore && self.ready_settings_install(cx);
         let steps = match branch {
             Branch::Local => vec![
                 first,

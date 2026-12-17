@@ -105,8 +105,6 @@ pub(super) fn day_menu(
             CmdError::Ssh(_) | CmdError::Timeout => DayFailure::Server,
             CmdError::NoCore { port } => DayFailure::NoCore(*port),
             CmdError::Refused(reason) => DayFailure::Refused(reason.clone()),
-            // The day pull is open to every located core, so this refusal cannot be raised for it.
-            CmdError::NotOurs => DayFailure::Refused(String::new()),
         });
     }
     let Some(days) = day_log.days.as_ref() else {

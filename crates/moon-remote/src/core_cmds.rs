@@ -12,7 +12,8 @@ mod access;
 mod wire;
 
 pub use crate::core_new::{
-    exchanges, retry_login, select_exchange, set_api_keys, setup_moonproto, status, wait_settled,
+    exchanges, moonproto_after_switch, retry_login, select_exchange, set_api_keys, setup_moonproto,
+    status, wait_settled,
 };
 pub use access::{Login, open};
 pub use wire::{
@@ -156,7 +157,9 @@ pub fn log_day(
     }
 }
 
-/// Move a marked instance's MoonProto port and its recorded firewall rule.
+/// Move a marked instance's MoonProto port and its recorded firewall rule. An instance without the
+/// marker — a core MoonBot's own installer set up — only gets the new port admitted in an active
+/// ufw: no marker is written and no rule is deleted.
 pub fn retarget(conn: &Conn, privilege: &Privilege, dir: &str, port: u16) -> anyhow::Result<()> {
     let port = port.to_string();
     let out = privilege.run(conn, &command("retarget", &[dir, &port]), &[], STEP_TIMEOUT)?;
@@ -198,7 +201,8 @@ pub struct AddressChanged {
     pub retarget: Result<(), String>,
 }
 
-/// Configure MoonProto at `host:port`, retarget its marker and firewall, and return its secret key.
+/// Configure MoonProto at `host:port`, retarget its marker and firewall ([`retarget`]), and return
+/// its secret key.
 pub fn set_moonproto_address(
     conn: &Conn,
     privilege: &Privilege,

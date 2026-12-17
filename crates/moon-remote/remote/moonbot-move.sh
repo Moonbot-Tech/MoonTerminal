@@ -27,7 +27,9 @@
 #                                                 a `LOGDAY_BEGIN` line; `LOGDAY_NONE=1` when the
 #                                                 core has no file for that day, and
 #                                                 `LOGDAY_TOO_BIG=<bytes>` when it is over the limit
-#   retarget <instance dir> <new udp port>      — move the marker and its recorded firewall rule
+#   retarget <instance dir> <new udp port>      — move the marker and its recorded firewall rule;
+#                                                 an instance without the marker only gets the new
+#                                                 port admitted, and keeps every rule it had
 #   open-udp <udp port> <udp port to open>      — admit another UDP port of the located core (its
 #                                                 trade-stream server) in the firewall the way its
 #                                                 MoonProto port is admitted; OPEN_UDP= tells what
@@ -35,7 +37,9 @@
 #                                                 server closes it) or other (a firewall that is
 #                                                 not ufw closes it, and stays untouched)
 #   mb      <instance dir> <arguments…>         — one command of the core's own CLI; stdin passes
-#                                                 through; runs as the account the core runs as
+#                                                 through; runs as the account the core runs as;
+#                                                 an instance without the marker takes only the
+#                                                 commands the terminal manages a core with
 #   remove  <instance dir>                      — stop and delete an instance this script made
 #   egress  <udp port> <ipv4|off>               — bind the located core's outgoing connections to
 #                                                 one of the server's addresses, or unbind them;
@@ -1444,8 +1448,18 @@ logday)
     ;;
 retarget)
     dest=$(resolve_dir "${1:-}")
-    test -f "$dest/$marker" || { echo "$dest was not installed by MoonTerminal" >&2; exit 1; }
     validate_port "${2:-}"
+    # A core this script did not install (MoonBot's own installer, by hand) has no marker and no
+    # recorded rule: the new port is admitted the way open-udp admits one, nothing is recorded,
+    # and no rule is deleted — whatever admits its old port is not ours to take away.
+    if test ! -f "$dest/$marker"; then
+        test -x "$dest/MoonBot" || { echo "$dest is not a MoonBot instance" >&2; exit 1; }
+        if ufw_active; then
+            ufw_open "$p" "$dest"
+        fi
+        printf 'RETARGET_OK=%s\n' "$p"
+        exit 0
+    fi
     old=$(head -n 1 "$dest/$marker")
     new_ufw4=0
     new_ufw6=0
@@ -1503,12 +1517,16 @@ open-udp)
 mb)
     dest=$(resolve_dir "$1")
     shift
-    # Hand-installed cores get read-only status and a login retry, never a reconfiguring command.
+    # A core this script did not install (MoonBot's own installer runs the same package and
+    # service) takes the commands the terminal manages every core with, and only those: a key
+    # rotation or anything else would act on a core whose other terminals nobody here can update.
     if test ! -f "$dest/$marker"; then
         case ${1:-} in
         --status|--retry-login) ;;
-        --moonProtoKey) test "$#" = 1 || exit 1 ;;
-        *) echo "$dest was not installed by MoonTerminal" >&2; exit 1 ;;
+        --moonProtoKey|--exchanges|--set-api-keys) test "$#" = 1 || exit 1 ;;
+        --exchange) test "$#" = 2 || exit 1 ;;
+        --setup-moonproto) test "$#" = 5 && test "$2" = --host && test "$4" = --port || exit 1 ;;
+        *) echo "$dest was not installed by MoonTerminal: $1 is not a command it takes from here" >&2; exit 1 ;;
         esac
     fi
     cd "$dest"
