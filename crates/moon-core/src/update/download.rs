@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::GitHubReleaseClient;
 use super::release::{AvailableRelease, MAX_EXECUTABLE_BYTES, validate_download_url};
+use crate::config::crypto::launch::constant_time_eq;
 
 #[cfg(test)]
 mod tests;
@@ -382,14 +383,6 @@ fn ensure_plain_directory(path: &Path) -> anyhow::Result<()> {
         }
         Err(error) => Err(error).context("inspect update transaction"),
     }
-}
-
-/// Compare digest bytes without an early-exit mismatch branch.
-fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
-    left.iter()
-        .zip(right)
-        .fold(0u8, |difference, (left, right)| difference | (left ^ right))
-        == 0
 }
 
 /// Encode random bytes for a filesystem-safe transaction suffix.
