@@ -1421,7 +1421,10 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   The app opens on Report. The bottom bar and swipes follow Report · Deals · Cores · Detects ·
   Strategies · Chart. Settings stays in the header. A coin tapped anywhere opens (or focuses) its market tab in the Chart tab, which replaced
   the old coin sheet. The Chart tab is moon-mobile's trading window on one fixed screen, never
-  scrolling. One top bar in a single row: as many of the six sizes in $ and the six takes in % as
+  scrolling. The first row holds the open markets, the market picker (exchange and Spot/Futures
+  filters, the core named on each row), П (every open position across the cores, from the Orders
+  read the tab keeps fresh) and the timeframe switch. The second row fits as many of the six
+  sizes in $ and the six takes in % as
   the width holds (six each on a tablet, two or three on a phone, the chosen one always shown; a
   long press or double tap opens a sheet with all six), leverage on futures. With all twelve
   presets shown, the room left takes, in this order, the stop inline (SL switch and a 0.1-20 %
@@ -1436,9 +1439,7 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   one or two taps for a spot order and for a mouse click on the book) and the Cores panel. Each
   group of the bar — sizes, leverage, takes with the inline fine take, the inline stop, the scale
   (chip or inline steps), S with the mode, the cores — sits in a frame of its own with a calm tint
-  of the palette (neutral, amber, green, red, blue-grey); a folded group hides its frame. A strip below holds П (every open position
-  across the cores, from the Orders read the tab keeps fresh), the market picker (exchange and
-  Spot/Futures filters, the core named on each row) and the market tabs. The tick chart fills the
+  of the palette (neutral, amber, green, red, blue-grey). A folded group hides its frame. The tick chart fills the
   rest: the price axis, then the order book column at the right edge (per level a bar as long as
   the coin quantity from the spread to it, the ask and bid tints from the spread to each side's
   last level, where a dashed edge and «end of book» mark how deep the host's book goes;
@@ -1453,13 +1454,11 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   pending entry, 1 px solid for the trailing target; another core's line fades while one core is
   highlighted, its pen unchanged. The grid's brightness is the terminal's too
   (`--term-<set>-grid-share`, the grid's distance from the background towards the axis text). The price caption (with the core's name and its free / total balance, the host's
-  `chart_core`) and the timeframe switch sit above the plot, then one line
-  each for the position (with its PnL and «Сес:»), the "not watched yet" notice and the notes, so
-  nothing but the trade buttons stands over the plot, and the line labels start right of the
-  buttons' column. Short, Split, Take, Join and Long sit down its left edge (Buy
-  on spot; Split and Join only with a position and while Settings → Chart allows them), LIVE,
-  Cancel Buy and Panic Sell at its bottom right, the line labels kept above them; on a screen
-  700 px wide or more the detect cards stand beside it. A cramped tab — less than 320 px under the
+  `chart_core`) comes next, then the position with its PnL and «Сес:», the "not watched yet"
+  notice and the hints. Long and Short (Buy on spot), Split and Join (only with a position and
+  while Settings → Chart allows them), Take, Cancel and Panic share one row below the chart.
+  LIVE appears at the right end of the time axis only off the live edge. Level labels start at
+  the plot's left edge. On a screen 700 px wide or more the detect cards stand beside it. A cramped tab — less than 320 px under the
   trade bar on a tab at least 628 px wide, a phone held sideways — moves the market strip and the
   price row into a panel right of the detects, and the chart takes the height under the bar; a
   window from ~470 px tall keeps them on top however wide it is stretched, and 12 px of slack on

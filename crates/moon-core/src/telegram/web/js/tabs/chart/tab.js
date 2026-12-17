@@ -28,7 +28,7 @@ import { sections, selectTab, syncBackButton } from "../shell.js";
 import { dropChartDetects, mountChartDetects, syncChartDetects } from "./detects.js";
 import { chartDrawerKind, chartDrawerOpen, closeChartDrawer, mountChartDrawer, paintPositionsPanel, resetChartDrawer, toggleChartDrawer } from "./drawer.js";
 import { openMarketPicker } from "./picker.js";
-import { chartDangerRects, chartLiveButton, disarmTrade, measureChartDanger, mountTradeStage, onLineMove, onTradeTap, paintChartCore, paintChartNotes, paintPosition, paintSideButtons, paintTradeBusy, previewLabel, releaseArm, tradeArm, tradeButtons, unwatchChartDanger } from "./stage.js";
+import { chartLiveButton, disarmTrade, mountTradeStage, onLineMove, onTradeTap, paintChartCore, paintChartNotes, paintPosition, paintSideButtons, paintTradeBusy, previewLabel, releaseArm, tradeArm } from "./stage.js";
 
 // An unavailable market is read again this often while the Chart tab shows it.
 const MARKET_RETRY_MS = 5000;
@@ -39,6 +39,8 @@ let chartMarketGen = 0;
 let chartMounted = "";
 
 let marketRetryTimer = null;
+
+let marketRow = null;
 
 let marketTabsBox = null;
 
@@ -53,20 +55,11 @@ let chartRows = null;
 
 let chartRoomWatch = null;
 
-// The two rows over the chart (the markets; the price with the timeframes and the core) move
-// to the side panel only when the Chart tab is truly cramped in height: less than this under
-// its trade bar. A phone held sideways is at most ~430 px tall, ~280 px under the bar; with the
-// rows (56 px) and the notes (~44) on top its plot would shrink under ~180 px, too little for
-// the five side buttons (5 x 32 px), the labels and the axes. A desktop window or a tablet from
-// ~470 px tall up keeps the rows on top: its plot stays over ~220 px, and stretching such a
-// window wider must never move them (it did at 460, when a 720 px Telegram Desktop window
-// flipped on width alone). A height, not an orientation.
+// On a short screen the market and price rows move aside to preserve plot height.
+// Use height below the presets so stretching a desktop window alone never moves them.
 const CHART_ROWS_ASIDE_BELOW_PX = 320;
 
-// ... and only on a tab at least this wide: the panel's 148 px (css/tabs/chart.css .chart-side) plus
-// 480 px the chart keeps for the side buttons, Cancel Buy and Panic Sell side by side, the
-// axis and the book. A narrower short tab would give a third of its width for 56 px of height,
-// so it keeps the rows on top and drops the volume band instead.
+// Allow for the panel, the chart with its book and the trade row below it.
 const CHART_ROWS_ASIDE_MIN_W = 628;
 
 // Once moved, the rows hold their place until the tab is this much past either edge, so a
@@ -146,21 +139,17 @@ function refreshChartMarket() {
     });
 }
 
-/**
- * The Chart tab as one phone screen, like moon-mobile's chart: one top bar (the market, six
- * sizes, leverage and six takes scrolling sideways; the stop and the cores always at its right
- * end), a thin strip of open markets, and the chart taking all the height left. Captions,
- * notes and the trade buttons sit over the chart; the cores holding the market open in a panel.
- */
+/** Mount the market strip, presets and flexible chart body. Keep the view when its market stays. */
 export function paintChart() {
     var host = sections.chart;
     if (!host) return;
     if (!host.querySelector(".market-tabs")) {
         clear(host);
         host.classList.add("chart-screen");
+        marketRow = host.appendChild(el("div", "market-row"));
+        marketTabsBox = marketRow.appendChild(el("div", "market-tabs"));
         setTradePanelBox(host.appendChild(el("div", "trade-panel")));
         watchTradeBar(tradePanelBox);
-        marketTabsBox = host.appendChild(el("div", "market-tabs"));
         chartBody = host.appendChild(el("div", "chart-tab-body"));
         chartSideBox = host.appendChild(el("aside", "chart-side"));
         chartSideBox.setAttribute("data-no-gestures", "");
@@ -184,7 +173,6 @@ export function paintChart() {
         chartBody.classList.remove("with-detects");
         dropChartDetects();
         chartRows = null;
-        unwatchChartDanger();
         placeChartRows();
         syncChartDetects();
         chartBody.appendChild(emptyState(tr("mini_chart_tab_empty"), chartViewOnly() ? null : { label: tr("mini_chart_market_pick"), run: openMarketPicker }));
@@ -239,14 +227,6 @@ export function paintChart() {
                 paintScaleButton();
             },
             grid: function () { return { fixed: chartLayers.gridStatic, level: chartLayers.gridLevel }; },
-            // The side buttons' column (2 + 58 px and a gap at Medium; it follows the page's
-            // scale) while it shows.
-            leftInset: function () { return tradeButtons.take && !tradeButtons.take.hidden ? Math.round(uiPx(64)) : 0; },
-            // Cancel Buy, Panic Sell and LIVE over the plot's bottom, as last measured; measured
-            // again once the chart moved the overlays' insets (the band dropped, the axis grew),
-            // which moves those buttons without resizing anything observed.
-            labelBlocks: function () { return chartDangerRects; },
-            onLayout: function () { requestAnimationFrame(measureChartDanger); },
             layers: function () { return chartLayers; },
             background: function () { return chartLayers.background; },
             tickSpan: function () { return chartLayers.span; },
@@ -349,7 +329,7 @@ function placeChartRows() {
     if (!host.clientHeight) return;
     var room = host.clientHeight - (tradePanelBox ? tradePanelBox.offsetHeight : 0);
     var slack = host.classList.contains("rows-aside") ? CHART_ROWS_ASIDE_HYSTERESIS_PX : 0;
-    // Both edges are Medium-page sizes (the rows, the side buttons, the panel's width all follow
+    // Both edges are Medium-page sizes (the rows and the panel width follow
     // Settings → Scale), so they move with the scale too.
     var aside = room < uiPx(CHART_ROWS_ASIDE_BELOW_PX) + slack && host.clientWidth >= uiPx(CHART_ROWS_ASIDE_MIN_W) - slack;
     host.classList.toggle("rows-aside", aside);
@@ -357,48 +337,39 @@ function placeChartRows() {
     chartSideBox.hidden = !aside;
     var hero = chartRows && chartRows.hero;
     var modes = chartRows && chartRows.modes;
-    // A previous view's rows left in the panel go with that view.
-    Array.prototype.slice.call(chartSideBox.children).forEach(function (node) {
-        if (node !== marketTabsBox && node !== hero && node !== modes) chartSideBox.removeChild(node);
+    // The timeframe controls survive rotation, but never a change of market.
+    [marketRow, chartSideBox].forEach(function (box) {
+        Array.prototype.slice.call(box.children).forEach(function (node) {
+            if (node !== marketTabsBox && node !== hero && node !== modes) box.removeChild(node);
+        });
     });
-    if (aside) {
-        if (marketTabsBox.parentNode !== chartSideBox) chartSideBox.appendChild(marketTabsBox);
-        if (hero && hero.parentNode !== chartSideBox) chartSideBox.appendChild(hero);
-        if (modes && modes.parentNode !== chartSideBox) chartSideBox.appendChild(modes);
-        return;
+    var target = aside ? chartSideBox : marketRow;
+    if (marketTabsBox.parentNode !== target) target.appendChild(marketTabsBox);
+    if (!hero) return;
+    if (aside && hero.parentNode !== target) target.appendChild(hero);
+    if (!aside && hero.parentNode === chartSideBox) {
+        var root = chartBody.querySelector(".coin-view");
+        root.insertBefore(hero, root.querySelector(".chart-notes"));
     }
-    if (marketTabsBox.parentNode !== host) host.insertBefore(marketTabsBox, chartBody);
-    var root = hero && chartBody.querySelector(".coin-view");
-    if (!root) {
-        if (hero && hero.parentNode === chartSideBox) chartSideBox.removeChild(hero);
-        if (modes && modes.parentNode === chartSideBox) chartSideBox.removeChild(modes);
-        return;
-    }
-    // Back to the view's top band, where the view put them (after its hidden head).
-    var head = root.querySelector(".sheet-head");
-    if (hero.parentNode !== root) root.insertBefore(hero, head ? head.nextSibling : root.firstChild);
-    if (modes && modes.parentNode !== root) root.insertBefore(modes, hero.nextSibling);
+    if (modes.parentNode !== target) target.appendChild(modes);
+    revealActiveMarket();
 }
 
-/** The strip of open markets under the top bar: one tab per market, each with its ×. */
+/** A new market opens last. Keep its chip in view after a pick, a repaint or a rotation. */
+function revealActiveMarket() {
+    var active = marketTabsBox.querySelector(".market-tab.on");
+    if (!active || marketTabsBox.parentNode !== marketRow) return;
+    var list = active.parentNode;
+    if (list.scrollWidth > list.clientWidth) list.scrollLeft = active.offsetLeft;
+}
+
+/** The strip of open markets before the timeframes: one tab per market, each with its ×. */
 function paintMarketTabs() {
     if (!marketTabsBox) return;
     clear(marketTabsBox);
     var watch = chartViewOnly();
     marketTabsBox.hidden = !chartTabs.length && watch;
-    // П: the open positions across the cores; then the market picker.
-    var held = button("market-tab-tool" + (chartDrawerOpen && chartDrawerKind === "positions" ? " on" : ""), tr("mini_chart_positions_short"), function () {
-        toggleChartDrawer("positions");
-    });
-    held.setAttribute("data-trade", "positions");
-    held.setAttribute("aria-label", tr("mini_chart_positions"));
-    marketTabsBox.appendChild(held);
-    if (!watch) {
-        var pick = button("market-tab-tool market-pick", tr("mini_chart_market_short") + " ▾", openMarketPicker);
-        pick.setAttribute("data-market-pick", "");
-        pick.setAttribute("aria-label", tr("mini_picker_title"));
-        marketTabsBox.appendChild(pick);
-    }
+    var list = marketTabsBox.appendChild(el("div", "market-list"));
     chartTabs.forEach(function (t) {
         var key = tabKey(t);
         var on = key === chartActive;
@@ -418,6 +389,19 @@ function paintMarketTabs() {
         var x = button("market-tab-close", "×", function () { closeMarketTab(key); });
         x.setAttribute("aria-label", trf("mini_chart_tab_close", { coin: t.n }));
         tab.appendChild(x);
-        marketTabsBox.appendChild(tab);
+        list.appendChild(tab);
     });
+    if (!watch) {
+        var pick = button("market-tab-tool market-pick", tr("mini_chart_market_short") + " ▾", openMarketPicker);
+        pick.setAttribute("data-market-pick", "");
+        pick.setAttribute("aria-label", tr("mini_picker_title"));
+        marketTabsBox.appendChild(pick);
+    }
+    var held = button("market-tab-tool" + (chartDrawerOpen && chartDrawerKind === "positions" ? " on" : ""), tr("mini_chart_positions_short"), function () {
+        toggleChartDrawer("positions");
+    });
+    held.setAttribute("data-trade", "positions");
+    held.setAttribute("aria-label", tr("mini_chart_positions"));
+    marketTabsBox.appendChild(held);
+    revealActiveMarket();
 }

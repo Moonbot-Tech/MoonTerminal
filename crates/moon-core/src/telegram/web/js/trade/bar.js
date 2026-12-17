@@ -51,7 +51,7 @@ export function setTradeBarHost(host) {
 /**
  * The top bar, one row: as many sizes and takes as fit (fitTradeBar), leverage on futures; the
  * scale, the stop, the mode and the cores panel at the right end. The market picker and П sit
- * in the strip below. A chat that may only watch gets the market's name and the cores panel
+ * in the strip above, or alongside a short chart. A chat that may only watch gets the market's name and the cores panel
  * alone. The notes go over the chart.
  */
 export function paintTradePanel() {

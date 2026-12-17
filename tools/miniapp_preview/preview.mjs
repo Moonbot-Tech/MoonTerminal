@@ -1049,8 +1049,8 @@ const CHART_SCREENS = [
     } },
     { name: "coin-sheet-1m", api: () => coinApi(coinFeed()), run: async (p) => {
         await openCoinFromOrder(p); await coinDrawn(p);
-        await p.click('#coin-view .coin-modes [data-range="1m"]');
-        await p.waitForFunction(() => document.querySelector('#coin-view .coin-modes [data-range="1m"]').classList.contains("on")
+        await p.click('.chart-screen .coin-modes [data-range="1m"]');
+        await p.waitForFunction(() => document.querySelector('.chart-screen .coin-modes [data-range="1m"]').classList.contains("on")
             && +(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-span") > 3600000, null, { timeout: 5000 });
         await settle(p);
         await pickedLines(p, 3);
@@ -1148,7 +1148,7 @@ const closeCores = async (p) => {
 /**
  * The Chart tab is one phone screen: the page does not scroll, the chart takes at least 62 % of a
  * phone's height, the top bar and the market strip are two chip rows at most, the chart owns its
- * touches, and the side buttons keep to the plot's left 62 px.
+ * touches, and the action row fits between the canvas and navigation.
  */
 async function assertChartFits(page) {
     const s = await page.evaluate(() => {
@@ -1158,7 +1158,10 @@ async function assertChartFits(page) {
         const strip = document.querySelector('section[data-tab="chart"] .market-tabs');
         const chip = [...document.querySelectorAll(".trade-panel .preset-chip, .trade-panel .bar-chip")].find((c) => !c.hidden);
         const cvBox = cv.getBoundingClientRect();
-        const side = [...document.querySelectorAll(".trade-side .side-btn")].filter((b) => !b.hidden);
+        const hero = document.querySelector(".chart-screen .coin-hero").getBoundingClientRect();
+        const modes = document.querySelector(".chart-screen .coin-modes").getBoundingClientRect();
+        const market = strip.getBoundingClientRect();
+        const panel = bar.getBoundingClientRect();
         return {
             vh: innerHeight,
             vw: innerWidth,
@@ -1168,7 +1171,9 @@ async function assertChartFits(page) {
             stripH: strip.hidden ? 0 : strip.getBoundingClientRect().height,
             chipH: chip ? chip.getBoundingClientRect().height : 28,
             touch: getComputedStyle(wrap).touchAction,
-            sideRight: side.length ? Math.max(...side.map((b) => b.getBoundingClientRect().right - cvBox.left)) : 0,
+            stacked: modes.bottom <= panel.top + 0.5 && market.bottom <= panel.top + 0.5
+                && modes.top < market.bottom && hero.top >= panel.bottom - 0.5 && hero.bottom <= cvBox.top,
+            aside: !!bar.closest(".rows-aside"),
         };
     });
     const bad = [];
@@ -1176,8 +1181,40 @@ async function assertChartFits(page) {
     if (s.vw < 600 && s.canvasH < 0.62 * s.vh) bad.push(`the chart is ${Math.round(s.canvasH)} px of ${s.vh}`);
     if (s.barH + s.stripH > 2 * s.chipH + 24) bad.push(`top bar ${s.barH} + strip ${s.stripH} is more than two chip rows (${s.chipH})`);
     if (s.touch !== "none") bad.push(`the chart's touch-action is ${s.touch}`);
-    if (s.sideRight > sz(62) + 0.02) bad.push(`side buttons reach ${Math.round(s.sideRight)} px into the plot`);
+    if (!s.aside && !s.stacked) bad.push("market and timeframes must share the row above the presets, with price below");
     if (bad.length) throw new Error(`the Chart tab must fit one screen: ${bad.join("; ")}`);
+    await assertTradeRow(page);
+}
+
+/** Catch floating, wrapping or clipped controls even when a price label happens to miss them. */
+async function assertTradeRow(page) {
+    const bad = await page.evaluate((tap) => {
+        const cv = document.querySelector("#coin-view canvas").getBoundingClientRect();
+        const nav = document.getElementById("app-nav").getBoundingClientRect();
+        const buttons = [...document.querySelectorAll("#coin-view .trade-btn")].filter((b) => !b.hidden);
+        const errors = [];
+        const order = ["long", "buy", "short", "split", "join", "take", "cancel", "panic"];
+        let right = cv.left;
+        let last = -1;
+        for (const b of buttons) {
+            const r = b.getBoundingClientRect();
+            const kind = b.dataset.trade;
+            const above = r.top - cv.bottom;
+            const below = nav.top - r.bottom;
+            if (above < 1 || above > 8 || Math.abs(above - below) > 1 || Math.abs(r.height - tap) > 0.5)
+                errors.push(`${kind} height ${r.height}, gaps ${above}/${below}`);
+            if (order.indexOf(kind) <= last || r.left < right - 0.5 || r.right > cv.right + 0.5 || b.scrollWidth > b.clientWidth)
+                errors.push(`${kind} out of order or clipped`);
+            last = order.indexOf(kind);
+            right = r.right;
+            if (kind === "cancel" || kind === "panic") {
+                if (b.textContent.toLowerCase() !== kind || getComputedStyle(b).borderStyle !== "dashed")
+                    errors.push(`${kind} needs its compact hold label and dashed border`);
+            }
+        }
+        return errors;
+    }, sz(44));
+    if (bad.length) throw new Error(`trading row below the chart: ${bad.join("; ")}`);
 }
 
 /**
@@ -1190,11 +1227,12 @@ async function assertNoOverlays(page) {
         const c = cv.getBoundingClientRect();
         const d = cv.drawnBoxes || {};
         const onPage = (b) => ({ x: c.left + b.x, y: c.top + b.y, w: b.w, h: b.h });
-        const drawn = [...(d.labels || []).map((b) => ["label", onPage(b)]), ...(d.tags || []).map((b) => ["axis tag", onPage(b)])];
+        const drawn = [...(d.labels || []).map((b) => ["label", onPage(b)]), ...(d.tags || []).map((b) => ["axis tag", onPage(b)]),
+            ...(d.times || []).map((b) => ["time", onPage(b)])];
         const rect = (n) => { const r = n.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
         const shown = (n) => !n.hidden && !!n.offsetParent && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0;
         const notes = [...document.querySelectorAll(".chart-notes > :not(.chart-notes-list), .chart-notes-list > *")].filter(shown).map((n) => [`note .${n.className.split(" ").join(".")}`, rect(n)]);
-        const buttons = [...document.querySelectorAll(".trade-stage .trade-btn, .trade-stage .plot-btn")].filter(shown).map((n) => [`button ${n.getAttribute("data-trade") || n.className}`, rect(n)]);
+        const buttons = [...document.querySelectorAll("#coin-view .trade-btn, #coin-view .plot-live")].filter(shown).map((n) => [`button ${n.getAttribute("data-trade") || n.className}`, rect(n)]);
         const hit = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
         const out = [];
         const plot = { x: c.left, y: c.top, w: c.width, h: c.height };
@@ -1289,7 +1327,12 @@ async function assertChartPans(page) {
     await page.waitForTimeout(250);
     const state = await page.evaluate(() => ({
         follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
-        live: !document.querySelector(".plot-live").hidden,
+        live: (() => {
+            const c = document.querySelector("#coin-view canvas").getBoundingClientRect();
+            const r = document.querySelector(".plot-live").getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && r.top >= c.bottom - 18 && r.bottom <= c.bottom + 0.5
+                && r.right <= c.right && r.right >= c.right - 8;
+        })(),
     }));
     if (state.follow !== "0" || !state.live) throw new Error(`a drag must pan the chart and bring up LIVE: ${JSON.stringify(state)}`);
 }
@@ -1297,7 +1340,7 @@ async function assertChartPans(page) {
 const openChartTab = async (p, ready = true) => {
     await openCoinFromOrder(p);
     await coinDrawn(p);
-    await p.waitForSelector(ready ? '.trade-stage [data-trade="long"]:not([disabled])' : "#coin-view .chart-wrap[data-ticks]");
+    await p.waitForSelector(ready ? '#coin-view [data-trade="long"]:not([disabled])' : "#coin-view .chart-wrap[data-ticks]");
     if (!ready) await p.waitForTimeout(600);
 };
 /**
@@ -1384,14 +1427,24 @@ const TRADE_SCREENS = [
         await assertChartFits(p);
         await assertNoOverlays(p);
         await assertTopBar(p);
-        const sides = await p.evaluate(() => ["short", "split", "take", "join", "long"].map((k) => !document.querySelector(`[data-trade="${k}"]`).hidden));
-        if (sides.join(",") !== "true,true,true,true,true") throw new Error(`futures with a position show Short, Split, Take, Join, Long: ${sides}`);
+        await p.waitForSelector(".trade-position .trade-session.pos");
+        const actions = await p.evaluate(() => [...document.querySelectorAll("#coin-view .trade-btn:not([hidden])")].map((b) => b.dataset.trade));
+        if (actions.join() !== "long,short,split,join,take,cancel,panic") throw new Error(`wrong futures row: ${actions}`);
+        if (await p.isVisible(".plot-live")) throw new Error("LIVE must stay hidden on the live edge");
+    } },
+    // The time-axis pill must not steal a price or a label after panning into history.
+    { name: "chart-live-panned", api: () => coinApi(coinFeed({ book: true, session: 3.27 })), run: async (p) => {
+        await openChartTab(p);
+        await p.click('[data-trade="sizes"] .preset-chip:first-child');
+        await assertChartPans(p);
+        await assertNoOverlays(p);
+        await assertTradeRow(p);
     } },
     { name: "chart-spot", api: () => ({ ...coinApi(coinFeed({ book: true })), "/api/chart/market": (raw) => ({ body: { ...fixture("chart_market_spot"), core: String(JSON.parse(raw).core), market: JSON.parse(raw).market } }) }), run: async (p) => {
         await p.waitForTimeout(10);
         await openCoinFromOrder(p);
         await coinDrawn(p);
-        await p.waitForSelector('.trade-stage [data-trade="buy"]:not([disabled])');
+        await p.waitForSelector('#coin-view [data-trade="buy"]:not([disabled])');
         await p.click('[data-trade="sizes"] .preset-chip:nth-child(2)');
         await settle(p);
         await assertChartFits(p);
@@ -1812,6 +1865,7 @@ const TRADEBAR_SCREENS = [
         await p.click('[data-trade="sizes"] .preset-chip:nth-child(2)');
         await settle(p);
         const bar = await assertTopBar(p);
+        await assertTradeRow(p);
         await assertNoOverlays(p);
         const w = p.viewportSize().width;
         if (w >= 1920 && bar.extras !== 3) throw new Error(`a 1920 px bar must show the scale steps inline too: ${JSON.stringify(bar)}`);
@@ -1902,7 +1956,7 @@ const VOL_MIN_CANVAS_H = 340;
 /**
  * The two rows over the chart stand where the tab's height puts them: on top with room, else in
  * the panel right of the detects, with the trade bar on top either way. The core and its balance
- * show in the price row; a short canvas draws no volume band; the side buttons never overlap.
+ * show in the price row; a short canvas draws no volume band; the trade row stays clear.
  */
 async function assertChartRows(page) {
     const s = await page.evaluate(() => {
@@ -1919,13 +1973,6 @@ async function assertChartRows(page) {
         const dBox = detects && detects.offsetParent ? detects.getBoundingClientRect() : null;
         const sBox = side.hidden ? null : side.getBoundingClientRect();
         const core = section.querySelector(".chart-core");
-        const btns = [...section.querySelectorAll(".trade-side .side-btn")].filter((b) => !b.hidden && b.offsetParent).map((b) => b.getBoundingClientRect());
-        let overlap = 0;
-        for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) {
-            const a = btns[i];
-            const b = btns[j];
-            if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) overlap += 1;
-        }
         const coreBox = core && !core.hidden ? core.getBoundingClientRect() : null;
         const heroBox = hero.getBoundingClientRect();
         return {
@@ -1934,7 +1981,7 @@ async function assertChartRows(page) {
             width: Math.round(sec.width),
             aside: !!sBox,
             inSide: [side.contains(tabs), side.contains(hero), side.contains(modes)],
-            barTop: Math.round(bar.top - sec.top),
+            firstTop: Math.round((sBox ? bar : tabs.getBoundingClientRect()).top - sec.top),
             sideLeft: sBox && sBox.left,
             sideRight: sBox && sBox.right,
             secRight: sec.right,
@@ -1944,8 +1991,6 @@ async function assertChartRows(page) {
             coreClipped: coreBox ? coreBox.right > heroBox.right + 0.5 || core.querySelector(".chart-core-balance").getBoundingClientRect().right > heroBox.right + 0.5 : true,
             vol: +document.querySelector("#coin-view .chart-wrap").getAttribute("data-vol"),
             canvasH: Math.round(cv.height),
-            overlap,
-            buttons: btns.length,
         };
     });
     const bad = [];
@@ -1953,14 +1998,14 @@ async function assertChartRows(page) {
     if (s.aside !== aside || s.rows !== (aside ? "aside" : "top")) bad.push(`${s.room} px under the bar, ${s.width} px wide, must put the rows ${aside ? "aside" : "on top"}`);
     if (aside && s.inSide.some((x) => !x)) bad.push(`the market row, the price and the timeframes all go to the panel: ${s.inSide}`);
     if (!aside && s.inSide.some((x) => x)) bad.push(`with room the rows stay on top: ${s.inSide}`);
-    if (s.barTop > 1) bad.push(`the trade bar stays on top (${s.barTop} px down)`);
+    if (s.firstTop > 1) bad.push(`the first row is ${s.firstTop} px down`);
     if (aside && s.detectsRight != null && s.sideLeft < s.detectsRight - 0.5) bad.push("the panel stands right of the detects");
     if (aside && Math.abs(s.sideRight - s.secRight) > 1) bad.push("the panel ends at the screen's right edge");
     if (aside && s.gap > 4) bad.push(`aside, the chart starts right under the bar and the notes (${s.gap} px more)`);
     if (!s.core.includes("BinF1") || !s.core.includes("1 234.50$")) bad.push(`the price row names the core and its balance: "${s.core}"`);
     if (s.coreClipped) bad.push("the core's name and balance are cut off");
     if ((s.canvasH < VOL_MIN_CANVAS_H) !== (s.vol === 0)) bad.push(`a ${s.canvasH} px canvas ${s.canvasH < VOL_MIN_CANVAS_H ? "draws no" : "keeps its"} volume band (${s.vol})`);
-    if (s.overlap) bad.push(`${s.overlap} side buttons overlap`);
+    await assertTradeRow(page);
     if (bad.length) throw new Error(`the Chart tab's rows: ${bad.join("; ")} ${JSON.stringify(s)}`);
     return s;
 }
@@ -2041,7 +2086,7 @@ const HISTORY_SCREENS = [
     { name: "chart-history-1m", api: () => historyApi(), run: async (p) => {
         await openChartTab(p);
         await historyDrawn(p);
-        await p.click('#coin-view .coin-modes [data-range="1m"]');
+        await p.click('.chart-screen .coin-modes [data-range="1m"]');
         await p.waitForFunction(() => +(document.querySelector("#coin-view .chart-wrap") || {}).getAttribute?.("data-span") > 3600000, null, { timeout: 5000 });
         await settle(p);
         const bars = await p.getAttribute("#coin-view .chart-wrap", "data-history");
@@ -3261,6 +3306,13 @@ async function tradeInteractions(browser, html, texts) {
     await page.click('[data-picker-market="XBETAUSDT"]');
     await page.waitForSelector('[data-market-tab="1001|XBETAUSDT"].market-tab.on');
     await page.waitForSelector('[data-trade="buy"]:not([hidden]):not([disabled])');
+    const marketVisible = await page.evaluate(() => {
+        const tab = document.querySelector(".market-tab.on");
+        const visible = tab.parentNode.getBoundingClientRect();
+        const active = tab.getBoundingClientRect();
+        return active.left >= visible.left - 1 && active.right <= visible.right + 1;
+    });
+    expect(marketVisible, "the selected market must remain visible beside the timeframes");
     const spot = await page.evaluate(() => ({
         long: document.querySelector('[data-trade="long"]').hidden,
         short: document.querySelector('[data-trade="short"]').hidden,
@@ -3366,7 +3418,7 @@ async function tradeInteractions(browser, html, texts) {
     expect(unavailable.lev === "x10" && unavailable.long && !panelText.includes(texts.mini_trade_missing),
         `an unavailable market keeps its last data, locks trading and is not an old host: ${JSON.stringify(unavailable)}`);
     await page.click("#app-refresh");
-    await page.waitForSelector('.trade-stage [data-trade="long"]:not([disabled])', { timeout: 5000 })
+    await page.waitForSelector('#coin-view [data-trade="long"]:not([disabled])', { timeout: 5000 })
         .catch(() => failures.push("the next good read brings trading back"));
     await context.close();
 
@@ -3411,7 +3463,7 @@ async function tradeInteractions(browser, html, texts) {
     log.sent.length = 0;
     const viewer = await page.evaluate(() => ({
         panel: !document.querySelector('[data-trade="sizes"]') && !document.querySelector('[data-trade="stop"]'),
-        buttons: [...document.querySelectorAll(".trade-stage .trade-btn")].every((b) => b.hidden || b.offsetParent === null),
+        buttons: [...document.querySelectorAll("#coin-view .trade-btn")].every((b) => b.hidden || b.offsetParent === null),
         text: document.querySelector('section[data-tab="chart"]').innerText,
         pick: !!document.querySelector("[data-market-pick]:not([hidden])"),
     }));
@@ -3701,7 +3753,7 @@ async function bookInteractions(browser, html, texts) {
 
     // --- Spot: a tap on the book buys; in double-tap mode only the second tap does. ---
     ({ page, context } = await open({ "/api/chart/market": spotMarket }, undefined, {}, false));
-    await page.waitForSelector('.trade-stage [data-trade="buy"]:not([disabled])');
+    await page.waitForSelector('#coin-view [data-trade="buy"]:not([disabled])');
     await page.click('[data-trade="sizes"] .preset-chip:nth-child(1)');
     await settle(page);
     log.sent.length = 0;
@@ -3730,7 +3782,10 @@ async function bookInteractions(browser, html, texts) {
     // A drag on the plot pans; it never buys.
     log.sent.length = 0;
     await assertChartPans(page);
-    expect(sent("/api/chart/order").length === 0, "a pan on the plot never buys");
+    await page.click(".plot-live");
+    await page.waitForSelector('#coin-view .chart-wrap[data-follow="1"]');
+    expect(!await page.isVisible(".plot-live"), "returning to live hides the pill");
+    expect(sent("/api/chart/order").length === 0, "a pan and a return to LIVE never buy");
     await context.close();
 
     // --- Cursor mode: the finger moves the cursor; a double tap on the book is Long there, a
@@ -4185,12 +4240,12 @@ async function liveInteractions(browser, html) {
 
     // --- Mode switch: back on the tape the socket waits for the first ticks reply, so streamed
     // prints never cut that reply's window short. ---
-    await page.click('#coin-view .coin-modes [data-range="5m"]');
+    await page.click('.chart-screen .coin-modes [data-range="5m"]');
     await page.waitForTimeout(600);
     expect(host.open() === 0, "candles close the socket");
     const helloCount2 = host.hellos.length;
     const switchedAt = reads();
-    await page.click('#coin-view .coin-modes [data-range="ticks"]');
+    await page.click('.chart-screen .coin-modes [data-range="ticks"]');
     expect(await liveBy(page, 5000), "back on the tape the socket opens again");
     const firstTicks = log.sent.filter((x) => x.path === "/api/coin/ticks").slice(switchedAt).find((x) => JSON.parse(x.raw).tf === "ticks");
     const reopenedAt = (host.helloAt || [])[helloCount2];
@@ -4243,7 +4298,7 @@ async function coinInteractions(browser, html) {
     const later = log.sent.filter((s) => s.path === "/api/coin/ticks").slice(1);
     expect(later.length >= 1, "the coin sheet must poll again");
     expect(later.every((s) => JSON.parse(s.raw).since_ms > 0), `tick polls must carry since_ms: ${JSON.stringify(later.map((s) => s.raw))}`);
-    await page.click('#coin-view .coin-modes [data-range="5m"]'); await page.waitForTimeout(600);
+    await page.click('.chart-screen .coin-modes [data-range="5m"]'); await page.waitForTimeout(600);
     const candle = log.sent.filter((s) => s.path === "/api/coin/ticks").pop();
     expect(candle && JSON.parse(candle.raw).tf === "5m" && !("since_ms" in JSON.parse(candle.raw)), `candle poll body ${candle && candle.raw}`);
     // Away from the Chart tab its view stops polling.

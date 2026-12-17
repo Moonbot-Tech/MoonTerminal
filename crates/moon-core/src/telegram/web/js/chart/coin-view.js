@@ -465,14 +465,11 @@ export function mountCoinView(host, ref, hooks) {
                 scale: hooks && hooks.scale,
                 onScale: hooks && hooks.onScale,
                 grid: hooks && hooks.grid,
-                leftInset: hooks && hooks.leftInset,
-                labelBlocks: hooks && hooks.labelBlocks,
                 // The Chart tab's own chart: a short one gives its volume band to the price.
                 shortVolume: true,
-                onLayout: function (right, foot) {
+                // Keep the outcome toast clear of the book and price tags.
+                onLayout: function (right) {
                     root.style.setProperty("--plot-right", right + "px");
-                    root.style.setProperty("--plot-foot", foot + "px");
-                    if (hooks && hooks.onLayout) hooks.onLayout();
                 }
             });
             // The tab's own core has its lines drawn from the start: they are what it trades.

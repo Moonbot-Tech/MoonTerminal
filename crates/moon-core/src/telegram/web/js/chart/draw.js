@@ -17,6 +17,7 @@ import { lineStyle } from "./style.js";
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const drawMethods = {
+    /** Draw one chart frame, reporting the price axis and book width when it changes. */
     draw: function () {
         var cv = this.canvas;
         var g = cv.getContext ? cv.getContext("2d") : null;
@@ -31,7 +32,7 @@ export const drawMethods = {
         var plotW;
         var volH = chartVolH(H, this.opts.shortVolume);
         var plotH = H - volH - 18;
-        // The band's height this frame, for the cursor's time tag and the overlays' foot.
+        // The band's height this frame, for the cursor's time tag.
         this.volH = volH;
         var span = v.to - v.from || 1;
         var tone = {};
@@ -85,13 +86,10 @@ export const drawMethods = {
         this.bookX = plotW + axisW;
         this.host.setAttribute("data-plot-w", String(Math.round(plotW)));
         this.host.setAttribute("data-book-x", bookW ? String(Math.round(this.bookX)) : "");
-        // The overlays (captions, buttons) keep clear of the axis and the book on the right, and of
-        // the volume band and the time axis below (the foot, smaller when the band is off).
         this.host.setAttribute("data-vol", String(volH));
-        if (W - plotW !== this.layoutRight || volH + 18 !== this.layoutFoot) {
+        if (W - plotW !== this.layoutRight) {
             this.layoutRight = W - plotW;
-            this.layoutFoot = volH + 18;
-            if (this.opts.onLayout) this.opts.onLayout(this.layoutRight, this.layoutFoot);
+            if (this.opts.onLayout) this.opts.onLayout(this.layoutRight);
         }
         var look = this.opts.grid ? this.opts.grid() : null;
         // A grid line in the text colour. Static: at the terminal's grid brightness times the
@@ -821,8 +819,7 @@ function volumeIntervalMs(span) {
 // The volume band's height on a canvas `h` CSS px tall: none on a short Chart tab canvas
 // (`short`, CHART_VOL_MIN_CANVAS_H), whose price plot needs the room more.
 function chartVolH(h, short) {
-    // The cutoff is a Medium-page height of the side buttons it makes room for, which follow
-    // Settings → Scale; the band itself is canvas geometry and keeps its px.
+    // The cutoff follows Settings → Scale. The band itself is fixed canvas geometry.
     return short && h < uiPx(CHART_VOL_MIN_CANVAS_H) ? 0 : CHART_VOL_H;
 }
 

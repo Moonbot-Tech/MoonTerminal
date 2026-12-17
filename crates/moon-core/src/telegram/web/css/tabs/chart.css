@@ -3,10 +3,26 @@
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
-/* Chart tab: one phone screen, as moon-mobile lays out its chart. The tab sits between the
-   header and the bottom bar and never scrolls: one top bar, a thin strip of open markets, and the
-   chart taking every pixel left. Sizes follow the reference (28 px chips, 58 px side buttons),
-   not the 44 px of the list screens: on a chart the plot is the target. */
+/* Keep the title and both controls on one compact line while Chart is open.
+   The header observer publishes its actual height including Telegram's safe area. */
+body:has(.chart-screen:not([hidden])) .app-header {
+    padding: var(--inset-top) calc(var(--sp-2) + var(--inset-right)) 0 calc(var(--sp-2) + var(--inset-left));
+}
+
+body:has(.chart-screen:not([hidden])) .app-header h1 {
+    font-size: var(--fs-label);
+}
+
+body:has(.chart-screen:not([hidden])) .app-header .icon-btn {
+    height: calc(24 * var(--px));
+    margin: 0;
+}
+
+body:has(.chart-screen:not([hidden])) .app-header .icon-btn svg {
+    height: var(--sp-4-5);
+}
+
+/* The plot takes the height left between the captions and the action row. */
 section[data-tab="chart"].chart-screen:not([hidden]) {
     position: fixed;
     z-index: 1;
@@ -20,11 +36,19 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     background: var(--page);
 }
 
-/* П and the market picker at the strip's left end, before the open markets. */
+/* Only the list of open markets scrolls. Its tools and the timeframes stay accessible. */
+.market-row {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 0 var(--sp-2);
+}
+
 .market-tab-tool {
     flex: none;
     min-width: calc(28 * var(--px));
-    min-height: calc(26 * var(--px));
+    min-height: var(--dense-ctl-h);
     padding: 0 var(--sp-1-75);
     border: 1px solid var(--line);
     border-radius: var(--sp-1-25);
@@ -42,19 +66,46 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 }
 
 .market-tabs {
-    flex: none;
+    flex: 1;
+    min-width: 0;
     display: flex;
     gap: var(--sp-1);
-    padding: 0 var(--sp-2) var(--sp-1);
+}
+
+.market-list {
+    position: relative;
+    display: flex;
+    gap: var(--sp-1);
     overflow-x: auto;
     scrollbar-width: none;
+}
+
+.market-list:empty {
+    display: none;
+}
+
+.market-row .market-tab {
+    max-width: 100%;
+}
+
+.market-row .market-tab-open {
+    min-width: 0;
+}
+
+.market-row .market-tab-coin {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.market-row .market-tab-close {
+    flex: none;
 }
 
 .market-tab {
     flex: none;
     display: flex;
     align-items: center;
-    min-height: calc(26 * var(--px));
+    min-height: var(--dense-ctl-h);
     border: 1px solid var(--line);
     border-radius: var(--sp-1-25);
     background: var(--card);
@@ -69,7 +120,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     display: inline-flex;
     align-items: center;
     gap: var(--sp-1-25);
-    min-height: calc(26 * var(--px));
+    min-height: var(--dense-ctl-h);
     padding: 0 var(--sp-0-5) 0 var(--sp-2);
     font-size: var(--fs-small);
     font-weight: 600;
@@ -88,7 +139,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 .market-tab-close {
     width: calc(26 * var(--px));
-    min-height: calc(26 * var(--px));
+    min-height: var(--dense-ctl-h);
     color: var(--hint);
     font-size: var(--fs-body);
 }
@@ -103,35 +154,26 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     margin-top: calc(48 * var(--px));
 }
 
-/* The market view fills the body. */
-/* The price caption and the timeframe switch hold the first 26 px; the notes follow; the plot
-   starts below both, so nothing but the trade buttons stands over it. */
 .chart-screen .coin-view {
     position: relative;
     height: 100%;
     display: flex;
     flex-direction: column;
-    padding-top: var(--chart-caption-h);
 }
 
 .chart-screen .coin-view > .sheet-head,
-.chart-screen .coin-view .chart-follow {
+.chart-screen .chart-follow,
+.chart-screen .chart-spacer {
     display: none;
 }
 
-/* The caption (the price, the live dot and the core) keeps clear of the timeframe switch, which
-   stands at the band's right end over the axis and the book (about 160 px). */
 .chart-screen .coin-view > .coin-hero {
-    position: absolute;
-    z-index: 3;
-    top: var(--sp-0-5);
-    left: var(--sp-2);
-    right: calc(166 * var(--px));
-    padding: 0;
-    gap: var(--sp-0-5) var(--sp-2);
+    flex: none;
+    padding: 0 var(--sp-2);
+    gap: var(--sp-1-5);
     flex-wrap: nowrap;
+    line-height: 1.15;
     overflow: hidden;
-    pointer-events: none;
 }
 
 .chart-screen .coin-view .coin-price {
@@ -148,8 +190,11 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     margin-left: 0;
 }
 
-/* A phone has room for the price and the live dot (green live, amber stale) beside the
-   timeframe switch; the change and the tag's words go. */
+/* The position line already shows the session result to traders. */
+.chart-screen:has(.trade-session) .coin-session {
+    display: none;
+}
+
 @media (max-width: 480px) {
     .chart-screen .coin-view .coin-hero .coin-change,
     .chart-screen .coin-view .coin-hero .coin-session,
@@ -162,20 +207,22 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     }
 }
 
-.chart-screen .coin-view > .coin-modes {
-    position: absolute;
-    z-index: 3;
-    top: 0;
-    right: var(--sp-1);
+.market-row .coin-modes {
+    flex: none;
+    margin-left: auto;
     padding: 0;
-    gap: var(--sp-0-75);
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--sp-1-5);
+    overflow: hidden;
 }
 
-.chart-screen .coin-view .coin-modes .chart-chip {
+.market-row .chart-chip {
     min-width: 0;
-    min-height: calc(22 * var(--px));
-    padding: 0 var(--sp-1-5);
-    border-radius: var(--r-ctl);
+    min-height: var(--dense-ctl-h);
+    padding: 0 var(--sp-1-25);
+    border: 0;
+    border-radius: 0;
     font-size: var(--fs-mini);
 }
 
@@ -216,11 +263,10 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 /* The filled position in the caption: side, size, entry and PnL. */
 .trade-position {
-    justify-self: start;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding: var(--sp-0-5) var(--sp-1-5);
+    display: flex;
+    gap: var(--sp-1);
+    min-width: 0;
+    padding: 0 var(--sp-1);
     border-left: 3px solid var(--pill-on);
     border-radius: var(--r-ctl);
     background: color-mix(in srgb, var(--card) 85%, transparent);
@@ -229,6 +275,15 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     font-size: var(--fs-mini);
     font-weight: 600;
     white-space: nowrap;
+}
+
+.trade-position > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.trade-position > .num {
+    flex: none;
 }
 
 .trade-position.short {
@@ -240,7 +295,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     position: absolute;
     z-index: 6;
     top: var(--sp-1);
-    left: calc(66 * var(--px));
+    left: var(--sp-1-5);
     right: calc(var(--plot-right, 58px) + var(--sp-1-5));
     padding: var(--sp-2) var(--sp-2-5);
     border-radius: var(--sp-2);
@@ -292,8 +347,9 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     flex: none;
     min-width: 0;
     display: grid;
-    gap: var(--sp-0-5);
-    padding: 0 var(--sp-2) var(--sp-0-5);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-0-25);
+    padding: 0 var(--sp-2) var(--sp-0-25);
 }
 
 .chart-notes:not(:has(> :not([hidden]):not(:empty))) {
@@ -317,7 +373,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 }
 
 .chart-notes .trade-note {
-    padding: var(--sp-0-5) var(--sp-1-5);
+    padding: 0 var(--sp-1-5);
     border-radius: var(--r-ctl);
     background: color-mix(in srgb, var(--card) 80%, transparent);
 }
@@ -350,99 +406,71 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     color: var(--warn);
 }
 
-/* Short, Split, Take, Join and Long: five equal slots down the plot's left edge, from under the
-   captions to the plot's foot (the 44 px volume band, when the plot is tall enough to keep it, and
-   the 18 px time axis; the chart reports it as --plot-foot). */
-.trade-side {
-    position: absolute;
-    z-index: 4;
-    top: var(--sp-1);
-    bottom: calc(var(--plot-foot, 62px) + var(--sp-1));
-    left: var(--sp-0-5);
-    width: calc(58 * var(--px));
+/* Hidden actions give their share to the remaining buttons, including Buy on spot. */
+.trade-actions {
+    flex: none;
     display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    pointer-events: none;
+    gap: var(--sp-0-75);
+    padding: var(--sp-1) var(--sp-1-25);
 }
 
-.side-slot {
-    height: calc(32 * var(--px));
+.trade-actions:not(:has(> :not([hidden]))) {
+    display: none;
 }
 
-.trade-danger {
-    position: absolute;
-    z-index: 4;
-    left: calc(66 * var(--px));
-    right: calc(var(--plot-right, 58px) + var(--sp-1));
-    bottom: calc(var(--plot-foot, 62px) + var(--sp-1));
-    display: flex;
-    flex-wrap: wrap-reverse;
-    justify-content: flex-end;
-    gap: var(--sp-1-5);
-    pointer-events: none;
-}
-
-.trade-btn,
-.plot-btn {
+.trade-btn {
     position: relative;
-    pointer-events: auto;
+    flex: 1 1 0;
+    min-width: 0;
+    height: var(--tap);
     touch-action: none;
     -webkit-touch-callout: none;
     user-select: none;
     -webkit-user-select: none;
-    font-family: var(--font-mono);
     white-space: nowrap;
+    font-size: var(--fs-trade-action);
+    font-weight: 600;
+    border: 1px solid var(--line);
+    border-radius: var(--sp-2);
+    background: var(--card);
+    color: var(--ink);
 }
 
-.side-btn {
-    --tone: var(--hint);
-    width: calc(58 * var(--px));
-    height: calc(32 * var(--px));
-    border: 1.5px solid var(--tone);
-    border-radius: var(--sp-1-25);
-    background: color-mix(in srgb, var(--tone) 16%, transparent);
-    color: var(--tone);
-    font-size: var(--fs-caption);
-    font-weight: 700;
+.trade-btn[data-trade="long"],
+.trade-btn[data-trade="buy"] {
+    background: var(--pos);
+    color: var(--toast-ink);
 }
 
-.side-btn[data-trade="long"],
-.side-btn[data-trade="buy"] {
-    --tone: var(--pill-on);
+.trade-btn[data-trade="short"] {
+    background: var(--neg);
+    color: var(--toast-ink);
 }
 
-.side-btn[data-trade="short"] {
-    --tone: var(--neg);
+.trade-btn[data-trade="split"],
+.trade-btn[data-trade="join"] {
+    color: var(--accent);
 }
 
-.side-btn[data-trade="take"] {
-    --tone: var(--sub);
+.trade-btn.armed {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
 }
 
-.side-btn[data-trade="split"],
-.side-btn[data-trade="join"] {
-    --tone: var(--accent);
-}
-
-.side-btn.armed {
-    background: color-mix(in srgb, var(--tone) 55%, transparent);
-    color: var(--card);
-}
-
-.plot-btn {
-    --tone: var(--sub);
-    padding: 0 var(--sp-2-25);
-    min-height: calc(26 * var(--px));
-    border: 1px solid var(--tone);
-    border-radius: var(--r-ctl);
-    background: color-mix(in srgb, var(--tone) 16%, transparent);
-    color: var(--tone);
-    font-size: var(--fs-small);
-}
-
+/* The time labels end at the price axis. Its empty foot fits LIVE even without volume. */
 .plot-live {
-    --tone: var(--pill-on);
+    position: absolute;
+    z-index: 4;
+    bottom: 0;
+    right: var(--sp-1);
+    padding: 0 var(--sp-1-5);
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--accent);
+    font-size: var(--chart-fs-mini);
+    font-weight: 700;
+    line-height: 1.35;
 }
 
 .trade-btn:disabled {
@@ -457,6 +485,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
 
 /* Cancel Buy and Panic Sell: a ring fills over the hold; only a full ring fires. */
 .hold-btn {
+    border: 1px dashed currentColor;
     overflow: hidden;
     --hold: 0;
 }
@@ -471,12 +500,14 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     pointer-events: none;
 }
 
-.danger-cancel {
-    --tone: var(--warn);
+.trade-btn[data-trade="cancel"] {
+    flex-grow: 1.25;
+    color: var(--warn);
 }
 
-.danger-panic {
-    --tone: var(--neg);
+.trade-btn[data-trade="panic"] {
+    flex-grow: 1.15;
+    color: var(--neg);
 }
 
 /* The cores holding this market, the legend and the source: a panel over the chart. */
@@ -597,8 +628,8 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
     min-width: 0;
 }
 
-.chart-screen.rows-aside .coin-view {
-    padding-top: 0;
+.chart-screen.rows-aside .market-row {
+    display: none;
 }
 
 .chart-side {
@@ -621,10 +652,17 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
     display: none;
 }
 
-/* The market row wraps in the panel: П and the picker, then one open market per line. */
+/* In the panel, put the tools together, followed by one market per line. */
 .chart-side .market-tabs {
+    flex: none;
     flex-wrap: wrap;
-    padding: 0;
+}
+
+.chart-side .market-list {
+    order: 1;
+    flex: 1 1 100%;
+    flex-direction: column;
+    min-width: 0;
     overflow: visible;
 }
 
@@ -693,11 +731,6 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
     padding: 0 var(--sp-1);
     border-radius: var(--r-ctl);
     font-size: var(--fs-small);
-}
-
-.chart-side .chart-follow,
-.chart-side .chart-spacer {
-    display: none;
 }
 
 /* Detects beside the chart (moon-mobile's 136 px column), on a screen with room for them. */
