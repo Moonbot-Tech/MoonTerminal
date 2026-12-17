@@ -328,6 +328,7 @@ fn card() -> CoreCard {
                 rust_i18n::t!("local_core.error.out_of_reach").to_string()
             )),
             busy: None,
+            stops: true,
         }),
     }
 }
@@ -591,6 +592,7 @@ fn a_local_core_state_keeps_its_line(cx: &mut gpui::TestAppContext) {
                             local: Some(LocalCard {
                                 seen: Some(Ok(state)),
                                 busy: None,
+                                stops: true,
                             }),
                             ..card()
                         };

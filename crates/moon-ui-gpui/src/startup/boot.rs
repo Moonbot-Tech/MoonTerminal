@@ -388,6 +388,10 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     // Only a run that is a person at their terminal has cores on this computer to start and stop.
     if moon_core::fixture::active().is_none() && !crate::firetest::scripted() && !cfg!(uidoc) {
         backend.update(cx, |b, cx| b.local_cores_open(cx));
+        // The tray icon that shows them, where there can be such cores at all.
+        if cfg!(any(windows, target_os = "linux")) {
+            crate::window::tray::install(&backend, cx);
+        }
     }
     backend.update(cx, |b, _| b.reconcile_ai_access());
     backend.update(cx, |b, cx| b.core_cmds_track(cx));
@@ -753,15 +757,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
             cx.update(|cx| {
                 if let Some(guard) = &coord_instance
                     && super::instance::poll_activation(guard) {
-                        let handles: Vec<_> = coord_backend
-                            .read(cx)
-                            .group_windows
-                            .values()
-                            .copied()
-                            .collect();
-                        for handle in handles {
-                            let _ = handle.update(cx, |_, window, _| window.activate_window());
-                        }
+                        // Raises the main windows, or opens them again from the tray.
+                        crate::window::tray::show(&coord_backend, cx);
                     }
                 let mut edges = TickEdges::default();
                 consume_report_commit(coord_report_immediate_dirty.as_deref(), || {

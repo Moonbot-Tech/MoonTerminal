@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "У Налаштуваннях - Підключ�
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Ядро на цей комп’ютер"
-connect_wizard.local.desc: "Сервер не потрібен. Ядро працює, поки відкрито MoonTerminal."
+connect_wizard.local.desc: "Сервер не потрібен. Ядро працює службою цього комп’ютера й працює далі, коли MoonTerminal закрито. Установлення один раз запитає пароль адміністратора."
 connect_wizard.local.first_sub: "Термінал працює через ядро Moonbot. Найпростіше поставити його на цей комп’ютер."
 connect_wizard.local.no_demo_desc: "Ядро встане без біржі й не торгуватиме: передати йому ключі з термінала поки не можна. Зі своїми ключами виберіть інший спосіб."
 connect_wizard.local.install: "Встановити"
@@ -389,6 +389,7 @@ connect_wizard.local.step.install: "Встановлення ядра"
 connect_wizard.local.step.installing: "Завантажуємо й розпаковуємо"
 connect_wizard.local.step.start: "Запуск ядра"
 connect_wizard.local.step.starting: "Чекаємо, доки ядро запуститься. Якщо Windows запитає про доступ до мережі, підійде будь-яка відповідь"
+connect_wizard.local.step.starting_linux: "Чекаємо, доки ядро запуститься"
 connect_wizard.local.step.connect: "Зв’язок із терміналом"
 connect_wizard.local.step.connecting: "Ядро входить на біржу. Чекаємо на першу відповідь"
 connect_wizard.local.here: "цей комп’ютер"

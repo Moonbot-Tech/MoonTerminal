@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "Trong Cài đặt - Kết nối, bật lõi %{c
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Lõi trên máy tính này"
-connect_wizard.local.desc: "Không cần máy chủ. Lõi hoạt động khi MoonTerminal đang mở."
+connect_wizard.local.desc: "Không cần máy chủ. Lõi chạy như một dịch vụ của máy tính này và vẫn hoạt động khi MoonTerminal đã đóng. Khi cài đặt sẽ hỏi mật khẩu quản trị một lần."
 connect_wizard.local.first_sub: "Terminal hoạt động thông qua một lõi Moonbot. Cách dễ nhất là cài lõi trên máy tính này."
 connect_wizard.local.no_demo_desc: "Lõi được cài mà không có sàn và sẽ không giao dịch: terminal chưa thể cấp khóa cho lõi. Nếu dùng khóa của bạn, hãy chọn cách khác."
 connect_wizard.local.install: "Cài đặt"
@@ -389,6 +389,7 @@ connect_wizard.local.step.install: "Cài lõi"
 connect_wizard.local.step.installing: "Đang tải và giải nén"
 connect_wizard.local.step.start: "Khởi động lõi"
 connect_wizard.local.step.starting: "Đang đợi lõi khởi động. Nếu Windows hỏi về quyền truy cập mạng, chọn gì cũng được"
+connect_wizard.local.step.starting_linux: "Đang đợi lõi khởi động"
 connect_wizard.local.step.connect: "Kết nối với terminal"
 connect_wizard.local.step.connecting: "Lõi đang đăng nhập vào sàn. Đang đợi phản hồi đầu tiên"
 connect_wizard.local.here: "máy tính này"

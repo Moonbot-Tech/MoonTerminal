@@ -47,6 +47,8 @@
 # the move added it, ini-flag; install deletes it.
 # install and install-fresh take `egress=<ipv4>` after their arguments: the core is bound before
 # its first start. check and info print the EGRESS_* lines the choice is made from.
+# install-fresh takes `local` for a core on the terminal's own computer, which the terminal reaches
+# at 127.0.0.1: no firewall opening and no swap, as that computer is the user's desktop.
 # install and install-fresh give a server of 1 GiB or less without swap a 1 GiB swap file once
 # the package checked out, before the core's first start, and print one SWAP_* line about it
 # (ensure_swap); swap that could not be made never fails the install.
@@ -930,15 +932,18 @@ print_egress_info() {
         "$present" "$bound" "$connections"
 }
 
-# Set settings ("settings" when given) and egress (the address of `egress=<ipv4>`) from an install
-# step's trailing options; anything else is refused before the step changes a thing.
+# Set settings ("settings" when given), egress (the address of `egress=<ipv4>`) and local ("local"
+# when given) from an install step's trailing options; anything else is refused before the step
+# changes a thing.
 install_options() {
     settings=''
     egress=''
+    local=''
     for option in "$@"; do
         case $option in
         settings) settings=settings ;;
         egress=*) egress=${option#egress=} ;;
+        local) local=local ;;
         *) echo "Unknown install option $option" >&2; exit 1 ;;
         esac
     done
@@ -1057,6 +1062,7 @@ install)
     shift 4
     install_options "$@"
     test -z "$settings" || { echo "Unknown install option $settings" >&2; exit 1; }
+    test -z "$local" || { echo "Unknown install option $local" >&2; exit 1; }
     test -z "$egress" || egress_require "$egress"
     base=$(resolve_dir "$base")
     test "$base" != / || { echo 'Choose an instance directory, not /' >&2; exit 1; }
@@ -1176,7 +1182,7 @@ install-fresh)
     (cd "$dest" && sha256sum --quiet --check SHA256SUMS)
     test -f "$dest/mb" || { echo 'This MoonBot package has no command line (mb): a newer package is needed' >&2; exit 1; }
     # The package is whole: a small server gets its swap before the core's first start.
-    ensure_swap
+    test -n "$local" || ensure_swap
     # With settings the core starts on that configuration instead of writing its defaults.
     if test -n "$settings"; then
         unpack_settings "$work/state.zip" "$dest"
@@ -1186,7 +1192,7 @@ install-fresh)
     install -m 644 "$dest/moonbot@.service" "$SYSTEMD_DIR/moonbot@.service"
     install_mb "$dest"
     # As in install: only an allow opened here is marked for removal.
-    if ufw_active; then
+    if test -z "$local" && ufw_active; then
         ufw_open "$port" "$dest"
         test "$new_ufw4" = 0 || echo ufw4 >> "$dest/$marker"
         test "$new_ufw6" = 0 || echo ufw6 >> "$dest/$marker"

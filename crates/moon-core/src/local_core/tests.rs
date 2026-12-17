@@ -1,20 +1,57 @@
-#[cfg(not(windows))]
-#[test]
-fn elsewhere_an_install_says_that_it_needs_windows() {
-    use super::Error;
-    use std::path::Path;
+use super::*;
 
+#[cfg(not(any(windows, target_os = "linux")))]
+#[test]
+fn elsewhere_an_install_says_that_there_is_no_core() {
     let root = std::env::temp_dir().join("moon-core-local-core-unsupported");
-    let refused = super::install(
-        &root,
-        super::Package::File(Path::new("core.zip")),
-        None,
-        &[],
-    );
+    let refused = install(&root, Package::File(Path::new("core.zip")), None, &[]);
     assert!(matches!(refused, Err(Error::Unsupported)));
     assert!(!root.exists());
 }
 
+/// What a run that ended says: the settings refused, the program not run, or just the code.
+#[test]
+fn an_ended_run_is_told_by_its_code() {
+    assert!(matches!(ended(EXIT_CONFIG), Error::ConfigRefused));
+    assert!(matches!(ended(1), Error::Exited(1)));
+    if let Some(exec) = sys::EXIT_EXEC {
+        assert!(matches!(ended(exec), Error::Blocked(_)));
+    }
+}
+
+/// A port is seen with its owner: the same process, not just the port.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn a_port_is_seen_with_its_owner() {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    assert!(sys::udp_ports().unwrap().contains(&port));
+    let own = Some(std::process::id());
+    assert_eq!(sys::port_holder(port, own).unwrap(), Holder::Core);
+    assert_eq!(sys::port_holder(port, None).unwrap(), Holder::Other);
+    drop(socket);
+    assert_eq!(sys::port_holder(port, own).unwrap(), Holder::Free);
+}
+
+/// The version is two numbers: as text, `2.4` would pass for newer than `2.38`.
+#[cfg(target_os = "linux")]
+#[test]
+fn glibc_is_compared_by_its_numbers() {
+    for fit in ["2.38", "2.41", "3.0", "2.38.1"] {
+        assert_eq!(glibc_unfit(Some(fit)), None, "{fit}");
+    }
+    for unfit in ["2.37", "2.4", "2", "glibc", ""] {
+        assert_eq!(
+            glibc_unfit(Some(unfit)),
+            Some(Unfit::Glibc(Some(unfit.to_owned()))),
+            "{unfit}"
+        );
+    }
+    assert_eq!(glibc_unfit(None), Some(Unfit::Glibc(None)));
+}
+
+/// The files of a Windows core, which the administrator's half makes; the service is the system's
+/// and is not made here.
 #[cfg(windows)]
 mod windows {
     use std::io::Write;
@@ -46,52 +83,41 @@ mod windows {
     fn a_full_disk_is_told_from_a_bad_archive() {
         let full =
             anyhow::Error::new(std::io::Error::from_raw_os_error(112)).context("write a.dll");
-        assert!(matches!(unpack_error(full), Error::DiskFull));
+        assert!(matches!(files::unpack_error(full), Error::DiskFull));
         let cut = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::InvalidData));
-        assert!(matches!(unpack_error(cut), Error::BadPackage(_)));
-    }
-
-    /// What keeps the user's own Moonbot out of reach: the same name in another folder is another
-    /// program.
-    #[test]
-    fn a_program_is_known_by_its_folder() {
-        let own = std::env::current_exe().unwrap();
-        // Any process of this binary: the suite may run one for every test.
-        assert!(sys::running(&own).is_some());
-        let scratch = tempfile::tempdir().unwrap();
-        let namesake = scratch.path().join(own.file_name().unwrap());
-        std::fs::write(&namesake, b"x").unwrap();
-        assert_eq!(sys::running(&namesake), None);
+        assert!(matches!(files::unpack_error(cut), Error::BadPackage(_)));
     }
 
     #[test]
     fn an_installed_core_is_found_again_with_its_key_waiting() {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().join("cores");
-        let package = package(scratch.path(), &[("MoonBot.exe", b"x")]);
+        let package = package(scratch.path(), &[(PROGRAM, b"x")]);
         let settings = zip_of(&[("BotConfig.bcfg", b"settings")]);
 
-        let (first, key) = install(&root, Package::File(&package), Some(&settings), &[]).unwrap();
-        let (second, _) = install(&root, Package::File(&package), None, &[]).unwrap();
+        let (first, key) =
+            install_files(&root, Package::File(&package), Some(&settings), &[]).unwrap();
+        let (second, _) = install_files(&root, Package::File(&package), None, &[]).unwrap();
         assert_eq!(installed(&root), [first.clone(), second.clone()]);
-        // Both are stopped, so only the record of the first keeps its port from the second.
+        // Neither runs, so only the record of the first keeps its port from the second.
         assert_ne!(first.port(), second.port());
 
         let endpoint = target_from_key(&key, None).unwrap();
         assert_eq!(endpoint.port, first.port());
         assert!(!endpoint.localhost_fallback);
         assert_eq!(
-            std::fs::read_to_string(first.dir().join(KEY_FILE)).unwrap(),
+            std::fs::read_to_string(first.dir().join(files::KEY_FILE)).unwrap(),
             *key
         );
         assert_eq!(
             std::fs::read(first.dir().join("BotConfig.bcfg")).unwrap(),
             b"settings"
         );
+        // No service was made for it: a stopped core, as one whose install was cut off.
         assert_eq!(first.state().unwrap(), State::Stopped);
 
         let dir = first.dir().to_path_buf();
-        first.uninstall().unwrap();
+        remove_files(&dir).unwrap();
         assert!(!dir.exists());
         assert_eq!(installed(&root), [second]);
     }
@@ -102,9 +128,21 @@ mod windows {
         let root = scratch.path().join("cores");
         // The shape of an archive that was packed with its folder.
         let nested = package(scratch.path(), &[("MoonBot/MoonBot.exe", b"x")]);
-        let refused = install(&root, Package::File(&nested), None, &[]);
+        let refused = install_files(&root, Package::File(&nested), None, &[]);
         assert!(matches!(refused, Err(Error::BadPackage(_))));
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    /// Nothing would check a download without its SHA-256: it is refused before it is fetched.
+    #[test]
+    fn a_download_needs_its_checksum() {
+        let scratch = tempfile::tempdir().unwrap();
+        let unchecked = Package::Url {
+            url: "https://example.invalid/MoonBot.zip",
+            sha256: None,
+        };
+        let refused = install_files(scratch.path(), unchecked, None, &[]);
+        assert!(matches!(refused, Err(Error::WrongChecksum)));
     }
 
     #[test]
@@ -118,122 +156,99 @@ mod windows {
         std::fs::write(root.join("core-2").join("half.dll"), b"x").unwrap();
         assert!(installed(&root).is_empty());
 
-        let package = package(scratch.path(), &[("MoonBot.exe", b"x")]);
-        let (core, _) = install(&root, Package::File(&package), None, &[]).unwrap();
+        let package = package(scratch.path(), &[(PROGRAM, b"x")]);
+        let (core, _) = install_files(&root, Package::File(&package), None, &[]).unwrap();
         assert_eq!(core.dir(), root.join("core-2"));
         assert!(!core.dir().join("half.dll").exists());
         assert!(root.join("core-1").join("BotConfig.bcfg").exists());
     }
 
+    /// A new key leads to its port, and the core is found there afterwards.
     #[test]
-    fn a_moved_core_keeps_its_key() {
+    fn a_new_key_moves_the_core() {
         let scratch = tempfile::tempdir().unwrap();
-        let package = package(scratch.path(), &[("MoonBot.exe", b"x")]);
-        let (mut core, key) = install(scratch.path(), Package::File(&package), None, &[]).unwrap();
-        let old_port = core.port();
-
-        assert!(matches!(
-            core.move_port("not a key", &[]),
-            Err(Error::BadKey)
-        ));
-        let moved = core.move_port(&key, &[old_port + 1]).unwrap();
-        // Neither its old port nor one the caller keeps for another core.
-        assert!(core.port() != old_port && core.port() != old_port + 1);
-        assert_eq!(open(core.dir()).unwrap(), core);
-        assert_eq!(target_from_key(&moved, None).unwrap().port, core.port());
-        let (before, after) = (
-            ConnectionPacket::parse(&key).unwrap(),
-            ConnectionPacket::parse(&moved).unwrap(),
-        );
-        assert!(before.same_key(&after));
+        let package = package(scratch.path(), &[(PROGRAM, b"x")]);
+        let (core, key) =
+            install_files(scratch.path(), Package::File(&package), None, &[]).unwrap();
+        let packet = ConnectionPacket::parse(&key).unwrap();
+        let moved = export(&packet.with_endpoint(Ipv4Addr::LOCALHOST, core.port() + 1)).unwrap();
+        write_key(core.dir(), &moved).unwrap();
+        assert_eq!(open(core.dir()).unwrap().port(), core.port() + 1);
         assert_eq!(
-            std::fs::read_to_string(core.dir().join(KEY_FILE)).unwrap(),
+            std::fs::read_to_string(core.dir().join(files::KEY_FILE)).unwrap(),
             *moved
         );
-
-        // The terminal could not save the new key: the old one leads to the core again.
-        core.take_key(&key).unwrap();
-        assert_eq!(open(core.dir()).unwrap().port(), old_port);
-        let waiting = std::fs::read_to_string(core.dir().join(KEY_FILE)).unwrap();
-        assert_eq!(ConnectionPacket::parse(&waiting).unwrap().port, old_port);
+        assert!(matches!(
+            write_key(core.dir(), "not a key"),
+            Err(Error::BadKey)
+        ));
     }
+}
 
-    /// The whole life of two real cores side by side. They run on the demo settings, in the
-    /// emulator, and are stopped and deleted at the end.
-    ///
-    /// `MOON_LOCAL_CORE_PACKAGE` is a ZIP of the console core, `MOON_LOCAL_CORE_ROOT` a folder for
-    /// the copies:
-    ///
-    /// ```text
-    /// cargo test -p moon-core --target x86_64-pc-windows-msvc -- --ignored --exact --nocapture
-    ///     local_core::tests::windows::live_two_cores
-    /// ```
+/// What Linux gives a core: the unit the server's script makes for its folder, and the terminal's
+/// own record of it.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::super::*;
+
+    /// As `systemd-escape --path --template=moonbot@.service` names them, which the server's script
+    /// uses: a unit named otherwise would be another, never-started one.
     #[test]
-    #[ignore = "starts two real cores"]
-    fn live_two_cores() {
-        let var = |name| PathBuf::from(std::env::var_os(name).expect(name));
-        let (package, root) = (
-            var("MOON_LOCAL_CORE_PACKAGE"),
-            var("MOON_LOCAL_CORE_ROOT").join("live"),
+    fn a_folder_has_the_unit_the_script_gives_it() {
+        let unit = |dir: &str| sys::unit(Path::new(dir)).unwrap();
+        assert_eq!(unit("/root/mbcore"), "moonbot@root-mbcore.service");
+        assert_eq!(unit("/root/mbcore-2"), "moonbot@root-mbcore\\x2d2.service");
+        assert_eq!(
+            unit("/opt/my core/x.y"),
+            "moonbot@opt-my\\x20core-x.y.service"
         );
-        let settings = std::fs::read("../moon-remote/remote/demo-settings.zip").unwrap();
-        let step = |name: &str, began: Instant| println!("{name}: {:.1?}", began.elapsed());
-
-        let began = Instant::now();
-        let (mut a, key_a) = install(&root, Package::File(&package), Some(&settings), &[]).unwrap();
-        step("install", began);
-        let (b, key_b) = install(&root, Package::File(&package), Some(&settings), &[]).unwrap();
-        let began = Instant::now();
-        a.start().unwrap();
-        step("a listens", began);
-        assert!(!a.dir().join(KEY_FILE).exists());
-        let began = Instant::now();
-        b.start().unwrap();
-        step("b listens", began);
-        assert_eq!(a.state().unwrap(), State::Listening);
-        // Another handle on the same folder starts no second process.
-        open(a.dir()).unwrap().start().unwrap();
-
-        for (core, key) in [(&a, &key_a), (&b, &key_b)] {
-            let began = Instant::now();
-            ready(core, key);
-            step("a terminal is served", began);
-            let pid = sys::running(&core.exe()).unwrap();
-            let ports = sys::udp_ports().unwrap();
-            let ports: Vec<u16> = ports.iter().filter(|p| p.1 == pid).map(|p| p.0).collect();
-            println!("{} has UDP {ports:?}", core.dir().display());
-        }
-        let deletion = b.clone().uninstall();
-        assert!(matches!(deletion, Err(Error::StillRunning)));
-
-        let began = Instant::now();
-        a.stop().unwrap();
-        step("a stopped", began);
-        assert_eq!(a.state().unwrap(), State::Stopped);
-        assert_eq!(b.state().unwrap(), State::Listening);
-
-        // The port goes to somebody else while the core is down.
-        let squatter = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, a.port())).unwrap();
-        assert!(matches!(a.start(), Err(Error::PortTaken(_))));
-        let moved = a.move_port(&key_a, &[]).unwrap();
-        a.start().unwrap();
-        ready(&a, &moved);
-        drop(squatter);
-
-        for core in [a, b] {
-            core.stop().unwrap();
-            core.uninstall().unwrap();
-        }
-        assert!(installed(&root).is_empty());
+        assert_eq!(unit("/.hidden/a"), "moonbot@\\x2ehidden-a.service");
     }
 
-    /// Connect as the terminal does and wait until the core serves a client.
-    fn ready(core: &LocalCore, key: &str) {
-        use crate::core_move::strategies::client_config;
-        use moon_strategy_ops::snapshot::connect;
-        let config = client_config(key, "127.0.0.1", core.port(), None).unwrap();
-        let client = connect(config, Duration::from_secs(90)).unwrap();
-        let _ = client.disconnect();
-        let _ = client.wait_finished();
+    /// The record names the folder, and the record is the user's: root acts on nothing outside its
+    /// own home, where no other user can lay a link. Refused before anything else happens, so the
+    /// shell runs here without root.
+    #[test]
+    fn the_root_half_refuses_a_folder_of_the_user() {
+        let scratch = tempfile::tempdir().unwrap();
+        let planted = scratch.path().join("core");
+        std::fs::create_dir(&planted).unwrap();
+        std::fs::write(planted.join(".moonterminal-move"), "5101\n").unwrap();
+        for step in [
+            &["key", "5102"][..],
+            &["autostart", "on"][..],
+            &["uninstall"][..],
+        ] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", sys::ADMIN, "moonterminal-core", sys::SCRIPT, step[0]])
+                .arg(&planted)
+                .args(&step[1..])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{step:?}");
+            let said = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                said.contains("is not a core of the terminal"),
+                "{step:?}: {said}"
+            );
+        }
+        assert!(planted.join(".moonterminal-move").exists());
+    }
+
+    /// The core's folder is root's: the terminal finds its cores by its own records.
+    #[test]
+    fn a_recorded_core_is_found_again() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let core = LocalCore {
+            dir: PathBuf::from("/root/mbcore"),
+            port: 5101,
+        };
+        sys::record(root, &core).unwrap();
+        assert_eq!(installed(root), std::slice::from_ref(&core));
+        let moved = LocalCore { port: 5102, ..core };
+        sys::record(root, &moved).unwrap();
+        assert_eq!(installed(root), [moved]);
     }
 }

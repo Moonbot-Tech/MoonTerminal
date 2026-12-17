@@ -217,3 +217,30 @@ fn what_a_core_holds_is_known_from_a_connection() {
         (vec!["BTC".to_owned()], false)
     );
 }
+
+/// One change of a core's start with the computer at a time: a move to a server reaches it twice,
+/// and a second click on the card comes while the first prompt is up. Each would ask for the
+/// administrator again. Its outcome is what is known after it, and a core deleted meanwhile keeps
+/// none.
+#[test]
+fn a_start_with_the_computer_changes_once_at_a_time() {
+    let dir = std::env::temp_dir().join(format!("moon-local-change-{}", std::process::id()));
+    let core = installed(&dir, 5111);
+    let mut cores = LocalCores::default();
+    cores.keep(core.clone());
+    cores.set_lives_on(&core, true);
+    assert!(cores.begin_change(&core));
+    assert!(!cores.begin_change(&core));
+    cores.end_change(&core, Some(false));
+    assert!(!cores.lives_on(&core));
+    // Refused: what was known stays.
+    assert!(cores.begin_change(&core));
+    cores.end_change(&core, None);
+    assert!(!cores.lives_on(&core));
+    // Deleted while the prompt was up.
+    assert!(cores.begin_change(&core));
+    cores.forget(&core);
+    cores.end_change(&core, Some(true));
+    assert!(!cores.lives_on(&core));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

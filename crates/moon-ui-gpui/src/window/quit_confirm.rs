@@ -1,16 +1,22 @@
 //! The close that quits the whole terminal: the question asked before it (#1170), and the stop of
-//! the cores on this computer, which end with the terminal (`backend::local_core`).
+//! the cores on this computer that stop with the terminal (`backend::local_core`).
 //!
 //! The main window's cross sits in the same corner as a chart window's, and the taskbar cannot
 //! tell the two apart, so the click that quits the terminal is the one aimed at a chart. With
 //! `AppConfig::confirm_quit` on, that close asks first; with it off — the default — a
 //! terminal with no core on this computer closes at once.
 //!
-//! An open position on one of those cores is asked about whatever the setting says, in the same one
+//! Only the cores that stop with the terminal are stopped; one that starts with the computer, the
+//! default, is left running, and the question, when there is one, says so in a line. An open
+//! position on a core that stops is asked about whatever the setting says, in the same one
 //! question, and so is a running core the terminal is not connected to: what that one holds is not
 //! known. While they stop, the window stays and says so: the terminal still holds its folder, so a
 //! second launch brings this window up instead of starting beside it. A core that does not stop is
 //! told to the user and goes on running.
+//!
+//! When a core that lives without the terminal is up and the tray icon is shown, the close quits
+//! nothing: the terminal goes into the tray (`window::tray`), and none of the above happens until
+//! the tray's "Quit", which comes back to [`quit`].
 //!
 //! The hook is the window's `on_window_should_close`, which every user close of a main window
 //! already passes through: on Windows the frame's cross (a `window_control_area` hit-test the
@@ -45,9 +51,21 @@ fn remove_window(window: &mut Window, _: &mut App) {
     window.remove_window();
 }
 
-/// Quit for a button that closes the terminal by what it says. Only what the cores on this computer
-/// hold is asked about. It is done in a main window: the one the button is in may go before the cores have stopped.
+/// Close the terminal for a button that says so: into the tray when a core on this computer runs on
+/// there (`window::tray`), or else quit it as [`quit`] does.
 #[cfg(windows)]
+pub(crate) fn close(backend: Entity<Backend>, app: &mut App) {
+    if crate::window::tray::takes_over(&backend, app) {
+        crate::window::tray::hide(&backend, app);
+    } else {
+        quit(backend, app);
+    }
+}
+
+/// Quit for a button that closes the terminal by what it says, the tray's "Quit" among them. Only
+/// what the cores on this computer hold is asked about. It is done in a main window: the one the
+/// button is in may go before the cores have stopped. With no main window open nothing can be
+/// asked, and the terminal quits at once.
 pub(crate) fn quit(backend: Entity<Backend>, app: &mut App) {
     // The terminal is being closed already, or asks about a core that did not stop.
     if backend.read(app).local_cores.leaving() {
@@ -56,7 +74,9 @@ pub(crate) fn quit(backend: Entity<Backend>, app: &mut App) {
     let leave: Leave = |_, app| app.quit();
     let main = backend.read(app).group_windows.values().next().copied();
     let shown = main.map(|main| {
-        main.update(app, |_, window, app| {
+        // Through the window, not its root view: the question opens a dialog on that root, which
+        // must not be leased already.
+        AnyWindowHandle::from(main).update(app, |_, window, app| {
             let at_stake = backend.read(app).local_cores_at_stake();
             if at_stake.is_empty() {
                 stop_then(window, backend.clone(), leave, app);
@@ -151,6 +171,13 @@ pub(crate) fn install(window: &mut Window, backend: Entity<Backend>, cx: &App) {
         }
         let last =
             closes_last_main_window(b.group_windows.values().map(|h| h.window_id()), closing);
+        // A core here runs on: the terminal goes into the tray instead, and nothing is asked or
+        // stopped, since it does not quit. This window closes by itself; the rest go with it.
+        if last && !b.quitting && crate::window::tray::takes_over(&backend, app) {
+            crate::window::tray::hide(&backend, app);
+            return true;
+        }
+        let b = backend.read(app);
         let at_stake = if last && !b.quitting {
             b.local_cores_at_stake()
         } else {
@@ -298,6 +325,11 @@ fn ask(
         } else {
             t!("shell.quit_confirm.body")
         });
+    }
+    // The cores that start with the computer are left running, and the question says so.
+    let living = backend.read(app).local_cores_living_on();
+    if !living.is_empty() {
+        body.push(t!("local_core.quit.lives_on", names = living.join(", ")));
     }
     question(
         window,

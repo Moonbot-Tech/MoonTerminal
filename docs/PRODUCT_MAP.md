@@ -213,10 +213,17 @@ core updates from the terminal (multi-select, a named build).
 
 **Connections**: a core = key + address, core colour, MoonProto transport mode
 per-core (a hint for “the one that works” from the user's bots' experience),
-servers.enc bound to the machine, moved with a password. On Windows the connect wizard can put a core on this computer (Demo mode by
-default); it starts and closes with the terminal, and its card shows whether it runs and starts, stops
-or deletes it.
-It stays hidden until a package is published. On the way to any new core the wizard offers to connect
+servers.enc bound to the machine, moved with a password. The connect wizard can put a core on this computer (Demo mode by
+default) as a service of the system, behind one administrator's password prompt; its card shows
+whether it runs and starts, stops or deletes it, and "Stop with MoonTerminal" (off by default) chooses
+between a core that starts with the computer and lives without the terminal and one that starts and
+stops with it. While such a core is set up, the terminal has an icon in the notification area: its
+hover text says whether each core runs, its menu opens the terminal, starts or stops a core and
+quits. Closing the terminal while a core that lives without it runs leaves the terminal in that icon
+instead of quitting, where the desktop shows tray icons. On Linux it is installed exactly as on a server, from the published Linux package, and
+needs x86-64, glibc 2.38 or newer, systemd and pkexec; on another computer the wizard's card stays,
+cannot be picked and says why before anything is downloaded. On Windows the card stays hidden until a
+Windows package is published; there is no core for macOS. On the way to any new core the wizard offers to connect
 an AI application found on this computer. The wizard also installs a new core
 on a rented Linux server — optionally in Demo mode: Moonbot's demo account in the emulator, no
 exchange keys of the user's needed, keys can be added later — moves a core onto one, or connects
