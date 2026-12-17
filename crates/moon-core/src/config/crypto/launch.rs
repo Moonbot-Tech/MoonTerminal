@@ -118,7 +118,7 @@ fn parse(verifier: &str) -> anyhow::Result<(KdfParams, Vec<u8>, Vec<u8>)> {
 ///
 /// A `==` here leaks how many leading bytes matched through timing. That is a weak channel against
 /// a local latch, but the correct comparison costs one line.
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
