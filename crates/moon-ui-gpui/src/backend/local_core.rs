@@ -109,9 +109,9 @@ pub(crate) fn look(core: &LocalCore) -> Result<State, String> {
 /// Stop every core installed on this computer that stops with the terminal, as many at once as
 /// there are. Blocks until the last has ended or refused.
 ///
-/// For the end of the Windows session alone: the terminal ends without its own close, and a service
-/// would outlive it.
-#[cfg(windows)]
+/// For the ends the terminal's own close never sees, the end of the Windows session and SIGTERM on
+/// Linux (`startup::session_end`): a service would outlive the terminal.
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn stop_for_session_end() {
     std::thread::scope(|scope| {
         for core in local_core::installed(&root()) {
@@ -327,6 +327,20 @@ fn is_here(host: &str) -> bool {
     host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback())
 }
 
+/// A core on this computer that the settings lead to, as the tray shows it (`window::tray`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LocalShown {
+    /// The first row that leads to it: the one the tray acts through.
+    pub(crate) uid: u64,
+    /// That row's name.
+    pub(crate) name: String,
+    pub(crate) core: LocalCore,
+    /// It starts with the computer and lives without the terminal.
+    pub(crate) lives_on: bool,
+    /// What is being done with it now.
+    pub(crate) busy: Option<LocalAct>,
+}
+
 /// What a core holds that the user has to know of before stopping it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Exposure {
@@ -485,6 +499,26 @@ impl Backend {
         living.map(|(_, rows)| rows[0].name.clone()).collect()
     }
 
+    /// The cores on this computer the settings lead to, one entry a core, for the tray. Empty in a run
+    /// that has none: macOS, a bench, nothing installed.
+    pub(crate) fn local_cores_shown(&self) -> Vec<LocalShown> {
+        let led = self.local_cores.led(&self.config.servers);
+        led.into_iter()
+            .map(|(core, rows)| LocalShown {
+                uid: rows[0].uid,
+                name: rows[0].name.clone(),
+                lives_on: self.local_cores.lives_on(&core),
+                busy: self.local_cores.busy(&core),
+                core,
+            })
+            .collect()
+    }
+
+    /// Whether this run has a core installed on this computer at all.
+    pub(crate) fn local_cores_installed(&self) -> bool {
+        self.local_cores.open && !self.local_cores.installed.is_empty()
+    }
+
     /// Whether the core on this computer of row `uid` stops with the terminal; `None` for any other
     /// core.
     pub(crate) fn local_core_stops(&self, uid: u64) -> Option<bool> {
@@ -568,6 +602,8 @@ impl Backend {
         for (core, known) in left.collect::<Vec<_>>() {
             self.local_core_left(core, known, cx);
         }
+        // Which rows lead to which core, and their names, are what the tray shows of them.
+        self.local_cores.revision += 1;
         let reports = self.reports.as_ref().map(|h| &h.tx);
         self.session.reconcile(&self.config, reports);
     }

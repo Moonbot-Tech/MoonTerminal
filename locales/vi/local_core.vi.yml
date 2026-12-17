@@ -78,3 +78,9 @@ local_core.error.bad_key: "Không đọc được khóa của lõi trong cài đ
 local_core.error.refused: "Windows không cho phép: %{reason} Hãy thử lại."
 local_core.error.refused_linux: "Linux không cho phép: %{reason} Hãy thử lại."
 local_core.error.not_saved: "Chưa lưu được cài đặt của terminal: %{reason}. Hãy thử lại."
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "Mở MoonTerminal"
+local_core.tray.start: "Khởi động «%{name}»"
+local_core.tray.stop: "Dừng «%{name}»…"
+local_core.tray.quit: "Thoát"

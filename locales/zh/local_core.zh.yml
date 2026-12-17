@@ -78,3 +78,9 @@ local_core.error.bad_key: "无法读取设置中的内核密钥。请删除内�
 local_core.error.refused: "Windows 拒绝了操作：%{reason} 请重试。"
 local_core.error.refused_linux: "Linux 拒绝了操作：%{reason} 请重试。"
 local_core.error.not_saved: "终端设置未保存：%{reason}。请重试。"
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "打开 MoonTerminal"
+local_core.tray.start: "启动“%{name}”"
+local_core.tray.stop: "停止“%{name}”…"
+local_core.tray.quit: "退出"

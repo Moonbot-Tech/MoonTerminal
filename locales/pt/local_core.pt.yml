@@ -78,3 +78,9 @@ local_core.error.bad_key: "A chave do núcleo nas configurações não pode ser 
 local_core.error.refused: "O Windows não permitiu: %{reason} Tente de novo."
 local_core.error.refused_linux: "O Linux não permitiu: %{reason} Tente de novo."
 local_core.error.not_saved: "As configurações do terminal não foram salvas: %{reason}. Tente de novo."
+
+# --- The tray icon, while a core on this computer runs ---
+local_core.tray.open: "Abrir o MoonTerminal"
+local_core.tray.start: "Iniciar «%{name}»"
+local_core.tray.stop: "Parar «%{name}»…"
+local_core.tray.quit: "Sair"

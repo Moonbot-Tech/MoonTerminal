@@ -1129,10 +1129,28 @@ names. There is no core for macOS.
 - **The end of the Windows session** ends the terminal without any of this, while a service outlives
   it, so a hidden window of its own (`startup/session_end.rs`) is told of it early and stops the cores
   that stop with the terminal before Windows goes on. A shutdown stops every service, the core's
-  among them, through its preshutdown notice.
-- A bench, a scripted run, a capture build and the AI client modes never start or stop a core.
-- The card reads the core's state from the system every two seconds while it is shown, and nothing is
-  read otherwise.
+  among them, through its preshutdown notice. **On Linux** systemd ends a desktop session's
+  processes with SIGTERM, and a core is a system unit, no process of the session: the same file
+  catches SIGTERM, stops the cores that stop with the terminal, and then ends the process as the
+  signal would have.
+- **The tray icon** (`window/tray.rs`, MoonUI's `App::set_tray_icon`) is there whenever the settings
+  lead to a core on this computer, and nowhere else. Its hover text names each core with its card's
+  words for what it does; its menu opens the terminal, starts or stops each core (either opens the
+  terminal: a stop asks the card's question first, a failed start is told there) and quits. Closing the terminal — the last main
+  window, or the wizard's close — goes into the tray instead of quitting when a core that lives
+  without the terminal is up and `App::is_tray_icon_visible` says the desktop shows the icon (stock
+  GNOME without the AppIndicator extension does not): every window closes the way a Settings rebuild
+  closes them, the application stays under `QuitMode::Explicit` with its sessions, and nothing is
+  asked or stopped. The icon, its "Open" or a second launch reopens the main windows where they were;
+  its "Quit" is `quit_confirm::quit`. In every other case the close quits exactly as above. The icon
+  follows `LocalCores::revision` (moved by every core action and every row change) through a backend
+  observer, asks the system at once when it moves and every 5 s off the main thread while a core is
+  installed; it goes to the platform only when it changed and notifies
+  no view.
+- A bench, a scripted run, a capture build and the AI client modes never start or stop a core, and
+  have no tray icon.
+- The card reads the core's state from the system every two seconds while it is shown, and the tray
+  every five seconds while a core is installed; nothing is read otherwise.
 
 ## Settings and strategy backups (`backups/`)
 

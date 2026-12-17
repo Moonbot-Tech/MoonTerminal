@@ -28,8 +28,10 @@ fn core_status_bulk_updates_stay_queued_and_right_click_preserves_selection() {
     );
 }
 
-/// MoonProto's restart brings a core of this computer back in a window, and closing that window cuts
-/// the core off. Mutation: send it from a second place, or before the local cores are taken out.
+/// A core of this computer is a service of the system, and the terminal restarts it as one: a stop,
+/// then a start through the service manager (`backend::local_core`), the same on Windows and Linux.
+/// MoonProto's restart is the core's own and is not the same on every system, so such a core never
+/// gets it. Mutation: send it from a second place, or before the local cores are taken out.
 #[test]
 fn a_core_of_this_computer_is_never_restarted_over_moonproto() {
     let mut files = Vec::new();
