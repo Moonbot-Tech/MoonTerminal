@@ -1,12 +1,14 @@
 //! The close that quits the whole terminal: the question asked before it (#1170), and the stop of
-//! the cores on this computer, which end with the terminal (`backend::local_core`).
+//! the cores on this computer that stop with the terminal (`backend::local_core`).
 //!
 //! The main window's cross sits in the same corner as a chart window's, and the taskbar cannot
 //! tell the two apart, so the click that quits the terminal is the one aimed at a chart. With
 //! `AppConfig::confirm_quit` on, that close asks first; with it off — the default — a
 //! terminal with no core on this computer closes at once.
 //!
-//! An open position on one of those cores is asked about whatever the setting says, in the same one
+//! Only the cores that stop with the terminal are stopped; one that starts with the computer, the
+//! default, is left running, and the question, when there is one, says so in a line. An open
+//! position on a core that stops is asked about whatever the setting says, in the same one
 //! question, and so is a running core the terminal is not connected to: what that one holds is not
 //! known. While they stop, the window stays and says so: the terminal still holds its folder, so a
 //! second launch brings this window up instead of starting beside it. A core that does not stop is
@@ -298,6 +300,11 @@ fn ask(
         } else {
             t!("shell.quit_confirm.body")
         });
+    }
+    // The cores that start with the computer are left running, and the question says so.
+    let living = backend.read(app).local_cores_living_on();
+    if !living.is_empty() {
+        body.push(t!("local_core.quit.lives_on", names = living.join(", ")));
     }
     question(
         window,

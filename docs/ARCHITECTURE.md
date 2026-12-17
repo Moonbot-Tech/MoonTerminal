@@ -1071,51 +1071,65 @@ know the second field still reads the core and its confirmed key.
 
 ## Cores on this computer
 
-`moon_core::local_core` installs a Moonbot console core for the current user of Windows or Linux and
-starts, stops and removes it; `backend/local_core.rs` runs that for the connect wizard and for the
-core's card in Settings. The wizard offers it only while the terminal knows a package: the `RELEASE`
-constant, or, for development, the local ZIP that `MOON_LOCAL_CORE_PACKAGE` names. On Windows
-`RELEASE` is an https address and a SHA-256, and there is none yet; on Linux it is the package a
-Linux server installs (`core_move::RELEASE_PACKAGE`), checked by the `SHA256SUMS` it carries, as
-the server checks it. The Linux core needs x86-64 and glibc 2.38 or newer: elsewhere the card
-stays, cannot be picked and says why (`local_core::unfit`), before anything is downloaded. There is
-no core for macOS. Cores from a named ZIP stay in the terminal's own data folder; a user's are in
-`%LOCALAPPDATA%\MoonTerminal\cores`, or `~/.local/share/MoonTerminal/cores` on Linux, each
-folder readable by the user alone.
+`moon_core::local_core` installs a Moonbot console core on this computer as a service of the system,
+and starts, stops and removes it; `backend/local_core.rs` runs that for the connect wizard and for
+the core's card in Settings. The wizard offers it only while the terminal knows a package: the
+`RELEASE` constant, or, for development on Windows, the local ZIP that `MOON_LOCAL_CORE_PACKAGE`
+names. There is no core for macOS.
 
+- **Windows: a real service, one administrator's prompt.** The install, a new key, the start with
+  the computer and the deletion run in a second copy of the terminal that Windows starts elevated
+  (`local-core-admin`, `local_core/sys.rs`); the request and the answer go through a folder of the
+  user's own, never the command line. The service runs as `NT SERVICE\<name>` with only
+  `SeChangeNotifyPrivilege`; its folder, in `%ProgramData%\MoonTerminal\cores`, is the
+  administrators' and the system's, the service may change it, and the installing user may read
+  it; the roots above it are locked too, so nobody but an administrator can put a program in the
+  service's place. The service's own access lets that user start, stop and query it without a
+  prompt. `RELEASE` is an https address and a SHA-256, and there is none yet: the card stays hidden.
+- **Linux: the server's install, run here.** The server's script (`moon-remote/remote/
+  moonbot-move.sh`, step `install-fresh` with `local`: no ufw opening, no swap) runs as root through
+  one `pkexec` prompt, so the core has the server's `moonbot@<folder>.service`, `mb`, its updates and
+  its MoonProto restart. The same run writes a polkit rule that lets the installing user start and
+  stop that one unit without a password. A new key, the start with the computer and the deletion
+  prompt again: systemd's unit-file actions carry no unit name for a rule to match. The core's folder
+  is root's (`/root/mbcore`), so the terminal records each core it installed (folder and port) in
+  `~/.local/share/MoonTerminal/cores`. The core needs x86-64, glibc 2.38 or newer, systemd and
+  `pkexec`: elsewhere the card stays, cannot be picked and says why (`local_core::unfit`), before
+  anything is downloaded.
 - **Which row is such a core** is read, not stored: the row is reached at this computer's own
-  address and at the port recorded in an installed core's folder. A Moonbot the terminal did not
-  install is never among them, so it is never started, stopped or deleted.
+  address and at the port of a core installed here. A Moonbot the terminal did not install is never
+  among them, so it is never started, stopped or deleted.
 - **The row is saved before the core starts**, and so is a new key: when another program has the
-  core's port, the core is stopped, moved to a free port, and started after the row took the key.
-- **A restart is a stop and a start.** MoonProto's own restart brings a Windows core back in a
-  window, and closing that window cuts the core off; a Linux core restarts that way only as a
-  service and refuses it here. `panels/core_status/restart.rs` is the one place that
+  core's port, the core is stopped, moved to a free port (behind the administrator's prompt), and
+  started after the row took the key.
+- **A restart is a stop and a start.** `panels/core_status/restart.rs` is the one place that
   restarts cores, and it takes these out first.
-- **These cores live and end with the terminal.** Its start starts every one whose row and group
-  are on, behind the window (`Backend::local_cores_open`). The close that quits it stops them first
-  (`window/quit_confirm.rs`): the window stays and says so, still holding the instance lock, and an
-  open position is asked about in the same one question as "Ask before closing". The stop is the
-  core's own close: Ctrl+Break on Windows, SIGTERM on Linux, where the core runs in a session of its
-  own and as an ordinary process of the user, no service. A core that does not stop is told to the
-  user and never ended by force.
+- **Each core either stops with the terminal or lives without it** ("Stop with MoonTerminal" on its
+  card, off by default). Off: the service starts with the computer and the close leaves it running,
+  saying so in its question when it asks one. On: it does not start with the computer, and the close
+  that quits the terminal stops it first (`window/quit_confirm.rs`): the window stays and says so,
+  still holding the instance lock, and an open position is asked about in the same one question as
+  "Ask before closing". The choice lives in the service manager alone (start type, `is-enabled`);
+  the terminal reads it at its start into `LocalCores::lives_on`, so the close asks the system
+  nothing while the window waits. The terminal's start starts every core whose row and group are
+  on, in both cases (`Backend::local_cores_open`). A core that does not stop is told to the user and
+  never ended by force by the terminal; on Linux the unit's own `TimeoutStopSec=120` ends it, as on a
+  server.
 - **A row may leave its core**: another key or address, the row or its group deleted. Nothing would
-  show or stop that core any more, so it is stopped at once, the way the close does it, and a
-  notification that stays names it and the positions it was last seen to hold. `sessions_reconcile`,
-  given the rows as they were, is the one door all such changes come through; nothing about such a
-  core is remembered past its stop, so an update or a crash leaves none unknown behind. Something
-  being done with the core is waited out first. A move to a free port is no leaving, and neither is a
-  move to a server, which has stopped the core itself. The cores of another copy of the terminal, in
-  the same folder, are never touched.
+  show or stop that core any more, so it is stopped at once, the way the close does it, whatever its
+  setting, and a notification that stays names it and the positions it was last seen to hold.
+  `sessions_reconcile`, given the rows as they were, is the one door all such changes come through.
+  Something being done with the core is waited out first. A move to a free port is no leaving, and
+  neither is a move to a server, which has stopped the core itself.
 - **A row or a group switched off stops nothing**: the core may hold a position and runs on until the
   close. The terminal is not connected to it then, and the question before the close says that what
   it holds is not known.
 - **The restart of an update stops nothing**: it goes through `App::quit`, which the stop is not part
   of, and the new version finds the cores running. So does a start after a crash.
-- **The end of the Windows session** ends the terminal without any of this, so a hidden window of its
-  own (`startup/session_end.rs`) is told of it early and stops the cores before Windows goes on. On
-  Linux the system itself sends the core SIGTERM at a log-out that ends the user's processes and at
-  a shutdown, and that is the same close.
+- **The end of the Windows session** ends the terminal without any of this, while a service outlives
+  it, so a hidden window of its own (`startup/session_end.rs`) is told of it early and stops the cores
+  that stop with the terminal before Windows goes on. A shutdown stops every service, the core's
+  among them, through its preshutdown notice.
 - A bench, a scripted run, a capture build and the AI client modes never start or stop a core.
 - The card reads the core's state from the system every two seconds while it is shown, and nothing is
   read otherwise.

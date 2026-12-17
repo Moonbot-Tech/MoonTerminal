@@ -376,7 +376,7 @@ connect_wizard.by_key.inactive: "In Settings - Connections enable %{core} and it
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Core on this computer"
-connect_wizard.local.desc: "No server needed. The core works while MoonTerminal is open."
+connect_wizard.local.desc: "No server needed. The core runs as a service of this computer and keeps working when MoonTerminal is closed. The install asks for the administrator's password once."
 connect_wizard.local.first_sub: "The terminal works through a Moonbot core. The easiest way is to put it on this computer."
 connect_wizard.local.no_demo_desc: "The core is installed without an exchange and will not trade: the terminal cannot give it keys yet. With your own keys, pick another way."
 connect_wizard.local.install: "Install"

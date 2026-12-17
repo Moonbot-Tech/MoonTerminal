@@ -976,14 +976,37 @@ pub fn claude_desktop_bundle() -> PathBuf {
     data_dir().join("ai-clients").join("MoonTerminal.mcpb")
 }
 
-/// Where the cores of this computer (`local_core`) go unless the user chooses otherwise: a folder of
-/// the user's own outside the installation. An installation may lie in a synchronized folder or one
-/// that others can read, while a core's folder holds live databases and exchange keys. Not created
-/// here.
+/// Where the cores of this computer (`local_core`) go: outside the installation, which may lie in a
+/// synchronized folder or one that others can read, while a core's folder holds live databases and
+/// exchange keys. On Windows `ProgramData`, as a service there must run from a folder only
+/// administrators and the service may write. On Linux the cores are root's, as on a server, and this
+/// folder of the user's own holds the terminal's record of each. Not created here.
 pub fn local_cores_dir() -> PathBuf {
-    match dirs::data_local_dir() {
-        Some(local) if !has_data_dir_override() => local.join("MoonTerminal").join("cores"),
-        _ => data_dir().join("cores"),
+    local_cores_named("cores")
+}
+
+/// Where the cores installed from a development package (`MOON_LOCAL_CORE_PACKAGE`) go: apart from
+/// a user's, and on Windows just as locked.
+pub fn local_dev_cores_dir() -> PathBuf {
+    if cfg!(windows) {
+        local_cores_named("cores-dev")
+    } else {
+        data_dir().join("cores")
+    }
+}
+
+/// The folder `name` of the terminal's cores, beside [`local_cores_dir`].
+fn local_cores_named(name: &str) -> PathBuf {
+    if has_data_dir_override() {
+        return data_dir().join(name);
+    }
+    #[cfg(windows)]
+    let base = std::env::var_os("ProgramData").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let base = dirs::data_local_dir();
+    match base {
+        Some(base) => base.join("MoonTerminal").join(name),
+        None => data_dir().join(name),
     }
 }
 

@@ -277,6 +277,7 @@ impl SettingsView {
             CoreAction::CompactMode(on) => self.ask_compact_mode(on, window, cx),
             CoreAction::LocalStart => self.act_on_local(LocalAct::Start, window, cx),
             CoreAction::LocalStop => self.ask_stop_local(window, cx),
+            CoreAction::LocalStops(on) => self.set_local_stops(on, window, cx),
             // Its files go with the row: left alone they would run on with nobody to stop them.
             CoreAction::AskDelete if self.selected_local(cx).is_some() => {
                 self.ask_remove_local(window, cx)
