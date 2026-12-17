@@ -2381,8 +2381,16 @@ const SCREENS = [
         }));
         if (!state.empty || state.form || state.current !== 0) throw new Error(`Close must empty the pane: ${JSON.stringify(state)}`);
     } },
-    { name: "strategy-editor-draft", run: async (p) => {
+    { name: "strategy-editor-draft", run: async (p, t) => {
         await openStrategyEditor(p);
+        const note = p.locator(".strategy-sec-note").first();
+        const total = await note.innerText();
+        await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
+        if (await note.innerText() !== total + " · " + t.mini_editor_changed.replace("{n}", "1")) {
+            throw new Error("the section must count the draft before a fold or repaint");
+        }
+        await p.fill('.strategy-field-input[aria-label="OrderSize"]', "25");
+        if (await note.innerText() !== total) throw new Error("restoring a value must clear the section's change count");
         await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
         await p.fill('.strategy-field-input[aria-label="MaxActiveOrders"]', "3x");
         await settle(p);

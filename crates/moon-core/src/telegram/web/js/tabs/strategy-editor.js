@@ -140,15 +140,8 @@ function paintHead() {
     return { head: head, close: closeBtn };
 }
 
-// One draft changed: store it, or drop it when it is back to what the read shows.
-function setDraft(field, text) {
-    if (field.value !== null && text === field.value) delete ed.drafts[field.name];
-    else ed.drafts[field.name] = text;
-    delete ed.invalid[field.name];
-    paintFooter();
-}
-
-function fieldControl(field, row) {
+/** Build a control that reports draft changes without rebuilding the focused field. */
+function fieldControl(field, onDraft) {
     var drafted = Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
     var mixed = field.value === null && !drafted;
     var value = drafted ? ed.drafts[field.name] : (mixed ? "" : field.value);
@@ -166,8 +159,7 @@ function fieldControl(field, row) {
         node.setAttribute("aria-label", field.name);
         node.addEventListener("change", function () {
             hapticSelection();
-            setDraft(field, node.checked ? "Yes" : "No");
-            row.classList.toggle("edited", Object.prototype.hasOwnProperty.call(ed.drafts, field.name));
+            onDraft(node.checked ? "Yes" : "No");
         });
         return node;
     }
@@ -195,8 +187,7 @@ function fieldControl(field, row) {
         node.disabled = locked;
         node.setAttribute("aria-label", field.name);
         node.addEventListener("change", function () {
-            setDraft(field, node.value);
-            row.classList.toggle("edited", Object.prototype.hasOwnProperty.call(ed.drafts, field.name));
+            onDraft(node.value);
         });
         return node;
     }
@@ -222,12 +213,8 @@ function fieldControl(field, row) {
     node.classList.toggle("invalid", bad());
     node.addEventListener("input", function () {
         // A mixed field typed into and erased is no edit; Empty clears it for the whole selection.
-        if (mixed && node.value === "") delete ed.drafts[field.name];
-        else setDraft(field, node.value);
-        delete ed.invalid[field.name];
+        onDraft(mixed && node.value === "" ? null : node.value);
         node.classList.toggle("invalid", bad());
-        row.classList.toggle("edited", Object.prototype.hasOwnProperty.call(ed.drafts, field.name));
-        paintFooter();
     });
     if (!mixed || field.type_name !== "String" || locked) return node;
     var wrap = el("div", "strategy-field-pair");
@@ -239,8 +226,18 @@ function fieldControl(field, row) {
     return wrap;
 }
 
-// One table row: the setting's name, then its control. A setting at its default reads dimmer.
-function fieldRow(field) {
+/** Count drafts across the entire section, including fields hidden by a search. */
+function sectionNote(section) {
+    var changed = section.fields.filter(function (field) {
+        return Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
+    }).length;
+    var note = String(section.fields.length);
+    if (changed) note += " · " + trf("mini_editor_changed", { n: changed });
+    return note;
+}
+
+/** Keep the row, its section count and the footer in sync as the draft changes. */
+function fieldRow(field, section, note) {
     var row = el("tr", "strategy-field");
     if (Object.prototype.hasOwnProperty.call(ed.drafts, field.name)) row.classList.add("edited");
     if (field.default) row.classList.add("dflt");
@@ -248,11 +245,22 @@ function fieldRow(field) {
     if (field.default) label.title = tr("mini_editor_default");
     row.appendChild(label);
     var cell = el("td", "strategy-field-value");
-    cell.appendChild(fieldControl(field, row));
+    cell.appendChild(fieldControl(field, function (text) {
+        var edited = text !== field.value;
+        if (edited) ed.drafts[field.name] = text;
+        else delete ed.drafts[field.name];
+        delete ed.invalid[field.name];
+        if (row.classList.contains("edited") !== edited) {
+            row.classList.toggle("edited", edited);
+            note.textContent = sectionNote(section);
+        }
+        paintFooter();
+    }));
     row.appendChild(cell);
     return row;
 }
 
+/** Render matching fields with their section headers and restore the editor scroll position. */
 function paintForm() {
     if (!ed || !ed.form) return;
     var y = ed.host.scrollTop;
@@ -276,11 +284,9 @@ function paintForm() {
     for (s = 0; s < read.sections.length; s++) {
         var section = read.sections[s];
         var hits = [];
-        var changed = 0;
         var f;
         for (f = 0; f < section.fields.length; f++) {
             var field = section.fields[f];
-            if (Object.prototype.hasOwnProperty.call(ed.drafts, field.name)) changed += 1;
             if (!q || field.name.toLowerCase().indexOf(q) >= 0) hits.push(field);
         }
         if (!hits.length) continue;
@@ -297,9 +303,7 @@ function paintForm() {
         head.setAttribute("aria-expanded", shut ? "false" : "true");
         head.appendChild(el("span", "strategy-sec-caret", shut ? "\u25B8" : "\u25BE"));
         head.appendChild(el("span", "", section.title));
-        var note = String(section.fields.length);
-        if (changed) note += " · " + trf("mini_editor_changed", { n: changed });
-        head.appendChild(el("span", "strategy-sec-note", note));
+        var note = head.appendChild(el("span", "strategy-sec-note", sectionNote(section)));
         (function (title) {
             head.addEventListener("click", function () {
                 // A search shows every section it found something in; folding waits for it to end.
@@ -313,7 +317,7 @@ function paintForm() {
         band.appendChild(bandCell);
         body.appendChild(band);
         if (!shut) {
-            for (f = 0; f < hits.length; f++) body.appendChild(fieldRow(hits[f]));
+            for (f = 0; f < hits.length; f++) body.appendChild(fieldRow(hits[f], section, note));
         }
     }
     if (shown) ed.form.appendChild(table);
