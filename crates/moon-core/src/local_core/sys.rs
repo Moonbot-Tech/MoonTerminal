@@ -357,6 +357,8 @@ fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Install
     if let Some(settings) = settings {
         std::fs::write(shared.0.join(SETTINGS), settings)?;
     }
+    // Made here, by the user: the administrator's half writes into it and makes nothing.
+    std::fs::write(shared.0.join(ANSWER), b"")?;
     let exe = std::env::current_exe()?;
     let (verb, file) = (wide("runas"), wide(&exe));
     // The folder as the system names it: a link above it on the user's own way to the temporary
@@ -385,7 +387,12 @@ fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Install
     let mut code = 0;
     // SAFETY: as above; `code` is writable.
     unsafe { GetExitCodeProcess(process.0, &mut code) };
+    // The file is there from the start: an empty one is no answer.
     let answer = std::fs::read(shared.0.join(ANSWER))
+        .and_then(|answer| match answer.is_empty() {
+            true => Err(io::Error::new(io::ErrorKind::NotFound, "an empty answer")),
+            false => Ok(answer),
+        })
         .map(Zeroizing::new)
         .map_err(|e| {
             let folder = resolved.display();

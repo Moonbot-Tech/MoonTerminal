@@ -10,9 +10,12 @@
 //! the terminal's that the half did not make itself must belong to the administrators or the
 //! system, or it is refused rather than taken over.
 //!
-//! What is written or deleted in the user's folder goes through the handle of a file checked that
-//! way, and the folder itself stays open, without write or delete sharing, for as long as the half
-//! runs, so it can neither be renamed nor turned into a mount point under it.
+//! Nothing is ever made in the user's folder: its owner can turn it into a mount point at any
+//! moment, with the one right no share mode governs (FILE_WRITE_ATTRIBUTES), and a file made
+//! through that would be made wherever it points. What is read, written or deleted there is a file
+//! the user's half made before this one started, opened as itself, checked to be the one file of
+//! that name in that folder and no second name of another (a hard link), and used through that
+//! handle. The folder itself stays open without delete sharing, so it cannot be renamed under it.
 
 use std::ffi::OsStr;
 use std::io;
@@ -29,12 +32,12 @@ use windows_sys::Win32::Security::{
     OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW,
-    GetLongPathNameW, OPEN_EXISTING, READ_CONTROL, SetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, GetLongPathNameW, OPEN_EXISTING, READ_CONTROL,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
 
@@ -92,13 +95,7 @@ pub(super) fn secure_dir(path: &Path, sddl: &str) -> Result<(), Error> {
 /// administrators or the system.
 pub(super) fn check_dir(path: &Path) -> Result<(), Error> {
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-    let handle = open(
-        path,
-        FILE_READ_ATTRIBUTES | READ_CONTROL,
-        share,
-        OPEN_EXISTING,
-        0,
-    )?;
+    let handle = open(path, FILE_READ_ATTRIBUTES | READ_CONTROL, share)?;
     is_itself(&handle, path, true)?;
     let owner = owner(&handle)?;
     if !OWNERS.contains(&owner.as_str()) {
@@ -138,19 +135,17 @@ pub(super) struct SharedDir {
 impl SharedDir {
     /// Open the shared folder `path`: a folder of its own, no link, reached through none.
     ///
-    /// Held without write sharing as well as without delete sharing: nobody may turn the folder
-    /// into a mount point once the request is read out of it and it is empty, and nothing is ever
-    /// made in it through a link.
+    /// Held without delete sharing, so that it cannot be renamed while the half works in it.
     pub(super) fn open(path: &Path) -> Result<Self, SharedRefusal> {
         let access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
-        let held =
-            open(path, access, FILE_SHARE_READ, OPEN_EXISTING, 0).map_err(|e| match e.kind() {
-                io::ErrorKind::NotFound => SharedRefusal::Missing,
-                io::ErrorKind::PermissionDenied => SharedRefusal::Denied,
-                // ERROR_SHARING_VIOLATION: a holder with write access.
-                _ if e.raw_os_error() == Some(32) => SharedRefusal::Busy,
-                _ => SharedRefusal::Unknown,
-            })?;
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        let held = open(path, access, share).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => SharedRefusal::Missing,
+            io::ErrorKind::PermissionDenied => SharedRefusal::Denied,
+            // ERROR_SHARING_VIOLATION: a holder with write access.
+            _ if e.raw_os_error() == Some(32) => SharedRefusal::Busy,
+            _ => SharedRefusal::Unknown,
+        })?;
         match itself(&held, path, true) {
             Ok(None) => Ok(Self {
                 path: path.to_path_buf(),
@@ -172,20 +167,21 @@ impl SharedDir {
         self.read_then(name, true)
     }
 
-    /// Write `bytes` to the new file `name` in it.
+    /// Write `bytes` over the file `name` the user's half left in it. Nothing is made: a file that
+    /// is not there, or is not that one, is refused untouched.
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> Result<(), Error> {
         use std::io::Write;
         let path = self.path.join(name);
-        let access = GENERIC_WRITE | DELETE;
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-        let made = open(&path, access, share, CREATE_NEW, FILE_ATTRIBUTE_NORMAL)?;
-        let mut file = std::fs::File::from(made);
-        if let Err(e) = is_itself(&file, &path, false) {
-            // Made somewhere else than asked: taken away again before anything is in it.
-            delete(&file)?;
-            return Err(e);
+        let mut file = std::fs::File::from(open(&path, GENERIC_WRITE, share)?);
+        is_itself(&file, &path, false)?;
+        file.set_len(0)?;
+        if let Err(e) = file.write_all(bytes) {
+            // Half an answer would read as a broken one: none at all is told by the exit code.
+            let _ = file.set_len(0);
+            return Err(e.into());
         }
-        Ok(file.write_all(bytes)?)
+        Ok(())
     }
 
     /// Read file `name`, and delete it after when `delete_after`.
@@ -194,7 +190,7 @@ impl SharedDir {
         let path = self.path.join(name);
         let access = GENERIC_READ | if delete_after { DELETE } else { 0 };
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-        let handle = match open(&path, access, share, OPEN_EXISTING, 0) {
+        let handle = match open(&path, access, share) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             opened => opened?,
         };
@@ -210,15 +206,9 @@ impl SharedDir {
 }
 
 /// Open `path` as itself, never through a link at its own name, letting others open it for `share`.
-fn open(
-    path: &Path,
-    access: u32,
-    share: u32,
-    disposition: u32,
-    attributes: u32,
-) -> io::Result<OwnedHandle> {
+fn open(path: &Path, access: u32, share: u32) -> io::Result<OwnedHandle> {
     let name = wide(path);
-    let flags = attributes | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+    let flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
     // SAFETY: the name is NUL-terminated; no other pointer.
     let handle = unsafe {
         CreateFileW(
@@ -226,7 +216,8 @@ fn open(
             access,
             share,
             std::ptr::null(),
-            disposition,
+            // Never made: what is there is opened, or nothing is.
+            OPEN_EXISTING,
             flags,
             std::ptr::null_mut(),
         )
@@ -246,6 +237,7 @@ fn is_itself(handle: &impl AsRawHandle, path: &Path, folder: bool) -> Result<(),
         Some(Misfit::Link) => "is a link: delete it and try again",
         Some(Misfit::Kind) => "is not what the terminal made there",
         Some(Misfit::Through) => "is reached through a link",
+        Some(Misfit::HardLink) => "has another name elsewhere (a hard link)",
     };
     Err(Error::Local(format!("{} {why}", path.display())))
 }
@@ -254,13 +246,16 @@ fn is_itself(handle: &impl AsRawHandle, path: &Path, folder: bool) -> Result<(),
 enum Misfit {
     /// It is a link.
     Link,
+    /// It is a file with another name too, as a hard link makes: a write would reach that one.
+    HardLink,
     /// A folder where a file was asked, or a file where a folder was.
     Kind,
     /// It is reached through a link in a folder above it.
     Through,
 }
 
-/// How `handle` is not the folder (`folder`) or file `path` names; `None` when it is.
+/// How `handle` is not the folder (`folder`) or file `path` names: a link, the other kind, reached
+/// through a link, or a file with more than one name; `None` when it is.
 fn itself(handle: &impl AsRawHandle, path: &Path, folder: bool) -> io::Result<Option<Misfit>> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is open; `info` is writable.
@@ -272,6 +267,10 @@ fn itself(handle: &impl AsRawHandle, path: &Path, folder: bool) -> io::Result<Op
     }
     if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) != folder {
         return Ok(Some(Misfit::Kind));
+    }
+    // A second name of a file elsewhere answers to this path, as a hard link does.
+    if !folder && info.nNumberOfLinks != 1 {
+        return Ok(Some(Misfit::HardLink));
     }
     if !same(&final_path(handle)?, &long_path(path)?) {
         return Ok(Some(Misfit::Through));
