@@ -31,8 +31,8 @@ mod tests;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, AsyncApp, Entity, Global, QuitMode, TrayIcon, TrayIconEvent,
-    TrayIconImage, TrayMenuItem,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, QuitMode, TrayIcon,
+    TrayIconEvent, TrayIconImage, TrayMenuItem,
 };
 use moon_core::local_core::State;
 use rust_i18n::t;
@@ -317,7 +317,9 @@ fn ask_stop(backend: &Entity<Backend>, uid: u64, cx: &mut App) {
         return;
     };
     let backend = backend.clone();
-    let _ = main.update(cx, |_, window, cx| {
+    // Through the window, not its root view: the question opens a dialog on that root, which must
+    // not be leased already.
+    let _ = AnyWindowHandle::from(main).update(cx, |_, window, cx| {
         // The menu offers a stop only for a core that runs.
         crate::settings::connections::ask_stop(backend, uid, false, window, cx);
     });

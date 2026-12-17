@@ -74,7 +74,9 @@ pub(crate) fn quit(backend: Entity<Backend>, app: &mut App) {
     let leave: Leave = |_, app| app.quit();
     let main = backend.read(app).group_windows.values().next().copied();
     let shown = main.map(|main| {
-        main.update(app, |_, window, app| {
+        // Through the window, not its root view: the question opens a dialog on that root, which
+        // must not be leased already.
+        AnyWindowHandle::from(main).update(app, |_, window, app| {
             let at_stake = backend.read(app).local_cores_at_stake();
             if at_stake.is_empty() {
                 stop_then(window, backend.clone(), leave, app);
