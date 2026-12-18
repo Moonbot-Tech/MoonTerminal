@@ -334,7 +334,7 @@ fn clip_rows(
         // The row goes first: the first piece usually starts where the row did, and the key
         // is `(exchange, market, from_ms)`.
         tx.prepare_cached(&delete)?.execute([row.rowid])?;
-        let ticks = match row.table.decode(&blob) {
+        let ticks = match row.table.decode(&blob, row.prints) {
             Ok(ticks) => ticks,
             Err(e) => {
                 // Unreadable is unkeepable: it goes whole, and the next request refetches.

@@ -344,6 +344,126 @@ fn a_broken_row_reported_twice_lowers_the_count_once() {
     );
 }
 
+/// A lost count bit must not turn a print into confirmed silence. A second reader can report
+/// the same damage after a fresh copy has already reused the original rowid and packed length.
+#[test]
+fn a_damaged_count_leaves_a_gap_and_a_late_report_spares_the_refill() {
+    let conn = conn();
+    let print = tick(5, Side::Sell);
+    let mut damaged = codec::encode(&[print]);
+    damaged[0] = 0;
+    conn.execute(
+        "INSERT INTO packs VALUES ('x', 'M', 0, 9, ?1, 1, 0, 1)",
+        [damaged],
+    )
+    .unwrap();
+    let original_bytes = held_bytes(&conn).unwrap();
+    let mut held = original_bytes;
+    let raw = read_raw(&conn, "x", "M", 0, 9).unwrap();
+    let (spans, mut first) = decode_raw(clone_raw(&raw), "x", "M");
+    let (_, mut late) = decode_raw(raw, "x", "M");
+    assert!(spans.is_empty(), "a damaged pack must not claim coverage");
+
+    let row = first.pop().expect("damage reported");
+    serve(&conn, Op::DropBroken { row }, &mut held, || None);
+    assert_eq!(held, 0);
+    let refill = Op::Insert {
+        exchange: "x".into(),
+        market: "M".into(),
+        from_ms: 0,
+        to_ms: 9,
+        ticks: vec![print],
+        source: TileSource::Venue,
+    };
+    serve(&conn, refill, &mut held, || None);
+    assert_eq!(held, original_bytes);
+
+    let row = late.pop().expect("the other reader saw the same damage");
+    let restored_raw = read_raw(&conn, "x", "M", 0, 9).unwrap();
+    assert_eq!(
+        restored_raw[0].rowid, row.rowid,
+        "fixture must reuse the rowid"
+    );
+    assert_eq!(restored_raw[0].blob.len(), row.blob.len());
+    assert_ne!(restored_raw[0].blob, row.blob);
+    serve(&conn, Op::DropBroken { row }, &mut held, || None);
+    let restored = read_spans(&conn, "x", "M", 0, 9).unwrap();
+    assert_eq!(times(&restored), vec![(0, 9, vec![5])]);
+    assert_eq!(held, original_bytes);
+}
+
+/// A count-only repair keeps the same key, rowid and bytes. A delayed cleanup must
+/// neither remove the now-valid quiet interval nor debit its bytes from the ceiling.
+#[test]
+fn a_late_report_spares_a_repaired_print_count() {
+    let conn = conn();
+    conn.execute(
+        "INSERT INTO packs VALUES ('x', 'M', 0, 9, X'00', 1, 0, 1)",
+        [],
+    )
+    .unwrap();
+    let mut held = held_bytes(&conn).unwrap();
+    let raw = read_raw(&conn, "x", "M", 0, 9).unwrap();
+    let (spans, mut broken) = decode_raw(raw, "x", "M");
+    assert!(spans.is_empty(), "the two counts disagree");
+    let row = broken.pop().expect("count damage must be reported");
+    conn.execute("UPDATE packs SET prints = 0", []).unwrap();
+    serve(&conn, Op::DropBroken { row }, &mut held, || None);
+    assert_eq!(held, 1);
+    let restored = read_spans(&conn, "x", "M", 0, 9).unwrap();
+    assert_eq!(times(&restored), vec![(0, 9, vec![])]);
+}
+
+/// Two prints at one timestamp still count twice. A mismatched row must leave a hole
+/// even if its compressed stream alone decodes successfully.
+#[test]
+fn a_wrong_nonzero_count_reopens_only_the_damaged_interval() {
+    let conn = conn();
+    let prints = [tick(5, Side::Sell), tick(5, Side::Buy)];
+    insert_span(&conn, "x", "M", 0, 9, &prints, TileSource::Venue, 1).unwrap();
+    insert_span(&conn, "x", "M", 10, 19, &[], TileSource::Venue, 1).unwrap();
+    conn.execute("UPDATE packs SET prints = 1 WHERE from_ms = 0", [])
+        .unwrap();
+    let spans = read_spans(&conn, "x", "M", 0, 19).unwrap();
+    assert_eq!(times(&spans), vec![(10, 19, vec![])]);
+    assert_eq!(
+        read_span_bounds(&conn, "x", "M", 0, 19).unwrap(),
+        [(10, 19)]
+    );
+    insert_span(&conn, "x", "M", 0, 19, &prints, TileSource::Core, 2).unwrap();
+    let spans = read_spans(&conn, "x", "M", 0, 19).unwrap();
+    assert_eq!(times(&spans), vec![(0, 9, vec![5, 5]), (10, 19, vec![])]);
+}
+
+/// SQLite can store non-integer counts. Recovery of one malformed pack must not hide a
+/// healthy neighbour or delete a pack another reader has already repaired.
+#[test]
+fn malformed_sqlite_counts_are_local_to_their_own_packs() {
+    let conn = conn();
+    conn.execute_batch(
+        "INSERT INTO packs VALUES ('x', 'M', 0, 9, X'00', 'broken', 0, 1);
+         INSERT INTO packs VALUES ('x', 'M', 10, 19, X'00', 0.25, 0, 1);
+         INSERT INTO packs VALUES ('x', 'M', 20, 29, X'00', 0, 0, 1);",
+    )
+    .unwrap();
+    let raw = read_raw(&conn, "x", "M", 0, 29).unwrap();
+    let (spans, broken) = decode_raw(raw, "x", "M");
+    assert_eq!(times(&spans), vec![(20, 29, vec![])]);
+    assert_eq!(broken.len(), 2);
+    conn.execute("UPDATE packs SET prints = 0 WHERE from_ms = 0", [])
+        .unwrap();
+    let mut held = held_bytes(&conn).unwrap();
+    for row in broken {
+        serve(&conn, Op::DropBroken { row }, &mut held, || None);
+    }
+    assert_eq!(held, 2);
+    assert_eq!(
+        read_span_bounds(&conn, "x", "M", 0, 29).unwrap(),
+        [(0, 9), (20, 29)]
+    );
+}
+
+/// Give a second reader the same snapshot, including the count seen before a repair.
 fn clone_raw(raw: &[RawSpan]) -> Vec<RawSpan> {
     raw.iter()
         .map(|r| RawSpan {
@@ -353,6 +473,7 @@ fn clone_raw(raw: &[RawSpan]) -> Vec<RawSpan> {
             to_ms: r.to_ms,
             blob: r.blob.clone(),
             source: r.source,
+            prints: r.prints,
         })
         .collect()
 }

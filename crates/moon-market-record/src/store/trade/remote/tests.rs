@@ -33,6 +33,54 @@ fn prints_survive_the_wire() {
     assert_eq!(decode_prints(&encode_prints(&[])).map(|t| t.len()), Some(0));
 }
 
+/// Neither a station page nor a wire reply may turn a damaged stream into quiet coverage.
+#[test]
+fn a_zero_count_with_a_payload_is_not_a_quiet_station_span() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let damaged = [0_u8, 1];
+    conn.execute(
+        "INSERT INTO packs VALUES ('x', 'M', 0, 9, ?1, 1, 0, 1)",
+        [damaged.as_slice()],
+    )
+    .unwrap();
+    let file = TapeFile { conn };
+    assert!(file.bounded_spans("x", "M", 0, 9).is_err());
+    assert!(file.spans("x", "M", 0, 9).unwrap().next().is_none());
+    assert!(decode_prints(&STANDARD.encode(damaged)).is_none());
+}
+
+/// The station may advertise silence only for the writer's single-byte zero and matching
+/// SQLite count. An overlong zero on the wire must not conceal a lost count either.
+#[test]
+fn only_a_confirmed_empty_pack_counts_as_quiet_coverage() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO packs VALUES
+            ('x', 'M', 0, 9, X'00', 1, 0, 1),
+            ('x', 'M', 10, 19, X'8000', 0, 0, 1),
+            ('x', 'M', 20, 29, X'00', 0, 0, 1);",
+    )
+    .unwrap();
+    let file = TapeFile { conn };
+    for (from, to) in [(0, 9), (10, 19)] {
+        assert!(file.bounded_spans("x", "M", from, to).is_err());
+    }
+    let spans = file
+        .spans("x", "M", 0, 29)
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    let [quiet] = spans.as_slice() else {
+        panic!("only the valid quiet neighbour should be served");
+    };
+    assert_eq!((quiet.from_ms, quiet.to_ms), (20, 29));
+    assert!(quiet.ticks.is_empty());
+    assert_eq!(file.bounded_spans("x", "M", 20, 29).unwrap().len(), 1);
+    assert!(decode_prints(&STANDARD.encode([0x80, 0])).is_none());
+}
+
 /// The station reads the recorder's file without owning it: spans and quiet stretches come back,
 /// and a row that does not decode is skipped, not deleted.
 #[test]

@@ -56,6 +56,8 @@ const RESERVE_PER_PACKED_BYTE: usize = 8;
 pub(super) enum DecodeError {
     /// The header varint is missing or runs past the blob.
     Header,
+    /// The count stored alongside the blob contradicts its own header.
+    Count { stored: i64, packed: u64 },
     /// The header claims more prints than any span this store writes.
     TooMany(u64),
     /// The header claims more prints than the blob's compressed stream can inflate to.
@@ -69,9 +71,13 @@ pub(super) enum DecodeError {
 }
 
 impl std::fmt::Display for DecodeError {
+    /// Explain why a span cannot serve as coverage in the owner's or station's log.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Header => write!(f, "no print count"),
+            Self::Count { stored, packed } => {
+                write!(f, "row counts {stored} prints, pack claims {packed}")
+            }
             Self::TooMany(n) => write!(f, "claims {n} prints"),
             Self::Unholdable(n) => write!(f, "claims {n} prints, more than the blob can hold"),
             Self::Inflate(e) => write!(f, "inflate: {e}"),
@@ -154,15 +160,39 @@ pub(super) fn encode(ticks: &[Tick]) -> Vec<u8> {
     enc.finish().expect("deflate into a Vec cannot fail")
 }
 
-/// Unpack the packed layout.
-///
-/// Errors:
-///     [`DecodeError`] for a blob this module did not write, or one damaged since.
-pub(super) fn decode(blob: &[u8]) -> Result<Vec<Tick>, DecodeError> {
-    let (n, head) = get_varint(blob).ok_or(DecodeError::Header)?;
+/// Validate the count before allocating or inflating. A bounded reader has only the prefix
+/// and full byte length. A wire reply has no separate SQLite count to compare against.
+pub(super) fn header(
+    prefix: &[u8],
+    bytes: u64,
+    stored: Option<i64>,
+) -> Result<(u64, usize), DecodeError> {
+    let (n, head) = get_varint(prefix).ok_or(DecodeError::Header)?;
     if n > MAX_PRINTS {
         return Err(DecodeError::TooMany(n));
     }
+    if let Some(stored) = stored.filter(|&count| count != n as i64) {
+        return Err(DecodeError::Count { stored, packed: n });
+    }
+    // The writer's only encoding of a quiet interval is a single zero byte. A longer zero
+    // varint or a residual stream must not confirm silence and prevent a later refill.
+    if n == 0 && bytes != 1 {
+        return Err(DecodeError::TooLong);
+    }
+    Ok((n, head))
+}
+
+/// Unpack a wire reply using only the embedded count.
+pub(super) fn decode(blob: &[u8]) -> Result<Vec<Tick>, DecodeError> {
+    decode_with_count(blob, None)
+}
+
+/// The columns must contain exactly the number of prints accepted by [`header`].
+pub(super) fn decode_with_count(
+    blob: &[u8],
+    stored: Option<i64>,
+) -> Result<Vec<Tick>, DecodeError> {
+    let (n, head) = header(blob, blob.len() as u64, stored)?;
     let n = n as usize;
     if n == 0 {
         return Ok(Vec::new());
