@@ -104,13 +104,15 @@ fn cell_roles(map: &CoreKeys, u: &KeyUse) -> Vec<(ChipRole, usize, bool)> {
 }
 
 impl StrategiesView {
-    /// The matrix for `model`, added to `pane` under the top the two views share.
+    /// The matrix for `model`, added to `pane` under the top the two views share; `window` caps
+    /// the height of the key popups of the narrow, core-by-core form.
     pub(super) fn matrix_pane(
         &mut self,
         mut pane: Stateful<Div>,
         model: &Rc<PaneModel>,
         names: &HashMap<CoreId, String>,
         width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = MoonPalette::active(cx);
@@ -156,7 +158,7 @@ impl StrategiesView {
         let needed = KEY_COL_W + model.cores.len() as f32 * CORE_COL_MIN + 24.0;
         let body = match width >= needed {
             true => self.matrix_table(model, &name, cx),
-            false => self.matrix_blocks(model, &name, cx),
+            false => self.matrix_blocks(model, &name, window, cx),
         };
         pane.child(body).into_any_element()
     }
@@ -379,7 +381,7 @@ impl StrategiesView {
             .into_any_element()
     }
 
-    /// A cell wrapped in its popup.
+    /// A cell wrapped in its popup; `window` caps the popup's height.
     #[allow(clippy::too_many_arguments)] // A cell is a core, a key, its map and its gap mark.
     fn cell(
         &self,
@@ -389,6 +391,7 @@ impl StrategiesView {
         map: &CoreKeys,
         key: u16,
         gap: bool,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
         self.key_popup(
@@ -398,6 +401,7 @@ impl StrategiesView {
             key,
             None,
             self.cell_body(core, map, key, gap, cx),
+            window,
             cx,
         )
         .into_any_element()
@@ -439,7 +443,7 @@ impl StrategiesView {
         let names: Rc<Vec<String>> = Rc::new(model.cores.iter().map(|c| name(c.0)).collect());
         let model = model.clone();
         let count = model.keys.len();
-        let table = MoonDataTable::new("strat-trig-matrix", count, move |ix, _window, app| {
+        let table = MoonDataTable::new("strat-trig-matrix", count, move |ix, window, app| {
             let Some(key) = model.keys.get(ix).copied() else {
                 return MoonDataRow::new(Vec::<MoonDataCell>::new());
             };
@@ -455,6 +459,7 @@ impl StrategiesView {
                         map,
                         key,
                         gap && !map.keys.contains_key(&key),
+                        window,
                         app,
                     )),
                     false => MoonDataCell::text(""),
@@ -473,6 +478,7 @@ impl StrategiesView {
         &self,
         model: &PaneModel,
         name: &dyn Fn(CoreId) -> String,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let p = MoonPalette::active(cx);
@@ -513,12 +519,9 @@ impl StrategiesView {
                                 .text_color(moon(p.text))
                                 .child(key.to_string()),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.cell(&view, *core, &core_name, map, *key, gap, cx)),
-                        ),
+                        .child(div().flex_1().min_w_0().child(
+                            self.cell(&view, *core, &core_name, map, *key, gap, window, cx),
+                        )),
                 );
             }
             list = list.child(block);

@@ -660,14 +660,20 @@ impl StrategiesView {
                     .gap(px_(6.0))
                     .child(match pl.ins.get(r) {
                         Some(port) => {
-                            self.port(view, &core_name, (core, id), port, r as u16 * 2, cx)
+                            self.port(view, &core_name, (core, id), port, r as u16 * 2, window, cx)
                         }
                         None => div().into_any_element(),
                     })
                     .child(match pl.outs.get(r) {
-                        Some(port) => {
-                            self.port(view, &core_name, (core, id), port, r as u16 * 2 + 1, cx)
-                        }
+                        Some(port) => self.port(
+                            view,
+                            &core_name,
+                            (core, id),
+                            port,
+                            r as u16 * 2 + 1,
+                            window,
+                            cx,
+                        ),
                         None => div().into_any_element(),
                     })
             })
@@ -734,6 +740,7 @@ impl StrategiesView {
     ///     slot: The port's place on the plaque — row × 2, plus 1 on the setting (right) side —
     ///         so two ports showing one key (a self-blocker sets and blacklists it) open one popup
     ///         each.
+    ///     window: The window the key popup opens in; its height caps the popup.
     fn port(
         &self,
         view: &Entity<Self>,
@@ -741,6 +748,7 @@ impl StrategiesView {
         (core, id): Key,
         port: &Port,
         slot: u16,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
         let out = slot % 2 == 1;
@@ -811,8 +819,17 @@ impl StrategiesView {
                 .hover(move |s| s.border_color(moon(p.accent)))
                 .into_any_element();
                 Some(
-                    self.key_popup(view, core, core_name, key, Some((id, slot)), trigger, cx)
-                        .into_any_element(),
+                    self.key_popup(
+                        view,
+                        core,
+                        core_name,
+                        key,
+                        Some((id, slot)),
+                        trigger,
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
                 )
             }
             _ => None,
