@@ -508,7 +508,7 @@ pub(super) fn init(
             map.insert(uid as u64, start);
         }
     }
-    let legacy_exists = table_exists(conn, "closed_sell_reports");
+    let legacy_exists = table_exists(conn, "closed_sell_reports")?;
     // Load already synchronized cores from metadata persisted across restarts.
     let mut synced: HashSet<u64> = HashSet::new();
     if let Ok(mut stmt) =
@@ -895,7 +895,7 @@ pub(super) fn apply_forget_core(
         )?;
     }
     if forget {
-        if table_exists(conn, core_offset::TABLE) {
+        if table_exists(conn, core_offset::TABLE)? {
             conn.execute(
                 &format!("DELETE FROM {} WHERE core_uid=?1", core_offset::TABLE),
                 [core_uid as i64],
@@ -1513,14 +1513,13 @@ pub(super) fn table_cols_res(conn: &Connection) -> super::ReadResult<HashSet<Str
     table_cols_raw(conn).map_err(|e| read_fail(CTX, e))
 }
 
-fn table_exists(conn: &Connection, name: &str) -> bool {
+/// Distinguish a missing optional table from a catalog that SQLite could not read.
+fn table_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 COLLATE NOCASE)",
         [name],
-        |r| r.get::<_, i64>(0),
+        |r| r.get(0),
     )
-    .map(|n| n > 0)
-    .unwrap_or(false)
 }
 
 fn meta_set_i64(conn: &Connection, key: &str, val: i64) -> rusqlite::Result<()> {

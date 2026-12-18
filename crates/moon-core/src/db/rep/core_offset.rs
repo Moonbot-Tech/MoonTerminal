@@ -6,15 +6,15 @@
 //! wrong money if the offset silently collapses to empty on a read failure, so absence and
 //! failure are distinguished honestly rather than folded into the same empty result.
 
-use std::collections::HashMap;
-
+use jiff::tz::TimeZone;
 use rusqlite::Connection;
 
 use crate::db::read_fail::read_fail;
-use crate::db::report_axis::{OffsetSegment, OffsetSegmentError};
+use crate::db::report_axis::{OffsetHistoryError, OffsetSegmentError, ReportAxis};
 use crate::db::{FailKind, ReadFail, ReadResult};
 
 pub(super) const TABLE: &str = "core_time_offset";
+const LOAD_CONTEXT: &str = "core_time_offset: load_all";
 
 /// Create the offset-segment table if it does not already exist.
 ///
@@ -172,87 +172,52 @@ pub fn latest_source(conn: &Connection, core_uid: u64) -> Option<String> {
     .ok()
 }
 
-/// Load every core's offset segments, sorted ascending by `from_utc` as
-/// [`crate::db::report_axis::ReportAxis::from_measured`] expects.
+/// Stream the measured history in segment order, preserving the first read or validation failure.
 ///
-/// FAILS CLOSED: an absent table is a fresh install and returns empty, but an unreadable or
-/// self-inconsistent table returns [`ReadFail::Failed`] rather than silently collapsing to the
-/// same empty result -- on a skewed core the empty (identity) axis is the wrong-money axis, and
-/// this is the one seam that must never confuse "never measured" with "measurement unreadable".
-///
-/// Args:
-///     conn: Open report reader or pinned snapshot.
-///
-/// Returns:
-///     Every core's ordered segments, an empty map for an absent table, or a classified read
-///     failure.
-pub fn load_all(conn: &Connection) -> ReadResult<HashMap<u64, Vec<OffsetSegment>>> {
-    const CTX: &str = "core_time_offset: load_all";
-
-    if !super::table_exists(conn, TABLE) {
-        return Ok(HashMap::new());
+/// Only a successful probe can establish that a fresh replica has no measurements. Validate
+/// storage classes in SQLite, including the two columns that the clock model never decodes.
+pub(in crate::db) fn load_all(conn: &Connection, zone: &TimeZone) -> ReadResult<ReportAxis> {
+    if !super::table_exists(conn, TABLE).map_err(|e| read_fail(LOAD_CONTEXT, e))? {
+        return Ok(ReportAxis::from_measured(Default::default(), zone.clone()));
     }
 
     let mut stmt = conn
         .prepare(&format!(
             "SELECT core_uid, from_utc, offset_secs, \
-             typeof(core_uid), typeof(from_utc), typeof(offset_secs), \
-             typeof(observed_at), typeof(source) \
+             typeof(core_uid)='integer' AND typeof(from_utc)='integer' AND \
+             typeof(offset_secs)='integer' AND typeof(observed_at)='integer' AND \
+             typeof(source)='text' \
              FROM {TABLE} ORDER BY core_uid, from_utc"
         ))
-        .map_err(|e| read_fail(CTX, e))?;
-    let mut rows = stmt.query([]).map_err(|e| read_fail(CTX, e))?;
-
-    let mut out: HashMap<u64, Vec<OffsetSegment>> = HashMap::new();
-    let mut last_key: Option<(i64, i64)> = None;
-    loop {
-        let row = match rows.next() {
-            Ok(Some(r)) => r,
-            Ok(None) => break,
-            Err(e) => return Err(read_fail(CTX, e)),
-        };
-        let core_uid: i64 = row.get(0).map_err(|e| read_fail(CTX, e))?;
-        let from_utc: i64 = row.get(1).map_err(|e| read_fail(CTX, e))?;
-        let offset_secs: i64 = row.get(2).map_err(|e| read_fail(CTX, e))?;
-        let types: [String; 5] = [
-            row.get(3).map_err(|e| read_fail(CTX, e))?,
-            row.get(4).map_err(|e| read_fail(CTX, e))?,
-            row.get(5).map_err(|e| read_fail(CTX, e))?,
-            row.get(6).map_err(|e| read_fail(CTX, e))?,
-            row.get(7).map_err(|e| read_fail(CTX, e))?,
-        ];
-        const EXPECTED: [&str; 5] = ["integer", "integer", "integer", "integer", "text"];
-        if types.iter().zip(EXPECTED).any(|(t, want)| t != want) {
-            return Err(inconsistent(
-                "column typeof does not match the declared schema",
-            ));
-        }
-
-        // Keep this row loop to preserve SQLite decoding and error ordering. The adjacent-row
-        // check is equivalent to ReportAxis::try_from_history's per-core check because
-        // ORDER BY core_uid, from_utc keeps each core's rows together in ascending order.
-        let previous_from_utc = last_key
-            .filter(|&(last_core, _)| last_core == core_uid)
-            .map(|(_, last_from_utc)| last_from_utc);
-        let segment = OffsetSegment::try_from_stored(from_utc, offset_secs, previous_from_utc)
-            .map_err(|error| {
-                inconsistent(match error {
-                    OffsetSegmentError::OffsetDoesNotFit => {
-                        "offset_secs does not fit the declared range"
-                    }
-                    OffsetSegmentError::OffsetOutsideZoneBand => {
-                        "offset_secs outside the plausible zone band"
-                    }
-                    OffsetSegmentError::NonAscendingSegment => {
-                        "duplicate or non-ascending from_utc for one core"
-                    }
-                })
-            })?;
-        last_key = Some((core_uid, from_utc));
-
-        out.entry(core_uid as u64).or_default().push(segment);
-    }
-    Ok(out)
+        .map_err(|e| read_fail(LOAD_CONTEXT, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            if !row.get::<_, bool>(3)? {
+                return Ok(None);
+            }
+            Ok(Some((
+                row.get::<_, i64>(0)? as u64,
+                row.get(1)?,
+                row.get(2)?,
+            )))
+        })
+        .map_err(|e| read_fail(LOAD_CONTEXT, e))?;
+    let history = rows.map(|row| {
+        row.map_err(|e| read_fail(LOAD_CONTEXT, e))?
+            .ok_or_else(|| inconsistent("column typeof does not match the declared schema"))
+    });
+    ReportAxis::try_from_history(history, zone.clone()).map_err(|error| match error {
+        OffsetHistoryError::Unreadable(failure) => failure,
+        OffsetHistoryError::InvalidSegment(reason) => inconsistent(match reason {
+            OffsetSegmentError::OffsetDoesNotFit => "offset_secs does not fit the declared range",
+            OffsetSegmentError::OffsetOutsideZoneBand => {
+                "offset_secs outside the plausible zone band"
+            }
+            OffsetSegmentError::NonAscendingSegment => {
+                "duplicate or non-ascending from_utc for one core"
+            }
+        }),
+    })
 }
 
 /// Build the self-inconsistency verdict [`load_all`] fails closed with, logging the detail once.
@@ -267,8 +232,8 @@ fn inconsistent(detail: &str) -> ReadFail {
     crate::db::ReadFail::failed(
         FailKind::Corrupt,
         format!("core_time_offset replica is self-inconsistent: {detail}"),
-        crate::config::paths::reports_db_path(),
-        "core_time_offset: load_all",
+        crate::config::paths::reports_db_path_no_create(),
+        LOAD_CONTEXT,
         crate::db::FailCode::None,
     )
 }

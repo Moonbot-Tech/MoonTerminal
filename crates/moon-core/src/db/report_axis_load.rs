@@ -26,11 +26,9 @@ pub trait ReportAxisLoad: Sized {
 }
 
 impl ReportAxisLoad for ReportAxis {
+    /// Keep persisted history on the strict path all the way from the SQLite cursor.
     fn load(conn: &Connection, zone: &TimeZone) -> ReadResult<Self> {
-        Ok(Self::from_measured(
-            core_offset::load_all(conn)?,
-            zone.clone(),
-        ))
+        core_offset::load_all(conn, zone)
     }
 }
 
