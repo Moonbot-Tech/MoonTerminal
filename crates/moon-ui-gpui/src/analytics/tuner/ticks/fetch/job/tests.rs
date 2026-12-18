@@ -313,6 +313,37 @@ fn a_deferral_takes_the_venues_rows_and_keeps_the_rest_in_order() {
     assert_eq!(all, vec![(1, "binance")]);
 }
 
+/// A sleeping venue keeps its batch and caption but releases the list's replay until due.
+#[test]
+fn tape_activity_skips_dormant_venues_and_resumes_with_the_queue() {
+    let _window = crate::test_support::SharedWindowGuard::take();
+    let resolver = super::super::FetchResolver {
+        source: moon_core::fixture::unlisted::source(1),
+        quotes: Default::default(),
+        addresses: Default::default(),
+        btc_markets: Default::default(),
+        archive: None,
+        unlisted: Default::default(),
+    };
+    let address = std::sync::Arc::new(super::RowAddress {
+        core_uid: 1,
+        venue: None,
+        exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
+        market: "XALPHA".into(),
+        btc_market: None,
+    });
+    let row = resolver
+        .queued_row(super::super::tests::synthetic_deal(), address)
+        .unwrap();
+    let mut state = super::State::default();
+    state.defer(row, super::VENUE_REFUSAL_WAIT);
+    assert!(state.active() && !state.working());
+    assert!(state.resume_due(Instant::now() + super::VENUE_REFUSAL_WAIT));
+    assert!(state.working());
+    assert!(state.drop_autoload().is_empty());
+    assert!(!state.active() && !state.working());
+}
+
 /// Cancellation must empty queued work, signal every walk and keep already-filed totals.
 #[test]
 fn cancelling_autoload_clears_the_batch_and_signals_walks() {
@@ -334,7 +365,9 @@ fn cancelling_autoload_clears_the_batch_and_signals_walks() {
         exchange_key: "synthetic".into(),
         cancel: cancel.clone(),
     });
+    assert!(state.working());
     assert_eq!(state.drop_autoload(), vec![1, 2]);
+    assert!(!state.working());
     assert!(cancel.load(Ordering::Relaxed));
     assert!(state.in_flight.is_empty());
     assert_eq!(state.total, 1, "the already-filed row remains counted");

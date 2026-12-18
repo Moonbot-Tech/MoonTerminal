@@ -165,21 +165,26 @@ pub(in crate::analytics::tuner) fn ready_cell_el(
     }
 }
 
-/// The "Tuning"-filtered list while the pass is still computing: one muted sentence instead
-/// of the empty state, which would be a guess until the pass answers.
-///
-/// Returns:
-///     The centred note (`an-ready-computing`).
-pub(in crate::analytics::tuner) fn ready_computing_el(p: MoonPalette, cx: &App) -> AnyElement {
+/// A pending "Tuning" filter explains whether the replay is computing or waiting for tape.
+pub(in crate::analytics::tuner) fn ready_computing_el(
+    waiting: bool,
+    p: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let (id, text) = if waiting {
+        ("an-ready-waiting", t!("analytics.ready.waiting_tape"))
+    } else {
+        ("an-ready-computing", t!("analytics.ready.computing"))
+    };
     div()
-        .id("an-ready-computing")
-        .debug_selector(|| "an-ready-computing".to_string())
+        .id(id)
+        .debug_selector(move || id.to_string())
         .w_full()
         .p(design::ui_px(cx, 18.0))
         .font_family(design::ui_font())
         .text_center()
         .text_color(moon(p.text_muted))
-        .child(t!("analytics.ready.computing").to_string())
+        .child(text.to_string())
         .into_any_element()
 }
 

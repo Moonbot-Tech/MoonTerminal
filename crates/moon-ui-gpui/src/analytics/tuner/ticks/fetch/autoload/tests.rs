@@ -311,6 +311,51 @@ fn growth_reads_whole_history_but_ordinary_startup_reads_thirty_days() {
     assert_eq!(sources.from, Some(0));
 }
 
+/// A pending caption can outlast actual work by many retries. Delay the list's replay only
+/// through resolution, station processing and the lifetime of a detached core batch.
+#[test]
+fn tape_activity_excludes_retry_sleeps_and_tracks_detached_work() {
+    let _restore = RestoreAutoload::take();
+    assert!(!tape_work_active());
+    lock().phase = Phase::Running;
+    assert!(tape_work_active(), "the initial scan has no row count yet");
+    lock().result = Some((Vec::new(), 1));
+    assert!(
+        !tape_work_active(),
+        "the scan has returned before the next tick"
+    );
+    let deal = super::super::tests::synthetic_deal();
+    {
+        let mut st = lock();
+        st.result = None;
+        st.phase = Phase::Waiting {
+            due: Instant::now() + RETRY,
+            left: Some(vec![deal.clone()]),
+            attempts: 1,
+        };
+    }
+    assert_eq!(pending_rows(), Some(1));
+    assert!(!tape_work_active());
+
+    let mut resolver = resolver();
+    let address = resolver.address(&deal).unwrap();
+    let row = resolver.queued_row(deal, address).unwrap();
+    let active = std::cell::Cell::new(false);
+    super::super::station::prefill_counted(
+        vec![row],
+        None,
+        || true,
+        |_| active.set(tape_work_active()),
+    );
+    assert!(active.get(), "station work outside the startup scan");
+    assert!(!tape_work_active());
+    let mut cores = CoreWork::new(2);
+    cores.filed_one();
+    assert!(tape_work_active());
+    drop(cores);
+    assert!(!tape_work_active(), "the unfinished capture was cancelled");
+}
+
 /// Held rows leave progress before I/O; detached filing stays visible until completion or stop.
 #[test]
 fn pending_count_excludes_held_rows_and_releases_cancelled_core_work() {

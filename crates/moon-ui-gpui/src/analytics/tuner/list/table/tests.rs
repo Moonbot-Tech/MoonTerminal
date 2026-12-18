@@ -1635,12 +1635,13 @@ const READY_CLASSES: [ReadyClass; 5] = [
     ReadyClass::Unread,
 ];
 
-/// Draws one "Tuning" cell per class, the filter in one state, and both empty faces.
+/// Draw one cell per class, the filter and all pending and settled empty states.
 struct ReadyLayoutProbe {
     filter: ReadyFilter,
 }
 
 impl Render for ReadyLayoutProbe {
+    /// Render waiting and running messages together in the same locale and theme.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let cells: Vec<AnyElement> = READY_CLASSES
@@ -1666,13 +1667,22 @@ impl Render for ReadyLayoutProbe {
             .children(cells)
             .child(h_flex().child(ready_filter_el(self.filter, Rc::new(|_, _| {}), cx)))
             .child(ready_empty_el(|_, _, _| {}, p, cx))
-            .child(ready_computing_el(p, cx))
+            .child(ready_computing_el(false, p, cx))
+            .child(ready_computing_el(true, p, cx))
+            .child(h_flex().w_full().child(progress_row(
+                t!("analytics.ready.waiting_tape").to_string(),
+                false,
+                None,
+                true,
+                p,
+                cx,
+            )))
     }
 }
 
 /// Every "Tuning" cell is drawn whole inside its column, the filter's trigger is never
-/// narrower than its label, and the empty faces stay inside the list, in both themes, every
-/// language and both zooms.
+/// narrower than its label, and the waiting and empty faces stay inside the list, in both
+/// themes, every language and both zooms.
 #[gpui::test]
 fn the_ready_column_filter_and_empty_state_fit_every_language(cx: &mut gpui::TestAppContext) {
     for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
@@ -1744,6 +1754,13 @@ fn the_ready_column_filter_and_empty_state_fit_every_language(cx: &mut gpui::Tes
                         .debug_bounds("an-ready-computing")
                         .expect("computing");
                     inside(computing, list, "computing note");
+                    for sel in [
+                        "an-ready-waiting",
+                        "an-ready-progress",
+                        "an-ready-progress-txt",
+                    ] {
+                        inside(visual.debug_bounds(sel).expect(sel), list, sel);
+                    }
                     let empty = visual.debug_bounds("an-ready-empty").expect("empty state");
                     inside(empty, list, "empty state");
                     for sel in [

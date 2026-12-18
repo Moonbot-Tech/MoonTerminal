@@ -1371,6 +1371,159 @@ fn hidden_readiness_is_retired_at_the_shared_navigation_boundary() {
     );
 }
 
+/// Only the untouched filter may show uncounted rows. Keep them through the debounce until
+/// the first verdict arrives, and never describe a paused pass as counting strategies.
+#[test]
+fn automatic_readiness_waits_for_tape_without_hiding_uncounted_rows() {
+    let executor = gpui::BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(0)));
+    let pending = || executor.spawn(std::future::pending::<()>());
+    let same = key(1, 1);
+    let mut reads = LatestReads::default();
+    let mut pass = ReadyPass {
+        launched: Some(same),
+        launch_task: Some(pending()),
+        ..ReadyPass::default()
+    };
+    assert_eq!(pass.filter(true), ReadyFilter::Can);
+    assert!(pass.pause_for_tape(&mut reads, false, || true, pending));
+    assert!(pass.launch_task.is_none() && pass.launched.is_none());
+    assert!(pass.waiting_for_tape() && pass.fraction().is_none());
+    assert_eq!(pass.filter(true), ReadyFilter::All);
+    assert!(pass.chosen.is_none());
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        let (text, warn) = pass.status(10).unwrap();
+        assert!(!warn && !text.is_empty() && !text.contains("analytics."));
+        assert_eq!(
+            text,
+            rust_i18n::t!("analytics.ready.waiting_tape").to_string()
+        );
+        assert_ne!(text, rust_i18n::t!("analytics.ready.computing").to_string());
+    }
+
+    pass.chosen = Some(ReadyFilter::Can);
+    assert!(pass.pause_for_tape(&mut reads, false, || true, || panic!("duplicate timer")));
+    assert_eq!(pass.filter(true), ReadyFilter::Can);
+    assert!(matches!(
+        pass.empty_face(pass.filter(true)),
+        Some(super::AutoEmpty::Computing)
+    ));
+    pass.chosen = None;
+    assert!(!pass.pause_for_tape(&mut reads, false, || false, pending));
+    assert!(pass.status(10).is_none());
+    assert_eq!(pass.filter(true), ReadyFilter::All);
+    let (seq, progress) = pass.begin(same, Instant::now());
+    assert_eq!(pass.filter(true), ReadyFilter::All);
+    let fit = Readiness::min();
+    progress.push("1@1".into(), ready(fit, fit));
+    assert!(pass.absorb(seq));
+    assert_eq!(pass.filter(true), ReadyFilter::Can);
+}
+
+/// Tape work interrupts both stages of automatic counting. An unchanged revision still needs
+/// a fresh pass after interruption, but a completed pass can keep its incremental index.
+#[test]
+fn interrupted_readiness_resumes_without_a_filing_and_keeps_visible_counts() {
+    let executor = gpui::BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(0)));
+    let pending = || executor.spawn(std::future::pending::<()>());
+    let same = key(1, 1);
+    let now = Instant::now();
+    let mut reads = LatestReads::default();
+    let search = reads.replace(&[ReadLane::TicksSearch]);
+    let token = reads.replace(&[ReadLane::TicksReady]);
+    let mut pass = ReadyPass::default();
+    let (old, progress) = pass.begin(same, now);
+    let fit = Readiness::min();
+    progress.push("1@1".into(), ready(fit, fit));
+    assert!(pass.absorb(old));
+    pass.ticker = Some(pending());
+    pass.queued = true;
+    assert!(pass.pause_for_tape(&mut reads, false, || true, pending));
+    assert!(token.is_cancelled() && progress.is_cancelled());
+    assert!(!search.is_cancelled() && !reads.contains(ReadLane::TicksReady));
+    assert!(pass.ticker.is_none() && !pass.queued && pass.launched.is_none());
+    assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
+    assert_eq!(pass.filter(true), ReadyFilter::Can);
+    assert!(!pass.pause_for_tape(&mut reads, false, || false, pending));
+    assert!(pass.stale_strategies(&same, &HashSet::new(), 0).is_none());
+    assert_eq!(pass.delay(&same, now), LAUNCH_DEBOUNCE);
+    let (seq, progress) = pass.begin(same, now);
+    assert_eq!(pass.land(old, Ok(Some(HashMap::new()))), (false, false));
+    assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
+    progress.wait_on("1@1", market("XALPHA"));
+    let counts = HashMap::from([("1@1".into(), ready(fit, fit))]);
+    assert!(pass.land(seq, Ok(Some(counts.clone()))).0);
+
+    pass.deadline_task = Some(pending());
+    assert!(pass.pause_for_tape(&mut reads, false, || true, pending));
+    assert!(pass.deadline_task.is_none());
+    assert!(!pass.pause_for_tape(&mut reads, false, || false, pending));
+    assert_eq!(pass.counts, counts);
+    let stale = pass.stale_strategies(&same, &HashSet::new(), 0);
+    assert!(pass.stands(&same, stale.as_ref()));
+    assert_eq!(
+        pass.stale_strategies(&same, &HashSet::from([market("XALPHA")]), 0),
+        Some(HashSet::from(["1@1".into()]))
+    );
+}
+
+/// An explicit selection keeps working during download. It does not own a tape watcher.
+#[test]
+fn on_request_readiness_is_independent_of_tape_activity() {
+    let mut pass = ReadyPass {
+        selective: true,
+        ..ReadyPass::default()
+    };
+    let mut reads = LatestReads::default();
+    let token = reads.replace(&[ReadLane::TicksReady]);
+    let mut selected = key(1, 1);
+    selected.selection = 7;
+    let (seq, progress) = pass.begin(selected, Instant::now());
+    assert!(!pass.pause_for_tape(
+        &mut reads,
+        true,
+        || panic!("manual work should not poll"),
+        || panic!("manual work should not wait")
+    ));
+    assert!(!token.is_cancelled() && !progress.is_cancelled());
+    assert!(!pass.waiting_for_tape());
+    assert!(pass.land(seq, Ok(Some(HashMap::new()))).0);
+    assert!(pass.held_on_request(true, &selected));
+}
+
+/// Drive the actual timer through a busy interval and a silent stop. Leaving the axis must
+/// also release a watcher armed before the very first launch.
+#[test]
+fn the_tape_watcher_sleeps_between_polls_and_drops_with_the_axis() {
+    let executor = gpui::BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(0)));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let watcher = || {
+        let clock = executor.clone();
+        let polls = polls.clone();
+        executor.spawn(async move {
+            super::wait_for_tape_idle(&clock, || polls.fetch_add(1, Ordering::Relaxed) == 0).await;
+        })
+    };
+    let mut pass = ReadyPass::default();
+    let mut reads = LatestReads::default();
+    assert!(pass.pause_for_tape(&mut reads, false, || true, watcher));
+    executor.advance_clock(super::TAPE_RECHECK);
+    assert_eq!(polls.load(Ordering::Relaxed), 1);
+    assert!(!pass.tape_wait.as_ref().unwrap().is_ready());
+    executor.advance_clock(super::TAPE_RECHECK);
+    assert_eq!(polls.load(Ordering::Relaxed), 2);
+    assert!(pass.tape_wait.as_ref().unwrap().is_ready());
+
+    // Tape resumed before the notified frame. Replace the completed watcher, then navigate.
+    assert!(pass.pause_for_tape(&mut reads, false, || true, watcher));
+    executor.advance_clock(Duration::ZERO);
+    pass.leave_axis(&mut reads);
+    assert!(!pass.waiting_for_tape());
+    assert_eq!(pass.filter(true), ReadyFilter::Can);
+    executor.advance_clock(super::TAPE_RECHECK);
+    assert_eq!(polls.load(Ordering::Relaxed), 2);
+}
+
 /// Cancelling the worker alone lets a late reply masquerade as the next pass on a rapid return.
 #[test]
 fn hidden_readiness_stops_the_worker_and_rejects_late_answers() {

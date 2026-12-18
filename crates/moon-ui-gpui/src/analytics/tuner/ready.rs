@@ -16,6 +16,8 @@
 //! not fully hold — no tape, a short tail or a hole — and a station refusal set or lifted those
 //! with any row there; none at all when it touched none of them: leaving the tab and coming
 //! back, or picking a row (the card's own replay files its markets), keeps the finished counts.
+//! While the tape workers are filling deals, automatic counts yield to their replay. A single
+//! wake checks for completion even when a cancelled or empty download files no new prints.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -31,6 +33,7 @@ use super::super::{AnalyticsView, Tab};
 use super::auto_picks::AutoEmpty;
 use super::ticks::Fetched;
 use super::ticks::fetch::UnlistedMarkets;
+use super::ticks::fetch::autoload::tape_work_active;
 use super::ticks::readiness::Readiness;
 use super::ticks::readiness_refusal;
 use super::ticks::signature::SamplePolicy;
@@ -46,6 +49,8 @@ const LAUNCH_DEBOUNCE: Duration = Duration::from_millis(400);
 const RERUN_GAP: Duration = Duration::from_secs(60);
 /// How often the progress line repaints — and the partial results land — while a pass runs.
 const PROGRESS_TICK: Duration = Duration::from_millis(250);
+/// File-less completion has no revision to observe. Poll only while waiting, without painting.
+const TAPE_RECHECK: Duration = Duration::from_secs(2);
 /// Pause before a busy database is asked again.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
@@ -467,6 +472,10 @@ pub(in crate::analytics) struct ReadyPass {
     /// Wakes the view at the earliest verdict deadline, so a passed one is acted on without
     /// waiting for an unrelated render.
     deadline_task: Option<Task<()>>,
+    /// One cancellable wake for the whole download, also covering detached core archive work.
+    tape_wait: Option<Task<()>>,
+    /// A first automatic pass blocked by tape keeps the list usable until counts start landing.
+    show_pending: bool,
     /// A recount asked for by hand (the Entry/Exit card's Refresh, a search start while behind):
     /// it lifts "recount on request only" for one launch, without the [`RERUN_GAP`] wait.
     pub(in crate::analytics) recount_asked: bool,
@@ -504,6 +513,8 @@ impl Default for ReadyPass {
             launch_task: None,
             ticker: None,
             deadline_task: None,
+            tape_wait: None,
+            show_pending: false,
             recount_asked: false,
             selective: false,
             counted_selection: HashSet::new(),
@@ -522,10 +533,15 @@ impl ReadyPass {
     ///     "Entry/Exit", so it must not narrow a list where it cannot be seen. "All" too while
     ///     the pass counts the selected strategies alone ([`Self::selective`]): the filter would
     ///     hide every row nobody counted, the ones still to be picked among them. Otherwise the
-    ///     user's menu choice, "can tune" until one is made.
+    ///     user's menu choice. The default opens up while the first counts await tape and
+    ///     stays open through the following debounce so the list never blinks empty.
     pub(in crate::analytics) fn filter(&self, ticks_axis: bool) -> ReadyFilter {
         if ticks_axis && !self.selective {
-            self.chosen.unwrap_or(ReadyFilter::Can)
+            self.chosen.unwrap_or(if self.show_pending {
+                ReadyFilter::All
+            } else {
+                ReadyFilter::Can
+            })
         } else {
             ReadyFilter::All
         }
@@ -565,11 +581,13 @@ impl ReadyPass {
     }
 
     /// What an EMPTY strategy list shows under the filter: `None` when it is off, "still
-    /// computing" until the pass has answered, "none can be tuned" once it did.
+    /// pending" while waiting for tape or computing, "none can be tuned" once it answered.
     pub(in crate::analytics) fn empty_face(&self, filter: ReadyFilter) -> Option<AutoEmpty> {
         if filter == ReadyFilter::All {
             None
-        } else if matches!(self.run, ReadyRun::Done | ReadyRun::Failed { .. }) {
+        } else if !self.waiting_for_tape()
+            && matches!(self.run, ReadyRun::Done | ReadyRun::Failed { .. })
+        {
             Some(AutoEmpty::NoFinding)
         } else {
             Some(AutoEmpty::Computing)
@@ -597,6 +615,45 @@ impl ReadyPass {
                     && ran.addresses_rev == key.addresses_rev
                     && ran.calibration_rev == key.calibration_rev
             })
+    }
+
+    /// Whether the column is waiting for the tape workers instead of counting rows.
+    pub(super) fn waiting_for_tape(&self) -> bool {
+        self.tape_wait.is_some()
+    }
+
+    /// Yield automatic work once per busy interval. A settled pass keeps its filing indexes.
+    /// Interrupted counts remain visible but cannot certify a partial replay. The next launch
+    /// must rebuild those indexes even if the tape revision did not move.
+    fn pause_for_tape(
+        &mut self,
+        reads: &mut LatestReads,
+        manual: bool,
+        busy: impl FnOnce() -> bool,
+        wait: impl FnOnce() -> Task<()>,
+    ) -> bool {
+        if manual || !busy() {
+            self.tape_wait = None;
+            return false;
+        }
+        if self.tape_wait.as_ref().is_some_and(|task| !task.is_ready()) {
+            return true;
+        }
+        reads.cancel(&[ReadLane::TicksReady]);
+        if let ReadyRun::Running { progress } = &self.run {
+            progress.cancel();
+            self.seq = self.seq.wrapping_add(1);
+            self.run = ReadyRun::Idle;
+            self.pending.clear();
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.disarm();
+        if !matches!(self.run, ReadyRun::Done) {
+            self.started = None;
+            self.show_pending = self.counts.is_empty();
+        }
+        self.tape_wait = Some(wait());
+        true
     }
 
     /// Stop work owned by the hidden column. Only a finished pass has a complete set of
@@ -653,6 +710,8 @@ impl ReadyPass {
         self.launch_task = None;
         self.ticker = None;
         self.deadline_task = None;
+        self.tape_wait = None;
+        self.show_pending = false;
     }
 
     /// Retire every count and any pass armed or running. "Recount on request only" with nothing
@@ -666,6 +725,8 @@ impl ReadyPass {
             && self.launched.is_none()
             && self.ran.is_none()
             && self.counts.is_empty()
+            && !self.waiting_for_tape()
+            && !self.show_pending
         {
             return;
         }
@@ -794,7 +855,7 @@ impl ReadyPass {
         (self.seq, progress)
     }
 
-    /// Fold the counts the running pass finished since the last tick — one batch per tick.
+    /// Fold completed counts once per tick, restoring the default filter on the first batch.
     ///
     /// Returns:
     ///     Whether anything was folded (the list must re-sort).
@@ -812,11 +873,12 @@ impl ReadyPass {
             return false;
         }
         self.counts.extend(batch);
+        self.show_pending = false;
         self.reclassify();
         true
     }
 
-    /// Publish a pass's reply.
+    /// Publish a pass's reply, including a pass that settled before its first progress tick.
     ///
     /// Args:
     ///     seq: The generation the pass was launched under.
@@ -833,6 +895,7 @@ impl ReadyPass {
         if seq != self.seq {
             return (false, false);
         }
+        self.show_pending = false;
         let mut deadlines = Vec::new();
         if let ReadyRun::Running { progress } = &self.run {
             let waiting = progress.drain_waiting();
@@ -1074,7 +1137,7 @@ impl ReadyPass {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// The progress sentence and whether it is a warning.
+    /// The waiting or progress sentence and whether it is a warning.
     ///
     /// Args:
     ///     total: The strategies the pass counts, as the caller has them: the strategy list after
@@ -1084,6 +1147,9 @@ impl ReadyPass {
     /// Returns:
     ///     `None` before the first pass, or when the database is simply absent.
     pub(in crate::analytics) fn status(&self, total: usize) -> Option<(String, bool)> {
+        if self.waiting_for_tape() {
+            return Some((t!("analytics.ready.waiting_tape").to_string(), false));
+        }
         match &self.run {
             ReadyRun::Idle => None,
             ReadyRun::Running { progress } => {
@@ -1567,7 +1633,37 @@ pub(in crate::analytics) fn selection_signature(keys: &[(i64, Option<u64>)]) -> 
     hasher.finish() | 1
 }
 
+/// A stopped download, station prefill or detached core filing may produce no final event.
+/// Only completion wakes the view. Dropping the owner cancels the outstanding timer.
+async fn wait_for_tape_idle(executor: &BackgroundExecutor, busy: impl Fn() -> bool) {
+    loop {
+        executor.timer(TAPE_RECHECK).await;
+        if !busy() {
+            return;
+        }
+    }
+}
+
 impl AnalyticsView {
+    /// Recheck tape activity at each hand-off. A batch can start during the debounce, the
+    /// database read or the replay itself, without a corresponding report publication.
+    fn pause_ready_for_tape(&mut self, cx: &mut Context<Self>) -> bool {
+        self.ready.pause_for_tape(
+            &mut self.latest_reads,
+            self.ticks.manual_refresh,
+            tape_work_active,
+            || {
+                cx.spawn(async move |this, cx| {
+                    let executor = cx.update(|cx| cx.background_executor().clone());
+                    wait_for_tape_idle(&executor, tape_work_active).await;
+                    cx.update(|cx| {
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                })
+            },
+        )
+    }
+
     /// The inputs a pass for the current view would run with.
     fn ready_key(&self, cx: &App) -> ReadyKey {
         ReadyKey {
@@ -1605,7 +1701,7 @@ impl AnalyticsView {
     }
 
     /// Arm a pass when the list is loaded on "Entry/Exit" and its inputs moved since the last
-    /// launch. A return to settled counts restores their deadline without replaying the list.
+    /// launch. Tape work defers automatic launches. Settled counts keep their deadline on return.
     pub(in crate::analytics::tuner) fn ensure_ready_pass(&mut self, cx: &mut Context<Self>) {
         if !self.strat_mode.shows_ready() {
             return;
@@ -1647,7 +1743,7 @@ impl AnalyticsView {
         }
         let key = self.ready_key(cx);
         self.ready.resume_for(&key);
-        if !loaded {
+        if !loaded || self.pause_ready_for_tape(cx) {
             return;
         }
         if self.ready.held_on_request(self.ticks.manual_refresh, &key) {
@@ -1724,8 +1820,8 @@ impl AnalyticsView {
         Some(stale)
     }
 
-    /// Run the pass now: the scope's deals off the database and their addresses resolved
-    /// beside the read, then the per-strategy replay in the background.
+    /// Check the tape workers again after a debounce or busy retry, then read the scope's
+    /// deals and resolve their addresses before starting the background replay.
     ///
     /// Args:
     ///     key: The inputs it runs with.
@@ -1737,6 +1833,10 @@ impl AnalyticsView {
         only: Option<HashSet<String>>,
         cx: &mut Context<Self>,
     ) {
+        if self.pause_ready_for_tape(cx) {
+            cx.notify();
+            return;
+        }
         // "Recount on request only" reads the selected strategies' deals alone; the key carries
         // that selection, so a pass whose selection moved is retired before it runs.
         let q = if self.ticks.manual_refresh {
@@ -1806,7 +1906,7 @@ impl AnalyticsView {
             .collect()
     }
 
-    /// The pass's second stage: every strategy replayed and counted, chunk by chunk.
+    /// Start the replay only if the tape workers stayed idle through the database read.
     fn run_ready_replay(
         &mut self,
         key: ReadyKey,
@@ -1817,6 +1917,10 @@ impl AnalyticsView {
         progress: Arc<ReadyProgress>,
         cx: &mut Context<Self>,
     ) {
+        if self.pause_ready_for_tape(cx) {
+            cx.notify();
+            return;
+        }
         let order = self.ready_priority_order();
         let mut groups = group_by_strategy(deals, &addresses, &order);
         if let Some(recount) = self.ready.recount_set(&groups, only.as_ref(), &progress) {
@@ -1885,8 +1989,8 @@ impl AnalyticsView {
         cx.notify();
     }
 
-    /// Repaint the progress line — and fold the counts finished since the last tick — while the
-    /// pass runs. ONE notify per tick, however many strategies answered in it.
+    /// Stop a replay when tape filling starts, even before any row lands. Otherwise publish
+    /// just once per tick, however many strategies answered in it.
     fn arm_ready_ticker(&mut self, seq: u64, cx: &mut Context<Self>) {
         self.ready.ticker = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -1894,11 +1998,18 @@ impl AnalyticsView {
                 executor.timer(PROGRESS_TICK).await;
                 let running = cx.update(|cx| {
                     this.update(cx, |this, cx| {
+                        if this.ready.seq != seq {
+                            return false;
+                        }
+                        if this.pause_ready_for_tape(cx) {
+                            cx.notify();
+                            return false;
+                        }
                         if this.ready.absorb(seq) {
                             this.strat_visible = None;
                         }
                         cx.notify();
-                        this.ready.seq == seq && matches!(this.ready.run, ReadyRun::Running { .. })
+                        matches!(this.ready.run, ReadyRun::Running { .. })
                     })
                     .unwrap_or(false)
                 });
