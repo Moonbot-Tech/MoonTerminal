@@ -158,6 +158,22 @@ fn a_straddling_span_is_cut_to_the_piece_inside() {
     assert_eq!(updated, 7, "the piece is not a fresh write");
 }
 
+/// A sparse span can legitimately have no prints inside its retained part. A damaged
+/// neighbour must not acquire a valid quiet header just because it was clipped too.
+#[test]
+fn a_cut_preserves_sparse_coverage_only_when_the_parent_count_was_valid() {
+    let conn = conn();
+    file(&conn, ("x", "M"), 0, 99, &[tick(20)]);
+    file(&conn, ("x", "M"), 100, 199, &[]);
+    conn.execute("UPDATE packs SET prints = 1 WHERE from_ms = 100", [])
+        .unwrap();
+    let map = keep(&[(("x", "M"), &[(50, 150)])]);
+    let report = trim_progress(&conn, &map, None).unwrap();
+    assert_eq!((report.spans_cut, report.spans_dropped), (1, 1));
+    let spans = read_spans(&conn, "x", "M", 0, 199).unwrap();
+    assert_eq!(bounds(&spans), [(50, 99, 0)]);
+}
+
 /// A hole in the map inside one span cuts it into two pieces, the hole gone.
 #[test]
 fn a_hole_in_the_map_splits_a_span() {

@@ -104,8 +104,9 @@ impl Table {
     /// The overlap read shared by archive decoding and its query-plan regression test.
     fn read_sql(self) -> String {
         format!(
-            "SELECT rowid, from_ms, to_ms, ticks, source FROM {}
+            "SELECT rowid, from_ms, to_ms, ticks, source, {} FROM {}
              WHERE exchange = ?1 AND market = ?2 AND to_ms >= ?3 AND from_ms <= ?4",
+            self.prints_sql(),
             self.name()
         )
     }
@@ -137,14 +138,20 @@ impl Table {
         match self {
             // Integer division: a torn tail is not a print.
             Self::Legacy => format!("LENGTH(ticks) / {}", codec::LEGACY_ROW_BYTES),
-            Self::Packs => "prints".to_string(),
+            // Non-STRICT SQLite can retain text or fractional counts in an INTEGER column.
+            // A negative sentinel reaches the row-local corruption path and cannot match a
+            // subsequently repaired count in the conditional delete.
+            Self::Packs => {
+                "CASE WHEN typeof(prints) = 'integer' THEN prints ELSE -1 END".to_string()
+            }
         }
     }
 
-    fn decode(self, blob: &[u8]) -> Result<Vec<Tick>, codec::DecodeError> {
+    /// Packed rows have an independent print count. Legacy counts come from the blob itself.
+    fn decode(self, blob: &[u8], prints: i64) -> Result<Vec<Tick>, codec::DecodeError> {
         match self {
             Self::Legacy => Ok(codec::decode_legacy(blob)),
-            Self::Packs => codec::decode(blob),
+            Self::Packs => codec::decode_with_count(blob, Some(prints)),
         }
     }
 }
@@ -268,16 +275,18 @@ struct RawSpan {
     to_ms: i64,
     blob: Vec<u8>,
     source: i64,
+    prints: i64,
 }
 
-/// A row that did not decode, as reported back to the cache thread to be deleted.
+/// A failed read transfers its bytes and claimed count back to identify the damaged row.
 struct BrokenRow {
     table: Table,
     rowid: i64,
     exchange: String,
     market: String,
     from_ms: i64,
-    bytes: i64,
+    blob: Vec<u8>,
+    prints: i64,
 }
 
 /// Queued archive operations; a failed read stays distinct from a successful empty result.
@@ -1451,9 +1460,7 @@ fn serve(
             let _ = reply.send(spans);
         }
         Op::DropBroken { row } => match drop_broken(conn, &row) {
-            // A row that did not decode left the file: the ceiling must not keep counting it.
-            Ok(true) => *held -= row.bytes,
-            Ok(false) => {}
+            Ok(bytes) => *held -= bytes,
             Err(e) => log::warn!(
                 target: LOG_TARGET,
                 "trade cache: dropping a broken span of {}/{} failed: {e}",
@@ -1898,9 +1905,7 @@ fn read_spans_dropping(
     );
     if let Some(dropped) = dropped {
         for row in broken {
-            if drop_broken(conn, &row)? {
-                *dropped += row.bytes;
-            }
+            *dropped += drop_broken(conn, &row)?;
         }
     }
     Ok(spans)
@@ -1926,6 +1931,7 @@ fn read_raw(
                 to_ms: r.get(2)?,
                 blob: r.get_ref(3)?.as_blob()?.to_vec(),
                 source: r.get(4)?,
+                prints: r.get(5)?,
             });
         }
     }
@@ -1941,7 +1947,7 @@ fn decode_raw(
     let mut out = Vec::with_capacity(raw.len());
     let mut broken = Vec::new();
     for row in raw {
-        match row.table.decode(&row.blob) {
+        match row.table.decode(&row.blob, row.prints) {
             Ok(ticks) => out.push(StoredSpan {
                 from_ms: row.from_ms,
                 to_ms: row.to_ms,
@@ -1960,7 +1966,8 @@ fn decode_raw(
                     exchange: exchange.to_string(),
                     market: market.to_string(),
                     from_ms: row.from_ms,
-                    bytes: row.blob.len() as i64,
+                    blob: row.blob,
+                    prints: row.prints,
                 });
             }
         }
@@ -1969,18 +1976,31 @@ fn decode_raw(
     (out, broken)
 }
 
-/// Delete a broken row if it is still the row that was read (its key and blob length match);
-/// `true` exactly when this call removed it.
-fn drop_broken(conn: &rusqlite::Connection, row: &BrokenRow) -> rusqlite::Result<bool> {
+/// Delete only the payload that failed to decode and return the bytes actually removed.
+/// A refill between two readers' reports can reuse both the rowid and the packed length.
+/// A repair of the count alone can even leave the bytes untouched.
+fn drop_broken(conn: &rusqlite::Connection, row: &BrokenRow) -> rusqlite::Result<i64> {
     let removed = conn.execute(
         &format!(
             "DELETE FROM {} WHERE rowid = ?1 AND exchange = ?2 AND market = ?3 AND from_ms = ?4
-             AND LENGTH(ticks) = ?5",
-            row.table.name()
+             AND ticks = ?5 AND {} = ?6",
+            row.table.name(),
+            row.table.prints_sql()
         ),
-        rusqlite::params![row.rowid, row.exchange, row.market, row.from_ms, row.bytes],
+        rusqlite::params![
+            row.rowid,
+            row.exchange,
+            row.market,
+            row.from_ms,
+            row.blob,
+            row.prints
+        ],
     )?;
-    Ok(removed == 1)
+    Ok(if removed == 1 {
+        row.blob.len() as i64
+    } else {
+        0
+    })
 }
 
 /// The bounds read of [`read_span_bounds`], shared with its query-plan regression test.

@@ -43,8 +43,8 @@ impl TapeFile {
         Ok(Self { conn })
     }
 
-    /// Bounded read of the same filed spans as the terminal pull. Inspect only lengths and
-    /// packed count prefixes before decoding, in the same SQLite snapshot as the actual read.
+    /// Check packed count prefixes against the filed counts before decoding, in the same
+    /// SQLite snapshot as the actual read. No full blob is needed for admission.
     pub fn bounded_spans(
         &self,
         exchange: &str,
@@ -58,8 +58,9 @@ impl TapeFile {
         let mut bytes = 0_u64;
         for table in Table::ALL {
             let sql = format!(
-                "SELECT length(ticks), substr(ticks,1,10) FROM {} WHERE exchange=?1 AND market=?2
+                "SELECT length(ticks), substr(ticks,1,10), {} FROM {} WHERE exchange=?1 AND market=?2
                  AND from_ms <= ?4 AND to_ms >= ?3",
+                table.prints_sql(),
                 table.name()
             );
             let mut statement = self.conn.prepare_cached(&sql)?;
@@ -76,13 +77,9 @@ impl TapeFile {
                     }
                     Table::Packs => {
                         let head: Vec<u8> = row.get(1)?;
-                        let (n, used) = crate::varint::get_varint(&head).ok_or_else(|| {
-                            anyhow::anyhow!("invalid tape header; coverage unknown")
+                        let (n, _) = codec::header(&head, len, Some(row.get(2)?)).map_err(|e| {
+                            anyhow::anyhow!("invalid tape header ({e}); coverage unknown")
                         })?;
-                        anyhow::ensure!(
-                            n != 0 || len == used as u64,
-                            "invalid empty tape pack; coverage unknown"
-                        );
                         n
                     }
                 };
@@ -132,13 +129,14 @@ impl TapeFile {
         let mut out = Vec::new();
         for table in Table::ALL {
             let mut stmt = self.conn.prepare_cached(&format!(
-                "SELECT ticks, source FROM {} WHERE exchange = ?1 AND market = ?2
+                "SELECT ticks, source, {} FROM {} WHERE exchange = ?1 AND market = ?2
                  AND from_ms = ?3 AND to_ms = ?4",
+                table.prints_sql(),
                 table.name()
             ))?;
             let mut rows = stmt.query(rusqlite::params![exchange, market, from_ms, to_ms])?;
             while let Some(row) = rows.next()? {
-                match table.decode(row.get_ref(0)?.as_blob()?) {
+                match table.decode(row.get_ref(0)?.as_blob()?, row.get(2)?) {
                     Ok(ticks) => out.push(StoredSpan {
                         from_ms,
                         to_ms,
