@@ -1453,8 +1453,8 @@ fn strategy_field_label_lookup_and_dictionary_remain_bijective() {
         .collect();
     assert_eq!(
         returned.len(),
-        414,
-        "the contract labels exactly 414 schema fields; an absent arm silently falls back to raw text"
+        415,
+        "the contract labels exactly 415 schema fields; an absent arm silently falls back to raw text"
     );
 
     for lang in SHIPPED {
