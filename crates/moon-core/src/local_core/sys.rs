@@ -110,13 +110,19 @@ pub(super) fn install(
 ) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
     let bytes = match package {
         Package::File(path) => {
-            let size = std::fs::metadata(path)?.len();
+            log::info!(
+                "local core install: the package is the file {}",
+                path.display()
+            );
+            let what = "read the package file";
+            let size = step(what, path, std::fs::metadata(path))?.len();
             if size > moonbot_windows::MAX_BYTES {
                 return Err(Error::BadPackage(format!("{size} bytes")));
             }
-            std::fs::read(path)?
+            step(what, path, std::fs::read(path))?
         }
         Package::Url(url) => {
+            log::info!("local core install: downloading {url}");
             moonbot_windows::download(url).map_err(|e| Error::Download(format!("{e:#}")))?
         }
     };
@@ -124,20 +130,45 @@ pub(super) fn install(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
+    log::info!(
+        "local core install: the package has {} bytes, SHA-256 {digest}",
+        bytes.len()
+    );
     let work = Work::new()?;
     let archive = work.0.join("MoonBot.zip");
-    std::fs::write(&archive, &bytes)?;
+    step(
+        "write the package",
+        &archive,
+        std::fs::write(&archive, &bytes),
+    )?;
     let setup = work.0.join(SETUP);
-    std::fs::write(&setup, setup_of(&bytes)?)?;
+    let installer = setup_of(&bytes)?;
+    step(
+        "write the installer",
+        &setup,
+        std::fs::write(&setup, installer),
+    )?;
     drop(bytes);
     if !super::trust::signed_by_moonbot(&setup) {
+        // The signer found, or none: a missing or broken signature, or a file taken away.
+        let found = super::trust::signer(&setup);
+        log::warn!(
+            "local core install: {} is not signed by Moonbot (signer: {found:?})",
+            setup.display()
+        );
         return Err(Error::Unsigned);
     }
     // A folder left by a core whose service is gone takes its port too: the installer refuses it.
     let mut taken = reserved.to_vec();
     let folders = std::fs::read_dir(root).into_iter().flatten().flatten();
     taken.extend(folders.filter_map(|entry| port_of(&entry.file_name())));
-    let port = free_port(Some(root), &taken)?;
+    let port = free_port(Some(root), &taken).map_err(|e| {
+        log::warn!("local core install: choose a free port: {e}");
+        match e {
+            Error::Local(text) => Error::Local(format!("choose a free port: {text}")),
+            named => named,
+        }
+    })?;
     let mut command = std::process::Command::new(&setup);
     command
         .arg("--install")
@@ -146,15 +177,22 @@ pub(super) fn install(
         .arg(&digest);
     if let Some(settings) = settings {
         let path = work.0.join("demo-settings.zip");
-        std::fs::write(&path, settings)?;
+        step(
+            "write the demo settings",
+            &path,
+            std::fs::write(&path, settings),
+        )?;
         command.arg(path);
     }
-    log::info!("local core: Moonbot's installer installs the core at port {port}");
-    let code = command
-        .creation_flags(NO_WINDOW)
-        .status()?
+    log::info!(
+        "local core install: running {} for port {port}",
+        setup.display()
+    );
+    let run = command.creation_flags(NO_WINDOW).status();
+    let code = step("run the installer", &setup, run)?
         .code()
         .map_or(1, |code| code as u32);
+    log::info!("local core install: the installer ended with code {code}");
     match code {
         0 => Ok((
             LocalCore {
@@ -167,6 +205,20 @@ pub(super) fn install(
         1223 => Err(Error::Declined),
         code => Err(Error::Setup(code)),
     }
+}
+
+/// `done`, an io step of the install, with the step and its path named in the log and, for a
+/// refusal without a name of its own, in the error the user is told: the next failure points at
+/// the call that failed by itself.
+fn step<T>(what: &str, path: &Path, done: io::Result<T>) -> Result<T, Error> {
+    done.map_err(|e| {
+        let shown = path.display();
+        log::warn!("local core install: {what} {shown}: {e}");
+        match Error::from(e) {
+            Error::Local(text) => Error::Local(format!("{what} {shown}: {text}")),
+            named => named,
+        }
+    })
 }
 
 /// The installer out of the package `zip`.
@@ -390,9 +442,10 @@ impl Work {
         let mut random = [0u8; 8];
         getrandom::getrandom(&mut random).map_err(|e| Error::Local(e.to_string()))?;
         let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let dir =
-            std::path::absolute(std::env::temp_dir().join(format!("moonterminal-core-{name}")))?;
-        std::fs::create_dir(&dir)?;
+        let temp = std::env::temp_dir().join(format!("moonterminal-core-{name}"));
+        let what = "make the install's temporary folder";
+        let dir = step(what, &temp, std::path::absolute(&temp))?;
+        step(what, &dir, std::fs::create_dir(&dir))?;
         Ok(Self(dir))
     }
 }

@@ -121,6 +121,21 @@ mod windows {
         assert!(trust::signed_by_moonbot(&setup), "{}", setup.display());
     }
 
+    /// A development package that is not there is told with the step and its path: the live
+    /// failure of 18.12 said only "os error 2", and nothing named the call. Nothing is downloaded
+    /// or run: the install stops at the package.
+    #[test]
+    fn a_missing_package_is_told_with_its_path() {
+        let scratch = tempfile::tempdir().unwrap();
+        let missing = scratch.path().join("MoonBot.zip");
+        let refused = install(scratch.path(), Package::File(&missing), None, &[]);
+        let Err(Error::Local(said)) = refused else {
+            panic!("not a refusal of the system: {refused:?}");
+        };
+        assert!(said.contains("read the package file"), "{said}");
+        assert!(said.contains(&missing.display().to_string()), "{said}");
+    }
+
     /// The package must carry the installer; nothing else is taken out of it.
     #[test]
     fn the_installer_is_taken_out_of_the_package() {
