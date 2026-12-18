@@ -85,17 +85,27 @@ pub(in crate::analytics::tuner) struct FetchResolver {
     /// The local tape store, which confirms the name of a market the catalog no longer lists
     /// ([`archived_market`]); `None` when it could not start, and such a coin stays unaddressed.
     archive: Option<TradeCache>,
+    /// Spellings not yet held on this exchange. Readiness watches for their first filing.
+    pub(in crate::analytics::tuner) unlisted: UnlistedMarkets,
 }
+
+/// Possible archive names by core and coin. None is used as a market until verified on disk.
+pub(in crate::analytics::tuner) type UnlistedMarkets =
+    HashMap<(u64, String), Vec<(String, String)>>;
 
 /// Where each deal's prints live, per distinct `(core, coin)` — `resolver` asked once per
 /// distinct pair, off the UI thread. A core that is not connected, or a coin neither its
 /// catalog nor the local tape store spells, resolves to nothing and the row says so.
+/// A retired read stops before the next coin. Its caller discards the cancelled result.
 pub(in crate::analytics::tuner) fn resolve_in(
     resolver: &mut FetchResolver,
     deals: &[Deal],
 ) -> HashMap<(u64, String), Option<Arc<RowAddress>>> {
+    let mut seen = HashSet::new();
     deals
         .iter()
+        .take_while(|_| !moon_core::db::current_is_cancelled())
+        .filter(|deal| seen.insert((deal.core_uid, deal.coin.as_str())))
         .map(|deal| ((deal.core_uid, deal.coin.clone()), resolver.address(deal)))
         .collect()
 }
@@ -113,6 +123,7 @@ impl FetchResolver {
             addresses: HashMap::new(),
             btc_markets: HashMap::new(),
             archive: moon_core::market::trade_replay::trade_cache::handle(),
+            unlisted: HashMap::new(),
         }
     }
 
@@ -148,12 +159,18 @@ impl FetchResolver {
                     .source
                     .resolve_market(deal.core_uid, quote, &deal.coin)
                     .or_else(|| {
-                        archived_market(
-                            self.archive.as_ref()?,
-                            &address.exchange_key,
-                            self.source
-                                .unlisted_spellings(deal.core_uid, quote, &deal.coin),
-                        )
+                        let archive = self.archive.as_ref()?;
+                        let spellings = source.unlisted_spellings(deal.core_uid, quote, &deal.coin);
+                        let market = archived_market(archive, &address.exchange_key, &spellings);
+                        let waiting: Vec<_> = spellings
+                            .into_iter()
+                            .take_while(|name| Some(name) != market.as_ref())
+                            .map(|name| (address.exchange_key.clone(), name))
+                            .collect();
+                        if !waiting.is_empty() {
+                            self.unlisted.insert(key.clone(), waiting);
+                        }
+                        market
                     })?;
                 Some(Arc::new(RowAddress {
                     core_uid: deal.core_uid,
@@ -201,13 +218,16 @@ impl FetchResolver {
 fn archived_market(
     archive: &TradeCache,
     exchange_key: &str,
-    spellings: Vec<String>,
+    spellings: &[String],
 ) -> Option<String> {
-    spellings.into_iter().find(|market| {
-        archive
-            .held_spans(exchange_key, market, 0, i64::MAX)
-            .is_some_and(|spans| !spans.is_empty())
-    })
+    spellings
+        .iter()
+        .find(|market| {
+            archive
+                .held_spans(exchange_key, market, 0, i64::MAX)
+                .is_some_and(|spans| !spans.is_empty())
+        })
+        .cloned()
 }
 
 /// Strategy-field defaults off the first core schema — what the model fills a field the
@@ -277,7 +297,7 @@ fn schema_default(type_name: &str, default: Option<&str>) -> Option<f64> {
 }
 
 impl AnalyticsView {
-    /// Re-read tape after filing or refusal changes so newly admitted tails regain their tape.
+    /// Re-read only markets that received station tape, including already covered short tails.
     /// A refusal change alone keeps the judged rows: the reload asks again only about the
     /// missing rows on the markets whose refusals changed (`station::refusals_since`).
     ///
@@ -287,9 +307,17 @@ impl AnalyticsView {
     /// listener, the backend's wake — so this is the one place that holds the reload back. The
     /// generations stay unread, and the first paint after the search ends picks them up.
     pub(super) fn refresh_station_tape(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.ticks.sugg, super::state::SuggState::Running { .. }) {
+        if !self.ticks_visible() {
             return;
         }
+        if std::mem::take(&mut self.ticks.variant_refresh_pending) {
+            self.arm_ticks_variants(cx);
+        }
+        // Coalesce a whole station pass, including the per-frame call from the card.
+        if station::active() || matches!(self.ticks.sugg, super::state::SuggState::Running { .. }) {
+            return;
+        }
+        let retry = std::mem::take(&mut self.ticks.station_wake_pending);
         let generation = station::filed_generation();
         let refusal_revision = station::refusal_revision();
         let filed = generation != self.ticks.station_generation;
@@ -303,12 +331,11 @@ impl AnalyticsView {
                 }
                 return;
             }
-            self.ticks.station_generation = generation;
-            self.ticks.station_refusal_revision = refusal_revision;
-            if filed {
-                self.ticks.judged_under = None;
-            }
+            self.ticks
+                .acknowledge_station_tape(generation, refusal_revision);
             self.reload_ticks(cx);
+        } else if retry {
+            self.ticks_fetch_missing(cx);
         }
     }
 
@@ -329,17 +356,10 @@ impl AnalyticsView {
         self.reload_ticks(cx);
     }
 
-    /// Read the station's filing and refusal generations that "recount on request only" left
-    /// unread, for a reload about to read the tape: rows a filing may complete are replayed, not
-    /// carried, as `refresh_station_tape` does, and the card is no longer behind on them.
+    /// A manual catch-up follows the same market-level replay rule as an automatic wake.
     pub(super) fn ticks_sync_station_tape(&mut self) {
-        let generation = station::filed_generation();
-        if generation != self.ticks.station_generation {
-            self.ticks.judged_under = None;
-        }
-        self.ticks.station_generation = generation;
-        self.ticks.station_refusal_revision = station::refusal_revision();
-        self.ticks.tape_behind = false;
+        self.ticks
+            .acknowledge_station_tape(station::filed_generation(), station::refusal_revision());
     }
 
     /// The backend's station-tape wake (`Backend::station_tape_tick`): a refusal was lifted, or
@@ -352,27 +372,15 @@ impl AnalyticsView {
         if self.ticks.data.data().is_none() {
             return;
         }
-        // The reload is held back while a search runs (`refresh_station_tape`); the pass over
-        // the missing rows waits with it, so the search's own tape is not re-read under it
-        // (`TicksState::station_wake_pending`).
-        if matches!(self.ticks.sugg, super::state::SuggState::Running { .. }) {
-            self.ticks.station_wake_pending = true;
-            return;
-        }
-        self.ticks.station_wake_pending = false;
-        let seen = (
-            self.ticks.station_generation,
-            self.ticks.station_refusal_revision,
-        );
+        // The next visible, idle card consumes the wake, even if the wake concerned only
+        // a tail deadline (no change to a filing or refusal revision).
+        self.ticks.station_wake_pending = true;
         self.refresh_station_tape(cx);
-        let reloading = seen
-            != (
-                self.ticks.station_generation,
-                self.ticks.station_refusal_revision,
-            );
-        if !reloading {
-            self.ticks_fetch_missing(cx);
-        }
+    }
+
+    /// The process-wide fetch job outlives this view. Only the visible axis needs extra work.
+    fn ticks_visible(&self) -> bool {
+        self.tab == crate::analytics::Tab::Strategies && self.strat_mode.shows_ready()
     }
 
     /// Queue every fetchable row of the table with the job, oldest first: a fresh batch when
@@ -386,6 +394,9 @@ impl AnalyticsView {
             return;
         }
         if station::active() {
+            // The ongoing pass may belong to another selection and can finish without a
+            // filing or refusal change. Retry this table once the station becomes idle.
+            self.ticks.station_wake_pending = true;
             return;
         }
         let Some(data) = self.ticks.data.data() else {
@@ -409,7 +420,7 @@ impl AnalyticsView {
                 }
             })
             .filter(|row| row.autoload_ready_at(now_ms))
-            .filter_map(|row| resolver.queued_row(row.deal.clone(), row.address.clone()?))
+            .filter_map(|row| resolver.queued_row(data.replay_input(row), row.address.clone()?))
             .collect();
         // Oldest first, so the ones nearest the venues' retention edge go before it moves; the
         // job pops from the end.
@@ -517,9 +528,10 @@ impl AnalyticsView {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-                // Everything else already queued goes in the same hop: the last row's answer
-                // lands right before the batch goes idle, and a check on "idle" must not come
-                // before it has been read.
+                // A flight queues its final answer under the job lock before going idle.
+                // Observe idle BEFORE draining: a flight that finishes while the UI folds this
+                // hop still needs another hop to pick up the answer it just sent.
+                let finishing = !station::active() && !job::progress().active;
                 while let Ok(event) = rx.try_recv() {
                     events.push(event);
                 }
@@ -538,7 +550,7 @@ impl AnalyticsView {
                 }
                 // The batch is over and the channel was drained: nothing more will come until
                 // the next start, which attaches afresh.
-                if !job::progress().active && !station::active() {
+                if finishing && !station::active() && !job::progress().active {
                     break;
                 }
             }
@@ -580,7 +592,11 @@ impl AnalyticsView {
         }
         // Rows joined the replayable set: the variant columns are due a rescore — once.
         if answered {
-            self.arm_ticks_variants(cx);
+            if self.ticks_visible() {
+                self.arm_ticks_variants(cx);
+            } else {
+                self.ticks.variant_refresh_pending = true;
+            }
         }
     }
 

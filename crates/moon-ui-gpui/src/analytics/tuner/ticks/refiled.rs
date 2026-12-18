@@ -1,57 +1,139 @@
-//! Which carried rows a reload must ask the tape store about again.
+//! Reuse of the last published Entry/Exit replay.
 //!
-//! A reload carries every row the last tape stage judged — covered, or refused — instead of
-//! reading it again (`load.rs`). A refusal is said of what the store held then: on a venue with no
-//! public route the row is refused the moment its trade closes, and the station's recording or
-//! the core's archive lands minutes later. Carried as is, such a row read "no tape" until the
-//! process restarted while the trade pane drew its prints (PONS on Bybit, 2026-10-06). A refused
-//! row whose market gained stored prints since it was judged is therefore not carried: the tape
-//! stage asks the store for it again.
-//!
-//! The store can lift no route, past the venue's retention, and a publication wait — whoever said
-//! them (`load.rs::unservable_status` at load, a walk, the worker's held answer). A refusal the
-//! venue gave its own walk for another reason (an unknown symbol, a transient error) is the fetch
-//! job's to retry, and resetting it would send the row into another walk whenever its market is
-//! written to.
-//!
-//! A daily publication wait is also released by its UTC deadline without a market write, so
-//! the next reload re-reads the tape and can queue autoload after the exchange's publish lag.
+//! A station import can extend a covered trade's post-close tail. A local venue walk already
+//! updates its own rows, so local writes only reopen recoverable refusals and settled misses.
+//! An archive wait expires at its deadline even when no market has been written.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use moon_core::market::trade_replay::TickStatus;
+use moon_core::db::tuner::ticks::{Deal, ModelSettings};
+use moon_core::market::trade_replay::{TickStatus, trade_cache::FilingChanges};
 
-use super::state::{DealRow, TapeStatus};
+use super::load::{carryable, miss_holds};
+use super::signature::SamplePolicy;
+use super::state::{DealRow, RowAddress, SettledMiss, TapeStatus, TicksData};
+use super::tail::Admission;
 
 #[cfg(test)]
 mod tests;
 
-/// Re-read due publication waits or recoverable refusals whose market gained stored prints.
-///
-/// Args:
-///     judged: The rows a reload would carry, by `reportuid`.
-///     refiled: The markets filed since those rows were judged, as `(exchange key, market)` —
-///         `trade_cache::filed_since`.
-///     now_ms: UTC clock used to release an archive wait without requiring a tape write.
-pub(super) fn drop_refiled(
-    judged: HashMap<i64, DealRow>,
-    refiled: &HashSet<(String, String)>,
-    now_ms: i64,
-) -> HashMap<i64, DealRow> {
-    judged
-        .into_iter()
-        .filter(|(_, row)| {
-            let due = matches!(row.tape,
-                TapeStatus::Refused(TickStatus::ArchivePending { retry_at_ms }) if retry_at_ms <= now_ms);
-            let refused = matches!(
-                row.tape,
-                TapeStatus::Refused(TickStatus::NoRoute | TickStatus::OutOfRetention { .. } | TickStatus::ArchivePending { .. })
-            );
-            let regained = row
-                .address
-                .as_ref()
-                .is_some_and(|a| refiled.contains(&(a.exchange_key.clone(), a.market.clone())));
-            !(due || (refused && regained))
-        })
-        .collect()
+/// Index a filing snapshot once. A large table repeats the same markets across many deals;
+/// borrowed lookups avoid allocating two fresh strings per deal and per source.
+#[derive(Default)]
+struct Markets(HashMap<String, HashSet<String>>);
+
+impl Markets {
+    /// Move the exchange and market strings out of the filing log's snapshot.
+    fn new(changes: HashSet<(String, String)>) -> Self {
+        let mut markets = Self::default();
+        for (exchange, market) in changes {
+            markets.0.entry(exchange).or_default().insert(market);
+        }
+        markets
+    }
+
+    /// The same ticker on a different exchange has independent coverage.
+    fn contains(&self, address: &RowAddress) -> bool {
+        self.0
+            .get(&address.exchange_key)
+            .is_some_and(|markets| markets.contains(&address.market))
+    }
+}
+
+/// One stage B pass borrows the published row index. Only a row actually carried is cloned.
+pub(super) struct ReplayCarry {
+    previous: Option<Arc<TicksData>>,
+    settled: Arc<HashMap<i64, SettledMiss>>,
+    markets: Markets,
+    station: Markets,
+    model: ModelSettings,
+    sample: SamplePolicy,
+    admission: Admission,
+    same_scope: bool,
+    refusals: HashMap<u64, Option<Markets>>,
+}
+
+impl ReplayCarry {
+    /// Pin the inputs for the whole pass, including the clock used to test publication deadlines.
+    pub(super) fn new(
+        previous: Option<Arc<TicksData>>,
+        settled: Arc<HashMap<i64, SettledMiss>>,
+        changes: FilingChanges,
+        model: ModelSettings,
+        sample: SamplePolicy,
+        admission: Admission,
+        same_scope: bool,
+    ) -> Self {
+        Self {
+            previous,
+            settled,
+            markets: Markets::new(changes.markets),
+            station: Markets::new(changes.station),
+            model,
+            sample,
+            admission,
+            same_scope,
+            refusals: HashMap::new(),
+        }
+    }
+
+    /// Keep a verdict only for the same report inputs and resolved market. A changed venue or
+    /// BTC reference can change the model even when the report still names the same coin.
+    pub(super) fn lookup(&mut self, deal: &Deal, address: Option<&RowAddress>) -> Option<&DealRow> {
+        let address = address?;
+        let data = self.previous.as_ref()?;
+        let row = data.rows.get(*data.row_index.get(&deal.report_uid)?)?;
+        if row.address.as_deref() != Some(address)
+            || data.report_hook_depths.get(&deal.report_uid).copied() != deal.hook_depth_pct
+            || !carryable(&row.deal, deal)
+        {
+            return None;
+        }
+        if self.station.contains(address) {
+            return None;
+        }
+        match row.tape {
+            TapeStatus::Missing => {
+                let miss = self.settled.get(&deal.report_uid)?;
+                if miss.model != self.model || miss.sample != self.sample || miss.held != row.held {
+                    return None;
+                }
+                // Cache one snapshot per refusal revision. A refusal elsewhere leaves this miss valid.
+                let refused = self
+                    .refusals
+                    .entry(miss.refusal_revision)
+                    .or_insert_with(|| {
+                        super::fetch::station::refusals_since(miss.refusal_revision)
+                            .map(Markets::new)
+                    })
+                    .as_ref()?;
+                (!refused.contains(address)
+                    && !self.markets.contains(address)
+                    && miss_holds(row, miss, deal, address, &self.admission))
+                .then_some(row)
+            }
+            TapeStatus::Refused(TickStatus::ArchivePending { retry_at_ms })
+                if retry_at_ms <= self.admission.now_ms =>
+            {
+                None
+            }
+            TapeStatus::Refused(
+                TickStatus::NoRoute
+                | TickStatus::OutOfRetention { .. }
+                | TickStatus::ArchivePending { .. },
+            ) if self.markets.contains(address) => None,
+            // A failed venue walk is the fetch job's to retry. Carrying a capped row into a
+            // narrower selection, however, would never give it its tape back.
+            TapeStatus::Covered | TapeStatus::Refused(_) => {
+                // A station refresh of the same selection would only evict a capped row again.
+                // A newly admitted short tail, however, may never have had its tape retained.
+                let capped = self.same_scope
+                    && data.retained_min_s == self.admission.min_s
+                    && self.admission.holds(row.held);
+                (capped || !row.lost_tape(&self.admission)).then_some(row)
+            }
+            TapeStatus::NoAddress | TapeStatus::Fetching => None,
+        }
+    }
 }

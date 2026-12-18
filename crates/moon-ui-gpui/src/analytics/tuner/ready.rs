@@ -30,6 +30,7 @@ use rust_i18n::t;
 use super::super::{AnalyticsView, Tab};
 use super::auto_picks::AutoEmpty;
 use super::ticks::Fetched;
+use super::ticks::fetch::UnlistedMarkets;
 use super::ticks::readiness::Readiness;
 use super::ticks::readiness_refusal;
 use super::ticks::signature::SamplePolicy;
@@ -437,6 +438,8 @@ pub(in crate::analytics) struct ReadyPass {
     /// Which strategies trade on each `(exchange key, market)`, as the passes replayed them —
     /// a tape filing elsewhere leaves every count standing.
     markets: HashMap<(String, String), HashSet<String>>,
+    /// Only a filing under one of these names can make an unlisted market addressable.
+    archive: HashMap<(String, String), HashSet<String>>,
     /// Which strategies have any replayed row on each `(exchange key, market)`, covered or not:
     /// a station refusal set or lifted there recounts them ([`Self::trading_on`]).
     traded: HashMap<(String, String), HashSet<String>>,
@@ -488,6 +491,7 @@ impl Default for ReadyPass {
             run: ReadyRun::Idle,
             counts: HashMap::new(),
             markets: HashMap::new(),
+            archive: HashMap::new(),
             traded: HashMap::new(),
             partial: false,
             signatures: HashMap::new(),
@@ -678,6 +682,7 @@ impl ReadyPass {
         self.counts.clear();
         self.classes = Arc::default();
         self.markets.clear();
+        self.archive.clear();
         self.traded.clear();
         self.signatures.clear();
         self.pending.clear();
@@ -913,6 +918,7 @@ impl ReadyPass {
             refiled
                 .iter()
                 .filter_map(|m| self.markets.get(m))
+                .chain(refiled.iter().filter_map(|m| self.archive.get(m)))
                 .flatten()
                 .chain(self.due.iter())
                 .chain(
@@ -1181,6 +1187,38 @@ pub(in crate::analytics) fn cell_tip(ready: &Readiness) -> String {
 
 /// One strategy's rows before their replay: the deals, each with where its prints live.
 pub(in crate::analytics::tuner) type StrategyRows = (String, Vec<(Deal, Option<Arc<RowAddress>>)>);
+
+/// Index a first archive filing even when no address could be verified yet. Keep candidates
+/// separate from confirmed markets: a station refusal for a guessed name has no meaning.
+fn archive_watch(
+    deals: &[Deal],
+    unlisted: &UnlistedMarkets,
+) -> HashMap<(String, String), HashSet<String>> {
+    let mut watch: HashMap<_, HashSet<_>> = HashMap::new();
+    if unlisted.is_empty() {
+        return watch;
+    }
+    // A delisted coin in a large report must not make us copy every other trade's coin.
+    let candidates: HashMap<_, _> = unlisted
+        .iter()
+        .map(|((core, coin), names)| ((*core, coin.as_str()), names))
+        .collect();
+    let mut seen = HashSet::new();
+    for deal in deals {
+        let coin = (deal.core_uid, deal.coin.as_str());
+        if let Some(markets) = candidates.get(&coin)
+            && seen.insert((coin, deal.strategy_id))
+        {
+            for market in *markets {
+                watch
+                    .entry(market.clone())
+                    .or_default()
+                    .insert(format!("{}@{}", deal.strategy_id, deal.core_uid));
+            }
+        }
+    }
+    watch
+}
 
 /// Group the scope's deals per strategy-list row key, in the order `order` names first (the
 /// list as drawn, so the rows on screen answer first), then the rest in key order.
@@ -1680,7 +1718,7 @@ impl AnalyticsView {
     fn ready_stale(&self, key: &ReadyKey, now_ms: i64) -> Option<HashSet<String>> {
         let ran = self.ready.ran?;
         let (_, refiled) = moon_core::market::trade_replay::trade_cache::filed_since(ran.tape_rev);
-        let (_, refused) = super::ticks::fetch::station::refusals_since(ran.refusal_revision);
+        let refused = super::ticks::fetch::station::refusals_since(ran.refusal_revision)?;
         let mut stale = self.ready.stale_strategies(key, &refiled, now_ms)?;
         stale.extend(self.ready.trading_on(&refused));
         Some(stale)
@@ -1731,7 +1769,8 @@ impl AnalyticsView {
                 moon_core::db::tuner::ticks::read_deals(&q).map(|read| {
                     super::ticks::fetch::station::note_axis(&read.axis);
                     let addresses = super::ticks::resolve_in(&mut resolver, &read.deals);
-                    (read.deals, addresses)
+                    let watch = archive_watch(&read.deals, &resolver.unlisted);
+                    (read.deals, addresses, watch)
                 })
             },
             move |this, read, cx| {
@@ -1739,7 +1778,8 @@ impl AnalyticsView {
                     return;
                 }
                 match read {
-                    Ok((deals, addresses)) => {
+                    Ok((deals, addresses, watch)) => {
+                        this.ready.archive = watch;
                         this.run_ready_replay(key, seq, deals, addresses, only, progress, cx)
                     }
                     Err(fail) => this.finish_ready_pass(key, seq, Err(fail), cx),
