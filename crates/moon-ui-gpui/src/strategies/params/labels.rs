@@ -919,6 +919,7 @@ pub(super) fn field_keys(raw_name: &str) -> Option<(Option<&'static str>, Option
         "MStrikeBuyLevel" => Some((None, Some("strat.label.MStrikeBuyLevel"))),
         "MStrikeBuyRelative" => Some((None, Some("strat.label.MStrikeBuyRelative"))),
         "MStrikeDepth" => Some((None, Some("strat.label.MStrikeDepth"))),
+        "MStrikeDepthMax" => Some((None, Some("strat.label.MStrikeDepthMax"))),
         "MStrikeDirection" => Some((None, Some("strat.label.MStrikeDirection"))),
         "MStrikeSellAdjust" => Some((None, Some("strat.label.MStrikeSellAdjust"))),
         "MStrikeSellLevel" => Some((None, Some("strat.label.MStrikeSellLevel"))),

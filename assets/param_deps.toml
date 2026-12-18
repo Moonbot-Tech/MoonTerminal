@@ -408,6 +408,7 @@
 "MStrikeBuyLevel" = ""
 "MStrikeBuyRelative" = ""
 "MStrikeDepth" = ""
+"MStrikeDepthMax" = ""
 "MStrikeDirection" = ""
 "MStrikeSellAdjust" = ""
 "MStrikeSellLevel" = ""
