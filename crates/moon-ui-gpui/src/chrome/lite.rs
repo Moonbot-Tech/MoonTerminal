@@ -444,7 +444,6 @@ const SWITCH_CELL_MAX_W: f32 = 96.0;
 ///     shell: Shell holding the popup's open state.
 ///     open: Whether the popup is open.
 ///     content: Lazily built popup content, present only while `open`.
-///     p: Active palette (unused by the switch itself, which takes MoonUI's accent).
 ///     cx: Application context.
 ///
 /// Returns:
@@ -454,7 +453,6 @@ pub(crate) fn header_lite_cluster(
     shell: Entity<Shell>,
     open: bool,
     content: Option<AnyElement>,
-    _p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
     let lite = backend

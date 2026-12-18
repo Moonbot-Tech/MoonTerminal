@@ -236,7 +236,6 @@ pub fn header(
                 shell.clone(),
                 lite_settings_open,
                 lite_settings_content,
-                p,
                 cx,
             )),
         )
