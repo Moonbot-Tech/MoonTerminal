@@ -139,7 +139,7 @@ conn.compact.warn_over: "注意：白名单中有 %{n} 个币，但内核最多�
 conn.compact.warn_unknown: "内核的策略尚未到达（或已关闭接收），无法检查白名单。如果已勾选的策略没有白名单，内核只会加载 BTC。"
 conn.compact.loads: "将从白名单加载的币：%{n}（带白名单的策略：%{strategies}）。"
 conn.compact.loads_masks: "另有通配：%{masks}。"
-conn.compact.restart_note: "只有以服务方式运行的 Linux 内核才能切换：它会保存模式并重启，通常一两分钟，期间策略停止。Windows 上的内核会拒绝：在那里需在 MoonBot 的系统设置中更改该模式。"
+conn.compact.restart_note: "只有以服务方式运行的 Linux 内核才能切换：它会保存模式并重启，通常一两分钟，期间策略停止。Windows 上的内核会拒绝；带窗口的 MoonBot 在其自身的系统设置中有此模式。"
 conn.compact.no: "否"
 conn.compact.yes: "是，切换"
 conn.compact.not_sent: "切换未发送：%{error}"

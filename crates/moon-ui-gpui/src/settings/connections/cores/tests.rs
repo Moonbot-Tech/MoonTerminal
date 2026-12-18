@@ -907,3 +907,21 @@ fn accounting_choices_show_whole_in_the_field_column(cx: &mut gpui::TestAppConte
         },
     );
 }
+
+/// A Windows core on this computer is a service without a window and takes the Compact switch from
+/// nowhere: its card offers none. A core elsewhere says nothing of its system and keeps it.
+/// Mutation: drop the filter, and the button that only earns a refusal comes back.
+#[test]
+fn a_windows_core_on_this_computer_offers_no_compact_switch() {
+    let switch = Some(super::CompactSwitch {
+        on: false,
+        supported: true,
+    });
+    assert_eq!(super::compact_offered(switch, false), switch);
+    let here = super::compact_offered(switch, true);
+    if cfg!(windows) {
+        assert_eq!(here, None);
+    } else {
+        assert_eq!(here, switch);
+    }
+}

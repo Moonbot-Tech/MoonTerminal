@@ -579,7 +579,8 @@ pub(crate) struct CoreCard {
     pub(crate) proto: Option<TransportVersion>,
     pub(crate) preset: WorkspaceMembership,
     pub(crate) total: TotalMode,
-    /// The Compact switch, while the core is connected and has reported its mode.
+    /// The Compact switch, while the core is connected and has reported its mode; never for a
+    /// Windows core on this computer ([`compact_offered`]).
     pub(crate) compact: Option<CompactSwitch>,
     /// The core stands on this computer: how it is.
     pub(crate) local: Option<LocalCard>,
@@ -592,6 +593,15 @@ pub(crate) struct CompactSwitch {
     pub(crate) on: bool,
     /// Whether the core's build takes the switch request (MoonBot 7.73 N7+).
     pub(crate) supported: bool,
+}
+
+/// The Compact switch the card offers for a core whose mode it read as `compact`; `here` when the
+/// core stands on this computer. A Windows core on this computer is a service with no window, and
+/// a core on Windows takes the switch from nowhere: it is not offered there. The table's badge still
+/// shows the mode. A core elsewhere says nothing of its system, so its switch stays, and the
+/// question before it says which cores take it.
+pub(crate) fn compact_offered(compact: Option<CompactSwitch>, here: bool) -> Option<CompactSwitch> {
+    compact.filter(|_| !(here && cfg!(windows)))
 }
 
 impl CoreCard {

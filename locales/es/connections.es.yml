@@ -139,7 +139,7 @@ conn.compact.warn_over: "Atención: las listas blancas nombran %{n} monedas, per
 conn.compact.warn_unknown: "Las estrategias del núcleo aún no han llegado (o su recepción está desactivada), así que no se pueden revisar las listas blancas. Si las estrategias marcadas no tienen listas blancas, el núcleo cargará solo BTC."
 conn.compact.loads: "Monedas de las listas blancas que se cargarán: %{n} (estrategias con lista: %{strategies})."
 conn.compact.loads_masks: "Más máscaras: %{masks}."
-conn.compact.restart_note: "Solo cambia un núcleo Linux que funciona como servicio: guarda el modo y se reinicia, normalmente en uno o dos minutos, y mientras tanto sus estrategias se detienen. Un núcleo en Windows lo rechaza: allí el modo se cambia en la configuración del sistema de MoonBot."
+conn.compact.restart_note: "Solo cambia un núcleo Linux que funciona como servicio: guarda el modo y se reinicia, normalmente en uno o dos minutos, y mientras tanto sus estrategias se detienen. Un núcleo en Windows lo rechaza; un MoonBot con ventanas tiene este modo en su propia configuración del sistema."
 conn.compact.no: "No"
 conn.compact.yes: "Sí, cambiar"
 conn.compact.not_sent: "El cambio no se envió: %{error}"

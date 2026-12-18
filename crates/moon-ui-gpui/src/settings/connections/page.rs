@@ -985,7 +985,8 @@ impl SettingsView {
                 let log_ignored =
                     !s.feed.log_delivery && core.as_ref().is_some_and(|c| c.log_delivery_ignored);
                 // Offered only for a connected core that has reported its mode: the switch is
-                // labelled by the mode it moves to, and an unknown mode has no such label.
+                // labelled by the mode it moves to, and an unknown mode has no such label. A
+                // Windows core on this computer gets none at all (`cores::compact_offered`).
                 let compact = core.as_ref().and_then(|c| {
                     let ready = matches!(c.status, moon_core::feed::ConnStatus::Ready);
                     let on = c.sys.extreme_memory_mode.filter(|_| ready && s.active)?;
@@ -1030,7 +1031,7 @@ impl SettingsView {
                 proto: s.transport,
                 preset: s.workspace_membership,
                 total: s.total_mode,
-                compact,
+                compact: super::cores::compact_offered(compact, local.is_some()),
                 local: local.clone(),
             };
             let inputs = CardInputs {
