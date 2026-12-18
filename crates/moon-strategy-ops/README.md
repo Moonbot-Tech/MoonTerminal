@@ -33,7 +33,7 @@ The crate documentation includes a copy between two recording cores.
 | `folders` | `without`, `sendable`, `with_added`, `rebase` | Plan and validate confirmed folder-tree changes. |
 | `names` | `STRATEGY_NAME_FIELD`, `set_field`, `unique_name` | Build and deduplicate strategy names. |
 | `ops` | `rebuild_sync`, `SyncOutcome` | Overlay pending state and submit a full list. |
-| `ops::checked` | `strategies_action`, `CheckedFailure` | Submit checked deltas and engine actions. |
+| `ops::checked` | `strategies_action`, `CheckedOutcome`, `CheckedFailure` | Submit checked deltas and engine actions; return refusals and the Start/Stop request UID its receipt carries. |
 | `ops::create` | `create_batch`, `restore`, `allocate_strategy_id`, `RestoreStrategy`, `CreateItem`, `CreateOutcome`, `CreateRefusal`, `RestoreOutcome` | Create or restore rows, allocate new strategy IDs, and report field omissions. |
 | `ops::delete` | `delete_stopped`, `delete_if_unchanged`, `delete_folder`, `delete_empty_folder`, `strategy_is_active`, `require_deletable`, `ActivitySource`, `DeleteRefused`, `NotDeletable` | Guard and queue deletes. |
 | `ops::edit` | `edit_fields`, `StrategyFieldEdits`, `EditOutcome`, `EditRefusal` | Apply field edits and report refusals. |
@@ -41,10 +41,10 @@ The crate documentation includes a copy between two recording cores.
 | `ops::reorder` | `reorder` | Submit a new strategy sequence. |
 | `order` | `resequence`, `regroup_moved` | Reorder rows and group moved rows. |
 | `overlay` | `overlay_pending_edits` | Read the effective set with pending MoonProto edits. |
-| `path` | `path_segments`, `split_path`, `join_path`, `starts_with`, `path_starts_with` | Parse and compare MoonProto folder paths. |
+| `path` | `path_segments`, `split_path`, `join_path`, `path_prefixes`, `starts_with`, `path_starts_with` | Decode, encode and compare folder paths through MoonProto's quoting, where a quoted name may hold `/`. |
 | `placement` | `PlacementGuard`, `anchor_on_core`, `plan_insert_positions`, `strategy_placements_unchanged`, `snapshot_strategy_placements` | Track queued state and plan insertion. |
 | `plan` | `PlacedRow`, `CopyRow`, `NewStrategySpec`, `CopyItem`, `MoveStep`, `copy_rows`, `copy_folder`, `paste_plan`, `rows_under`, `rename_folder`, `move_folder`, `move_to`, `reorder_step`, `reorder_folder_step`, `copy_item_is_hidden` | Plan copy, paste, move, rename, and reorder over caller-supplied rows. |
-| `recording` | `RecordingCore`, `WireCall` | Record and optionally echo operations with `test-support`. |
+| `recording` | `RecordingCore`, `WireCall`, `START_REQUEST_UID`, `STOP_REQUEST_UID` | Record and optionally echo operations with `test-support`. |
 | `recording::golden` | `core`, `row`, `fields`, `spec`, `golden` | Share fixtures and check recorded wire calls with `test-support`. |
 | `snapshot` | `ClientConfig`, `StrategySet`, `Carried`, `connect`, `read_set`, `write_set`, `write_on` | Read and carry a strategy set through MoonProto or carry it over an open wire. |
 | `stamp` | `revision_stamp` | Derive the outgoing format revision. |
