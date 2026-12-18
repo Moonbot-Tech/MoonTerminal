@@ -317,7 +317,6 @@ thread_local! {
 
 /// Coarse-fill rows `visible_candle_fit` inspected on this thread since the last call; resets it.
 #[cfg(test)]
-#[allow(dead_code)] // read by the prover's before/after measurement
 pub(crate) fn take_visible_fit_visited() -> u64 {
     VISIBLE_FIT_VISITED.with(|n| n.replace(0))
 }

@@ -233,7 +233,6 @@ thread_local! {
 
 /// Blocks plus rows `PriceFitIndex::range` inspected on this thread since the last call; resets it.
 #[cfg(test)]
-#[allow(dead_code)] // read by the prover's before/after measurement
 pub(crate) fn take_price_fit_visited() -> u64 {
     PRICE_FIT_VISITED.with(|n| n.replace(0))
 }
