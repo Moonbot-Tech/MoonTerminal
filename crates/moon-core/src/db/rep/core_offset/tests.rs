@@ -1,4 +1,54 @@
 use super::*;
+use crate::db::report_axis::{OffsetSegment, ReportAxisLoad};
+
+/// A busy schema is not an empty clock history. The same reader must recover after the lock lifts.
+#[test]
+fn report_axis_retries_a_busy_schema_without_losing_the_offset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replica.sqlite");
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .pragma_update(None, "journal_mode", "DELETE")
+        .unwrap();
+    ensure_table(&writer).unwrap();
+    store_segment(&writer, 42, 0, 3600, 100, "clock").unwrap();
+    let reader = Connection::open(&path).unwrap();
+    reader.busy_timeout(std::time::Duration::ZERO).unwrap();
+    writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let blocked = ReportAxis::load(&reader, &TimeZone::UTC);
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        matches!(
+            &blocked,
+            Err(ReadFail::Failed {
+                kind: FailKind::Busy,
+                ..
+            })
+        ),
+        "the schema probe must propagate contention, got {blocked:?}"
+    );
+    let axis = ReportAxis::load(&reader, &TimeZone::UTC).unwrap();
+    assert_eq!(axis.to_utc(7200, 42), 3600);
+    assert_eq!(axis.to_utc(7200, 43), 7200);
+}
+
+/// SQLite resolves a table independent of ASCII case. The presence probe must follow the same rule.
+#[test]
+fn load_all_finds_offsets_in_a_case_variant_of_the_table_name() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE CORE_TIME_OFFSET (
+            core_uid INTEGER, from_utc INTEGER, offset_secs INTEGER, observed_at INTEGER, source TEXT,
+            PRIMARY KEY (core_uid, from_utc)
+         )",
+    )
+    .unwrap();
+    store_segment(&conn, 7, 500, -3600, 900, "clock").unwrap();
+    let zone = TimeZone::get("Europe/Warsaw").unwrap();
+    let axis = ReportAxis::load(&conn, &zone).unwrap();
+    assert_eq!(axis.zone(), &zone);
+    assert_eq!(axis.to_utc(1000, 7), 4600);
+}
 
 /// `load_all` -- an ABSENT `core_time_offset` table is a fresh install with nothing measured yet,
 /// not a failure. Distinguishing this from a genuinely unreadable table (below) is the whole
@@ -8,15 +58,16 @@ use super::*;
 fn load_all_on_an_absent_table_is_ok_and_empty() {
     let conn = rusqlite::Connection::open_in_memory().expect("open absent-table fixture");
 
-    let loaded = load_all(&conn).expect("an absent table must not be a read failure");
+    let zone = TimeZone::get("Europe/Warsaw").unwrap();
+    let loaded = load_all(&conn, &zone).expect("an absent table must not be a read failure");
+    assert_eq!(loaded.zone(), &zone);
     assert!(
-        loaded.is_empty(),
+        loaded.measured_cores().is_empty(),
         "a fresh install with no measurements yet must load as empty, not fail"
     );
 }
 
-/// `load_all` -- a healthy table round-trips exactly what [`store_segment`] wrote, sorted
-/// ascending by `from_utc` as [`crate::db::report_axis::ReportAxis::from_measured`] expects.
+/// A healthy table round-trips exactly what [`store_segment`] wrote in chronological order.
 #[test]
 fn load_all_round_trips_stored_segments_sorted_by_from_utc() {
     let conn = rusqlite::Connection::open_in_memory().expect("open healthy fixture");
@@ -25,19 +76,26 @@ fn load_all_round_trips_stored_segments_sorted_by_from_utc() {
     store_segment(&conn, 9, 500, 3_600, 1_000, "log").expect("store the later segment");
     store_segment(&conn, 9, 100, -3_600, 900, "log").expect("store the earlier segment");
 
-    let loaded = load_all(&conn).expect("load a healthy single-core table");
+    let loaded = load_all(&conn, &TimeZone::UTC).expect("load a healthy single-core table");
     assert_eq!(
-        loaded.get(&9),
-        Some(&vec![
-            OffsetSegment {
-                from_utc: 100,
-                offset_secs: -3_600,
-            },
-            OffsetSegment {
-                from_utc: 500,
-                offset_secs: 3_600,
-            },
-        ]),
+        loaded,
+        ReportAxis::from_measured(
+            [(
+                9,
+                vec![
+                    OffsetSegment {
+                        from_utc: 100,
+                        offset_secs: -3_600,
+                    },
+                    OffsetSegment {
+                        from_utc: 500,
+                        offset_secs: 3_600,
+                    },
+                ]
+            )]
+            .into(),
+            TimeZone::UTC
+        ),
         "segments for one core must load ascending by from_utc regardless of write order"
     );
 }
@@ -85,7 +143,7 @@ fn load_all_fails_closed_on_an_offset_outside_the_plausible_band() {
     )
     .expect("store an out-of-band segment directly, bypassing caller-side validation");
 
-    match load_all(&conn) {
+    match load_all(&conn, &TimeZone::UTC) {
         Err(ReadFail::Failed { kind, .. }) => {
             assert_eq!(
                 kind,
@@ -128,7 +186,7 @@ fn load_all_fails_closed_on_a_duplicate_from_utc_for_one_core() {
     )
     .expect("insert the duplicate (core_uid, from_utc) row");
 
-    match load_all(&conn) {
+    match load_all(&conn, &TimeZone::UTC) {
         Err(ReadFail::Failed { kind, .. }) => {
             assert_eq!(
                 kind,
@@ -140,6 +198,27 @@ fn load_all_fails_closed_on_a_duplicate_from_utc_for_one_core() {
             "a duplicate from_utc for one core must fail closed as ReadFail::Failed, got {other:?}"
         ),
     }
+}
+
+/// SQLite accepts non-numeric text even in an INTEGER column. Report this as corrupt history,
+/// including when the preceding segment is valid and could otherwise produce a partial axis.
+#[test]
+fn malformed_offset_after_a_valid_segment_is_corruption() {
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_table(&conn).unwrap();
+    store_segment(&conn, 5, 0, 3600, 100, "clock").unwrap();
+    conn.execute(
+        "INSERT INTO core_time_offset VALUES (5, 200, 'broken', 201, 'clock')",
+        [],
+    )
+    .unwrap();
+    assert!(matches!(
+        ReportAxis::load(&conn, &TimeZone::UTC),
+        Err(ReadFail::Failed {
+            kind: FailKind::Corrupt,
+            ..
+        })
+    ));
 }
 
 /// `load_all` -- a wrong `typeof` on a column NEITHER `core_uid`, `from_utc` NOR `offset_secs`
@@ -170,7 +249,7 @@ fn load_all_fails_closed_on_a_typeof_mismatch_in_an_undecoded_column() {
     )
     .expect("insert a row whose source column holds an INTEGER, not TEXT");
 
-    match load_all(&conn) {
+    match load_all(&conn, &TimeZone::UTC) {
         Err(ReadFail::Failed { kind, .. }) => {
             assert_eq!(
                 kind,
