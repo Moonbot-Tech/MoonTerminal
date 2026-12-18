@@ -427,7 +427,7 @@ impl StrategiesView {
             .collect();
         let pane = self.pane_head(&model, cx);
         match self.triggers.view {
-            TriggerView::Matrix => self.matrix_pane(pane, &model, &names, width, cx),
+            TriggerView::Matrix => self.matrix_pane(pane, &model, &names, width, window, cx),
             TriggerView::Scheme => {
                 let scheme = self.scheme_model(&shown, &names, width, cx);
                 pane.child(self.scheme_body(&scheme, window, cx))

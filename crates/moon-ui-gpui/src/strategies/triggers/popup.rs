@@ -15,6 +15,13 @@ use crate::design;
 use crate::design::moon;
 use crate::strategies::StrategiesView;
 
+/// Room the popup keeps free around its body, at the UI reference scale. Its chrome — the 8 px
+/// window margin the anchored popup snaps to on both sides, its padding, border and offset from the
+/// trigger — takes about 36 px; the rest is slack, the same reserve the crowd settings popup keeps.
+/// The body is capped at the window height minus this, so the arm / clear box below a long list of
+/// strategies stays on screen and the list scrolls instead.
+const POPUP_CHROME_H: f32 = 64.0;
+
 /// A remark in words.
 pub(crate) fn issue_text(kind: &IssueKind) -> String {
     match kind {
@@ -135,6 +142,7 @@ impl StrategiesView {
     ///     key: The cell's key number.
     ///     anchor: Which trigger opened it: the matrix cell, or a plaque's strategy.
     ///     trigger: What the cell draws.
+    ///     window: The window the popup opens in; its height caps the popup's body.
     pub(super) fn key_popup(
         &self,
         view: &Entity<Self>,
@@ -143,6 +151,7 @@ impl StrategiesView {
         key: u16,
         anchor: Anchor,
         trigger: AnyElement,
+        window: &Window,
         cx: &App,
     ) -> MoonPopover {
         let cell = (core, key, anchor);
@@ -177,18 +186,26 @@ impl StrategiesView {
         if !open {
             return popover;
         }
+        let max_h =
+            (window.viewport_size().height - design::ui_px(cx, POPUP_CHROME_H)).max(px(0.0));
         popover
             .content_width_ui(320.0)
-            .content(self.key_popup_content(view, core, core_name, key, cx))
+            .content(self.key_popup_content(view, core, core_name, key, max_h, cx))
     }
 
-    /// The popup's body.
+    /// The popup's body, never taller than `max_h`. Only the list of strategies gives way and
+    /// scrolls — with many strategies on a key the arm / clear box would otherwise fall below the
+    /// window; the title, the box and the remarks keep their height. Should those alone outgrow
+    /// `max_h` (a long confirmation in a short window), the list gives up all its room and the
+    /// rest of the body scrolls, so the confirm button is still reachable; the list comes back
+    /// once the confirmation is answered.
     fn key_popup_content(
         &self,
         view: &Entity<Self>,
         core: CoreId,
         core_name: &str,
         key: u16,
+        max_h: Pixels,
         cx: &App,
     ) -> AnyElement {
         let p = MoonPalette::active(cx);
@@ -204,12 +221,16 @@ impl StrategiesView {
         };
         let map = self.triggers.map(core);
         let title = t!("strat.trig_key_title", key = key, core = core_name).to_string();
+        let gap = design::ui_px(cx, 4.0);
         let mut body = v_flex()
             .id("trig-key-popup")
             .w_full()
-            .gap(design::ui_px(cx, 4.0))
+            .max_h(max_h)
+            .overflow_y_scroll()
+            .gap(gap)
             .child(
                 div()
+                    .flex_none()
                     .text_color(moon(p.text_soft))
                     .font_family(design::mono())
                     .child(title),
@@ -222,6 +243,13 @@ impl StrategiesView {
             };
             body = body.child(div().text_color(moon(p.text_muted)).child(text));
         }
+        // Shrinks below its content (`min_h_0`) and scrolls: the part that grows with the core.
+        let mut uses_list = v_flex()
+            .id("trig-key-uses")
+            .w_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(gap);
         for (i, u) in list.iter().enumerate() {
             let s = map.and_then(|m| m.strategies.get(&u.id));
             let quiet = s.is_some_and(|s| !s.runs());
@@ -234,7 +262,7 @@ impl StrategiesView {
             };
             let id = u.id;
             let view = view.clone();
-            body = body.child(
+            uses_list = uses_list.child(
                 h_flex()
                     .gap(design::ui_px(cx, 6.0))
                     .items_center()
@@ -279,11 +307,19 @@ impl StrategiesView {
                     ),
             );
         }
-        body = body.child(self.arm_box(view, core, core_name, key, cx));
+        if !list.is_empty() {
+            body = body.child(uses_list);
+        }
+        body = body.child(
+            div()
+                .flex_none()
+                .child(self.arm_box(view, core, core_name, key, cx)),
+        );
         if let Some(m) = map {
             for issue in m.issues_of_key(key) {
                 body = body.child(
                     div()
+                        .flex_none()
                         .w_full()
                         .whitespace_normal()
                         .px(design::ui_px(cx, 6.0))
