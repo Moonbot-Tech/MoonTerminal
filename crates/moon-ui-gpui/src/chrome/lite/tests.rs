@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use moon_core::config::LiteCfg;
 
-use super::{LiteControl, LiteKind, LiteSection, LiteView};
+use super::{LiteControl, LiteKind, LiteSection, LiteView, stored_hides};
 
 /// Protects the persisted ids: two controls sharing a key would share one saved choice, so hiding
 /// one would silently hide the other on the next start.
@@ -97,6 +97,11 @@ fn the_newcomer_set_matches_the_specification() {
             LiteControl::Live,
             LiteControl::Strategies,
             LiteControl::Settings,
+            LiteControl::ChartCoinSearch,
+            LiteControl::ChartScale,
+            LiteControl::TabOrders,
+            LiteControl::TabAssets,
+            LiteControl::TabDetects,
         ]
     );
     assert_eq!(view.size_buttons(), 3);
@@ -151,4 +156,58 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     };
     assert!(sells.shows(LiteControl::SellButtons));
     assert_eq!(sells.sell_buttons(), 6);
+}
+
+/// Protects the chart hosts' repaint: they key it on `CHART_STRIP`, so a strip control listed in
+/// `ALL` but missing there would flip in the popup and leave the strip drawing the old answer.
+#[test]
+fn the_chart_strip_list_is_exactly_the_chart_strip_section() {
+    let section: Vec<_> = LiteControl::ALL
+        .into_iter()
+        .filter(|c| c.section() == LiteSection::ChartStrip)
+        .collect();
+    assert_eq!(section, LiteControl::CHART_STRIP.to_vec());
+}
+
+/// Protects the dock: every panel the dock can hold answers `Panel::visible` through a registry
+/// entry, so a new dock panel without one fails here instead of being impossible to hide.
+#[test]
+fn every_dock_panel_has_its_tab_in_the_registry() {
+    let names = crate::panels::registry::DOCK_PANELS
+        .iter()
+        .map(|k| k.name)
+        .chain(["Detects"]);
+    for name in names {
+        let control = LiteControl::for_dock_panel(name)
+            .unwrap_or_else(|| panic!("dock panel {name} has no Lite tab"));
+        assert_eq!(control.dock_panel_name(), Some(name));
+        assert_eq!(control.section(), LiteSection::DockTabs);
+    }
+    assert_eq!(
+        LiteControl::for_dock_panel("ChartTabs"),
+        None,
+        "charts are never hidden"
+    );
+}
+
+/// Protects the manual-strategy hotkey rule: silent exactly while Lite is on and hides the
+/// cluster, and never for a control that cannot be hidden.
+#[test]
+fn a_hotkey_is_silenced_only_by_lite_hiding_its_control() {
+    let mut cfg = LiteCfg {
+        on: true,
+        ..LiteCfg::default()
+    };
+    assert!(stored_hides(Some(&cfg), LiteControl::ManualStrategy));
+    assert!(
+        !stored_hides(None, LiteControl::ManualStrategy),
+        "no section is Full"
+    );
+    cfg.set_shown(LiteControl::ManualStrategy.key(), false, true);
+    assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
+    cfg.set_shown(LiteControl::StopLoss.key(), true, false);
+    assert!(!stored_hides(Some(&cfg), LiteControl::StopLoss));
+    cfg.on = false;
+    cfg.set_shown(LiteControl::ManualStrategy.key(), false, false);
+    assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
 }

@@ -52,6 +52,7 @@ impl Shell {
             shell: cx.entity(),
             size_input: &self.size_input,
             sell_input: &self.sell_input,
+            search_input: &self.lite_search_preview,
             max_order,
             quote: &quote,
             p,
@@ -130,9 +131,9 @@ impl Shell {
     ) -> AnyElement {
         let key = control.key();
         let selector = self.lite_selector(control, cfg);
-        // The real control, drawn by its own builder. A shield over it eats every click, hover
-        // and wheel: a preview that toggled Sleep or opened a popup would be a second, hidden copy
-        // of the control rather than a picture of it.
+        // The real control, drawn by its own builder. A shield over it eats every click and
+        // hover: a preview that toggled Sleep or opened a popup would be a second, hidden copy of
+        // the control rather than a picture of it. The wheel passes, to scroll the list.
         let preview = control.preview(ctx, cx).unwrap_or_else(|| {
             div()
                 .text_size(design::t_caption(cx))
@@ -169,14 +170,20 @@ impl Shell {
                             .id(SharedString::from(format!("lite-shield-{key}")))
                             .absolute()
                             .inset_0()
-                            .occlude(),
+                            // Not `occlude`: that blocks the wheel too, and the row list could
+                            // then be scrolled only with the pointer off every preview.
+                            .block_mouse_except_scroll(),
                     ),
             )
             .child(
+                // Wraps rather than truncating: the cell is what is left of a fixed-width row, and
+                // the longer names in several languages ("Режим АВТО / РУЧНОЙ", "Monitor de
+                // ganancias") do not fit one line of it at the default font. A second line is
+                // read; an ellipsis hides the very word the operator is looking for.
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .whitespace_normal()
                     .text_size(design::t_body(cx))
                     .text_color(rgb(p.text))
                     .child(t!(control.label_key()).to_string()),

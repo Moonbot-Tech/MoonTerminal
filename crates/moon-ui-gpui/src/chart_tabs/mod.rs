@@ -26,6 +26,8 @@ mod fig_tools;
 mod ingest;
 mod labels_popup;
 mod layout_popup;
+mod lite;
+pub(crate) use lite::lite_preview;
 mod main_stack;
 mod popup_slot;
 mod settings;
@@ -392,6 +394,8 @@ pub struct ChartTabs {
     /// Reset on OPEN rather than on every way the popup can close, for the reason
     /// `open_coin_popup` states about the expanded rows: opening is the one funnel.
     coin_tab: crate::controls::coin_search::CoinTab,
+    /// Lite repaint bookkeeping for the strip's right cluster (`chrome::lite::LiteHost`).
+    lite: crate::chrome::lite::LiteHost,
 }
 
 impl ChartTabs {
@@ -593,6 +597,21 @@ impl ChartTabs {
         if group_x_ppm.is_some() {
             main.update(cx, |s, c| s.set_x_ppm(group_x_ppm, false, c));
         }
+        // Lite: the strip's right cluster follows the terminal-wide Lite choice and flashes a
+        // control «Show» points at in this window. Repaints only when what the strip draws
+        // changed, never on a header-only tick in the popup.
+        cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
+            let (backend, window) = (this.backend.clone(), this.window_handle);
+            crate::chrome::lite::LiteHost::on_bus(
+                this,
+                cx,
+                &backend,
+                window,
+                &crate::chrome::lite::LiteControl::CHART_STRIP,
+                |this| &mut this.lite,
+            );
+        })
+        .detach();
         cx.observe(&main, |this, main, cx| {
             // Captions edited from a chart's own right-click menu, arriving from the panel through
             // the stack. Persisted HERE because this is the half that knows which tab spec they
@@ -800,6 +819,7 @@ impl ChartTabs {
             coin_input,
             coin_query: String::new(),
             coin_tab: crate::controls::coin_search::CoinTab::default(),
+            lite: crate::chrome::lite::LiteHost::default(),
         };
         // Read from the window being built rather than looked up later: `group_windows` is filled
         // only after `open_window` returns, so the deferred restore below has no addressable group

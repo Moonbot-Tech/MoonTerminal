@@ -22,6 +22,9 @@ enum Presence {
     /// Nothing to draw right now: a per-core readout in the Auto Overview, no core, no manual
     /// strategies.
     Absent,
+    /// A dock panel that is not in this window's dock: detached into its own window, or left out
+    /// of the Auto workspace's layout.
+    ElsewhereWindow,
 }
 
 impl Shell {
@@ -74,11 +77,12 @@ impl Shell {
         let width = f32::from(window.viewport_size().width);
         let note = match self.lite_presence(control, width, cx) {
             Presence::Drawable => {
-                lite::start_reveal(control, window.window_handle(), cx);
+                lite::start_reveal(control, window.window_handle(), &self.group, cx);
                 return;
             }
             Presence::TooNarrow => t!("lite.show_narrow"),
             Presence::Absent => t!("lite.show_absent"),
+            Presence::ElsewhereWindow => t!("lite.show_elsewhere"),
         };
         window.push_notification(
             moon_ui::MoonNotification::warning(note.to_string())
@@ -98,6 +102,34 @@ impl Shell {
         if !fits {
             return Presence::TooNarrow;
         }
+        // The Detects gear lives inside the Detects panel: hidden with its tab, it has no face to
+        // flash, whatever the gear's own tick says.
+        if control == LiteControl::DetectsGear
+            && !lite::dock_panel_shown(self.backend.read(cx), "Detects", &self.group, cx)
+        {
+            return Presence::Absent;
+        }
+        let panel = match control {
+            LiteControl::DetectsGear => Some("Detects"),
+            _ => control.dock_panel_name(),
+        };
+        // A dock tab (or the gear, through its panel) can be pointed at exactly when this window's dock holds it. Read from the
+        // live topology rather than from the detached list, because the Auto workspace also
+        // leaves panels out of the dock without detaching them.
+        if let Some(name) = panel {
+            let docked = self
+                .dock
+                .read(cx)
+                .topology_by_name(cx)
+                .panel_names()
+                .iter()
+                .any(|n| n == name);
+            return if docked {
+                Presence::Drawable
+            } else {
+                Presence::ElsewhereWindow
+            };
+        }
         // Everything else is drawable exactly when its builder has something to draw — the same
         // builder the preview calls, so «Show» and the preview cannot disagree.
         let (max_order, quote) = self.lite_max_order(cx);
@@ -107,6 +139,7 @@ impl Shell {
             shell: cx.entity(),
             size_input: &self.size_input,
             sell_input: &self.sell_input,
+            search_input: &self.lite_search_preview,
             max_order,
             quote: &quote,
             p: moon_ui::MoonPalette::active(cx),

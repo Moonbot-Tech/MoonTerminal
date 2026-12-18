@@ -134,6 +134,68 @@ fn fig_tool_menu_width(cx: &App) -> f32 {
     fig_tool_menu_design_width((widest + chrome).ceil() + 1.0, design::ui_value(cx, 1.0))
 }
 
+/// The picker's face: what a click on the chart does now.
+///
+/// The Sells-to-zone mode borrows the Zone tool, so the picker must say which of the two is
+/// running: it is the only part of the UI that shows the mode when the pointer is not over a
+/// chart, and the two do very different things with the next pair of Ctrl+clicks.
+///
+/// Args:
+///     sells_zone: Whether the Sells-to-zone mode is armed.
+///     current: The tool a click places, `None` while drawing is off.
+///     tool: The selected tool, whose name the face carries while it is current.
+///
+/// Returns:
+///     The trigger label, glyph first.
+fn trigger_label(sells_zone: bool, current: Option<FigureTool>, tool: FigureTool) -> String {
+    let def = tool.def();
+    match (sells_zone, current) {
+        (true, _) => format!("✎  {}", t!("chart.fig.sells_zone")),
+        (false, Some(_)) => format!("{}  {}", def.glyph, t!(def.locale_key)),
+        (false, None) => format!("↖  {}", t!("chart.fig.cursor")),
+    }
+}
+
+/// The drawing-tool pair as the strip draws it, for the Lite popup's preview: the picker at its
+/// current face and the tool ⚙, neither able to open anything.
+///
+/// Args:
+///     backend: Owner of the drawing state.
+///     cx: Application context.
+///
+/// Returns:
+///     The picker and the ⚙, side by side.
+pub(super) fn fig_tools_preview(backend: &Entity<crate::Backend>, cx: &App) -> AnyElement {
+    let (draw_mode, tool, sells_zone) = {
+        let b = backend.read(cx);
+        (b.fig_draw_mode, b.fig_tool, b.sells_zone_armed())
+    };
+    let current = (draw_mode && !sells_zone).then_some(tool);
+    h_flex()
+        .items_center()
+        .gap(design::ui_px(cx, 2.0))
+        .child(
+            MoonDropdown::new("fig-tool")
+                .label(trigger_label(sells_zone, current, tool))
+                .trigger_caret(true)
+                .trigger_variant(if draw_mode {
+                    MoonButtonVariant::Blue
+                } else {
+                    MoonButtonVariant::Soft
+                })
+                .trigger_size(MoonButtonSize::density(cx))
+                .trigger_width_scaled(PICKER_W),
+        )
+        .child(
+            MoonButton::new("fig-settings")
+                .label("⚙")
+                .variant(MoonButtonVariant::Ghost)
+                .disabled(current.is_none())
+                .render(),
+        )
+        .into_any_element()
+}
+
 /// One tool's entry in the picker: its glyph and its name, checked when it is the current one.
 fn tool_item(
     def: &'static ToolDef,
@@ -218,15 +280,7 @@ impl ChartTabs {
             }
         }
 
-        let def = tool.def();
-        // The Sells-to-zone mode borrows the Zone tool, so the picker must say which of the two is
-        // running: it is the only part of the UI that shows the mode when the pointer is not over a
-        // chart, and the two do very different things with the next pair of Ctrl+clicks.
-        let trigger = match (sells_zone, current) {
-            (true, _) => format!("✎  {}", t!("chart.fig.sells_zone")),
-            (false, Some(_)) => format!("{}  {}", def.glyph, t!(def.locale_key)),
-            (false, None) => format!("↖  {}", t!("chart.fig.cursor")),
-        };
+        let trigger = trigger_label(sells_zone, current, tool);
         // `MoonDropdown` and not a pill in a popover: a popover always draws its own border and
         // padding AROUND its content, so a menu inside one reads as two frames, the outer one
         // larger than the inner. The dropdown is one frame and the product's own menu chrome.

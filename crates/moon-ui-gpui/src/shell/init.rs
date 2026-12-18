@@ -380,6 +380,9 @@ impl Shell {
         })
         .detach();
 
+        // Never focused: the state behind the Lite popup's picture of the strip's market search.
+        let lite_search_preview = cx.new(|cx| MoonInputState::new(window, cx));
+
         // Inline order-size editor opened by double-clicking an F1-F6 button. Every valid positive
         // Change updates the group's USD-equivalent preset immediately and schedules a
         // background save, so a hotkey or click before Enter uses the text already typed. Blur or
@@ -579,6 +582,7 @@ impl Shell {
             size_edit: None,
             sell_input,
             sell_edit: None,
+            lite_search_preview,
             pending_preset_selection: None,
             strat_slot_menu: None,
             strat_slots_open: false,

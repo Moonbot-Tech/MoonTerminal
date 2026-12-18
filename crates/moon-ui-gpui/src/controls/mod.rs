@@ -91,7 +91,7 @@ pub use metric::{MetricTarget, OpenMetricPopup, TradeMetric, metric_popup_conten
 use moon_core::market::{MarketLimits, MaxOrderSource};
 pub(crate) use scale::{
     remembered_scale, scale_dropdown_for_add_stack, scale_dropdown_for_tabs,
-    scale_dropdown_for_trade_window, step_scale,
+    scale_dropdown_for_trade_window, scale_dropdown_preview, step_scale,
 };
 pub(crate) use toolbar::core_config_rejection_caption;
 pub use toolbar::toolbar;

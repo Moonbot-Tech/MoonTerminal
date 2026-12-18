@@ -30,6 +30,8 @@ mod core_status;
 mod detects;
 mod label_edit;
 pub(crate) mod line_list;
+pub(crate) mod lite;
+pub(crate) use lite::lite_preview;
 mod log;
 mod news;
 mod order_edit;

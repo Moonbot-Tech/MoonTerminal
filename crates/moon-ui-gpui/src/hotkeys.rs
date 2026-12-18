@@ -1216,6 +1216,25 @@ pub fn escape_leaves_sells_zone(
     })
 }
 
+/// Whether Lite silences a drawing key: the picker is hidden and the key would ARM a mode.
+///
+/// The picker is the only place that shows an armed tool or Sells-to-zone and the only way out of
+/// either with the mouse, and the next Ctrl+clicks would act under a mode the operator cannot
+/// see — the same rule as hidden F/S slots and manual strategies. A key that turns a mode OFF (the
+/// active tool's own key, a second Sells-to-zone press) still works: a mode armed before Lite hid
+/// the picker must keep a way out.
+fn lite_silences_drawing(b: &Backend, action: HotkeyAction) -> bool {
+    let turns_off = match action {
+        HotkeyAction::FigTool(tool) => {
+            b.fig_draw_mode && b.fig_tool == tool && !b.sells_zone_armed()
+        }
+        HotkeyAction::SellsToRect => b.sells_zone_armed(),
+        _ => false,
+    };
+    !turns_off
+        && crate::chrome::lite::config_hides(b, crate::chrome::lite::LiteControl::ChartFigTools)
+}
+
 /// Execute a shared backend action against the caller's trading context.
 ///
 /// `target` is the calling window's active chart market as `(core, market)`, and `active_core` is
@@ -1233,6 +1252,11 @@ pub fn apply(
 ) -> bool {
     use HotkeyAction as A;
     match action {
+        // Lite: with the drawing picker hidden, a key that would arm a mode is consumed and does
+        // nothing; see `lite_silences_drawing`.
+        A::FigTool(_) | A::SwitchFigure | A::SellsToRect if lite_silences_drawing(b, action) => {
+            true
+        }
         A::FigTool(tool) => {
             // The armed mode ends first, so the toggle below tests the user's OWN tool: the mode
             // leaves `Channel` selected, and testing that instead would make the Zone binding turn
@@ -1289,6 +1313,17 @@ pub fn apply(
         // no switch, no pill and no summary on screen to say it happened — and the next order
         // would go out under it. Refusing lets the key propagate, exactly like the no-core arm.
         A::ManualStrategy(_) if b.is_auto_overview_scope(group) => false,
+        // Lite: with the manual-strategy cluster hidden, its keys are consumed and do nothing,
+        // like a hidden F/S slot's — an order must not go out under a strategy the operator
+        // cannot see being picked.
+        A::ManualStrategy(_)
+            if crate::chrome::lite::config_hides(
+                b,
+                crate::chrome::lite::LiteControl::ManualStrategy,
+            ) =>
+        {
+            true
+        }
         // Clippy's suggested collapsible_match rewrite does not compile: folding
         // the inner `if` into this match leaves `Some(_)` uncovered because the
         // previous `ManualStrategy` arm is a guard.

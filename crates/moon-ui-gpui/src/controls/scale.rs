@@ -171,6 +171,26 @@ pub(crate) fn scale_dropdown_for_tabs(
     .into_any_element()
 }
 
+/// The chart-tab strip's scale dropdown as a picture, for the Lite popup's preview.
+///
+/// The strip's own builder with the same ids and size; a pick does nothing, and the popup's
+/// shield keeps the menu from opening anyway. The face shows Auto: the value is per chart tab,
+/// and the popup belongs to the header, not to a tab.
+pub(crate) fn scale_dropdown_preview(cx: &App, p: MoonPalette) -> AnyElement {
+    scale_dropdown(
+        cx,
+        None,
+        "tabs-scale-tip",
+        "toolbar.scale",
+        "tabs-scale-dropdown",
+        "scale-tab",
+        MoonSize::Xs.into(),
+        p,
+        |_pct, _cx| {},
+    )
+    .into_any_element()
+}
+
 /// Builds the trade-detail window's own price-scale dropdown.
 ///
 /// The TRIGGER states what was PICKED; the badge from `scale_badge_pct`, which the window's shipped

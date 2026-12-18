@@ -97,6 +97,8 @@ pub(crate) struct DetachedChartHost {
     /// This window's clear colour, kept on the palette under the Facet skin, where the gaps
     /// between chart tiles are unfilled and show it.
     ground: crate::design::FacetGround,
+    /// Lite repaint bookkeeping for the header's strip controls (`chrome::lite::LiteHost`).
+    lite: crate::chrome::lite::LiteHost,
 }
 
 impl DetachedChartHost {
@@ -380,6 +382,21 @@ impl DetachedChartHost {
             },
         )
         .detach();
+        // Lite: the header's strip controls follow the terminal-wide Lite choice. Repaints only
+        // when what this header draws changed, never on a header-only tick in the popup.
+        let lite_window = window.window_handle();
+        cx.observe_global::<crate::chrome::lite::LiteBus>(move |this, cx| {
+            let backend = this.backend.clone();
+            crate::chrome::lite::LiteHost::on_bus(
+                this,
+                cx,
+                &backend,
+                lite_window,
+                &crate::chrome::lite::LiteControl::CHART_STRIP,
+                |this| &mut this.lite,
+            );
+        })
+        .detach();
         // Focus the root immediately so Scale +/- hotkeys work without first clicking the window body.
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -410,6 +427,7 @@ impl DetachedChartHost {
             // The opener cleared this window with the palette's chart background just before
             // building the host (`windowing::configure_chart_clear_color`).
             ground: crate::design::FacetGround::new(moon_ui::MoonPalette::active(cx).chart_bg),
+            lite: crate::chrome::lite::LiteHost::default(),
         }
     }
 

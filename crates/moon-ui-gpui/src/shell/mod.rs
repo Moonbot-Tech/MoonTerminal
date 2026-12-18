@@ -141,6 +141,10 @@ pub(crate) struct Shell {
     /// its `(group, S1-S6 index)` target. Blur or Enter updates the local group.
     sell_input: Entity<MoonInputState>,
     sell_edit: Option<(String, usize)>,
+    /// Never-focused input state behind the Lite popup's picture of the chart strip's market
+    /// search. The strip's own field belongs to `ChartTabs`, out of the Shell's reach, and an input
+    /// drawn twice from one state would hand its caret bounds to whichever copy painted last.
+    lite_search_preview: Entity<MoonInputState>,
     /// One-shot selection of the preset field after the frame mounting its editor is rendered.
     pending_preset_selection: Option<Entity<MoonInputState>>,
     /// Which manual-strategy quick-select slot has its assign menu open, as `(core, slot)`.

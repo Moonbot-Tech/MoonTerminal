@@ -20,13 +20,20 @@
 //! 3. a preview arm: a `lite_preview(control, ctx, cx)` function beside the strip's own renderer,
 //!    called from [`LiteControl::preview`];
 //! 4. in the renderer, gate the control on [`LiteView::shows`] and wrap it in [`LiteView::mark`];
-//!    a view that is not the Shell observes [`LiteBus`] and drives its flash with
-//!    [`arm_reveal_repaint`];
+//!    a view that is not the Shell observes [`LiteBus`] and hands each notification to
+//!    [`LiteHost::on_bus`], which repaints it only when its own controls changed and drives its
+//!    flash ([`arm_reveal_repaint`]);
 //! 5. a control that owns a popup: close it when hidden, in `Shell::reconcile_lite_hidden_popups`
 //!    (or the owning view's twin), or the popup springs back open at the next flash;
 //! 6. a control the window WIDTH can drop: its predicate in `Shell::lite_presence`, so «Show» says
 //!    "too narrow" instead of flashing nothing;
 //! 7. the label and section keys in `locales/<lang>/lite.<lang>.yml`, all eight languages.
+//!
+//! A DOCK TAB is the exception to step 4: the dock draws it, not a renderer of ours. Its control
+//! names the panel ([`LiteControl::dock_panel_name`]); the panel answers MoonUI's `Panel::visible`
+//! with [`dock_panel_shown`] and puts [`dock_tab_flash`] in its `title_suffix`, and the Shell's own
+//! [`LiteBus`] observer is what redraws the dock. The reveal carries the group because a panel has
+//! no window in hand when the dock asks it.
 //!
 //! Stable ids (`key`) are persisted: never rename one, only add.
 //!
@@ -69,17 +76,32 @@ pub(crate) enum LiteSection {
     Header,
     /// The trading toolbar under it.
     Toolbar,
+    /// The right cluster of the chart tab strip, and its twin in a detached chart window.
+    ChartStrip,
+    /// Controls that live inside a dock panel's own toolbar.
+    Panels,
+    /// The dock panels themselves, shown or hidden as tabs.
+    DockTabs,
 }
 
 impl LiteSection {
     /// Every section, in popup order.
-    pub(crate) const ALL: [LiteSection; 2] = [LiteSection::Header, LiteSection::Toolbar];
+    pub(crate) const ALL: [LiteSection; 5] = [
+        LiteSection::Header,
+        LiteSection::Toolbar,
+        LiteSection::ChartStrip,
+        LiteSection::Panels,
+        LiteSection::DockTabs,
+    ];
 
     /// Locale key of the popup group title.
     pub(crate) fn title_key(self) -> &'static str {
         match self {
             LiteSection::Header => "lite.section.header",
             LiteSection::Toolbar => "lite.section.toolbar",
+            LiteSection::ChartStrip => "lite.section.chart_strip",
+            LiteSection::Panels => "lite.section.panels",
+            LiteSection::DockTabs => "lite.section.dock_tabs",
         }
     }
 }
@@ -140,11 +162,53 @@ pub(crate) enum LiteControl {
     Analytics,
     /// Toolbar launcher: Settings.
     Settings,
+    /// Chart strip: the drawing-tool picker and its ⚙.
+    ChartFigTools,
+    /// Chart strip: the market search field.
+    ChartCoinSearch,
+    /// Chart strip: the all-cores history switch, drawn only in the Auto Overview.
+    ChartAllCores,
+    /// Chart strip: the scale dropdown.
+    ChartScale,
+    /// Chart strip: Gather Windows, drawn only while the group has detached chart windows.
+    ChartGather,
+    /// Chart strip: candles and trades display.
+    ChartCandles,
+    /// Chart strip: chart graphics.
+    ChartGraphics,
+    /// Chart strip: closed-trade history.
+    ChartHistory,
+    /// Chart strip: chart labels.
+    ChartLabels,
+    /// Chart strip: auto figures.
+    ChartAutoFigures,
+    /// Chart strip: volume indicators.
+    ChartVolumes,
+    /// Chart strip: the ⚙ layout settings («empty screen» settings).
+    ChartLayout,
+    /// Detects panel: the ⚙ that opens the detect cards' view settings.
+    DetectsGear,
+    /// Dock tab: Orders.
+    TabOrders,
+    /// Dock tab: Assets.
+    TabAssets,
+    /// Dock tab: Report.
+    TabReport,
+    /// Dock tab: Alerts.
+    TabAlerts,
+    /// Dock tab: News.
+    TabNews,
+    /// Dock tab: Core Status.
+    TabCoreStatus,
+    /// Dock tab: Log.
+    TabLog,
+    /// Dock tab: the Detects panel.
+    TabDetects,
 }
 
 impl LiteControl {
     /// Every control, in the order the popup lists them (by section, then left to right).
-    pub(crate) const ALL: [LiteControl; 22] = [
+    pub(crate) const ALL: [LiteControl; 43] = [
         LiteControl::WorkspaceMode,
         LiteControl::CoreSelector,
         LiteControl::MarketBadge,
@@ -167,7 +231,69 @@ impl LiteControl {
         LiteControl::Strategies,
         LiteControl::Analytics,
         LiteControl::Settings,
+        LiteControl::ChartFigTools,
+        LiteControl::ChartCoinSearch,
+        LiteControl::ChartAllCores,
+        LiteControl::ChartScale,
+        LiteControl::ChartGather,
+        LiteControl::ChartCandles,
+        LiteControl::ChartGraphics,
+        LiteControl::ChartHistory,
+        LiteControl::ChartLabels,
+        LiteControl::ChartAutoFigures,
+        LiteControl::ChartVolumes,
+        LiteControl::ChartLayout,
+        LiteControl::DetectsGear,
+        LiteControl::TabOrders,
+        LiteControl::TabAssets,
+        LiteControl::TabReport,
+        LiteControl::TabAlerts,
+        LiteControl::TabNews,
+        LiteControl::TabCoreStatus,
+        LiteControl::TabLog,
+        LiteControl::TabDetects,
     ];
+
+    /// The chart-strip controls, left to right. A chart host keys its Lite repaint on these.
+    pub(crate) const CHART_STRIP: [LiteControl; 12] = [
+        LiteControl::ChartFigTools,
+        LiteControl::ChartCoinSearch,
+        LiteControl::ChartAllCores,
+        LiteControl::ChartScale,
+        LiteControl::ChartGather,
+        LiteControl::ChartCandles,
+        LiteControl::ChartGraphics,
+        LiteControl::ChartHistory,
+        LiteControl::ChartLabels,
+        LiteControl::ChartAutoFigures,
+        LiteControl::ChartVolumes,
+        LiteControl::ChartLayout,
+    ];
+
+    /// The dock-tab control of the panel persisted as `panel_name`, if Lite lists it.
+    ///
+    /// The one bridge between the dock's stable panel names and the registry: a panel asks it in
+    /// `Panel::visible`, «Show» asks the reverse ([`Self::dock_panel_name`]).
+    pub(crate) fn for_dock_panel(panel_name: &str) -> Option<LiteControl> {
+        LiteControl::ALL
+            .into_iter()
+            .find(|c| c.dock_panel_name() == Some(panel_name))
+    }
+
+    /// The stable dock panel name of a dock-tab control; `None` for every other control.
+    pub(crate) fn dock_panel_name(self) -> Option<&'static str> {
+        Some(match self {
+            LiteControl::TabOrders => "Orders",
+            LiteControl::TabAssets => "Assets",
+            LiteControl::TabReport => "Report",
+            LiteControl::TabAlerts => "Alerts",
+            LiteControl::TabNews => "News",
+            LiteControl::TabCoreStatus => "CoreStatus",
+            LiteControl::TabLog => "Log",
+            LiteControl::TabDetects => "Detects",
+            _ => return None,
+        })
+    }
 
     /// Stable persisted id. Never rename: a saved choice is keyed by it.
     pub(crate) fn key(self) -> &'static str {
@@ -194,6 +320,27 @@ impl LiteControl {
             LiteControl::Strategies => "toolbar.strategies",
             LiteControl::Analytics => "toolbar.analytics",
             LiteControl::Settings => "toolbar.settings",
+            LiteControl::ChartFigTools => "chart.fig_tools",
+            LiteControl::ChartCoinSearch => "chart.coin_search",
+            LiteControl::ChartAllCores => "chart.history_all_cores",
+            LiteControl::ChartScale => "chart.scale",
+            LiteControl::ChartGather => "chart.gather_windows",
+            LiteControl::ChartCandles => "chart.candles",
+            LiteControl::ChartGraphics => "chart.graphics",
+            LiteControl::ChartHistory => "chart.history",
+            LiteControl::ChartLabels => "chart.labels",
+            LiteControl::ChartAutoFigures => "chart.auto_figures",
+            LiteControl::ChartVolumes => "chart.volumes",
+            LiteControl::ChartLayout => "chart.layout",
+            LiteControl::DetectsGear => "panels.detects_gear",
+            LiteControl::TabOrders => "dock.orders",
+            LiteControl::TabAssets => "dock.assets",
+            LiteControl::TabReport => "dock.report",
+            LiteControl::TabAlerts => "dock.alerts",
+            LiteControl::TabNews => "dock.news",
+            LiteControl::TabCoreStatus => "dock.core_status",
+            LiteControl::TabLog => "dock.log",
+            LiteControl::TabDetects => "dock.detects",
         }
     }
 
@@ -222,6 +369,27 @@ impl LiteControl {
             | LiteControl::Strategies
             | LiteControl::Analytics
             | LiteControl::Settings => LiteSection::Toolbar,
+            LiteControl::ChartFigTools
+            | LiteControl::ChartCoinSearch
+            | LiteControl::ChartAllCores
+            | LiteControl::ChartScale
+            | LiteControl::ChartGather
+            | LiteControl::ChartCandles
+            | LiteControl::ChartGraphics
+            | LiteControl::ChartHistory
+            | LiteControl::ChartLabels
+            | LiteControl::ChartAutoFigures
+            | LiteControl::ChartVolumes
+            | LiteControl::ChartLayout => LiteSection::ChartStrip,
+            LiteControl::DetectsGear => LiteSection::Panels,
+            LiteControl::TabOrders
+            | LiteControl::TabAssets
+            | LiteControl::TabReport
+            | LiteControl::TabAlerts
+            | LiteControl::TabNews
+            | LiteControl::TabCoreStatus
+            | LiteControl::TabLog
+            | LiteControl::TabDetects => LiteSection::DockTabs,
         }
     }
 
@@ -250,6 +418,28 @@ impl LiteControl {
             LiteControl::Strategies => "lite.control.strategies",
             LiteControl::Analytics => "lite.control.analytics",
             LiteControl::Settings => "lite.control.settings",
+            LiteControl::ChartFigTools => "lite.control.chart_fig_tools",
+            LiteControl::ChartCoinSearch => "lite.control.chart_coin_search",
+            LiteControl::ChartAllCores => "lite.control.chart_all_cores",
+            LiteControl::ChartScale => "lite.control.chart_scale",
+            LiteControl::ChartGather => "lite.control.chart_gather",
+            LiteControl::ChartCandles => "lite.control.chart_candles",
+            LiteControl::ChartGraphics => "lite.control.chart_graphics",
+            LiteControl::ChartHistory => "lite.control.chart_history",
+            LiteControl::ChartLabels => "lite.control.chart_labels",
+            LiteControl::ChartAutoFigures => "lite.control.chart_auto_figures",
+            LiteControl::ChartVolumes => "lite.control.chart_volumes",
+            LiteControl::ChartLayout => "lite.control.chart_layout",
+            LiteControl::DetectsGear => "lite.control.detects_gear",
+            // A tab is named by the label the dock already draws on it.
+            LiteControl::TabOrders => "dock.tab.orders",
+            LiteControl::TabAssets => "dock.tab.assets",
+            LiteControl::TabReport => "dock.tab.report",
+            LiteControl::TabAlerts => "dock.tab.alerts",
+            LiteControl::TabNews => "dock.tab.news",
+            LiteControl::TabCoreStatus => "dock.tab.core_status",
+            LiteControl::TabLog => "dock.tab.log",
+            LiteControl::TabDetects => "dock.tab.detects",
         }
     }
 
@@ -289,7 +479,14 @@ impl LiteControl {
             | LiteControl::TakeProfit
             | LiteControl::Live
             | LiteControl::Strategies
-            | LiteControl::Settings => true,
+            | LiteControl::Settings
+            | LiteControl::ChartCoinSearch
+            | LiteControl::ChartScale
+            | LiteControl::TabOrders
+            | LiteControl::TabAssets
+            // The detect feed is what the bot reports; the brief's "the rest hidden" is the
+            // bottom strip, and hiding this would leave a newcomer the chart and nothing else.
+            | LiteControl::TabDetects => true,
             LiteControl::WorkspaceMode
             | LiteControl::MarketBadge
             | LiteControl::CoreGear
@@ -300,7 +497,23 @@ impl LiteControl {
             | LiteControl::SellButtons
             | LiteControl::ProfitMonitor
             | LiteControl::Screener
-            | LiteControl::Analytics => false,
+            | LiteControl::Analytics
+            | LiteControl::ChartFigTools
+            | LiteControl::ChartAllCores
+            | LiteControl::ChartGather
+            | LiteControl::ChartCandles
+            | LiteControl::ChartGraphics
+            | LiteControl::ChartHistory
+            | LiteControl::ChartLabels
+            | LiteControl::ChartAutoFigures
+            | LiteControl::ChartVolumes
+            | LiteControl::ChartLayout
+            | LiteControl::DetectsGear
+            | LiteControl::TabReport
+            | LiteControl::TabAlerts
+            | LiteControl::TabNews
+            | LiteControl::TabCoreStatus
+            | LiteControl::TabLog => false,
         }
     }
 
@@ -314,6 +527,10 @@ impl LiteControl {
         match self.section() {
             LiteSection::Header => crate::chrome::terminal_chrome::lite_preview(self, ctx, cx),
             LiteSection::Toolbar => crate::controls::toolbar::lite_preview(self, ctx, cx),
+            LiteSection::ChartStrip => crate::chart_tabs::lite_preview(self, ctx, cx),
+            LiteSection::Panels | LiteSection::DockTabs => {
+                crate::panels::lite_preview(self, ctx, cx)
+            }
         }
     }
 }
@@ -330,6 +547,8 @@ pub(crate) struct LitePreviewCtx<'a> {
     pub size_input: &'a Entity<MoonInputState>,
     /// Shell's sell-preset editor state, likewise never opened by a preview.
     pub sell_input: &'a Entity<MoonInputState>,
+    /// A never-focused input state for the market-search picture.
+    pub search_input: &'a Entity<MoonInputState>,
     /// The toolbar's exchange MAX readout for the current target.
     pub max_order: crate::controls::MaxCeiling,
     /// Quote token the MAX readout is denominated in.
@@ -403,6 +622,17 @@ impl LiteView {
     pub(crate) fn flashing(&self, control: LiteControl) -> bool {
         self.reveal
             .is_some_and(|(c, at)| c == control && at.elapsed() < crate::pulse::FLASH)
+    }
+
+    /// The flash ring alone, for a caller that lays it over a surface itself: a whole panel that
+    /// the dock draws with no tab to put a ring on. `None` unless `control` flashes here now.
+    ///
+    /// Inset into the surface rather than standing 3px proud of it like [`Self::mark`]'s: a panel
+    /// body is clipped by the dock, which would cut an outset border away.
+    pub(crate) fn ring(&self, control: LiteControl, cx: &App) -> Option<Div> {
+        self.reveal
+            .filter(|(c, _)| *c == control)
+            .and_then(|(_, at)| flash_ring_at(at, px(0.0), cx))
     }
 
     /// Wrap a drawn control in its flash ring while it flashes; otherwise hand it back untouched.
@@ -518,13 +748,17 @@ const BLINK: Duration = Duration::from_millis(200);
 
 /// The blinking ring drawn over a flashing control, or `None` once the flash is over.
 fn flash_ring(at: Instant, cx: &App) -> Option<Div> {
+    flash_ring_at(at, design::ui_px(cx, 3.0), cx)
+}
+
+/// [`flash_ring`] standing `pad` outside its holder's edges.
+fn flash_ring_at(at: Instant, pad: Pixels, cx: &App) -> Option<Div> {
     let elapsed = at.elapsed();
     if elapsed >= crate::pulse::FLASH {
         return None;
     }
     let lit = (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2);
     let p = MoonPalette::active(cx);
-    let pad = design::ui_px(cx, 3.0);
     Some(
         div()
             .absolute()
@@ -541,12 +775,15 @@ fn flash_ring(at: Instant, cx: &App) -> Option<Div> {
 }
 
 /// One reveal: which control flashes, in which window, since when.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Reveal {
     /// The control being pointed at.
     pub control: LiteControl,
     /// The window whose popup asked for it.
     pub window: AnyWindowHandle,
+    /// The group that window shows. A dock panel answers `Panel::visible` with no window in hand,
+    /// and one group window holds one dock, so the group is how it recognises its own reveal.
+    pub group: SharedString,
     /// When the flash started.
     pub at: Instant,
 }
@@ -580,11 +817,17 @@ pub(crate) fn publish_change(cx: &mut App) {
     cx.default_global::<LiteBus>();
 }
 
-/// Start flashing `control` in `window`, replacing any reveal in flight.
-pub(crate) fn start_reveal(control: LiteControl, window: AnyWindowHandle, cx: &mut App) {
+/// Start flashing `control` in `window` (showing `group`), replacing any reveal in flight.
+pub(crate) fn start_reveal(
+    control: LiteControl,
+    window: AnyWindowHandle,
+    group: &str,
+    cx: &mut App,
+) {
     cx.default_global::<LiteBus>().reveal = Some(Reveal {
         control,
         window,
+        group: SharedString::from(group.to_string()),
         at: Instant::now(),
     });
 }
@@ -593,14 +836,95 @@ pub(crate) fn start_reveal(control: LiteControl, window: AnyWindowHandle, cx: &m
 pub(crate) fn reveal_in(window: AnyWindowHandle, cx: &App) -> Option<Reveal> {
     cx.try_global::<LiteBus>()?
         .reveal
+        .clone()
         .filter(|r| r.window == window && r.live())
+}
+
+/// The window a live reveal for `group` is aimed at, if one runs.
+///
+/// For a view built without a window that has not rendered yet — a dock panel behind a hidden
+/// tab, which «Show» is about to put on screen — and so cannot name its own.
+pub(crate) fn reveal_window(group: &str, cx: &App) -> Option<AnyWindowHandle> {
+    let reveal = cx.try_global::<LiteBus>()?.reveal.as_ref()?;
+    (reveal.group.as_ref() == group && reveal.live()).then_some(reveal.window)
+}
+
+/// When the live reveal of `control` in `group`'s window started, if one runs.
+fn reveal_of(control: LiteControl, group: &str, cx: &App) -> Option<Instant> {
+    let reveal = cx.try_global::<LiteBus>()?.reveal.as_ref()?;
+    (reveal.control == control && reveal.group.as_ref() == group && reveal.live())
+        .then_some(reveal.at)
+}
+
+/// Whether Lite is on and its configuration hides `control` — the rule a hotkey follows.
+///
+/// A «Show» flash does not count: it draws the control for two seconds so the operator can find
+/// it, not so its keys come back. A control that cannot be hidden is never hidden here either.
+pub(crate) fn config_hides(backend: &Backend, control: LiteControl) -> bool {
+    stored_hides(backend.layout.lite.as_ref(), control)
+}
+
+/// [`config_hides`] on the stored section itself.
+fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
+    matches!(control.kind(), LiteKind::Toggle { hideable: true })
+        && stored.is_some_and(|cfg| cfg.on && !cfg.shows(control.key(), control.lite_default()))
+}
+
+/// Whether the dock panel persisted as `panel_name` is drawn in `group`'s window now: the answer
+/// its `Panel::visible` gives.
+///
+/// Full mode shows every panel; Lite shows the ones it lists as shown, a panel it does not list,
+/// and the one flashing after «Show». The answer only filters what the dock DRAWS: the saved dock
+/// layout is never touched, so switching back to Full puts every tab back where it was.
+pub(crate) fn dock_panel_shown(backend: &Backend, panel_name: &str, group: &str, cx: &App) -> bool {
+    let Some(control) = LiteControl::for_dock_panel(panel_name) else {
+        return true;
+    };
+    match backend.layout.lite.as_ref().filter(|cfg| cfg.on) {
+        None => true,
+        Some(cfg) => {
+            cfg.shows(control.key(), control.lite_default())
+                || reveal_of(control, group, cx).is_some()
+        }
+    }
+}
+
+/// The blinking mark beside a dock tab's caption while «Show» points at it, for the panel's
+/// `title_suffix`.
+///
+/// A dot rather than a ring round the tab: the suffix is all of the tab a panel can draw, and GPUI
+/// places an absolute child against its DIRECT parent — the dock's suffix holder, which has no
+/// size of its own — so a ring cannot reach out to the tab's edges from there. The tab itself is
+/// drawn only for the flash when Lite hides it, so it appears, blinks, and goes. The dock asks
+/// background tabs only for a suffix; a revealed tab that is the group's front tab is shown
+/// selected, with its content under it.
+pub(crate) fn dock_tab_flash(panel_name: &str, group: &str, cx: &App) -> Option<AnyElement> {
+    let control = LiteControl::for_dock_panel(panel_name)?;
+    let at = reveal_of(control, group, cx)?;
+    let elapsed = at.elapsed();
+    if elapsed >= crate::pulse::FLASH {
+        return None;
+    }
+    let lit = (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2);
+    let p = MoonPalette::active(cx);
+    Some(
+        div()
+            .size(design::ui_px(cx, 8.0))
+            .rounded_full()
+            .bg(rgb(p.accent))
+            .when(!lit, |dot| dot.opacity(0.2))
+            .into_any_element(),
+    )
 }
 
 /// Clear a finished reveal and report whether one is still running.
 ///
 /// Reading does not notify; only the clearing write does, so observers hear "it ended" once.
 fn settle_reveal(cx: &mut App) -> bool {
-    match cx.try_global::<LiteBus>().and_then(|bus| bus.reveal) {
+    match cx
+        .try_global::<LiteBus>()
+        .and_then(|bus| bus.reveal.clone())
+    {
         Some(reveal) if reveal.live() => true,
         Some(_) => {
             cx.default_global::<LiteBus>().reveal = None;
@@ -619,7 +943,7 @@ fn settle_reveal(cx: &mut App) -> bool {
 pub(crate) fn arm_reveal_repaint<T: 'static>(
     this: &mut T,
     cx: &mut Context<T>,
-    armed: fn(&mut T) -> &mut bool,
+    armed: impl Fn(&mut T) -> &mut bool + Copy + 'static,
 ) {
     if std::mem::replace(armed(this), true) {
         return;
@@ -632,6 +956,57 @@ pub(crate) fn arm_reveal_repaint<T: 'static>(
         }
         live
     });
+}
+
+/// Lite bookkeeping for a view that is not the Shell but draws registry controls of its own: the
+/// chart tab strip, a detached chart window, the Detects panel.
+///
+/// Such a view observes [`LiteBus`] and hands each notification to [`LiteHost::on_bus`], which
+/// repaints it only when what IT draws changed — a header checkbox flipped in the popup does not
+/// re-render the chart strip — and drives its flash while «Show» points into it.
+#[derive(Debug, Default)]
+pub(crate) struct LiteHost {
+    /// Whether a flash repaint chain is running (see [`arm_reveal_repaint`]).
+    pub armed: bool,
+    /// Which of the view's controls the last notification found drawn, one bit each; `None`
+    /// until the first notification, which therefore always repaints.
+    shown: Option<u64>,
+}
+
+impl LiteHost {
+    /// React to one [`LiteBus`] notification.
+    ///
+    /// Args:
+    ///     this: The observing view.
+    ///     cx: Its context.
+    ///     backend: Owner of the persisted layout.
+    ///     window: The view's window; a reveal aimed elsewhere neither repaints nor flashes here.
+    ///     controls: The registry controls the view draws.
+    ///     host: Accessor of the view's own `LiteHost`, a non-capturing closure.
+    pub(crate) fn on_bus<T: 'static>(
+        this: &mut T,
+        cx: &mut Context<T>,
+        backend: &Entity<Backend>,
+        window: AnyWindowHandle,
+        controls: &[LiteControl],
+        host: fn(&mut T) -> &mut LiteHost,
+    ) {
+        let view = LiteView::resolve(backend.read(cx), window, cx);
+        let shown = controls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| view.shows(**c))
+            .fold(0u64, |mask, (bit, _)| mask | (1 << bit));
+        let flashing = view
+            .reveal
+            .is_some_and(|(control, _)| controls.contains(&control));
+        if host(this).shown.replace(shown) != Some(shown) || flashing {
+            cx.notify();
+        }
+        if flashing {
+            arm_reveal_repaint(this, cx, move |this| &mut host(this).armed);
+        }
+    }
 }
 
 #[cfg(test)]

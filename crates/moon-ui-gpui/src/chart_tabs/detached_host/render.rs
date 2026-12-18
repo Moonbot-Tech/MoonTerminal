@@ -6,8 +6,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonInput, MoonPalette, MoonSize,
-    MoonWindowFrame, MoonWindowFrameControls, h_flex, rgba_from, v_flex,
+    MoonButton, MoonButtonVariant, MoonInput, MoonPalette, MoonSize, MoonWindowFrame,
+    MoonWindowFrameControls, h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 
@@ -22,6 +22,7 @@ use super::super::popup_slot::ChartPopup;
 use super::super::volumes_popup;
 use super::super::{chart_pane_label, coin_search};
 use super::DetachedChartHost;
+use crate::chrome::lite::LiteControl;
 use crate::design;
 
 /// Strength of the highlight ink along the top of the title bar under the Facet skin: the value
@@ -78,13 +79,14 @@ impl Render for DetachedChartHost {
             .header_height(34.0)
             .controls(MoonWindowFrameControls::Close)
             .show_controls(design::show_custom_window_controls());
-        let popup_open = self.popup_shows(ChartPopup::Layout);
-        let candle_popup_open = self.popup_shows(ChartPopup::Candle);
-        let graphics_popup_open = self.popup_shows(ChartPopup::Graphics);
-        let history_popup_open = self.popup_shows(ChartPopup::History);
-        let labels_popup_open = self.popup_shows(ChartPopup::Labels);
-        let auto_figures_open = self.popup_shows(ChartPopup::AutoFigures);
-        let volumes_popup_open = self.popup_shows(ChartPopup::Volumes);
+        // Lite: the same strip controls the docked strip draws, gated on the same view. «Show» is
+        // pressed in a group window, so nothing flashes here; the hiding applies all the same.
+        let lite = crate::chrome::lite::LiteView::resolve(
+            self.backend.read(cx),
+            window.window_handle(),
+            cx,
+        );
+        super::super::lite::close_hidden_popup(self, &lite, window, cx);
         // Header market-search input and matches. Render the list at the `v_flex` level after the
         // body; otherwise the later-painted window body covers the header dropdown.
         let coin_search_el = div()
@@ -118,18 +120,17 @@ impl Render for DetachedChartHost {
         // Same toggle as the docked strip, and required here: apply-to-all can widen this window
         // while it is the only chart on screen, and without the button the user cannot turn that
         // off. Hidden outside Auto Overview, where the read stays single-core anyway.
-        let all_cores_btn = self
-            .backend
-            .read(cx)
-            .is_auto_overview_scope(&self.group)
-            .then(|| {
-                graphics_popup::all_cores_toggle_button(
-                    &cx.entity(),
-                    "detached-history-all-cores",
-                    self.graphics_cfg(cx).history_all_cores,
-                )
-                .render()
-            });
+        let all_cores_btn = (self.backend.read(cx).is_auto_overview_scope(&self.group)
+            && lite.shows(LiteControl::ChartAllCores))
+        .then(|| {
+            let btn = graphics_popup::all_cores_toggle_button(
+                &cx.entity(),
+                "detached-history-all-cores",
+                self.graphics_cfg(cx).history_all_cores,
+            )
+            .render();
+            lite.mark(LiteControl::ChartAllCores, btn, cx)
+        });
         // The one button in this row that keeps a glyph: MoonUI ships no bin icon (its `delete.svg`
         // is a backspace key), and an X would read as "close the window" beside the real window
         // controls. So it is squared the way the column selectors are — a rendered width equal to
@@ -209,17 +210,121 @@ impl Render for DetachedChartHost {
         };
         // Only detached tab windows have this header; the main dock does not. The all-cores
         // mode stands left of the icon run when Auto Overview shows it, scale leads that run,
-        // and "close all charts" is on the right.
-        // Section and divider share one Option, so a chart outside Auto Overview never gains an
-        // empty group or a second rule between the coin field and the icons.
-        let all_cores_group = all_cores_btn.map(|btn| {
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap(design::ui_px(cx, design::CHROME_GAP))
-                .child(design::chrome_section(cx).child(btn))
-                .child(design::chrome_divider(cx, p))
+        // and "close all charts" is on the right. Each button is built only when Lite draws it,
+        // and a group Lite leaves empty is dropped with its rule (`lite::join_sections`).
+        let mut view_items: Vec<AnyElement> = Vec::new();
+        if lite.shows(LiteControl::ChartScale) {
+            let scale_el =
+                crate::controls::scale_dropdown_for_add_stack(cx, scale, panel.clone(), p);
+            view_items.push(lite.mark(LiteControl::ChartScale, scale_el, cx));
+        }
+        // Each button IS its popover's trigger, so each popup opens under its own button on
+        // MoonUI's Root layer. They mirror the dock strip's buttons; see `chart_tabs::strip`.
+        for control in [
+            LiteControl::ChartCandles,
+            LiteControl::ChartGraphics,
+            LiteControl::ChartHistory,
+            LiteControl::ChartLabels,
+            LiteControl::ChartAutoFigures,
+            LiteControl::ChartVolumes,
+        ] {
+            let Some((icon, tip)) = super::super::lite::strip_button_face(control) else {
+                continue;
+            };
+            if !lite.shows(control) {
+                continue;
+            }
+            let button = |id, popup| {
+                super::super::lite::strip_icon_button(
+                    id,
+                    icon,
+                    t!(tip).to_string(),
+                    self.popup_shows(popup),
+                )
+            };
+            let host = match control {
+                LiteControl::ChartCandles => candle_popup::candle_popup_host(
+                    self,
+                    "detached-chart-candles",
+                    button("detached-candle-settings", ChartPopup::Candle),
+                    cx,
+                ),
+                // Edits THIS window's chart-drawing settings, the way the candle button beside it
+                // edits this window's candles.
+                LiteControl::ChartGraphics => graphics_popup::graphics_popup_host(
+                    self,
+                    "detached-chart-graphics",
+                    button("detached-graphics-settings", ChartPopup::Graphics),
+                    window,
+                    cx,
+                ),
+                LiteControl::ChartHistory => history_popup::history_popup_host(
+                    self,
+                    "detached-chart-history",
+                    button("detached-history-settings", ChartPopup::History),
+                    cx,
+                ),
+                LiteControl::ChartLabels => labels_popup::labels_popup_host(
+                    self,
+                    "detached-chart-labels",
+                    button("detached-labels-settings", ChartPopup::Labels),
+                    cx,
+                ),
+                LiteControl::ChartAutoFigures => auto_figures_popup::auto_figures_popup_host(
+                    self,
+                    "detached-chart-auto-figures",
+                    button("detached-auto-figures-settings", ChartPopup::AutoFigures),
+                    cx,
+                ),
+                _ => volumes_popup::volumes_popup_host(
+                    self,
+                    "detached-chart-volumes",
+                    button("detached-volumes-settings", ChartPopup::Volumes),
+                    cx,
+                ),
+            };
+            view_items.push(lite.mark(control, host, cx));
+        }
+        if lite.shows(LiteControl::ChartLayout) {
+            let layout = common::layout_popup_host(
+                self,
+                "detached-chart-layout",
+                crate::panels::common::popup_gear_trigger_dense(
+                    "detached-layout-settings",
+                    t!("chart.layout.title").to_string(),
+                    self.popup_shows(ChartPopup::Layout),
+                ),
+                t!("chart.apply_all_tabs_windows").to_string(),
+                cx,
+            );
+            view_items.push(lite.mark(LiteControl::ChartLayout, layout, cx));
+        }
+        let coin_search_el = lite
+            .shows(LiteControl::ChartCoinSearch)
+            .then(|| lite.mark(LiteControl::ChartCoinSearch, coin_search_el, cx));
+        let view_group = super::super::lite::section(view_items, cx).map(|s| {
+            s.when_some(ends_search.clone(), |this, end| {
+                this.capture_any_mouse_down(end)
+            })
+            .into_any_element()
         });
+        let close_group = super::super::lite::section(vec![close_all_btn.into_any_element()], cx)
+            .map(|s| {
+                s.when_some(ends_search, |this, end| this.capture_any_mouse_down(end))
+                    .into_any_element()
+            });
+        let sections = super::super::lite::join_sections(
+            [
+                super::super::lite::section(coin_search_el.into_iter().collect(), cx)
+                    .map(IntoElement::into_any_element),
+                super::super::lite::section(all_cores_btn.into_iter().collect(), cx)
+                    .map(IntoElement::into_any_element),
+                view_group,
+                close_group,
+            ],
+            p,
+            cx,
+        );
         v_flex()
             .size_full()
             .relative()
@@ -275,146 +380,7 @@ impl Render for DetachedChartHost {
                             .items_center(),
                     )
                     .child(design::chrome_divider(cx, p))
-                    .child(design::chrome_section(cx).child(coin_search_el))
-                    .child(design::chrome_divider(cx, p))
-                    .children(all_cores_group)
-                    .child(
-                        design::chrome_section(cx)
-                            .when_some(ends_search.clone(), |this, end| {
-                                this.capture_any_mouse_down(end)
-                            })
-                            .child(crate::controls::scale_dropdown_for_add_stack(
-                                cx,
-                                scale,
-                                panel.clone(),
-                                p,
-                            ))
-                            // Both buttons ARE their popovers' triggers, so each popup opens under its
-                            // own button on MoonUI's Root layer.
-                            .child(candle_popup::candle_popup_host(
-                                self,
-                                "detached-chart-candles",
-                                // Mirrors the dock strip's candle button; see `chart_tabs::strip`.
-                                MoonButton::new("detached-candle-settings")
-                                    .leading_icon(MoonButtonIconSlot::new(
-                                        "icons/chart-candlestick.svg",
-                                    ))
-                                    .tooltip(t!("chart.candles.title").to_string())
-                                    .size(MoonSize::Xs)
-                                    .variant(if candle_popup_open {
-                                        MoonButtonVariant::Blue
-                                    } else {
-                                        MoonButtonVariant::Ghost
-                                    })
-                                    .selected(candle_popup_open)
-                                    .render(),
-                                cx,
-                            ))
-                            // The palette button edits THIS window's chart-drawing settings, the
-                            // way the candle button beside it edits this window's candles.
-                            .child(graphics_popup::graphics_popup_host(
-                                self,
-                                "detached-chart-graphics",
-                                MoonButton::new("detached-graphics-settings")
-                                    .leading_icon(MoonButtonIconSlot::new("icons/palette.svg"))
-                                    .tooltip(t!("chart.graphics.title").to_string())
-                                    .size(MoonSize::Xs)
-                                    .variant(if graphics_popup_open {
-                                        MoonButtonVariant::Blue
-                                    } else {
-                                        MoonButtonVariant::Ghost
-                                    })
-                                    .selected(graphics_popup_open)
-                                    .render(),
-                                window,
-                                cx,
-                            ))
-                            // The history button edits how THIS window draws closed trades.
-                            .child(history_popup::history_popup_host(
-                                self,
-                                "detached-chart-history",
-                                MoonButton::new("detached-history-settings")
-                                    .leading_icon(MoonButtonIconSlot::new("icons/book-open.svg"))
-                                    .tooltip(t!("chart.history.title").to_string())
-                                    .size(MoonSize::Xs)
-                                    .variant(if history_popup_open {
-                                        MoonButtonVariant::Blue
-                                    } else {
-                                        MoonButtonVariant::Ghost
-                                    })
-                                    .selected(history_popup_open)
-                                    .render(),
-                                cx,
-                            ))
-                            // The labels button edits THIS window's chart captions.
-                            .child(labels_popup::labels_popup_host(
-                                self,
-                                "detached-chart-labels",
-                                MoonButton::new("detached-labels-settings")
-                                    .leading_icon(MoonButtonIconSlot::new("icons/chart-labels.svg"))
-                                    .tooltip(t!("chart_labels.title").to_string())
-                                    .size(MoonSize::Xs)
-                                    .variant(if labels_popup_open {
-                                        MoonButtonVariant::Blue
-                                    } else {
-                                        MoonButtonVariant::Ghost
-                                    })
-                                    .selected(labels_popup_open)
-                                    .render(),
-                                cx,
-                            ))
-                            // The auto-figures button edits the rows of THIS window's kind.
-                            .child(auto_figures_popup::auto_figures_popup_host(
-                                self,
-                                "detached-chart-auto-figures",
-                                MoonButton::new("detached-auto-figures-settings")
-                                    .leading_icon(MoonButtonIconSlot::new("icons/trending-up.svg"))
-                                    .tooltip(t!("auto_figures.button_tip").to_string())
-                                    .size(MoonSize::Xs)
-                                    .variant(if auto_figures_open {
-                                        MoonButtonVariant::Blue
-                                    } else {
-                                        MoonButtonVariant::Ghost
-                                    })
-                                    .selected(auto_figures_open)
-                                    .render(),
-                                cx,
-                            ))
-                            // The volumes button edits THIS window's volume indicators.
-                            .child(volumes_popup::volumes_popup_host(
-                                self,
-                                "detached-chart-volumes",
-                                MoonButton::new("detached-volumes-settings")
-                                    .leading_icon(MoonButtonIconSlot::new("icons/panel-left.svg"))
-                                    .tooltip(t!("chart.volumes.tip").to_string())
-                                    .size(MoonSize::Xs)
-                                    .variant(if volumes_popup_open {
-                                        MoonButtonVariant::Blue
-                                    } else {
-                                        MoonButtonVariant::Ghost
-                                    })
-                                    .selected(volumes_popup_open)
-                                    .render(),
-                                cx,
-                            ))
-                            .child(common::layout_popup_host(
-                                self,
-                                "detached-chart-layout",
-                                crate::panels::common::popup_gear_trigger_dense(
-                                    "detached-layout-settings",
-                                    t!("chart.layout.title").to_string(),
-                                    popup_open,
-                                ),
-                                t!("chart.apply_all_tabs_windows").to_string(),
-                                cx,
-                            )),
-                    )
-                    .child(design::chrome_divider(cx, p))
-                    .child(
-                        design::chrome_section(cx)
-                            .when_some(ends_search, |this, end| this.capture_any_mouse_down(end))
-                            .child(close_all_btn),
-                    )
+                    .children(sections)
                     .when(design::show_custom_window_controls(), |this| {
                         this.child(frame.visual_controls(cx))
                     }),

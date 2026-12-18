@@ -25,6 +25,10 @@ impl Panel for CoreStatusView {
         }
     }
 
+    /// Lite may hide this panel's tab; see [`crate::panels::lite`].
+    fn visible(&self, cx: &App) -> bool {
+        crate::panels::lite::visible(&self.backend, self.panel_name(), &self.group, cx)
+    }
     fn panel_name(&self) -> &'static str {
         "CoreStatus"
     }
@@ -49,6 +53,10 @@ impl Panel for CoreStatusView {
     /// reader who cannot tell them apart cannot tell whether to look at our numbers or at the
     /// core's words.
     fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Lite's «Show» flash stands in for the warning mark for its two seconds.
+        if let Some(flash) = crate::panels::lite::tab_flash(self.panel_name(), &self.group, cx) {
+            return Some(flash);
+        }
         let p = MoonPalette::active(cx);
         let warn = self.has_warn;
         let unseen = self.unseen_problems;

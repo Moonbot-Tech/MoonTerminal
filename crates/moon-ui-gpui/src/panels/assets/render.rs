@@ -21,6 +21,25 @@ impl Panel for AssetsView {
         }
     }
 
+    /// Lite may hide this panel's tab; see [`crate::panels::lite`]. Only a group's dock tab
+    /// answers to it: the global all-cores window is not in any dock.
+    fn visible(&self, cx: &App) -> bool {
+        match &self.scope {
+            AssetsScope::Group(group) => {
+                crate::panels::lite::visible(&self.backend, self.panel_name(), group, cx)
+            }
+            AssetsScope::All => true,
+        }
+    }
+    /// The «Show» flash on this panel's tab.
+    fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match &self.scope {
+            AssetsScope::Group(group) => {
+                crate::panels::lite::tab_flash(self.panel_name(), group, cx)
+            }
+            AssetsScope::All => None,
+        }
+    }
     fn panel_name(&self) -> &'static str {
         "Assets"
     }

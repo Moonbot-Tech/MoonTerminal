@@ -256,6 +256,11 @@ pub struct DetectsPanel {
     /// popup selects the tab corresponding to the feed's active size.
     popup_open: bool,
     popup_tab: u8,
+    /// The window this panel last rendered in. A panel is built without one, and Lite's reveal is
+    /// aimed at a window, so the Lite observer reads it from here; `None` until the first frame.
+    window: Option<AnyWindowHandle>,
+    /// Lite repaint bookkeeping for the gear (`chrome::lite::LiteHost`).
+    lite: crate::chrome::lite::LiteHost,
     /// Popup sliders for card width, height, server rail, and gradient. Opening or switching a tab
     /// seeds them from that size's configuration; `Change` events write back to the same size.
     w_slider: Entity<MoonSliderState>,
@@ -373,6 +378,8 @@ impl DetectsPanel {
             focus: cx.focus_handle(),
             popup_open: false,
             popup_tab: 0,
+            window: None,
+            lite: crate::chrome::lite::LiteHost::default(),
             w_slider,
             h_slider,
             rail_slider,
@@ -383,6 +390,38 @@ impl DetectsPanel {
             showed_add_to_chart: initial_sig.1,
             snapshot_generation: 0,
         };
+        // Lite: the toolbar gear follows the terminal-wide Lite choice and flashes when «Show»
+        // points at it in this panel's window. Repaints only when the gear's own answer changed.
+        //
+        // The popup is closed HERE as well as in `render`: hiding the whole Detects tab stops this
+        // panel rendering, and a popup left open would spring back when the tab returns.
+        cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
+            use crate::chrome::lite::{self as lite, LiteControl};
+            if this.popup_open {
+                let b = this.backend.read(cx);
+                if lite::config_hides(b, LiteControl::DetectsGear)
+                    || !lite::dock_panel_shown(b, "Detects", &this.group, cx)
+                {
+                    this.popup_open = false;
+                    cx.notify();
+                }
+            }
+            // A panel behind a hidden tab has never rendered and knows no window yet; «Show» on
+            // its tab names the window it is about to appear in.
+            let Some(window) = this.window.or_else(|| lite::reveal_window(&this.group, cx)) else {
+                return;
+            };
+            let backend = this.backend.clone();
+            lite::LiteHost::on_bus(
+                this,
+                cx,
+                &backend,
+                window,
+                &[LiteControl::DetectsGear, LiteControl::TabDetects],
+                |this| &mut this.lite,
+            );
+        })
+        .detach();
         let now = now_unix_ms();
         this.ingest(initial_backend.read(cx), now);
         this.ingest_crowd(now, cx);
@@ -680,6 +719,14 @@ impl Panel for DetectsPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group("Detects", &self.group)
     }
+    /// Lite may hide this panel's tab; see [`crate::panels::lite`].
+    fn visible(&self, cx: &App) -> bool {
+        crate::panels::lite::visible(&self.backend, self.panel_name(), &self.group, cx)
+    }
+    /// The «Show» flash on this panel's tab.
+    fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        crate::panels::lite::tab_flash(self.panel_name(), &self.group, cx)
+    }
 }
 
 impl Render for DetectsPanel {
@@ -716,13 +763,27 @@ impl Render for DetectsPanel {
             (mode, marker, scope.ids().to_vec(), available)
         };
 
-        // Place the gear-triggered configuration toolbar and divider above the feed.
-        let toolbar = popup::toolbar(self, &cfg, p, cx);
-        let divider = crate::design::panel_rule(
+        // Place the gear-triggered configuration toolbar and divider above the feed. The band
+        // holds nothing but the gear, so Lite hiding the gear drops the band and its rule with it,
+        // and closes the popup it owned: a trigger that is not drawn can no longer close it.
+        self.window = Some(_window.window_handle());
+        let lite = crate::chrome::lite::LiteView::resolve(
+            self.backend.read(cx),
+            _window.window_handle(),
             cx,
-            p,
-            div().w_full().h(px(1.0)).flex_none().bg(rgb(p.border)),
         );
+        let gear_shown = lite.shows(crate::chrome::lite::LiteControl::DetectsGear);
+        if self.popup_open && !gear_shown {
+            self.popup_open = false;
+        }
+        let toolbar = gear_shown.then(|| popup::toolbar(self, &cfg, &lite, p, cx));
+        let divider = gear_shown.then(|| {
+            crate::design::panel_rule(
+                cx,
+                p,
+                div().w_full().h(px(1.0)).flex_none().bg(rgb(p.border)),
+            )
+        });
 
         // Render fixed-size cards in reverse insertion order in a wrapping grid. Newly inserted
         // markets appear first; a repeated core-market detection refreshes its existing position.
@@ -880,8 +941,11 @@ impl Render for DetectsPanel {
             .when(!crate::design::is_facet(cx), |this| {
                 this.bg(rgb(p.table_body))
             })
-            .child(toolbar)
-            .child(divider)
+            .children(toolbar)
+            .children(divider)
             .child(body)
+            // The dock draws Detects as a headerless slot by default, so there is no tab for
+            // «Show» to ring: the ring goes over the panel itself.
+            .children(lite.ring(crate::chrome::lite::LiteControl::TabDetects, cx))
     }
 }
