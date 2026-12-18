@@ -207,6 +207,12 @@ impl Shell {
         })
         .detach();
 
+        // Lite mode publishes on its own channel (`chrome::lite::LiteBus`): a flipped visibility
+        // flag or a «Show» flash repaints the chrome rows that draw it, without a backend notify
+        // waking every panel that observes the backend.
+        cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| this.on_lite_bus(cx))
+            .detach();
+
         // Update availability and progress are rare process-wide edges and must repaint every
         // group header immediately, without riding the backend's ordinary 4 Hz throttle.
         cx.observe(&updater, |_this, _updater, cx| cx.notify())
@@ -605,6 +611,8 @@ impl Shell {
             core_settings_bl_expanded: false,
             core_settings_bl_highlight: None,
             quiet_settings_open: false,
+            lite_settings_open: false,
+            lite_reveal_armed: false,
             rail_settings_open: false,
             quiet_from_input,
             quiet_to_input,

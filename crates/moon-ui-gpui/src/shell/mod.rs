@@ -13,6 +13,8 @@
 //! - [`status_bar`] renders connection, license, and diagnostic status;
 //! - [`quiet`] owns the header quiet-mode ("sleep") popup state and its editors, with
 //!   [`quiet_popup`] rendering the content;
+//! - [`lite`] owns the Lite "Controls display" popup state and «Show», with [`lite_popup`]
+//!   rendering the content;
 //! - [`ticker`] owns the header ticker-source picker.
 //! - [`workspace`] owns independent mode layouts, the all-core rail, and chart reveal.
 
@@ -37,6 +39,8 @@ mod docks;
 mod fleet_model;
 mod header;
 mod init;
+mod lite;
+pub(crate) mod lite_popup;
 mod metrics;
 mod quiet;
 pub(crate) mod quiet_popup;
@@ -254,6 +258,11 @@ pub(crate) struct Shell {
     core_settings_editors: core_settings::editors::EditorStore,
     /// Whether the header quiet-mode ("sleep") settings popover is open.
     quiet_settings_open: bool,
+    /// Whether the header's Lite "Controls display" popover is open.
+    lite_settings_open: bool,
+    /// Whether this Shell already runs the repaint chain of a Lite «Show» flash
+    /// (`chrome::lite::arm_reveal_repaint`), so a second «Show» cannot stack a second chain.
+    lite_reveal_armed: bool,
     /// Whether the Auto rail's ⚙ run-control popup is showing.
     rail_settings_open: bool,
     /// `HH:MM` editor for the quiet-mode schedule start; seeded on open, committed on edit.

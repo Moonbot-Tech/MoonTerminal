@@ -18,10 +18,14 @@ use moon_core::feed::ConnStatus;
 use moon_core::session::BalanceState;
 use moon_core::util::fmt;
 
+use crate::chrome::lite::{LiteControl, LiteView};
 use crate::shell::Shell;
 use crate::{Backend, design};
 
+mod preview;
 mod update_button;
+
+pub(crate) use preview::lite_preview;
 
 /// The header gear's trigger, built once for both faces it can open.
 ///
@@ -56,6 +60,9 @@ fn gear_trigger() -> MoonButton {
 ///     core_settings_content: Lazily built content for the open core-settings popover.
 ///     quiet_settings_open: Whether the quiet-mode ("sleep") settings popover is open.
 ///     quiet_settings_content: Lazily built content for the open quiet-mode popover.
+///     lite_settings_open: Whether the Lite "Controls display" popover is open.
+///     lite_settings_content: Lazily built content for the open Lite popover.
+///     lite: This frame's Lite view: which controls are drawn and which one flashes.
 ///     strat_room: Width the previous frame laid the manual-strategy stretch out at
 ///         ([`strat_room_row`]), `None` before the first layout.
 ///     chrome_width: Current window width used for responsive ticker visibility.
@@ -78,6 +85,9 @@ pub fn header(
     core_settings_content: Option<AnyElement>,
     quiet_settings_open: bool,
     quiet_settings_content: Option<AnyElement>,
+    lite_settings_open: bool,
+    lite_settings_content: Option<AnyElement>,
+    lite: &LiteView,
     strat_slot_menu: Option<(moon_core::session::CoreId, usize)>,
     strat_slots_open: bool,
     strat_room: Option<f32>,
@@ -116,19 +126,7 @@ pub fn header(
         } else {
             b.active_trade_core(group)
         };
-        let core = scoped_core.and_then(|c| b.session.store().core(c));
-        let balance = core
-            .map(|cd| {
-                (
-                    cd.balance_state(),
-                    cd.assets.global.free_usdt,
-                    cd.assets.global.total_usdt,
-                )
-            })
-            .filter(|(state, ..)| state.has_value());
-        let trade_emu = core
-            .and_then(|cd| cd.client_settings.as_ref())
-            .map(|cs| cs.emu_mode);
+        let (balance, trade_emu) = scoped_readouts(b, scoped_core);
         (
             overview,
             scoped_core,
@@ -157,8 +155,14 @@ pub fn header(
                 cx,
             )
         })
-        .flatten();
+        .flatten()
+        // Lite may hide the cluster. Filtered here rather than folded into the Overview gate above
+        // only because that gate's exact shape is pinned by a contract test; in Lite the cluster
+        // is therefore built at the header's own (gated) cadence and dropped.
+        .filter(|_| lite.shows(LiteControl::ManualStrategy))
+        .map(|ms| lite.mark(LiteControl::ManualStrategy, ms, cx));
     let room_shell = shell.clone();
+    let show_gear = lite.shows(LiteControl::CoreGear);
     h_flex()
         .w_full()
         // Keep the drawn chrome on the same tier-derived height as the window drag overlay at all
@@ -214,40 +218,61 @@ pub fn header(
         )
         // Workspace mode is fixed chrome rather than dock content, so it remains reachable while
         // Auto independently controls which dock operations are allowed.
-        .child(design::chrome_section(cx).child(workspace_mode_selector(
-            group,
-            &backend,
-            shell.clone(),
-            workspace_mode_open,
-            p,
-            cx,
-        )))
+        //
+        // Lite can hide it; its divider goes with it (no rule fencing off nothing).
+        .when(lite.shows(LiteControl::WorkspaceMode), |row| {
+            row.child(design::chrome_section(cx).child(lite.mark(
+                LiteControl::WorkspaceMode,
+                workspace_mode_selector(group, &backend, shell.clone(), workspace_mode_open, p, cx),
+                cx,
+            )))
+            .child(design::chrome_divider(cx, p))
+        })
+        // The Full/Lite switch and its ⚙, right after the workspace mode. Never hidden: it is the
+        // way back out of Lite.
+        .child(
+            design::chrome_section(cx).child(crate::chrome::lite::header_lite_cluster(
+                &backend,
+                shell.clone(),
+                lite_settings_open,
+                lite_settings_content,
+                p,
+                cx,
+            )),
+        )
         .child(design::chrome_divider(cx, p))
         // Active trade core leads the trading context after the workspace preset. Balance, manual
         // strategy, and ticker all read through it. Interactive widgets are never a drag zone.
         .child(
             design::chrome_section(cx)
-                .child(core_selector(
-                    group,
-                    &backend,
-                    shell.clone(),
-                    core_selector_open,
-                    p,
+                .child(lite.mark(
+                    LiteControl::CoreSelector,
+                    core_selector(group, &backend, shell.clone(), core_selector_open, p, cx),
                     cx,
                 ))
                 // The core's book and settlement token, as MoonBot's button beside the exchange
                 // name names them (#855); a picker on a core that offers several quote currencies
                 // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
                 // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
-                .children(crate::chrome::market_badge::market_badge(
-                    scoped,
-                    &backend,
-                    shell.clone(),
-                    market_open,
-                    p,
-                    cx,
-                ))
-                .children(header_trade_mode_tag(trade_emu))
+                .children(
+                    lite.shows(LiteControl::MarketBadge)
+                        .then(|| {
+                            crate::chrome::market_badge::market_badge(
+                                scoped,
+                                &backend,
+                                shell.clone(),
+                                market_open,
+                                p,
+                                cx,
+                            )
+                        })
+                        .flatten()
+                        .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
+                )
+                .children(
+                    header_trade_mode_tag(trade_emu)
+                        .map(|tag| lite.mark(LiteControl::TradeModeTag, tag, cx)),
+                )
                 // The gear edits ONE core's `CoreConfig`, so it goes with the rest of the
                 // per-core cluster in Overview. `Shell::reconcile_core_settings_popup` closes an
                 // already-open popup on the same predicate: without that, the state would stay
@@ -257,61 +282,74 @@ pub fn header(
                 // settings window (`crate::core_expert`). The two faces cannot both be live: the
                 // expert window owns its own draft of the same page, and a popup staged beside it
                 // would give one core two pending pages with no rule for which OK wins.
-                .children((!overview && expert_settings).then(|| {
-                    let backend = backend.clone();
-                    let group = group.to_string();
-                    gear_trigger()
-                        .on_click(move |_, window, cx| {
-                            let owner_display =
-                                crate::window::windowing::window_display_id(window, cx);
-                            crate::core_expert::open(
-                                backend.clone(),
-                                Some(window.window_handle()),
-                                owner_display,
-                                group.clone(),
-                                cx,
-                            );
+                .children(
+                    (!overview && expert_settings && show_gear)
+                        .then(|| {
+                            let backend = backend.clone();
+                            let group = group.to_string();
+                            gear_trigger()
+                                .on_click(move |_, window, cx| {
+                                    let owner_display =
+                                        crate::window::windowing::window_display_id(window, cx);
+                                    crate::core_expert::open(
+                                        backend.clone(),
+                                        Some(window.window_handle()),
+                                        owner_display,
+                                        group.clone(),
+                                        cx,
+                                    );
+                                })
+                                .render()
                         })
-                        .render()
-                }))
-                .children((!overview && !expert_settings).then(|| {
-                    let shell = shell.clone();
-                    header_gear_popover(
-                        "core-gear",
-                        MoonPopoverPlacement::BottomStart,
-                        crate::shell::core_settings_popup::CONTENT_W,
-                        core_settings_open,
-                        core_settings_content,
-                        gear_trigger().render(),
-                        move |open, window, cx| {
-                            shell.update(cx, |s, cx| s.set_core_settings_open(open, window, cx));
-                        },
-                    )
-                    // The alert-sound pickers on the General tab are `MoonDropdown`s, whose menus
-                    // paint in their OWN deferred layers outside this popover's box; the bounds-
-                    // based `on_mouse_down_out` runs in the CAPTURE phase, so the click that picks
-                    // a sound would read as "outside" and shut the popup before the pick landed.
-                    // Until MoonUI suppresses that (the Popover entry in docs-internal/FORK_BUGS.md)
-                    // outside-click dismissal has to be off here — the same trade the detects,
-                    // core-status, tuner and chart-label popups already make. Cancel, OK and the
-                    // gear itself are the dismissal paths, and this popup has all three.
-                    .close_on_content_click(false)
-                    .overlay_closable(false)
-                })),
+                        .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
+                )
+                .children(
+                    (!overview && !expert_settings && show_gear)
+                        .then(|| {
+                            let shell = shell.clone();
+                            header_gear_popover(
+                                "core-gear",
+                                MoonPopoverPlacement::BottomStart,
+                                crate::shell::core_settings_popup::CONTENT_W,
+                                core_settings_open,
+                                core_settings_content,
+                                gear_trigger().render(),
+                                move |open, window, cx| {
+                                    shell.update(cx, |s, cx| {
+                                        s.set_core_settings_open(open, window, cx)
+                                    });
+                                },
+                            )
+                            // The alert-sound pickers on the General tab are `MoonDropdown`s, whose menus
+                            // paint in their OWN deferred layers outside this popover's box; the bounds-
+                            // based `on_mouse_down_out` runs in the CAPTURE phase, so the click that picks
+                            // a sound would read as "outside" and shut the popup before the pick landed.
+                            // Until MoonUI suppresses that (the Popover entry in docs-internal/FORK_BUGS.md)
+                            // outside-click dismissal has to be off here — the same trade the detects,
+                            // core-status, tuner and chart-label popups already make. Cancel, OK and the
+                            // gear itself are the dismissal paths, and this popup has all three.
+                            .close_on_content_click(false)
+                            .overlay_closable(false)
+                        })
+                        .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
+                ),
         )
         // The figure names ONE account, so the divider is gated with it rather than separately —
         // hiding the label alone would leave a rule fencing off nothing, the same coupling the
         // manual cluster below already makes.
-        .when(!overview, |row| {
-            row.child(design::chrome_divider(cx, p))
-                .child(balance_label(
+        .when(!overview && lite.shows(LiteControl::Balance), |row| {
+            row.child(design::chrome_divider(cx, p)).child(lite.mark(
+                LiteControl::Balance,
+                balance_label(
                     group.to_string(),
                     backend.clone(),
                     balance,
                     design::header_balance_total_visible(cx, chrome_width),
                     p,
                     cx,
-                ))
+                ),
+                cx,
+            ))
         })
         // Shrinkable: the strategy summary inside truncates, so a long one yields space to the
         // right-hand readouts instead of pushing them off the window.
@@ -348,55 +386,21 @@ pub fn header(
         // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
         // strategy buttons measure (#1191).
         .children(update_button::update_cluster(&updater, p, cx))
-        // Ambient readouts are right-aligned: rate ticker, then the clock, then the window controls.
+        // Ambient readouts are right-aligned: rate ticker, sleep, clock, then the window controls.
         .child(
             design::chrome_section(cx)
-                // Rate ticker (configurable): "1 BTC = 61 333$ 1h +0.1% 24h +2.0%". Its popup is
-                // positioned by hand in `shell::ticker` from the window's right edge inward, so it
-                // has to account for EVERYTHING standing to the ticker's right — the divider below,
-                // the clock, the gaps, and the window controls. Move or resize anything in this
-                // cluster and that offset must follow. Divider and readout share ONE predicate:
-                // split, they could drift into a divider fencing off nothing.
-                .children(design::ticker_visible(cx, chrome_width).then(|| {
-                    design::chrome_section(cx)
-                        .child(ticker_readout(
-                            group.to_string(),
-                            ticker_sel,
-                            design::ticker_deltas_visible(cx, chrome_width),
-                            &backend,
-                            shell.clone(),
-                            p,
-                            cx,
-                        ))
-                        .child(design::chrome_divider(cx, p))
-                }))
-                // Quiet mode ("sleep"): the toggle plus its settings gear, between the rate and the
-                // clock. It renders at an explicit width (`chrome::quiet::header_quiet_width`) that
-                // the ticker popup's offset above reuses, so the two cannot drift; its trailing
-                // divider is part of the same cluster for the same reason.
-                .child(crate::chrome::quiet::header_quiet_cluster(
+                .children(ambient_readouts(
+                    group,
+                    ticker_sel,
                     &backend,
                     shell,
                     quiet_settings_open,
                     quiet_settings_content,
+                    lite,
+                    chrome_width,
                     p,
                     cx,
                 ))
-                // The selected zone's clock with a city code or system abbreviation; clicking opens
-                // the picker. Its MoonPopover is anchored to this trigger, so unlike the ticker it
-                // needs no offset arithmetic. Last of the ambient readouts to yield space — by the
-                // width it goes, the ticker whose popup offset counts it is already gone.
-                //
-                // Divider and clock share ONE predicate, for the reason the ticker cluster above
-                // states: split, the narrow window would draw a rule fencing off nothing — and on
-                // macOS, where the window controls are hidden, that rule would end the row.
-                .children(design::header_clock_visible(cx, chrome_width).then(|| {
-                    h_flex()
-                        .items_center()
-                        .gap(design::ui_px(cx, design::CHROME_GAP))
-                        .child(design::chrome_divider(cx, p))
-                        .child(crate::chrome::clock::header_clock(&backend, p, cx))
-                }))
                 .when(design::show_custom_window_controls(), |this| {
                     this.child(
                         MoonWindowFrame::main("terminal-header-controls", 0.0)
@@ -405,6 +409,162 @@ pub fn header(
                     )
                 }),
         )
+}
+
+/// The balance figure and the emulator/real flag of the header's scoped core.
+///
+/// Shared by the header and the Lite popup's previews, so a preview prints the very figure the
+/// header does. `scoped_core` must already be Overview-gated by the caller (see `header`).
+///
+/// Returns:
+///     The balance only when the store classifies it as usable, and the trade mode only when a
+///     settings snapshot exists — `None` must not render as Real.
+fn scoped_readouts(
+    b: &Backend,
+    scoped_core: Option<moon_core::session::CoreId>,
+) -> (Option<(BalanceState, f64, f64)>, Option<bool>) {
+    let core = scoped_core.and_then(|c| b.session.store().core(c));
+    let balance = core
+        .map(|cd| {
+            (
+                cd.balance_state(),
+                cd.assets.global.free_usdt,
+                cd.assets.global.total_usdt,
+            )
+        })
+        .filter(|(state, ..)| state.has_value());
+    let trade_emu = core
+        .and_then(|cd| cd.client_settings.as_ref())
+        .map(|cs| cs.emu_mode);
+    (balance, trade_emu)
+}
+
+/// Which of the header's right-hand readouts this frame draws.
+///
+/// ONE answer for the header that draws them and for `shell::ticker`, which positions the ticker
+/// popup by hand-summing everything that stands to the ticker's right: split, the popup would open
+/// under the wrong element the moment Lite hid the clock or the sleep cluster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AmbientShown {
+    /// The rate ticker: fits the window AND Lite draws it.
+    pub ticker: bool,
+    /// The sleep cluster: Lite draws it (width never takes it).
+    pub quiet: bool,
+    /// The clock: fits the window AND Lite draws it.
+    pub clock: bool,
+}
+
+impl AmbientShown {
+    /// Resolve the three for one frame.
+    ///
+    /// Args:
+    ///     lite: This frame's Lite view.
+    ///     chrome_width: Window width, for the width predicates of `design::window`.
+    ///     cx: Application context for the font-scaled thresholds.
+    pub(crate) fn of(lite: &LiteView, chrome_width: f32, cx: &App) -> Self {
+        Self {
+            ticker: design::ticker_visible(cx, chrome_width) && lite.shows(LiteControl::Ticker),
+            quiet: lite.shows(LiteControl::Quiet),
+            clock: design::header_clock_visible(cx, chrome_width) && lite.shows(LiteControl::Clock),
+        }
+    }
+}
+
+/// The header's right-hand readouts — rate ticker, sleep cluster, clock — with one rule between
+/// each pair that is drawn, and none before the first or after the last.
+///
+/// A divider belongs BETWEEN two drawn readouts rather than to either of them: with each readout
+/// carrying its own, hiding one in Lite left two rules side by side or one fencing off nothing.
+/// The arrangement in Full is unchanged — ticker, rule, sleep, rule, clock — and so is the one the
+/// width predicates leave on a narrow window.
+///
+/// Args:
+///     group: Group whose header is drawn.
+///     ticker_sel: Core and market the ticker reads.
+///     backend: Shared terminal state.
+///     shell: Shell owning the popups.
+///     quiet_settings_open: Whether the sleep popover is open.
+///     quiet_settings_content: Its lazily built content.
+///     lite: This frame's Lite view.
+///     chrome_width: Window width.
+///     p: Active palette.
+///     cx: Application context.
+///
+/// Returns:
+///     The readouts and their rules, in order.
+#[allow(clippy::too_many_arguments)]
+fn ambient_readouts(
+    group: &str,
+    ticker_sel: Option<(moon_core::session::CoreId, String)>,
+    backend: &Entity<Backend>,
+    shell: Entity<Shell>,
+    quiet_settings_open: bool,
+    quiet_settings_content: Option<AnyElement>,
+    lite: &LiteView,
+    chrome_width: f32,
+    p: MoonPalette,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let shown = AmbientShown::of(lite, chrome_width, cx);
+    let mut readouts: Vec<AnyElement> = Vec::with_capacity(3);
+    // Rate ticker (configurable): "1 BTC = 61 333$ 1h +0.1% 24h +2.0%". Its popup is positioned
+    // by hand in `shell::ticker` from the window's right edge inward, so it has to account for
+    // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock, the
+    // gaps, and the window controls. Move or resize anything in this cluster and that offset must
+    // follow; both read `AmbientShown`.
+    if shown.ticker {
+        readouts.push(lite.mark(
+            LiteControl::Ticker,
+            ticker_readout(
+                group.to_string(),
+                ticker_sel,
+                design::ticker_deltas_visible(cx, chrome_width),
+                backend,
+                shell.clone(),
+                p,
+                cx,
+            ),
+            cx,
+        ));
+    }
+    // Quiet mode ("sleep"): the toggle plus its settings gear, between the rate and the clock. It
+    // renders at an explicit width (`chrome::quiet::header_quiet_width`) that the ticker popup's
+    // offset reuses, so the two cannot drift.
+    if shown.quiet {
+        readouts.push(lite.mark(
+            LiteControl::Quiet,
+            crate::chrome::quiet::header_quiet_cluster(
+                backend,
+                shell,
+                quiet_settings_open,
+                quiet_settings_content,
+                p,
+                cx,
+            ),
+            cx,
+        ));
+    }
+    // The selected zone's clock with a city code or system abbreviation; clicking opens the
+    // picker. Its MoonPopover is anchored to this trigger, so unlike the ticker it needs no offset
+    // arithmetic. Last of the ambient readouts to yield space — by the width it goes, the ticker
+    // whose popup offset counts it is already gone. On macOS, where the window controls are
+    // hidden, a trailing rule here would end the row; joining rules only BETWEEN readouts is what
+    // prevents it.
+    if shown.clock {
+        readouts.push(lite.mark(
+            LiteControl::Clock,
+            crate::chrome::clock::header_clock(backend, p, cx),
+            cx,
+        ));
+    }
+    let mut row: Vec<AnyElement> = Vec::with_capacity(readouts.len() * 2);
+    for (index, readout) in readouts.into_iter().enumerate() {
+        if index > 0 {
+            row.push(design::chrome_divider(cx, p).into_any_element());
+        }
+        row.push(readout);
+    }
+    row
 }
 
 /// The header's one stretchable stretch: the manual-strategy cluster, then the drag spacer.

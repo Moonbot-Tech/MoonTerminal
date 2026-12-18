@@ -37,6 +37,7 @@ pub mod groups;
 pub mod hotkeys;
 pub mod lang;
 pub mod layout;
+pub mod lite;
 pub mod moonbot_import;
 pub mod news_tags;
 pub mod orders;
@@ -126,6 +127,7 @@ pub use layout::{
     TicksAxisLayout, TradeHistoryStyle, TradeKind, WindowLayout, WorkspaceMode,
     clamp_auto_workspace_rail_width, resolve_alert_duration_s, resolve_alert_repeat,
 };
+pub use lite::LiteCfg;
 pub use news_tags::NewsTagSettings;
 pub use orders::{LineStyle, OrdersStyle, OrdersStyleSet};
 pub use quiet::{QuietCfg, QuietWarnBypass};

@@ -58,19 +58,25 @@ impl Shell {
     /// The box is a flat `panel_high` frame under the Flat skin and MoonUI's popup surface under
     /// Facet, where the result list inside it gives up its own frame.
     ///
-    /// Both elements are `None` when the popup is closed or `chrome_width` hides the ticker trigger.
+    /// Both elements are `None` when the popup is closed or the header does not draw the ticker
+    /// trigger — `chrome_width` drops it, or Lite hides it.
     pub(super) fn ticker_popup_layers(
         &mut self,
         chrome_width: f32,
+        lite: &crate::chrome::lite::LiteView,
         p: MoonPalette,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
+        // The header's own answer for its right-hand readouts, so this popup and the header cannot
+        // disagree about what stands beside the ticker.
+        let shown = crate::chrome::terminal_chrome::AmbientShown::of(lite, chrome_width, cx);
         // Narrowing past the threshold takes the trigger away, so the open state has to go with it:
         // returning the layers as `None` while leaving the flag set means widening the window later
         // resurrects the popup — full-window dismiss layer and all — with no user action.
         // No `notify` needed: this frame renders nothing either way, and the flag only decides
         // subsequent frames.
-        if !design::ticker_visible(cx, chrome_width) {
+        // Lite hiding the ticker (or a «Show» flash ending) takes the trigger away the same way.
+        if !shown.ticker {
             self.ticker_popup_open = false;
             return (None, None);
         }
@@ -158,20 +164,26 @@ impl Shell {
         // assumed — and measured through the clock's own model, so a change to what it draws
         // cannot leave this arithmetic behind. `vline` is a fixed `px(1.0)` and is deliberately
         // NOT font-scaled, so the divider term stays raw.
-        // Right to left: window padding, the window controls, the clock, then the quiet-mode
-        // cluster with a divider on each side of it, then the ticker's own divider. The quiet
-        // cluster renders at exactly `header_quiet_width`, so this term is its layout width rather
-        // than an estimate of it.
-        let right = f32::from(design::ui_px(cx, design::HEADER_PAD_X))
-            + controls_w
-            + crate::chrome::clock::header_clock_width(&self.backend, cx)
-            + cluster_gap
-            + 1.0
-            + cluster_gap
-            + crate::chrome::quiet::header_quiet_width(cx)
-            + cluster_gap
-            + 1.0
-            + cluster_gap;
+        // Right to left: window padding, the window controls, then each readout the header draws
+        // to the ticker's right — the clock, the quiet-mode cluster — each with the rule and the
+        // two gaps that join it to its left-hand neighbour (`terminal_chrome::ambient_readouts`).
+        // A readout Lite hides contributes nothing, rule included. The quiet cluster renders at
+        // exactly `header_quiet_width`, so its term is its layout width rather than an estimate.
+        let joined = |width: f32| width + cluster_gap + 1.0 + cluster_gap;
+        let clock_w = if shown.clock {
+            joined(crate::chrome::clock::header_clock_width(&self.backend, cx))
+        } else {
+            0.0
+        };
+        let quiet_w = if shown.quiet {
+            joined(crate::chrome::quiet::header_quiet_width(cx))
+        } else {
+            0.0
+        };
+        // With nothing at all to its right the ticker meets the window controls across one gap,
+        // which `controls_w` already carries.
+        let right =
+            f32::from(design::ui_px(cx, design::HEADER_PAD_X)) + controls_w + clock_w + quiet_w;
         // Start below the drawn header, whatever height the font delta gives it, so the popup
         // never overlaps chrome.
         let top = design::header_height(cx);

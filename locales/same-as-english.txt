@@ -236,6 +236,9 @@ import.preview.caption.fixed_sell_slot: ru uk tr pt vi zh
 lines.name.stop: es tr pt
 lines.name.take_profit: es pt
 lines.name.trailing: es pt vi
+lite.control.screener: es pt
+lite.control.stop_loss: es pt
+lite.control.take_profit: es pt
 log.file: vi
 log.source.local: es pt
 news.lat.unit: es tr pt vi zh

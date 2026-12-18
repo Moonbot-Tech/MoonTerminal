@@ -1165,8 +1165,9 @@ fn leverage_presets_only_stage_values_until_apply() {
 fn toolbar_budget_includes_every_singleton_launcher() {
     let text = read_unsplit("controls/toolbar.rs");
     let budget = fn_body(&text, "fn row_fit(");
-    let toolbar = fn_body(&text, "pub fn toolbar(");
-    // Each launcher is described once, as a `LaunchTarget`, and drawn or folded from there.
+    // Each launcher is described once, as a `LaunchTarget`, in `launch_target` — shared by the row,
+    // the overflow menu and the Lite popup's preview — and drawn or folded from there.
+    let toolbar = fn_body(&text, "pub(super) fn launch_target(");
     let drawn = toolbar.matches("=> LaunchTarget {").count();
     assert_eq!(
         drawn, 5,
@@ -1187,6 +1188,9 @@ fn toolbar_budget_includes_every_singleton_launcher() {
 fn toolbar_orders_launchers_around_one_semantic_divider() {
     let text = read_unsplit("controls/toolbar.rs");
     let toolbar = code_only(fn_body(&text, "pub fn toolbar("));
+    // The descriptions (and their ids) live in `launch_target`, in row order; the draw sites and
+    // the dividers stay in `toolbar`.
+    let targets = code_only(fn_body(&text, "pub(super) fn launch_target("));
     let ids = [
         "toolbar-profit-monitor",
         "toolbar-screener",
@@ -1195,7 +1199,7 @@ fn toolbar_orders_launchers_around_one_semantic_divider() {
         "toolbar-settings",
     ];
     let positions = ids.map(|id| {
-        toolbar
+        targets
             .find(&format!("\"{id}\""))
             .unwrap_or_else(|| panic!("{id} launcher must remain present"))
     });

@@ -271,6 +271,16 @@ impl Render for Shell {
         self.reconcile_header_market_picker(cx);
         self.drain_core_settings_goto(window, cx);
 
+        // Lite: what this window draws this frame, resolved once for the header, the toolbar and
+        // the ticker popup's offset alike. A popup whose trigger it no longer draws closes here,
+        // before its content is built, and hands focus back like the Overview case above.
+        let lite = crate::chrome::lite::LiteView::resolve(
+            self.backend.read(cx),
+            window.window_handle(),
+            cx,
+        );
+        let strands_focus = self.reconcile_lite_hidden_popups(&lite, window, cx) || strands_focus;
+
         if strands_focus {
             window.blur();
         }
@@ -286,10 +296,14 @@ impl Render for Shell {
         let quiet_settings_content = self
             .quiet_settings_open
             .then(|| self.quiet_settings_content(p, cx));
+        // And for the Lite popup, whose previews are real controls and not free to build.
+        let lite_settings_content = self
+            .lite_settings_open
+            .then(|| self.lite_settings_content(p, cx));
 
         // Read the persisted header-ticker selection or its cached default without mutating Backend.
         let ticker_sel = self.backend.read(cx).header_ticker();
-        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(chrome_width, p, cx);
+        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(chrome_width, &lite, p, cx);
 
         // Track Main activity with a window-level listener so movement over widgets, panels, and
         // the chart still counts even when they block the root hitbox. Record activity only for an
@@ -398,6 +412,9 @@ impl Render for Shell {
                     core_settings_content,
                     self.quiet_settings_open,
                     quiet_settings_content,
+                    self.lite_settings_open,
+                    lite_settings_content,
+                    &lite,
                     self.strat_slot_menu,
                     self.strat_slots_open,
                     self.header_strat_room(),
@@ -423,6 +440,7 @@ impl Render for Shell {
                     toolbar_max_order,
                     &toolbar_quote,
                     chrome_width,
+                    &lite,
                     cx,
                 )
             }))

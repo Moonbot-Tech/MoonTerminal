@@ -1274,6 +1274,9 @@ pub fn apply(
         // Aimed at the cursor first, which `apply` has no view of: the caller routes it through
         // `fig_delete_or_cancel`.
         A::FigDelete => false,
+        // Lite: a size button that is not on screen must not size the next order, so its key is
+        // consumed and does nothing ("silent"), rather than passed on to whatever else binds it.
+        A::OrderSize(i) if !b.lite_size_slot_on_screen(i) => true,
         A::OrderSize(i) => {
             b.set_order_size_sel(group, i);
             b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1301,6 +1304,8 @@ pub fn apply(
             }
             None => false,
         },
+        // Lite: the sell-preset twin of the size gate above.
+        A::SellPreset(i) if !b.lite_sell_slot_on_screen(i) => true,
         A::SellPreset(i) => {
             if b.edit_group_exit(group, ClientSettingsEdit::SelectFixedSellSlot(i + 1)) {
                 b.order_size_rev = b.order_size_rev.wrapping_add(1);
