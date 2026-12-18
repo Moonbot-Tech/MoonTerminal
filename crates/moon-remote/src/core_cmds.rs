@@ -256,7 +256,7 @@ pub fn moonproto_key(
 /// The connection key in a `--moonProtoKey` reply. MoonBot 7.73 prints the bare packet, unlike
 /// the JSON its other commands answer with: a successful reply's last packet-shaped line is the
 /// key, whatever else stdout carries. Anything else — a JSON reply with `key`, the core's refusal,
-/// no reply at all — is read the way [`crate::core_new::mb`] reads a reply, which reports stderr
+/// no reply at all — is read the way [`crate::core_new::mb_within`] reads a reply, which reports stderr
 /// or the output's size. No error carries stdout: it is the secret.
 fn key_reply(exited_ok: bool, stdout: &str, stderr: &str) -> anyhow::Result<Zeroizing<String>> {
     let base64 = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');

@@ -134,9 +134,6 @@ windows = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     # AttachConsole: `moonterminal agent` typed in a console answers there (startup/ai_client.rs).
     "Win32_System_Console",
-    # ShutdownBlockReasonCreate, shown while cores stop at the end of a session
-    # (startup/session_end.rs).
-    "Win32_System_Shutdown",
     "Win32_System_Threading",
     # The CF_DIB clipboard format id.
     "Win32_System_Ole",

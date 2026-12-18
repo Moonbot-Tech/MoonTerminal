@@ -9,22 +9,20 @@
 //! told in a main window.
 //!
 //! Closing the terminal — its last main window, or the close the connect wizard asks for — leaves
-//! it in the tray instead of quitting when a core that lives without the terminal is up and the
-//! desktop really shows the icon ([`takes_over`]). Every window closes then, the way a Settings
-//! rebuild closes them, and the application stays (`QuitMode::Explicit`) with its sessions; the
-//! icon, "Open" or a second launch opens the main windows again where they were ([`show`]). Nothing
-//! is stopped or asked on the way into the tray: the terminal has not quit. "Quit" is the
-//! terminal's own quit (`quit_confirm::quit`): the cores that stop with the terminal stop, an open
-//! position on them is asked about in a main window opened for that, and the others run on as
-//! services. In every other case the close quits exactly as it does without the tray.
+//! it in the tray instead of quitting when a core on this computer is up and the desktop really
+//! shows the icon ([`takes_over`]). Every window closes then, the way a Settings rebuild closes
+//! them, and the application stays (`QuitMode::Explicit`) with its sessions; the icon, "Open" or a
+//! second launch opens the main windows again where they were ([`show`]). Nothing is stopped or
+//! asked on the way into the tray: the terminal has not quit. "Quit" is the terminal's own quit
+//! (`quit_confirm::quit`), and the cores run on as services. In every other case the close quits
+//! exactly as it does without the tray.
 //!
 //! What it shows changes only when a core's state does. The terminal's own changes of its cores and
 //! of the rows that lead to them move `LocalCores::revision`, which a backend notify brings here,
-//! and the system is asked about them at once; the system's own (a crash, a
-//! stop from the system's tools) are read every [`LOOK`] off the main thread while a core is
-//! installed, and not at all otherwise; so is whether each starts with the computer, which the
-//! system's tools may change too (`Backend::local_cores_reread`). The icon goes to the platform only when it differs from the
-//! one shown, and nothing here notifies a view: the tray never draws a frame.
+//! and the system is asked about them at once; the system's own (a crash, a stop from the system's
+//! tools) are read every [`LOOK`] off the main thread while a core is installed, and not at all
+//! otherwise. The icon goes to the platform only when it differs from the one shown, and nothing
+//! here notifies a view: the tray never draws a frame.
 
 #[cfg(test)]
 mod tests;
@@ -86,7 +84,6 @@ impl TrayCore {
         LocalCard {
             seen: self.seen.clone(),
             busy: self.local.busy,
-            stops: !self.local.lives_on,
         }
     }
 }
@@ -168,8 +165,6 @@ fn watch(backend: Entity<Backend>, cx: &mut App) {
                 return;
             }
             look_at(cx).await;
-            // Whether each lives on after the close may change outside the terminal too.
-            Backend::local_cores_reread(&backend, cx).await;
             cx.background_executor().timer(LOOK).await;
         }
     })
@@ -292,7 +287,7 @@ fn on_event(backend: &Entity<Backend>, event: &TrayIconEvent, cx: &mut App) {
         TrayIconEvent::Click | TrayIconEvent::DoubleClick => show(backend, cx),
         TrayIconEvent::MenuItem(id) => match id.as_ref() {
             OPEN => show(backend, cx),
-            QUIT => quit(backend, cx),
+            QUIT => crate::window::quit_confirm::quit(cx),
             id => match parse(id) {
                 Some((LocalAct::Stop, uid)) => ask_stop(backend, uid, cx),
                 Some((act, uid)) => start(backend, uid, act, cx),
@@ -326,15 +321,6 @@ fn ask_stop(backend: &Entity<Backend>, uid: u64, cx: &mut App) {
         // The menu offers a stop only for a core that runs.
         crate::settings::connections::ask_stop(backend, uid, false, window, cx);
     });
-}
-
-/// Quit the terminal as its own close does. With its windows closed, the cores that stop with it
-/// need a main window to ask about their positions in and to wait in, so it opens first.
-fn quit(backend: &Entity<Backend>, cx: &mut App) {
-    if hidden(cx) && backend.read(cx).local_cores_any() {
-        show(backend, cx);
-    }
-    crate::window::quit_confirm::quit(backend.clone(), cx);
 }
 
 /// Whether the terminal lives in the tray, every window closed.
@@ -374,14 +360,14 @@ pub(crate) fn show(backend: &Entity<Backend>, cx: &mut App) {
 }
 
 /// Whether closing the terminal now leaves it in the tray instead of quitting: a core on this
-/// computer that lives without the terminal is up, as far as the system last said, and the desktop
-/// shows the icon to come back through. Not while the terminal is quitting or stops its cores.
+/// computer is up, as far as the system last said, and the desktop shows the icon to come back
+/// through. Not while the terminal is quitting.
 pub(crate) fn takes_over(backend: &Entity<Backend>, cx: &App) -> bool {
     let Some(tray) = cx.try_global::<Tray>() else {
         return false;
     };
     let b = backend.read(cx);
-    if b.quitting || b.local_cores.leaving() || tray.shown.is_none() {
+    if b.quitting || tray.shown.is_none() {
         return false;
     }
     let cores = b.local_cores_shown();
@@ -390,27 +376,21 @@ pub(crate) fn takes_over(backend: &Entity<Backend>, cx: &App) -> bool {
         let mut known = known.filter(|known| known.local.core.dir() == local.core.dir());
         known.next().and_then(|known| known.seen.as_ref())
     };
-    let cores = cores
-        .iter()
-        .map(|local| (local.lives_on, local.busy, seen(local)));
+    let cores = cores.iter().map(|local| (local.busy, seen(local)));
     runs_on(cores) && cx.is_tray_icon_visible()
 }
 
-/// Whether a core that lives without the terminal is up among `cores`, each given as whether it
-/// lives on, what is being done with it, and what the system last said of it. One being stopped or
-/// removed is down already; one being started is up. Otherwise one not asked about yet, or one the
-/// system cannot tell of, counts as up: left running with no icon to show it is what the tray is
-/// for.
+/// Whether a core is up among `cores`, each given as what is being done with it and what the system
+/// last said of it. One being stopped or removed is down already; one being started is up.
+/// Otherwise one not asked about yet, or one the system cannot tell of, counts as up: left running
+/// with no icon to show it is what the tray is for.
 fn runs_on<'a>(
-    cores: impl IntoIterator<Item = (bool, Option<LocalAct>, Option<&'a Result<State, String>>)>,
+    cores: impl IntoIterator<Item = (Option<LocalAct>, Option<&'a Result<State, String>>)>,
 ) -> bool {
-    cores.into_iter().any(|(lives_on, busy, seen)| {
-        lives_on
-            && match busy {
-                Some(LocalAct::Stop | LocalAct::Remove) => false,
-                Some(LocalAct::Start | LocalAct::Restart) => true,
-                None => !matches!(seen, Some(Ok(State::Stopped))),
-            }
+    cores.into_iter().any(|(busy, seen)| match busy {
+        Some(LocalAct::Stop | LocalAct::Remove) => false,
+        Some(LocalAct::Start | LocalAct::Restart) => true,
+        None => !matches!(seen, Some(Ok(State::Stopped))),
     })
 }
 

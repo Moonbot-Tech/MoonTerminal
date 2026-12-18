@@ -23,7 +23,7 @@ fn an_ended_run_is_told_by_its_code() {
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn a_port_is_seen_with_its_owner() {
-    let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = socket.local_addr().unwrap().port();
     assert!(sys::udp_ports().unwrap().contains(&port));
     let own = Some(std::process::id());
@@ -50,138 +50,93 @@ fn glibc_is_compared_by_its_numbers() {
     assert_eq!(glibc_unfit(None), Some(Unfit::Glibc(None)));
 }
 
-/// The files of a Windows core, which the administrator's half makes; the service is the system's
-/// and is not made here.
+/// What Windows gives a core: Moonbot's installer, whose signature decides whether it runs, and
+/// the system's tools, whose command lines hold nothing of the terminal's but the port.
 #[cfg(windows)]
 mod windows {
-    use std::io::Write;
-
     use super::super::*;
-    use crate::config::target_from_key;
 
-    /// A zip of `files` (name, content).
-    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for (name, data) in files {
-            writer
-                .start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            writer.write_all(data).unwrap();
+    /// A core is found by its folder's name, and only by the name the installer gives it: a folder
+    /// a user named alike is not taken for one, and neither is port 0.
+    #[test]
+    fn a_core_folder_is_named_by_its_port() {
+        let port = |name: &str| sys::port_of(std::ffi::OsStr::new(name));
+        assert_eq!(port("MoonBotCore-5101"), Some(5101));
+        for other in [
+            "MoonBotCore-05101",
+            "MoonBotCore-0",
+            "MoonBotCore-70000",
+            "MoonBotCore-5101 (2)",
+            "moonbotcore-5101x",
+            "MoonBot",
+        ] {
+            assert_eq!(port(other), None, "{other}");
         }
-        writer.finish().unwrap().into_inner()
     }
 
-    /// `files` as a package file in `dir`.
-    fn package(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
-        let path = dir.join("package.zip");
-        std::fs::write(&path, zip_of(files)).unwrap();
-        path
-    }
-
-    /// `unpack` wraps the system's refusal in context; the named reasons must still be found.
+    /// The deletion runs as an administrator: its script is fixed text and the port. Mutation:
+    /// interpolate anything else (a folder from a record) and the check below fails.
     #[test]
-    fn a_full_disk_is_told_from_a_bad_archive() {
-        let full =
-            anyhow::Error::new(std::io::Error::from_raw_os_error(112)).context("write a.dll");
-        assert!(matches!(files::unpack_error(full), Error::DiskFull));
-        let cut = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::InvalidData));
-        assert!(matches!(files::unpack_error(cut), Error::BadPackage(_)));
+    fn the_deletion_names_nothing_but_the_port() {
+        let (a, b) = (sys::removal_script(5123), sys::removal_script(5177));
+        assert_eq!(a.replace("5123", "PORT"), b.replace("5177", "PORT"));
+        assert!(a.contains("'MoonBotCore-5123'"));
     }
 
+    /// `-EncodedCommand` takes standard base64 of UTF-16LE: a wrong padding is a script PowerShell
+    /// refuses, and the core stays.
     #[test]
-    fn an_installed_core_is_found_again_with_its_key_waiting() {
+    fn the_deletion_is_encoded_as_powershell_reads_it() {
+        assert_eq!(sys::base64(b""), "");
+        assert_eq!(sys::base64(b"f"), "Zg==");
+        assert_eq!(sys::base64(b"fo"), "Zm8=");
+        assert_eq!(sys::base64(b"foo"), "Zm9v");
+        assert_eq!(sys::base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(sys::base64(&[0xfb, 0xff]), "+/8=");
+    }
+
+    /// Only Moonbot's own signature in the file lets the installer run: a system tool, whose
+    /// signature sits in the system's catalog rather than in the file, is refused, and so is a
+    /// file with no signature.
+    #[test]
+    fn only_moonbots_signature_lets_the_installer_run() {
+        let tool = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("sc.exe");
+        assert!(!trust::signed_by_moonbot(&tool));
         let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("cores");
-        let package = package(scratch.path(), &[(PROGRAM, b"x")]);
-        let settings = zip_of(&[("BotConfig.bcfg", b"settings")]);
-
-        let (first, key) =
-            install_files(&root, Package::File(&package), Some(&settings), &[]).unwrap();
-        let (second, _) = install_files(&root, Package::File(&package), None, &[]).unwrap();
-        assert_eq!(installed(&root), [first.clone(), second.clone()]);
-        // Neither runs, so only the record of the first keeps its port from the second.
-        assert_ne!(first.port(), second.port());
-
-        let endpoint = target_from_key(&key, None).unwrap();
-        assert_eq!(endpoint.port, first.port());
-        assert!(!endpoint.localhost_fallback);
-        assert_eq!(
-            std::fs::read_to_string(first.dir().join(files::KEY_FILE)).unwrap(),
-            *key
-        );
-        assert_eq!(
-            std::fs::read(first.dir().join("BotConfig.bcfg")).unwrap(),
-            b"settings"
-        );
-        // No service was made for it: a stopped core, as one whose install was cut off.
-        assert_eq!(first.state().unwrap(), State::Stopped);
-
-        let dir = first.dir().to_path_buf();
-        remove_files(&dir).unwrap();
-        assert!(!dir.exists());
-        assert_eq!(installed(&root), [second]);
+        let plain = scratch.path().join("CoreSetup.exe");
+        std::fs::write(&plain, b"MZ not a program").unwrap();
+        assert!(!trust::signed_by_moonbot(&plain));
     }
 
+    /// Moonbot's own installer, where a copy of the published package was unpacked on this
+    /// machine; nothing is run. Skipped where there is none.
     #[test]
-    fn a_failed_install_leaves_nothing() {
-        let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("cores");
-        // The shape of an archive that was packed with its folder.
-        let nested = package(scratch.path(), &[("MoonBot/MoonBot.exe", b"x")]);
-        let refused = install_files(&root, Package::File(&nested), None, &[]);
-        assert!(matches!(refused, Err(Error::BadPackage(_))));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-    }
-
-    /// Nothing would check a download without its SHA-256: it is refused before it is fetched.
-    #[test]
-    fn a_download_needs_its_checksum() {
-        let scratch = tempfile::tempdir().unwrap();
-        let unchecked = Package::Url {
-            url: "https://example.invalid/MoonBot.zip",
-            sha256: None,
+    fn moonbots_installer_is_recognised_by_its_signature() {
+        let Some(setup) = std::env::var_os("MOON_TEST_CORESETUP").map(std::path::PathBuf::from)
+        else {
+            return;
         };
-        let refused = install_files(scratch.path(), unchecked, None, &[]);
-        assert!(matches!(refused, Err(Error::WrongChecksum)));
+        assert!(trust::signed_by_moonbot(&setup), "{}", setup.display());
     }
 
+    /// The package must carry the installer; nothing else is taken out of it.
     #[test]
-    fn a_cut_off_install_is_replaced_and_a_foreign_folder_is_not() {
-        let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("cores");
-        std::fs::create_dir_all(root.join("core-1")).unwrap();
-        std::fs::write(root.join("core-1").join("BotConfig.bcfg"), b"mine").unwrap();
-        std::fs::create_dir_all(root.join("core-2")).unwrap();
-        std::fs::write(root.join("core-2").join(MARKER), br#"{"port":null}"#).unwrap();
-        std::fs::write(root.join("core-2").join("half.dll"), b"x").unwrap();
-        assert!(installed(&root).is_empty());
-
-        let package = package(scratch.path(), &[(PROGRAM, b"x")]);
-        let (core, _) = install_files(&root, Package::File(&package), None, &[]).unwrap();
-        assert_eq!(core.dir(), root.join("core-2"));
-        assert!(!core.dir().join("half.dll").exists());
-        assert!(root.join("core-1").join("BotConfig.bcfg").exists());
-    }
-
-    /// A new key leads to its port, and the core is found there afterwards.
-    #[test]
-    fn a_new_key_moves_the_core() {
-        let scratch = tempfile::tempdir().unwrap();
-        let package = package(scratch.path(), &[(PROGRAM, b"x")]);
-        let (core, key) =
-            install_files(scratch.path(), Package::File(&package), None, &[]).unwrap();
-        let packet = ConnectionPacket::parse(&key).unwrap();
-        let moved = export(&packet.with_endpoint(Ipv4Addr::LOCALHOST, core.port() + 1)).unwrap();
-        write_key(core.dir(), &moved).unwrap();
-        assert_eq!(open(core.dir()).unwrap().port(), core.port() + 1);
-        assert_eq!(
-            std::fs::read_to_string(core.dir().join(files::KEY_FILE)).unwrap(),
-            *moved
-        );
-        assert!(matches!(
-            write_key(core.dir(), "not a key"),
-            Err(Error::BadKey)
-        ));
+    fn the_installer_is_taken_out_of_the_package() {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("MoonBot.exe", options).unwrap();
+        writer.write_all(b"core").unwrap();
+        writer.start_file("CoreSetup.exe", options).unwrap();
+        writer.write_all(b"setup").unwrap();
+        let zip = writer.finish().unwrap().into_inner();
+        assert_eq!(sys::setup_of(&zip).unwrap(), b"setup");
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        writer.start_file("MoonBot.exe", options).unwrap();
+        let without = writer.finish().unwrap().into_inner();
+        assert!(matches!(sys::setup_of(&without), Err(Error::BadPackage(_))));
     }
 }
 
@@ -216,7 +171,7 @@ mod linux {
         std::fs::write(planted.join(".moonterminal-move"), "5101\n").unwrap();
         for step in [
             &["key", "5102"][..],
-            &["autostart", "on"][..],
+            &["autostart", "off"][..],
             &["uninstall"][..],
         ] {
             let output = std::process::Command::new("/bin/sh")

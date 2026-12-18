@@ -7,8 +7,8 @@
 //! gives the core its system service `moonbot@<folder>.service`, the `mb` command, the core's own
 //! updates and its MoonProto restart, as a server has them. The same run lets the installing user
 //! start and stop that one service, and nothing more, without a password from then on (a polkit
-//! rule); a new key, the
-//! start with the computer and the deletion ask for the password again, as each is root's.
+//! rule); a new key, the end of its start with the computer (after a move to a server) and the
+//! deletion ask for the password again, as each is root's.
 //!
 //! The core's folder is root's, so the terminal keeps a record of each core it installed (its
 //! folder and port) in a folder of the user's own; [`installed`] reads those.
@@ -47,7 +47,7 @@ const PKEXEC_NOT_AUTHORIZED: i32 = 127;
 ///   command line once it has initialized, as on a server, and the polkit rule; prints `LOCAL_DIRECTORY=` and the core's JSON reply with
 ///   its key. A failure takes the core away again.
 /// - `key <dir> <port>` — the stopped core takes the key on stdin at its next start, at `port`.
-/// - `autostart <dir> on|off` — the service starts with the computer, or not.
+/// - `autostart <dir> off` — the service no longer starts with the computer.
 /// - `uninstall <dir>` — the server's `remove`, and the polkit rule.
 pub(super) const ADMIN: &str = r#"set -eu
 script=$1
@@ -131,7 +131,6 @@ key)
 autostart)
     ours "$1"
     case ${2:-} in
-    on) systemctl enable -- "$unit" >/dev/null 2>&1 ;;
     off) systemctl disable -- "$unit" >/dev/null 2>&1 ;;
     *) exit 2 ;;
     esac
@@ -194,9 +193,9 @@ pub(super) fn installed(root: &Path) -> Vec<LocalCore> {
     records.collect()
 }
 
-/// Where the records of the cores beside `core` are.
-pub(super) fn root_of(_core: &LocalCore) -> Option<PathBuf> {
-    Some(paths::local_cores_dir())
+/// Where the terminal's records of its cores are.
+pub(super) fn default_root() -> PathBuf {
+    paths::local_cores_dir()
 }
 
 /// Install a core as on a server, behind the administrator's password, and record it in `root`.
@@ -206,8 +205,8 @@ pub(super) fn install(
     package: Package<'_>,
     settings: Option<&[u8]>,
     reserved: &[u16],
-) -> Result<(LocalCore, Zeroizing<String>), Error> {
-    let Package::Url { url, .. } = package else {
+) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
+    let Package::Url(url) = package else {
         return Err(Error::BadPackage(
             "a Linux core is installed from its published package".into(),
         ));
@@ -234,7 +233,7 @@ pub(super) fn install(
             log::warn!("local core in {dir}: not removed after a failed install: {e}");
         }
     }
-    finished.map(|key| (core, key))
+    finished.map(|key| (core, Some(key)))
 }
 
 /// The key the installed `core` handed back in `said`, once the core is recorded in `root`.
@@ -254,11 +253,6 @@ fn finish_install(root: &Path, core: &LocalCore, said: &str) -> Result<Zeroizing
         .ok_or_else(|| Error::Local("the core did not hand back a connection key".into()))?;
     record(root, core)?;
     Ok(key)
-}
-
-/// No administrator's half to run here: on Linux it is a shell run by `pkexec`.
-pub(super) fn run_admin_if_asked() -> Option<i32> {
-    None
 }
 
 /// What the service manager says of the service of `core`.
@@ -296,8 +290,18 @@ pub(super) fn status(core: &LocalCore) -> io::Result<Status> {
     Ok(status)
 }
 
-/// Start the service of `core`. A program that does not run is told by [`status`] afterwards.
-pub(super) fn start(core: &LocalCore) -> io::Result<()> {
+/// Start the service of `core`, which the install let this user do. A program that does not run is
+/// told by [`status`] afterwards; one that is gone is [`Error::Blocked`].
+pub(super) fn start(core: &LocalCore) -> Result<(), Error> {
+    start_unit(core).map_err(|e| match e.kind() {
+        // It was there when the core was installed.
+        io::ErrorKind::NotFound => Error::Blocked(e.to_string()),
+        _ => super::reach_error(e),
+    })
+}
+
+/// Ask systemd to start the service of `core`.
+fn start_unit(core: &LocalCore) -> io::Result<()> {
     match systemctl(&["start", "--no-ask-password", "--", &unit(&core.dir)?]) {
         Ok(_) => Ok(()),
         Err(e) if status(core).is_ok_and(|status| status.failed.is_some()) => {
@@ -309,23 +313,18 @@ pub(super) fn start(core: &LocalCore) -> io::Result<()> {
 }
 
 /// Ask the service of `core` to stop, without waiting for it.
-pub(super) fn stop(core: &LocalCore) -> io::Result<()> {
-    let unit = unit(&core.dir)?;
-    systemctl(&["stop", "--no-block", "--no-ask-password", "--", &unit]).map(|_| ())
+pub(super) fn stop(core: &LocalCore) -> Result<(), Error> {
+    let stop = || -> io::Result<()> {
+        let unit = unit(&core.dir)?;
+        systemctl(&["stop", "--no-block", "--no-ask-password", "--", &unit]).map(|_| ())
+    };
+    stop().map_err(super::reach_error)
 }
 
-/// Whether the service of `core` starts with the computer.
-pub(super) fn starts_with_system(core: &LocalCore) -> io::Result<bool> {
-    // `is-enabled` answers `disabled` with a failure: read what it says either way.
-    let unit = unit(&core.dir)?;
-    let output = command(&["is-enabled", "--", &unit]).output()?;
-    Ok(String::from_utf8_lossy(&output.stdout).trim() == "enabled")
-}
-
-/// Let the service of `core` start with the computer, or not, behind the password.
-pub(super) fn set_starts_with_system(core: &LocalCore, on: bool) -> Result<(), Error> {
+/// Let the service of `core` no longer start with the computer, behind the password.
+pub(super) fn keep_down(core: &LocalCore) -> Result<(), Error> {
     let dir = path_text(&core.dir)?;
-    admin(&["autostart", dir, if on { "on" } else { "off" }], &[]).map(|_| ())
+    admin(&["autostart", dir, "off"], &[]).map(|_| ())
 }
 
 /// Leave `key` for the stopped `core`, behind the password, and record its port.

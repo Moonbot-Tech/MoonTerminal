@@ -16,9 +16,9 @@ pub(super) fn installed(_root: &Path) -> Vec<LocalCore> {
     Vec::new()
 }
 
-/// No root of cores here.
-pub(super) fn root_of(_core: &LocalCore) -> Option<PathBuf> {
-    None
+/// No root of cores here: the data folder's, which stays empty.
+pub(super) fn default_root() -> PathBuf {
+    crate::config::paths::local_cores_dir()
 }
 
 /// Not supported.
@@ -27,13 +27,8 @@ pub(super) fn install(
     _package: Package<'_>,
     _settings: Option<&[u8]>,
     _reserved: &[u16],
-) -> Result<(LocalCore, Zeroizing<String>), Error> {
+) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
     Err(Error::Unsupported)
-}
-
-/// No administrator's half here.
-pub(super) fn run_admin_if_asked() -> Option<i32> {
-    None
 }
 
 /// Not supported.
@@ -42,27 +37,17 @@ pub(super) fn status(_core: &LocalCore) -> io::Result<Status> {
 }
 
 /// Not supported.
-pub(super) fn start(_core: &LocalCore) -> io::Result<()> {
-    unsupported()
-}
-
-/// Not supported.
-pub(super) fn stop(_core: &LocalCore) -> io::Result<()> {
-    unsupported()
-}
-
-/// Not supported.
-pub(super) fn starts_with_system(_core: &LocalCore) -> io::Result<bool> {
-    unsupported()
-}
-
-/// Not supported.
-pub(super) fn set_starts_with_system(_core: &LocalCore, _on: bool) -> Result<(), Error> {
+pub(super) fn start(_core: &LocalCore) -> Result<(), Error> {
     Err(Error::Unsupported)
 }
 
 /// Not supported.
-pub(super) fn give_key(_core: &LocalCore, _key: &str) -> Result<(), Error> {
+pub(super) fn stop(_core: &LocalCore) -> Result<(), Error> {
+    Err(Error::Unsupported)
+}
+
+/// Not supported.
+pub(super) fn keep_down(_core: &LocalCore) -> Result<(), Error> {
     Err(Error::Unsupported)
 }
 

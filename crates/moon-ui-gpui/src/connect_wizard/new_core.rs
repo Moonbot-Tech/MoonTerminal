@@ -43,6 +43,8 @@ impl ConnectWizardView {
         let Some((phase, status, public_ip, port, uid, address, installed, can_pick)) = job else {
             return self.server_form_screen(cx);
         };
+        // A core on this computer has no server, provider firewall or firewall rule to speak of.
+        let local = self.job_local(cx);
         let _ = window;
         match phase {
             NewPhase::Probing => waiting(
@@ -90,7 +92,11 @@ impl ConnectWizardView {
             )
             .with_log(),
             NewPhase::Unreachable => Screen::new(t!("connect_wizard.unreachable.title"))
-                .sub(t!("connect_wizard.unreachable.sub", port = port))
+                .sub(if local {
+                    t!("connect_wizard.local.unreachable")
+                } else {
+                    t!("connect_wizard.unreachable.sub", port = port)
+                })
                 .left(self.remove_button(cx))
                 .right(
                     MoonButton::new("cw-reconnect")
@@ -126,12 +132,20 @@ impl ConnectWizardView {
             }
             NewPhase::Removing => waiting(
                 t!("connect_wizard.remove.title"),
-                t!("connect_wizard.remove.running"),
+                if local {
+                    t!("local_core.state.removing")
+                } else {
+                    t!("connect_wizard.remove.running")
+                },
                 cx,
             )
             .with_log(),
             NewPhase::Removed => Screen::new(t!("connect_wizard.remove.title"))
-                .sub(t!("connect_wizard.remove.done"))
+                .sub(if local {
+                    t!("connect_wizard.local.removed")
+                } else {
+                    t!("connect_wizard.remove.done")
+                })
                 .right(self.again_button(cx)),
             NewPhase::Failed { reason } => Screen::new(t!("connect_wizard.failed.title"))
                 .child(
@@ -415,7 +429,11 @@ impl ConnectWizardView {
     /// The exchange and its keys.
     fn keys_screen(&mut self, public_ip: &str, cx: &mut Context<Self>) -> Screen {
         Screen::new(t!("connect_wizard.keys.title"))
-            .sub(t!("connect_wizard.keys.sub"))
+            .sub(if self.job_local(cx) {
+                t!("connect_wizard.local.keys_sub")
+            } else {
+                t!("connect_wizard.keys.sub")
+            })
             .child(self.keys_form(public_ip, cx))
             .left(self.remove_button(cx))
             .right(self.send_keys_button(cx))
@@ -483,12 +501,14 @@ impl ConnectWizardView {
                 cx,
             ))
         };
+        let whitelist = if self.job_local(cx) {
+            t!("connect_wizard.local.whitelist")
+        } else {
+            t!("connect_wizard.keys.whitelist", ip = public_ip)
+        };
         let mut hints = v_flex()
             .gap(design::ui_px(cx, 4.0))
-            .child(note(
-                t!("connect_wizard.keys.whitelist", ip = public_ip),
-                cx,
-            ))
+            .child(note(whitelist, cx))
             .child(note(t!("connect_wizard.keys.rights"), cx));
         if let Some(ex) = &picked {
             if !ex.required_passphrase.is_empty() {
@@ -621,6 +641,7 @@ impl ConnectWizardView {
             Some(CoreState::LoginError) => t!("connect_wizard.stuck.login_title"),
             Some(CoreState::RegistrationError) => t!("connect_wizard.stuck.registration_title"),
             Some(CoreState::ActionRequired) => t!("connect_wizard.stuck.action_title"),
+            _ if self.job_local(cx) => t!("connect_wizard.local.stuck_title"),
             _ => t!("connect_wizard.stuck.title"),
         };
         let p = MoonPalette::active(cx);
@@ -629,7 +650,11 @@ impl ConnectWizardView {
             screen = screen.sub(if demo {
                 t!("connect_wizard.stuck.demo")
             } else {
-                t!("connect_wizard.stuck.sub")
+                if self.job_local(cx) {
+                    t!("connect_wizard.local.stuck_sub")
+                } else {
+                    t!("connect_wizard.stuck.sub")
+                }
             });
         }
         if let Some(status) = status {
@@ -665,7 +690,11 @@ impl ConnectWizardView {
                         .child(t!("connect_wizard.stuck.usually").to_string()),
                 )
                 .child(note(
-                    t!("connect_wizard.stuck.reason_ip", ip = public_ip),
+                    if self.job_local(cx) {
+                        t!("connect_wizard.local.reason_ip")
+                    } else {
+                        t!("connect_wizard.stuck.reason_ip", ip = public_ip)
+                    },
                     cx,
                 ))
                 .child(note(t!("connect_wizard.stuck.reason_rights"), cx))
@@ -711,7 +740,15 @@ impl ConnectWizardView {
         screen.with_log()
     }
 
-    /// "Remove the install": the core, its service and firewall rule leave the server.
+    /// Whether the install is of a core on this computer: its address is this computer's own, not
+    /// a server's the user can name for the exchange's whitelist.
+    fn job_local(&self, cx: &App) -> bool {
+        let job = self.backend.read(cx).core_new.as_ref();
+        job.is_some_and(|job| job.local)
+    }
+
+    /// "Remove the install": the core, its service and firewall rule leave the server; a core on
+    /// this computer is deleted with its service and folder.
     fn remove_button(&self, cx: &mut Context<Self>) -> AnyElement {
         MoonButton::new("cw-remove")
             .size(design::CONTROL_TIER)

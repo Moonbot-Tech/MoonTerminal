@@ -141,3 +141,46 @@ fn initialization_counts_only_on_the_picked_exchange() {
     assert!(initialized_on(&before, None));
     assert!(!initialized_on(&logging_in, None));
 }
+
+/// The pipe of a Windows core takes the same commands as `mb`, as one JSON object: the keys sit in
+/// it beside the command, and nothing else is added. Mutation: drop the comma join and the object
+/// no longer parses.
+#[test]
+fn a_channel_request_is_one_json_object_with_the_keys_in_it() {
+    let keys = ApiKeys::Pair {
+        api_key: Zeroizing::new("K".into()),
+        api_secret: Zeroizing::new("S".into()),
+    };
+    let sent: serde_json::Value = serde_json::from_slice(&Ask::SetApiKeys(&keys).json()).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"command": "set-api-keys", "api_key": "K", "api_secret": "S"})
+    );
+    let setup = Ask::SetupMoonproto {
+        host: Ipv4Addr::LOCALHOST,
+        port: 5101,
+    };
+    let sent: serde_json::Value = serde_json::from_slice(&setup.json()).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"command": "setup-moonproto", "host": "127.0.0.1", "port": 5101})
+    );
+}
+
+/// A refusal says the core's reason and never the reply as a whole, which may carry a key.
+#[test]
+fn a_channel_refusal_tells_the_reason_and_not_the_reply() {
+    let err = channel_reply(br#"{"ok":false,"error":"Core is busy","key":"SECRETPACKET"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Core is busy"), "{err}");
+    assert!(!err.contains("SECRETPACKET"), "{err}");
+    let cut = channel_reply(br#"{"ok":true,"key":"SECRETPACKET"#)
+        .unwrap_err()
+        .to_string();
+    assert!(!cut.contains("SECRETPACKET"), "{cut}");
+    assert_eq!(
+        channel_reply(br#"{"ok":true,"key":"K"}"#).unwrap()["key"],
+        "K"
+    );
+}

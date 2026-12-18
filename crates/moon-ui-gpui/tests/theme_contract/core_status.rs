@@ -28,10 +28,11 @@ fn core_status_bulk_updates_stay_queued_and_right_click_preserves_selection() {
     );
 }
 
-/// A core of this computer is a service of the system, and the terminal restarts it as one: a stop,
-/// then a start through the service manager (`backend::local_core`), the same on Windows and Linux.
-/// MoonProto's restart is the core's own and is not the same on every system, so such a core never
-/// gets it. Mutation: send it from a second place, or before the local cores are taken out.
+/// A core of this computer restarts the way `backend::local_core` decides
+/// (`local_core_restart_here`): on Linux its service is stopped and started, on Windows a connected
+/// core takes MoonProto's restart and one that is not connected its pipe's. The decision is taken
+/// before MoonProto's restart is sent, in the one place that sends it. Mutation: send it from a
+/// second place, or before the local cores are taken out.
 #[test]
 fn a_core_of_this_computer_is_never_restarted_over_moonproto() {
     let mut files = Vec::new();
@@ -53,7 +54,8 @@ fn a_core_of_this_computer_is_never_restarted_over_moonproto() {
     let restart = code_only(&read_src("panels/core_status/restart.rs"));
     let send = braced_body(&restart, "fn send_restarts(");
     assert!(
-        send.find(".local_core(").unwrap() < send.find(".restart_core_process(").unwrap(),
+        send.find(".local_core_restart_here(").unwrap()
+            < send.find(".restart_core_process(").unwrap(),
         "{send}"
     );
 }

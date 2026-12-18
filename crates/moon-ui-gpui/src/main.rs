@@ -760,11 +760,6 @@ fn main() -> anyhow::Result<()> {
     if let Some(code) = startup::ai_client::run_if_asked() {
         std::process::exit(code);
     }
-    // The administrator's half of a change to a core on this computer, which the terminal starts
-    // itself as after the system's prompt: it touches the core's service and folder alone.
-    if let Some(code) = moon_core::local_core::run_admin_if_asked() {
-        std::process::exit(code);
-    }
     // FIRST of the application itself, and at the base of the stack on purpose. `rust_i18n` builds its translation backend
     // once, lazily, on the first `t!()` — and its generated initializer materialises all ~2600 keys
     // in ONE stack frame, large enough that the `__chkstk` probe entering it faults outright when

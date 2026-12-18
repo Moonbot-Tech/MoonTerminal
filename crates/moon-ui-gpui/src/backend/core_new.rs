@@ -39,6 +39,8 @@ use rust_i18n::t;
 use zeroize::Zeroizing;
 
 pub(crate) use worker::{NewCommand, NewForm, close_password, swap_line};
+#[cfg(windows)]
+pub(super) use worker::{connect_on_settings_on, retry_on, set_keys_on};
 
 use crate::Backend;
 use crate::design;
@@ -153,7 +155,9 @@ pub(crate) struct NewJob {
 }
 
 impl NewJob {
-    /// An install onto this computer, carried out by `task`.
+    /// An install onto this computer, carried out by `task`: the Linux one, which needs no worker
+    /// thread.
+    #[cfg(not(windows))]
     pub(super) fn local(demo: bool, task: Task<()>) -> Self {
         Self {
             phase: NewPhase::Installing,
@@ -258,6 +262,13 @@ pub(super) enum Event {
     Removed,
     /// The install ended before anything was left on the server.
     Failed(String),
+    /// The core on this computer the install made, or the one it goes on with: the backend knows
+    /// it from now on, by its folder and port.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only the Windows install runs a worker")
+    )]
+    Local(moon_core::local_core::LocalCore),
 }
 
 impl Backend {
@@ -365,7 +376,7 @@ impl Backend {
     }
 
     /// Register the install's thread and drain its channel until it ends.
-    fn core_new_track(
+    pub(super) fn core_new_track(
         &mut self,
         phase: NewPhase,
         commands: Option<mpsc::Sender<NewCommand>>,
@@ -485,6 +496,11 @@ impl Backend {
                 log::warn!(target: CORE_MOVE_TARGET, "core install: step failed: {e}")
             }
             Event::Removed => log::info!(target: CORE_MOVE_TARGET, "core install: removed"),
+            Event::Local(core) => log::info!(
+                target: CORE_MOVE_TARGET,
+                "core install: the core on this computer is at port {}",
+                core.port()
+            ),
             Event::Failed(e) => log::warn!(target: CORE_MOVE_TARGET, "core install: failed: {e}"),
         }
         match event {
@@ -514,6 +530,10 @@ impl Backend {
                 };
             }
             Event::Exchanges(exchanges) => job.exchanges = exchanges,
+            Event::Local(core) => {
+                job.proto_port = core.port();
+                self.local_cores.keep(core);
+            }
             Event::OwnKeys => job.demo = false,
             Event::Key(key) => {
                 // A row that holds this key at this address is this core: a core restored from
@@ -531,9 +551,15 @@ impl Backend {
                             && crate::backend::core_cmds::core_host_port(s).as_ref() == Some(&here)
                     })
                     .map(|s| s.uid);
+                let (local, demo) = (job.local, job.demo);
                 let added = match (job.uid, job.dir.clone(), held) {
                     (Some(uid), _, _) => self.wizard_set_key(uid, &key, cx).map(|_| None),
                     (None, _, Some(uid)) => Ok(Some((uid, false))),
+                    (None, _, None) if local => {
+                        let base = crate::backend::local_core::row_name(demo);
+                        self.wizard_add_row(&base, &key, "", cx)
+                            .map(|uid| Some((uid, true)))
+                    }
                     (None, dir, None) => {
                         let dir = dir.unwrap_or_default();
                         let base = dir.rsplit('/').next().unwrap_or(&dir).to_owned();
@@ -594,6 +620,13 @@ impl Backend {
             Event::Removed => {
                 job.commands = None;
                 job.phase = NewPhase::Removed;
+                if job.local {
+                    let port = job.proto_port;
+                    self.local_cores.forget_port(port);
+                }
+                let Some(job) = self.core_new.as_mut() else {
+                    return;
+                };
                 // A row the user had before this install is theirs, not the install's.
                 if let Some(uid) = job.uid.take()
                     && !std::mem::take(&mut job.row_kept)

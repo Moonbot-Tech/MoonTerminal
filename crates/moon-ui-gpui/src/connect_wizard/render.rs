@@ -92,7 +92,7 @@ impl Render for ConnectWizardView {
         let chrome_width = f32::from(window.viewport_size().width);
         let screen = match self.branch {
             None => self.start_screen(cx),
-            Some(Branch::Local) => self.local_screen(cx),
+            Some(Branch::Local) => self.local_screen(window, cx),
             Some(Branch::NewCore) => self.new_core_screen(window, cx),
             Some(Branch::ByKey) => self.by_key_screen(cx),
             Some(Branch::Move) => self.move_screen(cx),

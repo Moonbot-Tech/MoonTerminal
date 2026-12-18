@@ -6,7 +6,9 @@
 //! command it sends cannot drift apart. The restart itself is moonproto
 //! `settings().request_core_restart()` behind `SessionManager::restart_core_process`; the row
 //! then shows the core as restarting until it is back (`CoreData::restart`). A core the terminal
-//! installed on this computer is stopped and started instead (`backend::local_core`).
+//! installed on this computer restarts through `backend::local_core` instead when that module says
+//! so: on Linux always (a stop and a start of its service), on Windows while it is not connected
+//! (its pipe).
 
 use std::rc::Rc;
 
@@ -102,7 +104,7 @@ fn send_restarts(
     let (local, remote): (Vec<_>, Vec<_>) = cores
         .iter()
         .zip(names)
-        .partition(|(core, _)| backend.read(app).local_core(**core).is_some());
+        .partition(|(core, _)| backend.read(app).local_core_restart_here(**core));
     backend.update(app, |b, cx| {
         for (core, _) in local {
             b.local_core_act(*core, LocalAct::Restart, asked_from, cx);

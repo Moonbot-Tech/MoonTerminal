@@ -6,35 +6,27 @@ use super::{menu_id, parse, runs_on};
 use crate::backend::local_core::LocalAct;
 
 /// Catches the close hiding the terminal with nothing left to watch, or quitting over a core that
-/// runs on unseen. A core that lives on counts unless it is being stopped or removed, or the system
-/// said it is stopped while nothing was being done with it; one that stops with the terminal never
-/// counts, whatever it does.
+/// runs on unseen. A core counts unless it is being stopped or removed, or the system said it is
+/// stopped while nothing was being done with it.
 #[test]
-fn the_tray_takes_over_only_for_a_core_that_lives_on_and_is_up() {
+fn the_tray_takes_over_only_for_a_core_that_is_up() {
     let stopped = Ok(State::Stopped);
     let running = Ok(State::Listening);
     let silent = Ok(State::NotListening);
     let unknown = Err("out of reach".to_owned());
 
-    assert!(runs_on([(true, None, Some(&running))]));
-    assert!(runs_on([(true, None, Some(&silent))]));
-    assert!(runs_on([(true, None, Some(&unknown))]));
-    assert!(runs_on([(true, None, None)]));
-    assert!(runs_on([
-        (true, None, Some(&stopped)),
-        (true, None, Some(&running))
-    ]));
+    assert!(runs_on([(None, Some(&running))]));
+    assert!(runs_on([(None, Some(&silent))]));
+    assert!(runs_on([(None, Some(&unknown))]));
+    assert!(runs_on([(None, None)]));
+    assert!(runs_on([(None, Some(&stopped)), (None, Some(&running))]));
     // Being started: up before the system says so.
-    assert!(runs_on([(true, Some(LocalAct::Start), Some(&stopped))]));
+    assert!(runs_on([(Some(LocalAct::Start), Some(&stopped))]));
 
-    assert!(!runs_on([(true, None, Some(&stopped))]));
+    assert!(!runs_on([(None, Some(&stopped))]));
     // Being stopped: down before the system says so.
-    assert!(!runs_on([(true, Some(LocalAct::Stop), Some(&running))]));
-    assert!(!runs_on([(true, Some(LocalAct::Remove), None)]));
-    assert!(!runs_on([
-        (false, None, Some(&running)),
-        (false, None, None)
-    ]));
+    assert!(!runs_on([(Some(LocalAct::Stop), Some(&running))]));
+    assert!(!runs_on([(Some(LocalAct::Remove), None)]));
     assert!(!runs_on(std::iter::empty()));
 }
 

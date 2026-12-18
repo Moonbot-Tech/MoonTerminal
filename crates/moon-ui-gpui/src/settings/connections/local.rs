@@ -39,8 +39,6 @@ pub(crate) struct LocalCard {
     pub(crate) seen: Option<Result<State, String>>,
     /// What is being done with it now.
     pub(crate) busy: Option<LocalAct>,
-    /// It stops with the terminal, rather than start with the computer and live without it.
-    pub(crate) stops: bool,
 }
 
 impl LocalCard {
@@ -121,7 +119,7 @@ impl LocalCard {
 }
 
 /// Name a few `coins`; a count beside them says how many there are.
-pub(crate) fn coins_text(coins: &[String]) -> String {
+fn coins_text(coins: &[String]) -> String {
     let mut text = coins[..coins.len().min(NAMED_COINS)].join(", ");
     if coins.len() > NAMED_COINS {
         text.push('…');
@@ -161,7 +159,6 @@ impl SettingsView {
             return None;
         };
         let (revision, busy) = (b.local_cores.revision, b.local_cores.busy(&core));
-        let stops = b.local_core_stops(uid).unwrap_or(false);
         if !self
             .local_watch
             .as_ref()
@@ -206,7 +203,7 @@ impl SettingsView {
             .local_watch
             .as_ref()
             .and_then(|watch| watch.seen.clone());
-        Some(LocalCard { seen, busy, stops })
+        Some(LocalCard { seen, busy })
     }
 
     /// The row of the selected core, when that core stands on this computer.
@@ -225,17 +222,6 @@ impl SettingsView {
         let asked_from = window.window_handle();
         self.backend
             .update(cx, |b, cx| b.local_core_act(uid, act, asked_from, cx));
-    }
-
-    /// Let the selected core on this computer stop with the terminal, or live without it. The
-    /// system asks for an administrator first.
-    pub(super) fn set_local_stops(&self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(uid) = self.selected_local(cx) else {
-            return;
-        };
-        let asked_from = window.window_handle();
-        self.backend
-            .update(cx, |b, cx| b.local_core_set_stops(uid, on, asked_from, cx));
     }
 
     /// Ask before stopping the selected core, naming what it holds.

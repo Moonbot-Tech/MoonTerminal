@@ -1,6 +1,5 @@
-//! A Moonbot core on this computer, always run as a service of the system: install it, give it a
-//! connection key, start and stop it, say whether it runs, and choose whether it lives with the
-//! terminal or with the computer.
+//! A Moonbot core on this computer, always run as a service of the system: install it, start and
+//! stop it, say whether it runs, and delete it.
 //!
 //! The core is Moonbot's console build: for Windows, and for Linux on x86-64 with glibc 2.38 or
 //! newer, the package a Linux server gets as well ([`unfit`] says why another Linux cannot run it).
@@ -10,29 +9,30 @@
 //!
 //! On Linux it is installed exactly as on a server, by the server's own install script run as root
 //! behind one `pkexec` prompt: the system unit `moonbot@<folder>.service`, its folder under root's
-//! home, `mb`, its updates and its MoonProto restart (`sys_linux.rs`). On Windows it is a real
-//! service under its own virtual account, with its files in `ProgramData` where only administrators
-//! and that account may write (`sys.rs`). Either way the install, a new key, the choice below and
-//! the deletion each ask for an administrator once, while its start and stop are given to the user
-//! who installed it. What says that a core runs is the service manager, never a remembered
-//! process: a terminal that crashed or is being updated finds the core as it left it.
+//! home, `mb`, its updates and its MoonProto restart (`sys_linux.rs`). The install lets the user
+//! who installed it start and stop it without a password from then on.
 //!
-//! Each core either starts with the computer and lives on without the terminal (the default, as an
-//! install leaves it), or stops with the terminal and does not start with the computer
-//! ([`LocalCore::stops_with_terminal`]). The terminal starts its cores when it starts in both
-//! cases.
+//! On Windows it is the service `MoonBotCore-<port>` that Moonbot's own signed installer
+//! (`CoreSetup.exe`, in the core's package) makes in `%ProgramFiles%\MoonBotCore-<port>`: the
+//! terminal checks the installer's signature and runs it, and the installer asks Windows for the
+//! administrator itself (`sys.rs`). Its name is its MoonProto port. A start, a stop and the
+//! deletion each go through one administrator's prompt and the system's own tools; its status
+//! needs none, and neither does its command channel, a named pipe open to the user who installed
+//! it (`pipe.rs`), through which the connect wizard gives it its exchange and keys.
+//!
+//! Either way the core starts with the computer and lives on without the terminal: nothing here
+//! stops it unless the user asks. What says that a core runs is the service manager, never a
+//! remembered process: a terminal that crashed or is being updated finds the core as it left it.
 //!
 //! # A stop is asked for, never forced
 //!
 //! [`LocalCore::stop`] asks the service manager to stop the core, which tells it to close as the
 //! user closing Moonbot would, and waits for it to end. A core that does not end in two minutes is
 //! reported as [`Error::StillRunning`]; Windows lets it go on running, and Linux, like the service on
-//! a server, ends it then. The terminal restarts a local core with [`LocalCore::stop`] and
-//! [`LocalCore::start`], the same on both systems.
+//! a server, ends it then.
 //!
 //! Every call blocks, some of them for a minute or two: use a worker thread.
 
-use std::net::Ipv4Addr;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -40,10 +40,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+#[cfg(target_os = "linux")]
 use crate::core_move::key_packet::ConnectionPacket;
 
 #[cfg(windows)]
-mod files;
+mod pipe;
 #[cfg(windows)]
 mod sys;
 #[cfg(target_os = "linux")]
@@ -53,7 +54,7 @@ mod sys;
 #[path = "local_core/sys_other.rs"]
 mod sys;
 #[cfg(windows)]
-use files::{install_files, remove_files, write_key};
+mod trust;
 
 /// The core's program at the root of its package and folder.
 #[cfg(windows)]
@@ -64,8 +65,6 @@ const PROGRAM: &str = "MoonBot";
 /// The oldest glibc the Linux core runs on, as the install on a server requires it.
 #[cfg(target_os = "linux")]
 const GLIBC: (u32, u32) = (2, 38);
-/// Our file in a core's folder: what says that the folder is ours to start, change and delete.
-const MARKER: &str = "moonterminal-core.json";
 /// Ports offered to a core's MoonProto server. Clear of the ones a core opens besides it: 1999, and
 /// the first free one from 2001, 2300 and 5200 on, a hundred each.
 const PORTS: RangeInclusive<u16> = 5101..=5199;
@@ -80,19 +79,15 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often a starting or stopping core is looked at.
 const POLL: Duration = Duration::from_millis(250);
 
-/// Where a core's program comes from: for Windows a ZIP with `MoonBot.exe` at its root, for Linux
-/// the package a server installs, which the server's own install script fetches and checks by the
-/// `SHA256SUMS` it carries.
+/// Where a core's program comes from.
 #[derive(Clone, Copy, Debug)]
 pub enum Package<'a> {
-    /// An archive on this computer; Windows only.
+    /// A Windows package on this computer, for development; Linux refuses it.
     File(&'a Path),
-    /// An archive to download over https, with the SHA-256 it must have. Windows refuses one
-    /// without; Linux takes none, as the server does.
-    Url {
-        url: &'a str,
-        sha256: Option<[u8; 32]>,
-    },
+    /// The published package, downloaded over https. On Windows the terminal computes its SHA-256,
+    /// and the installer inside checks the archive by it once it runs as the administrator; on
+    /// Linux the server's own install script fetches it and checks its `SHA256SUMS`.
+    Url(&'a str),
 }
 
 /// Why this Linux computer cannot run the core, which is built for x86-64 and glibc 2.38 on, and
@@ -153,13 +148,6 @@ enum Holder {
     Other,
 }
 
-/// What [`MARKER`] holds.
-#[derive(Serialize, Deserialize)]
-struct Marker {
-    /// The MoonProto port the core was given; `None` while its folder is still being filled.
-    port: Option<u16>,
-}
-
 /// Why something could not be done with a local core. The variant is what a caller words for the
 /// user; the text inside is detail in the language of whoever produced it. No variant carries a
 /// connection key.
@@ -176,10 +164,14 @@ pub enum Error {
     Unfit(Unfit),
     /// The package could not be downloaded.
     Download(String),
-    /// The package is not the one the caller asked for: its SHA-256 differs.
-    WrongChecksum,
     /// The package, or the settings archive, is not what a core can be made of.
     BadPackage(String),
+    /// The installer in the Windows package is not signed by Moonbot: it was not run.
+    Unsigned,
+    /// Moonbot's Windows installer ended with this code instead of a running service: 5 without
+    /// the administrator's rights, 183 when the core's folder exists already, 87 for arguments it
+    /// refused, 1 for a failure of its own. A refused prompt is [`Error::Declined`].
+    Setup(u32),
     /// No room for the core's files.
     DiskFull,
     /// An antivirus or a policy of this computer refused the core's program, or removed it; on
@@ -187,8 +179,9 @@ pub enum Error {
     Blocked(String),
     /// Every port offered to a core is taken.
     NoFreePort,
-    /// Another program has the core's port. The core itself may be running: stop it, give it
-    /// another port with [`LocalCore::move_port`] and start it again.
+    /// Another program has the core's port. The core itself may be running: on Linux stop it, give
+    /// it another port with [`LocalCore::move_port`] and start it again; a Windows core's port is
+    /// its service's name and cannot move.
     PortTaken(u16),
     /// The core could not open its settings or its folder, and ended.
     ConfigRefused,
@@ -225,8 +218,9 @@ impl std::fmt::Display for Error {
                 found.as_deref().unwrap_or("none")
             ),
             Self::Download(text) => write!(f, "the core was not downloaded: {text}"),
-            Self::WrongChecksum => f.write_str("the core's package has another checksum"),
             Self::BadPackage(text) => write!(f, "not a core's package: {text}"),
+            Self::Unsigned => f.write_str("the core's installer is not signed by Moonbot"),
+            Self::Setup(code) => write!(f, "the core's installer ended with code {code}"),
             Self::DiskFull => f.write_str("the disk is full"),
             Self::Blocked(text) => write!(f, "{PROGRAM} was blocked or removed: {text}"),
             Self::NoFreePort => write!(f, "no free UDP port in {PORTS:?}"),
@@ -274,38 +268,37 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// Every core installed from `root`, by folder. On Windows `root` holds the cores; on Linux it
-/// holds the terminal's record of each, as a core's own folder is root's.
+/// Where this system's cores are found: on Windows the folder of programs, which holds each
+/// core's `MoonBotCore-<port>`; on Linux a folder of the user's own with the terminal's record of
+/// each, as a core's own folder is root's.
+pub fn root() -> PathBuf {
+    sys::default_root()
+}
+
+/// Every core installed from `root`, by folder.
 pub fn installed(root: &Path) -> Vec<LocalCore> {
     let mut cores = sys::installed(root);
     cores.sort_by(|a, b| a.dir.cmp(&b.dir));
     cores
 }
 
-/// The core whose marker is in `dir`, or `None` for a folder this module did not fill or record.
-pub fn open(dir: &Path) -> Option<LocalCore> {
-    Some(LocalCore {
-        dir: dir.to_path_buf(),
-        port: read_marker(dir)?.port?,
-    })
-}
-
-/// Install a core and register its service, starting with the computer, and return it with the key
-/// a terminal connects to it with. Asks for an administrator once. A Windows core is returned
-/// stopped; a Linux one, installed as on a server, already runs.
+/// Install a core as a service starting with the computer, at a port of [`PORTS`] that no core
+/// installed from `root` has and that is not `reserved` (ports nothing has now, which a row of the
+/// settings leads to). Asks for an administrator once. The core runs once this returns.
 ///
-/// `root` is where the Windows core's folder goes, or where the Linux one is recorded. `settings` is
-/// a ZIP with `BotConfig.bcfg` and its companions at their paths inside the core's folder, such as
-/// `moon_remote::core_new::DEMO_SETTINGS`; without it the core starts on its own defaults, with no
-/// exchange keys. `reserved` are ports it must not get though nothing has them now. A failure
-/// leaves nothing behind; when the Linux install fails after the core was made, that takes one
-/// more prompt, and refusing it leaves the core installed (logged).
+/// `settings` is a ZIP with `BotConfig.bcfg` and its companions at their paths inside the core's
+/// folder, such as `moon_remote::core_new::DEMO_SETTINGS`; without it the core starts on its own
+/// defaults, with no exchange keys.
+///
+/// Returns:
+///     The core and, on Linux, the connection key its install handed back. A Windows core hands
+///     its key over its command channel ([`LocalCore::ask`]) once its exchange is chosen.
 pub fn install(
     root: &Path,
     package: Package<'_>,
     settings: Option<&[u8]>,
     reserved: &[u16],
-) -> Result<(LocalCore, Zeroizing<String>), Error> {
+) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
     if cfg!(not(any(windows, target_os = "linux"))) {
         return Err(Error::Unsupported);
     }
@@ -314,16 +307,6 @@ pub fn install(
         return Err(Error::Unfit(unfit));
     }
     sys::install(root, package, settings, reserved)
-}
-
-/// Run as the administrator's half of a change to a core when the command line asks for it: the
-/// terminal starts itself so on Windows, through the system's prompt, for the steps a user may not
-/// take alone. Call first in `main`.
-///
-/// Returns:
-///     The exit code, or `None` for every other launch and on every other system.
-pub fn run_admin_if_asked() -> Option<i32> {
-    sys::run_admin_if_asked()
 }
 
 /// Why this computer cannot run the core of its system: `None` when it can, and wherever the
@@ -378,6 +361,12 @@ fn glibc_unfit(found: Option<&str>) -> Option<Unfit> {
 }
 
 impl LocalCore {
+    /// A core recorded at `dir` and `port`, for the tests of the crates that show cores.
+    #[cfg(feature = "test-support")]
+    pub fn fixture(dir: PathBuf, port: u16) -> Self {
+        Self { dir, port }
+    }
+
     /// The core's folder: its program, settings, databases and logs, exchange keys among them.
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -401,7 +390,8 @@ impl LocalCore {
     }
 
     /// Start the core's service and wait until its MoonProto port is open. A core that already runs
-    /// is only waited for; one that is stopping is let stop first.
+    /// is only waited for; one that is stopping is let stop first. On Windows this asks for an
+    /// administrator.
     pub fn start(&self) -> Result<(), Error> {
         let mut status = self.status()?;
         if status.stopping {
@@ -411,12 +401,113 @@ impl LocalCore {
             if sys::port_holder(self.port, None)? != Holder::Free {
                 return Err(Error::PortTaken(self.port));
             }
-            sys::start(self).map_err(|e| match e.kind() {
-                // It was there when the core was installed.
-                std::io::ErrorKind::NotFound => Error::Blocked(e.to_string()),
-                _ => reach_error(e),
-            })?;
+            sys::start(self)?;
         }
+        self.wait_listening()
+    }
+
+    /// Ask the core's service to stop and wait until it has. A stopped core is fine. On Windows
+    /// this asks for an administrator.
+    ///
+    /// The core cancels its entry orders, if its settings say so, and saves, as when the user closes
+    /// Moonbot, and it obeys with a position open too: ask the user first.
+    pub fn stop(&self) -> Result<(), Error> {
+        if !self.status()?.up {
+            return Ok(());
+        }
+        sys::stop(self)?;
+        self.wait_down(STOP_TIMEOUT).map(|_| ())
+    }
+
+    /// Restart the core and wait until its MoonProto port is open again. Windows asks the core over
+    /// its command channel, which needs no administrator; Linux stops and starts its service, which
+    /// the install let this user do.
+    pub fn restart(&self) -> Result<(), Error> {
+        #[cfg(windows)]
+        {
+            let before = self.status()?.pid;
+            // A core may end before its answer is whole: whether it restarts is read from its
+            // service and its port, as for any restart.
+            let asked = self.ask(br#"{"command":"restart"}"#, pipe::COMMAND_TIMEOUT);
+            let seen = self.wait_restarted(before);
+            if let Err(e) = asked {
+                if !seen {
+                    return Err(e);
+                }
+                log::info!(
+                    "local core at {}: restarting, its pipe closed: {e}",
+                    self.port
+                );
+            }
+            self.wait_listening()
+        }
+        #[cfg(not(windows))]
+        {
+            self.stop()?;
+            self.start()
+        }
+    }
+
+    /// Send `request`, one JSON command, over the core's command channel and return its reply:
+    /// the named pipe of its process, which the core opens to the user who installed it. Waits up
+    /// to `timeout` for a core that is starting or busy with another command.
+    #[cfg(windows)]
+    pub fn ask(&self, request: &[u8], timeout: Duration) -> Result<Zeroizing<Vec<u8>>, Error> {
+        pipe::ask(self.port, request, timeout)
+    }
+
+    /// Let the core no longer start with the computer, as once it was moved to a server: its copy
+    /// there trades on the same account. This asks for an administrator. Starting it again by hand
+    /// does not bring the start with the computer back.
+    pub fn keep_down(&self) -> Result<(), Error> {
+        sys::keep_down(self)
+    }
+
+    /// Give a stopped core a free port in place of one another program took. `key` is the key the
+    /// terminal has for it; the one returned differs only in the port and replaces it. `reserved` as
+    /// in [`install`]. This asks for an administrator: the core's folder is not the user's to write.
+    #[cfg(target_os = "linux")]
+    pub fn move_port(&mut self, key: &str, reserved: &[u16]) -> Result<Zeroizing<String>, Error> {
+        self.require_stopped()?;
+        let packet = ConnectionPacket::parse(key).ok_or(Error::BadKey)?;
+        let port = free_port(Some(&sys::default_root()), reserved)?;
+        let packet = packet.with_endpoint(std::net::Ipv4Addr::LOCALHOST, port);
+        let key = packet
+            .export()
+            .map(Zeroizing::new)
+            .map_err(|e| Error::Local(format!("{e:#}")))?;
+        sys::give_key(self, &key)?;
+        self.port = port;
+        Ok(key)
+    }
+
+    /// Give a stopped core `key` with the port in it, undoing a [`Self::move_port`] whose key could
+    /// not be recorded. This asks for an administrator, as that does.
+    #[cfg(target_os = "linux")]
+    pub fn take_key(&mut self, key: &str) -> Result<(), Error> {
+        self.require_stopped()?;
+        let packet = ConnectionPacket::parse(key).ok_or(Error::BadKey)?;
+        sys::give_key(self, key)?;
+        self.port = packet.port;
+        Ok(())
+    }
+
+    /// Stop the core and delete it with its service and everything in its folder, settings,
+    /// exchange keys and trade history included. This asks for an administrator: on Windows once,
+    /// for the stop and the deletion together.
+    pub fn remove(self) -> Result<(), Error> {
+        #[cfg(not(windows))]
+        self.stop()?;
+        sys::uninstall(&self)
+    }
+
+    /// What the service manager says of the core's service now.
+    fn status(&self) -> Result<Status, Error> {
+        sys::status(self).map_err(reach_error)
+    }
+
+    /// Wait until the started core's MoonProto port is open, or say why it is not.
+    fn wait_listening(&self) -> Result<(), Error> {
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
             let status = self.status()?;
@@ -428,7 +519,8 @@ impl LocalCore {
             }
             match sys::port_holder(self.port, status.pid)? {
                 Holder::Free => {}
-                Holder::Core => return Ok(()),
+                Holder::Core if !status.stopping => return Ok(()),
+                Holder::Core => {}
                 Holder::Other => return Err(Error::PortTaken(self.port)),
             }
             if Instant::now() >= deadline {
@@ -438,66 +530,24 @@ impl LocalCore {
         }
     }
 
-    /// Ask the core's service to stop and wait until it has. A stopped core is fine.
-    ///
-    /// The core cancels its entry orders, if its settings say so, and saves, as when the user closes
-    /// Moonbot, and it obeys with a position open too: ask the user first, or send the request
-    /// MoonProto has for this (`core_move::old_core::request_stop`), which a core with active sell
-    /// orders refuses.
-    pub fn stop(&self) -> Result<(), Error> {
-        if !self.status()?.up {
-            return Ok(());
+    /// Wait, a while at most, for a restart asked of the core to show: its process is another one,
+    /// is stopping, or its port is closed. Returns whether it showed: a core that restarts within
+    /// its own process shows none of it, and is waited for no longer.
+    #[cfg(windows)]
+    fn wait_restarted(&self, before: Option<u32>) -> bool {
+        let deadline = Instant::now() + pipe::RESTART_SEEN;
+        while Instant::now() < deadline {
+            let restarted = self.status().is_ok_and(|now| {
+                now.pid != before
+                    || now.stopping
+                    || sys::port_holder(self.port, now.pid).is_ok_and(|h| h != Holder::Core)
+            });
+            if restarted {
+                return true;
+            }
+            std::thread::sleep(POLL);
         }
-        sys::stop(self).map_err(reach_error)?;
-        self.wait_down(STOP_TIMEOUT).map(|_| ())
-    }
-
-    /// Whether the core stops with the terminal, and therefore does not start with the computer.
-    /// Asked of the service manager, the one place this is kept.
-    pub fn stops_with_terminal(&self) -> Result<bool, Error> {
-        Ok(!sys::starts_with_system(self).map_err(reach_error)?)
-    }
-
-    /// Let the core stop with the terminal and not start with the computer (`on`), or start with the
-    /// computer and live without the terminal. This asks for an administrator.
-    pub fn set_stops_with_terminal(&self, on: bool) -> Result<(), Error> {
-        sys::set_starts_with_system(self, !on)
-    }
-
-    /// Give a stopped core a free port in place of one another program took. `key` is the key the
-    /// terminal has for it; the one returned differs only in the port and replaces it. `reserved` as
-    /// in [`install`]. This asks for an administrator: the core's folder is not the user's to write.
-    pub fn move_port(&mut self, key: &str, reserved: &[u16]) -> Result<Zeroizing<String>, Error> {
-        self.require_stopped()?;
-        let packet = ConnectionPacket::parse(key).ok_or(Error::BadKey)?;
-        let port = free_port(sys::root_of(self).as_deref(), reserved)?;
-        let packet = packet.with_endpoint(Ipv4Addr::LOCALHOST, port);
-        let key = export(&packet)?;
-        sys::give_key(self, &key)?;
-        self.port = port;
-        Ok(key)
-    }
-
-    /// Give a stopped core `key` with the port in it, undoing a [`Self::move_port`] whose key could
-    /// not be recorded. This asks for an administrator, as that does.
-    pub fn take_key(&mut self, key: &str) -> Result<(), Error> {
-        self.require_stopped()?;
-        let packet = ConnectionPacket::parse(key).ok_or(Error::BadKey)?;
-        sys::give_key(self, key)?;
-        self.port = packet.port;
-        Ok(())
-    }
-
-    /// Delete a stopped core with its service and everything in its folder, settings, exchange keys
-    /// and trade history included. This asks for an administrator.
-    pub fn uninstall(self) -> Result<(), Error> {
-        self.require_stopped()?;
-        sys::uninstall(&self)
-    }
-
-    /// What the service manager says of the core's service now.
-    fn status(&self) -> Result<Status, Error> {
-        sys::status(self).map_err(reach_error)
+        false
     }
 
     /// Wait up to `timeout` for the service to be stopped; the status it ends in.
@@ -516,6 +566,7 @@ impl LocalCore {
     }
 
     /// Refuse while the core runs.
+    #[cfg(target_os = "linux")]
     fn require_stopped(&self) -> Result<(), Error> {
         match self.status()?.up {
             true => Err(Error::StillRunning),
@@ -531,14 +582,6 @@ fn ended(code: u32) -> Error {
         code if Some(code) == sys::EXIT_EXEC => Error::Blocked(format!("exit code {code}")),
         code => Error::Exited(code),
     }
-}
-
-/// `packet` as the text of a key.
-fn export(packet: &ConnectionPacket) -> Result<Zeroizing<String>, Error> {
-    packet
-        .export()
-        .map(Zeroizing::new)
-        .map_err(|e| Error::Local(format!("{e:#}")))
 }
 
 /// A port of [`PORTS`] that no program has now, no core installed from `root` was given, and is not
@@ -565,11 +608,6 @@ fn reach_error(e: std::io::Error) -> Error {
         std::io::ErrorKind::PermissionDenied => Error::OutOfReach,
         _ => e.into(),
     }
-}
-
-/// Read the marker of `dir`; `None` when there is none or it is not ours.
-fn read_marker(dir: &Path) -> Option<Marker> {
-    serde_json::from_slice(&std::fs::read(dir.join(MARKER)).ok()?).ok()
 }
 
 #[cfg(test)]
