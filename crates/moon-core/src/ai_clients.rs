@@ -223,7 +223,8 @@ impl Client {
             Link::ClaudeCode(code) => code.disconnect(server),
             Link::Configured(app) => app.disconnect(server),
             Link::ClaudeDesktop(_) | Link::ByHand => Err(Error::Local(format!(
-                "{SERVER_NAME} is removed in the settings of {}",
+                "{} is removed in the settings of {}",
+                server.name,
                 self.app.name()
             ))),
         }
@@ -233,6 +234,8 @@ impl Client {
 /// The program a client starts to reach the MCP server over stdio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerCommand {
+    /// Each host owns its own client registration, even if both are installed.
+    name: &'static str,
     /// Absolute path of the executable.
     program: String,
     /// Its arguments.
@@ -250,9 +253,17 @@ impl ServerCommand {
             .filter(|_| program.is_absolute())
             .ok_or_else(|| Error::UnusablePath(program.to_path_buf()))?;
         Ok(Self {
+            name: SERVER_NAME,
             program: text.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         })
+    }
+
+    /// Register Classic alongside MoonTerminal without taking over the terminal's entry.
+    pub fn classic(program: &Path) -> Result<Self, Error> {
+        let mut server = Self::new(program, &["classic-stdio"])?;
+        server.name = "MoonBotClassic";
+        Ok(server)
     }
 
     /// The executable, for an application that asks for it in a field of its own.
@@ -269,7 +280,7 @@ impl ServerCommand {
     pub fn mcp_servers_json(&self) -> String {
         format!(
             "{:#}",
-            json!({ "mcpServers": { SERVER_NAME: self.entry() } })
+            json!({ "mcpServers": { (self.name): self.entry() } })
         )
     }
 
@@ -289,7 +300,8 @@ fn whose(program: &str, server: &ServerCommand) -> Registration {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         _ => false,
     };
-    if same_name {
+    // A second Classic folder cannot redirect an existing client's trading access.
+    if same_name && server.name == SERVER_NAME {
         Registration::Elsewhere(program.to_owned())
     } else {
         Registration::Foreign
@@ -345,7 +357,7 @@ impl std::fmt::Display for Error {
                     path.display()
                 )
             }
-            Self::NameTaken => write!(f, "another server is registered as {SERVER_NAME}"),
+            Self::NameTaken => write!(f, "another server is already registered under this name"),
             Self::TimedOut => f.write_str("the client did not answer in time"),
             Self::Refused(text) => write!(f, "the client refused: {text}"),
             Self::Local(text) => f.write_str(text),

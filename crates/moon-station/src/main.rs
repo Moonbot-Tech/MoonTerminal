@@ -62,11 +62,13 @@
 
 mod api;
 mod auto_update;
+#[cfg(windows)]
+mod classic;
 mod cores;
 mod heap;
 mod host;
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod local_agent;
 mod pull;
 mod release;
@@ -104,6 +106,12 @@ static HEAP: heap::Tracking = heap::Tracking;
 
 /// Answer stateless helper queries first, then run the station with unavailable credentials visible.
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if let Some(command) = std::env::args().nth(1) {
+        if command.starts_with("classic") {
+            return classic::run(&command);
+        }
+    }
     if std::env::args().nth(1).as_deref() == Some("capabilities") {
         println!("core_endpoint_override=yes");
         println!("mcp_https=yes");

@@ -14,9 +14,6 @@ use zip::write::SimpleFileOptions;
 use super::{Error, Next, SERVER_NAME, ServerCommand, process};
 use crate::config::{paths, toml_io};
 
-/// The extension's identity in Claude Desktop: installing a bundle of the same name removes the old
-/// one first, whatever the versions (19.28495).
-const EXTENSION_NAME: &str = "moonterminal";
 /// Version of the manifest below, not of the terminal: the bundle carries no program to update.
 const EXTENSION_VERSION: &str = "1.0.0";
 
@@ -65,7 +62,10 @@ impl ClaudeDesktop {
 /// Write the bundle for `server` and return its path: the manual way, where the user picks this
 /// file in Claude Desktop's extension settings.
 pub fn write_bundle(server: &ServerCommand) -> Result<PathBuf, Error> {
-    let path = paths::claude_desktop_bundle();
+    let mut path = paths::claude_desktop_bundle();
+    if server.name != SERVER_NAME {
+        path.set_file_name(format!("{}.mcpb", server.name));
+    }
     bundle(server)
         .and_then(|bytes| toml_io::write_atomic(&path, &bytes, "Claude Desktop bundle"))
         .map_err(|e| Error::Local(format!("write {}: {e:#}", path.display())))?;
@@ -95,10 +95,10 @@ fn manifest(server: &ServerCommand) -> serde_json::Value {
     };
     json!({
         "manifest_version": "0.3",
-        "name": EXTENSION_NAME,
-        "display_name": SERVER_NAME,
+        "name": server.name.to_ascii_lowercase(),
+        "display_name": server.name,
         "version": EXTENSION_VERSION,
-        "description": "Access to MoonBot cores through MoonTerminal on this computer. MoonTerminal must be open.",
+        "description": if server.name == SERVER_NAME { "Access to MoonBot cores through MoonTerminal on this computer. MoonTerminal must be open." } else { "Connect to the running MoonBot Classic on this computer." },
         "author": { "name": SERVER_NAME },
         "server": {
             "type": "binary",

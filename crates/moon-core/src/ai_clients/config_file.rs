@@ -1,4 +1,4 @@
-//! An application's own configuration file: what it has under [`SERVER_NAME`], and, where the
+//! An application's own configuration file: what it has under the server name, and, where the
 //! application offers no command for it, our entry put in or taken out with the rest left alone.
 
 use std::io::Write;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike};
 
-use super::{Error, Registration, SERVER_NAME, ServerCommand, whose};
+use super::{Error, Registration, ServerCommand, whose};
 
 /// Where the servers are in a TOML file (Codex, Grok).
 const TOML_SERVERS: &str = "mcp_servers";
@@ -39,16 +39,16 @@ impl ConfigFile {
             text = plain_json(&text);
         }
         let config = self.parse(&text)?;
-        Ok(classify(&config[self.servers_key()][SERVER_NAME], server))
+        Ok(classify(&config[self.servers_key()][server.name], server))
     }
 
-    /// Put `server` in under [`SERVER_NAME`]. An entry that is there keeps whatever the application
+    /// Put `server` in under the server name. An entry that is there keeps whatever the application
     /// or the user has added to it.
     pub(super) fn insert(&self, server: &ServerCommand) -> Result<(), Error> {
         let text = self.read()?;
         self.write(&match self.format {
             Format::Json(_) | Format::Jsonc(_) => self.edit_json(&text, |servers| {
-                let entry = &mut servers[SERVER_NAME];
+                let entry = &mut servers[server.name];
                 if !entry.is_object() {
                     *entry = json!({});
                 }
@@ -56,11 +56,11 @@ impl ConfigFile {
                 entry["args"] = json!(server.args);
             })?,
             Format::Toml => self.edit_toml(&text, |servers| {
-                if servers.get(SERVER_NAME).is_none() {
-                    servers.insert(SERVER_NAME, Item::Table(Table::new()));
+                if servers.get(server.name).is_none() {
+                    servers.insert(server.name, Item::Table(Table::new()));
                 }
                 let entry = servers
-                    .get_mut(SERVER_NAME)
+                    .get_mut(server.name)
                     .and_then(Item::as_table_like_mut)?;
                 entry.insert("command", toml_edit::value(server.program.as_str()));
                 let args: Array = server.args.iter().map(String::as_str).collect();
@@ -70,18 +70,18 @@ impl ConfigFile {
         })
     }
 
-    /// Take out what is under [`SERVER_NAME`].
-    pub(super) fn remove(&self) -> Result<(), Error> {
+    /// Take out what is under [`server.name`].
+    pub(super) fn remove(&self, name: &str) -> Result<(), Error> {
         let text = self.read()?;
         self.write(&match self.format {
             Format::Json(_) | Format::Jsonc(_) => self.edit_json(&text, |servers| {
                 if let Some(servers) = servers.as_object_mut() {
                     // `remove` would move the last server into the gap.
-                    servers.retain(|name, _| name != SERVER_NAME);
+                    servers.retain(|key, _| key != name);
                 }
             })?,
             Format::Toml => self.edit_toml(&text, |servers| {
-                servers.remove(SERVER_NAME);
+                servers.remove(name);
                 Some(())
             })?,
         })

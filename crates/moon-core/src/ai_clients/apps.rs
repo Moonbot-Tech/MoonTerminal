@@ -8,7 +8,7 @@ use std::process::Command;
 use base64::Engine;
 
 use super::config_file::{ConfigFile, Format};
-use super::{Error, Next, Registration, SERVER_NAME, ServerCommand, process};
+use super::{Error, Next, Registration, ServerCommand, process};
 
 /// An application found, with its configuration.
 #[derive(Clone, Debug)]
@@ -101,7 +101,7 @@ pub(super) fn gemini_cli() -> Option<Configured> {
         how: How::Command {
             program: command("gemini")?,
             add: gemini_add,
-            remove: Some(&["mcp", "remove", "--scope", "user", SERVER_NAME]),
+            remove: Some(&["mcp", "remove", "--scope", "user"]),
         },
         changed: Next::Restart,
     })
@@ -122,7 +122,7 @@ pub(super) fn grok() -> Option<Configured> {
         how: How::Command {
             program: command("grok").or_else(|| Some(own).filter(|file| file.is_file()))?,
             add: grok_add,
-            remove: Some(&["mcp", "remove", "--scope", "user", SERVER_NAME]),
+            remove: Some(&["mcp", "remove", "--scope", "user"]),
         },
         changed: Next::Restart,
     })
@@ -237,10 +237,10 @@ impl Configured {
                 ..
             } => {
                 let mut command = Command::new(program);
-                command.args(*args);
+                command.args(*args).arg(server.name);
                 process::run(command, process::TIMEOUT)?;
             }
-            _ => self.file.remove()?,
+            _ => self.file.remove(server.name)?,
         }
         Ok(self.changed)
     }
@@ -249,7 +249,7 @@ impl Configured {
 /// `gemini mcp add`, which takes every word after the program for the server's argument.
 fn gemini_add(command: &mut Command, server: &ServerCommand) {
     command
-        .args(["mcp", "add", "--scope", "user", SERVER_NAME])
+        .args(["mcp", "add", "--scope", "user", server.name])
         .arg(&server.program)
         .args(&server.args);
 }
@@ -257,7 +257,7 @@ fn gemini_add(command: &mut Command, server: &ServerCommand) {
 /// `grok mcp add`.
 fn grok_add(command: &mut Command, server: &ServerCommand) {
     command
-        .args(["mcp", "add", "--scope", "user", SERVER_NAME, "--"])
+        .args(["mcp", "add", "--scope", "user", server.name, "--"])
         .arg(&server.program)
         .args(&server.args);
 }
@@ -265,7 +265,8 @@ fn grok_add(command: &mut Command, server: &ServerCommand) {
 /// `code --add-mcp`.
 fn vscode_add(command: &mut Command, server: &ServerCommand) {
     let definition = format!(
-        r#"{{"name":"{SERVER_NAME}","type":"stdio",{}}}"#,
+        r#"{{"name":"{}","type":"stdio",{}}}"#,
+        server.name,
         plain_fields(server)
     );
     command.arg("--add-mcp");
@@ -292,7 +293,7 @@ fn install_link(base: &str, server: &ServerCommand) -> String {
         json.push(' ');
     }
     let config = base64::engine::general_purpose::STANDARD.encode(json);
-    format!("{base}?name={SERVER_NAME}&config={config}")
+    format!("{base}?name={}&config={config}", server.name)
 }
 
 /// The two fields of [`ServerCommand::entry`] as JSON text in which every character that a shell, a

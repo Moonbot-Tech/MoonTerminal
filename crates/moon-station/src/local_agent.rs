@@ -1,10 +1,13 @@
-//! The Station's side of the local channel (`moon_ai::mcp::local`): the one Unix user it is open to,
+//! The Station's side of the local channel (`moon_ai::mcp::local`): the one OS user it is open to,
 //! that user's scopes per core, and the private journal of its actions.
 
 use std::collections::VecDeque;
 use std::io;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -16,10 +19,10 @@ use moon_core::station_api::mcp::{AuditEntry, CoreAccess, Scope, TracedOrder};
 use serde::Deserialize;
 
 /// Owner-supplied identity and per-core scopes. The local agent starts only with this section.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(from = "ConfigFile")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(target_os = "linux", derive(Deserialize), serde(from = "ConfigFile"))]
 pub(crate) struct Config {
-    peer_uid: u32,
+    peer: Peer,
     access: Vec<CoreGrant>,
 }
 
@@ -30,6 +33,7 @@ struct CoreGrant {
     scopes: Vec<Scope>,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum ConfigFile {
@@ -44,16 +48,20 @@ enum ConfigFile {
     },
 }
 
+#[cfg(target_os = "linux")]
 impl From<ConfigFile> for Config {
     fn from(file: ConfigFile) -> Self {
         match file {
-            ConfigFile::PerCore { peer_uid, access } => Self { peer_uid, access },
+            ConfigFile::PerCore { peer_uid, access } => Self {
+                peer: Peer::Unix(peer_uid),
+                access,
+            },
             ConfigFile::Legacy {
                 peer_uid,
                 core,
                 scopes,
             } => Self {
-                peer_uid,
+                peer: Peer::Unix(peer_uid),
                 access: vec![CoreGrant { core, scopes }],
             },
         }
@@ -62,9 +70,10 @@ impl From<ConfigFile> for Config {
 
 impl Config {
     /// Require at least one explicit core grant with read access.
+    #[cfg(target_os = "linux")]
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            self.peer_uid != 0,
+            self.peer != Peer::Unix(0),
             "local agent requires a non-root peer UID"
         );
         ensure!(
@@ -89,6 +98,7 @@ impl Config {
     }
 
     /// The configured core UIDs must exist in the enclosing Station file.
+    #[cfg(target_os = "linux")]
     pub fn cores(&self) -> impl Iterator<Item = u64> + '_ {
         self.access.iter().map(|entry| entry.core)
     }
@@ -108,7 +118,7 @@ impl Config {
     }
 }
 
-/// The binding comes from the owner's config, and belongs only to the verified Unix peer.
+/// The binding comes from the owner's config, and belongs only to the verified OS peer.
 pub(crate) struct Binding {
     config: Config,
     active: AtomicBool,
@@ -116,9 +126,9 @@ pub(crate) struct Binding {
 }
 
 impl ActionAccess for Binding {
-    /// Keep Unix operation ownership separate from MCP grants.
+    /// Keep local operation ownership separate from MCP grants.
     fn identity(&self) -> ActionIdentity {
-        ActionIdentity::Unix(self.config.peer_uid)
+        self.config.peer.identity()
     }
 
     /// Reject a disabled binding, another core or an action outside the configured scopes.
@@ -135,9 +145,9 @@ impl ActionAccess for Binding {
         Ok(())
     }
 
-    /// Persist admission under the verified Unix identity before the feed sees the action.
+    /// Persist admission under the verified OS identity before the feed sees the action.
     fn audit(&self, mut entry: AuditEntry) -> Result<()> {
-        entry.grant_id = format!("unix:{}", self.config.peer_uid);
+        entry.grant_id = self.grant_id();
         self.journal()?.change(|entries| {
             entries.push_back(entry);
             while entries.len() > 256 {
@@ -147,13 +157,13 @@ impl ActionAccess for Binding {
         })
     }
 
-    /// Look up a historical receipt only for the same Unix identity and currently readable cores.
+    /// Look up a historical receipt only for the same OS identity and currently readable cores.
     fn operation_receipt(&self, id: &str) -> Result<Option<AuditEntry>> {
         self.ensure_active()?;
         if self.audit.is_none() {
             return Ok(None);
         }
-        let identity = format!("unix:{}", self.config.peer_uid);
+        let identity = self.grant_id();
         Ok(self
             .journal()?
             .entries
@@ -174,7 +184,7 @@ impl ActionAccess for Binding {
 
     /// Update the admitted record with the shared owner’s latest outcome.
     fn audit_outcome(&self, operation: &str, outcome: &str) -> Result<()> {
-        let identity = format!("unix:{}", self.config.peer_uid);
+        let identity = self.grant_id();
         self.journal()?.change(|entries| {
             let Some(entry) = entries
                 .iter_mut()
@@ -190,7 +200,7 @@ impl ActionAccess for Binding {
 
     /// Store the matched order on the admitted record, so a later restart can still find it.
     fn audit_order(&self, operation: &str, order: &TracedOrder) -> Result<()> {
-        let identity = format!("unix:{}", self.config.peer_uid);
+        let identity = self.grant_id();
         self.journal()?.change(|entries| {
             let Some(entry) = entries
                 .iter_mut()
@@ -234,6 +244,14 @@ impl LocalAccess for Binding {
 }
 
 impl Binding {
+    /// Receipts belong to the verified OS principal, not the self-reported AI application.
+    fn grant_id(&self) -> String {
+        match &self.config.peer {
+            Peer::Unix(uid) => format!("unix:{uid}"),
+            Peer::Windows(sid) => format!("windows:{sid}"),
+        }
+    }
+
     fn ensure_active(&self) -> Result<()> {
         ensure!(
             self.active.load(Ordering::Acquire),
@@ -263,7 +281,10 @@ impl Journal {
     fn open(path: PathBuf, writable: bool) -> Result<Option<Self>> {
         let dir = path.parent().context("local agent audit directory")?;
         if writable {
-            match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            let builder = &mut std::fs::DirBuilder::new();
+            #[cfg(target_os = "linux")]
+            builder.mode(0o700);
+            match builder.create(dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e.into()),
@@ -274,8 +295,10 @@ impl Journal {
             Err(e) if !writable && e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        ensure!(metadata.is_dir(), "invalid local agent directory");
+        #[cfg(target_os = "linux")]
         ensure!(
-            metadata.is_dir() && metadata.permissions().mode() & 0o077 == 0,
+            metadata.permissions().mode() & 0o077 == 0,
             "local agent audit directory must be private"
         );
         let entries = match std::fs::read(&path) {
@@ -329,7 +352,35 @@ pub(crate) struct LocalAgent {
 
 impl LocalAgent {
     /// Bind the protected local endpoint and wake the Station owner only for work it owns.
+    #[cfg(target_os = "linux")]
     pub fn start(config: Config, runtime: &Path, client: LocalClient) -> Result<Self> {
+        let path = runtime.join(paths::STATION_LOCAL_AGENT_SOCKET_FILE);
+        Self::listen(config, path, client)
+    }
+
+    /// Classic connects one core. Its local permissions apply to this Windows user.
+    #[cfg(windows)]
+    pub fn classic(
+        peer: Peer,
+        path: PathBuf,
+        scopes: Vec<Scope>,
+        client: LocalClient,
+    ) -> Result<Self> {
+        let config = Config {
+            peer,
+            access: vec![CoreGrant { core: 1, scopes }],
+        };
+        Self::listen(config, path, client)
+    }
+
+    /// True after a client has actually read a core through the adapter.
+    #[cfg(windows)]
+    pub fn has_read(&self) -> bool {
+        self._server.clients().iter().any(|c| c.read_ms.is_some())
+    }
+
+    /// Open the journal before publishing a writable channel.
+    fn listen(config: Config, path: PathBuf, client: LocalClient) -> Result<Self> {
         let can_act = config.can_act();
         let audit = match Journal::open(paths::station_local_agent_audit(), can_act) {
             Ok(journal) => journal.map(Mutex::new),
@@ -339,18 +390,13 @@ impl LocalAgent {
             }
             Err(error) => return Err(error),
         };
-        let peer = Peer::Unix(config.peer_uid);
         let binding = Arc::new(Binding {
             config,
             active: AtomicBool::new(true),
             audit,
         });
-        let server = LocalServer::start(
-            &runtime.join(paths::STATION_LOCAL_AGENT_SOCKET_FILE),
-            peer,
-            binding.clone(),
-            client,
-        )?;
+        let server =
+            LocalServer::start(&path, binding.config.peer.clone(), binding.clone(), client)?;
         Ok(Self {
             binding,
             _server: server,
@@ -358,6 +404,7 @@ impl LocalAgent {
     }
 
     /// The binding is immutable. A changed operator config revokes the running binding until restart.
+    #[cfg(target_os = "linux")]
     pub fn check_reload(&self, config: Option<&Config>) {
         if config != Some(&self.binding.config) {
             self.binding.active.store(false, Ordering::Release);
@@ -372,5 +419,5 @@ impl Drop for LocalAgent {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

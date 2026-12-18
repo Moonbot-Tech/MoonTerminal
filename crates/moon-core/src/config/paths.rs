@@ -32,6 +32,23 @@ pub fn station_mcp_auth() -> PathBuf {
 /// Socket file in the Station's runtime directory for the separately scoped Unix agent.
 pub const STATION_LOCAL_AGENT_SOCKET_FILE: &str = "agent.sock";
 
+/// The Classic stdio adapter has no account key. Bind the channel to the installed copy instead.
+#[cfg(windows)]
+pub fn classic_ai_endpoint(user: &str) -> PathBuf {
+    let folder = instance_identity_token(&exe_dir());
+    PathBuf::from(format!(r"\\.\pipe\MoonBotClassic-{folder}-{user}"))
+}
+
+/// Classic keeps its private replica and receipts separate from both Terminal and the trading folder.
+#[cfg(windows)]
+pub fn classic_ai_root() -> Option<PathBuf> {
+    Some(
+        dirs::data_local_dir()?
+            .join("MoonBotAI")
+            .join(instance_identity_token(&exe_dir())),
+    )
+}
+
 /// The local agent's private action journal, separate from existing MCP grants.
 pub fn station_local_agent_audit() -> PathBuf {
     data_dir().join("local-agent").join("audit.json")

@@ -237,7 +237,7 @@ impl Words {
 
 impl Host {
     /// The station: its owner is the calling thread and parks between passes.
-    fn station() -> Self {
+    pub fn station() -> Self {
         let owner = std::thread::current();
         Self {
             wake: Box::new(move || owner.unpark()),
