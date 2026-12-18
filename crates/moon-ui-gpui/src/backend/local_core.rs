@@ -41,7 +41,7 @@ use moon_core::session::store::CoreData;
 use moon_remote::core_new::DEMO_SETTINGS;
 use moon_ui::{MoonNotification, MoonWindowExt as _};
 use rust_i18n::t;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use zeroize::Zeroizing;
 
 #[cfg(not(windows))]
@@ -416,11 +416,9 @@ impl Backend {
         cx.notify();
     }
 
-    /// Whether a saved row leads to `core`, whatever port it was known at.
-    #[cfg_attr(
-        windows,
-        allow(dead_code, reason = "only a Linux core moves to another port")
-    )]
+    /// Whether a saved row leads to `core`, whatever port it was known at. Only a Linux core moves
+    /// to another port.
+    #[cfg(target_os = "linux")]
     fn local_core_led(&self, core: &LocalCore) -> bool {
         let led = self.local_cores.led(&self.config.servers);
         led.iter().any(|(led, _)| led.dir() == core.dir())
@@ -800,7 +798,7 @@ async fn start(
 ) -> Result<(), String> {
     let first = core.clone();
     let started = cx.background_spawn(async move { first.start() }).await;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     if let Err(Error::PortTaken(taken)) = started {
         return move_and_start(this, uid, core, taken, cx).await;
     }
@@ -811,7 +809,7 @@ async fn start(
 
 /// Give the Linux `core` of row `uid`, whose port `taken` another program has, a free port, save
 /// the row's new key, and start it there.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 async fn move_and_start(
     this: &WeakEntity<Backend>,
     uid: u64,

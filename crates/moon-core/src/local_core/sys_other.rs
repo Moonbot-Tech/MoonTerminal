@@ -57,11 +57,6 @@ pub(super) fn uninstall(_core: &LocalCore) -> Result<(), Error> {
 }
 
 /// Not supported.
-pub(super) fn udp_ports() -> io::Result<Vec<u16>> {
-    unsupported()
-}
-
-/// Not supported.
 pub(super) fn port_holder(_port: u16, _core: Option<u32>) -> io::Result<Holder> {
     unsupported()
 }

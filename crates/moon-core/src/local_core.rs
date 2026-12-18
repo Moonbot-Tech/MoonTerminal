@@ -139,6 +139,13 @@ struct Status {
 
 /// Who has a core's UDP port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(windows, target_os = "linux")),
+    allow(
+        dead_code,
+        reason = "no other system runs a core whose port anybody holds"
+    )
+)]
 enum Holder {
     /// Nobody.
     Free,
@@ -585,7 +592,8 @@ fn ended(code: u32) -> Error {
 }
 
 /// A port of [`PORTS`] that no program has now, no core installed from `root` was given, and is not
-/// `reserved`.
+/// `reserved`. Only Windows and Linux install a core.
+#[cfg(any(windows, target_os = "linux"))]
 fn free_port(root: Option<&Path>, reserved: &[u16]) -> Result<u16, Error> {
     let mut given: Vec<u16> = root
         .map(installed)
