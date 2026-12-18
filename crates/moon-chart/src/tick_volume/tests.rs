@@ -906,11 +906,9 @@ fn with_cull_corners(
     out
 }
 
-/// `tick_volume.rs:counting_sort_by`: scattering with `order.clone().iter().rev()`
-/// reverses equal keys. Volume sorts by that function once, so the cover walk keeps
-/// the early bars in a column instead of the later ones and a wheel zoom draws the
-/// wrong bars. Crosses sort twice (row, then column), so this edit does not change
-/// which cross is last on a texel.
+/// Reversing equal keys in `counting_sort::scatter` would leave the early volume bars
+/// covering later ones after a wheel zoom. Crosses sort twice (row, then column), so
+/// the same mistake can leave the last cross on a texel unchanged.
 #[test]
 fn counting_sort_presort_oracle_on_dense_windows() {
     let g = identity_bake(2400, 0.3, 3.5);
@@ -1008,10 +1006,10 @@ fn span_rows(far: f32, stack: u32) -> Vec<(u32, f32, f32, u32, f32)> {
     rows
 }
 
-/// `tick_volume.rs:cover_reached`: `covered > keep` instead of `covered >= keep` keeps
-/// bars the 8-bit composite had already hidden. A wheel zoom draws those extra bars.
+/// Equal-height successors count individually. Keeping a bar at the exact overlap
+/// threshold would add a bar already hidden in the 8-bit composite.
 #[test]
-fn cover_reached_presort_oracle_on_edge_inputs() {
+fn volume_overlap_matches_the_presort_oracle_on_edge_inputs() {
     let rows = edge_input_rows();
     let keep_tight = super::lod_volume_keep(0.3);
     let keep_loose = super::lod_volume_keep(0.05);
@@ -1055,22 +1053,62 @@ fn cover_reached_presort_oracle_on_edge_inputs() {
     );
 }
 
+/// Exactly V later equal-height bars hide the first one, except when it is a side's
+/// only bar. Check the boundary on both dense and widely separated columns.
+#[test]
+fn the_volume_cover_threshold_starts_after_the_last_v_bars() {
+    let mut pick = super::LodPick::default();
+    for alpha in [0.0, 0.01, 0.3, 0.5, 1.0, f32::NAN] {
+        let v = super::lod_volume_keep(alpha) as u32;
+        for gap in [1.0, 10_000.0] {
+            let g = identity_bake(10_000, alpha, 3.5);
+            let bars = (0..=v).flat_map(|i| {
+                [
+                    (2 * i, 0.0, 100.0, 0, 1.0),
+                    (2 * i + 1, gap, 100.0, u32::from(i == 0), 1.0),
+                ]
+            });
+            super::reduce_volume(bars, &g, &mut pick);
+            assert_eq!(pick.volume, (1..=2 * v + 1).collect::<Vec<_>>());
+        }
+    }
+}
+
+/// Raising one of several equal minima must not remove the whole height bin. Compare
+/// all seven-bar stacks over three heights with the original full histogram, including
+/// the exception for a side's last tallest bar. The middle height straddles the floor.
+#[test]
+fn repeated_volume_heights_move_the_overlap_floor_one_bar_at_a_time() {
+    let g = identity_bake(80, 0.9, 3.5);
+    let mut pick = super::LodPick::default();
+    let mut oracle = OraclePick::default();
+    for mut sequence in 0..3_usize.pow(7) {
+        let bars: [_; 7] = std::array::from_fn(|i| {
+            let qty = [1.0, 12.0, 50.0][sequence % 3];
+            sequence /= 3;
+            (i as u32, 1.0, 100.0, (i % 2) as u32, qty)
+        });
+        oracle_reduce_volume(bars, &g, &mut oracle);
+        super::reduce_volume(bars, &g, &mut pick);
+        assert_eq!(pick.volume, oracle.volume, "bars {bars:?}");
+    }
+}
+
 /// Capacities of the scratch `reduce_crosses` / `reduce_volume` reuse across bakes.
-fn scratch_caps(pick: &super::LodPick) -> [usize; 8] {
+fn scratch_caps(pick: &super::LodPick) -> [usize; 7] {
     [
         pick.rows.capacity(),
         pick.order.capacity(),
         pick.kept.capacity(),
         pick.keep.capacity(),
-        pick.covering.capacity(),
         pick.counts.capacity(),
         pick.scratch.capacity(),
         pick.heights.capacity(),
     ]
 }
 
-/// `tick_volume.rs:counting_sort_by`: a second bake of the same row count must not grow
-/// `LodPick` scratch. Growth here allocates on every wheel zoom.
+/// A second bake of the same row count must reuse the `LodPick` buffers for
+/// `counting_sort::scatter`. Growth here allocates on every wheel zoom.
 #[test]
 fn second_bake_keeps_lodpick_scratch_capacity() {
     let rows = dense_wheel_rows();
@@ -1082,6 +1120,29 @@ fn second_bake_keeps_lodpick_scratch_capacity() {
     super::reduce_crosses(rows.iter().copied(), &g, &mut pick);
     super::reduce_volume(rows.iter().copied(), &g, &mut pick);
     assert_eq!(scratch_caps(&pick), caps, "scratch grew on the second bake");
+}
+
+/// With bubbles and no liquidations, the cross pass needs no indices. Sorting the volume
+/// bars directly into their final order must not allocate a second tape-sized index buffer.
+#[test]
+fn bubble_volume_bake_needs_no_cross_scratch() {
+    let rows = dense_wheel_rows();
+    let trades = || rows.iter().copied().filter(|row| row.3 < 2);
+    let g = super::BakeColumns {
+        bubbles: true,
+        ..window_bake(2300.0 / 3600.0, 0.3, 3.5)
+    };
+    let mut oracle = OraclePick::default();
+    oracle_reduce_volume(trades(), &g, &mut oracle);
+    let mut pick = super::LodPick::default();
+    super::reduce_crosses(trades(), &g, &mut pick);
+    super::reduce_volume(trades(), &g, &mut pick);
+    assert!(pick.cross.is_empty());
+    assert_eq!(pick.volume, oracle.volume);
+    // The comparison sort also leaves scratch empty. Every input trade is in this window,
+    // so the counting pass must end its last bucket at the independent trade count.
+    assert_eq!(pick.counts.last().copied(), Some(trades().count() as u32));
+    assert_eq!(pick.scratch.capacity(), 0);
 }
 
 /// Ignored timing probe: median milliseconds, ASCII only, not an assertion.

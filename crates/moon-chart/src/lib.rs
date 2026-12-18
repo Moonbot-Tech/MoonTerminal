@@ -14,6 +14,7 @@ pub mod auto_figures;
 pub mod axes;
 pub mod clusters;
 pub mod container;
+mod counting_sort;
 pub mod cursor_labels;
 // `data` / market-source models live in moon-core. Re-export them under the previous path.
 pub use moon_core::data;
