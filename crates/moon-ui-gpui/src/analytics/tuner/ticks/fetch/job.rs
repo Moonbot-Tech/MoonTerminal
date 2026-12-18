@@ -226,8 +226,14 @@ struct State {
 }
 
 impl State {
+    /// The batch owns deferred rows until their venue can be asked again.
     fn active(&self) -> bool {
-        !self.in_flight.is_empty() || !self.pending.is_empty() || !self.deferred.is_empty()
+        self.working() || !self.deferred.is_empty()
+    }
+
+    /// Only runnable work competes with the list replay. A venue backoff can last minutes.
+    fn working(&self) -> bool {
+        !self.in_flight.is_empty() || !self.pending.is_empty()
     }
 
     fn notify(&mut self, event: JobEvent) {
@@ -506,6 +512,11 @@ pub(super) fn soonest_venue_wait(
     }
     let earliest = hosts.into_iter().min()?;
     Some(earliest.saturating_duration_since(now))
+}
+
+/// Check competing tape work without copying flights or scanning deferred deadlines.
+pub(super) fn working() -> bool {
+    lock(job()).working()
 }
 
 /// The job as the caption reads it.

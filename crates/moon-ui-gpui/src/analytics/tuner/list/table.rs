@@ -88,7 +88,7 @@ fn lastedit_spacing<T: Styled>(column: T, cx: &App) -> T {
 }
 
 impl AnalyticsView {
-    /// The list card: header (title + modes + counter), filter bar, its own scroll.
+    /// Render the list, including a distinct waiting state while tape filling delays readiness.
     ///
     /// Args:
     ///     p: Runtime palette used by the card and row renderer.
@@ -164,7 +164,12 @@ impl AnalyticsView {
                 } else if shown == 0 && ready_face == Some(AutoEmpty::Computing) {
                     // The readiness pass has not answered yet: "none can be tuned" would be
                     // a guess. The rows appear as the pass counts them.
-                    (ready::ready_computing_el(p, cx), 0, 0, pool)
+                    (
+                        ready::ready_computing_el(self.ready.waiting_for_tape(), p, cx),
+                        0,
+                        0,
+                        pool,
+                    )
                 } else if shown == 0 && ready_face == Some(AutoEmpty::NoFinding) {
                     (self.ready_empty_state(p, cx), 0, 0, pool)
                 } else if shown == 0 && empty_face == Some(AutoEmpty::Computing) {

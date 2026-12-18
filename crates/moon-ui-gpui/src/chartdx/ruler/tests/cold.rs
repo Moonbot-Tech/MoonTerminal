@@ -83,6 +83,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "analytics::tuner::ready::tests::a_report_move_recounts_only_the_strategies_whose_deals_changed",
     "analytics::tuner::ready::tests::a_tape_move_that_touches_no_tapeless_row_keeps_the_finished_pass",
     "analytics::tuner::ready::tests::an_unsettled_read_keeps_its_strategy_stale",
+    "analytics::tuner::ready::tests::automatic_readiness_waits_for_tape_without_hiding_uncounted_rows",
     "analytics::tuner::ready::tests::partial_counts_fold_once_per_tick",
     "analytics::tuner::ticks::layout::tests::every_ticks_language_has_the_same_keys_and_no_raw_card_text",
     "analytics::tuner::ticks::summary::tests::a_stopped_result_reads_as_finished_with_its_note",

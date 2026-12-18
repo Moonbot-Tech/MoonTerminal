@@ -720,6 +720,19 @@ fn history_from(now_ms: i64, whole_history: bool) -> i64 {
     }
 }
 
+/// Work that overlaps the strategy list's replay, including the hand-off to detached workers.
+/// Startup delays, retries waiting for a core and sleeping venues can leave the list free.
+pub(in crate::analytics::tuner) fn tape_work_active() -> bool {
+    let resolving = {
+        let st = lock();
+        matches!(st.phase, Phase::Running) && st.result.is_none()
+    };
+    resolving
+        || super::station::active()
+        || CORE_PENDING.load(Ordering::Relaxed) > 0
+        || job::working()
+}
+
 /// Deals still being filled by this pass or its worker; idle work has no loading caption.
 pub(crate) fn pending_rows() -> Option<usize> {
     let st = lock();
