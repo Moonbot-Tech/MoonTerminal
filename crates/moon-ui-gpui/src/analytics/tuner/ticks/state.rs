@@ -272,7 +272,7 @@ impl DealRow {
 }
 
 /// Where a deal's prints live, as the replay worker keys them, plus what a fetch needs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::analytics::tuner) struct RowAddress {
     pub(in crate::analytics::tuner) core_uid: u64,
     /// The directory venue, when known; cores also serve exchanges without public routes.
@@ -302,6 +302,11 @@ pub(in crate::analytics::tuner) struct TicksData {
     pub(in crate::analytics::tuner) rows: super::snapshots::SnapshotRows<DealRow>,
     /// Report uid to chronological row position, built once when the publication lands.
     pub(in crate::analytics::tuner) row_index: Arc<HashMap<i64, usize>>,
+    /// The floor under which this publication discarded tapes outside the replayable sample.
+    pub(in crate::analytics::tuner) retained_min_s: u32,
+    /// The report's Depth, before prepare_deal replaces it with the depth implied by the take.
+    /// Only MoonHook reports with a parsed depth contribute an entry.
+    pub(in crate::analytics::tuner) report_hook_depths: Arc<HashMap<i64, f64>>,
     /// Scope rows without millisecond stamps — in the Fact column, not in the table.
     pub(in crate::analytics::tuner) without_ms: usize,
     /// Service rows with stamps the axis never takes (funding, liquidations, joined sells, no
@@ -362,6 +367,14 @@ pub(in crate::analytics::tuner) struct TapeBudget {
 pub(in crate::analytics::tuner) type OwnValues = HashMap<(i64, u64), Arc<HashMap<String, String>>>;
 
 impl TicksData {
+    /// A replay can change the stored deal's hook depth. Restart it from the report, including
+    /// when a new strategy snapshot no longer provides a usable HookSellLevel.
+    pub(super) fn replay_input(&self, row: &DealRow) -> Deal {
+        let mut deal = row.deal.clone();
+        deal.hook_depth_pct = self.report_hook_depths.get(&deal.report_uid).copied();
+        deal
+    }
+
     /// Build the report-uid index for a newly published row set.
     pub(in crate::analytics::tuner) fn rebuild_row_index(&mut self) {
         self.row_index = Arc::new(
@@ -791,11 +804,15 @@ pub(in crate::analytics) struct TicksState {
     pub(in crate::analytics::tuner) fetch_task: Option<gpui::Task<()>>,
     /// Last station filing this view re-read, even when no venue job was queued.
     pub(in crate::analytics::tuner) station_generation: u64,
+    /// Keep save warnings conservative until a replay has checked the latest station filing.
+    station_recheck_pending: bool,
     /// Refusal changes can admit rows whose retained tape must be loaded again.
     pub(in crate::analytics::tuner) station_refusal_revision: u64,
     /// A station-tape wake arrived while a search was running and waits for its landing
     /// (`AnalyticsView::station_tape_woke`); a search that is stopped drops it (`stop_search`).
     pub(in crate::analytics::tuner) station_wake_pending: bool,
+    /// Fetch events may land after leaving Entry/Exit. Rescore them on the next visit.
+    pub(super) variant_refresh_pending: bool,
     /// A strategy write asked the table to be read again while a search was running, and the
     /// read waits for the search to land ([`TicksState::defer_reread`]). A full reload of the
     /// table reads the written values and consumes it; a report reload does not (`load.rs`).
@@ -814,8 +831,8 @@ pub(in crate::analytics) struct TicksState {
     pub(in crate::analytics::tuner) judged_under:
         Option<moon_core::db::tuner::ticks::ModelSettings>,
     /// The tape store's revision (`trade_cache::filed_since`) read when the published rows were
-    /// carried: a later reload re-reads a row refused as unservable whose market gained prints
-    /// after it (`refiled.rs`). Read before the tape stage asks the store, so a write landing in
+    /// carried. A later reload revisits recoverable misses and station-extended tails
+    /// (`refiled.rs`). Read before the tape stage asks the store, so a write landing in
     /// between only costs one more ask, never a missed one. Moved with the rows of each stage B
     /// that publishes, never before.
     pub(in crate::analytics::tuner) tape_rev: u64,
@@ -990,8 +1007,10 @@ impl Default for TicksState {
             delta_summary: None,
             fetch_task: None,
             station_generation: 0,
+            station_recheck_pending: false,
             station_refusal_revision: 0,
             station_wake_pending: false,
+            variant_refresh_pending: false,
             reread_pending: false,
             stopped_by: None,
             fetch_listening: Default::default(),
@@ -1398,10 +1417,23 @@ impl TicksState {
         !self.variant_changes().is_empty()
     }
 
+    /// Acknowledge a station wake without discarding verdicts on other markets. An interrupted
+    /// reload must still check the filings before a report refresh may skip the tape stage.
+    pub(super) fn acknowledge_station_tape(&mut self, generation: u64, refusal_revision: u64) {
+        if self.station_generation != generation {
+            self.station_recheck_pending = true;
+            self.reload_key = None;
+        }
+        self.station_generation = generation;
+        self.station_refusal_revision = refusal_revision;
+        self.tape_behind = false;
+    }
+
     /// Record that a tape stage finished judging the rows in force: they are judged for the
     /// scope they were published under, which a stage re-judging a previous scope's rows does
     /// not change.
     pub(in crate::analytics::tuner) fn mark_rows_judged(&mut self) {
+        self.station_recheck_pending = false;
         self.judged_scope = self.rows_scope;
     }
 
@@ -1427,7 +1459,7 @@ impl TicksState {
     /// strategy's rows and verdict stay on screen until the new scope's rows are published and
     /// judged by their tape stage, and a running search is still writing into the variant.
     ///
-    /// A re-replay of the same scope's rows — a station filing republishes them blank, a model
+    /// A re-replay of the same scope's rows — a station filing refreshes some of them, a model
     /// change re-judges them — does not close it either: a filing follows every newly closed
     /// trade's tape, so on a busy fleet it would hold the buttons as the report did. The
     /// consent says instead that its warnings may be incomplete ([`Self::rows_unjudged`]).
@@ -1452,7 +1484,7 @@ impl TicksState {
     /// them can miss what the re-replay has not reached: rows republished without a verdict
     /// under the current model (`judged_under`), or a tape stage still reading.
     pub(in crate::analytics::tuner) fn rows_unjudged(&self) -> bool {
-        self.judged_under.is_none() || self.tape_reading
+        self.judged_under.is_none() || self.tape_reading || self.station_recheck_pending
     }
 
     /// The replayable rows while they are too few to search ([`search::sample_floor`]): the

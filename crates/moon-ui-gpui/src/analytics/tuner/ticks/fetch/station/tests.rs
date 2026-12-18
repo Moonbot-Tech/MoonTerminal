@@ -588,6 +588,19 @@ fn station_final_tail_no_longer_waits_for_a_source() {
     assert!(!fillable);
 }
 
+/// A pass can finish after a failed sync and before the worker commits its last queued tile.
+#[test]
+fn a_late_station_commit_wakes_idle_readers_once() {
+    let seen = std::sync::atomic::AtomicU64::new(7);
+    assert!(!super::new_filing(&seen, true, 8));
+    assert!(!super::new_filing(&seen, true, 9));
+    assert!(super::new_filing(&seen, false, 9));
+    assert!(!super::new_filing(&seen, false, 9));
+    assert!(super::new_filing(&seen, false, 10));
+    assert!(!super::new_filing(&seen, false, 9));
+    assert!(!super::new_filing(&seen, false, 10));
+}
+
 /// A disk-held row must not invalidate the view when the station filed no new pieces.
 #[test]
 fn already_held_rows_do_not_bump_the_station_filing_generation() {
@@ -647,7 +660,13 @@ fn refusals_leave_with_their_rows() {
     let markets =
         std::collections::HashSet::from([("synthetic".to_string(), "XALPHA".to_string())]);
 
+    let before = refused.revision;
     refused.retain(&live, &markets);
+    assert!(refused.complete_changes(before).is_none());
+    assert_eq!(
+        refused.complete_changes(refused.revision),
+        Some(Default::default())
+    );
 
     assert_eq!(refused.uids.len(), 1);
     assert!(refused.uids.contains_key(&(1, 92)));

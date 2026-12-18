@@ -1636,3 +1636,33 @@ fn visible_readiness_cancels_the_old_window_and_rejects_late_answers() {
         assert!(pass.land(fresh, Ok(Some(HashMap::new()))).0);
     }
 }
+
+/// Two strategies share a delisted coin. Only a filing on the right venue under a possible
+/// spelling should re-resolve them, and a refusal is not a filing.
+#[test]
+fn first_archive_filing_can_resolve_a_missing_address() {
+    let mut pass = finished();
+    let names = HashMap::from([(
+        (1, "XALPHA".into()),
+        vec![market("XALPHA_USDT"), market("XALPHAUSDT")],
+    )]);
+    let deals = [deal(1, 1, 1), deal(2, 2, 1), deal(3, 3, 2)];
+    pass.archive = super::archive_watch(&deals, &names);
+    let moved = ReadyKey {
+        tape_rev: 10,
+        ..key(1, 1)
+    };
+    let other = HashSet::from([("EXB".into(), "XALPHAUSDT".into()), market("XBETAUSDT")]);
+    let stale = pass.stale_strategies(&moved, &other, 0);
+    assert!(pass.stands(&moved, stale.as_ref()));
+    for candidate in ["XALPHA_USDT", "XALPHAUSDT"] {
+        let filed = HashSet::from([market(candidate)]);
+        assert_eq!(
+            pass.stale_strategies(&moved, &filed, 0),
+            Some(HashSet::from(["1@1".into(), "2@1".into()]))
+        );
+        assert!(pass.trading_on(&filed).is_empty());
+    }
+    pass.retire_counts();
+    assert!(pass.archive.is_empty());
+}

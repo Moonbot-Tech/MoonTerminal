@@ -17,8 +17,6 @@ use moon_remote::ssh::Target;
 /// rows they covered.
 const FILE_SYNC: Duration = Duration::from_secs(10);
 
-/// Disk revision lets views notice a fill even when no venue batch was needed.
-static FILED: AtomicU64 = AtomicU64::new(0);
 /// In-progress station work remains stoppable before a venue batch exists.
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Bumped whenever a deal read lifts its stamps on different offsets than the last one
@@ -47,6 +45,9 @@ struct Unfillable {
     uids: HashMap<RefusalKey, (String, String)>,
     /// Each market's revision of its last membership change, for [`refusals_since`].
     changed: HashMap<(String, String), u64>,
+    /// A smaller card may drop a market still used by whole-list readiness. Older readers
+    /// must treat a truncated change history as unknown, never as an empty set of changes.
+    forgotten_through: u64,
     snapshot_revision: u64,
     snapshot: Arc<HashSet<RefusalKey>>,
     /// Rows answered short while their post-close tail could still arrive, each with the
@@ -127,7 +128,13 @@ impl Unfillable {
                 self.changed.insert(market, revision);
             }
         }
-        self.changed.retain(|market, _| markets.contains(market));
+        self.changed.retain(|market, revision| {
+            let keep = markets.contains(market);
+            if !keep {
+                self.forgotten_through = self.forgotten_through.max(*revision);
+            }
+            keep
+        });
         self.deferred.retain(|key, _| live.contains(key));
     }
 
@@ -150,6 +157,11 @@ impl Unfillable {
         self.revision += 1;
         self.changed
             .insert((exchange.into(), market.into()), self.revision);
+    }
+
+    /// A reader that missed a pruned change must rebuild its classification once.
+    fn complete_changes(&self, since: u64) -> Option<HashSet<(String, String)>> {
+        (since >= self.forgotten_through).then(|| self.since(since).1)
     }
 
     /// The revision now and every market whose membership changed after `since`.
@@ -219,13 +231,20 @@ pub(super) fn refusals_held() -> bool {
 static RETRY_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MAX);
 /// The refusal revision the last wake was given for.
 static WOKEN_REVISION: AtomicU64 = AtomicU64::new(0);
+/// Last committed import signalled after the station pass released its readers.
+static WOKEN_FILING: AtomicU64 = AtomicU64::new(0);
+
+/// Coalesce all tile commits during a station pass. A commit after a sync timeout can be the
+/// only remaining cause for a wake, even when no refusal or deadline changed.
+fn new_filing(seen: &AtomicU64, busy: bool, revision: u64) -> bool {
+    !busy && seen.fetch_max(revision, Ordering::AcqRel) < revision
+}
 
 /// Whether an open Entry/Exit table should ask the station again now, true once per cause.
 ///
 /// The table hears the station only while a fetch batch of its own runs, and asks for missing
-/// rows only when it reloads. Two changes reach it no other way: a refusal dropped because the
-/// station's status moved (the refusal revision), and a row left unrefused whose post-close
-/// tail has now had time to be final ([`RETRY_AT`]).
+/// rows only when it reloads. Also wake it on a changed refusal, a late disk commit or a row
+/// whose post-close tail has had time to become final ([`RETRY_AT`]).
 ///
 /// Args:
 ///     now_ms: The clock, true UTC milliseconds.
@@ -238,7 +257,8 @@ pub(super) fn wake_due(now_ms: i64) -> bool {
     }
     let revision = unfillable().revision;
     let moved = WOKEN_REVISION.swap(revision, Ordering::AcqRel) != revision;
-    settled || moved
+    let filed = new_filing(&WOKEN_FILING, active(), filed_generation());
+    settled || moved || filed
 }
 
 /// Whether the station may still be writing a row's tape: before the recorder treats the
@@ -299,16 +319,15 @@ pub(in crate::analytics::tuner) fn refusal_revision() -> u64 {
     unfillable().revision
 }
 
-/// The refusal revision now and the `(exchange, market)` pairs whose refusal membership changed
-/// after `since` — like `trade_cache::filed_since`, so a reader recounts only those markets.
-pub(in crate::analytics::tuner) fn refusals_since(since: u64) -> (u64, HashSet<(String, String)>) {
-    unfillable().since(since)
+/// The markets with changed refusals, or no incremental answer after a scope pruned them.
+pub(in crate::analytics::tuner) fn refusals_since(since: u64) -> Option<HashSet<(String, String)>> {
+    unfillable().complete_changes(since)
 }
 
-/// Only actual station filing invalidates held-row queries.
+/// Prompt attached listeners to check the committed revision. Receiving pieces alone does
+/// not prove that the queued writes have reached the store.
 fn note_filed(filled: Filled) {
     if filled.pieces > 0 {
-        FILED.fetch_add(1, Ordering::Release);
         super::job::station_filled();
     }
 }
@@ -336,7 +355,7 @@ pub(super) fn active() -> bool {
 
 /// Last station filing visible to a view, including a partial fill.
 pub(super) fn filed_generation() -> u64 {
-    FILED.load(Ordering::Acquire)
+    trade_cache::station_filing_revision()
 }
 
 /// Discard complete rows and unfillable short tails whose pre-close tape is complete.

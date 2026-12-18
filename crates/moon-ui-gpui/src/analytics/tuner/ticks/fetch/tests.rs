@@ -11,6 +11,7 @@ fn unlisted_resolved_row_can_be_queued_without_a_directory_venue() {
         addresses: Default::default(),
         btc_markets: Default::default(),
         archive: None,
+        unlisted: Default::default(),
     };
     let address = std::sync::Arc::new(super::RowAddress {
         core_uid: 1,
@@ -104,6 +105,7 @@ fn resolve_in_matches_the_per_deal_loop() {
         addresses: Default::default(),
         btc_markets: Default::default(),
         archive: None,
+        unlisted: Default::default(),
     };
     let deal = |report_uid: i64, coin: &str| moon_core::db::tuner::ticks::Deal {
         report_uid,
@@ -155,15 +157,15 @@ fn an_unlisted_coin_resolves_to_the_market_its_tape_is_filed_under() {
 
     let spellings = |name: &str| vec![format!("{name}_USDT"), format!("{name}USDT")];
     assert_eq!(
-        super::archived_market(&archive, "2:00000000", spellings("SPORTFUN")),
+        super::archived_market(&archive, "2:00000000", &spellings("SPORTFUN")),
         Some("SPORTFUNUSDT".to_string())
     );
     assert_eq!(
-        super::archived_market(&archive, "2:00000000", spellings("GONE")),
+        super::archived_market(&archive, "2:00000000", &spellings("GONE")),
         None
     );
     assert_eq!(
-        super::archived_market(&archive, "2:00000000", spellings("NEVER")),
+        super::archived_market(&archive, "2:00000000", &spellings("NEVER")),
         None
     );
 }

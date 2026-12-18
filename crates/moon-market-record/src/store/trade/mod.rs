@@ -73,11 +73,11 @@ use std::time::{Duration, Instant};
 use rusqlite::OptionalExtension;
 
 use super::tiles::TileSource;
-pub use filed::filed_since;
 #[doc(hidden)]
 pub use filed::market_revision;
 #[doc(hidden)]
 pub use filed::note as note_filed;
+pub use filed::{FilingChanges, filed_since, filing_changes_since, station_filing_revision};
 use moon_tape_model::tape::Tick;
 pub use remote::{TapeFile, decode_prints, encode_prints};
 pub use trim::{Compact, CompactFail, Inventory, KeepMap, TrimOutcome, TrimProgress, TrimReport};
@@ -1423,13 +1423,16 @@ fn serve(
                     *held = batch_held;
                     for (op, wrote) in ops.iter().zip(written) {
                         let Op::Insert {
-                            exchange, market, ..
+                            exchange,
+                            market,
+                            source,
+                            ..
                         } = op
                         else {
                             unreachable!()
                         };
                         if wrote > 0 {
-                            filed::note(exchange, market);
+                            filed::note_write(exchange, market, *source);
                         }
                     }
                 }
@@ -1595,7 +1598,7 @@ fn serve_insert(
         Ok(wrote) => {
             // A reader that judged this market's rows unservable asks again once new tape lands.
             if wrote > 0 {
-                filed::note(&exchange, &market);
+                filed::note_write(&exchange, &market, source);
             }
             *held += wrote;
             match trim_in_chunks(conn, *held, limit) {

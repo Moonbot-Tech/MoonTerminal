@@ -52,8 +52,8 @@ fn lags() -> std::sync::MutexGuard<'static, HashMap<u64, f64>> {
 ///     traces: Their archived lines, by `reportuid`.
 ///     defaults: The strategy-field defaults of the live schema.
 ///     model: The model settings the rows are replayed under.
-pub(super) fn calibrate_from(
-    rows: &[DealRow],
+pub(super) fn calibrate_from<'a>(
+    rows: impl IntoIterator<Item = &'a DealRow>,
     traces: &HashMap<i64, ArchivedLines>,
     defaults: &HashMap<String, f64>,
     model: moon_core::db::tuner::ticks::ModelSettings,

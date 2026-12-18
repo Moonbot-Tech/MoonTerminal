@@ -466,76 +466,28 @@ impl AnalyticsView {
             .flatten();
         let settled = Arc::clone(&self.ticks.settled);
         let sample = SamplePolicy::current();
-        // A refusal is of what the store held when it was said: a row whose market gained prints
-        // since — the station's recording, the core's archive — is asked about again.
-        let (tape_rev, refiled) =
-            moon_core::market::trade_replay::trade_cache::filed_since(self.ticks.tape_rev);
-        // The rows the last stage left missing off a settled read, whose verdict was made under
-        // what is in force now and whose market gained no prints since: asking again would
-        // read the same.
+        // Advance the tape cursor only when these rows publish. A cancelled reload owes the
+        // next reader exactly the same market changes, including any station imports.
+        let since = self.ticks.tape_rev;
+        let same_scope = self.ticks.rows_judged_for_scope();
         self.spawn_latest_db(
             &[ReadLane::TicksReplay],
             false,
             cx,
             move || {
-                let judged = previous
-                    .as_ref()
-                    .map(|data| {
-                        data.rows
-                            .iter()
-                            .filter(|row| {
-                                matches!(row.tape, TapeStatus::Covered | TapeStatus::Refused(_))
-                            })
-                            .map(|row| (row.deal.report_uid, row.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let judged = super::refiled::drop_refiled(
-                    judged,
-                    &refiled,
-                    moon_core::util::time::now_unix_ms_i64(),
+                let changes =
+                    moon_core::market::trade_replay::trade_cache::filing_changes_since(since);
+                let tape_rev = changes.revision;
+                let mut reuse = super::refiled::ReplayCarry::new(
+                    previous,
+                    settled,
+                    changes,
+                    model,
+                    sample,
+                    super::tail::Admission::current(),
+                    same_scope,
                 );
-                let misses: HashMap<i64, (DealRow, SettledMiss)> = {
-                    // Each revision a miss was judged under, with the markets whose refusals changed
-                    // since — a refusal elsewhere leaves the miss standing.
-                    let mut refusals: HashMap<u64, HashSet<(String, String)>> = HashMap::new();
-                    previous
-                        .as_ref()
-                        .map(|d| {
-                            d.rows
-                                .iter()
-                                .filter(|r| r.tape == TapeStatus::Missing)
-                                .filter_map(|r| {
-                                    let miss = settled.get(&r.deal.report_uid)?;
-                                    let refused = refusals
-                                        .entry(miss.refusal_revision)
-                                        .or_insert_with(|| {
-                                            super::fetch::station::refusals_since(
-                                                miss.refusal_revision,
-                                            )
-                                            .1
-                                        });
-                                    let fresh = miss.model == model
-                                        && miss.sample == sample
-                                        && !refused.contains(&(
-                                            miss.market.0.clone(),
-                                            miss.market.1.clone(),
-                                        ))
-                                        && miss.held == r.held
-                                        && !refiled.contains(&(
-                                            miss.market.0.clone(),
-                                            miss.market.1.clone(),
-                                        ));
-                                    fresh.then(|| (r.deal.report_uid, (r.clone(), miss.clone())))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                };
-                // Release the publication as soon as the carried rows own their copies.
-                drop(previous);
-                drop(settled);
-                let admission = super::tail::Admission::current();
+                let mut report_hook_depths = HashMap::new();
                 let mut carried: HashSet<i64> = HashSet::new();
                 let rows: Vec<DealRow> = read
                     .deals
@@ -545,17 +497,10 @@ impl AnalyticsView {
                             .get(&(deal.core_uid, deal.coin.clone()))
                             .cloned()
                             .flatten();
-                        let before = judged
-                            .get(&deal.report_uid)
-                            .filter(|before| address.is_some() && carryable(&before.deal, &deal))
-                            .filter(|before| after_report || !before.lost_tape(&admission))
-                            .or_else(|| {
-                                let (before, miss) = misses.get(&deal.report_uid)?;
-                                let address = address.as_deref()?;
-                                miss_holds(before, miss, &deal, address, &admission)
-                                    .then_some(before)
-                            })
-                            .cloned();
+                        if let Some(depth) = deal.hook_depth_pct {
+                            report_hook_depths.insert(deal.report_uid, depth);
+                        }
+                        let before = reuse.lookup(&deal, address.as_deref()).cloned();
                         let mut row = DealRow {
                             deal,
                             tape: if address.is_some() {
@@ -576,6 +521,7 @@ impl AnalyticsView {
                         row
                     })
                     .collect();
+                drop(reuse);
                 let mut kinds: Vec<String> = rows.iter().map(|r| r.deal.kind.clone()).collect();
                 kinds.sort();
                 kinds.dedup();
@@ -588,6 +534,8 @@ impl AnalyticsView {
                 let mut data = TicksData {
                     all: read.all,
                     rows: rows.into(),
+                    retained_min_s: sample.min_tail_s,
+                    report_hook_depths: Arc::new(report_hook_depths),
                     row_index,
                     without_ms: read.without_ms,
                     service: read.service,
@@ -606,9 +554,9 @@ impl AnalyticsView {
                 };
                 data.retain_within_cap();
                 data.refresh_summary();
-                (data, carried)
+                (data, carried, tape_rev)
             },
-            move |this, (data, carried), cx| {
+            move |this, (data, carried, tape_rev), cx| {
                 if this.ticks.seq != req {
                     return;
                 }
@@ -632,8 +580,7 @@ impl AnalyticsView {
                 // The rows just published are judged once their tape stage folds.
                 this.ticks.reload_key = None;
                 Arc::make_mut(&mut this.ticks.settled).retain(|uid, _| carried.contains(uid));
-                // The published rows' refusals now stand checked against this revision: the ones
-                // whose market gained prints before it were not carried.
+                // This revision describes the published rows, even if a later load cancels stage C.
                 this.ticks.tape_rev = tape_rev;
                 // The fetch job runs on across reloads and windows: a window that finds a batch
                 // running listens to it from here on.
@@ -727,15 +674,21 @@ impl AnalyticsView {
         let Some(data) = self.ticks.data.data() else {
             return;
         };
+        // A subset of one core must not overwrite the calibration of the rows left in place.
+        let mut partial_cores = HashSet::new();
         let targets: Vec<(Deal, Arc<RowAddress>)> = data
             .rows
             .iter()
             .filter(|r| {
-                carried
+                let reused = carried
                     .as_ref()
-                    .is_none_or(|uids| !uids.contains(&r.deal.report_uid))
+                    .is_some_and(|keys| keys.contains(&r.deal.report_uid));
+                if reused {
+                    partial_cores.insert(r.deal.core_uid);
+                }
+                !reused
             })
-            .filter_map(|r| Some((r.deal.clone(), r.address.clone()?)))
+            .filter_map(|r| Some((data.replay_input(r), r.address.clone()?)))
             .collect();
         if targets.is_empty() {
             let line = tape_line(data);
@@ -750,6 +703,8 @@ impl AnalyticsView {
             // load's `invalidate` has already dropped their scores and the plan column — a
             // narrower selection over deals already judged would keep the edits and show
             // nothing for them.
+            // A station refusal may just have been lifted, even with no tape yet to replay.
+            self.ticks_fetch_missing(cx);
             self.arm_ticks_variants(cx);
             self.start_pending_search(cx);
             return;
@@ -781,6 +736,7 @@ impl AnalyticsView {
                     let reads = PassReads::new();
                     let (mut rows, mut misses) = replay_table(
                         targets,
+                        &partial_cores,
                         &defaults,
                         model,
                         klines.as_ref(),
@@ -897,12 +853,14 @@ impl AnalyticsView {
 ///     klines: The kline cache the live deltas read, when the market source has one.
 ///     long_position_ms: One window split for the whole batch ([`ask_held`]).
 ///     reads: The stage's shared reads of the strategies.
+///     partial_cores: Cores retaining earlier verdicts and their full calibration.
 ///
 /// Returns:
 ///     The replayed rows, in the order of `targets`, and the settled misses among them
 ///     ([`Misses`]).
 fn replay_table(
     targets: Vec<(Deal, Arc<RowAddress>)>,
+    partial_cores: &HashSet<u64>,
     defaults: &HashMap<String, f64>,
     model: ModelSettings,
     klines: Option<&KlineCache>,
@@ -911,8 +869,13 @@ fn replay_table(
 ) -> (Vec<DealRow>, Misses) {
     let rows = blank_rows(targets);
     let traces = archived_lines(&rows);
-    // Before any row is replayed: each core's step lag, off these rows' archives.
-    super::lags::calibrate_from(&rows, &traces, defaults, model);
+    super::lags::calibrate_from(
+        rows.iter()
+            .filter(|row| !partial_cores.contains(&row.deal.core_uid)),
+        &traces,
+        defaults,
+        model,
+    );
     replay_chunked(
         rows,
         traces,
@@ -1892,9 +1855,8 @@ fn tape_line(data: &TicksData) -> String {
     )
 }
 
-/// Whether what the last load judged of a trade still describes the row a reload read for it:
-/// the same trade, with the same stamps and prices the model reads. A report row rewritten under
-/// the same uid — a close booked late, a price corrected — is judged afresh.
+/// Compare report inputs before borrowing a prior verdict. A same-uid correction to the side,
+/// sizing, trigger or close reason also changes the replay even when both prices stay put.
 pub(super) fn carryable(before: &Deal, now: &Deal) -> bool {
     before.report_uid == now.report_uid
         && before.core_uid == now.core_uid
@@ -1904,6 +1866,21 @@ pub(super) fn carryable(before: &Deal, now: &Deal) -> bool {
         && before.buy_price == now.buy_price
         && before.sell_price == now.sell_price
         && before.order_open_ms() == now.order_open_ms()
+        && before.kind == now.kind
+        && before.coin == now.coin
+        && before.is_short == now.is_short
+        && before.spent == now.spent
+        && before.sizing == now.sizing
+        && before.pnl_pct == now.pnl_pct
+        && before.leverage == now.leverage
+        && before.sell_reason == now.sell_reason
+        && before.fact_pnl == now.fact_pnl
+        && before.profit == now.profit
+        && before.deltas == now.deltas
+        && before.corridor == now.corridor
+        && before.hook_stated_take_pct == now.hook_stated_take_pct
+        && before.drops_detect == now.drops_detect
+        && before.strike_detect == now.strike_detect
 }
 
 /// Time spent in the replay's per-row reads, summed over every thread — for the readiness
