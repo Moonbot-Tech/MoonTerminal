@@ -334,6 +334,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         // otherwise land in the developer's saved workspace.
         persist_allowed: firetest_config.is_none(),
         hovered_chart: None,
+        chart_pointer_guard: Default::default(),
         last_chart: HashMap::new(),
         cancel_hold: crate::hotkeys::cancel_hold::CancelHold::default(),
         detached,
@@ -478,6 +479,23 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     cx.on_window_closed(move |app, closed_id| {
         // Return (detached windows to close, whether the app should quit).
         let (to_close, quit) = quit_backend.update(app, |b, bcx| {
+            b.chart_pointer_guard.clear(closed_id);
+            // A detached chart may be kept alive for repinning. It cannot remain the keyboard
+            // target of the window it left while awaiting its first hit in the new host.
+            if let Some((owner, chart)) = b
+                .last_chart
+                .iter()
+                .find(|(w, _)| w.window_id() == closed_id)
+            {
+                let owner = *owner;
+                if b.hovered_chart
+                    .as_ref()
+                    .is_some_and(|hover| hover.entity_id() == chart.entity_id())
+                {
+                    b.hovered_chart = None;
+                }
+                b.last_chart.remove(&owner);
+            }
             if let Some((group, last_group_window)) = b.close_group_window(closed_id, bcx) {
                 if last_group_window {
                     // The last group window triggers a full exit; quit closes everything detached

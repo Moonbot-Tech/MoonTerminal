@@ -32,6 +32,7 @@ mod settings;
 mod sig;
 mod stack;
 mod strip;
+pub(crate) use strip::TabStep;
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -262,7 +263,7 @@ pub(super) fn chart_tab_strip_h(cx: &App) -> f32 {
 /// Identity of a chart tab, ported from egui's `ContainerKind`.
 /// `Main` owns the Main stack; `Add(number, bucket)` identifies an AddToChart tab whose bucket
 /// groups core charts as per-core, shared, or named-link collections.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Tab {
     Main,
     Add(u32, ChartBucket),
@@ -360,6 +361,8 @@ pub struct ChartTabs {
     /// and restoring detached windows must happen outside `render()`.
     window_handle: AnyWindowHandle,
     focus: FocusHandle,
+    /// Persistent parent of the active chart stack, independent of the dock's focus handle.
+    body_focus: FocusHandle,
     /// The ONE overlay this strip is showing: ⚙ layout, candles, graphics, labels, the armed
     /// tool's defaults panel, or the market-match list.
     ///
@@ -613,6 +616,10 @@ impl ChartTabs {
             this.sync_debug_main_chart(cx);
         })
         .detach();
+        cx.subscribe_in(&backend, window, |this, _, step: &TabStep, window, cx| {
+            this.step_tab(step, window, cx);
+        })
+        .detach();
         cx.observe(&backend, |this, backend, cx| {
             // Drain apply-to-all requests from detached windows before the signature early return.
             this.drain_apply_all(cx);
@@ -782,6 +789,7 @@ impl ChartTabs {
             restore_pending,
             window_handle: window.window_handle(),
             focus: cx.focus_handle(),
+            body_focus: cx.focus_handle(),
             popup: popup_slot::PopupSlot::default(),
             layout_fit_input,
             layout_scroll_input,

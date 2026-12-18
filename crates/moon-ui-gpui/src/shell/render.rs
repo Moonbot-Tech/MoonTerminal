@@ -304,9 +304,19 @@ impl Render for Shell {
         let activity_hook = {
             let backend = self.backend.clone();
             let group = self.group.clone();
+            let pending = backend
+                .read(cx)
+                .chart_pointer_guard
+                .waiting(window.window_handle());
             window_mouse_hook(move |_e: &MouseMoveEvent, phase, window: &mut Window, cx| {
                 if phase == DispatchPhase::Capture && window.is_window_active() {
-                    backend.update(cx, |b, _| b.note_main_input(&group));
+                    backend.update(cx, |b, _| {
+                        if let Some(generation) = pending {
+                            b.chart_pointer_guard
+                                .moved(window.window_handle(), generation);
+                        }
+                        b.note_main_input(&group);
+                    });
                 }
             })
         };

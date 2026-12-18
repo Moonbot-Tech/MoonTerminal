@@ -221,9 +221,9 @@ impl MainChartStack {
             self.sync_visibility(cx);
         } else {
             for entry in &self.charts {
-                entry.panel.update(cx, |panel, _| {
+                entry.panel.update(cx, |panel, pcx| {
                     panel.set_main_stack_scroll(false);
-                    panel.set_scene_visible(false);
+                    panel.set_scene_visible(false, pcx);
                 });
             }
         }
@@ -238,15 +238,15 @@ impl MainChartStack {
     ///     Nothing. A hidden host forces every child off.
     pub(super) fn sync_visibility(&mut self, cx: &mut Context<Self>) {
         for (ix, entry) in self.charts.iter().enumerate() {
-            // In fullscreen, only the active chart is visible. In stack mode, visible tiles set
-            // themselves visible in `ChartPanel::render`; offscreen virtual-list entries remain
-            // hidden and do not run preparation work. `host_visible` keeps a hidden dock or an
-            // inactive Main tab from being turned back on by prune, open, or close.
-            let visible = self.host_visible && !self.show_stack && Some(ix) == self.active;
+            // In a visible stack the virtual list owns visibility. Resetting every tile here
+            // during detect ingest would cancel a live gesture on one that never left the frame.
+            let visible = self.host_visible && Some(ix) == self.active;
             let stack_scroll = self.show_stack;
-            entry.panel.update(cx, |panel, _| {
+            entry.panel.update(cx, |panel, pcx| {
                 panel.set_main_stack_scroll(stack_scroll);
-                panel.set_scene_visible(visible);
+                if !stack_scroll || !self.host_visible {
+                    panel.set_scene_visible(visible, pcx);
+                }
             });
         }
     }
@@ -266,9 +266,9 @@ impl MainChartStack {
         }
         for (ix, entry) in self.charts.iter().enumerate() {
             let visible = self.host_visible && range.contains(&ix);
-            entry.panel.update(cx, |panel, _| {
+            entry.panel.update(cx, |panel, pcx| {
                 panel.set_main_stack_scroll(true);
-                panel.set_scene_visible(visible);
+                panel.set_scene_visible(visible, pcx);
             });
         }
     }

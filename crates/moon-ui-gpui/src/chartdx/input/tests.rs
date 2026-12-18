@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// A stationary mouse can lose its chart without another move updating the hit-test result.
+#[test]
+fn leaving_a_chart_releases_both_the_price_and_the_pane() {
+    let mut input = ChartInput {
+        cursor: Some((20.0, 40.0)),
+        hovered_pane: Some(3),
+        ..Default::default()
+    };
+    assert!(input.clear_pointer());
+    assert_eq!((input.cursor, input.hovered_pane), (None, None));
+    assert!(!input.clear_pointer());
+    input.hovered_pane = Some(1);
+    assert!(input.clear_pointer());
+    assert_eq!(input.hovered_pane, None);
+}
+
 const PLOT_W: f32 = 1000.0;
 
 /// A held drag on a plain clock, so consecutive bursts of moves continue in time.

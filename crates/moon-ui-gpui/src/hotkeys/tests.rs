@@ -6,6 +6,39 @@ use moon_core::config::HotkeysConfig;
 
 use super::{binding_id, market_entry_price, same_binding};
 
+/// Step bindings coexist with the Main coin shortcut and the default Center chart key.
+#[test]
+fn chart_tab_keys_are_opt_in_and_each_press_steps_once() {
+    use super::{HotkeyAction as A, resolve};
+    use moon_core::config::KeySlot;
+    let mut config = HotkeysConfig::default();
+    let event = |key| gpui::KeyDownEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    for (slot, key, forward) in [
+        (KeySlot::PreviousChartTab, "alt-left", false),
+        (KeySlot::NextChartTab, "alt-right", true),
+    ] {
+        assert!(config.key(slot).is_empty());
+        assert_eq!(resolve(&event(key), &config, false), None);
+        config.set_key(slot, key.into());
+        let action = A::StepChartTab { forward };
+        assert_eq!(resolve(&event(key), &config, false), Some(action));
+        assert_eq!(resolve(&event(key), &config, true), Some(action));
+        assert!(action.suppress_on_repeat());
+    }
+    assert_eq!(
+        resolve(&event("alt-f"), &config, false),
+        Some(A::SwitchCharts)
+    );
+    assert_eq!(
+        resolve(&event("ctrl-right"), &config, false),
+        Some(A::CenterChart)
+    );
+}
+
 /// Pins what the layout translation must NOT touch.
 ///
 /// Plausible breakage: translating an ASCII name round-trips a letter through the active layout and

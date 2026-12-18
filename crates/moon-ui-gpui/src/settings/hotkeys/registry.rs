@@ -284,6 +284,8 @@ fn build_rows() -> Vec<Row> {
         key(G::Trading, KeySlot::SplitOrderX),
         key(G::Trading, KeySlot::SellsToRect),
         key(G::Chart, KeySlot::SwitchCharts),
+        key(G::Chart, KeySlot::PreviousChartTab),
+        key(G::Chart, KeySlot::NextChartTab),
         key(G::Chart, KeySlot::ScalePlus),
         key(G::Chart, KeySlot::ScaleMinus),
         key(G::Chart, KeySlot::SuperZoomIn),

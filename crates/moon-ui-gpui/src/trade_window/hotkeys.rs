@@ -67,6 +67,7 @@ pub(super) fn route(action: crate::hotkeys::HotkeyAction) -> Option<TradeHotkey>
         | A::FigTool(_)
         | A::SwitchFigure
         | A::SwitchCharts
+        | A::StepChartTab { .. }
         | A::FigDelete
         | A::FigUndo
         | A::FigAlert

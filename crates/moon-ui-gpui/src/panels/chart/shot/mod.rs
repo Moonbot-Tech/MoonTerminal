@@ -284,7 +284,7 @@ fn run(
 ///     cx: Application context used to read the backend.
 ///
 /// Returns:
-///     The live chart entity for `window`, if one has been entered and not closed.
+///     The last entered chart of `window` while it remains visible.
 fn resolve(
     backend: &Entity<Backend>,
     window: AnyWindowHandle,
@@ -295,6 +295,7 @@ fn resolve(
         .last_chart
         .get(&window)
         .and_then(|weak| weak.upgrade())
+        .filter(|chart| chart.read(cx).scene_visible)
 }
 
 /// The Windows arm: capture the slot, burn the strip in, normalize the size and publish.

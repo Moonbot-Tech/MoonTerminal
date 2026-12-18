@@ -1214,7 +1214,7 @@ impl AddChartStack {
                 && self.viewport_visible.contains(&entry.panel.entity_id());
             entry
                 .panel
-                .update(cx, |panel, _| panel.set_scene_visible(visible));
+                .update(cx, |panel, pcx| panel.set_scene_visible(visible, pcx));
         }
     }
 

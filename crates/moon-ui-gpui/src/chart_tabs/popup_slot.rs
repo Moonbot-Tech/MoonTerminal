@@ -42,6 +42,11 @@ pub(crate) enum ChartPopup {
 pub(crate) struct PopupSlot(Option<ChartPopup>);
 
 impl PopupSlot {
+    /// Which overlay, if any, must be settled before its target tab changes.
+    pub(super) fn current(self) -> Option<ChartPopup> {
+        self.0
+    }
+
     /// Whether `popup` is the one showing.
     ///
     /// Args:

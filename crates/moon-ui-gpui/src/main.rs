@@ -650,6 +650,8 @@ struct Backend {
     /// enter and leave events. Cursor-dependent hotkeys such as `new_long` and `new_short` use it
     /// to place an order at the pointer price regardless of focus. The weak handle may expire.
     hovered_chart: Option<WeakEntity<crate::panels::ChartPanel>>,
+    /// A keyboard tab change can remove a book before the pointer has identified its successor.
+    chart_pointer_guard: hotkeys::ChartPointerGuard,
     /// The last chart the pointer entered in each OS window, retained after `hovered_chart` is
     /// cleared on leave and kept per window rather than once for the application.
     ///

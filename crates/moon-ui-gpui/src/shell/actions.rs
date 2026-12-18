@@ -586,6 +586,15 @@ impl Shell {
                 });
                 true
             }
+            HotkeyAction::StepChartTab { forward } => {
+                self.backend.update(cx, |_, bcx| {
+                    bcx.emit(crate::chart_tabs::TabStep {
+                        window: window.window_handle(),
+                        forward,
+                    });
+                });
+                true
+            }
             // Advance this group's active fullscreen Main chart through a dedicated group revision.
             // Keeping it separate from the scale revision prevents switching and zooming from
             // consuming each other's signals.
@@ -601,7 +610,7 @@ impl Shell {
             // is bought through the spread when it is elsewhere on it, whichever window has focus;
             // with the pointer on no chart, this group's Main chart is.
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
-                let target = self.backend.read(cx).main_chart_target(&group);
+                let target = self.chart_fallback(window, cx);
                 crate::hotkeys::new_long(
                     &self.backend,
                     matches!(action, HotkeyAction::NewShort),
@@ -653,7 +662,7 @@ impl Shell {
                 true
             }
             other => {
-                let target = self.aimed_target(cx);
+                let target = self.aimed_target(window, cx);
                 self.backend.update(cx, |b, bcx| {
                     let active_core = b.active_trade_core(&group);
                     crate::hotkeys::apply(other, b, bcx, &group, target, active_core)
@@ -662,9 +671,24 @@ impl Shell {
         }
     }
 
+    /// Both market entry and chart-targeted commands wait for a fresh hit after losing a book.
+    fn chart_fallback(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(moon_core::session::CoreId, String)> {
+        let b = self.backend.read(cx);
+        b.chart_pointer_guard
+            .fallback(window.window_handle(), b.main_chart_target(&self.group))
+    }
+
     /// The market a keyboard action aims at: the chart under the pointer when it belongs to this
     /// group, otherwise the group's Main chart ([`select_hotkey_target`]).
-    fn aimed_target(&self, cx: &App) -> Option<(moon_core::session::CoreId, String)> {
+    fn aimed_target(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(moon_core::session::CoreId, String)> {
         let b = self.backend.read(cx);
         let hovered_target = b
             .hovered_chart
@@ -677,7 +701,7 @@ impl Shell {
         select_hotkey_target(
             hovered_target,
             hovered_belongs_to_group,
-            b.main_chart_target(&self.group),
+            self.chart_fallback(window, cx),
         )
     }
 }

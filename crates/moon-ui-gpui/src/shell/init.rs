@@ -144,6 +144,19 @@ impl Shell {
         let workspace_resize_state = cx.new(|_| moon_ui::MoonResizableState::default());
         let initial_auto_rail_width = backend.read(cx).auto_workspace_rail_width();
 
+        // A chart can leave under a stationary mouse on a hotkey or a virtual-list change.
+        // Refresh only its own shell so the next frame captures the new pointer generation.
+        let owner = window.window_handle();
+        cx.subscribe(
+            &backend,
+            move |_, _, lost: &crate::hotkeys::ChartHoverLost, cx| {
+                if lost.0 == owner {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+
         // Header and status bar read Backend, but a top-down GPUI repaint also pulls in the heavy
         // Orders view. Throttle ordinary notifications to at most 4 Hz; book/CPU/FPS updates need
         // no faster visual cadence even if their source changes up to 10 Hz.

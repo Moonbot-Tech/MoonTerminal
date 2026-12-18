@@ -10,6 +10,45 @@ use moon_core::market::MarketLabel;
 use moon_core::session::CoreId;
 use std::collections::HashSet;
 
+/// A duplicated tab number is legal across buckets. Even the last overflow item must be reachable.
+#[test]
+fn chart_tab_steps_follow_the_strip_across_buckets_without_wrapping() {
+    use super::strip::{neighbor, strip_tabs};
+    use ChartBucket::{Core, Shared};
+    let add = [(3, Core(5), ()), (3, Core(8), ())];
+    let custom = [(100_006, Shared, ()), (100_001, Shared, ())];
+    let expected = [
+        Tab::Main,
+        Tab::Add(3, Core(5)),
+        Tab::Add(3, Core(8)),
+        Tab::Custom(100_006, Shared),
+        Tab::Custom(100_001, Shared),
+    ];
+    let steps = |active, forward| {
+        neighbor(
+            strip_tabs(&add, &custom).map(|(key, _)| key),
+            active,
+            forward,
+        )
+    };
+    for pair in expected.windows(2) {
+        assert_eq!(steps(&pair[0], true).as_ref(), Some(&pair[1]));
+        assert_eq!(steps(&pair[1], false).as_ref(), Some(&pair[0]));
+    }
+    assert_eq!(steps(&Tab::Main, false), None);
+    assert_eq!(steps(&expected[4], true), None);
+    assert_eq!(steps(&Tab::Add(3, Core(4)), false), None);
+    assert_eq!(steps(&Tab::Custom(100_000, Shared), true), None);
+    assert_eq!(neighbor([Tab::Main].into_iter(), &Tab::Main, true), None);
+    let custom_only = strip_tabs(&[], &custom).map(|(key, _)| key);
+    assert_eq!(
+        neighbor(custom_only, &Tab::Main, true),
+        Some(expected[3].clone())
+    );
+}
+
+mod navigation;
+
 /// Build one catalog-backed market label for selection-policy tests.
 fn label(coin: &str, quote: &str) -> MarketLabel {
     MarketLabel {

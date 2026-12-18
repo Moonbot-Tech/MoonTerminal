@@ -227,6 +227,7 @@ pub fn key_slot_meta(slot: KeySlot) -> SlotMeta {
         S::CancelAllBuysAllCores => meta(Local, Scope::APP),
         // Group-owned: the group's charts and the group's price scale.
         S::SwitchCharts | S::ScalePlus | S::ScaleMinus => meta(Shared, Scope::WINDOW),
+        S::PreviousChartTab | S::NextChartTab => meta(Local, Scope::WINDOW),
         // The Moonbot schema has no super-zoom key slots to import.
         S::SuperZoomIn | S::SuperZoomOut => meta(Local, Scope::WINDOW),
         // Moonbot's Ctrl+Right is built in there, not on its Hotkeys page, so nothing imports it;
