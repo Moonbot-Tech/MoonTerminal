@@ -20,7 +20,7 @@ use moon_core::db::tuner::strategy_values_at;
 use moon_core::db::tuner::ticks::{calibrate, params};
 
 use super::load::ArchivedLines;
-use super::state::DealRow;
+use super::state::{DealKey, DealRow};
 
 /// Core uid → its step lag, milliseconds.
 static LAGS: OnceLock<Mutex<HashMap<u64, f64>>> = OnceLock::new();
@@ -49,12 +49,12 @@ fn lags() -> std::sync::MutexGuard<'static, HashMap<u64, f64>> {
 ///
 /// Args:
 ///     rows: The rows of the load.
-///     traces: Their archived lines, by `reportuid`.
+///     traces: Their archived lines, by core and report id.
 ///     defaults: The strategy-field defaults of the live schema.
 ///     model: The model settings the rows are replayed under.
 pub(super) fn calibrate_from<'a>(
     rows: impl IntoIterator<Item = &'a DealRow>,
-    traces: &HashMap<i64, ArchivedLines>,
+    traces: &HashMap<DealKey, ArchivedLines>,
     defaults: &HashMap<String, f64>,
     model: moon_core::db::tuner::ticks::ModelSettings,
 ) {
@@ -65,7 +65,7 @@ pub(super) fn calibrate_from<'a>(
         // Only MoonShot: another kind's entry line moves on its own
         // rules and would skew the median a MoonShot of the same core runs on.
         if let Some(points) = traces
-            .get(&row.deal.report_uid)
+            .get(&row.deal.key())
             .filter(|_| row.deal.kind == moon_core::db::tuner::ticks::entry::KIND_MOONSHOT)
             .and_then(|lines| lines.entry_points.as_deref())
         {
@@ -76,7 +76,7 @@ pub(super) fn calibrate_from<'a>(
         }
         // Two steps at least, after the take: nothing shorter holds a pair of steps.
         let Some(points) = traces
-            .get(&row.deal.report_uid)
+            .get(&row.deal.key())
             .and_then(|lines| lines.exit_points.as_deref())
             .filter(|points| points.len() >= 3)
         else {

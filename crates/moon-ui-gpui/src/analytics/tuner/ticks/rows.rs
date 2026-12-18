@@ -3,7 +3,7 @@
 //! unrelated repaint reuses it instead of sorting hundreds of deals per frame.
 
 use super::columns::*;
-use super::state::{DealRow, TapeStatus, TicksState};
+use super::state::{DealPlan, DealRow, TapeStatus, TicksState};
 use super::why::{DealChip, DealWhy};
 
 /// Classification reused while rows, the floor and source availability remain unchanged.
@@ -370,7 +370,7 @@ fn model_rank(row: &DealRow) -> u8 {
 /// Stable sorts preserve the loaded chronological order within equal values or reason buckets.
 fn sort_indices(
     rows: &super::snapshots::SnapshotRows<DealRow>,
-    plan: &std::collections::HashMap<i64, (f64, f64)>,
+    plan: &DealPlan,
     order: &mut [usize],
     key: &str,
     desc: bool,
@@ -405,11 +405,10 @@ fn sort_indices(
             let pct = crate::analytics::pnl_is_pct();
             by_f64(
                 &|r| {
-                    plan.get(&r.deal.report_uid)
-                        .map_or(
-                            f64::MIN,
-                            |(money, percent)| if pct { *percent } else { *money },
-                        )
+                    plan.get(&r.deal.key()).map_or(
+                        f64::MIN,
+                        |(money, percent)| if pct { *percent } else { *money },
+                    )
                 },
                 order,
             )

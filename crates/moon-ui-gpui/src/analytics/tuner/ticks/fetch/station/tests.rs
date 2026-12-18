@@ -2,7 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{Filled, ReplayWindow, Unfillable, lacking, note_filed, prefill_rows};
+use super::super::super::state::DealId::{RecordId, ReportUid};
+use super::{DealKey, Filled, ReplayWindow, Unfillable, lacking, note_filed, prefill_rows};
 
 /// Serializes tests that read or write the process-wide unfillable set.
 static UNFILLABLE_TEST: Mutex<()> = Mutex::new(());
@@ -13,10 +14,11 @@ fn window_growth_invalidates_station_refusals() {
     let _window = crate::test_support::SharedWindowGuard::take();
     let _refusals = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
     moon_core::market::trade_replay::set_margin_s(180);
-    super::unfillable().refuse(1, -94_001, "synthetic", "XALPHA");
+    let key = (1, ReportUid(-94_001));
+    super::unfillable().refuse(key, "synthetic", "XALPHA");
     moon_core::market::trade_replay::set_margin_s(600);
-    let retry = super::candidate(1, -94_001);
-    forget(-94_001);
+    let retry = super::candidate(key);
+    forget(key);
     assert!(retry, "the wider window must get a fresh station attempt");
 }
 
@@ -31,16 +33,17 @@ fn a_catchup_filing_reopens_a_refused_row() {
     let generation = |tape_trades: u64| ((0, tape_trades), 60, (600_000, 0), 0);
     let mut refused = Unfillable::default();
     refused.refresh(generation(10));
-    refused.refuse(1, 42, "EX-XX", "XALPHA");
+    let key = (1, ReportUid(42));
+    refused.refuse(key, "EX-XX", "XALPHA");
     refused.refresh(generation(10));
     assert!(
-        refused.uids.contains_key(&(1, 42)),
+        refused.by_deal.contains_key(&key),
         "an unchanged station keeps its refusal"
     );
     let revision = refused.revision;
     refused.refresh(generation(11));
     assert!(
-        !refused.uids.contains_key(&(1, 42)),
+        !refused.by_deal.contains_key(&key),
         "the station filed this trade's tape, yet the row is still refused"
     );
     assert_ne!(
@@ -57,26 +60,25 @@ fn a_catchup_filing_reopens_a_refused_row() {
 #[test]
 fn a_row_waiting_for_its_tail_is_not_asked_again_before_it_settles() {
     let mut rows = Unfillable::default();
-    rows.deferred.insert((1, 42), 5_000);
-    assert!(rows.waiting_tail(1, 42, 4_999));
+    let key = (1, ReportUid(42));
+    rows.deferred.insert(key, 5_000);
+    assert!(rows.waiting_tail(key, 4_999));
+    assert!(!rows.by_deal.contains_key(&key), "waiting is not a refusal");
     assert!(
-        !rows.uids.contains_key(&(1, 42)),
-        "waiting is not a refusal"
-    );
-    assert!(!rows.waiting_tail(1, 42, 5_000), "the tail is final: ask");
-    assert!(rows.deferred.is_empty(), "the wait is over for good");
-    assert!(
-        !rows.waiting_tail(2, 42, 0),
+        !rows.waiting_tail((2, ReportUid(42)), 0),
         "another core's row never waited"
     );
+    assert!(!rows.waiting_tail(key, 5_000), "the tail is final: ask");
+    assert!(rows.deferred.is_empty(), "the wait is over for good");
     // A status read drops the refusals, not the waits: the tail is final when it is final,
     // whatever the station counts, and a dropped wait is a row asked on every pass.
     rows.refresh(((0, 0), 60, (600_000, 0), 1));
-    rows.deferred.insert((1, 43), 9_000);
-    rows.refuse(1, 44, "synthetic", "XALPHA");
+    let key = (1, ReportUid(43));
+    rows.deferred.insert(key, 9_000);
+    rows.refuse((1, ReportUid(44)), "synthetic", "XALPHA");
     rows.refresh(((0, 1), 60, (600_000, 0), 1));
-    assert!(rows.uids.is_empty(), "the refusal is lifted");
-    assert!(rows.waiting_tail(1, 43, 0), "the wait stands");
+    assert!(rows.by_deal.is_empty(), "the refusal is lifted");
+    assert!(rows.waiting_tail(key, 0), "the wait stands");
     // An axis move shifts the row's close by its core's offset, a changed window or floor moves
     // the tail: each makes the stored moment another row's, so the wait goes.
     for moved in [
@@ -84,17 +86,14 @@ fn a_row_waiting_for_its_tail_is_not_asked_again_before_it_settles() {
         ((0, 1), 60, (900_000, 0), 2),
         ((0, 1), 120, (900_000, 0), 2),
     ] {
-        rows.deferred.insert((1, 43), 9_000);
+        rows.deferred.insert(key, 9_000);
         rows.refresh(moved);
-        assert!(!rows.waiting_tail(1, 43, 0), "{moved:?}");
+        assert!(!rows.waiting_tail(key, 0), "{moved:?}");
     }
     // A row that left the sample takes its wait with it.
-    rows.deferred.insert((1, 43), 9_000);
-    rows.retain(
-        &std::collections::HashSet::new(),
-        &std::collections::HashSet::new(),
-    );
-    assert!(!rows.waiting_tail(1, 43, 0));
+    rows.deferred.insert(key, 9_000);
+    rows.retain(&std::collections::HashMap::new());
+    assert!(!rows.waiting_tail(key, 0));
 }
 
 /// The answer that defers a row: a station asked seconds after the close answers short, and
@@ -104,8 +103,8 @@ fn a_short_answer_right_after_the_close_defers_the_row() {
     let _window = crate::test_support::SharedWindowGuard::take();
     let _guard = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
     let mut queued = queued_unservable(-94_073);
-    let uid = queued.deal.report_uid;
-    forget(uid);
+    let key = queued.deal.key();
+    forget(key);
     let now = moon_core::util::time::now_unix_ms_i64();
     queued.window.close_ms = now;
     let generation = super::unfillable().generation;
@@ -119,9 +118,9 @@ fn a_short_answer_right_after_the_close_defers_the_row() {
         generation,
     );
     let mut rows = super::unfillable();
-    let refused = rows.uids.contains_key(&(1, uid));
-    let waiting = rows.waiting_tail(1, uid, now);
-    rows.deferred.remove(&(1, uid));
+    let refused = rows.by_deal.contains_key(&key);
+    let waiting = rows.waiting_tail(key, now);
+    rows.deferred.remove(&key);
     drop(rows);
     super::RETRY_AT.store(i64::MAX, std::sync::atomic::Ordering::Release);
     assert!(!refused, "asked too early is not a refusal");
@@ -153,10 +152,11 @@ fn the_tick_wakes_an_idle_table_once_per_cause() {
     assert!(super::wake_due(5_000));
     assert!(!super::wake_due(5_001), "one wake for one settled tail");
     // A refusal joins and leaves: each change of the memory is one wake.
-    super::unfillable().refuse(1, -94_072, "synthetic", "XALPHA");
+    let key = (1, ReportUid(-94_072));
+    super::unfillable().refuse(key, "synthetic", "XALPHA");
     assert!(super::wake_due(0));
     assert!(!super::wake_due(0));
-    forget(-94_072);
+    forget(key);
     assert!(super::wake_due(0));
 }
 
@@ -190,8 +190,8 @@ fn station_refusals_are_scoped_to_their_core() {
     let _window = crate::test_support::SharedWindowGuard::take();
     let _guard = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
     let first = queued_unservable(-94_004);
-    let uid = first.deal.report_uid;
-    forget(uid);
+    let first_key = first.deal.key();
+    forget(first_key);
     let second_address = Arc::new(super::super::super::state::RowAddress {
         core_uid: 2,
         ..(*first.address).clone()
@@ -209,13 +209,65 @@ fn station_refusals_are_scoped_to_their_core() {
     );
     let retry = super::super::super::tail::fillable_at(
         &second_address,
-        uid,
+        (second_address.core_uid, first_key.1),
         close_ms,
         30_000,
         close_ms + 3_600_000,
     );
-    forget(uid);
+    let refused = !super::candidate(first_key);
+    forget(first_key);
+    assert!(refused, "core 1 must still own its refusal");
     assert!(retry, "core 2 has not received a refusal for its own row");
+}
+
+/// One reply can refuse an old record and defer a fresh one on the same core. Both lack a
+/// report uid, and a real uid equal to either record number must remain independently usable.
+#[test]
+fn station_refusals_and_tail_waits_distinguish_records_without_report_uids() {
+    use super::super::super::tail::{Admission, fillable_at};
+
+    let _window = crate::test_support::SharedWindowGuard::take();
+    let _guard = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let mut old = queued_unservable(0);
+    old.deal.record_id = 94_101;
+    let mut fresh = queued_unservable(0);
+    fresh.deal.record_id = 94_102;
+    let now = moon_core::util::time::now_unix_ms_i64();
+    fresh.window.close_ms = now;
+    let address = old.address.clone();
+    let keys = [
+        old.deal.key(),
+        fresh.deal.key(),
+        (1, ReportUid(94_101)),
+        (2, RecordId(94_101)),
+    ];
+    for key in keys {
+        forget(key);
+    }
+    let generation = super::unfillable().generation;
+    let retry = super::RETRY_AT.load(std::sync::atomic::Ordering::Acquire);
+    super::commit_station_answer(
+        &[old, fresh],
+        Filled {
+            markets: 1,
+            ..Default::default()
+        },
+        false,
+        generation,
+    );
+    let admission = Admission::at(60, now);
+    let candidates = keys.map(super::candidate);
+    let fillable = keys.map(|key| fillable_at(&address, key, now, 0, now));
+    let waiting = keys.map(|key| super::unfillable().waiting_tail(key, now));
+    for key in keys {
+        forget(key);
+    }
+    super::RETRY_AT.store(retry, std::sync::atomic::Ordering::Release);
+
+    assert_eq!(candidates, [false, true, true, true]);
+    assert_eq!(fillable, candidates);
+    assert_eq!(keys.map(|key| admission.candidate(key)), candidates);
+    assert_eq!(waiting, [false, true, false, false]);
 }
 
 /// The request must use the captured row margin, not a newer process-wide setting.
@@ -304,8 +356,9 @@ fn a_fill_evicted_by_the_injected_cap_is_not_requested_again() {
     let _window = crate::test_support::SharedWindowGuard::take();
     let _refusals = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
     let cache = TradeCache::open_with_ceiling(":memory:".into(), || Some(0)).unwrap();
-    let uid = -94_002;
-    forget(uid);
+    let queued = queued_unservable(-94_002);
+    let key = queued.deal.key();
+    forget(key);
     let place = |row: &super::super::job::QueuedRow| {
         (
             row.address.exchange_key.clone(),
@@ -316,7 +369,7 @@ fn a_fill_evicted_by_the_injected_cap_is_not_requested_again() {
     let held =
         |exchange: &str, market: &str, from, to| cache.held_spans(exchange, market, from, to);
     let (rows, _, _, filled) = prefill_rows(
-        vec![queued_unservable(uid)],
+        vec![queued],
         place,
         held,
         |_, _| false,
@@ -359,12 +412,12 @@ fn a_fill_evicted_by_the_injected_cap_is_not_requested_again() {
     );
     let now_generation = super::unfillable().generation;
     super::commit_station_answer(&rows, filled, false, now_generation);
-    assert!(!super::candidate(1, uid));
+    assert!(!super::candidate(key));
     let next_requests = rows
         .iter()
-        .filter(|row| super::candidate(1, row.deal.report_uid))
+        .filter(|row| super::candidate(row.deal.key()))
         .count();
-    forget(uid);
+    forget(key);
     assert_eq!(next_requests, 0);
 }
 
@@ -373,11 +426,12 @@ fn a_fill_evicted_by_the_injected_cap_is_not_requested_again() {
 fn partial_pull_failure_does_not_latch_unanswered_rows() {
     let _window = crate::test_support::SharedWindowGuard::take();
     let _refusals = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
-    let uid = -94_003;
-    forget(uid);
+    let queued = queued_unservable(-94_003);
+    let key = queued.deal.key();
+    forget(key);
     let now_generation = super::unfillable().generation;
     super::commit_station_answer(
-        &[queued_unservable(uid)],
+        &[queued],
         Filled {
             markets: 2,
             pieces: 1,
@@ -387,15 +441,16 @@ fn partial_pull_failure_does_not_latch_unanswered_rows() {
         false,
         now_generation,
     );
-    let retry = super::candidate(1, uid);
-    forget(uid);
+    let retry = super::candidate(key);
+    forget(key);
     assert!(retry, "transport/persistence failures must stay retryable");
 }
 
 /// Drop a fixture refusal while preserving the store's snapshot invalidation invariant.
-fn forget(uid: i64) {
+fn forget(key: DealKey) {
     let mut rows = super::unfillable();
-    if rows.uids.remove(&(1, uid)).is_some() {
+    rows.deferred.remove(&key);
+    if rows.by_deal.remove(&key).is_some() {
         rows.revision += 1;
     }
 }
@@ -406,12 +461,13 @@ fn refusal_snapshots_share_an_arc_until_membership_changes() {
     let mut rows = Unfillable::default();
     let (_, empty) = rows.snapshot();
     assert!(Arc::ptr_eq(&empty, &rows.snapshot().1));
-    rows.refuse(1, 91, "synthetic", "XALPHA");
+    let key = (1, ReportUid(91));
+    rows.refuse(key, "synthetic", "XALPHA");
     let (revision, refused) = rows.snapshot();
     assert!(!Arc::ptr_eq(&empty, &refused));
-    assert!(refused.contains(&(1, 91)));
-    assert!(!empty.contains(&(1, 91)));
-    rows.refuse(1, 91, "synthetic", "XALPHA");
+    assert!(refused.contains(&key));
+    assert!(!empty.contains(&key));
+    rows.refuse(key, "synthetic", "XALPHA");
     rows.filed("synthetic", "XBETA");
     let (same_revision, same) = rows.snapshot();
     assert_eq!(same_revision, revision);
@@ -421,7 +477,7 @@ fn refusal_snapshots_share_an_arc_until_membership_changes() {
     assert!(!Arc::ptr_eq(&refused, &cleared));
     assert!(cleared.is_empty());
     assert!(
-        refused.contains(&(1, 91)),
+        refused.contains(&key),
         "an in-progress pass keeps its captured membership"
     );
 }
@@ -432,16 +488,16 @@ fn refusal_snapshots_share_an_arc_until_membership_changes() {
 fn refusals_since_names_only_the_markets_that_changed() {
     let mut rows = Unfillable::default();
     let start = rows.since(0).0;
-    rows.refuse(1, 91, "EX-XX", "XALPHAUSDT");
+    rows.refuse((1, ReportUid(91)), "EX-XX", "XALPHAUSDT");
     let (after_alpha, changed) = rows.since(start);
     assert_eq!(
         changed,
         [("EX-XX".to_string(), "XALPHAUSDT".to_string())].into()
     );
-    rows.refuse(1, 91, "EX-XX", "XALPHAUSDT");
+    rows.refuse((1, ReportUid(91)), "EX-XX", "XALPHAUSDT");
     rows.filed("EX-XX", "XBETAUSDT");
     assert!(rows.since(after_alpha).1.is_empty(), "no membership change");
-    rows.refuse(1, 92, "EX-XX", "XBETAUSDT");
+    rows.refuse((1, ReportUid(92)), "EX-XX", "XBETAUSDT");
     let (after_beta, changed) = rows.since(after_alpha);
     assert_eq!(
         changed,
@@ -471,7 +527,7 @@ fn refusal_refreshes_cached_classification_until_its_market_is_filed() {
     use moon_core::db::tuner::ticks::verify::{EntryFinding, ExitFinding, RuleFlags, StopFacts};
     let _guard = UNFILLABLE_TEST.lock().unwrap_or_else(|p| p.into_inner());
     let queued = queued_unservable(-91_510);
-    let uid = queued.deal.report_uid;
+    let key = queued.deal.key();
     let now = queued.window.close_ms + 3_600_000;
     let row = DealRow {
         deal: queued.deal.clone(),
@@ -538,7 +594,7 @@ fn refusal_refreshes_cached_classification_until_its_market_is_filed() {
     assert_eq!(rows::population_at(&state, 60, now).fit, 0);
     assert!(rows::order_for(&mut state, 60, now).is_empty());
     assert!(!state.data.data().unwrap().rows[0].fit_with(&tail::Admission::at(60, now)));
-    assert!(!super::unfillable().uids.contains_key(&(1, uid)));
+    assert!(!super::unfillable().by_deal.contains_key(&key));
 
     // A clamped request must agree at its boundary in disk skipping and sample admission.
     let cap_ms = moon_core::db::tuner::ticks::tail::floor_ms(u32::MAX);
@@ -568,23 +624,19 @@ fn station_final_tail_no_longer_waits_for_a_source() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let row = queued_unservable(-91_401);
     let now = row.window.close_ms + 3_600_000;
-    forget(row.deal.report_uid);
+    let key = row.deal.key();
+    forget(key);
     assert!(super::super::super::tail::fillable_at(
         &row.address,
-        row.deal.report_uid,
+        key,
         row.window.close_ms,
         30_000,
         now
     ));
-    super::unfillable().refuse(1, row.deal.report_uid, "synthetic", "XALPHAUSDT");
-    let fillable = super::super::super::tail::fillable_at(
-        &row.address,
-        row.deal.report_uid,
-        row.window.close_ms,
-        30_000,
-        now,
-    );
-    forget(row.deal.report_uid);
+    super::unfillable().refuse(key, "synthetic", "XALPHAUSDT");
+    let fillable =
+        super::super::super::tail::fillable_at(&row.address, key, row.window.close_ms, 30_000, now);
+    forget(key);
     assert!(!fillable);
 }
 
@@ -623,14 +675,15 @@ fn already_held_rows_do_not_bump_the_station_filing_generation() {
 fn station_misses_survive_unrelated_filings() {
     let mut refused = Unfillable::default();
     refused.refresh(((7, 0), 60, (180_000, 300_000), 0));
-    refused.refuse(1, 91, "synthetic", "XALPHA");
+    let key = (1, ReportUid(91));
+    refused.refuse(key, "synthetic", "XALPHA");
     let revision = refused.revision;
     refused.filed("synthetic", "XBETA");
     refused.filed("other", "XALPHA");
-    assert!(refused.uids.contains_key(&(1, 91)));
+    assert!(refused.by_deal.contains_key(&key));
     assert_eq!(refused.revision, revision);
     refused.filed("synthetic", "XALPHA");
-    assert!(refused.uids.is_empty());
+    assert!(refused.by_deal.is_empty());
     assert_ne!(refused.revision, revision);
     for generation in [
         ((8, 0), 60, (180_000, 300_000), 0),
@@ -641,10 +694,10 @@ fn station_misses_survive_unrelated_filings() {
         // The station filed tape for one more trade: its complete-tape count alone moved.
         ((8, 1), 120, (600_000, 1_800_000), 1),
     ] {
-        refused.refuse(1, 91, "synthetic", "XALPHA");
+        refused.refuse(key, "synthetic", "XALPHA");
         let revision = refused.revision;
         refused.refresh(generation);
-        assert!(refused.uids.is_empty());
+        assert!(refused.by_deal.is_empty());
         assert_ne!(refused.revision, revision);
     }
 }
@@ -653,24 +706,26 @@ fn station_misses_survive_unrelated_filings() {
 #[test]
 fn refusals_leave_with_their_rows() {
     let mut refused = Unfillable::default();
-    refused.refuse(1, 91, "synthetic", "XALPHA");
-    refused.refuse(1, 92, "synthetic", "XALPHA");
-    refused.refuse(2, 91, "synthetic", "XBETA");
-    let live = std::collections::HashSet::from([(1, 92)]);
-    let markets =
-        std::collections::HashSet::from([("synthetic".to_string(), "XALPHA".to_string())]);
+    refused.refuse((1, ReportUid(91)), "synthetic", "XALPHA");
+    refused.refuse((1, ReportUid(92)), "synthetic", "XALPHA");
+    refused.refuse((2, ReportUid(91)), "synthetic", "XBETA");
+    refused.refuse((1, RecordId(92)), "synthetic", "XALPHA");
+    refused.deferred.insert((1, RecordId(91)), 5_000);
+    let live = std::collections::HashMap::from([((1, ReportUid(92)), ("synthetic", "XALPHA"))]);
 
     let before = refused.revision;
-    refused.retain(&live, &markets);
+    refused.retain(&live);
     assert!(refused.complete_changes(before).is_none());
     assert_eq!(
         refused.complete_changes(refused.revision),
         Some(Default::default())
     );
 
-    assert_eq!(refused.uids.len(), 1);
-    assert!(refused.uids.contains_key(&(1, 92)));
-    assert!(!refused.uids.contains_key(&(2, 91)));
+    assert_eq!(refused.by_deal.len(), 1);
+    assert!(refused.by_deal.contains_key(&(1, ReportUid(92))));
+    assert!(!refused.by_deal.contains_key(&(2, ReportUid(91))));
+    assert!(!refused.by_deal.contains_key(&(1, RecordId(92))));
+    assert!(refused.deferred.is_empty());
     assert!(
         refused
             .changed
@@ -690,23 +745,23 @@ fn bench_refusal_retention_day() {
     let mut samples = Vec::new();
     for _ in 0..5 {
         let mut refused = Unfillable::default();
-        let mut live = std::collections::HashSet::new();
-        let mut markets = std::collections::HashSet::new();
+        let mut live = std::collections::HashMap::new();
+        let names: Vec<_> = (0..1000).map(|id| format!("XALPHA{id}")).collect();
         for core in 1..=10_u64 {
             for uid in 1..=10_000_i64 {
-                let market = format!("XALPHA{}", uid % 1_000);
-                refused.refuse(core, uid, "synthetic", &market);
-                markets.insert(("synthetic".to_string(), market));
+                let market = names[uid as usize % 1_000].as_str();
+                let key = (core, ReportUid(uid));
+                refused.refuse(key, "synthetic", market);
                 if uid <= 200 {
-                    live.insert((core, uid));
+                    live.insert(key, ("synthetic", market));
                 }
             }
         }
-        let before = refused.uids.len();
+        let before = refused.by_deal.len();
         let start = std::time::Instant::now();
-        refused.retain(&live, &markets);
+        refused.retain(&live);
         samples.push(start.elapsed().as_secs_f64() * 1_000.0);
-        assert_eq!((before, refused.uids.len()), (100_000, 2_000));
+        assert_eq!((before, refused.by_deal.len()), (100_000, 2_000));
     }
     samples.sort_by(f64::total_cmp);
     println!(
@@ -730,6 +785,7 @@ fn an_unservable_row_is_not_offered_or_counted_again() {
     let row = DealRow {
         deal: Deal {
             report_uid: -91_001,
+            record_id: 0,
             core_uid: 1,
             core_name: String::new(),
             strategy_id: 1,
@@ -790,7 +846,7 @@ fn an_unservable_row_is_not_offered_or_counted_again() {
         &row,
         &super::super::super::tail::Admission::at(60, now)
     ));
-    super::unfillable().refuse(1, row.deal.report_uid, "synthetic", "XALPHAUSDT");
+    super::unfillable().refuse(row.deal.key(), "synthetic", "XALPHAUSDT");
     assert!(!super::super::station_load_candidate(
         &row,
         &super::super::super::tail::Admission::at(60, now)
@@ -813,7 +869,7 @@ fn an_unservable_row_is_not_offered_or_counted_again() {
         remaining.is_empty(),
         "the next autoload must not offer the row again"
     );
-    forget(row.deal.report_uid);
+    forget(row.deal.key());
 }
 
 /// An empty station answer for a row no later source can fetch must be remembered.
@@ -827,8 +883,8 @@ fn empty_station_answer_is_remembered_when_nothing_else_can_fetch() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let queued = queued_unservable(-91_302);
-    let uid = queued.deal.report_uid;
-    forget(uid);
+    let key = queued.deal.key();
+    forget(key);
     let (rows, _, _, filled) = prefill_rows(
         vec![queued],
         |row| {
@@ -853,10 +909,10 @@ fn empty_station_answer_is_remembered_when_nothing_else_can_fetch() {
     let now_generation = super::unfillable().generation;
     super::commit_station_answer(&rows, filled, false, now_generation);
     assert!(
-        super::unfillable().uids.contains_key(&(1, uid)),
+        super::unfillable().by_deal.contains_key(&key),
         "an empty station answer must remember a row nothing else can fetch"
     );
-    forget(uid);
+    forget(key);
 }
 
 /// A Bybit row from 1970: no trade route, and the missing tape is outside the core horizon.
@@ -869,6 +925,7 @@ fn queued_unservable(report_uid: i64) -> super::super::job::QueuedRow {
     let row = DealRow {
         deal: Deal {
             report_uid,
+            record_id: 0,
             core_uid: 1,
             core_name: String::new(),
             strategy_id: 1,
@@ -1031,5 +1088,26 @@ fn the_station_is_asked_only_for_what_the_file_lacks() {
             ("A", vec![(90_000, 210_000)]),
             ("C", vec![(70_000, 170_000)]),
         ]
+    );
+}
+
+/// Both markets stay in scope and both report numbers survive. Only one deal was remapped.
+#[test]
+fn refusal_does_not_follow_a_report_to_a_different_market() {
+    let a = (1, ReportUid(7));
+    let b = (2, ReportUid(7));
+    let mut refused = Unfillable::default();
+    refused.refuse(a, "EX-XX", "XALPHA");
+    refused.refuse(b, "EX-XX", "XALPHA");
+    let before = refused.revision;
+    refused.retain(&std::collections::HashMap::from([
+        (a, ("EX-XX", "XBETA")),
+        (b, ("EX-XX", "XALPHA")),
+    ]));
+    assert!(!refused.by_deal.contains_key(&a));
+    assert!(refused.by_deal.contains_key(&b));
+    assert_eq!(
+        refused.complete_changes(before),
+        Some([("EX-XX".into(), "XALPHA".into())].into())
     );
 }

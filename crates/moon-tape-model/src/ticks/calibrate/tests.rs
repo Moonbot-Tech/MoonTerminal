@@ -6,6 +6,7 @@ use crate::ticks::Deltas;
 fn deal() -> Deal {
     Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 21,
         core_name: String::new(),
         strategy_id: 42,

@@ -709,7 +709,17 @@ fn old_short_tape_is_held_while_a_fresh_tail_stays_queued() {
             Some(vec![(close - 40_000, close + 30_000)])
         },
         |row, _| {
-            !crate::analytics::tuner::ticks::tail::fillable_at(&address, 1, row.2.close_ms, 0, now)
+            let key = (
+                address.core_uid,
+                super::super::super::state::DealId::ReportUid(1),
+            );
+            !crate::analytics::tuner::ticks::tail::fillable_at(
+                &address,
+                key,
+                row.2.close_ms,
+                0,
+                now,
+            )
         },
     );
     assert_eq!(held, 1);

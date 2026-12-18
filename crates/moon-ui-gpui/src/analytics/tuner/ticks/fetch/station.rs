@@ -1,6 +1,7 @@
 //! Configured-station tape and shared coverage checks for background and tuner callers.
 //! A configured station is the terminal's sole remote tape source; answered misses are retained
 //! separately from transport failures so automatic retries remain both bounded and honest.
+//! A refusal and a deferred tail belong to one deal, even when its report has no uid.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -12,6 +13,8 @@ use moon_core::market::trade_replay::margin_ms;
 use moon_core::market::trade_replay::{Coverage, ReplayWindow, trade_cache};
 use moon_core::station_api::TapeWant;
 use moon_remote::ssh::Target;
+
+use super::super::state::DealKey;
 
 /// How long the pass waits for the station's prints to reach the file before it judges which
 /// rows they covered.
@@ -34,34 +37,31 @@ static AXIS_EPOCH: AtomicU64 = AtomicU64::new(0);
 /// asks only for the stretches the file still lacks ([`lacking`]).
 type Generation = ((u64, u64), u32, (i64, i64), u64);
 
-/// A report uid is unique only inside its core's report database.
-type RefusalKey = (u64, i64);
-
 /// Station refusals survive unrelated filings, but not changes to their admission inputs.
 #[derive(Default)]
 struct Unfillable {
     generation: Generation,
     revision: u64,
-    uids: HashMap<RefusalKey, (String, String)>,
+    by_deal: HashMap<DealKey, (String, String)>,
     /// Each market's revision of its last membership change, for [`refusals_since`].
     changed: HashMap<(String, String), u64>,
     /// A smaller card may drop a market still used by whole-list readiness. Older readers
     /// must treat a truncated change history as unknown, never as an empty set of changes.
     forgotten_through: u64,
     snapshot_revision: u64,
-    snapshot: Arc<HashSet<RefusalKey>>,
+    snapshot: Arc<HashSet<DealKey>>,
     /// Rows answered short while their post-close tail could still arrive, each with the
     /// moment it is final. Not refusals — the table goes on showing them as waiting — but not
     /// asked about again before that moment either: every pass asking meanwhile brought a
     /// little more tape, and each filing reloaded the open table and stopped its search.
-    deferred: HashMap<RefusalKey, i64>,
+    deferred: HashMap<DealKey, i64>,
 }
 
 impl Unfillable {
     /// Rebuild membership only after a mutation; every unchanged pass shares the same set.
-    fn snapshot(&mut self) -> (u64, Arc<HashSet<RefusalKey>>) {
+    fn snapshot(&mut self) -> (u64, Arc<HashSet<DealKey>>) {
         if self.snapshot_revision != self.revision {
-            self.snapshot = Arc::new(self.uids.keys().copied().collect());
+            self.snapshot = Arc::new(self.by_deal.keys().copied().collect());
             self.snapshot_revision = self.revision;
         }
         (self.revision, Arc::clone(&self.snapshot))
@@ -81,67 +81,71 @@ impl Unfillable {
                 self.deferred.clear();
             }
             self.generation = generation;
-            if !self.uids.is_empty() {
+            if !self.by_deal.is_empty() {
                 self.revision += 1;
                 let revision = self.revision;
-                for (_, market) in self.uids.drain() {
+                for (_, market) in self.by_deal.drain() {
                     self.changed.insert(market, revision);
                 }
             }
         }
     }
 
-    /// Remember a refusal and invalidate classifications only when membership changes.
-    fn refuse(&mut self, core_uid: u64, uid: i64, exchange: &str, market: &str) {
-        if self
-            .uids
-            .insert((core_uid, uid), (exchange.into(), market.into()))
-            .is_none()
+    /// A remapped deal changes the answer for both its previous and its new market.
+    fn refuse(&mut self, key: DealKey, exchange: &str, market: &str) {
+        if let Some(old) = self.by_deal.get(&key)
+            && (old.0.as_str(), old.1.as_str()) == (exchange, market)
         {
-            self.mark(exchange, market);
+            return;
+        }
+        let replaced = self.by_deal.insert(key, (exchange.into(), market.into()));
+        self.mark(exchange, market);
+        if let Some(old) = replaced {
+            self.changed.insert(old, self.revision);
         }
     }
 
     /// Only a filing on this market can make its refused rows worth checking again.
     fn filed(&mut self, exchange: &str, market: &str) {
-        let before = self.uids.len();
-        self.uids
+        let before = self.by_deal.len();
+        self.by_deal
             .retain(|_, key| key.0 != exchange || key.1 != market);
-        if self.uids.len() != before {
+        if self.by_deal.len() != before {
             self.mark(exchange, market);
         }
     }
 
-    /// Drop refusals whose rows left the published sample, and market history nothing references.
-    fn retain(&mut self, live: &HashSet<RefusalKey>, markets: &HashSet<(String, String)>) {
+    /// Drop refusals whose rows left the sample or now resolve to another market. A separate
+    /// set of live ids would keep A's refusal on B if the same report was corrected.
+    fn retain(&mut self, live: &HashMap<DealKey, (&str, &str)>) {
+        let markets: HashSet<_> = live.values().copied().collect();
         let removed: Vec<_> = self
-            .uids
+            .by_deal
             .iter()
-            .filter(|(key, _)| !live.contains(*key))
+            .filter(|(key, old)| live.get(*key).copied() != Some((old.0.as_str(), old.1.as_str())))
             .map(|(key, market)| (*key, market.clone()))
             .collect();
         if !removed.is_empty() {
             self.revision += 1;
             let revision = self.revision;
             for (key, market) in removed {
-                self.uids.remove(&key);
+                self.by_deal.remove(&key);
                 self.changed.insert(market, revision);
             }
         }
         self.changed.retain(|market, revision| {
-            let keep = markets.contains(market);
+            let keep = markets.contains(&(market.0.as_str(), market.1.as_str()));
             if !keep {
                 self.forgotten_through = self.forgotten_through.max(*revision);
             }
             keep
         });
-        self.deferred.retain(|key, _| live.contains(key));
+        self.deferred.retain(|key, _| live.contains_key(key));
     }
 
     /// Whether a row is waiting out its post-close tail at `now_ms`; a wait that has run out
     /// is forgotten here, so the row is asked about once more.
-    fn waiting_tail(&mut self, core_uid: u64, uid: i64, now_ms: i64) -> bool {
-        let key = (core_uid, uid);
+    fn waiting_tail(&mut self, key: DealKey, now_ms: i64) -> bool {
         match self.deferred.get(&key) {
             Some(&until) if now_ms < until => true,
             Some(_) => {
@@ -223,7 +227,7 @@ pub(in crate::analytics::tuner) fn note_axis(axis: &moon_core::db::ReportAxis) {
 /// Whether any station miss is remembered: only then is the station's status worth reading
 /// again (`Backend::station_tape_tick`).
 pub(super) fn refusals_held() -> bool {
-    !unfillable().uids.is_empty()
+    !unfillable().by_deal.is_empty()
 }
 
 /// The earliest moment a row left unrefused because its tail could still arrive
@@ -290,27 +294,24 @@ fn tail_settles_at(window: &ReplayWindow, min_tail_s: u32) -> i64 {
 }
 
 /// Whether a station-only row still deserves an automatic request in this generation.
-pub(in crate::analytics::tuner) fn candidate(core_uid: u64, uid: i64) -> bool {
-    !unfillable().uids.contains_key(&(core_uid, uid))
+pub(in crate::analytics::tuner) fn candidate(key: DealKey) -> bool {
+    !unfillable().by_deal.contains_key(&key)
 }
 
 /// Bind refusal lifetime to the rows in the newly published sample, never to a numeric cap.
 pub(in crate::analytics::tuner) fn retain_rows<'a>(
-    rows: impl IntoIterator<Item = (u64, i64, Option<(&'a str, &'a str)>)>,
+    rows: impl IntoIterator<Item = (DealKey, Option<(&'a str, &'a str)>)>,
 ) {
-    let mut live = HashSet::new();
-    let mut markets = HashSet::new();
-    for (core, uid, address) in rows {
-        live.insert((core, uid));
-        if let Some((exchange, market)) = address {
-            markets.insert((exchange.to_string(), market.to_string()));
-        }
-    }
-    unfillable().retain(&live, &markets);
+    // Borrow the address strings from the immutable publication throughout the prune.
+    let live = rows
+        .into_iter()
+        .filter_map(|(key, address)| address.map(|market| (key, market)))
+        .collect();
+    unfillable().retain(&live);
 }
 
 /// One pass's refusal membership and revision, without a global lock for every row.
-pub(in crate::analytics::tuner) fn refusal_snapshot() -> (u64, Arc<HashSet<RefusalKey>>) {
+pub(in crate::analytics::tuner) fn refusal_snapshot() -> (u64, Arc<HashSet<DealKey>>) {
     unfillable().snapshot()
 }
 
@@ -461,7 +462,7 @@ pub(super) fn prefill_counted(
         trail < floor_ms(super::super::tail::effective_s())
             && !super::super::tail::fillable_at(
                 &row.address,
-                row.deal.report_uid,
+                row.deal.key(),
                 row.window.close_ms,
                 trail,
                 moon_core::util::time::now_unix_ms_i64(),
@@ -476,12 +477,10 @@ pub(super) fn prefill_counted(
             let now = moon_core::util::time::now_unix_ms_i64();
             let candidates: Vec<_> = rows
                 .iter()
-                .filter(|row| candidate(row.deal.core_uid, row.deal.report_uid))
+                .filter(|row| candidate(row.deal.key()))
                 // One short answer is enough until the tail can be final: asked every pass
                 // meanwhile, the station files a few more seconds each time.
-                .filter(|row| {
-                    !unfillable().waiting_tail(row.deal.core_uid, row.deal.report_uid, now)
-                })
+                .filter(|row| !unfillable().waiting_tail(row.deal.key(), now))
                 .collect();
             let filled = fill(&candidates, |row| place(row), target, &stop);
             super::autoload::station_answered(filled.unreachable || filled.failed);
@@ -491,7 +490,7 @@ pub(super) fn prefill_counted(
     commit_station_answer(&rows, filled, stopped, judged_under);
     let rows = rows
         .into_iter()
-        .filter(|row| candidate(row.deal.core_uid, row.deal.report_uid))
+        .filter(|row| candidate(row.deal.key()))
         .collect();
     (rows, held, from_station)
 }
@@ -555,16 +554,14 @@ fn commit_station_answer(
         .iter()
         .filter(|row| tail_may_follow(&row.window, min_tail_s, now))
     {
-        refusals.deferred.insert(
-            (row.deal.core_uid, row.deal.report_uid),
-            tail_settles_at(&row.window, min_tail_s),
-        );
+        refusals
+            .deferred
+            .insert(row.deal.key(), tail_settles_at(&row.window, min_tail_s));
     }
     let before = refusals.revision;
     for row in refused {
         refusals.refuse(
-            row.deal.core_uid,
-            row.deal.report_uid,
+            row.deal.key(),
             &row.address.exchange_key,
             &row.address.market,
         );

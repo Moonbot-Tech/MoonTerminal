@@ -47,6 +47,7 @@ fn an_answer_already_waiting_survives_the_batch_deadline() {
 use super::unservable_status;
 use crate::analytics::tuner::ticks::state::{RowAddress, TapeStatus};
 use moon_core::db::tuner::ticks::Deal;
+use moon_core::db::tuner::ticks::DealId::ReportUid;
 use moon_core::market::trade_replay::TickStatus;
 
 /// Reading virtual keys from storage would leave thresholds blank and hide mixed values.
@@ -91,6 +92,7 @@ fn custom_ema_now_values_project_each_formula() {
 fn unlisted_load_reach_is_core_aware() {
     let deal = Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 1,
         core_name: "CORE_X".into(),
         strategy_id: 1,
@@ -182,7 +184,7 @@ fn unlisted_load_reach_is_core_aware() {
     let short = super::Fetched {
         rows: vec![row.clone()],
         tapes: [(
-            1,
+            (1, ReportUid(1)),
             (
                 ticks
                     .iter()
@@ -211,7 +213,7 @@ fn unlisted_load_reach_is_core_aware() {
     let gapped = super::Fetched {
         rows: vec![row.clone()],
         tapes: [(
-            1,
+            (1, ReportUid(1)),
             (
                 ticks
                     .iter()
@@ -246,7 +248,7 @@ fn unlisted_load_reach_is_core_aware() {
     let fetched = super::Fetched {
         rows: vec![row],
         tapes: [(
-            1,
+            (1, ReportUid(1)),
             (
                 ticks,
                 moon_core::market::trade_replay::Coverage::one((70_000, 180_000)),

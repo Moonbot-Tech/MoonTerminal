@@ -23,6 +23,7 @@ fn background_skip_is_bound_to_publication_dependencies_and_time() {
 fn deal(core_uid: u64, report_uid: i64) -> Deal {
     Deal {
         report_uid,
+        record_id: 0,
         core_uid,
         core_name: "CORE_X".into(),
         strategy_id: 1,

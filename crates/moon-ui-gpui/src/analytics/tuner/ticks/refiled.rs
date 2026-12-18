@@ -12,7 +12,7 @@ use moon_core::market::trade_replay::{TickStatus, trade_cache::FilingChanges};
 
 use super::load::{carryable, miss_holds};
 use super::signature::SamplePolicy;
-use super::state::{DealRow, RowAddress, SettledMiss, TapeStatus, TicksData};
+use super::state::{DealKey, DealRow, RowAddress, SettledMiss, TapeStatus, TicksData};
 use super::tail::Admission;
 
 #[cfg(test)]
@@ -44,7 +44,7 @@ impl Markets {
 /// One stage B pass borrows the published row index. Only a row actually carried is cloned.
 pub(super) struct ReplayCarry {
     previous: Option<Arc<TicksData>>,
-    settled: Arc<HashMap<i64, SettledMiss>>,
+    settled: Arc<HashMap<DealKey, SettledMiss>>,
     markets: Markets,
     station: Markets,
     model: ModelSettings,
@@ -58,7 +58,7 @@ impl ReplayCarry {
     /// Pin the inputs for the whole pass, including the clock used to test publication deadlines.
     pub(super) fn new(
         previous: Option<Arc<TicksData>>,
-        settled: Arc<HashMap<i64, SettledMiss>>,
+        settled: Arc<HashMap<DealKey, SettledMiss>>,
         changes: FilingChanges,
         model: ModelSettings,
         sample: SamplePolicy,
@@ -83,9 +83,10 @@ impl ReplayCarry {
     pub(super) fn lookup(&mut self, deal: &Deal, address: Option<&RowAddress>) -> Option<&DealRow> {
         let address = address?;
         let data = self.previous.as_ref()?;
-        let row = data.rows.get(*data.row_index.get(&deal.report_uid)?)?;
+        let key = deal.key();
+        let row = data.rows.get(*data.row_index.get(&key)?)?;
         if row.address.as_deref() != Some(address)
-            || data.report_hook_depths.get(&deal.report_uid).copied() != deal.hook_depth_pct
+            || data.report_hook_depths.get(&key).copied() != deal.hook_depth_pct
             || !carryable(&row.deal, deal)
         {
             return None;
@@ -95,7 +96,7 @@ impl ReplayCarry {
         }
         match row.tape {
             TapeStatus::Missing => {
-                let miss = self.settled.get(&deal.report_uid)?;
+                let miss = self.settled.get(&key)?;
                 if miss.model != self.model || miss.sample != self.sample || miss.held != row.held {
                     return None;
                 }

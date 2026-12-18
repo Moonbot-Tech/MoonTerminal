@@ -1,5 +1,6 @@
 //! Settled misses carried across reloads, and stage C's byte-bounded replay.
 
+use moon_core::db::tuner::ticks::DealId::ReportUid;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -8,7 +9,9 @@ use super::super::{
     replay_fetched, short_allowed, unservable_status,
 };
 use crate::analytics::tuner::ticks::signature::SamplePolicy;
-use crate::analytics::tuner::ticks::state::{DealRow, RowAddress, SettledMiss, TapeStatus};
+use crate::analytics::tuner::ticks::state::{
+    DealKey, DealRow, RowAddress, SettledMiss, TapeStatus,
+};
 use crate::analytics::tuner::ticks::tail::Admission;
 use moon_core::db::tuner::ticks::{Deal, model_window};
 use moon_core::feed::types::{Side, Tick};
@@ -17,6 +20,7 @@ use moon_core::market::trade_replay::Coverage;
 fn synthetic_deal(report_uid: i64) -> Deal {
     Deal {
         report_uid,
+        record_id: 0,
         core_uid: 1,
         core_name: "CORE_X".into(),
         strategy_id: 1,
@@ -97,22 +101,22 @@ fn held(from_s: i64, to_s: i64) -> HeldTape {
 
 /// What a chunk of the synthetic table holds: row 1 fully held, row 2 held with a hole before
 /// the buy off a settled read, row 3 the same hole off a failed read, row 4 never answered.
-fn synthetic_held(chunk: &[DealRow]) -> (HashMap<i64, HeldTape>, HashSet<i64>) {
+fn synthetic_held(chunk: &[DealRow]) -> (HashMap<DealKey, HeldTape>, HashSet<DealKey>) {
     let mut tapes = HashMap::new();
     let mut settled = HashSet::new();
     for row in chunk {
-        let uid = row.deal.report_uid;
-        match uid {
+        let key = row.deal.key();
+        match row.deal.report_uid {
             1 => {
-                tapes.insert(uid, held(70, 180));
-                settled.insert(uid);
+                tapes.insert(key, held(70, 180));
+                settled.insert(key);
             }
             2 => {
-                tapes.insert(uid, held(95, 180));
-                settled.insert(uid);
+                tapes.insert(key, held(95, 180));
+                settled.insert(key);
             }
             3 => {
-                tapes.insert(uid, held(95, 180));
+                tapes.insert(key, held(95, 180));
             }
             _ => {}
         }
@@ -161,11 +165,11 @@ fn settled_miss_is_carried_failed_read_is_not() {
     assert_eq!(rows[3].tape, TapeStatus::Missing);
     assert_eq!(
         misses.keys().copied().collect::<HashSet<_>>(),
-        HashSet::from([2]),
+        HashSet::from([(1, ReportUid(2))]),
         "only the settled read's miss is noted"
     );
 
-    let (held, short_allowed, market) = misses[&2].clone();
+    let (held, short_allowed, market) = misses[&(1, ReportUid(2))].clone();
     let miss = SettledMiss {
         held,
         short_allowed,
@@ -201,14 +205,7 @@ fn fillable_miss_is_replayed_once_its_window_passes() {
     let trail = Some((30_000, 0));
     let recent = deal.close_ms + 3_600_000;
     let gone = deal.close_ms + moon_core::market::CORE_ARCHIVE_RETENTION_MS + 3_600_000;
-    let short_then = short_allowed(
-        &address,
-        deal.report_uid,
-        window.close_ms,
-        trail,
-        60,
-        recent,
-    );
+    let short_then = short_allowed(&address, deal.key(), window.close_ms, trail, 60, recent);
     assert!(!short_then, "the core archive can still fill the tail");
     let miss = SettledMiss {
         held: trail,
@@ -229,9 +226,9 @@ fn fillable_miss_is_replayed_once_its_window_passes() {
     // Replayed now — long past the archive — the same held tape is a short tail.
     let fetched = Fetched {
         rows: vec![row],
-        tapes: [(1, held(70, 110))].into(),
+        tapes: [((1, ReportUid(1)), held(70, 110))].into(),
         traces: Default::default(),
-        settled: [1].into(),
+        settled: [(1, ReportUid(1))].into(),
     };
     let rows = replay_fetched(
         fetched,
@@ -251,7 +248,7 @@ fn tiny_budget_replays_like_unbounded() {
     type Summary = (
         Vec<(i64, TapeStatus, Option<(i64, i64)>, String, bool)>,
         Vec<(
-            i64,
+            DealKey,
             (
                 Option<(i64, i64)>,
                 bool,
@@ -301,7 +298,7 @@ fn settled_miss_stops_vouching_once_the_clock_moves_it() {
     let mut row = blank(1);
     row.held = trail;
     let settled = HashMap::from([(
-        1,
+        (1, ReportUid(1)),
         SettledMiss {
             held: trail,
             short_allowed: false,
@@ -359,4 +356,65 @@ fn cancellation_stops_within_a_single_replay_batch() {
         );
     });
     assert_eq!(visited, [1]);
+}
+
+/// A single tape answer and one-row chunks must agree when a report id is reused on another
+/// core or matches a local record number of a trade without a report id.
+#[test]
+fn chunked_replay_keeps_reports_and_local_records_separate() {
+    use moon_core::db::tuner::ticks::DealId::RecordId;
+    let mut input = vec![blank(7), blank(7), blank(0), blank(0)];
+    input[1].deal.core_uid = 2;
+    Arc::make_mut(input[1].address.as_mut().unwrap()).core_uid = 2;
+    input[2].deal.record_id = 7;
+    input[3].deal.record_id = 8;
+    for budget in [
+        TapeBudget {
+            step: 1,
+            max_bytes: 1,
+        },
+        TapeBudget {
+            step: 256,
+            max_bytes: usize::MAX,
+        },
+    ] {
+        let (rows, misses) = replay_chunked(
+            input.clone(),
+            Default::default(),
+            budget,
+            |chunk| {
+                let mut tapes = HashMap::new();
+                let mut settled = HashSet::new();
+                for row in chunk {
+                    let key = row.deal.key();
+                    let from = if matches!(key, (1, ReportUid(7) | RecordId(8))) {
+                        70
+                    } else {
+                        95
+                    };
+                    tapes.insert(key, held(from, 180));
+                    settled.insert(key);
+                }
+                (tapes, settled)
+            },
+            &Default::default(),
+            Default::default(),
+            None,
+            3_710_000,
+            None,
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.tape).collect::<Vec<_>>(),
+            [
+                TapeStatus::Covered,
+                TapeStatus::Missing,
+                TapeStatus::Missing,
+                TapeStatus::Covered
+            ]
+        );
+        assert_eq!(
+            misses.keys().copied().collect::<HashSet<_>>(),
+            HashSet::from([(2, ReportUid(7)), (1, RecordId(7))])
+        );
+    }
 }

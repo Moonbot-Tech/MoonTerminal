@@ -22,6 +22,7 @@ pub fn tape(points: &[(i64, f64)]) -> Vec<Tick> {
 pub fn deal() -> Deal {
     Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 7,
         core_name: String::new(),
         strategy_id: 42,

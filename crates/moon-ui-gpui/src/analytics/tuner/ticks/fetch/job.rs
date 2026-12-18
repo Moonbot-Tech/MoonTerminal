@@ -35,7 +35,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use super::super::load::{ArchivedLines, replay_row};
-use super::super::state::{DealRow, RowAddress, TapeStatus};
+use super::super::state::{DealKey, DealRow, RowAddress, TapeStatus};
 use moon_core::db::order_traces::read_many;
 use moon_core::db::tuner::ticks::Deal;
 use moon_core::market::ReplayAddress;
@@ -151,19 +151,28 @@ pub(in crate::analytics::tuner) fn reachable_after_station(
     }
 }
 
+/// The walk prepares the deal before replying. Preserve the report's original Hook depth
+/// so a corrected trade can reject an older answer even after preparation rewrote that value.
+pub(in crate::analytics::tuner) struct FetchAnswer {
+    pub(super) row: DealRow,
+    pub(super) report_hook_depth: Option<f64>,
+    pub(super) model: moon_core::db::tuner::ticks::ModelSettings,
+    pub(super) sample: super::super::signature::SamplePolicy,
+}
+
 /// What the job tells whoever listens.
 pub(in crate::analytics::tuner) enum JobEvent {
     /// Station filing or refusal changed; the view must reload tape for the current sample.
     StationFilled,
     /// A request went out for this row.
-    Started(i64),
+    Started(DealKey),
     /// Every answer from one cluster: tape and verdicts included, with no row dropped.
-    Rows(Vec<DealRow>),
+    Rows(Vec<FetchAnswer>),
     /// Progress moved without a row answer — a deferral, a resume, the end of the batch.
     Progress,
     /// The autoload switch dropped this in-flight row, so the fetching mark comes off now.
     /// The cancelled walk cannot start another continuation.
-    Released(i64),
+    Released(DealKey),
 }
 
 /// Notify an attached view after station filing or refusal, even without queued venue rows.
@@ -181,7 +190,7 @@ pub(in crate::analytics::tuner) struct Progress {
     pub(in crate::analytics::tuner) total: usize,
     /// The requests out, in the order they went out: the ids of the rows each one serves, and
     /// its market.
-    pub(in crate::analytics::tuner) in_flight: Vec<(Vec<i64>, String)>,
+    pub(in crate::analytics::tuner) in_flight: Vec<(Vec<DealKey>, String)>,
     /// Time until the soonest waiting host may be asked again.
     ///
     /// `None` while a walk is out, or while no host is waiting: the caption then names the
@@ -201,7 +210,7 @@ struct InFlight {
     /// Identity of this walk. A later flight for the same rows gets another id, so this
     /// walk's return cannot take that flight off the books.
     id: u64,
-    uids: Vec<i64>,
+    uids: Vec<DealKey>,
     market: String,
     exchange_key: String,
     /// Raised when this automatic walk is cancelled.
@@ -222,7 +231,10 @@ struct State {
     listener: Option<mpsc::Sender<JobEvent>>,
     /// When each row of the running batch was answered, for a reload that read the row before
     /// the answer landed to re-read it — see [`finished_after`].
-    finished: Vec<(i64, Instant)>,
+    finished: Vec<(DealKey, Instant)>,
+    /// The most recent version of each request admitted to this batch, including completed
+    /// walks. Avoid rebuilding a set of hundreds of thousands of keys on each small enqueue.
+    requests: HashMap<DealKey, u64>,
 }
 
 impl State {
@@ -247,14 +259,14 @@ impl State {
     }
 
     /// Send one channel event for a completed cluster while retaining every answered row.
-    fn notify_answers(&mut self, answers: Vec<DealRow>) {
+    fn notify_answers(&mut self, answers: Vec<FetchAnswer>) {
         if !answers.is_empty() {
             self.notify(JobEvent::Rows(answers));
         }
     }
 
     /// Publish the last batch before marking the flight idle, while the listener lock is held.
-    fn finish_flight(&mut self, id: u64, answers: Vec<DealRow>) {
+    fn finish_flight(&mut self, id: u64, answers: Vec<FetchAnswer>) {
         self.notify_answers(answers);
         self.detach_flight(id);
     }
@@ -315,41 +327,29 @@ impl State {
     }
 
     /// Cancel automatic work and return in-flight ids whose fetching mark must clear.
-    fn drop_autoload(&mut self) -> Vec<i64> {
+    fn drop_autoload(&mut self) -> Vec<DealKey> {
         let unmark: Vec<_> = self
             .in_flight
             .iter()
             .flat_map(|flight| flight.uids.iter().copied())
-            .collect();
-        let dropped: Vec<_> = self
-            .pending
-            .iter()
-            .map(|row| row.deal.report_uid)
-            .chain(self.deferred.iter().map(|entry| entry.row.deal.report_uid))
-            .chain(unmark.iter().copied())
             .collect();
         self.pending.clear();
         self.deferred.clear();
         for flight in self.in_flight.drain(..) {
             flight.cancel.store(true, Ordering::Relaxed);
         }
-        let already_done = self.finished.iter().map(|(uid, _)| *uid).collect();
-        self.total = self
-            .total
-            .saturating_sub(rows_leaving_total(&dropped, &already_done));
+        // Nothing remains queued. Counting ids here would merge corrected requests for
+        // the same report and leave the caption one or more answers short after Stop.
+        self.total = self.done;
+        self.requests.clear();
         unmark
     }
 
-    /// Every id the batch already knows — queued, waiting, out, or answered — so a row is
-    /// never asked for twice by two sources of rows.
-    fn known(&self) -> HashSet<i64> {
-        self.pending
-            .iter()
-            .map(|r| r.deal.report_uid)
-            .chain(self.deferred.iter().map(|d| d.row.deal.report_uid))
-            .chain(self.in_flight.iter().flat_map(|f| f.uids.iter().copied()))
-            .chain(self.finished.iter().map(|(uid, _)| *uid))
-            .collect()
+    /// A duplicate from another window costs no second walk. A corrected report with
+    /// the same number is a new request and must not wait for the whole batch to end.
+    fn admit(&mut self, deal: &Deal, address: &RowAddress) -> bool {
+        let version = request_version(deal, address);
+        self.requests.insert(deal.key(), version) != Some(version)
     }
 }
 
@@ -408,12 +408,12 @@ pub(in crate::analytics::tuner) fn enqueue(
         st.done = 0;
         st.deferred.clear();
         st.finished.clear();
+        st.requests.clear();
         st.defaults = defaults;
     }
-    let known = st.known();
     let fresh: Vec<QueuedRow> = rows
         .into_iter()
-        .filter(|row| !known.contains(&row.deal.report_uid))
+        .filter(|row| st.admit(&row.deal, &row.address))
         .collect();
     let added = fresh.len();
     if added == 0 {
@@ -440,7 +440,7 @@ pub(in crate::analytics::tuner) fn enqueue(
 ///
 /// Returns:
 ///     How many rows were newly marked, queued or waiting.
-pub(in crate::analytics::tuner) fn prioritize(uids: &HashSet<i64>) -> usize {
+pub(in crate::analytics::tuner) fn prioritize(uids: &HashSet<DealKey>) -> usize {
     if uids.is_empty() {
         return 0;
     }
@@ -454,7 +454,7 @@ pub(in crate::analytics::tuner) fn prioritize(uids: &HashSet<i64>) -> usize {
         .iter_mut()
         .chain(deferred.iter_mut().map(|d| &mut d.row))
     {
-        if !row.priority && uids.contains(&row.deal.report_uid) {
+        if !row.priority && uids.contains(&row.deal.key()) {
             row.priority = true;
             marked += 1;
         }
@@ -523,7 +523,7 @@ pub(super) fn working() -> bool {
 pub(in crate::analytics::tuner) fn progress() -> Progress {
     let st = lock(job());
     let now = Instant::now();
-    let in_flight: Vec<(Vec<i64>, String)> = st
+    let in_flight: Vec<(Vec<DealKey>, String)> = st
         .in_flight
         .iter()
         .map(|flight| (flight.uids.clone(), flight.market.clone()))
@@ -546,7 +546,7 @@ pub(in crate::analytics::tuner) fn progress() -> Progress {
 
 /// Rows of the running batch answered after `since` — what a reload that started reading at
 /// `since` may have read before the answer landed, and must read again.
-pub(in crate::analytics::tuner) fn finished_after(since: Instant) -> Vec<i64> {
+pub(in crate::analytics::tuner) fn finished_after(since: Instant) -> HashSet<DealKey> {
     lock(job())
         .finished
         .iter()
@@ -575,25 +575,6 @@ pub(super) fn retain_flight(booked: &mut Vec<u64>, id: u64) -> bool {
 fn next_flight_id() -> u64 {
     static NEXT_FLIGHT: AtomicU64 = AtomicU64::new(1);
     NEXT_FLIGHT.fetch_add(1, Ordering::Relaxed)
-}
-
-/// How many dropped ids still belong to the batch total.
-///
-/// An id already in `done` was counted when it was filed and must not be subtracted again.
-/// Duplicate ids across the pending, deferred and in-flight lists leave once.
-///
-/// Args:
-///     dropped: Report ids removed from the queue or from a cancelled walk.
-///     already_done: Ids already filed into `done`.
-///
-/// Returns:
-///     The count to subtract from the batch total.
-pub(super) fn rows_leaving_total(dropped: &[i64], already_done: &HashSet<i64>) -> usize {
-    let mut seen = HashSet::new();
-    dropped
-        .iter()
-        .filter(|uid| seen.insert(**uid) && !already_done.contains(*uid))
-        .count()
 }
 
 /// Split a queue into the rows on `key` and the rest, both in their queue order.
@@ -781,7 +762,7 @@ fn run(job: &'static Job) {
             rows.reverse();
             let defaults = st.defaults.clone();
             let cancel = Arc::new(AtomicBool::new(false));
-            let uids: Vec<i64> = rows.iter().map(|r| r.deal.report_uid).collect();
+            let uids: Vec<DealKey> = rows.iter().map(|r| r.deal.key()).collect();
             let flight_id = next_flight_id();
             let first = &rows[0];
             st.in_flight.push(InFlight {
@@ -863,7 +844,6 @@ fn serve_cluster(
         job.wake.notify_all();
         return;
     }
-    let uids: Vec<i64> = rows.iter().map(|r| r.deal.report_uid).collect();
     let first = &rows[0];
     // The hull: the first window's open (an entry order's creation, else a buy) to the last
     // exit, with the seed's margin — what `pick_cluster` kept within the long-position
@@ -899,7 +879,7 @@ fn serve_cluster(
         address: first.replay_address.clone(),
         market: first.address.market.clone(),
         window,
-        identity: fetch_identity(uids[0]),
+        identity: fetch_identity(first.deal.key()),
         tick_value: first.tick_value,
         ticks: true,
         intent: ReplayIntent::Model,
@@ -960,9 +940,14 @@ fn serve_cluster(
     let reads = super::super::PassReads::new();
     let mut answers = Vec::with_capacity(cluster);
     for (position, mut row) in rows.into_iter().enumerate() {
+        let key = row.deal.key();
+        let core = row.deal.core_uid;
         let uid = row.deal.report_uid;
         let replayed_at = Instant::now();
         let lines = archived_lines_of(&row.deal);
+        let report_hook_depth = row.deal.hook_depth_pct;
+        let model = super::super::model_cfg::current();
+        let sample = super::super::signature::SamplePolicy::current();
         let mut answer = DealRow {
             deal: row.deal.clone(),
             tape: TapeStatus::Missing,
@@ -975,7 +960,7 @@ fn serve_cluster(
         replay_row(
             &mut answer,
             defaults,
-            super::super::model_cfg::current(),
+            model,
             lines,
             row.window.long_position_ms,
             row.replay_address.cache.as_ref(),
@@ -1043,7 +1028,7 @@ fn serve_cluster(
                 st.pending.insert(0, row);
             } else {
                 st.done += 1;
-                st.finished.push((uid, Instant::now()));
+                st.finished.push((key, Instant::now()));
             }
         }
         // One line per row, so a batch that looks stuck can be read instead of guessed: what
@@ -1053,14 +1038,19 @@ fn serve_cluster(
         // target is the one the base filter raises for exactly these lines.
         log::info!(
             target: moon_core::diagnostics::TICKS_AXIS_TARGET,
-            "[x] ticks fetch {}/{} {market} uid={uid} cluster={}/{cluster} window={from_ms}..{to_ms}: {status:?} after {outcomes} outcome(s) in {} ms, replayed in {replayed_ms} ms -> {outcome_text}",
+            "[x] ticks fetch {}/{} {market} core={core} uid={uid} cluster={}/{cluster} window={from_ms}..{to_ms}: {status:?} after {outcomes} outcome(s) in {} ms, replayed in {replayed_ms} ms -> {outcome_text}",
             st.done,
             st.total,
             position + 1,
             answered.as_millis(),
         );
         if still {
-            answers.push(answer);
+            answers.push(FetchAnswer {
+                row: answer,
+                report_hook_depth,
+                model,
+                sample,
+            });
             if position + 1 == cluster {
                 st.finish_flight(flight_id, std::mem::take(&mut answers));
             }
@@ -1080,20 +1070,30 @@ fn with_record_tail(window: ReplayWindow, tail_ms: i64) -> ReplayWindow {
     }
 }
 
-/// A replay identity for a fetch, distinct from every chart window's: the row's own id, which
-/// no window uses as a series discriminator.
-fn fetch_identity(report_uid: i64) -> u64 {
-    // FNV-1a over the id, salted so a window's `identity` (an entity number) cannot collide.
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325 ^ 0x7469_636b_7300_0000;
-    for byte in report_uid.to_le_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash | 1
+/// The address and source inputs determining which trade a walk would replay. The job
+/// accepts rows in several profit units, so display amounts do not affect deduplication.
+fn request_version(deal: &Deal, address: &RowAddress) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    address.hash(&mut hash);
+    super::super::load::trade_inputs(deal).hash(&mut hash);
+    deal.hook_depth_pct.map(f64::to_bits).hash(&mut hash);
+    hash.finish()
+}
+
+/// Use both halves of a trade's identity for the fetch worker's series discriminator.
+fn fetch_identity(key: DealKey) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    ("ticks", key).hash(&mut hash);
+    hash.finish() | 1
 }
 
 /// The archived lines of one deal.
 fn archived_lines_of(deal: &Deal) -> ArchivedLines {
+    if deal.report_uid == 0 {
+        return ArchivedLines::default();
+    }
     read_many(deal.core_uid, &[deal.report_uid])
         .ok()
         .and_then(|entries| entries.get(&deal.report_uid).map(ArchivedLines::of))

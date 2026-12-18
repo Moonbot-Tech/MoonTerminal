@@ -13,6 +13,7 @@ use moon_core::db::tuner::ticks::{Deal, Deltas};
 fn deal(uid: i64) -> Deal {
     Deal {
         report_uid: uid,
+        record_id: 0,
         core_uid: 1,
         core_name: String::new(),
         strategy_id: 1,

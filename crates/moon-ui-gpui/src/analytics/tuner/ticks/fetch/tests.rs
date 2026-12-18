@@ -22,6 +22,7 @@ fn unlisted_resolved_row_can_be_queued_without_a_directory_venue() {
     });
     let deal = moon_core::db::tuner::ticks::Deal {
         report_uid: 200,
+        record_id: 0,
         core_uid: 1,
         core_name: "CORE_X".into(),
         strategy_id: 1,
@@ -174,6 +175,7 @@ fn an_unlisted_coin_resolves_to_the_market_its_tape_is_filed_under() {
 pub(super) fn synthetic_deal() -> moon_core::db::tuner::ticks::Deal {
     moon_core::db::tuner::ticks::Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 1,
         core_name: "CORE_X".into(),
         strategy_id: 1,

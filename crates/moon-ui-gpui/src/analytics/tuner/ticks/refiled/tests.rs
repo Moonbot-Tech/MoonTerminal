@@ -12,6 +12,7 @@ use moon_core::venue::{Brand, MarketKind, Venue};
 fn deal(uid: i64) -> Deal {
     Deal {
         report_uid: uid,
+        record_id: 0,
         core_uid: 1,
         core_name: String::new(),
         strategy_id: 1,
@@ -259,7 +260,7 @@ fn a_prepared_hook_reuses_the_original_report_depth() {
     reported.hook_depth_pct = Some(3.0);
     let mut reuse = carry([previous.clone()], FilingChanges::default(), 3000);
     let data = Arc::make_mut(reuse.previous.as_mut().unwrap());
-    data.report_hook_depths = Arc::new(HashMap::from([(9, 3.0)]));
+    data.report_hook_depths = Arc::new(HashMap::from([(reported.key(), 3.0)]));
     assert_eq!(data.replay_input(&previous).hook_depth_pct, Some(3.0));
     let address = previous.address.as_deref();
     assert_eq!(

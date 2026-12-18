@@ -37,7 +37,7 @@ fn effective_seconds_are_the_core_floor() {
 /// Both venue archives and recent core history keep recoverable short tails waiting.
 #[test]
 fn short_tail_reach_uses_both_source_legs() {
-    use super::super::state::RowAddress;
+    use super::super::state::{DealId, RowAddress};
     use moon_core::venue::{Brand, MarketKind, Venue};
     let mut address = RowAddress {
         core_uid: 1,
@@ -51,12 +51,13 @@ fn short_tail_reach_uses_both_source_legs() {
     };
     let now = 100 * 86_400_000;
     let old = now - 49 * 3_600_000;
-    assert!(super::fillable_at(&address, 1, old, 30_000, now));
+    let key = (address.core_uid, DealId::ReportUid(1));
+    assert!(super::fillable_at(&address, key, old, 30_000, now));
     address.venue = None;
-    assert!(!super::fillable_at(&address, 1, old, 30_000, now));
+    assert!(!super::fillable_at(&address, key, old, 30_000, now));
     assert!(super::fillable_at(
         &address,
-        1,
+        key,
         now - 3_600_000,
         30_000,
         now
@@ -75,6 +76,7 @@ fn station_tail_is_the_rows_exit_horizon_and_clears_the_footer() {
     use std::sync::Arc;
     let deal = Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 1,
         core_name: String::new(),
         strategy_id: 1,

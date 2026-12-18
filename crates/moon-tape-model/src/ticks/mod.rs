@@ -182,12 +182,38 @@ pub struct Deltas {
     pub dump1h: f64,
 }
 
+/// The core's report number and the replica's row number are independent counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DealId {
+    /// The nonzero report UID used by the order-trace archive.
+    ReportUid(i64),
+    /// The replica record of a trade whose report UID has not been supplied.
+    RecordId(i64),
+}
+
+impl DealId {
+    /// Prefer every nonzero report UID, including negative values. The caller must supply
+    /// a usable replica record when the report UID is absent.
+    pub const fn from_row(report_uid: i64, record_id: i64) -> Self {
+        if report_uid != 0 {
+            Self::ReportUid(report_uid)
+        } else {
+            Self::RecordId(record_id)
+        }
+    }
+}
+
+/// A replay row's identity across cores and across the two report counters.
+pub type DealKey = (u64, DealId);
+
 /// One closed trade as the model needs it — the report row narrowed to the fields the tape
 /// replay reads, plus what the caller knows about the market.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deal {
-    /// `reportuid` — the key of the order-trace archive and of the coverage map.
+    /// The core's `reportuid`, or zero while this row has no order-trace identity.
     pub report_uid: i64,
+    /// The replica record used to open this trade when its report UID is missing.
+    pub record_id: i64,
     pub core_uid: u64,
     /// The core's name as the report row carries it (`core_name`) — the table's core column;
     /// the uid is the key, the name is what the user knows the core by.
@@ -345,6 +371,14 @@ pub struct Deal {
 }
 
 impl Deal {
+    /// Identify this trade without assigning a synthetic report UID to an incomplete row.
+    pub fn key(&self) -> DealKey {
+        (
+            self.core_uid,
+            DealId::from_row(self.report_uid, self.record_id),
+        )
+    }
+
     /// Whether the position is long; the mirror of every level rule keys off this.
     pub fn is_long(&self) -> bool {
         !self.is_short

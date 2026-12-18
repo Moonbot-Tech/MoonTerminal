@@ -1334,8 +1334,7 @@ pub(in crate::analytics::tuner) fn group_signature(
     ));
     super::ticks::signature::hash_sorted(
         &mut hasher,
-        rows.iter()
-            .map(|(deal, address)| ((deal.core_uid, deal.report_uid), address)),
+        rows.iter().map(|(deal, address)| (deal.key(), address)),
     );
     super::ticks::lags::hash_calibration(&mut hasher, rows.iter().map(|(deal, _)| deal.core_uid));
     hasher.finish()
@@ -1564,7 +1563,7 @@ pub(in crate::analytics::tuner) fn count_strategies(
                     fetched
                         .rows
                         .iter()
-                        .all(|row| fetched.settled.contains(&row.deal.report_uid))
+                        .all(|row| fetched.settled.contains(&row.deal.key()))
                 });
                 let replayed = fetched.map(&replay).unwrap_or_default();
                 for row in &replayed {

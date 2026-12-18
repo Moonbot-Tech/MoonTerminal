@@ -138,6 +138,7 @@ fn deal_rows() -> Vec<super::super::state::DealRow> {
     let base = DealRow {
         deal: Deal {
             report_uid: 1,
+            record_id: 0,
             core_uid: 1,
             core_name: "CORE_A".into(),
             strategy_id: 1,
@@ -205,10 +206,19 @@ fn deal_rows() -> Vec<super::super::state::DealRow> {
             match i {
                 0 => {}
                 1 => {
+                    // This core's first report shares the previous row's number.
+                    row.deal.core_uid = 2;
+                    row.deal.core_name = "CORE_B".into();
+                    row.deal.report_uid = 1;
                     row.tape = TapeStatus::Missing;
                     row.verdict = None;
                 }
-                2 => row.tape = TapeStatus::NoAddress,
+                2 => {
+                    // This replica id must not alias the first core's report number.
+                    row.deal.report_uid = 0;
+                    row.deal.record_id = 1;
+                    row.tape = TapeStatus::NoAddress;
+                }
                 3 => row.tape = TapeStatus::Fetching,
                 4 => row.tape = TapeStatus::Refused(TickStatus::NoTrades),
                 5 => {
@@ -247,6 +257,7 @@ fn deal_rows() -> Vec<super::super::state::DealRow> {
 struct DealProbe {
     active: bool,
     table: bool,
+    action: super::super::DealAction,
 }
 
 /// Exercise the minimum-window sample table and its narrowest filter footer independently.
@@ -333,7 +344,7 @@ fn minimum_window_keeps_reason_and_narrow_footer_reset_visible(cx: &mut gpui::Te
                     });
                 }
                 let table = visual.debug_bounds("minimum-table").unwrap();
-                for selector in ["an-ticks-hdr-why", "an-ticks-cell-why-1"] {
+                for selector in ["an-ticks-hdr-why", "an-ticks-cell-why-1-report-1"] {
                     let cell = visual.debug_bounds(selector).unwrap();
                     assert!(
                         cell.left() >= table.left() && cell.right() <= table.right() + px(0.5),
@@ -377,7 +388,6 @@ impl Render for DealProbe {
         let counts = super::super::rows::counts_at(&mut state, 60, 0);
         let admission = super::super::tail::Admission::at(60, 0);
         let pick: super::super::ChipAction = Rc::new(|_, _, _| {});
-        let action: super::super::DealAction = Rc::new(|_, _, _, _| {});
         let mut body = v_flex()
             .debug_selector(|| "deal-probe".to_string())
             .w_full()
@@ -391,7 +401,7 @@ impl Render for DealProbe {
                         row,
                         false,
                         PlanCell(None),
-                        action.clone(),
+                        self.action.clone(),
                         self.active,
                         p,
                         design::font_scale(cx),
@@ -412,6 +422,50 @@ impl Render for DealProbe {
         ))
         .child(filtered_empty_el(pick, p, cx))
     }
+}
+
+/// The real row handlers distinguish cores and the report and replica counters.
+#[gpui::test]
+fn clicks_on_equal_report_numbers_keep_the_clicked_core(cx: &mut gpui::TestAppContext) {
+    use super::super::state::DealId;
+
+    let _locale = crate::test_locale::force("en");
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            cx,
+        )
+    });
+    let picked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = picked.clone();
+    let window = cx.open_window(gpui::size(px(1440.0), px(1000.0)), |_, _| DealProbe {
+        active: false,
+        table: true,
+        action: Rc::new(move |key, _, _, _| sink.borrow_mut().push(key)),
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    for _ in 0..2 {
+        visual.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+    for selector in [
+        "an-tickrow-1-report-1",
+        "an-tickrow-2-report-1",
+        "an-tickrow-1-record-1",
+    ] {
+        let row = visual.debug_bounds(selector).expect("deal row");
+        visual.simulate_click(row.center(), gpui::Modifiers::none());
+    }
+    assert_eq!(
+        picked.borrow().as_slice(),
+        &[
+            (1, DealId::ReportUid(1)),
+            (2, DealId::ReportUid(1)),
+            (1, DealId::RecordId(1)),
+        ]
+    );
+    visual.update(|window, _| window.remove_window());
 }
 
 /// Chips must keep complete labels and wrap; rows and headers must share bounded cells.
@@ -443,6 +497,7 @@ fn assert_deal_table_symbols_and_filters_fit(cx: &mut gpui::TestAppContext, them
                             DealProbe {
                                 active,
                                 table: width >= table_min,
+                                action: Rc::new(|_, _, _, _| {}),
                             }
                         });
                     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -529,18 +584,23 @@ fn assert_deal_table_symbols_and_filters_fit(cx: &mut gpui::TestAppContext, them
                     } else {
                         Vec::new()
                     } {
+                        let identity = if row.deal.report_uid == 0 {
+                            format!("record-{}", row.deal.record_id)
+                        } else {
+                            format!("report-{}", row.deal.report_uid)
+                        };
                         for col in super::super::shown_deal_cols(false) {
                             let cell = visual
                                 .debug_bounds(selector(format!(
-                                    "an-ticks-cell-{}-{}",
-                                    col.key, row.deal.report_uid
+                                    "an-ticks-cell-{}-{}-{identity}",
+                                    col.key, row.deal.core_uid
                                 )))
                                 .expect("row cell");
                             inside(cell, host, col.key);
                             let text = visual
                                 .debug_bounds(selector(format!(
-                                    "an-ticks-text-{}-{}",
-                                    col.key, row.deal.report_uid
+                                    "an-ticks-text-{}-{}-{identity}",
+                                    col.key, row.deal.core_uid
                                 )))
                                 .expect("cell text");
                             inside(text, cell, col.key);

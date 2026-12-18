@@ -98,6 +98,94 @@ fn rows_with_stamps_become_deals_and_the_rest_are_counted() {
     assert_eq!(ace.profit, None);
 }
 
+/// All rows close together. The same number names a real UID and a replica record on one
+/// core, and a second core reuses both. Each overlay must follow the trade through sorting.
+#[test]
+fn incomplete_trades_keep_their_own_money_leverage_and_detects() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders_rep(
+            core_uid INTEGER, reportuid INTEGER, newrecid INTEGER, id INTEGER,
+            profitbtc REAL, lev REAL, comment TEXT,
+            strategyid INTEGER DEFAULT 42, coin TEXT DEFAULT 'XALPHA',
+            buydate INTEGER DEFAULT 100, closedate INTEGER DEFAULT 200,
+            buydatems INTEGER DEFAULT 100000, closedatems INTEGER DEFAULT 200000,
+            buyprice REAL DEFAULT 10, sellprice REAL DEFAULT 11, spentbtc REAL DEFAULT 100,
+            isshort INTEGER DEFAULT 0, sellreason TEXT DEFAULT 'Sell Price',
+            basecurrency INTEGER DEFAULT 1
+         );
+         INSERT INTO orders_rep(core_uid, reportuid, newrecid, id, profitbtc, lev, comment) VALUES
+            (9,   17,   30,   80,  61, 6, 'Depth: 6%'),
+            (7,   17,   20,   81,  51, 5, 'Depth: 5%'),
+            (9,    0,   17,   82,  41, 4, 'Depth: 4%'),
+            (7, NULL,   18,   83,  31, 3, 'Depth: 3%'),
+            (7,    0,   17,   84, -21, 2, 'Depth: 2%'),
+            (7,  -17,   21,   85,  11, 1, 'Depth: 1%'),
+            (7, NULL, NULL, NULL,  71, 7, 'Depth: 7%'),
+            (7,    0,    0,    0,  81, 8, 'Depth: 8%');",
+    )
+    .unwrap();
+    let (q, src) = tuner_source_on(&conn, &scope()).unwrap();
+    let mut read = read_on(&conn, &q, &src).unwrap();
+    let usdt = crate::db::tuner::tuner_source_usdt_on(&conn, &q)
+        .unwrap()
+        .unwrap();
+    overlay_usdt_profit(&conn, &q, &usdt, &mut read.deals).unwrap();
+    overlay_leverage(&conn, &q, &mut read.deals).unwrap();
+    overlay_hook_detect(&conn, &q, &mut read.deals).unwrap();
+
+    assert_eq!(
+        read.all.n, 8,
+        "even an unaddressable row contributes to Fact"
+    );
+    assert_eq!(read.untunable, 2);
+    let expected = [
+        ((7, DealId::ReportUid(-17)), -17, 21, 11.0, 1.0),
+        ((7, DealId::RecordId(17)), 0, 17, -21.0, 2.0),
+        ((7, DealId::RecordId(18)), 0, 18, 31.0, 3.0),
+        ((9, DealId::RecordId(17)), 0, 17, 41.0, 4.0),
+        ((7, DealId::ReportUid(17)), 17, 20, 51.0, 5.0),
+        ((9, DealId::ReportUid(17)), 17, 30, 61.0, 6.0),
+    ];
+    assert_eq!(read.deals.len(), expected.len());
+    for (deal, (key, uid, record, money, level)) in read.deals.iter().zip(expected) {
+        assert_eq!(deal.key(), key);
+        assert_eq!((deal.report_uid, deal.record_id), (uid, record));
+        assert_eq!(deal.profit, Some(money));
+        assert_eq!(deal.leverage, Some(level));
+        assert_eq!(deal.hook_depth_pct, Some(level));
+    }
+}
+
+/// A report source with no UID column can still address chart records by its own row ID.
+#[test]
+fn missing_uid_column_uses_the_same_record_as_chart_history() {
+    let conn = replica();
+    conn.execute_batch(
+        "ALTER TABLE orders_rep RENAME COLUMN reportuid TO id;
+         ALTER TABLE orders_rep ADD COLUMN newrecid INTEGER DEFAULT 0;
+         ALTER TABLE orders_rep ADD COLUMN lev REAL;
+         ALTER TABLE orders_rep ADD COLUMN comment TEXT;
+         UPDATE orders_rep SET lev = 5, comment = 'Depth: 3%' WHERE id = 11;",
+    )
+    .unwrap();
+    let (q, src) = tuner_source_on(&conn, &scope()).unwrap();
+    let mut read = read_on(&conn, &q, &src).unwrap();
+    overlay_leverage(&conn, &q, &mut read.deals).unwrap();
+    overlay_hook_detect(&conn, &q, &mut read.deals).unwrap();
+
+    let [first, second] = read.deals.as_slice() else {
+        panic!("both stamped trades must be replayable")
+    };
+    assert_eq!(first.key(), (7, DealId::RecordId(12)));
+    assert_eq!((first.leverage, first.hook_depth_pct), (None, None));
+    assert_eq!(second.key(), (7, DealId::RecordId(11)));
+    assert_eq!(
+        (second.leverage, second.hook_depth_pct),
+        (Some(5.0), Some(3.0))
+    );
+}
+
 /// The USDT money of every deal comes off the USDT source in the same snapshot, keyed by the
 /// row's `reportuid`: on this pure-USDT replica the source resolves native (already USDT) and
 /// the overlay hands each deal its `profitbtc`, sign and all, while `fact_pnl` stays what the

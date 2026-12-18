@@ -88,6 +88,7 @@ fn samples_and_single_pictures_keep_each_rows_own_exit_horizon() {
     let pending = |uid, trail_ms| PendingDeal {
         deal: Deal {
             report_uid: uid,
+            record_id: 0,
             core_uid: 1,
             core_name: "CORE_A".into(),
             strategy_id: 1,
