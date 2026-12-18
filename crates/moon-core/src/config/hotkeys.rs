@@ -107,6 +107,12 @@ pub struct HotkeysConfig {
     pub immune_clear: String,
     #[serde(default = "default_switch_charts")]
     pub switch_charts: String,
+    /// Move left on the group's chart strip. Only an explicit binding takes a navigation key.
+    #[serde(default)]
+    pub previous_chart_tab: String,
+    /// Move right on the same strip, independently of Main's coin switch.
+    #[serde(default)]
+    pub next_chart_tab: String,
     /// New Long: a limit at the pointer's price while the pointer is in a chart's order-book
     /// zone, and Moonbot's own New Long — a long through the spread on the aimed market — anywhere
     /// else. One key for both, as Moonbot has one; the Moonbot import and the core pull write
@@ -357,6 +363,8 @@ impl Default for HotkeysConfig {
             immune_all: String::new(),
             immune_clear: String::new(),
             switch_charts: default_switch_charts(),
+            previous_chart_tab: String::new(),
+            next_chart_tab: String::new(),
             new_long: default_new_long(),
             new_short: default_new_short(),
             split_order: default_split_order(),

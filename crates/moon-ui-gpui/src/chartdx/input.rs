@@ -198,6 +198,14 @@ pub struct ChartInput {
 }
 
 impl ChartInput {
+    /// Drop both halves of a cursor hit. Leaving the pane behind would still route pane-based
+    /// actions to the previous chart even after the crosshair disappeared.
+    pub(crate) fn clear_pointer(&mut self) -> bool {
+        let cursor = self.cursor.take();
+        let pane = self.hovered_pane.take();
+        cursor.is_some() || pane.is_some()
+    }
+
     /// This pane's areas as the ENGINE lays them out. Navigation asks the same function `prepare`
     /// does, or it pans and zooms against a width nothing drew — a cramped pane's narrowed book, a
     /// disabled book's width handed back to the plot, a broom pane's plot floored at one pixel.

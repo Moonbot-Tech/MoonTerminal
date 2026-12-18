@@ -1199,6 +1199,34 @@ fn a_shared_click_never_resolves_to_cancel_buys_on_all_cores() {
     }
 }
 
+/// A pre-tab layout must keep its Main binding, and a saved strip binding must survive a reload.
+#[test]
+fn chart_tab_keys_upgrade_unbound_and_round_trip_independently() {
+    let mut config: HotkeysConfig = toml::from_str("schema = 2\nswitch_charts = 'alt-g'").unwrap();
+    config.fill_unbound_slots();
+    let bindings = [
+        ("previous_chart_tab", "alt-left"),
+        ("next_chart_tab", "alt-right"),
+    ]
+    .map(|(name, key)| {
+        let slot = KeySlot::all()
+            .into_iter()
+            .find(|s| s.stem() == name)
+            .expect(name);
+        (slot, key)
+    });
+    for (slot, binding) in bindings {
+        assert!(config.key(slot).is_empty());
+        assert!(config.set_key(slot, binding.into()));
+    }
+    let saved = toml::to_string(&config).unwrap();
+    let restored: HotkeysConfig = toml::from_str(&saved).unwrap();
+    assert_eq!(restored.switch_charts, "alt-g");
+    for (slot, binding) in bindings {
+        assert_eq!(restored.key(slot), binding);
+    }
+}
+
 /// Removing serde defaults breaks old layouts; aliasing the slots loses one saved direction.
 #[test]
 fn super_zoom_slots_load_unbound_and_persist_independently() {

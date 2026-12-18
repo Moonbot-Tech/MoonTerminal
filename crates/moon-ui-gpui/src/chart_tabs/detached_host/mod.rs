@@ -551,6 +551,8 @@ impl DetachedChartHost {
         use crate::hotkeys::HotkeyAction;
 
         match action {
+            // A detached chart has no strip. Never forward a step to its original group.
+            HotkeyAction::StepChartTab { .. } => false,
             // Resolved against THIS window's own hover trail, exactly as in the group window: a
             // detached host owns a stack rather than a single chart, so it names no panel either.
             HotkeyAction::ChartShot => {

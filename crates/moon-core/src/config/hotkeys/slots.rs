@@ -30,6 +30,10 @@ pub enum KeySlot {
     CancelAllBuysAllCores,
     JoinSells,
     SwitchCharts,
+    /// Select the previous docked chart tab in the current group.
+    PreviousChartTab,
+    /// Select the next docked chart tab in the current group.
+    NextChartTab,
     /// A limit at the pointer's price in a chart's order-book zone; anywhere else Moonbot's New
     /// Long, a long through the spread on the aimed market.
     NewLong,
@@ -76,13 +80,15 @@ impl KeySlot {
     /// unenumerated. What checks it is a test that serializes the config with every slot written a
     /// marker and looks for a stored keystroke that kept its own value: the STRUCT is the reference,
     /// never this list, because a test that walks this list to verify this list proves nothing.
-    pub const NAMED: [Self; 34] = [
+    pub const NAMED: [Self; 36] = [
         Self::CancelBuy,
         Self::PanicSell,
         Self::PanicSellOne,
         Self::CancelAllBuys,
         Self::JoinSells,
         Self::SwitchCharts,
+        Self::PreviousChartTab,
+        Self::NextChartTab,
         Self::NewLong,
         Self::NewShort,
         Self::SplitOrder,
@@ -149,6 +155,8 @@ impl KeySlot {
             Self::CancelAllBuysAllCores => "cancel_all_buys_all_cores",
             Self::JoinSells => "join_sells",
             Self::SwitchCharts => "switch_charts",
+            Self::PreviousChartTab => "previous_chart_tab",
+            Self::NextChartTab => "next_chart_tab",
             Self::NewLong => "new_long",
             Self::NewShort => "new_short",
             Self::SplitOrder => "split_order",

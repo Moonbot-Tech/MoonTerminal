@@ -85,6 +85,11 @@ impl ChartPanel {
     /// Returns:
     ///     Logical bounds, the window scale, and the engine's physical slot size after a paint.
     pub(crate) fn shot_geometry(&self) -> Option<(Bounds<Pixels>, f32, (u32, u32))> {
+        // A step can hide this panel while a shot is waiting for its private caption.
+        // Old canvas bounds now belong to another chart, possibly without the privacy mask.
+        if !self.scene_visible {
+            return None;
+        }
         self.chart.slot_geometry()
     }
 
@@ -225,15 +230,13 @@ impl ChartPanel {
         self.chart.shot_caption_gen()
     }
 
-    /// Mark whether this panel is part of the currently rendered GPUI scene. This only gates
-    /// CPU-side data prepare; the `gpu_canvas` element lifetime is still owned by GPUI scene replay.
-    pub fn set_scene_visible(&mut self, visible: bool) {
+    /// Gate CPU preparation and stop cursor-addressed commands from reaching a hidden chart.
+    /// The `gpu_canvas` element lifetime is still owned by GPUI scene replay.
+    pub fn set_scene_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.scene_visible && !visible {
+            render_input::hide(self, cx);
+        }
         self.scene_visible = visible;
         self.chart.set_scene_visible(visible);
-        // A hidden chart gets no hover-leave, so a pointer resting on it when its tab was switched
-        // away would otherwise hold it against both automatic closes forever.
-        if !visible {
-            self.use_track.pointer_over = false;
-        }
     }
 }

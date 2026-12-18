@@ -23,6 +23,136 @@ use super::popup_slot::ChartPopup;
 use super::volumes_popup;
 use super::{ChartTabs, Tab, chart_tab_strip_h, coin_search};
 use crate::design;
+use moon_core::config::ChartBucket;
+
+/// A single press belongs to the window that received it. Emitting an event keeps separate
+/// presses ordered and gives a newly restored dock no saved request to replay.
+pub(crate) struct TabStep {
+    pub(crate) window: AnyWindowHandle,
+    pub(crate) forward: bool,
+}
+
+impl EventEmitter<TabStep> for crate::Backend {}
+
+impl TabStep {
+    /// A hidden strip cannot change the active trading target behind another dock panel.
+    pub(super) fn target(
+        &self,
+        window: AnyWindowHandle,
+        visible: bool,
+        tabs: impl DoubleEndedIterator<Item = Tab>,
+        active: &Tab,
+    ) -> Option<Tab> {
+        if self.window != window || !visible {
+            return None;
+        }
+        neighbor(tabs, active, self.forward)
+    }
+}
+
+/// A chart that leaves the scene keeps its handle alive. Move focus to the persistent chart
+/// body before the old dispatch path disappears. A closing popover must not later restore its
+/// old chart either. An unrelated dock or the market search field keeps the keyboard.
+pub(super) fn hand_off_focus(
+    body: &FocusHandle,
+    panel: &FocusHandle,
+    closing_settings: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if body.contains_focused(window, cx) || (closing_settings && panel.contains_focused(window, cx))
+    {
+        window.focus(body, cx);
+    }
+}
+
+/// The full MoonTabStrip order, including overflow items. Only numbered tabs have a badge source.
+pub(super) fn strip_tabs<'a, T>(
+    add: &'a [(u32, ChartBucket, T)],
+    custom: &'a [(u32, ChartBucket, T)],
+) -> impl DoubleEndedIterator<Item = (Tab, Option<&'a T>)> {
+    std::iter::once((Tab::Main, None))
+        .chain(
+            add.iter()
+                .map(|(n, bucket, panel)| (Tab::Add(*n, bucket.clone()), Some(panel))),
+        )
+        .chain(
+            custom
+                .iter()
+                .map(|(n, bucket, _)| (Tab::Custom(*n, bucket.clone()), None)),
+        )
+}
+
+/// Step by identity, so equal numbers in different buckets stay distinct and neither end wraps.
+pub(super) fn neighbor(
+    mut tabs: impl DoubleEndedIterator<Item = Tab>,
+    active: &Tab,
+    forward: bool,
+) -> Option<Tab> {
+    if forward {
+        tabs.find(|tab| tab == active)?;
+        tabs.next()
+    } else {
+        tabs.rfind(|tab| tab == active)?;
+        tabs.next_back()
+    }
+}
+
+impl ChartTabs {
+    /// Resolve against the live strip, never a saved index or an entry in the detached list.
+    pub(super) fn step_tab(&mut self, step: &TabStep, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = strip_tabs(&self.add, &self.custom).map(|(tab, _)| tab);
+        if let Some(tab) = step.target(self.window_handle, self.host_visible, tabs, &self.active) {
+            // A second step can arrive before any fresh pointer hit. Its new frame must own
+            // the next hit even though the first step already retired the old hover.
+            self.backend.update(cx, |b, bcx| {
+                if b.chart_pointer_guard.waiting(self.window_handle).is_some() {
+                    b.chart_pointer_guard.switched(self.window_handle, false);
+                    bcx.emit(crate::hotkeys::ChartHoverLost(self.window_handle));
+                }
+            });
+            self.select_tab(tab, window, cx);
+        }
+    }
+
+    /// A single click and a keyboard step must publish exactly the same active chart. The
+    /// keyboard bypasses outside-click dismissal, so settle any edits against the OLD tab.
+    fn select_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active == tab {
+            return;
+        }
+        let settings = self
+            .popup
+            .current()
+            .filter(|popup| !matches!(popup, ChartPopup::Coin | ChartPopup::FigStyle));
+        hand_off_focus(
+            &self.body_focus,
+            &self.focus,
+            settings.is_some(),
+            window,
+            cx,
+        );
+        match settings {
+            Some(ChartPopup::Layout) => self.close_layout_popup(window, cx),
+            Some(ChartPopup::Graphics) => self.close_graphics_popup(window, cx),
+            Some(popup) => self.close_chart_popup(popup, cx),
+            None => {}
+        }
+        self.active = tab;
+        self.sync_strip_selection(cx);
+    }
+
+    /// Keep the visible stack and the trading target together after selection or close.
+    fn sync_strip_selection(&mut self, cx: &mut Context<Self>) {
+        self.sync_seen_for_active(cx);
+        self.sync_active_scale(cx);
+        self.sync_inactive_chart_visibility(cx);
+        self.refresh_orderbook_gates(cx);
+        self.sync_main_chart_target(cx);
+        self.persist_scales(cx);
+        cx.notify();
+    }
+}
 
 impl Render for ChartTabs {
     /// Renders the chart tabs and the grouped toolbar shared by the docked chart surface.
@@ -47,49 +177,28 @@ impl Render for ChartTabs {
             },
             window.window_handle(),
         );
-        // Snapshot tabs so callbacks do not retain a borrow of `self.add`: identity, label, width
-        // count, unread badge count, and detachability.
-        let mut tabs: Vec<(Tab, String, usize, usize, bool)> =
-            vec![(Tab::Main, "Main".to_string(), 0, 0, false)];
-        tabs.extend(self.add.iter().map(|(n, bucket, panel)| {
-            let count = panel.read(cx).pane_count(cx);
-            let seen = self.seen.get(&(*n, bucket.clone())).copied().unwrap_or(0);
-            (
-                Tab::Add(*n, bucket.clone()),
-                self.add_label(*n, bucket, cx),
-                count,
-                count.saturating_sub(seen),
-                true,
-            )
-        }));
-        // Custom multi-market tabs use their own names, have no badge, and are closable. The shared
-        // click handler below detaches them on double-click just like Add tabs.
-        tabs.extend(self.custom.iter().map(|(n, bucket, _)| {
-            (
-                Tab::Custom(*n, bucket.clone()),
-                self.custom_label(*n),
-                0,
-                0,
-                true,
-            )
-        }));
-        let tab_keys = Rc::new(
-            tabs.iter()
-                .map(|(tab, _, _, _, _)| tab.clone())
-                .collect::<Vec<_>>(),
-        );
-        let items = tabs
-            .iter()
-            .map(|(tab, label, _count, unread, detachable)| {
-                let mut item = MoonTabItem::new(label.clone())
-                    .selected(self.active == *tab)
-                    .closable(*detachable);
-                if *unread > 0 {
-                    item = item.badge(unread.to_string());
+        // Keep the click snapshot and the rendered items in exactly the keyboard's order.
+        let (tab_keys, items): (Vec<_>, Vec<_>) = strip_tabs(&self.add, &self.custom)
+            .map(|(tab, panel)| {
+                let label = match &tab {
+                    Tab::Main => "Main".to_string(),
+                    Tab::Add(n, bucket) => self.add_label(*n, bucket, cx),
+                    Tab::Custom(n, _) => self.custom_label(*n),
+                };
+                let mut item = MoonTabItem::new(label)
+                    .selected(self.active == tab)
+                    .closable(tab != Tab::Main);
+                if let (Tab::Add(n, bucket), Some(panel)) = (&tab, panel) {
+                    let count = panel.read(cx).pane_count(cx);
+                    let seen = self.seen.get(&(*n, bucket.clone())).copied().unwrap_or(0);
+                    if count > seen {
+                        item = item.badge((count - seen).to_string());
+                    }
                 }
-                item
+                (tab, item)
             })
-            .collect::<Vec<_>>();
+            .unzip();
+        let tab_keys = Rc::new(tab_keys);
         let view = cx.entity();
         // Match the strip height to `fit_height` so UI or font scaling keeps its underline aligned.
         let strip_h = chart_tab_strip_h(cx);
@@ -123,25 +232,9 @@ impl Render for ChartTabs {
                             this.detach(tab_id, owner_display, cx);
                             return;
                         }
-                        let exists = matches!(tab_id, Tab::Main)
-                            || this
-                                .add
-                                .iter()
-                                .any(|(n, c, _)| Tab::Add(*n, c.clone()) == tab_id)
-                            || this
-                                .custom
-                                .iter()
-                                .any(|(n, c, _)| Tab::Custom(*n, c.clone()) == tab_id);
-                        if exists && this.active != tab_id {
-                            this.active = tab_id;
-                            this.sync_seen_for_active(cx);
-                            this.sync_active_scale(cx);
-                            this.sync_inactive_chart_visibility(cx);
-                            this.refresh_orderbook_gates(cx);
-                            // A locked comparison tab uses its anchor as the trading target, like Main fullscreen.
-                            this.sync_main_chart_target(cx);
-                            this.persist_scales(cx);
-                            cx.notify();
+                        // The callback may outlive the snapshot it captured.
+                        if strip_tabs(&this.add, &this.custom).any(|(tab, _)| tab == tab_id) {
+                            this.select_tab(tab_id, window, cx);
                         }
                     });
                 }
@@ -170,13 +263,7 @@ impl Render for ChartTabs {
                         if this.active == tab_id {
                             this.active = Tab::Main;
                         }
-                        this.sync_seen_for_active(cx);
-                        this.sync_active_scale(cx);
-                        this.sync_inactive_chart_visibility(cx);
-                        this.refresh_orderbook_gates(cx);
-                        this.sync_main_chart_target(cx);
-                        this.persist_scales(cx);
-                        cx.notify();
+                        this.sync_strip_selection(cx);
                     });
                 }
             });
@@ -638,6 +725,7 @@ impl Render for ChartTabs {
             )
             .child(
                 div()
+                    .track_focus(&self.body_focus)
                     .flex_1()
                     .w_full()
                     .min_h(px(0.0))

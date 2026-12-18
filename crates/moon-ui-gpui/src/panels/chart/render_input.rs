@@ -351,6 +351,9 @@ pub(super) fn scroll_wheel(
     _window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     if cx.has_active_drag() {
         return;
     } // Do not interfere with a dock-panel drag/drop operation.
@@ -436,6 +439,9 @@ pub(super) fn pinch(
     _window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     if cx.has_active_drag() {
         return;
     }
@@ -475,6 +481,9 @@ pub(super) fn mouse_down_left(
     window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     if cx.has_active_drag() {
         return;
     }
@@ -742,6 +751,9 @@ pub(super) fn mouse_up_left(
     window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     // Before every early return below: the release ends the gesture whichever branch takes it.
     settle_paced_drag(this, cx);
     // The ruler's release: it was the press's whole gesture, and nothing it measured is kept.
@@ -806,6 +818,9 @@ pub(super) fn mouse_down_right(
     window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     // See `mouse_down_left`: trading matches the presses this panel saw, not the window's.
     let clicks = press_count(
         this,
@@ -955,6 +970,9 @@ pub(super) fn mouse_up_right(
     _window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     // A right-button drag zooms Y and is paced like any other, but `mouse_button(Right, false, ..)`
     // always reports unchanged, so this release would otherwise never settle what the pacer owed.
     settle_paced_drag(this, cx);
@@ -993,6 +1011,9 @@ pub(super) fn mouse_down_middle(
     window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     // See `mouse_down_left`: trading matches the presses this panel saw, not the window's.
     let clicks = press_count(
         this,
@@ -1078,6 +1099,9 @@ pub(super) fn mouse_down_side(
     window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     let button = match e.button {
         MouseButton::Navigate(NavigationDirection::Back) => TradeMouseButton::Back,
         MouseButton::Navigate(NavigationDirection::Forward) => TradeMouseButton::Forward,
@@ -1128,6 +1152,9 @@ pub(super) fn mouse_move(
     _window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
+    if !this.scene_visible {
+        return;
+    }
     if cx.has_active_drag() {
         return;
     } // Do not intercept pointer motion during a dock-panel drag.
@@ -1371,58 +1398,100 @@ pub(super) fn hover(
     window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
-    // Track the chart under the pointer for cursor-dependent new_long/new_short hotkeys. Enter/leave
-    // is infrequent rather than per-pixel, and the backend update omits notify to avoid rendering.
-    let self_id = cx.entity_id();
-    let weak = cx.entity().downgrade();
-    let hov = *hovered;
-    // Leaving counts as the last input, so the idle window starts when the pointer goes.
-    this.use_track.pointer_over = hov;
+    // A hit from the old frame must not re-arm a chart a keyboard step just removed.
+    if !this.scene_visible {
+        return;
+    }
+    if !*hovered {
+        leave(this, false, cx);
+        return;
+    }
+    this.use_track.pointer_over = true;
     this.use_track.note_input(Instant::now());
-    // Recorded on ENTER only, under this panel's own OS window: the chart shot resolves through it
-    // once the pointer has left, and it must not answer a keystroke that arrived at a DIFFERENT
-    // window. Dead entries are dropped on the way past - a closed chart leaves a weak handle that
-    // no longer upgrades, and a closed window leaves one nothing will ever ask for again.
+    let weak = cx.entity().downgrade();
     let window_handle = window.window_handle();
     this.backend.update(cx, |b, _| {
-        if hov {
-            b.hovered_chart = Some(weak.clone());
-            b.last_chart.retain(|_, chart| chart.upgrade().is_some());
-            b.last_chart.insert(window_handle, weak);
-        } else if b.hovered_chart.as_ref().map(|w| w.entity_id()) == Some(self_id) {
+        b.hovered_chart = Some(weak.clone());
+        // Shots remember the last chart of their own window, even after the pointer leaves.
+        // Detach and gather reuse a live panel. Its old window must no longer own the
+        // screenshot or receive the pointer guard when this chart is hidden.
+        b.last_chart
+            .retain(|_, chart| chart.entity_id() != weak.entity_id() && chart.upgrade().is_some());
+        b.last_chart.insert(window_handle, weak);
+    });
+}
+
+/// A release on another tab cannot finish a press on this chart. Preserve a drawing's first
+/// point, but discard held gestures and any pending book click before unmounting the slot.
+pub(super) fn hide(this: &mut ChartPanel, cx: &mut Context<ChartPanel>) {
+    this.input.sync_pressed(false, false);
+    this.book_zone_press = None;
+    if let Some(draft) = this.fig_draft.as_mut() {
+        draft.down = None;
+    }
+    this.order_hover_probe = None;
+    this.fig_hover_probe = None;
+    this.fig_draft_probe = None;
+    this.end_ruler(cx);
+    let had_hover = this.fig_hover.take().is_some();
+    if !this.finish_fig_drag(cx) && had_hover {
+        this.sync_fig_visual(cx);
+    }
+    if this.use_track.pointer_over
+        || this.input.cursor.is_some()
+        || this.input.hovered_pane.is_some()
+        || this.order_drag.is_some()
+        || this.order_hover.is_some()
+        || this.drag_notify_pending
+    {
+        leave(this, true, cx);
+    }
+}
+
+/// A chart hidden under a stationary pointer gets no leave event. Retire its trading target
+/// and local interaction just as on a real leave, without disturbing another window's hover.
+fn leave(this: &mut ChartPanel, hidden: bool, cx: &mut Context<ChartPanel>) {
+    this.use_track.pointer_over = false;
+    this.use_track.note_input(Instant::now());
+    let self_id = cx.entity_id();
+    this.backend.update(cx, |b, bcx| {
+        if b.hovered_chart.as_ref().map(|w| w.entity_id()) == Some(self_id) {
             b.hovered_chart = None;
+            if hidden
+                && let Some(window) = b
+                    .last_chart
+                    .iter()
+                    .find_map(|(window, chart)| (chart.entity_id() == self_id).then_some(*window))
+            {
+                b.chart_pointer_guard.switched(window, true);
+                bcx.emit(crate::hotkeys::ChartHoverLost(window));
+            }
         }
     });
-    if !*hovered {
-        // The pointer leaving is the last event this panel is guaranteed while a gesture may still
-        // be owed a repaint: a release outside the slot reaches neither mouse-up nor mouse-move,
-        // both of which are hitbox-gated. Settling here costs nothing when nothing is owed.
-        settle_paced_drag(this, cx);
-        let had_order_drag = this.order_drag.take().is_some();
-        let had_order_hover = this.order_hover.take().is_some();
-        if had_order_drag || had_order_hover {
-            this.apply_order_visual(cx);
-            cx.notify();
-        }
-        // Leaving the slot must also drop a news card: the pointer can exit without a final
-        // mouse-move inside the chart.
-        if this.clear_news_hover(cx) {
-            cx.notify();
-        }
-        if this.clear_warn_hover(cx) {
-            cx.notify();
-        }
-        if this.clear_auto_hover() {
-            cx.notify();
-        }
-        if this.clear_trade_hover(cx) {
-            cx.notify();
-        }
-        let changed =
-            this.input.cursor.take().is_some() || this.input.hovered_pane.take().is_some();
-        if changed {
-            this.sync_native_cursor(cx);
-        }
+
+    // A release outside the slot reaches neither mouse-up nor mouse-move. Finish any repaint
+    // still owed by a gesture and drop the order preview without submitting that gesture.
+    settle_paced_drag(this, cx);
+    let had_order_drag = this.order_drag.take().is_some();
+    let had_order_hover = this.order_hover.take().is_some();
+    if had_order_drag || had_order_hover {
+        this.apply_order_visual(cx);
+        cx.notify();
+    }
+    if this.clear_news_hover(cx) {
+        cx.notify();
+    }
+    if this.clear_warn_hover(cx) {
+        cx.notify();
+    }
+    if this.clear_auto_hover() {
+        cx.notify();
+    }
+    if this.clear_trade_hover(cx) {
+        cx.notify();
+    }
+    if this.input.clear_pointer() {
+        this.sync_native_cursor(cx);
     }
 }
 

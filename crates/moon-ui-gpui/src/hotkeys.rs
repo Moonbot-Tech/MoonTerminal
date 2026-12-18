@@ -39,6 +39,58 @@ use moon_ui::{MoonHotkeyCapture, MoonHotkeyModifierWatch, MoonInputState};
 
 use crate::Backend;
 
+/// Wake just the owning shell to install the next frame's mouse listener.
+pub(crate) struct ChartHoverLost(pub(crate) gpui::AnyWindowHandle);
+
+impl gpui::EventEmitter<ChartHoverLost> for Backend {}
+
+/// Between a keyboard switch under the pointer and the next hit test, the old chart has
+/// disappeared but the new book has no price yet. An ordinary fallback could turn an intended
+/// limit into a market order, possibly on the hidden Main chart.
+#[derive(Default)]
+pub(crate) struct ChartPointerGuard {
+    /// One group regaining the pointer must not re-enable a different group's fallback.
+    pending: std::collections::HashMap<gpui::WindowId, u64>,
+    generation: u64,
+}
+
+impl ChartPointerGuard {
+    /// Each additional step before the next mouse hit invalidates the preceding frame's hook.
+    pub(crate) fn switched(&mut self, window: gpui::AnyWindowHandle, lost_hover: bool) {
+        if lost_hover || self.waiting(window).is_some() {
+            self.generation = self.generation.wrapping_add(1);
+            self.pending.insert(window.window_id(), self.generation);
+        }
+    }
+
+    /// The frame showing the replacement chart installs the matching mouse listener.
+    pub(crate) fn waiting(&self, window: gpui::AnyWindowHandle) -> Option<u64> {
+        self.pending.get(&window.window_id()).copied()
+    }
+
+    /// GPUI can deliver a move to the old frame before drawing the new one. It has no price
+    /// for the new book, so only a hit in the replacement frame can restore the fallback.
+    pub(crate) fn moved(&mut self, window: gpui::AnyWindowHandle, generation: u64) {
+        if self.waiting(window) == Some(generation) {
+            self.clear(window.window_id());
+        }
+    }
+
+    /// A closed window can no longer deliver its last outstanding pointer event.
+    pub(crate) fn clear(&mut self, id: gpui::WindowId) {
+        self.pending.remove(&id);
+    }
+
+    /// Preserve the normal fallback in other windows and after movement outside the book.
+    pub(crate) fn fallback(
+        &self,
+        window: gpui::AnyWindowHandle,
+        target: Option<(CoreId, String)>,
+    ) -> Option<(CoreId, String)> {
+        target.filter(|_| self.waiting(window).is_none())
+    }
+}
+
 /// What a hotkey dispatch knows about the key that produced it.
 ///
 /// Was a bare `repeat: bool`. The cancel route now needs two more facts the bool threw away:
@@ -135,6 +187,8 @@ pub enum HotkeyAction {
     /// The group-window caller routes this through its revision mechanism; detached chart windows
     /// do not handle it.
     SwitchCharts,
+    /// Move one tab on the docked strip of the group that received the press.
+    StepChartTab { forward: bool },
     /// Delete the figure under the pointer; with none there, cancel the entry order under it; with
     /// no order either, delete the selected figure ([`fig_target::press_fig_delete`]).
     FigDelete,
@@ -552,6 +606,7 @@ impl HotkeyAction {
                 | Self::FigUndo
                 | Self::FigTool(_)
                 | Self::SwitchFigure
+                | Self::StepChartTab { .. }
                 | Self::ChartShot
                 | Self::ToggleLive
         )
@@ -689,6 +744,8 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::ShiftSellUp),
     Step::Slot(KeySlot::ShiftSellDown),
     Step::Slot(KeySlot::SwitchCharts),
+    Step::Slot(KeySlot::PreviousChartTab),
+    Step::Slot(KeySlot::NextChartTab),
     Step::Slot(KeySlot::ManualStrategy(0)),
     Step::Slot(KeySlot::ManualStrategy(1)),
     Step::Slot(KeySlot::ManualStrategy(2)),
@@ -740,6 +797,8 @@ pub fn action_of(slot: KeySlot, hk: &HotkeysConfig) -> HotkeyAction {
         KeySlot::ImmuneAll => A::ClickImmunity { on: true },
         KeySlot::ImmuneClear => A::ClickImmunity { on: false },
         KeySlot::SwitchCharts => A::SwitchCharts,
+        KeySlot::PreviousChartTab => A::StepChartTab { forward: false },
+        KeySlot::NextChartTab => A::StepChartTab { forward: true },
         KeySlot::NewLong => A::NewLong,
         KeySlot::NewShort => A::NewShort,
         KeySlot::SplitOrder => A::SplitOrder {
@@ -1349,6 +1408,7 @@ pub fn apply(
         | A::NewShort
         | A::FigUndo
         | A::SwitchCharts
+        | A::StepChartTab { .. }
         | A::ResetWindows
         | A::CancelHoveredOrder
         | A::CloseAllCharts
