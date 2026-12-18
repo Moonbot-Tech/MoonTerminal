@@ -66,8 +66,9 @@ button {
 }
 
 .app-header h1 {
-    margin: 0;
-    flex: 1 1 auto;
+    /* Keep both actions on the right, even before a tab has an update time. */
+    margin: 0 auto 0 0;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -102,10 +103,6 @@ button {
     font-variant-numeric: tabular-nums;
 }
 
-#app-title {
-    flex: none;
-}
-
 #app-updated {
     flex: 1 1 0;
     min-width: 0;
@@ -114,15 +111,10 @@ button {
     white-space: nowrap;
 }
 
-/* The header's buttons sit right even while the age line is hidden (before the first read, on
-   an error): the first of them takes the free space. */
-#app-refresh {
-    flex: none;
-}
-
-.app-header-row .hdr-tab[data-tab="settings"],
-.app-header-row .hdr-tab[hidden] + #app-refresh {
-    margin-left: auto;
+.app-header .icon-btn[hidden],
+#app-fullscreen[data-fullscreen] .enter-fullscreen,
+#app-fullscreen:not([data-fullscreen]) .exit-fullscreen {
+    display: none;
 }
 
 /* Tint the gear while Settings is open. */

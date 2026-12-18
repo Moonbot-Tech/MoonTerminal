@@ -190,7 +190,7 @@ function strategyParamsReply(raw) {
 
 /** Open a fixture-backed page with the run's scale or a per-check device preference. */
 async function openPage(browser, html, viewport, theme, api, log, contextOpts = {}) {
-    const { clock, beforeGoto, scale = PREVIEW_SCALE, ...newContextOpts } = contextOpts;
+    const { clock, beforeGoto, scale = PREVIEW_SCALE, fullscreen = "window", ...newContextOpts } = contextOpts;
     const context = await browser.newContext({ viewport, deviceScaleFactor: 2, ...newContextOpts });
     const page = await context.newPage();
     // A fake clock that still runs at real speed until a check fast-forwards it.
@@ -202,7 +202,7 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
     page.on("console", (msg) => {
         if (msg.type() === "error") log.errors.push(msg.text());
     });
-    await page.addInitScript((scheme) => {
+    await page.addInitScript(({ scheme, fullscreen }) => {
         // Retain the latest canvas frame for label-bound and axis-tag overlap assertions.
         const proto = CanvasRenderingContext2D.prototype;
         const clear = proto.clearRect;
@@ -217,13 +217,31 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
             return text.call(this, label, x, y, ...args);
         };
         const noop = () => {};
+        // Telegram owns the window. A request does not change it until the host replies.
+        const listeners = new Map();
+        const emit = (event, data) => (listeners.get(event) || []).forEach((fn) => fn(data));
+        window.previewScreen = {
+            calls: [],
+            change(active) {
+                window.Telegram.WebApp.isFullscreen = active;
+                emit("fullscreenChanged");
+            },
+            fail(error) { emit("fullscreenFailed", { error }); },
+        };
         window.Telegram = {
             WebApp: {
                 colorScheme: scheme,
                 initData: "preview",
                 ready: noop,
                 expand: noop,
-                onEvent: noop,
+                isVersionAtLeast: (version) => Number(version) <= (fullscreen === "legacy" ? 7.7 : 8),
+                isFullscreen: fullscreen === "active",
+                requestFullscreen: () => window.previewScreen.calls.push("enter"),
+                exitFullscreen: () => window.previewScreen.calls.push("exit"),
+                onEvent(event, fn) {
+                    if (!listeners.has(event)) listeners.set(event, []);
+                    listeners.get(event).push(fn);
+                },
                 BackButton: {
                     isVisible: false,
                     show() { this.isVisible = true; },
@@ -234,7 +252,8 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
                 showConfirm: (_text, done) => done(true),
             },
         };
-    }, theme);
+        if (fullscreen === "missing") delete window.Telegram.WebApp.exitFullscreen;
+    }, { scheme: theme, fullscreen });
     await page.route("**/*", async (route) => {
         const request = route.request();
         const url = new URL(request.url());
@@ -1487,7 +1506,7 @@ const TRADE_SCREENS = [
         if (sides.join(",") !== "false,false,true,false,false,true") throw new Error(`spot without a position shows Buy and Take alone: ${sides}`);
         await assertChartPans(p);
     } },
-    // The gear keeps the refresh hit area and stays right-aligned even before the first read.
+    // Both header actions keep the same hit area and stay right-aligned before the first read.
     { name: "header-icons", run: async (p) => {
         const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
         const w = p.viewportSize().width;
@@ -1498,7 +1517,10 @@ const TRADE_SCREENS = [
         const gear = await p.evaluate(() => {
             const b = document.querySelector('.app-header [data-tab="settings"]');
             const r = b.getBoundingClientRect();
-            const ref = document.getElementById("app-refresh").getBoundingClientRect();
+            const full = document.getElementById("app-fullscreen");
+            const ref = full.getBoundingClientRect();
+            if (ref.left < r.right || ref.right > innerWidth || !full.contains(document.elementFromPoint(ref.x + ref.width / 2, ref.y + ref.height / 2)))
+                throw new Error("the fullscreen target must fit beside Settings");
             const age = document.getElementById("app-updated");
             age.hidden = true;
             const shift = b.getBoundingClientRect().right - r.right;
@@ -1506,7 +1528,7 @@ const TRADE_SCREENS = [
             return { label: b.getAttribute("aria-label"), shift, w: r.width, h: r.height, refW: ref.width, refH: ref.height };
         });
         if (!gear.label || Math.abs(gear.shift) > 0.5 || Math.abs(gear.w - gear.refW) > 0.5 || Math.abs(gear.h - gear.refH) > 0.5) {
-            throw new Error(`Settings must keep its label, position and refresh-sized hit area: ${JSON.stringify(gear)}`);
+            throw new Error(`Settings must keep its label, position and fullscreen-sized hit area: ${JSON.stringify(gear)}`);
         }
         await crop("plain");
         await nav(p, "settings");
@@ -1711,6 +1733,12 @@ const TRADE_SCREENS = [
         await nav(p, "chart");
         const text = await p.locator('section[data-tab="chart"]').innerText();
         if (!text.includes(t.mini_chart_tab_empty)) throw new Error("an empty Chart tab must say how to open a market");
+        const aligned = await p.evaluate(() => {
+            const row = document.querySelector(".app-header-row").getBoundingClientRect();
+            const action = document.getElementById("app-fullscreen").getBoundingClientRect();
+            return Math.abs(row.right - action.right) < 1;
+        });
+        if (!aligned) throw new Error("empty charts must keep the header actions on the right");
     } },
     { name: "chart-picker", api: () => coinApi(coinFeed()), run: async (p) => {
         await nav(p, "chart");
@@ -2392,14 +2420,19 @@ const SCREENS = [
             throw new Error("stale Panic Sell confirmation or target: " + JSON.stringify({ confirms, targets }));
         }
     } },
-    // Queue the sheet's first tick behind a refresh, then cancel both in the same event turn.
+    // Queue the sheet's first tick behind a pull, then cancel both in the same event turn.
     { name: "order-sheet-resume", api: () => chartOrders(liveFeed()), run: async (p) => {
         await nav(p, "deals"); await p.click('[data-seg="orders"]'); await openFirstGroup(p, "orders");
         await p.evaluate(() => {
-            document.querySelector("#app-refresh").click();
-            document.querySelector(".order-row").click();
-            document.querySelector("#sheet .cmd-danger").click();
+            window.scrollTo(0, 0);
+            // Bubble past the list's touchend handler, which starts the read synchronously.
+            document.addEventListener("touchend", () => {
+                if (!document.querySelector(".pull-refresh.spinning")) throw new Error("expected a pending pull");
+                document.querySelector(".order-row").click();
+                document.querySelector("#sheet .cmd-danger").click();
+            }, { once: true });
         });
+        await touchDrag(p, 'section[data-tab="orders"]', [180, 160], [180, 380]);
         await p.waitForSelector("#sheet .chart-wrap[data-ticks]", { timeout: 5000 });
     } },
     { name: "trades-closed", run: async (p) => {
@@ -3357,6 +3390,21 @@ async function gestureInteractions(browser, html, texts) {
     });
     await page.waitForTimeout(500);
     expect(sentTo(log, "/api/report").length === afterPull, "a pull taken back before release must not refresh");
+    // A second finger can take over before touchend. Neither the disc nor the read may survive.
+    const retracted = await page.evaluate(() => {
+        const target = document.querySelector("#report-body");
+        const touch = (id, y) => new Touch({ identifier: id, target, clientX: 180, clientY: y });
+        const fire = (type, touches) => target.dispatchEvent(new TouchEvent(type, { bubbles: true, touches }));
+        fire("touchstart", [touch(1, 200)]);
+        fire("touchmove", [touch(1, 420)]);
+        const disc = document.querySelector(".pull-refresh");
+        const armed = disc.classList.contains("armed");
+        fire("touchstart", [touch(1, 420), touch(2, 400)]);
+        fire("touchend", []);
+        return armed && !disc.matches(".pulling, .armed, .spinning") && !disc.style.opacity && !disc.style.transform;
+    });
+    await settle(page);
+    expect(retracted && sentTo(log, "/api/report").length === afterPull, "a second finger must retract the pull without reading");
     await context.close();
 
     for (const error of log.errors.filter((e) => !/status of (404|500)/.test(e))) failures.push(`page error: ${error}`);
@@ -3728,7 +3776,7 @@ async function tradeInteractions(browser, html, texts) {
     await page.evaluate(() => { document.querySelector(".market-list").scrollLeft = 0; });
     await page.setViewportSize({ width: 365, height: 780 });
     await settle(page);
-    await page.click("#app-refresh");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await settle(page);
     expect(await page.evaluate(() => document.querySelector(".market-list").scrollLeft === 0),
         "a manual scroll to the first market must survive resize and refresh");
@@ -3825,8 +3873,8 @@ async function tradeInteractions(browser, html, texts) {
     ({ page, context } = await open({ "/api/chart/market": (raw) => {
         marketReads += 1;
         return marketReads === 2 ? { status: 404, body: { error: "market_unavailable" } } : { body: chartMarketReply(raw) };
-    } }));
-    await page.click("#app-refresh");
+    } }, true, { clock: true }));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await page.waitForFunction((t) => (document.querySelector('section[data-tab="chart"]') || {}).innerText?.includes(t), texts.mini_trade_market_unavailable, { timeout: 4000 })
         .catch(() => failures.push("an unavailable market must say so"));
     const unavailable = await page.evaluate(() => ({
@@ -3836,9 +3884,11 @@ async function tradeInteractions(browser, html, texts) {
     const panelText = await page.locator('section[data-tab="chart"]').innerText();
     expect(unavailable.lev === "x10" && unavailable.long && !panelText.includes(texts.mini_trade_missing),
         `an unavailable market keeps its last data, locks trading and is not an old host: ${JSON.stringify(unavailable)}`);
-    await page.click("#app-refresh");
+    // The automatic retry must restore trading without another visit or a manual action.
+    await page.clock.runFor(5200);
     await page.waitForSelector('#coin-view [data-trade="long"]:not([disabled])', { timeout: 5000 })
         .catch(() => failures.push("the next good read brings trading back"));
+    expect(marketReads >= 3, "the unavailable market must be read again automatically");
     await context.close();
 
     // A real one-finger touch drag on the chart (CDP touches, which the browser could scroll
@@ -4812,6 +4862,161 @@ function previewHtml(texts) {
         .replace("__TELEGRAM_LABELS__", () => JSON.stringify(texts).replace(/</g, "\\u003c"));
 }
 
+/** A lost first market read used to strand the chart until the user asked for a refresh. */
+async function checkMarketRecovery(browser, html, texts) {
+    const log = { errors: [], sent: [], assets: new Set() };
+    const api = Object.assign(defaultApi(), historyApi());
+    const { page, context } = await openPage(browser, html, { width: 390, height: 844 }, "light", api, log, { clock: true });
+    try {
+        let reads = 0;
+        await page.route("**/api/chart/market", (route) => {
+            reads += 1;
+            if (reads === 1) return route.abort();
+            if (reads === 3) return route.fulfill({ status: 502, body: "{}" });
+            if (reads === 4) return route.fulfill({ status: 200, body: "{}" });
+            if (reads === 5 || reads === 7) return route.fulfill({ status: 503, body: "{}" });
+            return route.fallback();
+        });
+        await page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(page, false);
+        const long = page.locator('#coin-view [data-trade="long"]');
+        if (reads !== 1 || !await long.isDisabled() || !(await page.locator(".chart-screen").innerText()).includes(texts.mini_trade_market_error))
+            throw new Error("a dropped market read must report the error and keep trading disabled");
+        await page.clock.runFor(5200);
+        await page.waitForSelector('#coin-view [data-trade="long"]:not([disabled])', { timeout: 5000 })
+            .catch(() => { throw new Error("the first market read must recover without a tap, got " + reads + " reads"); });
+        await page.clock.runFor(5200);
+        if (reads !== 2) throw new Error("the market retry must stop on success");
+        // A bad response after a good one must also recover, even though the old data stays.
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await settle(page);
+        for (const n of [4, 5, 6]) {
+            if (n === 6) {
+                const before = sentTo(log, "/api/coin/ticks").length;
+                await page.clock.runFor(3200);
+                await settle(page);
+                if (reads !== 5 || sentTo(log, "/api/coin/ticks").length <= before)
+                    throw new Error("a busy market blocked the tape or retried inside the queue");
+            }
+            await page.clock.runFor(n === 6 ? 2000 : 5200);
+            await settle(page);
+            if (reads !== n) throw new Error("the known market stopped recovering after read " + reads);
+        }
+        await page.clock.runFor(5200);
+        if (reads !== 6 || sentTo(log, "/api/chart/order").length)
+            throw new Error("a successful retry must stop polling and never place orders");
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await settle(page);
+        await nav(page, "report");
+        await page.clock.runFor(5200);
+        await settle(page);
+        if (reads !== 7) throw new Error("a hidden chart must not retry its market");
+    } finally {
+        await context.close();
+    }
+    for (const expected of ["ERR_FAILED", "status of 502", "status of 503", "status of 503"]) {
+        const at = log.errors.findIndex((e) => e.includes(expected));
+        if (at !== -1) log.errors.splice(at, 1);
+    }
+    return log.errors;
+}
+
+/** Check native replies independently of size changes. The host can exit without a button tap. */
+async function checkFullscreen(browser, html, texts) {
+    const log = { errors: [], sent: [], assets: new Set() };
+    const viewport = { width: 405, height: 660 };
+    for (const fullscreen of ["legacy", "missing", "active", "window"]) {
+        // A wider plot can ask for history beyond the first batch of ticks.
+        const api = Object.assign(defaultApi(), historyApi());
+        const { page, context } = await openPage(browser, html, viewport, "light", api, log, { fullscreen, clock: true });
+        try {
+            await page.waitForSelector("#app-nav:not([hidden])");
+            const button = page.locator("#app-fullscreen");
+            if (await page.locator(".app-header button").count() !== 2)
+                throw new Error("the header should only contain Settings and the fullscreen action");
+            if (fullscreen === "legacy" || fullscreen === "missing") {
+                if (await button.isVisible()) throw new Error("a client without both fullscreen methods cannot toggle");
+                await nav(page, "settings");
+                continue;
+            }
+            const check = async (active, calls, pending = false) => {
+                const state = await button.evaluate((b) => ({
+                    label: b.getAttribute("aria-label"), title: b.title,
+                    enter: !!b.querySelector(".enter-fullscreen").getClientRects().length,
+                    exit: !!b.querySelector(".exit-fullscreen").getClientRects().length,
+                    busy: b.getAttribute("aria-disabled") === "true", calls: window.previewScreen.calls.join(),
+                }));
+                const label = active ? texts.mini_fullscreen_exit : texts.mini_fullscreen_enter;
+                if (!label || state.label !== label || state.title !== label || state.enter === active ||
+                    state.exit !== active || state.calls !== calls || state.busy !== pending)
+                    throw new Error("wrong native fullscreen state " + JSON.stringify(state));
+            };
+            await check(fullscreen === "active", "");
+            if (fullscreen === "active") {
+                await button.press("Enter");
+                await check(true, "exit", true);
+                await page.evaluate(() => window.previewScreen.change(false));
+                await check(false, "exit");
+                // Silence and a thrown bridge error must both leave the action usable.
+                await button.click();
+                await page.clock.runFor(4500);
+                await check(false, "exit,enter");
+                const status = page.locator("#fullscreen-status");
+                if (await status.textContent() !== texts.mini_fullscreen_failed) throw new Error("missing timeout feedback");
+                await page.clock.runFor(4100);
+                if (await status.textContent()) throw new Error("the timeout notice must expire independently");
+                await page.evaluate(() => {
+                    window.Telegram.WebApp.requestFullscreen = () => {
+                        window.previewScreen.calls.push("throw");
+                        throw new Error("bridge");
+                    };
+                });
+                await button.click();
+                await check(false, "exit,enter,throw");
+                if (await page.locator("#fullscreen-status").textContent() !== texts.mini_fullscreen_failed)
+                    throw new Error("missing localized fullscreen feedback");
+                continue;
+            }
+            await openChartTab(page);
+            const market = page.locator(".market-tab.on");
+            const before = await market.getAttribute("data-market-tab");
+            await button.click();
+            await button.evaluate((b) => b.click());
+            await check(false, "enter", true);
+            await page.evaluate(() => window.previewScreen.change(false));
+            await check(false, "enter", true);
+            await page.evaluate(() => {
+                document.documentElement.style.setProperty("--tg-content-safe-area-inset-top", "40px");
+                window.previewScreen.change(true);
+            });
+            await page.setViewportSize({ width: 1280, height: 800 });
+            await settle(page);
+            await check(true, "enter");
+            await assertChartTargets(page, ".app-header .icon-btn:not([hidden])");
+            if (await button.evaluate((b) => b.getBoundingClientRect().top < 40))
+                throw new Error("Telegram controls would cover the fullscreen action");
+            if (!before || await market.getAttribute("data-market-tab") !== before)
+                throw new Error("a fullscreen resize must keep the selected market");
+            await page.evaluate(() => window.previewScreen.change(false));
+            await check(false, "enter");
+            await button.press("Enter");
+            await page.evaluate((message) => {
+                document.getElementById("cmd-status").textContent = message;
+                window.previewScreen.fail("UNSUPPORTED");
+            }, texts.mini_cmd_unknown);
+            if (await button.isVisible() || await page.locator('#fullscreen-status[role="status"]').textContent() !== texts.mini_fullscreen_failed)
+                throw new Error("an unsupported action must explain the failure and hide");
+            if (await page.locator("#cmd-status").textContent() !== texts.mini_cmd_unknown)
+                throw new Error("a late fullscreen error must preserve the trading outcome");
+            if (!await page.locator('.app-header [data-tab="settings"]:focus').count())
+                throw new Error("hiding the focused button must return focus to Settings");
+        } finally {
+            await context.close();
+        }
+    }
+    return log.errors;
+}
+
 /** Check every shipped translation at the smallest supported Large layout, then after a resize. */
 async function checkNavLocales(browser, yaml) {
     const log = { errors: [], sent: [], assets: new Set() };
@@ -4854,8 +5059,11 @@ async function main() {
         const expected = new Set([...SERVED.keys(), "/theme.css"]);
         const unloaded = [...expected].filter((p) => !assets.has(p));
         if (shots.length && unloaded.length) failures.push(`served but never loaded: ${unloaded.join(", ")}`);
-        if (!opts.only || opts.only === "header-icons") failures.push(...(await checkNavLocales(browser, yaml)));
+        if (!opts.only || opts.only === "header-icons") {
+            failures.push(...(await checkNavLocales(browser, yaml)), ...(await checkFullscreen(browser, html, texts)));
+        }
         if (!opts.only || opts.only.startsWith("settings-")) failures.push(...(await interactions(browser, html, texts)));
+        if (!opts.only || opts.only === "chart-tab") failures.push(...(await checkMarketRecovery(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-")) failures.push(...(await chartInteractions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("coin-")) failures.push(...(await coinInteractions(browser, html)), ...(await pureChecks()));
         if (!opts.only || opts.only.startsWith("detects")) failures.push(...(await gestureInteractions(browser, html, texts)));

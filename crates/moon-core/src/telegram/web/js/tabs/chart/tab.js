@@ -14,6 +14,7 @@ import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
 import { payloads } from "../../core/store.js";
 import { uiPx } from "../../core/scale.js";
+import { pageVisible } from "../../core/telegram.js";
 import { paintScaleButton, paintTradePanel, setTradeBarHost, setTradePanelBox, tradePanelBox, watchTradeBar } from "../../trade/bar.js";
 import { chartMarket, chartUnavailable, chartViewOnly, setChartMarket, setChartUnavailable } from "../../trade/market.js";
 import { setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
@@ -30,7 +31,7 @@ import { chartDrawerKind, chartDrawerOpen, closeChartDrawer, mountChartDrawer, p
 import { openMarketPicker } from "./picker.js";
 import { chartLiveButton, disarmTrade, mountTradeStage, onLineMove, onTradeTap, paintChartCore, paintChartNotes, paintPosition, paintSideButtons, paintTradeBusy, previewLabel, releaseArm, tradeArm } from "./stage.js";
 
-// An unavailable market is read again this often while the Chart tab shows it.
+// Retry temporarily unavailable market metadata while the same chart stays visible.
 const MARKET_RETRY_MS = 5000;
 
 let chartMarketGen = 0;
@@ -96,18 +97,23 @@ function closeMarketTab(key) {
 function refreshChartMarket() {
     var t = activeTab();
     if (!t) return;
+    if (marketRetryTimer) clearTimeout(marketRetryTimer);
+    marketRetryTimer = null;
     chartMarketGen += 1;
     var gen = chartMarketGen;
     api("/api/chart/market", { core: t.c, market: t.m }).then(function (res) {
-        if (gen !== chartMarketGen) return;
-        if (marketRetryTimer) clearTimeout(marketRetryTimer);
-        marketRetryTimer = null;
-        // An unavailable market keeps being read again until a definite answer comes.
+        if (gen !== chartMarketGen || chartMounted !== tabKey(t)) return;
+        // A live price stream cannot fill in missing market metadata. Only repeat this read.
         function retry() {
-            if (chartUnavailable && current === "chart") marketRetryTimer = setTimeout(refreshChartMarket, MARKET_RETRY_MS);
+            if (current !== "chart") return;
+            marketRetryTimer = setTimeout(function () {
+                if (gen === chartMarketGen && current === "chart" && pageVisible() && chartMounted === tabKey(t)) {
+                    refreshChartMarket();
+                }
+            }, MARKET_RETRY_MS);
         }
         if (res.cancelled) {
-            retry();
+            if (chartUnavailable) retry();
             return;
         }
         if (res.ok && res.data && typeof res.data.futures === "boolean") {
@@ -132,10 +138,11 @@ function refreshChartMarket() {
             setChartUnavailable(false);
             paintMarketTabs();
         } else {
-            // A passing failure keeps what is known (a watching chat stays watching) and an
-            // unavailable market keeps being retried; a first failure says so.
+            // Preserve a known market and its permissions through a temporary failure.
             if (chartMarket !== "forbidden" && (!chartMarket || typeof chartMarket !== "object")) setChartMarket("error");
-            retry();
+            // A broken success body, a network failure or a server error can pass. A rejected
+            // request needs new input or a new session, except for market_unavailable above.
+            if (res.status < 400 || res.status >= 500) retry();
         }
         paintTradePanel();
         paintChartCore();

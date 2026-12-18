@@ -1,11 +1,11 @@
-// The shell: tab selection, reads and polls, the header's refresh, Back, and the session start.
+// The shell: tab selection, reads and polls, pull-to-refresh, Back, and the session start.
 //
 // Owns: the sections and nav buttons, the load token, reads in flight, the tab registry, and the
 //   tab-change, visibility and Back hooks.
 // Exports: defineTab, onTabChange, onPageVisibility, addBackStop, selectTab, reloadPane,
 //   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, refreshAction,
 //   syncBackButton, the nav order (NAV_ORDER, navTabOf) and, read-only, main, sections,
-//   dealsSegment, sessionOk and refreshButton.
+//   dealsSegment and sessionOk.
 // Must not: import a tab: tabs register with it (app.js wires them).
 
 import { POLL_MS, api, cancelPending, clearPoll, setPoll, transientFailure } from "../core/api.js";
@@ -17,8 +17,10 @@ import { forgetData, forgetRead, hasData, lastRaw, storeRead } from "../core/sto
 import { pageVisible, webapp } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { showCmdLine } from "../ui/cmd-line.js";
+import { bindFullscreen } from "../ui/fullscreen.js";
 import { anyGroupOpen, collapseOpenGroups } from "../ui/group.js";
 import { bindHeaderHeight, nav, syncHeaderHeight } from "../ui/header.js";
+import { setSpinning } from "../ui/pull.js";
 import { closeSheet } from "../ui/sheet.js";
 import { clearStale, sameError, showError, showLoading, showStale, skeleton } from "../ui/state.js";
 import { markUpdated, paintUpdated, startUpdatedTimer, stopUpdatedTimer } from "../ui/updated.js";
@@ -54,8 +56,6 @@ let loadToken = 0;
 export let sessionOk = false;
 
 const inFlight = {};
-
-export const refreshButton = document.getElementById("app-refresh");
 
 export function restoreScroll(y) {
     window.scrollTo(0, y || 0);
@@ -132,13 +132,6 @@ export function paneBody(name) {
     return pane || sections[name];
 }
 
-function setSpinning(on) {
-    if (!refreshButton) return;
-    if (on) refreshButton.classList.add("spinning");
-    else refreshButton.classList.remove("spinning");
-    refreshButton.disabled = !!on;
-}
-
 /** Refresh the active tab, protecting Settings edits and invalidating the Cores profit cache. */
 export function refreshCurrent() {
     if (!current || inFlight[current]) return;
@@ -165,13 +158,10 @@ function loadTab(name, token, silent) {
     if (!silent) showLoading(paneBody(name));
     var ticket = {};
     inFlight[name] = ticket;
-    if (refreshButton) refreshButton.disabled = true;
     api(spec.path, spec.body ? spec.body() : {}).then(function (res) {
         if (inFlight[name] === ticket) {
             inFlight[name] = null;
-            setSpinning(false);
-            // A read still running for the shown tab keeps the button busy.
-            if (refreshButton && current && inFlight[current]) refreshButton.disabled = true;
+            if (name === current) setSpinning(false);
         }
         if (res.cancelled || token !== loadToken || name !== current) return;
         if (holdsReads(spec)) return;
@@ -296,7 +286,7 @@ export function startSession() {
             main.hidden = false;
             nav.hidden = false;
             sessionOk = true;
-            if (refreshButton) refreshButton.hidden = false;
+            bindFullscreen();
             buttons.settings.hidden = false;
             fitNavLabels();
             syncHeaderHeight();
@@ -354,16 +344,8 @@ export function bindChrome() {
     }
     window.addEventListener("resize", paintUpdated);
     window.addEventListener("resize", fitNavLabels);
-    bindRefresh();
     bindHeaderHeight();
     bindBackButton();
-}
-
-function bindRefresh() {
-    if (!refreshButton) return;
-    refreshButton.setAttribute("aria-label", tr("mini_refresh"));
-    refreshButton.title = tr("mini_refresh");
-    refreshButton.addEventListener("click", refreshCurrent);
 }
 
 // Swipes and slides follow the visible bar. Settings stays in the header, off the swipe path.

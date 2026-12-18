@@ -90,6 +90,11 @@
     opacity: .5;
 }
 
+/* Empty live regions stay mounted without adding height to the chart header. */
+.cmd-status:empty {
+    margin: 0;
+}
+
 .cmd-status {
     margin: var(--sp-1) 0 0;
     color: var(--hint);

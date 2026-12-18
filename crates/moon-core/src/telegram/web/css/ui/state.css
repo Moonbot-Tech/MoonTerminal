@@ -108,12 +108,8 @@
     height: calc(22 * var(--px));
 }
 
-.icon-btn:disabled {
+.icon-btn[aria-disabled="true"] {
     opacity: .5;
-}
-
-.icon-btn.spinning svg {
-    animation: spin 0.8s linear infinite;
 }
 
 .stale-bar {
@@ -150,10 +146,6 @@
 
 @media (prefers-reduced-motion: reduce) {
     .skel {
-        animation: none;
-    }
-
-    .icon-btn.spinning svg {
         animation: none;
     }
 }

@@ -700,8 +700,7 @@ fn mini_failed_background_read_keeps_data_but_not_on_auth_failure() {
 ///
 /// Mutation: replace `if (inFlight[name] === ticket) {` with an unconditional
 /// block. A cancelled older read then clears a newer read's flag and spinner,
-/// so after a period switch the refresh button re-enables mid-read and a tap
-/// starts a duplicate read.
+/// so after a period switch a pull can start a duplicate read.
 #[test]
 fn mini_stale_read_does_not_clear_a_newer_reads_busy_flag() {
     let js = read_mini_app_module("tabs/shell.js");
@@ -727,7 +726,7 @@ fn mini_stale_read_does_not_clear_a_newer_reads_busy_flag() {
 ///
 /// Mutation: drop the `holdsReads(...)` guard from `loadTab`, `refreshCurrent`, or
 /// `onVisible`, unhook `holdReads: settingsBusy` from `SETTINGS_TAB`, or make `holdsReads`
-/// ignore the hook. A background read, the refresh button, or a return to the visible page then
+/// ignore the hook. A background read, a pull to refresh, or a return to the visible page then
 /// replaces the form and the unsaved edit is gone. Mutation: make `settingsBusy` return false
 /// again. The guards stay in the source and still do nothing, so the same reload wipes the draft.
 #[test]
