@@ -167,8 +167,9 @@ impl AnalyticsView {
         }
     }
 
-    /// Retire tuner results and drafts whose shared filter or Strategies period changed.
+    /// Retire tuner results and drafts even if a changed scope is restored from cache on entry.
     fn invalidate_strategy_scope(&mut self) {
+        self.ready.invalidate(&mut self.latest_reads);
         // The tuner uses the same filters: invalidate it and recompute immediately in the active
         // mode, or defer recomputation until the next entry into Filters mode.
         self.tuner.invalidate();

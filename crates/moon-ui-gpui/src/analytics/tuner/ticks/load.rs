@@ -52,6 +52,26 @@ use moon_core::market::trade_replay::{
 /// stalls — past it the rows still unanswered fold as missing, and the log says how many.
 const HELD_ANSWER_WAIT: Duration = Duration::from_secs(240);
 
+/// Keep the batch deadline, but release a cancelled database lane even if the tape worker stalls.
+/// An uncancellable caller (the process-wide fetch job) still waits in a single receive.
+fn held_answer<T>(rx: &mpsc::Receiver<T>, deadline: std::time::Instant) -> Option<T> {
+    let Some(token) = moon_core::db::current_read_cancellation() else {
+        return rx
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .ok();
+    };
+    let poll = Duration::from_millis(50);
+    while !token.is_cancelled() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(remaining.min(poll)) {
+            Ok(answer) => return Some(answer),
+            Err(mpsc::RecvTimeoutError::Timeout) if remaining > poll => {}
+            Err(_) => break,
+        }
+    }
+    None
+}
+
 /// What stage A brings back: the deals, the grid's "now" values, the strategies' own values, the
 /// exit fields outside the model they switch on, the selected strategies' values, the rules all
 /// of it was read under — the grid chooses its rows by them — the search ranges' spans, the
@@ -1005,6 +1025,9 @@ pub(in crate::analytics::tuner) fn replay_bounded(
     let mut bytes = 0usize;
     let mut rest = rows.into_iter();
     loop {
+        if moon_core::db::current_is_cancelled() {
+            return out;
+        }
         let chunk: Vec<DealRow> = rest.by_ref().take(budget.step.max(1)).collect();
         let done = chunk.is_empty();
         if !done {
@@ -1161,6 +1184,9 @@ fn replay_fetched_with(
         settled: _,
     } = fetched;
     for row in &mut rows {
+        if moon_core::db::current_is_cancelled() {
+            break;
+        }
         let lines = traces.remove(&row.deal.report_uid).unwrap_or_default();
         let tape = tapes.remove(&row.deal.report_uid);
         let answered = tape.is_some();
@@ -1193,6 +1219,7 @@ fn held_tapes(rows: &[DealRow], long_position_ms: i64) -> (HashMap<i64, HeldTape
         ReplayWindow,
     )> = rows
         .iter()
+        .take_while(|_| !moon_core::db::current_is_cancelled())
         .filter_map(|row| {
             let (rx, window) = ask_held(row.address.as_deref()?, &row.deal, long_position_ms)?;
             Some((row.deal.report_uid, rx, window))
@@ -1206,8 +1233,10 @@ fn held_tapes(rows: &[DealRow], long_position_ms: i64) -> (HashMap<i64, HeldTape
         if moon_core::db::current_is_cancelled() {
             break;
         }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let Ok(answer) = rx.recv_timeout(remaining) else {
+        let Some(answer) = held_answer(&rx, deadline) else {
+            if moon_core::db::current_is_cancelled() {
+                break;
+            }
             unanswered += 1;
             continue;
         };
@@ -1424,6 +1453,9 @@ impl ArchivedLines {
 /// The archived lines of every deal, read once per core.
 pub(in crate::analytics::tuner) fn archived_lines(rows: &[DealRow]) -> HashMap<i64, ArchivedLines> {
     let mut by_core: HashMap<u64, Vec<i64>> = HashMap::new();
+    if moon_core::db::current_is_cancelled() {
+        return HashMap::new();
+    }
     for row in rows {
         by_core
             .entry(row.deal.core_uid)
@@ -1432,6 +1464,9 @@ pub(in crate::analytics::tuner) fn archived_lines(rows: &[DealRow]) -> HashMap<i
     }
     let mut out = HashMap::new();
     for (core, uids) in by_core {
+        if moon_core::db::current_is_cancelled() {
+            break;
+        }
         let Ok(entries) = read_many(core, &uids) else {
             continue;
         };
@@ -1453,7 +1488,7 @@ pub(super) fn held_tape(
     long_position_ms: i64,
 ) -> Option<HeldTape> {
     let (rx, window) = ask_held(address, deal, long_position_ms)?;
-    let answer = rx.recv_timeout(HELD_ANSWER_WAIT).ok()?;
+    let answer = held_answer(&rx, std::time::Instant::now() + HELD_ANSWER_WAIT)?;
     Some((answer.ticks, answer.covered, window))
 }
 

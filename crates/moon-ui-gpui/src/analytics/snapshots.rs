@@ -141,7 +141,7 @@ impl AnalyticsView {
         self.cancel_prefetch();
     }
 
-    /// Reuse an exact hit, or restore a retained snapshot while its replacement is read.
+    /// Reuse an exact hit, retiring any pass that counted another Strategies window.
     ///
     /// The return value means no foreground query is needed: a fresh hit or a matching prefetch
     /// already owns the request. Partial read errors are never represented by a cache entry.
@@ -157,6 +157,12 @@ impl AnalyticsView {
             })
         {
             // A preset enum survives civil rollover; its previous resolved bounds do not.
+            if request.tab == Tab::Strategies
+                && let Some(previous) = &self.snapshot_keys[index]
+            {
+                self.ready
+                    .check_scope(previous, &request.key, &mut self.latest_reads);
+            }
             self.retire_snapshot(request.tab);
         }
         let hit = with_cache(|cache| cache.lookup(&request.key, true));
@@ -323,7 +329,7 @@ impl AnalyticsView {
         }
     }
 
-    /// Complete a successful base read, retaining shared allocations even when the LRU is full.
+    /// Complete a successful base read, checking for a scope change during the read itself.
     pub(super) fn publish_snapshot(
         &mut self,
         request: &SnapshotRequest,
@@ -333,6 +339,10 @@ impl AnalyticsView {
     ) {
         let current = self.snapshot_request(request.tab);
         if !request.key.same_scope(&current.key) || !request.key.same_read_state(&current.key) {
+            if request.tab == Tab::Strategies {
+                self.ready
+                    .check_scope(&request.key, &current.key, &mut self.latest_reads);
+            }
             self.retire_snapshot(request.tab);
             self.request_report_refresh(super::refresh::RefreshUrgency::User, false, cx);
             return;
