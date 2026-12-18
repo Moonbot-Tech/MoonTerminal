@@ -1,12 +1,11 @@
 # Lite mode: the header Full/Lite switch and the Controls display popup.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.full: "Tam"
 lite.lite: "Sade"
 lite.switch_tip: "Tam, ana pencerenin tüm kontrollerini gösterir. Sade yalnızca ⚙ altında seçilenleri gösterir, yeni başlayanlar için."
 lite.gear_tip: "Sade modun gösterdiği kontroller"
 lite.title: "Kontrollerin görünümü"
-lite.hint: "Sade modun ne göstereceğini işaretleyin. Tam her şeyi gösterir."
+lite.hint: "Sade modun göstereceklerini açın; «?» kontrolü gösterir. Adı için üzerine gelin. Tam modda her şey görünür."
 lite.section.header: "Başlık"
 lite.section.toolbar: "İşlem çubuğu"
 lite.section.chart_strip: "Grafik şeridi"
@@ -47,8 +46,6 @@ lite.control.chart_auto_figures: "Otomatik şekiller"
 lite.control.chart_volumes: "Hacimler"
 lite.control.chart_layout: "Grafik ekranı ayarları"
 lite.control.detects_gear: "Tespit ayarları"
-lite.show: "Göster"
-lite.show_tip: "Bu pencereyi kapat ve kontrolü vurgula"
 lite.show_narrow: "Pencere çok dar: bu kontrol şu an sığmıyor. Pencereyi genişletin."
 lite.show_absent: "Bu kontrol şu an ekranda değil (çekirdek yok ya da tüm çekirdeklerin özeti seçili)."
 lite.show_elsewhere: "Bu sekme şu anda bu pencerede değil: kendi penceresine ayrılmış ya da OTOMATİK düzenin parçası değil."

@@ -665,8 +665,8 @@ fn toolbar_unset_readouts_resolve_their_colour_through_readout_color() {
     );
 }
 
-/// The three chrome toggles — the header's Sleep toggle, the toolbar's own-trade toggle, and the
-/// SL toggle beside it — must resolve their tone through `design::chrome_toggle_tone` rather than
+/// The chrome toggles — the header's Sleep and Lite toggles, the toolbar's own-trade toggle, and
+/// the SL toggle beside it — must resolve their tone through `design::chrome_toggle_tone` rather than
 /// naming a `MoonTone` inline, so "amber" keeps meaning "this one is a caution state" everywhere
 /// it appears (the whole of acceptance item A3).
 ///
@@ -711,8 +711,9 @@ fn core_pill_height_and_radius_use_design_units_not_final_pixels() {
 
 #[test]
 fn chrome_toggles_resolve_their_tone_through_one_helper() {
-    const SITES: [(&str, &str); 3] = [
+    const SITES: [(&str, &str); 4] = [
         ("chrome/quiet.rs", "pub(crate) fn header_quiet_cluster("),
+        ("chrome/lite.rs", "pub(crate) fn header_lite_cluster("),
         ("controls/toolbar.rs", "fn own_trade_toggle("),
         ("controls/metric.rs", "pub(super) fn sl_toggle("),
     ];

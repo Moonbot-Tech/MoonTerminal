@@ -1,12 +1,11 @@
 # Lite mode: the header Full/Lite switch and the Controls display popup.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.full: "完整"
 lite.lite: "精简"
 lite.switch_tip: "完整模式显示主窗口的所有控件。精简模式只显示在 ⚙ 中选中的控件，适合新手。"
 lite.gear_tip: "精简模式显示哪些控件"
 lite.title: "控件显示"
-lite.hint: "勾选精简模式要显示的内容。完整模式显示全部。"
+lite.hint: "打开精简模式要显示的内容；«?» 会指出控件位置。悬停可查看名称。完整模式显示全部。"
 lite.section.header: "标题栏"
 lite.section.toolbar: "交易栏"
 lite.section.chart_strip: "图表栏"
@@ -47,8 +46,6 @@ lite.control.chart_auto_figures: "自动图形"
 lite.control.chart_volumes: "成交量"
 lite.control.chart_layout: "图表屏幕设置"
 lite.control.detects_gear: "信号设置"
-lite.show: "显示"
-lite.show_tip: "关闭此窗口并高亮该控件"
 lite.show_narrow: "窗口太窄：此控件现在放不下。请加宽窗口。"
 lite.show_absent: "此控件现在不在屏幕上（没有内核，或选择了所有内核的总览）。"
 lite.show_elsewhere: "此标签页当前不在本窗口：它已分离到单独窗口，或不属于自动模式的布局。"

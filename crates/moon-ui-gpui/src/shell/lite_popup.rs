@@ -1,13 +1,15 @@
 //! Content of the header's Lite "Controls display" popover.
 //!
-//! One row per registry entry (`chrome::lite::LiteControl`), grouped by screen strip: a checkbox
-//! (or a stepper for a strip of numbered buttons), a LIVE preview of the real control, its name,
-//! and «Show». Editing works in both modes; it decides what Lite shows. A Shell method like the
-//! sleep popup's, because the previews call builders that take Shell's own entities.
+//! A compact grid per screen strip (`chrome::lite::LiteSection`): one cell per registry entry
+//! (`chrome::lite::LiteControl`) holding a toggle (or a stepper for a strip of numbered buttons),
+//! a LIVE preview of the real control, and a bare «?» that closes the popup and flashes the real
+//! control. The control's name is the tooltip of each part of the cell. Editing works in both
+//! modes; it decides what Lite shows. A Shell method like the sleep popup's, because the previews call builders that take
+//! Shell's own entities.
 
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, MoonStepper, h_flex, v_flex,
+    MoonButton, MoonButtonVariant, MoonPalette, MoonStepper, MoonToggle, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -16,19 +18,43 @@ use crate::chrome::lite::{LiteControl, LiteKind, LitePreviewCtx, LiteSection};
 use crate::design;
 use crate::panels::{popup_close_button, popup_group, popup_title};
 
-/// Popup content width in logical pixels: selector, a preview wide enough for a six-button strip
-/// at the default font, the control's name, and «Show».
-pub(crate) const CONTENT_W: f32 = 560.0;
+/// Width of one grid cell in font-scaled units: a toggle, a preview wide enough for an icon
+/// button, a pill or a short readout, and the «?».
+const CELL_W: f32 = 168.0;
 
-/// Width of the preview cell. A wider control (the manual-strategy buttons) is clipped at its
-/// right edge; its left part is the face a newcomer looks for.
-const PREVIEW_W: f32 = 260.0;
+/// Gap between cells, both ways.
+const CELL_GAP: f32 = 6.0;
 
-/// Width of the selector cell — a checkbox, or a stepper for a count.
-const SELECTOR_W: f32 = 78.0;
+/// Cells per row the popup is sized for. A wide control takes two.
+const COLUMNS: f32 = 4.0;
 
-/// Tallest the row list grows before it scrolls, so the popup stays inside a short window.
+/// Inner padding of a `popup_group` frame on each side, which the grid has to fit inside.
+const GROUP_PAD: f32 = 8.0;
+
+/// Popup content width in logical pixels: [`COLUMNS`] cells with their gaps inside a group frame.
+pub(crate) const CONTENT_W: f32 =
+    COLUMNS * CELL_W + (COLUMNS - 1.0) * CELL_GAP + 2.0 * GROUP_PAD + 2.0;
+
+/// Side of the «?» hit area.
+const ASK_W: f32 = 16.0;
+
+/// Tallest the grid grows before it scrolls, so the popup stays inside a short window.
 const LIST_MAX_H: f32 = 460.0;
+
+/// Whether a control's preview needs two cells: the numbered strips with their steppers and the
+/// controls that are a strip themselves. Everything else is one icon, pill or short readout.
+fn spans_two(control: LiteControl) -> bool {
+    matches!(
+        control,
+        LiteControl::SizeButtons
+            | LiteControl::SellButtons
+            | LiteControl::ManualStrategy
+            | LiteControl::Ticker
+            | LiteControl::Leverage
+            | LiteControl::StopLoss
+            | LiteControl::ChartFigTools
+    )
+}
 
 impl Shell {
     /// Build the Lite popup content for the header's ⚙ popover.
@@ -58,15 +84,22 @@ impl Shell {
             p,
         };
         let sections = LiteSection::ALL.map(|section| {
-            let rows = LiteControl::ALL
+            let cells: Vec<_> = LiteControl::ALL
                 .into_iter()
                 .filter(|c| c.section() == section)
-                .map(|control| self.lite_row(control, &cfg, &ctx, p, cx));
+                .map(|control| self.lite_cell(control, &cfg, &ctx, p, cx))
+                .collect();
             popup_group(
                 SharedString::from(format!("lite-section-{section:?}")),
                 t!(section.title_key()).to_string(),
             )
-            .children(rows)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(design::ui_px(cx, CELL_GAP))
+                    .children(cells),
+            )
         });
         let reset_backend = self.backend.clone();
         v_flex()
@@ -120,8 +153,8 @@ impl Shell {
             .into_any_element()
     }
 
-    /// One popup row: selector, live preview, name, «Show».
-    fn lite_row(
+    /// One grid cell: selector, live preview, «?». The control's name is its tooltip.
+    fn lite_cell(
         &self,
         control: LiteControl,
         cfg: &moon_core::config::LiteCfg,
@@ -130,10 +163,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = control.key();
+        let name = t!(control.label_key()).to_string();
         let selector = self.lite_selector(control, cfg);
         // The real control, drawn by its own builder. A shield over it eats every click and
         // hover: a preview that toggled Sleep or opened a popup would be a second, hidden copy of
-        // the control rather than a picture of it. The wheel passes, to scroll the list.
+        // the control rather than a picture of it. The wheel passes, to scroll the grid.
         let preview = control.preview(ctx, cx).unwrap_or_else(|| {
             div()
                 .text_size(design::t_caption(cx))
@@ -141,16 +175,26 @@ impl Shell {
                 .child(t!("lite.preview_absent").to_string())
                 .into_any_element()
         });
+        let cell_w = if spans_two(control) {
+            2.0 * CELL_W + CELL_GAP
+        } else {
+            CELL_W
+        };
         let show_view = cx.entity();
         h_flex()
-            .id(SharedString::from(format!("lite-row-{key}")))
-            .w_full()
+            .id(SharedString::from(format!("lite-cell-{key}")))
+            .flex_none()
+            .w(design::font_w_px(cx, cell_w))
             .items_center()
-            .gap(design::ui_px(cx, 8.0))
+            .gap(design::ui_px(cx, 4.0))
+            // The name rides each of the three parts rather than the cell: the preview's shield
+            // blocks the pointer for whatever lies under it, the cell included, so a tooltip on
+            // the cell would never open over the picture.
             .child(
                 div()
+                    .id(SharedString::from(format!("lite-select-{key}")))
                     .flex_none()
-                    .w(design::font_w_px(cx, SELECTOR_W))
+                    .tooltip(crate::panels::common::text_tooltip(name.clone()))
                     .child(selector),
             )
             .child(
@@ -159,8 +203,8 @@ impl Shell {
                     // (a popover's focus, a toggle's animation) is keyed apart from the real one.
                     .id(SharedString::from(format!("lite-preview-{key}")))
                     .relative()
-                    .flex_none()
-                    .w(design::font_w_px(cx, PREVIEW_W))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .overflow_hidden()
@@ -170,48 +214,60 @@ impl Shell {
                             .id(SharedString::from(format!("lite-shield-{key}")))
                             .absolute()
                             .inset_0()
-                            // Not `occlude`: that blocks the wheel too, and the row list could
-                            // then be scrolled only with the pointer off every preview.
+                            .tooltip(crate::panels::common::text_tooltip(name.clone()))
+                            // Not `occlude`: that blocks the wheel too, and the grid could then be
+                            // scrolled only with the pointer off every preview.
                             .block_mouse_except_scroll(),
                     ),
             )
             .child(
-                // Wraps rather than truncating: the cell is what is left of a fixed-width row, and
-                // the longer names in several languages ("Режим АВТО / РУЧНОЙ", "Monitor de
-                // ganancias") do not fit one line of it at the default font. A second line is
-                // read; an ellipsis hides the very word the operator is looking for.
+                // A bare character, not a button: no frame, no fill, no hover plate — only the
+                // glyph brightens, so the cell stays as small and quiet as the developer asked.
+                // `text_soft`, not `text_muted`: the glyph is the action itself and has to clear
+                // the 4.5:1 body floor (`design::chrome` measures muted under it). Still a tab stop
+                // that Enter and Space press, as the «Show» button it replaces was.
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
+                    .id(SharedString::from(format!("lite-show-{key}")))
+                    .flex_none()
+                    .size(design::ui_px(cx, ASK_W))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .tab_index(0)
                     .text_size(design::t_body(cx))
-                    .text_color(rgb(p.text))
-                    .child(t!(control.label_key()).to_string()),
-            )
-            .child(
-                MoonButton::new(SharedString::from(format!("lite-show-{key}")))
-                    .label(t!("lite.show").to_string())
-                    .variant(MoonButtonVariant::Soft)
-                    .padding_x(10.0)
-                    .tooltip(t!("lite.show_tip").to_string())
+                    .text_color(rgb(p.text_soft))
+                    .hover(move |s| s.text_color(rgb(p.text)))
+                    .focus(move |s| s.text_color(rgb(p.accent)))
+                    .on_key_down({
+                        let show_view = show_view.clone();
+                        move |ev: &KeyDownEvent, window, app| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                app.stop_propagation();
+                                show_view
+                                    .update(app, |this, cx| this.lite_show(control, window, cx));
+                            }
+                        }
+                    })
+                    .tooltip(crate::panels::common::text_tooltip(name))
                     .on_click(move |_, window, app| {
                         show_view.update(app, |this, cx| this.lite_show(control, window, cx));
                     })
-                    .render(),
+                    .child("?"),
             )
             .into_any_element()
     }
 
-    /// The row's selector: a checkbox for a control Lite shows or hides, a stepper for a count.
+    /// The cell's selector: a toggle for a control Lite shows or hides, a stepper for a count.
     fn lite_selector(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
         let backend = self.backend.clone();
         let key = control.key();
         match control.kind() {
             LiteKind::Toggle { hideable } => {
                 let default = control.lite_default();
-                MoonCheckbox::new(SharedString::from(format!("lite-check-{key}")))
-                    // A control that cannot be hidden is listed ticked and disabled: it is there
-                    // for «Show», and the tick says it is always on screen.
+                MoonToggle::new(SharedString::from(format!("lite-check-{key}")))
+                    // A control that cannot be hidden is listed on and disabled: it is there for
+                    // «?», and the switch says it is always on screen.
                     .checked(!hideable || cfg.shows(key, default))
                     .disabled(!hideable)
                     .on_change(move |value, _window, app| {

@@ -61,8 +61,8 @@ use gpui::*;
 use moon_core::config::LiteCfg;
 use moon_core::config::lite::{SELL_BUTTONS_MAX, SIZE_BUTTONS_MAX};
 use moon_ui::{
-    MoonAccent, MoonInputState, MoonPalette, MoonPopoverPlacement, MoonSegmentItem,
-    MoonSegmentedControl, h_flex,
+    MoonInputState, MoonPalette, MoonPopoverPlacement, MoonTheme, MoonToggle, MoonToggleLabelSide,
+    MoonToggleSize, h_flex,
 };
 use rust_i18n::t;
 
@@ -656,18 +656,35 @@ impl LiteView {
     }
 }
 
-/// Base floor and ceiling of one Full/Lite segment's fitted width. Both labels are one short word
-/// in every language; the ceiling only stops an anomalous translation from widening the header.
-const SWITCH_CELL_MIN_W: f32 = 40.0;
-/// See [`SWITCH_CELL_MIN_W`].
-const SWITCH_CELL_MAX_W: f32 = 96.0;
+/// The toggle's fixed label, drawn in both states.
+fn toggle_label() -> String {
+    t!("lite.lite").to_string()
+}
 
-/// The header's Full | Lite switch and the ⚙ that opens the "Controls display" popup.
+/// Rendered width of the header's Lite cluster: the toggle (label + gap + track), the chrome gap
+/// and the square gear.
 ///
-/// A two-segment control rather than a toggle, for the reason the workspace picker beside it gives:
-/// these are two modes, and a toggle would leave the one it is not showing unnamed. Built like the
-/// sleep cluster (`chrome::quiet`): the gear's open state lives on Shell, the popover hangs from
-/// the gear, and the content is built only while it is open.
+/// Fixed for the reason `chrome::quiet::header_quiet_width` gives: the label is the same word in
+/// both states and the state rides the colours, so a click never resizes the header row.
+///
+/// Args:
+///     cx: Application context used to measure the active typography and UI scale.
+pub(crate) fn header_lite_width(cx: &App) -> f32 {
+    let m = MoonToggleSize::density_default(&MoonTheme::active_tokens(cx)).reference_metrics();
+    design::ui_text_width_zoomed(cx, &toggle_label(), m.font_size, m.label_weight, false)
+        + design::ui_value(cx, m.gap)
+        + design::ui_value(cx, m.track_width)
+        + design::ui_value(cx, design::CHROME_GAP)
+        // `popup_gear_trigger` is icon-only at the control tier: square, its width IS its height.
+        + design::action_control_h_value(cx)
+}
+
+/// The header's «Lite» toggle and the ⚙ that opens the "Controls display" popup.
+///
+/// Built like the sleep cluster (`chrome::quiet`): a toggle with its fixed label on the left, the
+/// state carried by the label and track colours, a fixed width ([`header_lite_width`]); the gear's
+/// open state lives on Shell, the popover hangs from the gear, and the content is built only while
+/// it is open. On is Lite, off is Full.
 ///
 /// Args:
 ///     backend: Owner of the persisted Lite configuration.
@@ -677,7 +694,7 @@ const SWITCH_CELL_MAX_W: f32 = 96.0;
 ///     cx: Application context.
 ///
 /// Returns:
-///     The switch-plus-gear cluster.
+///     The toggle-plus-gear cluster.
 pub(crate) fn header_lite_cluster(
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
@@ -691,23 +708,12 @@ pub(crate) fn header_lite_cluster(
         .lite
         .as_ref()
         .is_some_and(|cfg| cfg.on);
-    let items = [(t!("lite.full"), !lite), (t!("lite.lite"), lite)].map(|(label, selected)| {
-        MoonSegmentItem::new("", label.to_string())
-            .fit_width(cx, SWITCH_CELL_MIN_W, SWITCH_CELL_MAX_W)
-            .selected(selected)
-    });
+    let p = MoonPalette::active(cx);
     let switch_backend = backend.clone();
-    let switch = MoonSegmentedControl::new("header-lite-mode")
-        .accent(MoonAccent::Blue)
-        .items(items)
-        .on_click(move |index, _event, _window, app| {
-            let on = index == 1;
-            switch_backend.update(app, |b, cx| b.edit_lite(|cfg| cfg.on = on, cx));
-        })
-        .render();
     h_flex()
         .flex_none()
         .items_center()
+        .w(px(header_lite_width(cx)))
         .gap(design::ui_px(cx, design::CHROME_GAP))
         .child(
             div()
@@ -717,7 +723,33 @@ pub(crate) fn header_lite_cluster(
                 .tooltip(crate::panels::common::text_tooltip(
                     t!("lite.switch_tip").to_string(),
                 ))
-                .child(switch),
+                .child(
+                    MoonToggle::new("header-lite-mode")
+                        .label(toggle_label())
+                        .label_side(MoonToggleLabelSide::Left)
+                        .mono(false)
+                        // Not a caution state (Lite hides controls, it withholds nothing), so not
+                        // the sleep toggle's amber: on, the label takes the blue the switch fills
+                        // with; off, the chrome's ordinary toggle label.
+                        .label_color(if lite {
+                            p.blue
+                        } else {
+                            design::chrome_toggle_label_color(p, false, false)
+                        })
+                        .checked(lite)
+                        .when_some(
+                            design::chrome_toggle_tone(
+                                lite,
+                                false,
+                                design::theme_installs_roles(cx),
+                            ),
+                            |t, tone| t.tone(tone),
+                        )
+                        .on_change(move |checked, _window, app| {
+                            let on = *checked;
+                            switch_backend.update(app, |b, cx| b.edit_lite(|cfg| cfg.on = on, cx));
+                        }),
+                ),
         )
         .child(
             crate::chrome::terminal_chrome::header_gear_popover(
@@ -735,8 +767,8 @@ pub(crate) fn header_lite_cluster(
                     shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx));
                 },
             )
-            // Checkboxes, steppers and «Show» live inside; only «Show», ✕, the gear and an outside
-            // click close it.
+            // Toggles, steppers and «?» live inside; only «?», ✕, the gear and an outside click
+            // close it.
             .close_on_content_click(false),
         )
         .into_any_element()

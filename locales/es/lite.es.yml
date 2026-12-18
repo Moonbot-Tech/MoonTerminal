@@ -1,12 +1,11 @@
 # Lite mode: the header Full/Lite switch and the Controls display popup.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.full: "Completo"
 lite.lite: "Ligero"
 lite.switch_tip: "Completo muestra todos los controles de la ventana principal. Ligero solo los elegidos en ⚙, para principiantes."
 lite.gear_tip: "Qué controles muestra el modo Ligero"
 lite.title: "Controles visibles"
-lite.hint: "Marca lo que muestra el modo Ligero. Completo lo muestra todo."
+lite.hint: "Activa lo que muestra el modo Ligero; «?» señala el control. Pasa el ratón para ver su nombre. Completo lo muestra todo."
 lite.section.header: "Cabecera"
 lite.section.toolbar: "Barra de trading"
 lite.section.chart_strip: "Barra del gráfico"
@@ -47,8 +46,6 @@ lite.control.chart_auto_figures: "Figuras automáticas"
 lite.control.chart_volumes: "Volúmenes"
 lite.control.chart_layout: "Ajustes de la pantalla de gráficos"
 lite.control.detects_gear: "Ajustes de detecciones"
-lite.show: "Mostrar"
-lite.show_tip: "Cierra esta ventana y resalta el control"
 lite.show_narrow: "La ventana es demasiado estrecha: este control no cabe ahora. Ensancha la ventana."
 lite.show_absent: "Este control no está en pantalla ahora (no hay núcleo o está elegida la vista de todos los núcleos)."
 lite.show_elsewhere: "Esta pestaña no está en esta ventana ahora: está separada en su propia ventana o no forma parte del diseño AUTO."

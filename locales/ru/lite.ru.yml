@@ -1,12 +1,11 @@
 # Lite mode: the header Full/Lite switch and the Controls display popup.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.full: "Фулл"
 lite.lite: "Лайт"
 lite.switch_tip: "Фулл — все кнопки главного окна. Лайт — только выбранные в ⚙, для новичков."
 lite.gear_tip: "Какие кнопки показывать в Лайт"
 lite.title: "Отображение контролов"
-lite.hint: "Отметьте, что показывать в режиме Лайт. В Фулл видно всё."
+lite.hint: "Включите, что показывать в режиме Лайт; «?» покажет, где кнопка. Имя — во всплывающей подсказке. В Фулл видно всё."
 lite.section.header: "Шапка"
 lite.section.toolbar: "Торговая строка"
 lite.section.chart_strip: "Строка графика"
@@ -47,8 +46,6 @@ lite.control.chart_auto_figures: "Автофигуры"
 lite.control.chart_volumes: "Объёмы"
 lite.control.chart_layout: "Настройки экрана графиков"
 lite.control.detects_gear: "Настройки детектов"
-lite.show: "Показать"
-lite.show_tip: "Закрыть окно и подсветить эту кнопку"
 lite.show_narrow: "Окно слишком узкое: кнопка сейчас не помещается. Расширьте окно."
 lite.show_absent: "Сейчас этой кнопки нет на экране (нет ядра или выбран обзор всех ядер)."
 lite.show_elsewhere: "Эта вкладка сейчас не в этом окне: она откреплена в своё окно или не входит в раскладку режима АВТО."
