@@ -392,7 +392,7 @@ impl DetachedChartHost {
                 cx,
                 &backend,
                 lite_window,
-                &crate::chrome::lite::LiteControl::CHART_STRIP,
+                &super::lite::detached_strip(),
                 |this| &mut this.lite,
             );
         })

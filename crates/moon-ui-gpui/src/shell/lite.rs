@@ -22,9 +22,6 @@ enum Presence {
     /// Nothing to draw right now: a per-core readout in the Auto Overview, no core, no manual
     /// strategies.
     Absent,
-    /// A dock panel that is not in this window's dock: detached into its own window, or left out
-    /// of the Auto workspace's layout.
-    ElsewhereWindow,
 }
 
 impl Shell {
@@ -74,15 +71,30 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.set_lite_settings_open(false, window, cx);
+        // The Detects gear is drawn by the Detects panel, which may sit behind another tab: «?»
+        // brings that panel to the front, the way the operator would before looking for the
+        // gear. The same call answers whether this window's dock holds the panel at all — the
+        // Auto workspace leaves panels out of the dock without detaching them.
+        if control == LiteControl::DetectsGear
+            && !self.dock.update(cx, |dock, dock_cx| {
+                dock.activate_panel_by_name("Detects", window, dock_cx)
+            })
+        {
+            window.push_notification(
+                moon_ui::MoonNotification::warning(t!("lite.show_not_here").to_string())
+                    .title(t!(control.label_key()).to_string()),
+                cx,
+            );
+            return;
+        }
         let width = f32::from(window.viewport_size().width);
         let note = match self.lite_presence(control, width, cx) {
             Presence::Drawable => {
-                lite::start_reveal(control, window.window_handle(), &self.group, cx);
+                lite::start_reveal(control, window.window_handle(), cx);
                 return;
             }
             Presence::TooNarrow => t!("lite.show_narrow"),
             Presence::Absent => t!("lite.show_absent"),
-            Presence::ElsewhereWindow => t!("lite.show_elsewhere"),
         };
         window.push_notification(
             moon_ui::MoonNotification::warning(note.to_string())
@@ -101,34 +113,6 @@ impl Shell {
         };
         if !fits {
             return Presence::TooNarrow;
-        }
-        // The Detects gear lives inside the Detects panel: hidden with its tab, it has no face to
-        // flash, whatever the gear's own tick says.
-        if control == LiteControl::DetectsGear
-            && !lite::dock_panel_shown(self.backend.read(cx), "Detects", &self.group, cx)
-        {
-            return Presence::Absent;
-        }
-        let panel = match control {
-            LiteControl::DetectsGear => Some("Detects"),
-            _ => control.dock_panel_name(),
-        };
-        // A dock tab (or the gear, through its panel) can be pointed at exactly when this window's dock holds it. Read from the
-        // live topology rather than from the detached list, because the Auto workspace also
-        // leaves panels out of the dock without detaching them.
-        if let Some(name) = panel {
-            let docked = self
-                .dock
-                .read(cx)
-                .topology_by_name(cx)
-                .panel_names()
-                .iter()
-                .any(|n| n == name);
-            return if docked {
-                Presence::Drawable
-            } else {
-                Presence::ElsewhereWindow
-            };
         }
         // Everything else is drawable exactly when its builder has something to draw — the same
         // builder the preview calls, so «Show» and the preview cannot disagree.

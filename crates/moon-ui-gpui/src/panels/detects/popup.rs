@@ -149,6 +149,16 @@ impl DetectsPanel {
     }
 }
 
+/// The gear as the toolbar draws it, closed, for the Lite "Controls display" popup's preview.
+pub(crate) fn lite_gear_preview() -> AnyElement {
+    crate::panels::popup_gear_trigger(
+        "detects-view-gear",
+        t!("detects.cfg.title").to_string(),
+        false,
+    )
+    .into_any_element()
+}
+
 /// Builds the panel toolbar whose gear button triggers the configurator's overlay popover.
 ///
 /// The gear is wrapped in Lite's flash ring while «Show» points at it (`lite`); whether it is

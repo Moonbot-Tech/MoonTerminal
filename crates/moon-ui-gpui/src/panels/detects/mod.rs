@@ -24,6 +24,7 @@
 mod cards;
 mod crowd;
 mod popup;
+pub(crate) use popup::lite_gear_preview;
 mod rules;
 mod selection;
 mod snapshots;
@@ -256,9 +257,10 @@ pub struct DetectsPanel {
     /// popup selects the tab corresponding to the feed's active size.
     popup_open: bool,
     popup_tab: u8,
-    /// The window this panel last rendered in. A panel is built without one, and Lite's reveal is
-    /// aimed at a window, so the Lite observer reads it from here; `None` until the first frame.
-    window: Option<AnyWindowHandle>,
+    /// The group window that docks this panel: Lite's reveal is aimed at a window, and the Lite
+    /// observer has none in hand. Known from construction, so a panel that has never been drawn
+    /// (behind another tab) still arms its flash when «Show» brings it forward.
+    window: AnyWindowHandle,
     /// Lite repaint bookkeeping for the gear (`chrome::lite::LiteHost`).
     lite: crate::chrome::lite::LiteHost,
     /// Popup sliders for card width, height, server rail, and gradient. Opening or switching a tab
@@ -284,11 +286,17 @@ impl DetectsPanel {
     /// Args:
     ///     backend: Shared terminal state and workspace authority.
     ///     group: Window group whose detection feeds are continuously ingested.
+    ///     window: The group window that docks the panel, which Lite's «Show» aims its flash at.
     ///     cx: Panel context used to register data, workspace, and settings observers.
     ///
     /// Returns:
     ///     Initialized detection panel with group-wide cursors and retained cards.
-    pub fn new(backend: Entity<Backend>, group: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Entity<Backend>,
+        group: String,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let initial_sig = detects_sig(backend.read(cx), &group);
         cx.observe(&backend, |this, backend, cx| {
             let _stall =
@@ -378,7 +386,7 @@ impl DetectsPanel {
             focus: cx.focus_handle(),
             popup_open: false,
             popup_tab: 0,
-            window: None,
+            window,
             lite: crate::chrome::lite::LiteHost::default(),
             w_slider,
             h_slider,
@@ -392,32 +400,14 @@ impl DetectsPanel {
         };
         // Lite: the toolbar gear follows the terminal-wide Lite choice and flashes when «Show»
         // points at it in this panel's window. Repaints only when the gear's own answer changed.
-        //
-        // The popup is closed HERE as well as in `render`: hiding the whole Detects tab stops this
-        // panel rendering, and a popup left open would spring back when the tab returns.
         cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
-            use crate::chrome::lite::{self as lite, LiteControl};
-            if this.popup_open {
-                let b = this.backend.read(cx);
-                if lite::config_hides(b, LiteControl::DetectsGear)
-                    || !lite::dock_panel_shown(b, "Detects", &this.group, cx)
-                {
-                    this.popup_open = false;
-                    cx.notify();
-                }
-            }
-            // A panel behind a hidden tab has never rendered and knows no window yet; «Show» on
-            // its tab names the window it is about to appear in.
-            let Some(window) = this.window.or_else(|| lite::reveal_window(&this.group, cx)) else {
-                return;
-            };
-            let backend = this.backend.clone();
-            lite::LiteHost::on_bus(
+            let (backend, window) = (this.backend.clone(), this.window);
+            crate::chrome::lite::LiteHost::on_bus(
                 this,
                 cx,
                 &backend,
                 window,
-                &[LiteControl::DetectsGear, LiteControl::TabDetects],
+                &[crate::chrome::lite::LiteControl::DetectsGear],
                 |this| &mut this.lite,
             );
         })
@@ -719,14 +709,6 @@ impl Panel for DetectsPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group("Detects", &self.group)
     }
-    /// Lite may hide this panel's tab; see [`crate::panels::lite`].
-    fn visible(&self, cx: &App) -> bool {
-        crate::panels::lite::visible(&self.backend, self.panel_name(), &self.group, cx)
-    }
-    /// The «Show» flash on this panel's tab.
-    fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        crate::panels::lite::tab_flash(self.panel_name(), &self.group, cx)
-    }
 }
 
 impl Render for DetectsPanel {
@@ -766,7 +748,6 @@ impl Render for DetectsPanel {
         // Place the gear-triggered configuration toolbar and divider above the feed. The band
         // holds nothing but the gear, so Lite hiding the gear drops the band and its rule with it,
         // and closes the popup it owned: a trigger that is not drawn can no longer close it.
-        self.window = Some(_window.window_handle());
         let lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
             _window.window_handle(),
@@ -944,8 +925,5 @@ impl Render for DetectsPanel {
             .children(toolbar)
             .children(divider)
             .child(body)
-            // The dock draws Detects as a headerless slot by default, so there is no tab for
-            // «Show» to ring: the ring goes over the panel itself.
-            .children(lite.ring(crate::chrome::lite::LiteControl::TabDetects, cx))
     }
 }

@@ -90,7 +90,8 @@ impl Shell {
                     cx,
                 )
             });
-            let detects = cx.new(|cx| DetectsPanel::new(backend.clone(), group.clone(), cx));
+            let detects =
+                cx.new(|cx| DetectsPanel::new(backend.clone(), group.clone(), window_handle, cx));
 
             // Build bottom tabs while omitting detached panels, whose windows startup restores.
             // Detaching removes the panel from the dock, so persisted dock state excludes it.

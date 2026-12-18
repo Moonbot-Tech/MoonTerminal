@@ -1140,10 +1140,6 @@ impl Focusable for NewsView {
 }
 
 impl Panel for NewsView {
-    /// Lite may hide this panel's tab; see [`crate::panels::lite`].
-    fn visible(&self, cx: &App) -> bool {
-        crate::panels::lite::visible(&self.backend, self.panel_name(), &self.group, cx)
-    }
     fn panel_name(&self) -> &'static str {
         PANEL_NAME
     }
@@ -1159,10 +1155,6 @@ impl Panel for NewsView {
     ///
     /// Reads the cached badge state rather than the settings maps — this is a per-frame path.
     fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Lite's «Show» flash stands in for the counters for its two seconds.
-        if let Some(flash) = crate::panels::lite::tab_flash(self.panel_name(), &self.group, cx) {
-            return Some(flash);
-        }
         let (_, counters_on, merged) = self.badge;
         if !counters_on {
             return None;

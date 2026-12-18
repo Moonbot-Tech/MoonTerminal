@@ -187,8 +187,8 @@ pub(super) fn all_cores_toggle_button<T: GraphicsPopupHost>(
 ) -> MoonButton {
     let entity = entity.clone();
     MoonButton::new(SharedString::from(id.to_string()))
-        .leading_icon(MoonButtonIconSlot::new("icons/network.svg"))
-        .tooltip(t!("chart.history.all_cores.tip").to_string())
+        .leading_icon(MoonButtonIconSlot::new(super::lite::ALL_CORES_FACE.0))
+        .tooltip(t!(super::lite::ALL_CORES_FACE.1).to_string())
         .size(MoonSize::Xs)
         .variant(if active {
             MoonButtonVariant::Blue

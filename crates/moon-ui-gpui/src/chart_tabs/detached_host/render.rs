@@ -89,23 +89,27 @@ impl Render for DetachedChartHost {
         super::super::lite::close_hidden_popup(self, &lite, window, cx);
         // Header market-search input and matches. Render the list at the `v_flex` level after the
         // body; otherwise the later-painted window body covers the header dropdown.
-        let coin_search_el = div()
-            .w(design::font_w_px(cx, 80.0))
-            // Reopen on a click into an already-focused field; see the tab strip's twin.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _ev, _window, cx| {
-                    this.open_coin_popup(cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(
-                MoonInput::new("detached-coin-search")
-                    .state(&self.coin_input)
-                    .placeholder(rust_i18n::t!("chart.coin.search").to_string())
-                    .cleanable(true)
-                    .size(design::INPUT_SIZE),
-            );
+        // Built only when Lite draws it.
+        let coin_search_el = lite.shows(LiteControl::ChartCoinSearch).then(|| {
+            let field = div()
+                .w(design::font_w_px(cx, 80.0))
+                // Reopen on a click into an already-focused field; see the tab strip's twin.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.open_coin_popup(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    MoonInput::new("detached-coin-search")
+                        .state(&self.coin_input)
+                        .placeholder(rust_i18n::t!("chart.coin.search").to_string())
+                        .cleanable(true)
+                        .size(design::INPUT_SIZE),
+                );
+            lite.mark(LiteControl::ChartCoinSearch, field, cx)
+        });
         // A press on either control group beside the field ends an open search, and only while
         // there is one to end; see `common::coin_toolbar_press_handler`. The all-cores section
         // between the field and the icon run is not one of those two groups. Coverage here is the
@@ -276,12 +280,14 @@ impl Render for DetachedChartHost {
                     button("detached-auto-figures-settings", ChartPopup::AutoFigures),
                     cx,
                 ),
-                _ => volumes_popup::volumes_popup_host(
+                LiteControl::ChartVolumes => volumes_popup::volumes_popup_host(
                     self,
                     "detached-chart-volumes",
                     button("detached-volumes-settings", ChartPopup::Volumes),
                     cx,
                 ),
+                // Only the six popup buttons are listed above.
+                _ => continue,
             };
             view_items.push(lite.mark(control, host, cx));
         }
@@ -299,9 +305,6 @@ impl Render for DetachedChartHost {
             );
             view_items.push(lite.mark(LiteControl::ChartLayout, layout, cx));
         }
-        let coin_search_el = lite
-            .shows(LiteControl::ChartCoinSearch)
-            .then(|| lite.mark(LiteControl::ChartCoinSearch, coin_search_el, cx));
         let view_group = super::super::lite::section(view_items, cx).map(|s| {
             s.when_some(ends_search.clone(), |this, end| {
                 this.capture_any_mouse_down(end)

@@ -169,14 +169,15 @@ pub fn register_panels(cx: &mut App, backend: Entity<Backend>, epoch: f64) {
             Rc::new(cx.new(|cx| ChartTabs::new(backend, group, focus, epoch, theme, window, cx)))
         });
     }
-    // The detect tape recovers its group from state and is constructed without a `Window`, so it
+    // The detect tape recovers its group from state and takes only its window's handle, so it
     // stays outside the shared registry alongside ChartTabs.
     {
         let backend = backend.clone();
-        register_panel(cx, "Detects", move |_state, info, _window, cx| {
+        register_panel(cx, "Detects", move |_state, info, window, cx| {
             let group = group_of(info);
             let backend = backend.clone();
-            Rc::new(cx.new(|cx| DetectsPanel::new(backend, group, cx)))
+            let handle = window.window_handle();
+            Rc::new(cx.new(|cx| DetectsPanel::new(backend, group, handle, cx)))
         });
     }
     // Every detachable panel registers from the single registry: `build_docked` with persisted

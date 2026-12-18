@@ -324,10 +324,10 @@ impl Render for ChartTabs {
                 // outline, and `render_alpha_mask` keeps only the raster's alpha, so its own black
                 // fill is discarded and the silhouette takes the button's variant colour. It reads
                 // heavier than its neighbours by choice, not by mistake.
-                .leading_icon(MoonButtonIconSlot::new("icons/window-restore.svg"))
+                .leading_icon(MoonButtonIconSlot::new(super::lite::GATHER_FACE.0))
                 // The glyph it replaces carried the button's whole meaning, so dropping it without
                 // a tooltip would leave the action unnamed.
-                .tooltip(t!("chart.gather_windows.tip").to_string())
+                .tooltip(t!(super::lite::GATHER_FACE.1).to_string())
                 .size(MoonSize::Xs)
                 .variant(MoonButtonVariant::Ghost)
                 .on_click(move |_, _w, app| {
@@ -392,12 +392,14 @@ impl Render for ChartTabs {
                     button("chart-auto-figures-settings", ChartPopup::AutoFigures),
                     cx,
                 ),
-                _ => volumes_popup::volumes_popup_host(
+                LiteControl::ChartVolumes => volumes_popup::volumes_popup_host(
                     self,
                     "chart-volumes",
                     button("chart-volumes-settings", ChartPopup::Volumes),
                     cx,
                 ),
+                // Only the six popup buttons are listed above.
+                _ => continue,
             };
             view_items.push(lite.mark(control, host, cx));
         }
@@ -502,25 +504,29 @@ impl Render for ChartTabs {
             .right(design::ui_px(cx, 6.0))
             .mt(px(2.0))
         });
-        let coin_search_el = div()
-            .w(design::font_w_px(cx, 80.0))
-            // `Focus` fires only on GAINING focus, so clicking a field that already has it
-            // emits nothing and would leave a dismissed list closed. This reopens it, and
-            // stops the event before the dismiss layer underneath closes it again.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _ev, _window, cx| {
-                    this.open_coin_popup(cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(
-                MoonInput::new("tabs-coin-search")
-                    .state(&self.coin_input)
-                    .placeholder(rust_i18n::t!("chart.coin.search").to_string())
-                    .cleanable(true)
-                    .size(design::INPUT_SIZE),
-            );
+        // Built only when Lite draws it.
+        let coin_search_el = lite.shows(LiteControl::ChartCoinSearch).then(|| {
+            let field = div()
+                .w(design::font_w_px(cx, 80.0))
+                // `Focus` fires only on GAINING focus, so clicking a field that already has it
+                // emits nothing and would leave a dismissed list closed. This reopens it, and
+                // stops the event before the dismiss layer underneath closes it again.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _window, cx| {
+                        this.open_coin_popup(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    MoonInput::new("tabs-coin-search")
+                        .state(&self.coin_input)
+                        .placeholder(rust_i18n::t!("chart.coin.search").to_string())
+                        .cleanable(true)
+                        .size(design::INPUT_SIZE),
+                );
+            lite.mark(LiteControl::ChartCoinSearch, field, cx)
+        });
         let fig_style_panel = self.render_fig_style_panel(cx).map(|panel| {
             div()
                 .absolute()
@@ -559,10 +565,6 @@ impl Render for ChartTabs {
             let tools = self.render_fig_tools(cx).into_any_element();
             lite.mark(LiteControl::ChartFigTools, tools, cx)
         });
-        let coin_search_el = lite
-            .shows(LiteControl::ChartCoinSearch)
-            .then(|| lite.mark(LiteControl::ChartCoinSearch, coin_search_el, cx));
-
         // Right cluster, read left to right: what you DRAW on the chart, what you PUT on it,
         // the all-cores history mode when Auto Overview shows it, and how you VIEW it. The
         // groups are `chrome_section`s with a `chrome_divider` standing between them, so the

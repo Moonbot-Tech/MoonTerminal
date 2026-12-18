@@ -99,9 +99,6 @@ fn the_newcomer_set_matches_the_specification() {
             LiteControl::Settings,
             LiteControl::ChartCoinSearch,
             LiteControl::ChartScale,
-            LiteControl::TabOrders,
-            LiteControl::TabAssets,
-            LiteControl::TabDetects,
         ]
     );
     assert_eq!(view.size_buttons(), 3);
@@ -158,8 +155,9 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     assert_eq!(sells.sell_buttons(), 6);
 }
 
-/// Protects the chart hosts' repaint: they key it on `CHART_STRIP`, so a strip control listed in
-/// `ALL` but missing there would flip in the popup and leave the strip drawing the old answer.
+/// Protects the chart strip's repaint: it keys it on `CHART_STRIP` (and a detached window on a
+/// subset of it), so a strip control listed in `ALL` but missing there would flip in the popup and
+/// leave the strip drawing the old answer.
 #[test]
 fn the_chart_strip_list_is_exactly_the_chart_strip_section() {
     let section: Vec<_> = LiteControl::ALL
@@ -167,27 +165,6 @@ fn the_chart_strip_list_is_exactly_the_chart_strip_section() {
         .filter(|c| c.section() == LiteSection::ChartStrip)
         .collect();
     assert_eq!(section, LiteControl::CHART_STRIP.to_vec());
-}
-
-/// Protects the dock: every panel the dock can hold answers `Panel::visible` through a registry
-/// entry, so a new dock panel without one fails here instead of being impossible to hide.
-#[test]
-fn every_dock_panel_has_its_tab_in_the_registry() {
-    let names = crate::panels::registry::DOCK_PANELS
-        .iter()
-        .map(|k| k.name)
-        .chain(["Detects"]);
-    for name in names {
-        let control = LiteControl::for_dock_panel(name)
-            .unwrap_or_else(|| panic!("dock panel {name} has no Lite tab"));
-        assert_eq!(control.dock_panel_name(), Some(name));
-        assert_eq!(control.section(), LiteSection::DockTabs);
-    }
-    assert_eq!(
-        LiteControl::for_dock_panel("ChartTabs"),
-        None,
-        "charts are never hidden"
-    );
 }
 
 /// Protects the manual-strategy hotkey rule: silent exactly while Lite is on and hides the

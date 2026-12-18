@@ -829,14 +829,6 @@ impl Panel for AlertsPanel {
     fn show_dock_header(&self, _cx: &App) -> bool {
         true
     }
-    /// Lite may hide this panel's tab; see [`crate::panels::lite`].
-    fn visible(&self, cx: &App) -> bool {
-        crate::panels::lite::visible(&self.backend, self.panel_name(), &self.group, cx)
-    }
-    /// The «Show» flash on this panel's tab.
-    fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        crate::panels::lite::tab_flash(self.panel_name(), &self.group, cx)
-    }
     fn panel_name(&self) -> &'static str {
         "Alerts"
     }

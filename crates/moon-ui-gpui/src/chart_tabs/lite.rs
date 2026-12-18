@@ -49,6 +49,26 @@ pub(super) fn strip_icon_button(
         .into_any_element()
 }
 
+/// The strip controls a detached chart window's header draws: the docked strip's set without the
+/// drawing tools and Gather Windows, which only the docked strip carries. The window keys its Lite
+/// repaint on these, so a flip of either of those two does not redraw it.
+///
+/// Derived from `CHART_STRIP` rather than kept as a second list, so a strip control added later
+/// reaches the detached window's repaint by default.
+pub(super) fn detached_strip() -> Vec<LiteControl> {
+    LiteControl::CHART_STRIP
+        .into_iter()
+        .filter(|c| !matches!(c, LiteControl::ChartFigTools | LiteControl::ChartGather))
+        .collect()
+}
+
+/// Icon and tooltip key of the all-cores history switch: the real button and its preview.
+pub(super) const ALL_CORES_FACE: (&str, &str) =
+    ("icons/network.svg", "chart.history.all_cores.tip");
+/// Icon and tooltip key of Gather Windows: the real button and its preview.
+pub(super) const GATHER_FACE: (&str, &str) =
+    ("icons/window-restore.svg", "chart.gather_windows.tip");
+
 /// The icon and tooltip key of each strip popup button, in one place for both hosts and the
 /// previews. `None` for a strip control that is not one of these buttons.
 pub(super) fn strip_button_face(control: LiteControl) -> Option<(&'static str, &'static str)> {
@@ -60,8 +80,8 @@ pub(super) fn strip_button_face(control: LiteControl) -> Option<(&'static str, &
         LiteControl::ChartAutoFigures => ("icons/trending-up.svg", "auto_figures.button_tip"),
         // TEMPORARY icon from the shipped set, until MoonUI carries a volumes glyph of its own.
         LiteControl::ChartVolumes => ("icons/panel-left.svg", "chart.volumes.tip"),
-        LiteControl::ChartAllCores => ("icons/network.svg", "chart.history.all_cores.tip"),
-        LiteControl::ChartGather => ("icons/window-restore.svg", "chart.gather_windows.tip"),
+        LiteControl::ChartAllCores => ALL_CORES_FACE,
+        LiteControl::ChartGather => GATHER_FACE,
         _ => return None,
     })
 }
