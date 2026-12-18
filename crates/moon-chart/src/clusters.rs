@@ -148,10 +148,15 @@ pub fn aggregate_prints(
     }
 }
 
-/// Order prints by price, then time, caching keys so comparisons do not chase scattered prints.
+/// Order prints by price, then time, using a stable counting pass for dense price levels.
 /// Equal keys retain tape order, including signed zero and NaN times under `total_cmp` ordering.
 pub fn price_time_order(prints: &[Print], order: &mut Vec<u32>) {
     order.clear();
+    if order_by_price_buckets(prints, order) {
+        return;
+    }
+    // Unknown ticks can leave a wide span of f32 bit patterns. Cache keys instead of
+    // allocating a histogram with a slot for every price between those extremes.
     order.extend(0..prints.len() as u32);
     order.sort_by_cached_key(|&i| {
         let p = &prints[i as usize];
@@ -160,6 +165,54 @@ pub fn price_time_order(prints: &[Print], order: &mut Vec<u32>) {
         // Pack the signed-price rank and total-time rank into one scalar comparison key.
         (u128::from(p.key as u64 ^ (1 << 63)) << 64) | u128::from(time)
     });
+}
+
+/// Fill the cleared order in linear time for a chronological tape. Late arrivals only need
+/// sorting within their own prices. Return false if the histogram would exceed the key budget.
+fn order_by_price_buckets(prints: &[Print], order: &mut Vec<u32>) -> bool {
+    let Some(first) = prints.first() else {
+        return true;
+    };
+    // Four u32 counters occupy one cached u128 key. Check the span before subtracting signed
+    // prices or allocating, including for keys near opposite ends of i64.
+    let budget = prints.len().saturating_mul(4);
+    let (mut min, mut max) = (first.key, first.key);
+    let mut chronological = true;
+    let mut prices_sorted = true;
+    let mut previous = first.time_ms;
+    for p in &prints[1..] {
+        prices_sorted &= p.key >= max;
+        min = min.min(p.key);
+        max = max.max(p.key);
+        if max.abs_diff(min) >= budget as u64 {
+            return false;
+        }
+        chronological &= !previous.total_cmp(&p.time_ms).is_gt();
+        previous = p.time_ms;
+    }
+    let indices = 0..prints.len() as u32;
+    if chronological && prices_sorted {
+        order.extend(indices);
+        return true;
+    }
+    let mut ends = Vec::new();
+    let buckets = (max - min + 1) as usize;
+    crate::counting_sort::scatter(indices, order, &mut ends, buckets, |i| {
+        (prints[i as usize].key - min) as usize
+    });
+    if !chronological {
+        let mut start = 0;
+        for end in ends {
+            let end = end as usize;
+            order[start..end].sort_by(|&a, &b| {
+                prints[a as usize]
+                    .time_ms
+                    .total_cmp(&prints[b as usize].time_ms)
+            });
+            start = end;
+        }
+    }
+    true
 }
 
 /// The scale a market's prints are sized on: the volume of the smallest sized print and of the

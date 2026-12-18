@@ -343,6 +343,9 @@ pub const LOD_VOLUME_CAP: usize = 64;
 const LOD_BAR_MAX_PX: usize = 72;
 // Caching bar heights as u8 is lossless within the shader's pixel-height ceiling.
 const _: () = assert!(LOD_BAR_MAX_PX <= u8::MAX as usize);
+// Only the tallest V bars enter the per-column histogram.
+const _: () = assert!(LOD_VOLUME_CAP <= u8::MAX as usize);
+const _: () = assert!(LOD_BAR_MAX_PX < u128::BITS as usize);
 
 /// Bake transform in the shader's units: `price0` is the bake origin price including the
 /// vertical margin, `height` the full texture height including margins, `width_px` in texels.
@@ -377,8 +380,7 @@ struct LodRow {
 }
 
 /// Ring slots kept by `reduce_crosses` / `reduce_volume`, each list in ascending original draw
-/// order, plus scratch
-/// buffers reused across calls so a dense bake allocates nothing once warmed up.
+/// order, plus scratch buffers reused so a dense bake allocates nothing once warmed up.
 #[derive(Default, Debug)]
 pub struct LodPick {
     pub cross: Vec<u32>,
@@ -387,11 +389,9 @@ pub struct LodPick {
     order: Vec<u32>,
     kept: Vec<u32>,
     keep: Vec<bool>,
-    /// Kept later bars in the current column, counted per whole-pixel height.
-    covering: Vec<u32>,
     /// Histogram, then exclusive bucket ends, for one counting-sort pass.
     counts: Vec<u32>,
-    /// Scatter buffer paired with `order` / `kept`. Swapped, never copied, and retained.
+    /// Intermediate row order and side partitions for crosses. Volume needs only `order`.
     scratch: Vec<u32>,
     /// Whole-pixel volume-bar height of each keyed row, reused across `reduce_volume` calls.
     heights: Vec<u8>,
@@ -508,39 +508,6 @@ fn counting_axes(span: &KeySpan, n: usize) -> Option<(usize, usize)> {
     ))
 }
 
-/// Stable counting sort of `order` by `key` in `0..buckets`. Equal keys keep their order.
-///
-/// `counts` and `scratch` are cleared and reused. A second call with the same sizes allocates
-/// nothing.
-fn counting_sort_by(
-    order: &mut Vec<u32>,
-    scratch: &mut Vec<u32>,
-    counts: &mut Vec<u32>,
-    buckets: usize,
-    mut key: impl FnMut(u32) -> usize,
-) {
-    counts.clear();
-    counts.resize(buckets, 0);
-    for &k in &*order {
-        counts[key(k)] += 1;
-    }
-    let mut sum = 0u32;
-    for slot in &mut *counts {
-        let n = *slot;
-        *slot = sum;
-        sum += n;
-    }
-    scratch.clear();
-    scratch.resize(order.len(), 0);
-    for &k in &*order {
-        let b = key(k);
-        let at = counts[b];
-        scratch[at as usize] = k;
-        counts[b] = at + 1;
-    }
-    std::mem::swap(order, scratch);
-}
-
 /// Comparison sort by `(col, row, k)`. The key is total, so the unstable sort has one result.
 fn sort_crosses_tier_a(order: &mut [u32], rows: &[LodRow]) {
     order.sort_unstable_by_key(|&k| {
@@ -572,19 +539,6 @@ fn bar_height_px(row: &LodRow, band_h: f32, buy_inv: f32, sell_inv: f32) -> u8 {
     } else {
         LOD_BAR_MAX_PX as u8
     }
-}
-
-/// Whether `covering[hp..]` sums to at least `keep`, stopping once the running total does.
-fn cover_reached(covering: &[u32], hp: usize, keep: u32) -> bool {
-    let mut covered = 0u32;
-    for &count in &covering[hp..] {
-        covered += count;
-        // `keep == 0` is true on this first slot; the tail runs only while the sum is still short.
-        if covered >= keep {
-            return true;
-        }
-    }
-    false
 }
 
 /// Stable 3-way partition of each column by `side.min(2)`, preserving `(row, k)` order.
@@ -660,19 +614,19 @@ pub fn reduce_crosses(
 
     // Tier A: the last row per texel wins, as it would in the draw.
     // LSD counting sort: k ascending, stable by row, then stable by col => (col, row, k).
-    order.clear();
-    order.extend(0..n as u32);
     let fast = counting_axes(&span, n);
     if let Some((col_buckets, row_buckets)) = fast {
         let row_min = span.row_min;
-        counting_sort_by(order, scratch, counts, row_buckets, |k| {
+        crate::counting_sort::scatter(0..n as u32, scratch, counts, row_buckets, |k| {
             bucket_index(rows[k as usize].row, row_min)
         });
         let col_min = span.col_min;
-        counting_sort_by(order, scratch, counts, col_buckets, |k| {
+        crate::counting_sort::scatter(scratch.iter().copied(), order, counts, col_buckets, |k| {
             bucket_index(rows[k as usize].col, col_min)
         });
     } else {
+        order.clear();
+        order.extend(0..n as u32);
         sort_crosses_tier_a(order, rows);
     }
     kept.clear();
@@ -733,9 +687,10 @@ pub fn reduce_crosses(
 
 /// Reduce `(slot, time, price, side, qty)` rows to the volume bars a bitmap can show: those
 /// fewer than `lod_volume_keep` later kept bars at least as tall in pixels cover, plus the
-/// tallest per side. Each kept row's whole-pixel height is computed once; the cover count walks
-/// up from that height and stops once it reaches the keep threshold. Rows the volume pass culls
-/// (off the band, empty, liquidations) are dropped first. A column keeps at most
+/// tallest per side. Walk each column backwards, tracking its V tallest successors. A new
+/// bar with V successors is visible if it beats their V-th highest bar or is the latest
+/// tallest on its side. Off-band rows, empty trades and liquidations are culled first.
+/// A column keeps at most
 /// `V * (LOD_BAR_MAX_PX + 1) + 2` bars.
 pub fn reduce_volume(
     rows: impl IntoIterator<Item = (u32, f32, f32, u32, f32)>,
@@ -755,17 +710,12 @@ pub fn reduce_volume(
         rows,
         order,
         keep,
-        covering,
         counts,
-        scratch,
         heights,
         ..
     } = out;
     let n = rows.len();
-    // Volume: walking back from the last drawn bar, a bar stays visible unless `v` later kept
-    // bars in its column already cover it. Heights are computed once; the cover count stops at `v`.
-    // The tallest bar per column and side is always kept.
-    let v = lod_volume_keep(g.volume_alpha) as u32;
+    let v = lod_volume_keep(g.volume_alpha);
     // Whole-pixel bar height, as volume_vertex computes it.
     let band_h = (g.height * 0.18).min(72.0);
     heights.clear();
@@ -773,15 +723,16 @@ pub fn reduce_volume(
         rows.iter()
             .map(|r| bar_height_px(r, band_h, g.buy_inv, g.sell_inv)),
     );
-    order.clear();
-    order.extend(0..n as u32);
-    // (col, k): the input is k ascending, so a stable counting sort by column matches it.
+    // The range supplies k in draw order. Scatter straight into (col, k) without storing
+    // a second copy of every index when bubbles have left the cross pass empty.
     if let Some(buckets) = col_buckets(&span, n) {
         let col_min = span.col_min;
-        counting_sort_by(order, scratch, counts, buckets, |k| {
+        crate::counting_sort::scatter(0..n as u32, order, counts, buckets, |k| {
             bucket_index(rows[k as usize].col, col_min)
         });
     } else {
+        order.clear();
+        order.extend(0..n as u32);
         sort_volume_by_col(order, rows);
     }
     // Each index is kept at most once, so a flag scan in order matches the old sort.
@@ -796,6 +747,15 @@ pub fn reduce_volume(
                 .take_while(|&&k| rows[k as usize].col == col)
                 .count();
         let group = &order[start..end];
+        // No bar can be obscured when its entire column fits the overlap budget.
+        // Skip the per-side maxima and the coverage histogram in sparse columns.
+        if group.len() <= v {
+            for &k in group {
+                keep[k as usize] = true;
+            }
+            start = end;
+            continue;
+        }
         // Latest-drawn tallest bar per side; ties go to the later bar.
         let mut tallest = [u32::MAX; 3];
         for &k in group {
@@ -805,16 +765,30 @@ pub fn reduce_volume(
                 *best = k;
             }
         }
-        if covering.len() != LOD_BAR_MAX_PX + 1 {
-            covering.resize(LOD_BAR_MAX_PX + 1, 0);
-        }
-        covering.fill(0);
+        let mut covering = [0u8; LOD_BAR_MAX_PX + 1];
+        // Each bit names a nonempty height bin. The lowest set bit gives the V-th
+        // highest bar once the histogram is full, even with repeated heights. Shorter
+        // bars kept just for their side cannot raise this floor and need no entry.
+        let mut occupied = 0u128;
+        let mut left = v;
         for &k in group.iter().rev() {
             let hp = usize::from(heights[k as usize]);
-            if tallest.contains(&k) || !cover_reached(covering, hp, v) {
+            if left > 0 {
+                occupied |= 1u128 << hp;
                 covering[hp] += 1;
-                keep[k as usize] = true;
+                left -= 1;
+            } else if hp > occupied.trailing_zeros() as usize {
+                let floor = occupied.trailing_zeros() as usize;
+                occupied |= 1u128 << hp;
+                covering[hp] += 1;
+                covering[floor] -= 1;
+                if covering[floor] == 0 {
+                    occupied &= occupied - 1; // Clear just the old minimum.
+                }
+            } else if !tallest.contains(&k) {
+                continue;
             }
+            keep[k as usize] = true;
         }
         start = end;
     }

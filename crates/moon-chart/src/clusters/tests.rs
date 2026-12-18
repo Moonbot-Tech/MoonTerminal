@@ -164,6 +164,53 @@ fn cached_print_order_matches_stable_price_time_comparison() {
     assert_eq!(actual, expected);
 }
 
+/// A price gap leaves empty buckets. Equal timestamps must keep their tape order both on
+/// a chronological tape and after repairing a late print at another level.
+#[test]
+fn dense_prices_keep_ties_at_both_ends_of_the_key_range() {
+    for low in [i64::MIN, -2, i64::MAX - 4] {
+        let mut prints = [
+            print(10.0, low + 4, 1.0),
+            print(10.0, low, 2.0),
+            print(10.0, low + 4, 3.0),
+            print(11.0, low, 4.0),
+            print(13.0, low + 4, 5.0),
+            print(20.0, low + 2, 6.0),
+            print(20.0, low, 7.0),
+        ];
+        let mut order = Vec::new();
+        assert!(order_by_price_buckets(&prints, &mut order));
+        assert_eq!(order, [1, 3, 6, 5, 0, 2, 4]);
+        prints[6].time_ms = 9.0;
+        price_time_order(&prints, &mut order);
+        assert_eq!(order, [6, 1, 3, 5, 0, 2, 4]);
+    }
+}
+
+/// A sparse tape must fall back before subtracting extreme keys. Reusing the buffer for
+/// a single price and then an empty tape must not keep indices from the previous request.
+#[test]
+fn sparse_prices_preserve_total_time_order_and_release_stale_indices() {
+    let prints = [
+        print(f64::from_bits(0x7ff8_0000_0000_0000), i64::MIN, 1.0),
+        print(0.0, i64::MAX, 2.0),
+        print(8.0, i64::MIN, 3.0),
+        print(-0.0, i64::MAX, 4.0),
+        print(8.0, i64::MIN, 5.0),
+    ];
+    let mut order = Vec::new();
+    assert!(!order_by_price_buckets(&prints, &mut order));
+    price_time_order(&prints, &mut order);
+    assert_eq!(order, [2, 4, 0, 3, 1]);
+    // At a single price, even zero times can arrive out of total order.
+    price_time_order(&[prints[1], prints[3]], &mut order);
+    assert_eq!(order, [1, 0]);
+    price_time_order(&[prints[2], prints[4]], &mut order);
+    assert_eq!(order, [0, 1]);
+    price_time_order(&[], &mut order);
+    assert!(order.is_empty());
+}
+
 /// Rank selection must retain the old rounded percentile and invalid-volume rules at boundaries.
 #[test]
 fn selected_print_scale_matches_sorted_percentiles() {
