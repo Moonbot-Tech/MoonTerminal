@@ -318,6 +318,7 @@ telegram.mini_chart_mode_cursor: es pt
 telegram.mini_coin_ping: es tr pt vi
 telegram.mini_picker_exchange: es
 telegram.mini_settings_chart_grid_normal: es tr pt
+telegram.mini_settings_minutes: es pt
 telegram.mini_cores_total: es pt
 telegram.mini_cpu: es tr pt vi zh
 telegram.mini_online: pt vi

@@ -36,8 +36,7 @@
     display: flex;
     align-items: center;
     gap: var(--sp-1-5);
-    min-height: calc(36 * var(--px));
-    padding: var(--sp-0-5) var(--sp-2) var(--sp-1);
+    padding: var(--sp-0-5) var(--sp-2);
 }
 
 .trade-panel.busy .bar-scroll {
@@ -75,7 +74,7 @@
 .bar-chip {
     flex: none;
     min-width: calc(26 * var(--px));
-    min-height: calc(28 * var(--px));
+    min-height: var(--dense-ctl-h);
     padding: 0 var(--sp-1-25);
     border: 1px solid var(--line);
     border-radius: var(--sp-1-25);
@@ -84,7 +83,7 @@
     font-family: var(--font-mono);
     font-size: var(--fs-mini);
     font-weight: 600;
-    line-height: calc(26 * var(--px));
+    line-height: 1.2;
     white-space: nowrap;
     -webkit-touch-callout: none;
     user-select: none;
@@ -143,7 +142,7 @@ span.bar-market {
     display: flex;
     align-items: center;
     gap: var(--sp-1);
-    min-height: calc(28 * var(--px));
+    min-height: var(--dense-ctl-h);
     padding: 0 var(--sp-1) 0 0;
     border: 1px solid var(--line);
     border-radius: var(--sp-1-25);
@@ -162,7 +161,7 @@ span.bar-market {
     display: flex;
     align-items: center;
     gap: var(--sp-0-5);
-    padding: var(--sp-0-25);
+    padding: 0;
     border: 1px solid color-mix(in srgb, var(--frame-tone) 40%, transparent);
     border-radius: var(--sp-1-75);
     background: color-mix(in srgb, var(--frame-tone) 10%, transparent);
@@ -192,10 +191,10 @@ span.bar-market {
     --frame-tone: var(--mark-line);
 }
 
-/* The switch is the box's left segment, laid over its border: a chip's full 28 px, so it stands
+/* The switch is the box's left segment, laid over its border: a chip's full height, so it stands
    on the bar's one row with the chips beside it. */
 .bar-inline .bar-inline-switch {
-    min-height: calc(28 * var(--px));
+    min-height: var(--dense-ctl-h);
     margin: -1px 0 -1px -1px;
     border-radius: var(--sp-1-25) 0 0 var(--sp-1-25);
 }
@@ -210,7 +209,7 @@ span.bar-market {
 
 .bar-slider {
     width: calc(96 * var(--px));
-    height: calc(26 * var(--px));
+    height: calc(20 * var(--px));
     margin: 0;
     accent-color: var(--accent);
 }

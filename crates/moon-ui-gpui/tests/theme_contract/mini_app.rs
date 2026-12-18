@@ -420,9 +420,9 @@ fn mini_balance_text_uses_fixed_cents() {
 ///
 /// The inset is the spacing scale's 16px step (`--sp-4` in `css/tokens.css`).
 ///
-/// Mutation: drop `line-clamp: 2`, the day table's 16px cell inset, `.balance-figure`,
+/// Mutation: drop the core row's wrapping override, the day table's 16px cell inset, `.balance-figure`,
 /// or `white-space: nowrap` on `.order-actions .cmd`. The day figures meet the card
-/// edge, core names ellipsize on one line, balance amounts stay pale, or
+/// edge, core names lose their tails, balance amounts stay pale, or
 /// «Выключить Panic Sell» breaks onto two lines inside the button. Stretching
 /// `.order-actions .cmd` with `flex: 1 1 auto` brings back the full-width
 /// stacked pair the compact row replaced.
@@ -443,8 +443,9 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
         "balance amounts must use the Telegram text color"
     );
     assert!(
-        css.contains(".core-row .metrics {\n    max-width: none;"),
-        "the ping column must size to its text instead of half the row"
+        braced_body(&css, ".core-sub {").contains("grid-column: 2 / -1;")
+            && braced_body(&css, ".core-row .core-name").contains("line-clamp: none;"),
+        "the status must span the row below a fully wrapping core name"
     );
     let actions = css
         .split(".order-actions {")

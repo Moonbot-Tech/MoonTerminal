@@ -93,7 +93,7 @@ function settingsChart(host) {
         text.appendChild(el("div", "settings-label", tr(labelKey)));
         if (noteKey) text.appendChild(el("div", "settings-caption", tr(noteKey)));
         row.appendChild(text);
-        row.appendChild(settingsSwitch(on, tr(labelKey), false, attr, function () { change(patch); }));
+        row.appendChild(settingsSwitch(on, tr(labelKey), attr, function () { change(patch); }));
         card.appendChild(row);
     }
     function choices(attr, titleKey, items, current, field, short) {
@@ -163,7 +163,7 @@ function settingsDetects(host) {
     text.appendChild(el("div", "settings-label", tr("mini_settings_detects_atc")));
     text.appendChild(el("div", "settings-caption", tr("mini_settings_detects_atc_note")));
     row.appendChild(text);
-    row.appendChild(settingsSwitch(detectsAddToChart, tr("mini_settings_detects_atc"), false, "detects-atc", function () {
+    row.appendChild(settingsSwitch(detectsAddToChart, tr("mini_settings_detects_atc"), "detects-atc", function () {
         setDetectsAddToChart(!detectsAddToChart);
         hapticSelection();
         settingsRender();
@@ -211,16 +211,27 @@ function settingsSortedIds(ids) {
     return copy;
 }
 
-/** Return whether `text` denotes a finite non-negative threshold. */
+/** An empty field removes the threshold. A zero still requires a known amount. */
 function settingsAmountOk(text) {
-    var n = inputNumber(text);
-    return n != null && n >= 0;
+    return text.trim() === "" || inputNumber(text) != null;
 }
 
-/** Normalize valid threshold `text` for draft comparison, retaining invalid text trimmed. */
+/** Expand the shortest round-tripping number without rounding to a fixed number of places.
+ * JS uses exponents below 1e-6 and from 1e21, both outside inputNumber's decimal grammar. */
+function settingsDecimal(amount) {
+    if (typeof amount !== "number") return "";
+    var parts = String(amount).split("e");
+    if (parts.length === 1) return parts[0];
+    var digits = parts[0].replace(".", "");
+    var exponent = Number(parts[1]);
+    if (exponent < 0) return "0." + "0".repeat(-exponent - 1) + digits;
+    return digits.padEnd(exponent + 1, "0");
+}
+
+/** Compare decimal spellings numerically, preserving invalid edits and empty fields. */
 function settingsAmountCanon(text) {
-    if (!settingsAmountOk(text)) return String(text == null ? "" : text).trim();
-    return String(inputNumber(text));
+    var amount = inputNumber(text);
+    return amount == null ? text.trim() : settingsDecimal(amount);
 }
 
 /** Return whether `text` is an integer delay from 1 through 1440 minutes. */
@@ -237,33 +248,33 @@ function settingsMinutesCanon(text) {
     return String(Number(String(text).trim()));
 }
 
-/** Serialize `form`'s normalized rules for comparison, ignoring disabled threshold text. */
+/** Serialize `form`'s normalized rules for comparison, including thresholds retained while muted. */
 function settingsSnap(form) {
     var ids = form.scopeKind === "only" ? settingsSortedIds(form.scopeIds) : [];
     return JSON.stringify({
         t: form.tradesOn === true,
         k: form.scopeKind === "only" ? "only" : "all",
         ids: ids,
-        v: form.volumeOn === true ? settingsAmountCanon(form.volumeText) : "",
-        p: form.profitOn === true ? settingsAmountCanon(form.profitText) : "",
-        l: form.lossOn === true ? settingsAmountCanon(form.lossText) : "",
+        v: settingsAmountCanon(form.volumeText),
+        p: settingsAmountCanon(form.profitText),
+        l: settingsAmountCanon(form.lossText),
         d: form.downOn === true,
         m: settingsMinutesCanon(form.minutesText)
     });
 }
 
-/** Validate `form`'s enabled thresholds, scope, and delay before allowing Save. */
+/** Validate `form`'s optional thresholds, scope, and delay before allowing Save. */
 function settingsFormValid(form) {
     if (!form) return false;
-    if (form.volumeOn && !settingsAmountOk(form.volumeText)) return false;
-    if (form.profitOn && !settingsAmountOk(form.profitText)) return false;
-    if (form.lossOn && !settingsAmountOk(form.lossText)) return false;
+    if (!settingsAmountOk(form.volumeText)) return false;
+    if (!settingsAmountOk(form.profitText)) return false;
+    if (!settingsAmountOk(form.lossText)) return false;
     if (!settingsMinutesOk(form.minutesText)) return false;
     if (form.scopeKind === "only" && !form.scopeIds.length) return false;
     return true;
 }
 
-/** Return the wire rules for a valid `form`; disabled thresholds become null. */
+/** Return the wire rules for a valid `form`; empty thresholds become null. */
 function settingsPayload(form) {
     var cores = form.scopeKind === "only"
         ? { kind: "only", ids: settingsSortedIds(form.scopeIds) }
@@ -272,9 +283,9 @@ function settingsPayload(form) {
         trades: {
             on: form.tradesOn === true,
             cores: cores,
-            min_volume_usd: form.volumeOn ? inputNumber(form.volumeText) : null,
-            profit_at_least_usd: form.profitOn ? inputNumber(form.profitText) : null,
-            loss_at_least_usd: form.lossOn ? inputNumber(form.lossText) : null
+            min_volume_usd: inputNumber(form.volumeText),
+            profit_at_least_usd: inputNumber(form.profitText),
+            loss_at_least_usd: inputNumber(form.lossText)
         },
         down: {
             on: form.downOn === true,
@@ -290,37 +301,29 @@ function settingsRevisionOf(data) {
     return value;
 }
 
-// Adopt server settings, cores and revision as the draft baseline; false leaves it unchanged.
+/** Adopt the server baseline, keeping an empty explicit scope distinct from All.
+ * Only visible IDs can survive the host's save-time intersection. */
 function settingsAdopt(data) {
     var settings = data && data.settings;
     var trades = settings && settings.trades;
     var down = settings && settings.down;
     if (!trades || !down) return false;
     var scope = trades.cores || {};
-    var ids = [];
-    if (scope.kind === "only" && Array.isArray(scope.ids)) {
-        var i;
-        for (i = 0; i < scope.ids.length; i++) {
-            var id = scope.ids[i];
-            if (typeof id === "number" && id === id && id !== Infinity && id !== -Infinity) ids.push(id);
-        }
-    }
+    settingsCores = Array.isArray(data.cores) ? data.cores : [];
+    var selected = scope.kind === "only" && Array.isArray(scope.ids) ? new Set(scope.ids) : new Set();
     var minutes = down.after_minutes;
     var form = {
         tradesOn: trades.on === true,
         scopeKind: scope.kind === "only" ? "only" : "all",
-        scopeIds: ids,
-        volumeOn: typeof trades.min_volume_usd === "number",
-        volumeText: typeof trades.min_volume_usd === "number" ? String(trades.min_volume_usd) : "",
-        profitOn: typeof trades.profit_at_least_usd === "number",
-        profitText: typeof trades.profit_at_least_usd === "number" ? String(trades.profit_at_least_usd) : "",
-        lossOn: typeof trades.loss_at_least_usd === "number",
-        lossText: typeof trades.loss_at_least_usd === "number" ? String(trades.loss_at_least_usd) : "",
+        scopeIds: settingsCores.map(function (core) { return core.id; }).filter(function (id) { return selected.has(id); }),
+        currencyRules: Array.isArray(trades.by_quote) && trades.by_quote.length > 0,
+        volumeText: settingsDecimal(trades.min_volume_usd),
+        profitText: settingsDecimal(trades.profit_at_least_usd),
+        lossText: settingsDecimal(trades.loss_at_least_usd),
         downOn: down.on === true,
         minutesText: typeof minutes === "number" ? String(minutes) : "5"
     };
     settingsForm = form;
-    settingsCores = Array.isArray(data.cores) ? data.cores : [];
     settingsRevision = settingsRevisionOf(data);
     settingsBaseSnap = settingsSnap(form);
     return true;
@@ -349,34 +352,7 @@ function settingsArmSaved() {
     }, 2000);
 }
 
-/** Return whether `id` occurs in the latest server-provided visible core list. */
-function settingsKnownCore(id) {
-    var i;
-    for (i = 0; i < settingsCores.length; i++) {
-        if (settingsCores[i].id === id) return true;
-    }
-    return false;
-}
-
-/** Return whether any selected `ids` occur in the visible core list. */
-function settingsHasVisible(ids) {
-    var i;
-    for (i = 0; i < ids.length; i++) {
-        if (settingsKnownCore(ids[i])) return true;
-    }
-    return false;
-}
-
-/** Return whether `ids` retain any selection absent from the visible core list. */
-function settingsHasUnknown(ids) {
-    var i;
-    for (i = 0; i < ids.length; i++) {
-        if (!settingsKnownCore(ids[i])) return true;
-    }
-    return false;
-}
-
-/** Render the category registry or its selected page while retaining the Settings draft. */
+/** Refresh even a hidden Settings pane without moving the active tab's scroll position. */
 function settingsRender() {
     var host = sections.settings;
     if (!host || !settingsForm) return;
@@ -417,7 +393,7 @@ function settingsRender() {
     }
     var coreList = host.querySelector(".settings-core-list");
     if (coreList) coreList.scrollTop = settingsCoreScroll;
-    restoreScroll(y);
+    if (current === "settings") restoreScroll(y);
 }
 
 /**
@@ -458,17 +434,22 @@ function settingsToggleDone() {
     settingsRender();
 }
 
-/** Return a labelled `on`/off toggle that calls `onClick` only while editing is allowed. */
-function settingsSwitch(on, label, disabled, attr, onClick) {
-    var pill = button("pill " + (on ? "on" : "off"), on ? "ON" : "OFF", function () {
-        if (pill.disabled || settingsSaving) return;
+/** Repainted switches keep keyboard focus, including the two separate notification cards. */
+function settingsSwitch(on, label, attr, onClick) {
+    var control = button("settings-switch", "", function () {
+        if (settingsSaving) return;
+        var card = control.closest("[data-settings-card]");
+        var scope = card ? '[data-settings-card="' + card.dataset.settingsCard + '"] ' : "";
         onClick();
+        var replacement = sections.settings.querySelector(scope + '[data-settings="' + attr + '"]');
+        if (replacement) replacement.focus({ preventScroll: true });
     });
-    pill.setAttribute("aria-pressed", on ? "true" : "false");
-    pill.setAttribute("aria-label", label);
-    if (attr) pill.setAttribute("data-settings", attr);
-    pill.disabled = !!disabled || settingsSaving;
-    return pill;
+    control.setAttribute("role", "switch");
+    control.setAttribute("aria-checked", String(on));
+    control.setAttribute("aria-label", label);
+    control.setAttribute("data-settings", attr);
+    control.disabled = settingsSaving;
+    return control;
 }
 
 /** Return a labelled text input; edits call `assign` and update validation without rebuilding it. */
@@ -508,10 +489,12 @@ function settingsSyncChrome() {
     var host = sections.settings;
     if (!host || !settingsForm) return;
     var form = settingsForm;
-    settingsMarkField(host.querySelector('[data-settings="min-volume"]'), form.volumeOn && !settingsAmountOk(form.volumeText));
-    settingsMarkField(host.querySelector('[data-settings="profit"]'), form.profitOn && !settingsAmountOk(form.profitText));
-    settingsMarkField(host.querySelector('[data-settings="loss"]'), form.lossOn && !settingsAmountOk(form.lossText));
+    settingsMarkField(host.querySelector('[data-settings="min-volume"]'), !settingsAmountOk(form.volumeText));
+    settingsMarkField(host.querySelector('[data-settings="profit"]'), !settingsAmountOk(form.profitText));
+    settingsMarkField(host.querySelector('[data-settings="loss"]'), !settingsAmountOk(form.lossText));
     settingsMarkField(host.querySelector('[data-settings="minutes"]'), !settingsMinutesOk(form.minutesText));
+    var hint = host.querySelector("[data-settings-hint]");
+    if (hint) hint.textContent = settingsFilterSummary(form);
     var save = host.querySelector("[data-settings-save]");
     if (save) save.disabled = settingsSaving || !settingsFormValid(form) || !settingsIsDirty();
     var status = host.querySelector("[data-settings-status]");
@@ -544,7 +527,7 @@ function settingsCard(kind, titleKey, onField) {
     card.setAttribute("data-settings-card", kind);
     var head = el("div", "row spread settings-head");
     head.appendChild(el("div", "name", tr(titleKey)));
-    head.appendChild(settingsSwitch(!!settingsForm[onField], tr(titleKey), false, "card-on", function () {
+    head.appendChild(settingsSwitch(!!settingsForm[onField], tr(titleKey), "card-on", function () {
         settingsForm[onField] = !settingsForm[onField];
         settingsToggleDone();
     }));
@@ -631,41 +614,54 @@ function settingsToggleCore(id) {
         var at = ids.indexOf(id);
         if (at >= 0) ids.splice(at, 1);
         else ids.push(id);
-        if (!settingsHasVisible(ids) && !settingsHasUnknown(ids)) {
-            form.scopeKind = "all";
-            form.scopeIds = [];
-        } else {
-            form.scopeKind = "only";
-            form.scopeIds = ids;
-        }
+        form.scopeKind = ids.length ? "only" : "all";
+        form.scopeIds = ids;
     }
     settingsToggleDone();
 }
 
-/** Return a labelled threshold toggle and input bound to `onField` and `textField`. */
-function settingsThresholdRow(labelKey, switchAttr, inputAttr, onField, textField, cardOn) {
-    var on = !!settingsForm[onField];
+/** Describe the dollar filters and flag currencies with their own independent rules. */
+function settingsFilterSummary(form) {
+    if (form.scopeKind === "only" && !form.scopeIds.length) return tr("mini_settings_err_cores");
+    if (!form.tradesOn) return tr("mini_settings_summary_off");
+    if (![form.volumeText, form.profitText, form.lossText].every(settingsAmountOk)) return tr("mini_settings_err_invalid");
+    var volume = settingsAmountCanon(form.volumeText);
+    var profit = settingsAmountCanon(form.profitText);
+    var loss = settingsAmountCanon(form.lossText);
+    var trades;
+    if (profit && loss) {
+        trades = trf("mini_settings_filter_both", { profit: profit, loss: loss });
+    } else if (profit) {
+        trades = trf("mini_settings_filter_profit", { profit: profit });
+    } else if (loss) {
+        trades = trf("mini_settings_filter_loss", { loss: loss });
+    }
+    if (volume) {
+        trades = trades
+            ? trf("mini_settings_filter_combined", { trades: trades, volume: volume })
+            : trf("mini_settings_filter_volume", { volume: volume });
+    }
+    if (form.currencyRules) {
+        var note = tr("mini_settings_currency_rules");
+        return trades ? trf("mini_settings_preview", { trades: trades }) + " · " + note : note;
+    }
+    return trf("mini_settings_preview", { trades: trades || tr("mini_settings_filter_all") });
+}
+
+/** Bind one optional dollar amount directly to the draft, with no separate enabled state. */
+function settingsThresholdRow(labelKey, inputAttr, textField, locked) {
     var text = settingsForm[textField];
-    var row = el("div", "settings-field");
+    var row = el("label", "settings-field");
     row.appendChild(el("span", "settings-label", tr(labelKey)));
-    var locked = !cardOn || settingsSaving;
-    row.appendChild(settingsSwitch(on, tr(labelKey), locked, switchAttr, function () {
-        settingsForm[onField] = !settingsForm[onField];
-        settingsToggleDone();
-    }));
-    row.appendChild(settingsTextInput(
-        inputAttr,
-        text,
-        locked || !on,
-        on && !settingsAmountOk(text),
-        tr(labelKey),
-        "decimal",
-        function (value) { settingsForm[textField] = value; }
-    ));
+    var input = settingsTextInput(inputAttr, text, locked, !settingsAmountOk(text),
+        tr(labelKey) + " $", "decimal", function (value) { settingsForm[textField] = value; });
+    input.placeholder = tr("mini_settings_any");
+    row.appendChild(input);
+    row.appendChild(el("span", "settings-unit", "$"));
     return row;
 }
 
-/** Return the trade card with core selection, optional thresholds, and the no-filter hint. */
+/** Return the trade card with its core picker, optional thresholds and live description. */
 function settingsTradesCard() {
     var card = settingsCard("trades", "mini_settings_trades", "tradesOn");
     var options = settingsOptions(settingsForm.tradesOn);
@@ -684,14 +680,14 @@ function settingsTradesCard() {
     chips.appendChild(all);
     options.appendChild(chips);
     if (!allOn) options.appendChild(settingsCorePicker(locked));
-    options.appendChild(settingsThresholdRow("mini_settings_min_volume", "volume-switch", "min-volume", "volumeOn", "volumeText", settingsForm.tradesOn));
-    options.appendChild(settingsThresholdRow("mini_settings_profit_at_least", "profit-switch", "profit", "profitOn", "profitText", settingsForm.tradesOn));
-    options.appendChild(settingsThresholdRow("mini_settings_loss_at_least", "loss-switch", "loss", "lossOn", "lossText", settingsForm.tradesOn));
-    if (!settingsForm.volumeOn && !settingsForm.profitOn && !settingsForm.lossOn) {
-        var hint = el("p", "settings-hint", tr("mini_settings_trades_hint"));
-        hint.setAttribute("data-settings-hint", "");
-        options.appendChild(hint);
-    }
+    options.appendChild(el("div", "settings-caption", tr("mini_settings_conditions")));
+    options.appendChild(settingsThresholdRow("mini_settings_volume_from", "min-volume", "volumeText", locked));
+    options.appendChild(settingsThresholdRow("mini_settings_profit_from", "profit", "profitText", locked));
+    options.appendChild(settingsThresholdRow("mini_settings_loss_from", "loss", "lossText", locked));
+    var hint = el("p", "settings-hint", settingsFilterSummary(settingsForm));
+    hint.setAttribute("data-settings-hint", "");
+    hint.setAttribute("role", "status");
+    options.appendChild(hint);
     card.appendChild(options);
     return card;
 }
@@ -701,17 +697,18 @@ function settingsDownCard() {
     var card = settingsCard("down", "mini_settings_down", "downOn");
     var options = settingsOptions(settingsForm.downOn);
     var locked = !settingsForm.downOn || settingsSaving;
-    var row = el("div", "settings-field");
-    row.appendChild(el("span", "settings-label", tr("mini_settings_after_minutes")));
+    var row = el("label", "settings-field");
+    row.appendChild(el("span", "settings-label", tr("mini_settings_silence")));
     row.appendChild(settingsTextInput(
         "minutes",
         settingsForm.minutesText,
         locked,
         !settingsMinutesOk(settingsForm.minutesText),
-        tr("mini_settings_after_minutes"),
+        tr("mini_settings_silence") + " " + tr("mini_settings_minutes"),
         "numeric",
         function (value) { settingsForm.minutesText = value; }
     ));
+    row.appendChild(el("span", "settings-unit", tr("mini_settings_minutes")));
     options.appendChild(row);
     card.appendChild(options);
     return card;
@@ -774,54 +771,37 @@ function settingsSave() {
     api("/api/notify/save", { settings: settingsPayload(settingsForm), revision: settingsRevision }, true).then(settingsSaved);
 }
 
-// A refused save is HTTP 200 with error set. Keep the draft, except a stale
-// revision: another window saved, so the form shows the stored settings and
-// the draft is cleared. Only a clean save replaces the baseline without an
-// error. A cancelled keep-request drops the spinner and stops.
+/** Retain a refused draft unless another window saved a newer revision.
+ * A hidden pane shows this result on return, even if a read is held or byte-identical. */
 function settingsSaved(res) {
+    settingsSaving = false;
     if (res.cancelled) {
-        settingsSaving = false;
-        if (settingsPhase === "saving") settingsPhase = "idle";
-        if (current === "settings") settingsRender();
-        return;
-    }
-    if (res.ok && res.data && res.data.fault === "stale" && settingsAdopt(res.data)) {
+        settingsPhase = "idle";
+    } else if (res.ok && res.data && res.data.fault === "stale" && settingsAdopt(res.data)) {
         storeRead("settings", res.data, res.raw || null);
-        settingsSaving = false;
         settingsPhase = "error";
         settingsError = String(res.data.error);
         haptic("error");
-        if (current === "settings") settingsRender();
-        return;
-    }
-    if (!res.ok || !res.data || res.data.error != null) {
-        settingsSaving = false;
+    } else if (!res.ok || !res.data || res.data.error != null || !settingsAdopt(res.data)) {
         settingsPhase = "error";
         settingsError = res.ok && res.data && res.data.error != null
             ? String(res.data.error)
             : tr("mini_settings_err_save");
         haptic("error");
-        if (current === "settings") settingsRender();
-        return;
+    } else {
+        storeRead("settings", res.data, res.raw || null);
+        settingsPhase = "saved";
+        settingsError = "";
+        haptic("success");
+        markUpdated("settings");
     }
-    if (!settingsAdopt(res.data)) {
-        settingsSaving = false;
-        settingsPhase = "error";
-        settingsError = tr("mini_settings_err_save");
-        haptic("error");
-        if (current === "settings") settingsRender();
-        return;
-    }
-    storeRead("settings", res.data, res.raw || null);
-    settingsSaving = false;
-    settingsPhase = "saved";
-    settingsError = "";
-    haptic("success");
-    markUpdated("settings");
-    if (current === "settings") {
-        settingsRender();
-        settingsArmSaved();
-    }
+    settingsRender();
+    if (current === "settings") settingsShown();
+}
+
+/** Start the success timeout only once the user can see the completed save. */
+function settingsShown() {
+    if (settingsPhase === "saved" && !settingsSavedTimer) settingsArmSaved();
 }
 
 /** Adopt loaded settings only for a clean idle form, then render the retained draft. */
@@ -846,7 +826,7 @@ function paintSettings() {
 }
 
 // The Settings tab: never polled, and no read replaces a draft or a save in flight.
-export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy };
+export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy, shown: settingsShown };
 
 /** True while Settings shows a category: Back returns to the category list. */
 export function settingsCategoryOpen() {

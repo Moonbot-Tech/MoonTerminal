@@ -16,16 +16,34 @@
     flex: none;
     flex-direction: column;
     align-items: flex-end;
+    max-width: 46%;
+    text-align: right;
+    overflow-wrap: anywhere;
 }
 
 /* Coin, chart glyph and side badge sit together at the left of a trade row's first line. */
 .trade-row .order-top {
+    flex-wrap: wrap;
     gap: var(--sp-1-5);
     justify-content: flex-start;
 }
 
-/* Name lines under a row or the sheet title: the core name in full, wrapped, never cut; the
-   close time (or the exchange) ends the last line in one piece. */
+.trade-row .order-top .name {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* A dated close can move below the percentage without squeezing the ticker. */
+.trade-result .fine {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+    white-space: pre-wrap;
+}
+
+/* The sheet and the list show the core name in full. */
 .trade-meta,
 .trade-row-meta {
     min-width: 0;

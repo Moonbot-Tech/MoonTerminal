@@ -97,8 +97,7 @@ export const bookMethods = {
         this.host.setAttribute("data-book-stale", book.stale ? "1" : "0");
     },
 
-    // Levels of several cores: a boxed name at the left edge and a price tag on the axis per line,
-    // both spread apart so none overlap; one moved off its line keeps a connector to its price.
+    /** Spread level names along the left edge and prices along the axis, connecting displaced labels. */
     drawSpread: function (g, color, tags, Y, plotW, plotH, axisW, nowPrice, drawn) {
         var dp = this.opts.dp;
         var mono = color("--font-mono");
@@ -106,21 +105,9 @@ export const bookMethods = {
         var levels = this.levels;
         var labs = [];
         var i;
-        // Right of whatever stands over the plot's left edge (the trade buttons' column).
-        var inset = this.opts.leftInset ? this.opts.leftInset() : 0;
         for (i = 0; i < levels.length; i++) labs.push({ want: Math.max(1, Math.min(plotH - 1, Y(levels[i].price) - 9)), level: levels[i] });
         g.font = "600 " + color("--chart-fs-micro") + " " + ui;
-        // Buttons standing over the plot's bottom (Cancel Buy, Panic Sell, LIVE) where the labels
-        // run: the labels stay above them, a moved one keeping its connector to the line.
-        var widest = 0;
-        for (i = 0; i < labs.length; i++) widest = Math.max(widest, g.measureText(labs[i].level.label).width + 10);
-        var floor = plotH - 1;
-        var blocks = this.opts.labelBlocks ? this.opts.labelBlocks() : [];
-        for (i = 0; i < blocks.length; i++) {
-            var bk = blocks[i];
-            if (bk.x < inset + 2 + widest && bk.x + bk.w > inset + 2) floor = Math.min(floor, bk.y - 1);
-        }
-        relaxLabels(labs, 15, 1, Math.max(1 + labs.length * 15, floor));
+        relaxLabels(labs, 15, 1, Math.max(1 + labs.length * 15, plotH - 1));
         g.textAlign = "left";
         g.textBaseline = "middle";
         drawn.labels = [];
@@ -138,18 +125,18 @@ export const bookMethods = {
                 g.strokeStyle = col;
                 g.lineWidth = 1;
                 g.beginPath();
-                g.moveTo(inset + tw + 2, labs[i].y);
-                g.lineTo(inset + tw + 14, ly);
+                g.moveTo(tw + 2, labs[i].y);
+                g.lineTo(tw + 14, ly);
                 g.stroke();
             }
             g.fillStyle = color("--card");
-            g.fillRect(inset + 2, labs[i].y - 7, tw, 14);
+            g.fillRect(2, labs[i].y - 7, tw, 14);
             g.strokeStyle = col;
             g.lineWidth = 1;
-            g.strokeRect(inset + 2.5, labs[i].y - 6.5, tw - 1, 13);
+            g.strokeRect(2.5, labs[i].y - 6.5, tw - 1, 13);
             g.fillStyle = col;
-            g.fillText(l.label, inset + 7, labs[i].y + 0.5);
-            drawn.labels.push({ x: inset + 2, y: labs[i].y - 7, w: tw, h: 14 });
+            g.fillText(l.label, 7, labs[i].y + 0.5);
+            drawn.labels.push({ x: 2, y: labs[i].y - 7, w: tw, h: 14 });
             g.globalAlpha = 1;
         }
         g.font = "600 " + color("--chart-fs-micro") + " " + mono;

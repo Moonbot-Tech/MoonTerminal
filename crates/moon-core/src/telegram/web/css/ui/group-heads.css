@@ -2,8 +2,7 @@
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
-/* Group header: an exchange name truncates; a core name wraps to two lines so the unique tail
-   of names sharing a long prefix stays visible. Count and PnL stay on the first line. */
+/* Tabs that need the full name opt into wrapping below. */
 .group-head .name {
     min-width: 0;
     white-space: nowrap;
@@ -22,7 +21,7 @@
     line-height: 1.3;
 }
 
-/* An order group's core name is never clamped: every line of it shows. */
+/* A full core name is never clamped: every line of it shows. */
 .group-head .name.core-name.core-full {
     display: block;
     overflow: visible;
@@ -40,13 +39,55 @@
     padding-left: var(--sp-2);
 }
 
-/* Cores exchange header: online count, total, and the stale and partial badges. The badges
-   wrap under the figures on a narrow phone. Orders headers stay on one line. */
-.group-head .group-meta.core-exchange-meta {
-    flex: 0 1 auto;
-    min-width: 0;
+/* Keep a name column even when a revealed balance or translated count needs another line.
+   Warnings span the row below it, so their text never competes with the exchange name. */
+section[data-tab="cores"] .group-head {
+    display: grid;
+    grid-template-columns: auto minmax(38%, 1fr) minmax(0, auto);
+    gap: var(--sp-1);
+}
+
+section[data-tab="cores"] .group-head .name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.core-exchange-meta {
+    display: contents;
+}
+
+.exchange-figures,
+.exchange-warnings {
+    display: flex;
     flex-wrap: wrap;
-    row-gap: var(--sp-1);
+    gap: var(--sp-1);
+    overflow-wrap: anywhere;
+}
+
+.exchange-figures {
+    justify-content: flex-end;
+    align-items: baseline;
+    column-gap: var(--sp-2);
+}
+
+.exchange-figures .count,
+.exchange-figures .balance-figure {
+    font-size: var(--fs-caption);
+    white-space: normal;
+}
+
+.exchange-figures .count {
+    font-family: var(--font-ui);
+}
+
+.exchange-warnings {
+    grid-column: 2 / -1;
+}
+
+.group-head[aria-expanded="false"] .exchange-excluded,
+.group-head[aria-expanded="false"] .exchange-warnings:has(> .exchange-excluded:only-child) {
+    display: none;
 }
 
 @media (max-width: 360px) {

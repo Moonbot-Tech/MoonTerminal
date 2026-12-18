@@ -51,12 +51,9 @@ export function api(path, body, keep) {
     });
 }
 
+/** Start the oldest retained request once the active job has settled. */
 function pump() {
     if (busy) return;
-    while (queue.length && queue[0].cancelled) {
-        var dropped = queue.shift();
-        dropped.resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
-    }
     if (!queue.length) return;
     busy = true;
     currentJob = queue.shift();
@@ -70,12 +67,13 @@ function settle(job) {
     pump();
 }
 
+/** Settle dropped reads immediately so their owners can release in-flight guards. */
 export function cancelPending() {
     var kept = [];
     var i;
     for (i = 0; i < queue.length; i++) {
         if (queue[i].keep) kept.push(queue[i]);
-        else queue[i].cancelled = true;
+        else queue[i].resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
     }
     queue = kept;
     clearPoll();
@@ -99,11 +97,8 @@ function finish(job, result) {
     settle(job);
 }
 
+/** Send the active job and settle a cancelled read even if the transport completed. */
 function runJob(job) {
-    if (job.cancelled) {
-        finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
-        return;
-    }
     var controller = typeof AbortController === "function" ? new AbortController() : null;
     job.abort = controller ? function () { controller.abort(); } : null;
     var opts = {
@@ -143,10 +138,6 @@ function runJob(job) {
                 job.timer = setTimeout(function () {
                     job.timer = null;
                     job.waiting = false;
-                    if (job.cancelled) {
-                        finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
-                        return;
-                    }
                     runJob(job);
                 }, wait);
                 return;
@@ -186,10 +177,15 @@ function slowRead(path) {
     return path === "/api/report" || path === "/api/trades";
 }
 
-// Chart writes are sent once and never retried here: a 503 is the host refusing while busy; a
-// 504 or a dropped connection leaves the outcome unknown, and the page then checks the write's
-// intent instead of sending it again.
-const CHART_WRITES = {
+// A lost response does not imply a failed trade. Only chart writes with an intent can
+// check the result, and replaying a cancellation could affect newly opened orders.
+const TRADE_WRITES = {
+    "/api/panic": true,
+    "/api/order/cancel": true,
+    "/api/core/cancel_all": true,
+    "/api/core/switch": true,
+    "/api/cores/switch": true,
+    "/api/strategy/toggle": true,
     "/api/chart/order": true,
     "/api/chart/move": true,
     "/api/chart/take": true,
@@ -199,11 +195,9 @@ const CHART_WRITES = {
     "/api/chart/leverage": true
 };
 
-// The Detects poll gets no retry in the queue either: it reads busy at once and asks again on
-// its own 2 s timer (loadTab keeps that timer on a transient failure), so a coin chart opened
-// from a card never waits behind it.
+/** Keep trade commands single-shot and leave scheduled reads to their own timers. */
 function retryLimit(job) {
-    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || CHART_WRITES[job.path]) return 0;
+    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || TRADE_WRITES[job.path]) return 0;
     // A strategy save that timed out may already be queued for the core; sending it again could
     // land twice or read its own first copy as a change. The editor re-reads instead.
     if (job.path === "/api/strategy/edit") return 0;

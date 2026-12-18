@@ -16,6 +16,7 @@ import { coinTarget } from "./market-link.js";
 import { openTradeSheet } from "./sheets/trade-sheet.js";
 import { refreshAction, restoreScroll, sections } from "./shell.js";
 
+/** Keep the full core name separate from the trade's right-aligned figures. */
 function tradeRow(trade) {
     var row = el("div", "row trade-row");
     row.setAttribute("role", "button");
@@ -25,21 +26,17 @@ function tradeRow(trade) {
     coinTarget(top, trade.coin, trade.market, trade.core);
     top.appendChild(el("span", "badge order-side " + sideClass(trade.side), sideLabel(trade.side)));
     left.appendChild(top);
-    // The core name in full on as many lines as it needs; the close time ends the last one.
-    var meta = el("div", "sub trade-row-meta");
-    var when = trade.closed_short_text || trade.closed_text;
-    if (trade.core_name) fullName(meta, trade.core_name);
-    if (when) {
-        if (trade.core_name) meta.appendChild(document.createTextNode(" "));
-        meta.appendChild(el("span", "trade-when", (trade.core_name ? "· " : "") + when));
-    }
-    left.appendChild(meta);
+    if (trade.core_name) left.appendChild(fullName(el("div", "sub trade-row-meta"), trade.core_name));
     row.appendChild(left);
     var right = el("div", "trade-result");
     var profit = el("span", "");
     applyMoney(profit, "num money-col", trade.profit_text, trade.profit);
     right.appendChild(profit);
-    right.appendChild(tradePct(trade, "num fine"));
+    var detail = el("span", "num fine");
+    detail.appendChild(tradePct(trade, ""));
+    var when = trade.closed_short_text || trade.closed_text;
+    if (when) detail.appendChild(document.createTextNode(" · " + when));
+    right.appendChild(detail);
     row.appendChild(right);
     function open() {
         openTradeSheet(trade);

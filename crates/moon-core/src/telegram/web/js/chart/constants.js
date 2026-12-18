@@ -85,10 +85,8 @@ export const CHART_AXIS_W = 58;
 
 export const CHART_VOL_H = 44;
 
-// A Chart tab canvas (`shortVolume`) shorter than this draws no volume band, giving its 44 px
-// to the price: below it the five side buttons (5 x 32 px), the time axis and the band would
-// leave the prices under 60 % of the canvas (a phone held sideways, Telegram's half-height
-// sheet). The sheets' charts have no side buttons and keep their band at their fixed 300 px.
+// Short Chart tabs give the volume band's space to prices and level labels.
+// Order and trade sheets keep their band at their fixed height.
 export const CHART_VOL_MIN_CANVAS_H = 340;
 
 // The order book column at the chart's right edge, as moon-mobile sizes it: 13 % of the

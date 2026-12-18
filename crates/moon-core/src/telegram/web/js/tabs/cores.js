@@ -16,7 +16,7 @@ import { detailLine } from "../ui/detail-line.js";
 import { appendGroups, coreProblem, ensureCollapse } from "../ui/group.js";
 import { balanceRevealed, eyeIcon, paintFigure, setBalanceRevealed } from "../ui/money.js";
 import { emptyState } from "../ui/state.js";
-import { onOffPill, stateTag } from "../ui/toggle.js";
+import { onOffPill } from "../ui/toggle.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { refreshAction, restoreScroll, sections, syncBackButton } from "./shell.js";
 
@@ -41,7 +41,7 @@ export let coreDetailId = null;
 
 let coreListY = 0;
 
-// Exchange header while the group is collapsed: online N of M, then that exchange's total.
+/** Keep the exchange figures together and put its warnings below the name. */
 function coreGroupSummary(items) {
     var online = 0;
     var trouble = false;
@@ -51,28 +51,31 @@ function coreGroupSummary(items) {
         if (core && core.conn === "ready") online += 1;
         if (coreProblem(core)) trouble = true;
     }
-    var wrap = el("span", "group-meta core-exchange-meta");
-    var span = el("span", trouble ? "count num neg" : "count num");
+    var wrap = el("span", "core-exchange-meta");
+    var figures = wrap.appendChild(el("span", "exchange-figures"));
+    var span = el("span", trouble ? "count neg" : "count");
     span.textContent = tr("mini_cores_online")
         .replace("{online}", String(online))
         .replace("{total}", String(items.length));
-    wrap.appendChild(span);
+    figures.appendChild(span);
     var name = items.length && items[0] ? String(items[0].exchange || "") : "";
     var found = name ? exchangeBalance(name) : null;
     if (found) {
         var fig = el("span", "");
         paintFigure(fig, found.total_text, found.total, "num balance-figure");
-        wrap.appendChild(fig);
+        figures.appendChild(fig);
+        var warnings = el("span", "exchange-warnings");
         if (found.stale > 0) {
-            wrap.appendChild(el("span", "badge badge-warn", tr("mini_balance_stale")));
+            warnings.appendChild(el("span", "badge badge-warn", tr("mini_balance_stale")));
         }
         if (found.excluded > 0) {
-            wrap.appendChild(el(
+            warnings.appendChild(el(
                 "span",
-                "badge badge-warn",
+                "badge badge-warn exchange-excluded",
                 tr("mini_partial").replace("{n}", String(found.excluded))
             ));
         }
+        if (warnings.childNodes.length) wrap.appendChild(warnings);
     }
     return wrap;
 }
@@ -99,29 +102,28 @@ function faultLabel(kind) {
     return specific || tr("mini_fault");
 }
 
-function metricLine(box, label, value, unit) {
-    box.appendChild(el("span", "k", label));
-    box.appendChild(el("span", "num", value));
-    box.appendChild(el("span", "unit", unit));
-}
-
-function metricsBlock(core) {
-    var box = el("div", "metrics");
-    var any = false;
+/** List available readings in order, mentioning trading only when off or unknown. */
+function coreStatus(core) {
+    var state = core.fault ? faultLabel(core.fault) : tr("mini_core_" + (core.conn || ""));
+    var parts = state ? [state] : [];
     if (typeof core.ping_ms === "number") {
-        any = true;
-        metricLine(box, tr("mini_ping"), String(core.ping_ms), tr("mini_unit_ms"));
+        parts.push(tr("mini_ping").toLowerCase() + " " + unitText(core.ping_ms, "mini_unit_ms"));
     }
     if (typeof core.exch_ping_ms === "number") {
-        any = true;
-        metricLine(box, tr("mini_exch_ping"), String(core.exch_ping_ms), tr("mini_unit_ms"));
+        parts.push(tr("report_exchange_menu").toLowerCase() + " " + unitText(core.exch_ping_ms, "mini_unit_ms"));
     }
     var cpu = typeof core.cpu_proc === "number" ? core.cpu_proc : core.cpu_sys;
     if (typeof cpu === "number") {
-        any = true;
-        metricLine(box, tr("mini_cpu"), String(Math.round(cpu * 10) / 10), tr("mini_unit_pct"));
+        parts.push(tr("mini_cpu") + " " + Math.round(cpu * 10) / 10 + tr("mini_unit_pct"));
     }
-    return any ? box : null;
+    var sub = el("div", "sub core-sub", parts.join(" · "));
+    if (core.trading !== true) {
+        if (parts.length) sub.appendChild(document.createTextNode(" · "));
+        var off = core.trading === false;
+        sub.appendChild(el("span", off ? "trading-off" : "",
+            tr("mini_trading").toLowerCase() + " " + (off ? tr("mini_settings_off") : "—")));
+    }
+    return sub;
 }
 
 /** Build a navigable `core` row with its balance and a separate coin-list toggle. */
@@ -139,56 +141,37 @@ function coreRow(core) {
         openCoreDetail(core.id);
     });
     row.appendChild(el("span", dotClass(core)));
-    var body = el("div", "grow");
-    var coreName = el("div", "name core-name", core.name || "");
-    coreName.title = core.name || "";
-    body.appendChild(coreName);
-    var secondary = core.fault ? faultLabel(core.fault) : tr("mini_core_" + (core.conn || ""));
-    var sub = el("div", "sub core-sub");
-    if (secondary) {
-        sub.appendChild(el("span", "", secondary));
-        sub.appendChild(el("span", "sep", "·"));
-    }
-    // What a trader checks first: whether this core trades. Read-only; switched on the detail screen.
-    var trade = el("span", "trade-state");
-    trade.appendChild(el("span", "", tr("mini_trading")));
-    trade.appendChild(stateTag(core.trading));
-    sub.appendChild(trade);
-    body.appendChild(sub);
-    row.appendChild(body);
-    var metrics = metricsBlock(core);
-    if (metrics) row.appendChild(metrics);
+    var top = row.appendChild(el("div", "core-top"));
+    var name = top.appendChild(el("div", "name core-name", core.name || ""));
+    name.title = core.name || "";
     var figure = core.balance;
     var coins = Array.isArray(core.coins) ? core.coins : [];
-    if (figure || coins.length) {
-        var line = el("div", "core-money");
-        if (figure) {
-            var money = el("div", "core-balance");
-            var badge = balanceBadge(figure.state);
-            if (badge) money.appendChild(badge);
-            var total = el("span", "");
-            paintFigure(total, figure.total_text, figure.total, "num balance-figure");
-            money.appendChild(total);
-            line.appendChild(money);
-        }
-        if (coins.length) {
-            var open = !!coinsOpen[core.id];
-            var toggle = document.createElement("button");
-            toggle.type = "button";
-            toggle.className = "coin-chev";
-            toggle.setAttribute("aria-expanded", open ? "true" : "false");
-            toggle.setAttribute("aria-label", coinNames(coins));
-            toggle.textContent = open ? "\u25BE" : "\u25B8";
-            toggle.addEventListener("click", function (event) {
-                event.stopPropagation();
-                coinsOpen[core.id] = !coinsOpen[core.id];
-                hapticSelection();
-                paintCores();
-            });
-            line.appendChild(toggle);
-        }
-        row.appendChild(line);
+    if (figure) {
+        var money = el("div", "core-balance");
+        var badge = balanceBadge(figure.state);
+        if (badge) money.appendChild(badge);
+        var total = el("span", "");
+        paintFigure(total, figure.total_text, figure.total, "num balance-figure");
+        money.appendChild(total);
+        top.appendChild(money);
     }
+    if (coins.length) {
+        var open = !!coinsOpen[core.id];
+        var toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "coin-chev";
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.setAttribute("aria-label", coinNames(coins));
+        toggle.textContent = open ? "\u25BE" : "\u25B8";
+        toggle.addEventListener("click", function (event) {
+            event.stopPropagation();
+            coinsOpen[core.id] = !coinsOpen[core.id];
+            hapticSelection();
+            paintCores();
+        });
+        top.appendChild(toggle);
+    }
+    row.appendChild(coreStatus(core));
     // Per-core controls live on the detail screen the row opens.
     row.appendChild(el("span", "row-chev", "\u203A"));
     return row;
@@ -251,7 +234,7 @@ function balanceBadge(state) {
     return el("span", "badge badge-warn", text);
 }
 
-// Owner-only bar over every visible core; each action asks one confirm.
+/** Build the owner actions over every visible core, each with its own confirmation. */
 function massActions(cores) {
     var ids = [];
     var i;
@@ -277,7 +260,7 @@ function massActions(cores) {
         [true, false].forEach(function (turnOn) {
             var btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "cmd chip mass-btn" + (turnOn ? "" : " mass-stop");
+            btn.className = "cmd group-action" + (turnOn ? "" : " cmd-danger");
             btn.textContent = tr(turnOn ? "mini_start_all" : "mini_stop_all");
             btn.setAttribute("aria-label", label + ": " + btn.textContent);
             btn.disabled = commandBusy || !ids.length;

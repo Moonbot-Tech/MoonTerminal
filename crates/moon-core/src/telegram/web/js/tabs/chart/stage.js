@@ -1,10 +1,9 @@
-// The trade stage over the chart: side buttons, holds, notes, the position, the core chip and the
-// label clearances.
+// The Chart tab's captions, trade actions and return to the live edge.
 //
-// Owns: the armed side, the stage's nodes and the bottom buttons' measured rects.
-// Exports: tradeArm, tradeButtons, chartDangerRects and chartLiveButton (read-only), mountTradeStage, paintTradeBusy, paintSideButtons, disarmTrade, releaseArm, onTradeTap,
-//   onLineMove, previewLabel, paintChartNotes, paintPosition, paintChartCore, measureChartDanger,
-//   unwatchChartDanger.
+// Owns: the armed side and the stage's nodes.
+// Exports: tradeArm and chartLiveButton (read-only), mountTradeStage, paintTradeBusy,
+//   paintSideButtons, disarmTrade, releaseArm, onTradeTap, onLineMove, previewLabel,
+//   paintChartNotes, paintPosition and paintChartCore.
 // Must not: send a write itself: trade/order.js does.
 
 import { priceTextOk, viewChart, viewLive } from "../../chart/coin-view.js";
@@ -31,16 +30,13 @@ let tradeArmSticky = false;
 
 let tradeStage = null;
 
-export let tradeButtons = {};
+let tradeButtons = {};
+
+// A tab can be hidden or replaced before the held button receives pointerup.
+let cancelHold = null;
 
 // The core the chart trades on: its name and balance, in the price row.
 let chartCoreBox = null;
-
-// Cancel Buy, Panic Sell and LIVE as they stand over the plot, {x, y, w, h} in the plot's CSS
-// px; measured when they or the stage change size, read by the chart's labels each frame.
-export let chartDangerRects = [];
-
-let chartDangerWatch = null;
 
 /**
  * What the picked price does: `side` (long, short, buy or take, read when the finger came
@@ -90,29 +86,6 @@ export function onLineMove(level, price) {
     if (!t) return;
     // `market` keys the lock to that core's own market; it is not sent.
     sendChartWrite("/api/chart/move", { core: core, uid: level.uid, line: level.kind, price: text, market: t.m });
-}
-
-/** Stop measuring the bottom buttons: the market view went. */
-export function unwatchChartDanger() {
-    if (chartDangerWatch) chartDangerWatch.disconnect();
-    chartDangerWatch = null;
-    chartDangerRects = [];
-}
-
-/** Measure Cancel Buy, Panic Sell and LIVE over the plot, and redraw the labels clear of them. */
-export function measureChartDanger() {
-    var rects = [];
-    if (tradeStage && tradeStage.isConnected) {
-        var stage = tradeStage.getBoundingClientRect();
-        Array.prototype.forEach.call(tradeStage.querySelectorAll(".trade-danger > *"), function (b) {
-            if (b.hidden) return;
-            var r = b.getBoundingClientRect();
-            if (r.width && r.height) rects.push({ x: r.left - stage.left, y: r.top - stage.top, w: r.width, h: r.height });
-        });
-    }
-    var was = JSON.stringify(chartDangerRects);
-    chartDangerRects = rects;
-    if (viewChart && JSON.stringify(rects) !== was) viewChart.draw();
 }
 
 /**
@@ -258,14 +231,16 @@ export function paintTradeBusy() {
     if (tradePanelBox) tradePanelBox.classList.toggle("busy", tradeBusy);
 }
 
-/** Forget the armed side button without painting: a new market view mounts its own buttons. */
+/** Clear gestures without painting when a new market mounts its own buttons. */
 export function releaseArm() {
+    if (cancelHold) cancelHold();
     tradeArm = null;
     tradeArmSticky = false;
 }
 
-/** Let go of any armed side button. */
+/** Cancel the current hold and let go of any armed side button. */
 export function disarmTrade() {
+    if (cancelHold) cancelHold();
     if (!tradeArm && !tradeArmSticky) return;
     tradeArm = null;
     tradeArmSticky = false;
@@ -285,7 +260,7 @@ function paintArm() {
 /**
  * Show Short and Long on futures (Short only where the market allows it), Buy on spot, and
  * Split and Join only while the market holds a position: before that there is nothing to
- * join or split. A hidden button keeps its place, so the others never move.
+ * join or split. The visible actions share the row.
  */
 export function paintSideButtons() {
     if (!tradeButtons.long) return;
@@ -306,7 +281,7 @@ export function paintSideButtons() {
 
 /** Join or Split: a plain tap, in the side buttons' shape. */
 function tapButton(kind, label) {
-    var b = button("trade-btn side-btn tap-btn", label, function () {
+    var b = button("trade-btn", label, function () {
         var t = activeTab();
         if (t) sendChartWrite("/api/chart/" + kind, { core: t.c, market: t.m });
     });
@@ -319,7 +294,7 @@ function tapButton(kind, label) {
  * chart); a mouse click or a keyboard press arms it for the next click on the chart.
  */
 function sideButton(kind, label) {
-    var b = button("trade-btn side-btn", label, function (e) {
+    var b = button("trade-btn", label, function (e) {
         // Keyboard activation (no pointer): toggle, like a mouse click.
         if (e.detail !== 0) return;
         tradeArm = tradeArm === kind ? null : kind;
@@ -355,37 +330,53 @@ function sideButton(kind, label) {
 
 /**
  * A dangerous button: it fires only after DANGER_HOLD_MS held, a ring filling meanwhile;
- * lifting earlier does nothing. Holding Enter or Space works the same way.
+ * lifting earlier does nothing. Pointer and keyboard holds belong to the starting market.
  */
-function holdButton(kind, label, cls, fire) {
-    var b = button("trade-btn plot-btn hold-btn " + cls, label, function () {});
+function holdButton(kind, label, fullLabel, fire) {
+    var b = button("trade-btn hold-btn", label, function () {});
+    b.title = fullLabel;
     b.setAttribute("data-trade", kind);
-    b.setAttribute("aria-label", label + " · " + tr("mini_trade_hold_note"));
+    b.setAttribute("aria-label", fullLabel + " · " + tr("mini_trade_hold_note"));
     var started = 0;
     var frame = null;
+    var target = null;
+    /** A removed button can miss release, and must never complete on another market. */
     function step() {
         frame = null;
-        if (!started) return;
+        var t = activeTab();
+        if (!target || !b.isConnected || b.disabled || b.hidden || !t || t.c !== target.core || t.m !== target.market) {
+            end();
+            return;
+        }
         var share = Math.min(1, (Date.now() - started) / DANGER_HOLD_MS);
         b.style.setProperty("--hold", share.toFixed(3));
         if (share < 1) {
             frame = requestAnimationFrame(step);
             return;
         }
-        started = 0;
-        b.style.setProperty("--hold", "0");
+        var held = target;
+        end();
         hapticImpact("heavy");
-        fire();
+        fire(held);
     }
+    /** Remember the wire identifiers before starting the timer. */
     function begin() {
-        if (b.disabled || started) return;
+        var t = activeTab();
+        if (!t || b.disabled || target) return;
+        if (cancelHold) cancelHold();
+        cancelHold = end;
+        target = { core: t.c, market: t.m };
         started = Date.now();
+        document.addEventListener("visibilitychange", end);
         hapticSelection();
         frame = requestAnimationFrame(step);
     }
+    /** Drop the pending frame and its target together, including on loss of capture. */
     function end() {
-        started = 0;
-        if (frame) cancelAnimationFrame(frame);
+        if (cancelHold === end) cancelHold = null;
+        document.removeEventListener("visibilitychange", end);
+        target = null;
+        if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
         b.style.setProperty("--hold", "0");
     }
@@ -396,6 +387,7 @@ function holdButton(kind, label, cls, fire) {
     });
     b.addEventListener("pointerup", end);
     b.addEventListener("pointercancel", end);
+    b.addEventListener("lostpointercapture", end);
     b.addEventListener("keydown", function (e) {
         if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
             e.preventDefault();
@@ -409,11 +401,7 @@ function holdButton(kind, label, cls, fire) {
     return b;
 }
 
-/**
- * Put the trade buttons, the notes and the cores panel over the chart of a freshly mounted
- * view. Short, Split, Take, Join and Long go down the plot's left edge in five equal slots;
- * LIVE, Cancel Buy and Panic Sell sit at the bottom right above the volume band.
- */
+/** Put the notes above the plot and the trade actions below it. Only LIVE sits on the time axis. */
 export function mountTradeStage(view) {
     var area = view.area;
     tradeStage = el("div", "trade-stage");
@@ -421,33 +409,27 @@ export function mountTradeStage(view) {
     area.parentNode.insertBefore(tradeStage, area);
     tradeStage.appendChild(area);
     tradeButtons = {
-        short: sideButton("short", "Short"),
-        split: tapButton("split", "Split"),
-        take: sideButton("take", tr("mini_trade_take_btn")),
-        join: tapButton("join", "Join"),
         long: sideButton("long", "Long"),
         buy: sideButton("buy", "Buy"),
-        cancel: holdButton("cancel", "Cancel Buy", "danger-cancel", function () {
-            var t = activeTab();
-            if (t) sendChartWrite("/api/chart/cancel_buys", { core: t.c, market: t.m });
+        short: sideButton("short", "Short"),
+        split: tapButton("split", "Split"),
+        join: tapButton("join", "Join"),
+        take: sideButton("take", tr("mini_trade_take_btn")),
+        cancel: holdButton("cancel", "Cancel", "Cancel Buy", function (target) {
+            sendChartWrite("/api/chart/cancel_buys", target);
         }),
-        panic: holdButton("panic", "Panic Sell", "danger-panic", sendPanic)
+        panic: holdButton("panic", "Panic", "Panic Sell", sendPanic)
     };
-    var side = el("div", "trade-side");
-    [["short"], ["split"], ["take"], ["join"], ["long", "buy"]].forEach(function (kinds) {
-        var slot = side.appendChild(el("div", "side-slot"));
-        kinds.forEach(function (k) { slot.appendChild(tradeButtons[k]); });
-    });
-    var right = el("div", "trade-danger");
-    chartLiveButton = button("plot-btn plot-live", "▶ LIVE", function () {
+    var row = el("div", "trade-actions");
+    row.setAttribute("data-no-gestures", "");
+    Object.keys(tradeButtons).forEach(function (kind) { row.appendChild(tradeButtons[kind]); });
+    tradeStage.after(row);
+    chartLiveButton = button("plot-live", "LIVE", function () {
         hapticSelection();
         view.follow();
     });
     chartLiveButton.hidden = true;
-    // Cancel Buy and Panic Sell hold the bottom line; on a narrow phone LIVE wraps above them.
-    right.appendChild(tradeButtons.cancel);
-    right.appendChild(tradeButtons.panic);
-    right.appendChild(chartLiveButton);
+    tradeStage.appendChild(chartLiveButton);
     // The core it trades on, in the price row after the price.
     chartCoreBox = el("span", "chart-core");
     chartCoreBox.hidden = true;
@@ -468,18 +450,6 @@ export function mountTradeStage(view) {
     toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
     toast.hidden = true;
-    tradeStage.appendChild(side);
-    tradeStage.appendChild(right);
-    // The labels keep clear of the bottom buttons: measured when the buttons or the stage
-    // change size (a button shown or hidden, LIVE wrapping, a resize), not every frame.
-    chartDangerRects = [];
-    if (chartDangerWatch) chartDangerWatch.disconnect();
-    chartDangerWatch = null;
-    if (typeof ResizeObserver === "function") {
-        chartDangerWatch = new ResizeObserver(measureChartDanger);
-        chartDangerWatch.observe(tradeStage);
-        chartDangerWatch.observe(right);
-    }
     paintChartNotes();
     paintSideButtons();
     paintTradeBusy();

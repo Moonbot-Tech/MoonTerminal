@@ -140,15 +140,8 @@ function paintHead() {
     return { head: head, close: closeBtn };
 }
 
-// One draft changed: store it, or drop it when it is back to what the read shows.
-function setDraft(field, text) {
-    if (field.value !== null && text === field.value) delete ed.drafts[field.name];
-    else ed.drafts[field.name] = text;
-    delete ed.invalid[field.name];
-    paintFooter();
-}
-
-function fieldControl(field, row) {
+/** Build a control that reports draft changes without rebuilding the focused field. */
+function fieldControl(field, onDraft) {
     var drafted = Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
     var mixed = field.value === null && !drafted;
     var value = drafted ? ed.drafts[field.name] : (mixed ? "" : field.value);
@@ -166,8 +159,7 @@ function fieldControl(field, row) {
         node.setAttribute("aria-label", field.name);
         node.addEventListener("change", function () {
             hapticSelection();
-            setDraft(field, node.checked ? "Yes" : "No");
-            row.classList.toggle("edited", Object.prototype.hasOwnProperty.call(ed.drafts, field.name));
+            onDraft(node.checked ? "Yes" : "No");
         });
         return node;
     }
@@ -195,8 +187,7 @@ function fieldControl(field, row) {
         node.disabled = locked;
         node.setAttribute("aria-label", field.name);
         node.addEventListener("change", function () {
-            setDraft(field, node.value);
-            row.classList.toggle("edited", Object.prototype.hasOwnProperty.call(ed.drafts, field.name));
+            onDraft(node.value);
         });
         return node;
     }
@@ -212,7 +203,10 @@ function fieldControl(field, row) {
     node.value = value;
     node.autocomplete = "off";
     node.spellcheck = false;
-    if (mixed) node.placeholder = tr("mini_editor_mixed");
+    // Search and folding rebuild a drafted control. The read still determines what erasing
+    // means, even when an explicit Empty draft currently hides the mixed hint.
+    var mixedText = field.value === null;
+    if (mixedText && (!drafted || value !== "")) node.placeholder = tr("mini_editor_mixed");
     node.disabled = locked;
     node.setAttribute("aria-label", field.name);
     var bad = function () {
@@ -221,26 +215,33 @@ function fieldControl(field, row) {
     };
     node.classList.toggle("invalid", bad());
     node.addEventListener("input", function () {
-        // A mixed field typed into and erased is no edit; Empty clears it for the whole selection.
-        if (mixed && node.value === "") delete ed.drafts[field.name];
-        else setDraft(field, node.value);
-        delete ed.invalid[field.name];
+        var reverted = mixedText && node.value === "";
+        if (reverted) node.placeholder = tr("mini_editor_mixed");
+        onDraft(reverted ? null : node.value);
         node.classList.toggle("invalid", bad());
-        row.classList.toggle("edited", Object.prototype.hasOwnProperty.call(ed.drafts, field.name));
-        paintFooter();
     });
-    if (!mixed || field.type_name !== "String" || locked) return node;
+    if (!mixedText || field.type_name !== "String" || locked) return node;
     var wrap = el("div", "strategy-field-pair");
     wrap.appendChild(node);
     wrap.appendChild(button("cmd strategy-field-empty", tr("mini_editor_empty"), function () {
-        ed.drafts[field.name] = "";
+        onDraft("");
         paintForm();
     }));
     return wrap;
 }
 
-// One table row: the setting's name, then its control. A setting at its default reads dimmer.
-function fieldRow(field) {
+/** Format the section total and localized draft count, including fields hidden by a search. */
+function sectionNote(section) {
+    var changed = section.fields.filter(function (field) {
+        return Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
+    }).length;
+    var note = String(section.fields.length);
+    if (changed) note += " · " + trf("mini_editor_changed_" + pluralForm(changed), { n: changed });
+    return note;
+}
+
+/** Keep the row, its section count and the footer in sync as the draft changes. */
+function fieldRow(field, section, note) {
     var row = el("tr", "strategy-field");
     if (Object.prototype.hasOwnProperty.call(ed.drafts, field.name)) row.classList.add("edited");
     if (field.default) row.classList.add("dflt");
@@ -248,11 +249,22 @@ function fieldRow(field) {
     if (field.default) label.title = tr("mini_editor_default");
     row.appendChild(label);
     var cell = el("td", "strategy-field-value");
-    cell.appendChild(fieldControl(field, row));
+    cell.appendChild(fieldControl(field, function (text) {
+        var edited = text !== field.value;
+        if (edited) ed.drafts[field.name] = text;
+        else delete ed.drafts[field.name];
+        delete ed.invalid[field.name];
+        if (row.classList.contains("edited") !== edited) {
+            row.classList.toggle("edited", edited);
+            note.textContent = sectionNote(section);
+        }
+        paintFooter();
+    }));
     row.appendChild(cell);
     return row;
 }
 
+/** Render matching fields with their section headers and restore the editor scroll position. */
 function paintForm() {
     if (!ed || !ed.form) return;
     var y = ed.host.scrollTop;
@@ -276,11 +288,9 @@ function paintForm() {
     for (s = 0; s < read.sections.length; s++) {
         var section = read.sections[s];
         var hits = [];
-        var changed = 0;
         var f;
         for (f = 0; f < section.fields.length; f++) {
             var field = section.fields[f];
-            if (Object.prototype.hasOwnProperty.call(ed.drafts, field.name)) changed += 1;
             if (!q || field.name.toLowerCase().indexOf(q) >= 0) hits.push(field);
         }
         if (!hits.length) continue;
@@ -297,9 +307,7 @@ function paintForm() {
         head.setAttribute("aria-expanded", shut ? "false" : "true");
         head.appendChild(el("span", "strategy-sec-caret", shut ? "\u25B8" : "\u25BE"));
         head.appendChild(el("span", "", section.title));
-        var note = String(section.fields.length);
-        if (changed) note += " · " + trf("mini_editor_changed", { n: changed });
-        head.appendChild(el("span", "strategy-sec-note", note));
+        var note = head.appendChild(el("span", "strategy-sec-note", sectionNote(section)));
         (function (title) {
             head.addEventListener("click", function () {
                 // A search shows every section it found something in; folding waits for it to end.
@@ -313,7 +321,7 @@ function paintForm() {
         band.appendChild(bandCell);
         body.appendChild(band);
         if (!shut) {
-            for (f = 0; f < hits.length; f++) body.appendChild(fieldRow(hits[f]));
+            for (f = 0; f < hits.length; f++) body.appendChild(fieldRow(hits[f], section, note));
         }
     }
     if (shown) ed.form.appendChild(table);
@@ -325,6 +333,15 @@ function paintForm() {
     paintFooter();
 }
 
+/** Discard immediately so a failed or cancelled reload leaves the last read on screen. */
+function discardDrafts() {
+    ed.drafts = {};
+    ed.invalid = {};
+    say("");
+    paintForm();
+}
+
+/** Rebuild actions from the current drafts and block Save while edits are invalid or busy. */
 function paintFooter() {
     if (!ed || !ed.footer) return;
     clear(ed.footer);
@@ -338,22 +355,17 @@ function paintFooter() {
         return;
     }
     var n = draftCount();
-    var reset = button("cmd chip", tr("mini_editor_reset"), function () {
-        ed.drafts = {};
-        ed.invalid = {};
-        say("");
-        paintForm();
-    });
+    var reset = button("cmd chip", tr("mini_editor_reset"), discardDrafts);
     reset.disabled = ed.busy || !n;
     var reload = button("cmd chip", tr("mini_editor_reload"), function () {
         if (!draftCount()) {
             readParams(ed, false);
             return;
         }
+        var state = ed;
         askConfirm(tr("mini_editor_discard_confirm"), function (ok) {
-            if (!ok || !ed) return;
-            ed.drafts = {};
-            ed.invalid = {};
+            if (!ok || ed !== state) return;
+            discardDrafts();
             readParams(ed, false);
         });
     });
@@ -437,15 +449,18 @@ function readParams(state, quiet) {
     });
 }
 
-// Make `read` the editor's: its settings index, and the drafts the selection still shares.
+/** Keep only drafts that would change a field still shared by the latest selection. */
 function adopt(state, read) {
     state.read = read;
     state.nextRead = null;
     state.fieldsByName = indexFields(read);
-    var name;
-    for (name in state.drafts) {
-        if (Object.prototype.hasOwnProperty.call(state.drafts, name) && !state.fieldsByName[name]) delete state.drafts[name];
-    }
+    Object.keys(state.drafts).forEach(function (name) {
+        var field = state.fieldsByName[name];
+        if (!field || field.value === state.drafts[name]) {
+            delete state.drafts[name];
+            delete state.invalid[name];
+        }
+    });
 }
 
 function repaint() {

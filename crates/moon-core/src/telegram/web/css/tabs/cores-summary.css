@@ -55,40 +55,27 @@
 .mass-text {
     display: flex;
     flex-direction: column;
+    flex: 1 0 auto;
+    max-width: 48%;
     min-width: 0;
 }
 
 .mass-label {
     min-width: 0;
-    overflow: hidden;
+    overflow-wrap: anywhere;
     color: var(--ink);
     font-size: var(--fs-body);
     font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .mass-state {
     color: var(--hint);
     font-size: var(--fs-caption);
-    white-space: nowrap;
 }
 
 .mass-pair {
     display: inline-flex;
-    flex: none;
-    gap: var(--sp-1-5);
-}
-
-.mass-pair .mass-btn {
-    min-height: var(--tap);
-    padding: 0 var(--sp-2-5);
-    font-size: var(--fs-caption);
-    font-weight: 600;
-    color: var(--link);
-}
-
-/* Stop for every core: danger text on the plain outline, not a red selected frame. */
-.mass-pair .mass-btn.mass-stop {
-    color: var(--neg);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--sp-2);
 }

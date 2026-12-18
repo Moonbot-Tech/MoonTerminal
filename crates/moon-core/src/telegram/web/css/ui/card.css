@@ -1,5 +1,5 @@
-/* Cards and rows: the card, the hero, row layout, names, metrics, balance figures and the text
-   tones (pos, neg, hint), the status dots and the core row's base.
+/* Cards and rows: the card, the hero, row layout, names, balance figures and the text
+   tones (pos, neg, hint), the status dots and group headers.
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
@@ -178,14 +178,6 @@ main {
     overflow-wrap: anywhere;
 }
 
-.metrics {
-    flex: none;
-    max-width: 45%;
-    text-align: right;
-    color: var(--hint);
-    font-size: var(--fs-caption);
-}
-
 .balance-figure {
     color: var(--ink);
     font-variant-numeric: tabular-nums;
@@ -245,51 +237,6 @@ main {
 
 .dot-wait {
     background: var(--warn);
-}
-
-.core-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    column-gap: var(--sp-2);
-    row-gap: var(--sp-0-5);
-    align-items: start;
-}
-
-.core-row .dot {
-    grid-column: 1;
-    grid-row: 1;
-    margin-top: var(--sp-1-25);
-}
-
-.core-row .grow {
-    grid-column: 2;
-    grid-row: 1;
-}
-
-.core-row .metrics {
-    max-width: none;
-    white-space: nowrap;
-    font-size: var(--fs-small);
-    line-height: 1.2;
-    display: grid;
-    grid-template-columns: auto auto auto;
-    column-gap: var(--sp-1);
-    row-gap: var(--sp-0-5);
-    justify-content: end;
-    text-align: right;
-    grid-column: 3;
-    grid-row: 1;
-    align-self: start;
-}
-
-.core-row .metrics .k {
-    margin-right: 0;
-    text-align: left;
-}
-
-.core-row .metrics .num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
 }
 
 .group-head {
