@@ -20,7 +20,7 @@ import { DETECTS_TAB, syncDetectsTicker } from "./tabs/detects.js";
 import { bindPaneGestures } from "./tabs/gestures.js";
 import { ORDERS_TAB } from "./tabs/orders.js";
 import { REPORT_TAB, mountReportChrome } from "./tabs/report.js";
-import { SETTINGS_TAB, leaveSettingsCategory, loadChartPrefs, loadDetectsPrefFromCloud, settingsCategoryOpen } from "./tabs/settings.js";
+import { SETTINGS_TAB, leaveSettingsCategory, loadChartPrefs, loadDetectsPrefFromCloud, settingsCategoryOpen, syncScaleChoices } from "./tabs/settings.js";
 import { sheetChart, stopSheetChart, syncLiveSheet } from "./tabs/sheets/chart-slot.js";
 import { addBackStop, bindChrome, defineTab, onPageVisibility, onTabChange, onVisible, refreshCurrent, startSession, syncBackButton } from "./tabs/shell.js";
 import { STRATEGIES_TAB } from "./tabs/strategies.js";
@@ -37,7 +37,8 @@ if (labels.locale) {
 applyScheme();
 applyUiScale();
 // Remeasure the header and redraw the canvases when the UI scale changes.
-onUiScale(function () {
+onUiScale(function (scale) {
+    syncScaleChoices(scale);
     syncHeaderHeight();
     if (sheetChart) sheetChart.draw();
     if (viewChart) viewChart.draw();

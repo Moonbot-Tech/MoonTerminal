@@ -90,6 +90,12 @@
     -webkit-user-select: none;
 }
 
+/* Let Auto grow the digits, retaining the original horizontal padding for the presets
+   and steps so a desktop row can keep the inline controls. */
+:where([data-ui-scale="auto"]) .trade-panel :is(.preset-chip, .bar-chip) {
+    padding-inline: calc(var(--sp-1-25) / var(--ui-scale));
+}
+
 .trade-panel .preset-chip[hidden] {
     display: none;
 }

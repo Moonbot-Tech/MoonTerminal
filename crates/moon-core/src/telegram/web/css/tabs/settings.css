@@ -55,7 +55,8 @@
 }
 
 .settings-core-list {
-    max-height: calc(224 * var(--px));
+    /* Keep the scroll area bounded while larger rows grow inside it. */
+    max-height: calc(224 * var(--px) / max(1, var(--ui-scale)));
     overflow-y: auto;
     overscroll-behavior: contain;
 }

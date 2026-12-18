@@ -2,7 +2,7 @@
 // checks entry-volume rendering and the owner commands the page sends. No core, no bot, no network.
 //
 //   node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>]
-//       [--scale small|medium|large]
+//       [--scale auto|small|medium|large]
 //       [--viewports 360x780,820x1180]
 //
 // Exits non-zero when an interaction check fails or the page throws.
@@ -41,10 +41,20 @@ const MODULE_PRELOADS = [...SERVED].filter(([, type]) => type === "text/javascri
 // Settings → Scale for every page of the run (--scale), as the device would have stored it.
 let PREVIEW_SCALE = null;
 
-// A Medium-page length at the run's scale (tokens.css --ui-scale), for the checks that measure a
-// stylesheet size; canvas geometry (chart/constants.js) does not scale and is not passed here.
-function sz(n) {
-    return n * ({ small: 0.875, large: 1.15 }[PREVIEW_SCALE] || 1) - 0.01;
+/** Expected size from the fixture window and preference, independent of the page's CSS. */
+function scaleFor(page, mode = PREVIEW_SCALE) {
+    if (mode && mode !== "auto") return { small: 0.875, medium: 1, large: 1.15 }[mode];
+    const { width, height } = page.viewportSize();
+    if (width >= 1680 && height >= 800) return 1.4;
+    if (width >= 1400 && height >= 700) return 1.3;
+    if (width >= 1100 && height >= 600) return 1.2;
+    if (width >= 1100 || (width >= 800 && height >= 480)) return 1.1;
+    return 1;
+}
+
+/** A scaled CSS length with room for subpixel rounding. */
+function sz(page, n) {
+    return n * scaleFor(page) - 0.01;
 }
 
 /**
@@ -65,11 +75,11 @@ function args() {
         else if (key === "--only") out.only = value;
         else if (key === "--viewports") out.viewports = parseViewports(value);
         else if (key === "--scale") {
-            if (!["small", "medium", "large"].includes(value)) throw new Error(`unknown scale ${value}`);
+            if (!["auto", "small", "medium", "large"].includes(value)) throw new Error(`unknown scale ${value}`);
             PREVIEW_SCALE = value;
         }
         else if (key === "--help" || key === "-h") {
-            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH] [--scale small|medium|large]");
+            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH] [--scale auto|small|medium|large]");
             process.exit(0);
         } else throw new Error(`unknown argument ${key}`);
         i++;
@@ -190,7 +200,7 @@ function strategyParamsReply(raw) {
 
 /** Open a fixture-backed page with the run's scale or a per-check device preference. */
 async function openPage(browser, html, viewport, theme, api, log, contextOpts = {}) {
-    const { clock, beforeGoto, scale = PREVIEW_SCALE, fullscreen = "window", ...newContextOpts } = contextOpts;
+    const { clock, beforeGoto, scale = PREVIEW_SCALE, fullscreen = "window", deviceScale = false, ...newContextOpts } = contextOpts;
     const context = await browser.newContext({ viewport, deviceScaleFactor: 2, ...newContextOpts });
     const page = await context.newPage();
     // A fake clock that still runs at real speed until a check fast-forwards it.
@@ -202,7 +212,7 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
     page.on("console", (msg) => {
         if (msg.type() === "error") log.errors.push(msg.text());
     });
-    await page.addInitScript(({ scheme, fullscreen }) => {
+    await page.addInitScript(({ scheme, fullscreen, deviceScale }) => {
         // Retain the latest canvas frame for label-bound and axis-tag overlap assertions.
         const proto = CanvasRenderingContext2D.prototype;
         const clear = proto.clearRect;
@@ -213,7 +223,7 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
         };
         proto.fillText = function (label, x, y, ...args) {
             const frame = this.canvas.previewFrame;
-            if (frame) frame.texts.push({ label: String(label), x, y, width: this.measureText(label).width, align: this.textAlign });
+            if (frame) frame.texts.push({ label: String(label), x, y, width: this.measureText(label).width, align: this.textAlign, font: this.font });
             return text.call(this, label, x, y, ...args);
         };
         const noop = () => {};
@@ -253,7 +263,20 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
             },
         };
         if (fullscreen === "missing") delete window.Telegram.WebApp.exitFullscreen;
-    }, { scheme: theme, fullscreen });
+        if (deviceScale) {
+            const app = window.Telegram.WebApp;
+            app.isVersionAtLeast = (version) => Number(version) <= 9;
+            window.scaleWrites = [];
+            app.DeviceStorage = {
+                getItem(key, done) {
+                    if (key === "mt_ui_scale") window.scaleReply = (value) => done(null, value);
+                },
+                setItem(key, value) {
+                    if (key === "mt_ui_scale") window.scaleWrites.push(value);
+                },
+            };
+        }
+    }, { scheme: theme, fullscreen, deviceScale });
     await page.route("**/*", async (route) => {
         const request = route.request();
         const url = new URL(request.url());
@@ -831,7 +854,7 @@ const coinButtonProblems = (p, selector) => p.evaluate(({ selector, min }) => {
         if (!node.querySelector(".chart-glyph")) errors.push(`${selector} has no chart glyph`);
     }
     return errors;
-}, { selector, min: sz(43.5) }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
+}, { selector, min: sz(p, 43.5) }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // Every level label and axis tag the coin chart draws stays on the canvas and apart.
 const labelOverlaps = (p, lines) => p.evaluate((lines) => {
     const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
@@ -966,6 +989,33 @@ const CHART_SCREENS = [
         await openChartOrder(p); await chartDrawn(p); await settle(p);
         if (await p.$("#sheet .chart-waiting")) throw new Error("the waiting note must go with the first print");
         await liveScaleProblems(p, await refOf(p), [2.439, 2.4185, 2.392]);
+    } },
+    // The top caption must stay above the next one even when it needs to move off the edge.
+    { name: "chart-live-close-levels", api: () => {
+        const feed = liveFeed({ seedCount: 1, perPoll: 0 });
+        return chartOrders((raw) => {
+            const { body } = feed(raw);
+            return { body: { ...body, mark_price: 100, entry_price: 104.12, price_decimals: 2,
+                ticks: [[body.now_ms - 999, 100, 2, 1]],
+                levels: [{ kind: "take", price: 104.85 }, { kind: "entry", price: 104.12 }] } };
+        });
+    }, run: async (p, texts) => {
+        await openChartOrder(p);
+        await chartDrawn(p);
+        const phone = p.viewportSize();
+        for (const viewport of [phone, { width: 1736, height: 904 }, phone]) {
+            await p.setViewportSize(viewport);
+            await settle(p);
+            await liveScaleProblems(p, 100, [104.12, 104.85]);
+            await axisOverlaps(p, 3);
+            await labelOverlaps(p, 2);
+            const labels = await p.evaluate(() => document.querySelector("#sheet canvas").previewFrame.texts
+                .filter((t) => t.align === "left" && t.x < 10).sort((a, b) => a.y - b.y));
+            if (labels.length !== 2 || labels[0].label !== texts.mini_chart_level_take ||
+                labels[1].label !== texts.mini_chart_level_entry ||
+                labels[1].y - labels[0].y < parseFloat(labels[0].font.match(/[\d.]+px/)[0]) + 2)
+                throw new Error("overlapping or reversed order captions " + JSON.stringify(labels));
+        }
     } },
     { name: "chart-live-far-take", api: () => chartOrders(farTakeFeed()), run: async (p) => {
         await openChartOrder(p); await chartDrawn(p); await settle(p);
@@ -1232,7 +1282,7 @@ async function assertTradeRow(page) {
             }
         }
         return errors;
-    }, sz(44));
+    }, sz(page, 44));
     if (bad.length) throw new Error(`trading row below the chart: ${bad.join("; ")}`);
 }
 
@@ -2055,7 +2105,8 @@ async function assertChartRows(page) {
         };
     });
     const bad = [];
-    const aside = s.room < ROWS_ASIDE_BELOW_PX && s.width >= ROWS_ASIDE_MIN_W;
+    const scale = scaleFor(page);
+    const aside = s.room < ROWS_ASIDE_BELOW_PX * scale && s.width >= ROWS_ASIDE_MIN_W * scale;
     if (s.aside !== aside || s.rows !== (aside ? "aside" : "top")) bad.push(`${s.room} px under the bar, ${s.width} px wide, must put the rows ${aside ? "aside" : "on top"}`);
     if (aside && s.inSide.some((x) => !x)) bad.push(`the market row, the price and the timeframes all go to the panel: ${s.inSide}`);
     if (!aside && s.inSide.some((x) => x)) bad.push(`with room the rows stay on top: ${s.inSide}`);
@@ -2065,7 +2116,7 @@ async function assertChartRows(page) {
     if (aside && s.gap > 4) bad.push(`aside, the chart starts right under the bar and the notes (${s.gap} px more)`);
     if (!s.core.includes("BinF1") || !s.core.includes("1 234.50$")) bad.push(`the price row names the core and its balance: "${s.core}"`);
     if (s.coreClipped) bad.push("the core's name and balance are cut off");
-    if ((s.canvasH < VOL_MIN_CANVAS_H) !== (s.vol === 0)) bad.push(`a ${s.canvasH} px canvas ${s.canvasH < VOL_MIN_CANVAS_H ? "draws no" : "keeps its"} volume band (${s.vol})`);
+    if ((s.canvasH < VOL_MIN_CANVAS_H * scale) !== (s.vol === 0)) bad.push(`a ${s.canvasH} px canvas ${s.canvasH < VOL_MIN_CANVAS_H * scale ? "draws no" : "keeps its"} volume band (${s.vol})`);
     await assertTradeRow(page);
     if (bad.length) throw new Error(`the Chart tab's rows: ${bad.join("; ")} ${JSON.stringify(s)}`);
     return s;
@@ -2797,7 +2848,7 @@ async function assertDetects(page) {
             wide: document.documentElement.scrollWidth > window.innerWidth + 1,
             small: cards.some((c) => c.getBoundingClientRect().height < min),
         };
-    }, sz(44));
+    }, sz(page, 44));
     const want = fixture("detects").detects.map((d) => d.coin);
     if (state.coins.join(",") !== want.join(",")) throw new Error(`detects must be newest first: ${JSON.stringify(state)}`);
     if (state.tones.join(",") !== "long,short,alert,long") throw new Error(`detect tones: ${JSON.stringify(state.tones)}`);
@@ -2974,7 +3025,7 @@ async function checkEditorLayout(page) {
         } else if (input.left < label.right || input.top >= label.bottom) {
             throw new Error("tablet must keep the two editor columns");
         }
-    }, sz(44));
+    }, sz(page, 44));
 }
 
 /** Open the Strategies tab's first core and the editor of its first strategy. */
@@ -3156,8 +3207,8 @@ async function gestureInteractions(browser, html, texts) {
     const expect = (cond, what) => { if (!cond) failures.push(what); };
     const log = { errors: [], sent: [], assets: new Set() };
     const viewport = { width: 360, height: 780 };
-    const open = async (api) => {
-        const opened = await openPage(browser, html, viewport, "dark", Object.assign(defaultApi(), api || {}), log, { hasTouch: true });
+    const open = async (api, clock = false) => {
+        const opened = await openPage(browser, html, viewport, "dark", Object.assign(defaultApi(), api || {}), log, { hasTouch: true, clock });
         await opened.page.waitForSelector("#app-nav:not([hidden])");
         await settle(opened.page);
         return opened;
@@ -3300,7 +3351,7 @@ async function gestureInteractions(browser, html, texts) {
 
     // A tap opens that market's coin chart for the core that saw it.
     await context.close();
-    ({ page, context } = await open({ "/api/coin/ticks": coinFeed() }));
+    ({ page, context } = await open({ "/api/coin/ticks": coinFeed() }, true));
     await nav(page, "detects");
     await page.waitForSelector(".detect-card");
     log.sent.length = 0;
@@ -3315,9 +3366,25 @@ async function gestureInteractions(browser, html, texts) {
     const box = await page.locator("#coin-view .chart-wrap").boundingBox();
     const cx = box.x + box.width * 0.4;
     const cy = box.y + box.height * 0.4;
-    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 180, cy, { steps: 6 }); await page.mouse.up();
-    await page.waitForTimeout(150);
-    expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "0", "a drag must leave the live edge");
+    // Give the same six mouse moves two known speeds. Frame scheduling alone can
+    // put a nominal flick on either side of the live edge's 1.9 px/ms threshold.
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+    /** Move 180 px with an explicit interval between mouse samples. */
+    const drag = async (interval) => {
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        for (let i = 1; i <= 6; i++) {
+            await page.clock.runFor(interval);
+            await page.mouse.move(cx + 30 * i, cy);
+        }
+        await page.mouse.up();
+        await page.clock.runFor(150);
+    };
+    await drag(30);
+    expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "1", "a slow drag must keep time live");
+    await drag(10);
+    expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "0", "a flick must leave the live edge");
+    await page.clock.resume();
     await page.mouse.click(cx, cy); await page.waitForTimeout(80); await page.mouse.click(cx, cy);
     await page.waitForTimeout(150);
     expect(await page.getAttribute("#coin-view .chart-wrap", "data-follow") === "1", "a double tap must return to the live edge");
@@ -3499,6 +3566,24 @@ async function checkMarketSwitch(open, log, sent, expect) {
     await resizeChart(610, 780);
     expect(await page.evaluate(() => document.querySelector(".market-list").scrollLeft) === offset,
         "rotating back must preserve the horizontal market scroll");
+    // A resumed page can repaint after rotation has widened the list but before
+    // ResizeObserver has moved it aside. The intermediate width fits every tab.
+    await page.evaluate(() => {
+        const host = document.querySelector(".chart-screen");
+        host.style.width = "1000px";
+        host.style.height = "220px";
+        document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForSelector('.chart-screen[data-rows="aside"]');
+    await page.evaluate(() => {
+        const host = document.querySelector(".chart-screen");
+        host.style.removeProperty("width");
+        host.style.removeProperty("height");
+    });
+    await page.waitForSelector('.chart-screen[data-rows="top"]');
+    expect(await page.evaluate(() => document.querySelector(".market-list").scrollLeft) === offset,
+        "resuming during rotation must preserve the horizontal market scroll");
+
     // The old button never receives pointerup after the second finger replaces its market.
     for (const kind of ["cancel", "panic"]) {
         await page.evaluate(() => document.querySelector(".market-tab:last-child .market-tab-open").click());
@@ -5017,6 +5102,132 @@ async function checkFullscreen(browser, html, texts) {
     return log.errors;
 }
 
+/** Exercise height-only changes too. They can resize a preset while the bar stays just as wide. */
+async function checkAutoScale(browser, html, texts) {
+    const log = { errors: [], sent: [], assets: new Set() };
+    const api = Object.assign(defaultApi(), coinApi(coinFeed({ book: true, marks: true, session: 3.27 })),
+        { "/api/coin/history": coinHistory() });
+    const phone = { width: 405, height: 720 };
+    const desktop = { width: 1736, height: 904 };
+    const { page, context } = await openPage(browser, html, phone, "light", api, log,
+        { scale: null, deviceScale: true, deviceScaleFactor: 1, beforeGoto: (p) => p.addInitScript(() => {
+            // The selected market follows a full strip of chips. Their combined width
+            // grows more than the strip does when Auto crosses the tablet breakpoint.
+            const tabs = Array.from({ length: 12 }, (_, i) => {
+                const n = "XALPHA" + String(i + 1).padStart(2, "0");
+                return { c: 1001 + i, m: n + "USDT", n, f: false };
+            });
+            localStorage.setItem("mt_chart_tabs", JSON.stringify(tabs));
+        }) });
+    try {
+        await page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(page);
+        for (const viewport of [phone, { width: 760, height: 900 }, { width: 830, height: 900 },
+            { width: 1150, height: 720 },
+            { width: 1400, height: 530 }, { width: 1400, height: 760 }, desktop,
+            { width: 2560, height: 1440 }, { width: 1736, height: 432 }, phone]) {
+            await page.setViewportSize(viewport);
+            await settle(page);
+            const scale = scaleFor(page, "auto");
+            const state = await page.evaluate(() => {
+                const cv = document.querySelector("#coin-view canvas");
+                const size = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
+                const tags = cv.drawnBoxes.tags;
+                const prices = cv.previewFrame.texts.filter((t) => t.x >= tags[0].x && /^\d+\.\d+$/.test(t.label));
+                return {
+                    mode: document.documentElement.dataset.uiScale, stored: localStorage.getItem("mt_ui_scale"),
+                    writes: window.scaleWrites.length, title: size("#app-title"), preset: size(".trade-panel .preset-chip"),
+                    nav: size(".nav-label"), tag: tags[0].h, prices: prices.map((t) => t.font),
+                    clipped: prices.some((t) => t.x + t.width > tags[0].x + tags[0].w),
+                    overflow: document.documentElement.scrollWidth > innerWidth,
+                };
+            });
+            if (state.mode !== "auto" || state.stored !== null || state.writes || state.clipped || state.overflow ||
+                Math.abs(state.title - 14 * scale) > 0.01 || Math.abs(state.preset - 11 * scale) > 0.01 ||
+                Math.abs(state.nav - 11 * scale) > 0.01 || state.tag !== 10 * scale + 6 ||
+                !state.prices.length || state.prices.some((font) => !font.includes((10 * scale) + "px")))
+                throw new Error("Auto at " + JSON.stringify(viewport) + " " + JSON.stringify(state));
+            await assertTopBar(page);
+            await assertNoOverlays(page);
+            await assertChartTargets(page, ".app-header .icon-btn:not([hidden])");
+            await axisOverlaps(page, 4);
+            await labelOverlaps(page, 3);
+            if (!await page.isVisible(".chart-side") && !await page.evaluate(selectedMarketVisible))
+                throw new Error("resizing hid the selected market at " + JSON.stringify(viewport));
+        }
+        // Scroll after the frame's scroll events but before ResizeObserver. The larger
+        // inset also crosses the compact market-row breakpoint and shrinks the chips.
+        await page.evaluate(async () => {
+            const frame = () => new Promise((done) => requestAnimationFrame(done));
+            const host = document.querySelector(".chart-screen");
+            for (const [inset, offset] of [[8, 37], [64, 37], [64, 0]]) {
+                const list = host.querySelector(".market-list");
+                // Leave just a little overflow before manually returning to the first market.
+                if (!offset) {
+                    host.style.width = host.clientWidth + list.scrollWidth - list.clientWidth - 20 + "px";
+                    await frame();
+                }
+                const width = list.clientWidth;
+                list.scrollLeft = list.scrollWidth;
+                await frame();
+                if (list.scrollLeft <= offset) throw new Error("expected a scrollable market strip");
+                list.scrollLeft = offset;
+                host.style.removeProperty("width");
+                host.style.right = inset + "px";
+                await frame();
+                const resized = host.querySelector(".market-list");
+                if (resized.clientWidth >= width || resized.scrollLeft !== offset)
+                    throw new Error(`resizing with inset ${inset} moved the market scroll from ${offset} to ${resized.scrollLeft}`);
+                host.style.removeProperty("right");
+                await frame();
+            }
+        });
+        await page.evaluate(() => { document.querySelector(".market-list").scrollLeft = 0; });
+        await settle(page);
+        await page.setViewportSize({ width: 830, height: 900 });
+        await settle(page);
+        if (await page.evaluate(() => document.querySelector(".market-list").scrollLeft !== 0))
+            throw new Error("resizing must respect a manual scroll to the first market");
+
+        await nav(page, "settings");
+        const auto = page.locator('[data-settings="ui-scale:auto"]');
+        if (await auto.innerText() !== texts.mini_settings_scale_auto || await auto.getAttribute("aria-pressed") !== "true")
+            throw new Error("Auto must be the initial, localized choice");
+        const chosen = async (mode, factor) => {
+            const state = await page.evaluate(() => ({
+                selected: [...document.querySelectorAll('[data-settings-scale] .on[aria-pressed="true"]')].map((b) => b.dataset.settings),
+                factor: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")),
+                stored: localStorage.getItem("mt_ui_scale"),
+            }));
+            if (state.selected.join() !== "ui-scale:" + mode || state.factor !== factor || state.stored !== mode)
+                throw new Error("wrong scale after choosing " + mode + " " + JSON.stringify(state));
+        };
+        // A device value can arrive while Settings is already visible.
+        await page.evaluate(() => window.scaleReply("medium"));
+        await page.setViewportSize(desktop);
+        await chosen("medium", 1);
+        await auto.press("Enter");
+        await chosen("auto", 1.4);
+        if (!await auto.evaluate((b) => b === document.activeElement) ||
+            await page.evaluate(() => window.scaleWrites.join()) !== "auto")
+            throw new Error("keyboard selection must retain focus and save only the mode");
+        await page.reload();
+        await page.waitForSelector("#app-nav:not([hidden])");
+        await nav(page, "settings");
+        await chosen("auto", 1.4);
+        await page.click('[data-settings="ui-scale:large"]');
+        await page.evaluate(() => window.scaleReply("small"));
+        await chosen("large", 1.15);
+        await page.setViewportSize(phone);
+        await chosen("large", 1.15);
+        await auto.click();
+        await chosen("auto", 1);
+    } finally {
+        await context.close();
+    }
+    return log.errors;
+}
+
 /** Check every shipped translation at the smallest supported Large layout, then after a resize. */
 async function checkNavLocales(browser, yaml) {
     const log = { errors: [], sent: [], assets: new Set() };
@@ -5062,6 +5273,7 @@ async function main() {
         if (!opts.only || opts.only === "header-icons") {
             failures.push(...(await checkNavLocales(browser, yaml)), ...(await checkFullscreen(browser, html, texts)));
         }
+        if (!opts.only || opts.only === "settings-scale") failures.push(...(await checkAutoScale(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("settings-")) failures.push(...(await interactions(browser, html, texts)));
         if (!opts.only || opts.only === "chart-tab") failures.push(...(await checkMarketRecovery(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-")) failures.push(...(await chartInteractions(browser, html, texts)));

@@ -66,8 +66,8 @@
     /* Reserved space for a core's coin list and the bottom bar. */
     --coin-list-indent: calc(36px * var(--ui-scale));
     --nav-reserve: calc(70px * var(--ui-scale));
-    /* Six equal cells share a fixed screen width. Keep their labels and pill within that
-       budget at every scale, while the icons, height and hit areas follow the user's scale. */
+    /* Six equal cells share a phone screen. Fixed modes grow only the icons and hit
+       areas. Auto can widen the pill and its label as the viewport grows. */
     --fs-nav: 11px;
     --fs-nav-compact: 10px;
     --nav-tracking: -0.2px;
@@ -80,9 +80,9 @@
     --dense-row-h: calc(26px * var(--ui-scale));
     --dense-ctl-h: calc(22px * var(--ui-scale));
     --dense-check: calc(18px * var(--ui-scale));
-    /* The chart canvas's text (chart/draw.js, chart/book.js): fixed, because the canvas lays its
-       axis, volume band and time strip out in px constants (chart/constants.js) that the text has
-       to fit; scaling the text alone would clip the price labels. */
+    /* Canvas fonts are resolved px values for the drawing context. The plot measures its
+       axis at this size and gives larger tags more room without moving the price lines. */
+    --chart-scale: 1;
     --chart-fs-tiny: 9px;
     --chart-fs-micro: 10px;
     --chart-fs-mini: 11px;
@@ -106,13 +106,46 @@
     --inset-left: max(env(safe-area-inset-left, 0px), calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px)));
 }
 
-/* The three scales; an absent or unknown choice is Medium (the :root default above). */
+/* Fixed choices retain their existing sizes at every window width. */
 :root[data-ui-scale="small"] {
     --ui-scale: 0.875;
 }
 
 :root[data-ui-scale="large"] {
     --ui-scale: 1.15;
+}
+
+/* Auto leaves phones at Medium. The six tabs have enough width to grow on desktop.
+   Height limits keep a low, wide window from spending the whole chart on controls. */
+:root[data-ui-scale="auto"] {
+    --chart-scale: var(--ui-scale);
+    --fs-nav: calc(11px * var(--ui-scale));
+    --fs-nav-compact: calc(10px * var(--ui-scale));
+    --nav-pill-width: calc(52px * var(--ui-scale));
+}
+
+@media (min-width: 800px) and (min-height: 480px), (min-width: 1100px) {
+    :root[data-ui-scale="auto"] {
+        --ui-scale: 1.1;
+    }
+}
+
+@media (min-width: 1100px) and (min-height: 600px) {
+    :root[data-ui-scale="auto"] {
+        --ui-scale: 1.2;
+    }
+}
+
+@media (min-width: 1400px) and (min-height: 700px) {
+    :root[data-ui-scale="auto"] {
+        --ui-scale: 1.3;
+    }
+}
+
+@media (min-width: 1680px) and (min-height: 800px) {
+    :root[data-ui-scale="auto"] {
+        --ui-scale: 1.4;
+    }
 }
 
 /* MoonTerminal palettes (tools/tour/theme.snapshot.toml); the scheme follows Telegram. */

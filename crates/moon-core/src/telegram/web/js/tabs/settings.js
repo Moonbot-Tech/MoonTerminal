@@ -3,7 +3,7 @@
 //
 // Owns: the settings draft, its save state and the open category.
 // Exports: SETTINGS_TAB, settingsCategoryOpen, leaveSettingsCategory, loadChartPrefs,
-//   loadDetectsPrefFromCloud.
+//   loadDetectsPrefFromCloud, syncScaleChoices.
 // Must not: let a read replace a draft: SETTINGS_TAB.holdReads keeps it.
 
 import { api } from "../core/api.js";
@@ -397,7 +397,7 @@ function settingsRender() {
 }
 
 /**
- * Settings → Scale on the root page: Small, Medium, Large. The choice is this device's and takes
+ * Settings → Scale on the root page: Auto, Small, Medium, Large. The device choice takes
  * effect at once on every screen (core/scale.js); it is not part of the bot's settings draft.
  */
 function settingsScale(host) {
@@ -412,11 +412,10 @@ function settingsScale(host) {
     UI_SCALES.forEach(function (scale) {
         var on = scale === now;
         var b = button("settings-choice" + (on ? " on" : ""), "", function () {
-            if (scale === uiScale()) return;
+            // An explicit choice also wins over a pending device read. Update the pressed
+            // state through the scale listener so the keyboard keeps its focus.
             setUiScale(scale);
             hapticSelection();
-            // The whole tab, so the buttons repaint also where the bot's settings did not load.
-            paintSettings();
         });
         b.setAttribute("aria-pressed", on ? "true" : "false");
         b.setAttribute("data-settings", "ui-scale:" + scale);
@@ -425,6 +424,15 @@ function settingsScale(host) {
     });
     card.appendChild(group);
     host.appendChild(card);
+}
+
+/** Also reflect a late DeviceStorage answer without replacing a settings draft. */
+export function syncScaleChoices(scale) {
+    document.querySelectorAll("[data-settings-scale] .settings-choice").forEach(function (b) {
+        var on = b.getAttribute("data-settings") === "ui-scale:" + scale;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
 }
 
 /** Clear old feedback, give selection feedback, and repaint after a draft toggle. */

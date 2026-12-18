@@ -658,6 +658,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_settings_chart_grid_static",
     "mini_settings_scale",
     "mini_settings_scale_note",
+    "mini_settings_scale_auto",
     "mini_settings_scale_small",
     "mini_settings_scale_medium",
     "mini_settings_scale_large",
