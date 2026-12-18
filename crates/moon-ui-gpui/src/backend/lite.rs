@@ -16,6 +16,10 @@
 //! immediate case) AND on the 100 ms coordination tick, where it costs one `Option` check in Full
 //! mode and a few integer compares per group and core in Lite, and dirties nothing unless it
 //! actually moved a selection. The hotkeys refuse a hidden slot outright (`hotkeys::apply`).
+//!
+//! A moved selection stays where it was moved when the operator switches back to Full: it really
+//! changed, and orders already went out with it, so Full shows the selection in force rather than
+//! restoring the one Lite displaced.
 
 use moon_core::config::LiteCfg;
 use moon_core::config::lite::{self, bound_trade_selection};

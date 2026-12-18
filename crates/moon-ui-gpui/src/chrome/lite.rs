@@ -220,6 +220,15 @@ impl LiteControl {
         LiteControl::DetectsGear,
     ];
 
+    /// This control's bit in a per-control mask: its position in [`Self::ALL`].
+    pub(crate) fn bit(self) -> u64 {
+        let ix = LiteControl::ALL
+            .iter()
+            .position(|c| *c == self)
+            .unwrap_or_default();
+        1 << ix
+    }
+
     /// The chart-strip controls, left to right. The docked strip keys its Lite repaint on these;
     /// a detached chart window on the subset it draws (`chart_tabs::lite::detached_strip`).
     pub(crate) const CHART_STRIP: [LiteControl; 12] = [
@@ -471,6 +480,12 @@ pub(crate) struct LiteView {
     cfg: Option<LiteCfg>,
     /// The control flashing in this window and when its flash started.
     reveal: Option<(LiteControl, Instant)>,
+    /// Controls drawn this frame because a popup of theirs is open ([`LiteControl::bit`] each):
+    /// a popover is anchored to its trigger, so a popup opened from another entry point — a
+    /// chart's filter line opening core settings, a click on a flashing control — keeps its
+    /// trigger on screen until it closes. Set by the owner before the frame is drawn
+    /// ([`Self::pin`]).
+    pinned: u64,
 }
 
 impl LiteView {
@@ -485,13 +500,19 @@ impl LiteView {
             // Filtered before the clone: Full mode copies nothing.
             cfg: backend.layout.lite.as_ref().filter(|cfg| cfg.on).cloned(),
             reveal: reveal_in(window, cx).map(|r| (r.control, r.at)),
+            pinned: 0,
         }
+    }
+
+    /// Draw `control` this frame whatever Lite says, because a popup of its is open.
+    pub(crate) fn pin(&mut self, control: LiteControl) {
+        self.pinned |= control.bit();
     }
 
     /// Whether `control` is drawn in this frame.
     ///
     /// Full mode draws everything. Lite draws a control it shows, a control that cannot be hidden,
-    /// and the control currently flashing after «Show».
+    /// the control currently flashing after «Show», and a control whose popup is open.
     pub(crate) fn shows(&self, control: LiteControl) -> bool {
         match control.kind() {
             LiteKind::Toggle { hideable: false } => true,
@@ -502,7 +523,9 @@ impl LiteView {
             LiteKind::Toggle { hideable: true } => match &self.cfg {
                 None => true,
                 Some(cfg) => {
-                    cfg.shows(control.key(), control.lite_default()) || self.flashing(control)
+                    cfg.shows(control.key(), control.lite_default())
+                        || self.flashing(control)
+                        || self.pinned & control.bit() != 0
                 }
             },
         }

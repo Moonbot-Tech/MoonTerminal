@@ -267,6 +267,12 @@ pub(crate) struct Shell {
     /// Whether this Shell already runs the repaint chain of a Lite «Show» flash
     /// (`chrome::lite::arm_reveal_repaint`), so a second «Show» cannot stack a second chain.
     lite_reveal_armed: bool,
+    /// Which popup-owning header and toolbar controls Lite's configuration hid last frame
+    /// ([`crate::chrome::lite::LiteControl::bit`] each), so a popup closes on the edge where its
+    /// trigger becomes hidden and not because a popup was opened with it hidden
+    /// (`reconcile_lite_hidden_popups`). Starts with every bit set, so the first frame closes
+    /// nothing.
+    lite_hidden_popup_controls: u64,
     /// Whether the Auto rail's ⚙ run-control popup is showing.
     rail_settings_open: bool,
     /// `HH:MM` editor for the quiet-mode schedule start; seeded on open, committed on edit.

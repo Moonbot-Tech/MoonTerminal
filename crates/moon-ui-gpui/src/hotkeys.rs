@@ -1315,7 +1315,9 @@ pub fn apply(
         A::ManualStrategy(_) if b.is_auto_overview_scope(group) => false,
         // Lite: with the manual-strategy cluster hidden, its keys are consumed and do nothing,
         // like a hidden F/S slot's — an order must not go out under a strategy the operator
-        // cannot see being picked.
+        // cannot see being picked. Every manual-strategy key ENABLES or switches
+        // (`controls::select_manual_strategy` always turns the mode on); none turns it off — that
+        // is the cluster's own switch — so this gate silences exactly the enabling.
         A::ManualStrategy(_)
             if crate::chrome::lite::config_hides(
                 b,

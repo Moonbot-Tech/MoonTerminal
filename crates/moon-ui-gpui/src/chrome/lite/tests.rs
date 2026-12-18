@@ -45,6 +45,7 @@ fn the_never_hidden_controls_survive_any_stored_choice() {
     let view = LiteView {
         cfg: Some(cfg),
         reveal: None,
+        ..LiteView::default()
     };
     let never_hidden: Vec<_> = LiteControl::ALL
         .into_iter()
@@ -78,6 +79,7 @@ fn the_newcomer_set_matches_the_specification() {
             ..LiteCfg::default()
         }),
         reveal: None,
+        ..LiteView::default()
     };
     let shown: Vec<_> = LiteControl::ALL
         .into_iter()
@@ -131,6 +133,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     let flashing = LiteView {
         cfg: cfg.clone(),
         reveal: Some((LiteControl::Ticker, Instant::now())),
+        ..LiteView::default()
     };
     assert!(flashing.shows(LiteControl::Ticker));
     assert!(
@@ -144,12 +147,14 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
             LiteControl::Ticker,
             Instant::now() - crate::pulse::FLASH - Duration::from_millis(1),
         )),
+        ..LiteView::default()
     };
     assert!(!over.shows(LiteControl::Ticker));
 
     let sells = LiteView {
         cfg,
         reveal: Some((LiteControl::SellButtons, Instant::now())),
+        ..LiteView::default()
     };
     assert!(sells.shows(LiteControl::SellButtons));
     assert_eq!(sells.sell_buttons(), 6);
@@ -187,4 +192,24 @@ fn a_hotkey_is_silenced_only_by_lite_hiding_its_control() {
     cfg.on = false;
     cfg.set_shown(LiteControl::ManualStrategy.key(), false, false);
     assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
+}
+
+/// Protects popups opened from another entry point (core settings from a chart's filter line):
+/// a control whose popup is open is drawn while Lite hides it, and only that control.
+#[test]
+fn a_hidden_control_is_drawn_while_its_popup_is_open() {
+    let mut view = LiteView {
+        cfg: Some(LiteCfg {
+            on: true,
+            ..LiteCfg::default()
+        }),
+        ..LiteView::default()
+    };
+    assert!(!view.shows(LiteControl::CoreGear));
+    view.pin(LiteControl::CoreGear);
+    assert!(view.shows(LiteControl::CoreGear));
+    assert!(
+        !view.shows(LiteControl::Quiet),
+        "only the pinned control is drawn"
+    );
 }

@@ -123,9 +123,11 @@ impl Render for DetachedChartHost {
         let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
         // Same toggle as the docked strip, and required here: apply-to-all can widen this window
         // while it is the only chart on screen, and without the button the user cannot turn that
-        // off. Hidden outside Auto Overview, where the read stays single-core anyway.
+        // off. Hidden outside Auto Overview, where the read stays single-core anyway. For the same
+        // reason Lite hides it only while it is OFF.
+        let all_cores_on = self.graphics_cfg(cx).history_all_cores;
         let all_cores_btn = (self.backend.read(cx).is_auto_overview_scope(&self.group)
-            && lite.shows(LiteControl::ChartAllCores))
+            && (all_cores_on || lite.shows(LiteControl::ChartAllCores)))
         .then(|| {
             let btn = graphics_popup::all_cores_toggle_button(
                 &cx.entity(),

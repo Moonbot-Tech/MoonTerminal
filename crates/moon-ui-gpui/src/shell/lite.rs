@@ -144,53 +144,79 @@ impl Shell {
         }
     }
 
-    /// Close every popup whose trigger this frame does not draw.
+    /// Settle the header and toolbar popups against Lite for this frame.
     ///
-    /// A popup's own `on_open_change` is the only thing that closes it, and a trigger that is not
-    /// rendered cannot fire it: left alone, the popup would spring back open the next time Lite
-    /// draws its trigger (a «Show» flash, switching to Full). Removing the trigger while focus is
-    /// inside its popover also strands focus (see the Overview note in `Render for Shell`), so the
-    /// caller blurs when this answers `true`.
+    /// An open popup keeps its trigger drawn ([`LiteView::pin`]): the popover is anchored to it,
+    /// and a popup can open with its trigger hidden — core settings from a chart's filter line or
+    /// a coin menu's «places» (`drain_core_settings_goto`, which runs just before this), any popup
+    /// from a click on a flashing control. The trigger hides again once the popup closes.
+    ///
+    /// A popup is closed only on the EDGE where the configuration starts hiding its trigger — the
+    /// operator unticks it while it is open, or switches to Lite with it open. A popup's own
+    /// `on_open_change` is the only other thing that closes it, and a trigger that is about to stop
+    /// rendering cannot fire it. Removing the trigger while focus is inside its popover strands
+    /// focus (see the Overview note in `Render for Shell`), so the caller blurs when this answers
+    /// `true`.
     ///
     /// Returns:
     ///     Whether a popup was closed.
     pub(super) fn reconcile_lite_hidden_popups(
         &mut self,
-        lite: &LiteView,
+        lite: &mut LiteView,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let metric = self.open_metric_popup.as_ref().map(|open| open.metric);
+        let metric_control = metric.map(|metric| match metric {
+            controls::TradeMetric::Lev => LiteControl::Leverage,
+            controls::TradeMetric::Tp => LiteControl::TakeProfit,
+            controls::TradeMetric::Sl => LiteControl::StopLoss,
+        });
+        let open = [
+            (LiteControl::Quiet, self.quiet_settings_open),
+            (LiteControl::CoreGear, self.core_settings_open),
+            (
+                LiteControl::ManualStrategy,
+                self.strat_slots_open || self.strat_slot_menu.is_some(),
+            ),
+            (LiteControl::WorkspaceMode, self.header_workspace_mode_open),
+            (LiteControl::MarketBadge, self.header_market_open),
+        ];
+        // Which popup-owning controls the configuration hides now, and which of them it did not
+        // hide last frame — the edge that closes.
+        let hidden = {
+            let b = self.backend.read(cx);
+            open.iter()
+                .map(|(control, _)| *control)
+                .chain(metric_control)
+                .filter(|control| lite::config_hides(b, *control))
+                .fold(0u64, |mask, control| mask | control.bit())
+        };
+        let newly_hidden =
+            hidden & !std::mem::replace(&mut self.lite_hidden_popup_controls, hidden);
         let mut closed = false;
-        if self.quiet_settings_open && !lite.shows(LiteControl::Quiet) {
-            // Through the setter: closing commits what was typed into the time fields.
-            self.set_quiet_settings_open(false, window, cx);
+        for (control, is_open) in open {
+            if !is_open {
+                continue;
+            }
+            if newly_hidden & control.bit() == 0 {
+                lite.pin(control);
+                continue;
+            }
+            match control {
+                // Through the setter: closing commits what was typed into the time fields.
+                LiteControl::Quiet => self.set_quiet_settings_open(false, window, cx),
+                LiteControl::CoreGear => self.set_core_settings_open(false, window, cx),
+                LiteControl::ManualStrategy => self.set_strat_slots_open(false),
+                LiteControl::WorkspaceMode => self.header_workspace_mode_open = false,
+                _ => self.header_market_open = false,
+            }
             closed = true;
         }
-        if self.core_settings_open && !lite.shows(LiteControl::CoreGear) {
-            self.set_core_settings_open(false, window, cx);
-            closed = true;
-        }
-        if (self.strat_slots_open || self.strat_slot_menu.is_some())
-            && !lite.shows(LiteControl::ManualStrategy)
-        {
-            self.set_strat_slots_open(false);
-            closed = true;
-        }
-        if self.header_workspace_mode_open && !lite.shows(LiteControl::WorkspaceMode) {
-            self.header_workspace_mode_open = false;
-            closed = true;
-        }
-        if self.header_market_open && !lite.shows(LiteControl::MarketBadge) {
-            self.header_market_open = false;
-            closed = true;
-        }
-        if let Some(metric) = self.open_metric_popup.as_ref().map(|open| open.metric) {
-            let control = match metric {
-                controls::TradeMetric::Lev => LiteControl::Leverage,
-                controls::TradeMetric::Tp => LiteControl::TakeProfit,
-                controls::TradeMetric::Sl => LiteControl::StopLoss,
-            };
-            if !lite.shows(control) {
+        if let (Some(metric), Some(control)) = (metric, metric_control) {
+            if newly_hidden & control.bit() == 0 {
+                lite.pin(control);
+            } else {
                 self.set_metric_popup_open(metric, false, window, cx);
                 closed = true;
             }

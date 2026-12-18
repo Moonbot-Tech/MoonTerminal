@@ -274,12 +274,13 @@ impl Render for Shell {
         // Lite: what this window draws this frame, resolved once for the header, the toolbar and
         // the ticker popup's offset alike. A popup whose trigger it no longer draws closes here,
         // before its content is built, and hands focus back like the Overview case above.
-        let lite = crate::chrome::lite::LiteView::resolve(
+        let mut lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
             window.window_handle(),
             cx,
         );
-        let strands_focus = self.reconcile_lite_hidden_popups(&lite, window, cx) || strands_focus;
+        let strands_focus =
+            self.reconcile_lite_hidden_popups(&mut lite, window, cx) || strands_focus;
 
         if strands_focus {
             window.blur();

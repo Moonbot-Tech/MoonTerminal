@@ -422,9 +422,11 @@ impl Render for ChartTabs {
         // Shown only in Auto Overview. Outside that state the history stays single-core whatever
         // the stored flag says, so a hidden button is the control the user does not have.
         // `write_cfg` is the popups' persistence path, including apply-to-all, so a detached
-        // window and this strip edit one flag.
+        // window and this strip edit one flag. Lite hides it only while it is OFF: switched on —
+        // by apply-to-all as well — it is the one way back to single-core history.
+        let all_cores_on = self.graphics_cfg(cx).history_all_cores;
         let all_cores_btn = (self.backend.read(cx).is_auto_overview_scope(&self.group)
-            && lite.shows(LiteControl::ChartAllCores))
+            && (all_cores_on || lite.shows(LiteControl::ChartAllCores)))
         .then(|| {
             let btn = graphics_popup::all_cores_toggle_button(
                 &cx.entity(),
