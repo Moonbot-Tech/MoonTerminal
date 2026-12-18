@@ -446,7 +446,7 @@ export function mountCoinView(host, ref, hooks) {
                 hold: null,
                 volume: null,
                 live: true,
-                relax: true,
+                pinTags: true,
                 now: now,
                 homeSpan: function () { return mode().span; },
                 band: function () { return refPrice(live.data); },

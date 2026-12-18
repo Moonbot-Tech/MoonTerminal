@@ -1,63 +1,70 @@
-// The page's scale (Settings → Scale): Small, Medium or Large, set on <html> as data-ui-scale.
-// The scaled tokens in css/tokens.css use --ui-scale, so one attribute resizes type, spacing,
-// control heights and radii while text fitted to the chart and bottom bar keeps its size.
+// Page scale on this device. Auto follows the available window, a fixed choice stays put.
 //
-// Owns: the choice, kept on this device (a phone and a desktop want different scales).
+// Owns: the choice and the numeric copy of the active CSS scale used in JS.
 // Exports: UI_SCALES, uiScale, setUiScale, applyUiScale, loadUiScaleFromDevice, onUiScale, uiPx.
-// Must not: size anything itself: the stylesheet's tokens do.
+// Must not: persist a window size or a computed factor. The stylesheet owns the sizes.
 
 import { prefRead, prefReadDevice, prefWriteDevice } from "./storage.js";
 
-/** The scales, smallest first; "medium" is the page's sizes before the setting existed. */
-export const UI_SCALES = ["small", "medium", "large"];
+/** Only an explicit preference overrides the responsive default. */
+export const UI_SCALES = ["auto", "small", "medium", "large"];
 
-// Telegram's storage keys take only A-Z, a-z, 0-9, _ and -.
 const UI_SCALE_KEY = "mt_ui_scale";
 
-// Who re-measures after the scale moved: the header's height, a canvas sized in JS.
 const listeners = [];
 
-// The factor the stylesheet applies (tokens.css --ui-scale), read back after every change so the
-// numbers live in one place.
+let choice = "auto";
+
 let factor = 1;
 
-/** A known scale for `text`, or "medium" for an absent or unknown one. */
+/** Unknown or absent values follow the same responsive default. */
 function scaleOf(text) {
-    return UI_SCALES.indexOf(text) >= 0 ? text : "medium";
+    return UI_SCALES.indexOf(text) >= 0 ? text : "auto";
 }
 
-/** The scale this device chose. */
+/** Remember the choice in this session even if local storage is unavailable. */
 export function uiScale() {
-    return scaleOf(prefRead(UI_SCALE_KEY));
+    return choice;
 }
 
-/** Put `scale` on <html>; Medium is the stylesheet's default and carries no attribute. */
+/** Notify JS layouts only when the applied size or the selected mode actually changes. */
+function syncFactor(changed) {
+    var read = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"));
+    var next = read > 0 ? read : 1;
+    if (!changed && factor === next) return;
+    factor = next;
+    listeners.forEach(function (fn) { fn(choice); });
+}
+
+/** Medium keeps the original unqualified stylesheet, including on a wide screen. */
 function paintScale(scale) {
     var root = document.documentElement;
+    choice = scale;
     if (scale === "medium") root.removeAttribute("data-ui-scale");
     else root.setAttribute("data-ui-scale", scale);
-    var read = parseFloat(getComputedStyle(root).getPropertyValue("--ui-scale"));
-    factor = read > 0 ? read : 1;
-    listeners.forEach(function (fn) { fn(scale); });
+    syncFactor(true);
 }
 
-/** Apply the stored scale: called once before the first paint. */
+/** Apply the stored choice before first paint. Resizing never writes a preference. */
 export function applyUiScale() {
-    paintScale(uiScale());
+    paintScale(scaleOf(prefRead(UI_SCALE_KEY)));
+    window.addEventListener("resize", function () {
+        if (choice === "auto") syncFactor(false);
+    });
 }
 
 /** The user's choice: store it on this device and apply it now. */
 export function setUiScale(scale) {
     var next = scaleOf(scale);
     prefWriteDevice(UI_SCALE_KEY, next);
-    paintScale(next);
+    if (next !== choice) paintScale(next);
 }
 
 /** Take the device store's copy when it answers: the local one goes with the tunnel's address. */
 export function loadUiScaleFromDevice() {
     prefReadDevice(UI_SCALE_KEY, function (text) {
         var scale = scaleOf(text);
-        if (scale !== scaleOf(document.documentElement.getAttribute("data-ui-scale"))) paintScale(scale);
+        if (scale !== choice) paintScale(scale);
     });
 }
 

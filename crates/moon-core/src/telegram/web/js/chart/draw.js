@@ -15,6 +15,23 @@ import { levelRow } from "./levels.js";
 import { dealArrow, dealConnects, relaxLabels, tickRadius } from "./marks.js";
 import { lineStyle } from "./style.js";
 
+/**
+ * Resolve the canvas fonts together so labels keep their relative sizes. A short chart
+ * with many order levels can spend only its spare row height on larger text.
+ */
+function chartText(color, plotH, count) {
+    var base = parseFloat(color("--chart-fs-micro"));
+    var wanted = Math.round(base * parseFloat(color("--chart-scale")));
+    var room = Math.floor(plotH / Math.max(count, 1)) - 6;
+    var extra = Math.max(0, Math.min(wanted, room) - base);
+    return {
+        tiny: (parseFloat(color("--chart-fs-tiny")) + extra) + "px",
+        micro: (base + extra) + "px",
+        mini: (parseFloat(color("--chart-fs-mini")) + extra) + "px",
+        tagH: base + extra + 6
+    };
+}
+
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const drawMethods = {
     /** Draw one chart frame, reporting the price axis and book width when it changes. */
@@ -73,8 +90,10 @@ export const drawMethods = {
             else if (ts.length) nowPrice = ts[ts.length - 1][1];
         }
         // Measure at the drawing precision so small-price tags stay inside narrow canvases.
+        var font = chartText(color, plotH, levels.length + (nowPrice != null ? 1 : 0));
+        var tagH = font.tagH;
         var axisW = CHART_AXIS_W;
-        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
+        g.font = "600 " + font.micro + " " + mono;
         var labelPrices = [v.lo, v.hi];
         for (i = 0; i < levels.length; i++) labelPrices.push(levels[i].price);
         if (nowPrice != null) labelPrices.push(nowPrice);
@@ -114,22 +133,26 @@ export const drawMethods = {
             return fixedGrid ? (Math.floor(px * ratio) + 0.5) / ratio : px;
         }
         // Grid and price axis; an axis label gives way to a level tag or the price tag on its row.
-        g.font = color("--chart-fs-micro") + " " + mono;
+        g.font = font.micro + " " + mono;
         g.textBaseline = "middle";
-        var taken = [];
-        // Many cores' levels: the axis tags are spread apart first, so the grid labels give way
-        // to where the tags end up rather than where they wanted to be.
-        var axisTags = null;
-        if (this.opts.relax) {
-            axisTags = [];
-            for (i = 0; i < levels.length; i++) axisTags.push({ want: Math.max(0, Math.min(plotH, Y(levels[i].price))), level: levels[i] });
-            if (nowPrice != null) axisTags.push({ want: Math.max(0, Math.min(plotH, Y(nowPrice))), now: true });
-            relaxLabels(axisTags, 16, 0, plotH);
-            for (i = 0; i < axisTags.length; i++) taken.push(axisTags[i].y);
-        } else {
-            for (i = 0; i < levels.length; i++) taken.push(Y(levels[i].price));
-            if (nowPrice != null) taken.push(Y(nowPrice));
+        // A sheet puts out-of-range levels in arrow chips. The Chart tab keeps them
+        // on the axis. Both use the same label placement for every price on the plot.
+        var axisTags = [];
+        var edgeChips = [];
+        var pinTags = this.opts.pinTags;
+        /** Reserve the final tag rows before placing any grid captions. */
+        function addTag(price, level) {
+            var raw = Y(price);
+            var edge = raw < 0 ? "top" : raw > plotH ? "bottom" : null;
+            if (edge && !pinTags) {
+                if (level) edgeChips.push({ level: level, edge: edge });
+                return;
+            }
+            axisTags.push({ price: price, level: level, edge: edge, raw: raw, want: Math.max(0, Math.min(plotH, raw)) });
         }
+        for (i = 0; i < levels.length; i++) addTag(levels[i].price, levels[i]);
+        if (nowPrice != null) addTag(nowPrice, null);
+        relaxLabels(axisTags, tagH, 0, plotH);
         var rows = gridRows(look, v.lo, v.hi, plotH, dp);
         var lastRowLabel = -Infinity;
         // Where the grid's lines are drawn, in CSS px, for the preview harness: a static grid's
@@ -145,9 +168,9 @@ export const drawMethods = {
             g.lineTo(plotW, gridAt(gy));
             g.stroke();
             g.globalAlpha = 1;
-            var busyRow = Math.abs(gy - lastRowLabel) < 12;
+            var busyRow = Math.abs(gy - lastRowLabel) < tagH - 4;
             var k;
-            for (k = 0; k < taken.length; k++) if (Math.abs(taken[k] - gy) < 14) busyRow = true;
+            for (k = 0; k < axisTags.length; k++) if (Math.abs(axisTags[k].y - gy) < tagH - 2) busyRow = true;
             if (busyRow) continue;
             // A short plot's ten fixed rows sit closer than a caption: every other one is named.
             lastRowLabel = gy;
@@ -163,6 +186,9 @@ export const drawMethods = {
         // Drawn label and tag boxes in CSS pixels, kept for the preview harness.
         var drawn = { times: [], tags: [] };
         cv.drawnBoxes = drawn;
+        // Centre the captions in the 18 px time strip. A bitmap may round up from
+        // a fractional CSS height, so leave a pixel below even the largest font.
+        var timeY = H - 9;
         var lastRight = -Infinity;
         var columns = [];
         var tt;
@@ -198,14 +224,14 @@ export const drawMethods = {
             // A label crowding the previous one is skipped; its grid line stays.
             if (lx - halfTime < lastRight + 8) continue;
             lastRight = lx + halfTime;
-            g.fillText(timeLabel, lx, H - 8);
-            drawn.times.push({ x: lx - halfTime, y: H - 14, w: halfTime * 2, h: 12 });
+            g.fillText(timeLabel, lx, timeY);
+            drawn.times.push({ x: lx - halfTime, y: timeY - (tagH - 4) / 2, w: halfTime * 2, h: tagH - 4 });
         }
         this.host.setAttribute("data-grid-y", gridYs.join(","));
         this.host.setAttribute("data-grid-x", gridXs.join(","));
         this.host.setAttribute("data-book", "");
         this.host.setAttribute("data-book-ends", "");
-        if (bookW) this.drawBook(g, color, Y, plotH);
+        if (bookW) this.drawBook(g, color, Y, plotH, font);
         // Candles: one bar per bucket, its volume below in the bar's colour.
         var bars = this.visibleCandles();
         var tf = this.opts.tf || 60000;
@@ -439,91 +465,25 @@ export const drawMethods = {
         }
         // Levels, pass 2: the price as a tag on the axis, the name at the left edge, and an arrow
         // chip at the right edge for a level outside the price range.
-        var off = 0;
-        var tagRows = [];
-        // Move only the axis tag to the nearest free row, first toward its own price side away
-        // from the tag it collides with; the line and execution marker retain their true price.
-        // Several levels close together (the default 10 % window) still get a row each.
-        function tagY(y0) {
-            var top = 8;
-            var bottom = plotH - 8;
-            var base = Math.max(top, Math.min(bottom, y0));
-            function hit(y) {
-                var j;
-                for (j = 0; j < tagRows.length; j++) if (Math.abs(y - tagRows[j].y) < 16) return tagRows[j];
-                return null;
-            }
-            var first = hit(base);
-            var pref = first && y0 < first.at ? -1 : 1;
-            var y = base;
-            var d;
-            for (d = 0; first && d <= plotH; d += 2) {
-                var a = base + pref * d;
-                var b = base - pref * d;
-                if (a >= top && a <= bottom && !hit(a)) { y = a; break; }
-                if (b >= top && b <= bottom && !hit(b)) { y = b; break; }
-            }
-            tagRows.push({ y: y, at: y0 });
-            drawn.tags.push({ x: plotW, y: y - 8, w: axisW, h: 16 });
-            return y;
-        }
-        if (axisTags) this.drawSpread(g, color, axisTags, Y, plotW, plotH, axisW, nowPrice, drawn);
-        for (i = 0; axisTags && i < axisTags.length; i++) {
-            // The axis tags stand inside the plot's height, so an off-plot level's tag is its edge mark.
-            var at = axisTags[i];
-            var aty = at.level ? Y(at.level.price) : 0;
-            if (at.level && (aty < 0 || aty > plotH)) drawn.edgeMarks.push({ kind: at.level.kind, price: at.level.price, edge: aty < 0 ? "top" : "bottom", y: at.y });
-        }
-        for (i = 0; !axisTags && i < levels.length; i++) {
-            var lv = levels[i];
-            var y = Y(lv.price);
-            if (y < 0 || y > plotH) {
-                var up = y < 0;
-                drawn.edgeMarks.push({ kind: lv.kind, price: lv.price, edge: up ? "top" : "bottom", y: up ? 10 + off * 18 : plotH - 10 - off * 18 });
-                var lab = (up ? "↑ " : "↓ ") + lv.label + " " + lv.price.toFixed(dp);
-                g.font = "600 " + color("--chart-fs-micro") + " " + ui;
-                var tw = g.measureText(lab).width + 10;
-                var cy = up ? 10 + off * 18 : plotH - 10 - off * 18;
-                var cx = plotW - tw - 4;
-                off += 1;
-                g.fillStyle = color("--card-high");
-                g.fillRect(cx, cy - 8, tw, 16);
-                g.strokeStyle = color(lv.color);
-                g.lineWidth = 1;
-                g.strokeRect(cx + 0.5, cy - 7.5, tw - 1, 15);
-                g.fillStyle = color(lv.color);
-                g.textAlign = "left";
-                g.fillText(lab, cx + 5, cy);
-                continue;
-            }
+        this.drawSpread(g, color, axisTags, plotW, plotH, axisW, drawn, font);
+        for (i = 0; i < edgeChips.length; i++) {
+            var lv = edgeChips[i].level;
+            var up = edgeChips[i].edge === "top";
+            var inset = tagH / 2 + 2 + i * (tagH + 2);
+            var cy = up ? inset : plotH - inset;
+            drawn.edgeMarks.push({ kind: lv.kind, price: lv.price, edge: edgeChips[i].edge, y: cy });
+            var lab = (up ? "↑ " : "↓ ") + lv.label + " " + lv.price.toFixed(dp);
+            g.font = "600 " + font.micro + " " + ui;
+            var tw = g.measureText(lab).width + 10;
+            var cx = plotW - tw - 4;
+            g.fillStyle = color("--card-high");
+            g.fillRect(cx, cy - tagH / 2, tw, tagH);
+            g.strokeStyle = color(lv.color);
+            g.lineWidth = 1;
+            g.strokeRect(cx + 0.5, cy - tagH / 2 + 0.5, tw - 1, tagH - 1);
             g.fillStyle = color(lv.color);
-            var tagRow = tagY(y);
-            g.fillRect(plotW, tagRow - 8, axisW, 16);
-            g.fillStyle = color("--card");
             g.textAlign = "left";
-            g.font = "600 " + color("--chart-fs-micro") + " " + mono;
-            g.fillText(lv.price.toFixed(dp), plotW + 4, tagRow);
-            g.font = "600 " + color("--chart-fs-micro") + " " + ui;
-            var nw = g.measureText(lv.label).width + 8;
-            g.fillStyle = color("--card");
-            g.globalAlpha = 0.9;
-            g.fillRect(2, y - 15, nw, 13);
-            g.globalAlpha = 1;
-            g.fillStyle = color(lv.color);
-            g.fillText(lv.label, 6, y - 8);
-        }
-        // The current price, neutral so it never reads as an order level.
-        if (nowPrice != null && !axisTags) {
-            var py = Y(nowPrice);
-            if (py >= 0 && py <= plotH) {
-                py = tagY(py);
-                g.fillStyle = color("--ink");
-                g.fillRect(plotW, py - 8, axisW, 16);
-                g.fillStyle = color("--card");
-                g.textAlign = "left";
-                g.font = "600 " + color("--chart-fs-micro") + " " + mono;
-                g.fillText(nowPrice.toFixed(dp), plotW + 4, py);
-            }
+            g.fillText(lab, cx + 5, cy);
         }
         // A line being dragged: its own colour at the finger's price, the price on the axis.
         if (this.dragLine) {
@@ -538,11 +498,12 @@ export const drawMethods = {
             g.setLineDash([]);
             g.lineWidth = 1;
             g.fillStyle = color(this.dragLine.level.color || "--entry-pending");
-            g.fillRect(plotW, gy - 8, axisW, 16);
+            var dragY = Math.max(tagH / 2, Math.min(gy, plotH - tagH / 2));
+            g.fillRect(plotW, dragY - tagH / 2, axisW, tagH);
             g.fillStyle = color("--card");
             g.textAlign = "left";
-            g.font = "600 " + color("--chart-fs-micro") + " " + mono;
-            g.fillText(this.dragLine.price.toFixed(dp), plotW + 4, gy);
+            g.font = "600 " + font.micro + " " + mono;
+            g.fillText(this.dragLine.price.toFixed(dp), plotW + 4, dragY);
         }
         this.host.setAttribute("data-take-flash", this.takeFlash ? String(this.takeFlash.pct) : "");
         if (this.takeFlash) {
@@ -564,18 +525,18 @@ export const drawMethods = {
                     g.stroke();
                     g.setLineDash([]);
                     g.fillStyle = color("--take-flash");
-                    g.font = "600 " + color("--chart-fs-micro") + " " + mono;
+                    g.font = "600 " + font.micro + " " + mono;
                     g.textAlign = "left";
-                    g.fillText((sign > 0 ? "+" : "−") + shortNumber(fl) + tr("mini_unit_pct"), uiPx(66), fy - 7);
+                    g.fillText((sign > 0 ? "+" : "−") + shortNumber(fl) + tr("mini_unit_pct"), uiPx(66), fy - tagH / 2 + 1);
                 });
             }
         }
         this.host.setAttribute("data-preview", this.preview ? (this.preview.text || this.preview.price.toFixed(dp)) : "");
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
-        if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW);
+        if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
         if (this.cursor && this.opts.cursorMode && this.opts.cursorMode()) {
-            this.drawCursor(g, color, X, Y, W, plotW, plotH, axisW, nowPrice, vis);
+            this.drawCursor(g, color, X, Y, W, plotW, plotH, axisW, nowPrice, vis, font);
             return;
         }
         // A tapped marker's own tip, else the crosshair on the print or candle nearest the tap.
@@ -701,7 +662,8 @@ export const drawMethods = {
 
     // The price an order is being picked at: a line across the chart in the side's colour, the
     // price on the axis and "price · how far from the market" above the line.
-    drawPreview: function (g, color, Y, W, plotW, plotH, axisW) {
+    drawPreview: function (g, color, Y, W, plotW, plotH, axisW, font) {
+        var tagH = font.tagH;
         var p = this.preview;
         var y = Y(p.price);
         if (y < 0 || y > plotH) return;
@@ -718,32 +680,34 @@ export const drawMethods = {
         g.stroke();
         g.setLineDash([]);
         g.fillStyle = tone;
-        g.fillRect(plotW, y - 8, axisW, 16);
+        var tagY = Math.max(tagH / 2, Math.min(y, plotH - tagH / 2));
+        g.fillRect(plotW, tagY - tagH / 2, axisW, tagH);
         g.fillStyle = color("--card");
         g.textAlign = "left";
         g.textBaseline = "middle";
-        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
-        g.fillText(p.text || p.price.toFixed(this.opts.dp), plotW + 4, y);
+        g.font = "600 " + font.micro + " " + mono;
+        g.fillText(p.text || p.price.toFixed(this.opts.dp), plotW + 4, tagY);
         if (!p.label) return;
-        g.font = "600 " + color("--chart-fs-mini") + " " + mono;
+        g.font = "600 " + font.mini + " " + mono;
         var tw = g.measureText(p.label).width + 12;
         var lx = Math.max(uiPx(64), plotW - tw - 4);
-        var ly = y - 22 < 2 ? y + 6 : y - 22;
+        var ly = y - tagH - 6 < 2 ? y + 6 : y - tagH - 6;
         g.fillStyle = color("--card");
         g.globalAlpha = 0.92;
-        g.fillRect(lx, ly, tw, 16);
+        g.fillRect(lx, ly, tw, tagH);
         g.globalAlpha = 1;
         g.strokeStyle = tone;
         g.lineWidth = 1;
-        g.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 15);
+        g.strokeRect(lx + 0.5, ly + 0.5, tw - 1, tagH - 1);
         g.fillStyle = tone;
-        g.fillText(p.label, lx + 6, ly + 8);
+        g.fillText(p.label, lx + 6, ly + tagH / 2);
     },
 
     // Cursor mode: thin lines from the cursor; the price on the axis, the book's size up to that
     // price and its distance from the last price beside the book, the time below, and what the
     // tape bought and sold over the volume interval ending at the cursor (in the coin).
-    drawCursor: function (g, color, X, Y, W, plotW, plotH, axisW, last, vis) {
+    drawCursor: function (g, color, X, Y, W, plotW, plotH, axisW, last, vis, font) {
+        var tagH = font.tagH;
         var c = this.cursor;
         var v = this.view;
         var y = Math.max(0, Math.min(plotH - 1, c.y));
@@ -757,13 +721,14 @@ export const drawMethods = {
         var inPlot = x < plotW;
         if (inPlot) g.fillRect(x, 0, 1, plotH);
         g.globalAlpha = 1;
-        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
+        g.font = "600 " + font.micro + " " + mono;
         g.textAlign = "left";
         g.textBaseline = "middle";
         g.fillStyle = color("--card-high");
-        g.fillRect(plotW, y - 8, axisW, 16);
+        var tagY = Math.max(tagH / 2, Math.min(y, plotH - tagH / 2));
+        g.fillRect(plotW, tagY - tagH / 2, axisW, tagH);
         g.fillStyle = color("--ink");
-        g.fillText(price.toFixed(this.opts.dp), plotW + 4, y);
+        g.fillText(price.toFixed(this.opts.dp), plotW + 4, tagY);
         var lines = [];
         if (this.book) {
             var depth = bookDepthAt(this.book, price);
@@ -773,15 +738,17 @@ export const drawMethods = {
             var away = (price / last - 1) * 100;
             lines.push({ text: (away >= 0 ? "+" : "−") + Math.abs(away).toFixed(2) + tr("mini_unit_pct"), tone: away < 0 ? "--neg" : "--pos" });
         }
-        var bx = this.bookWidth ? this.bookX + 2 : plotW - 70;
+        var lineH = tagH - 1;
+        var start = Math.max(0, Math.min(y + 3, plotH - lines.length * lineH));
         var i;
         for (i = 0; i < lines.length; i++) {
-            var top = y + 3 + i * 15;
+            var top = start + i * lineH;
             var tw = g.measureText(lines[i].text).width + 8;
+            var bx = this.bookWidth ? Math.min(this.bookX + 2, W - tw) : plotW - Math.max(70, tw);
             g.fillStyle = color("--card-high");
-            g.fillRect(bx, top, tw, 15);
+            g.fillRect(bx, top, tw, lineH);
             g.fillStyle = color(lines[i].tone);
-            g.fillText(lines[i].text, bx + 4, top + 8);
+            g.fillText(lines[i].text, bx + 4, top + tagH / 2);
         }
         this.host.setAttribute("data-cursor", price.toFixed(this.opts.dp));
         if (!inPlot) return;
@@ -789,10 +756,11 @@ export const drawMethods = {
         var label = clockAt(t);
         var lw = g.measureText(label).width + 8;
         g.fillStyle = color("--card-high");
-        g.fillRect(x - lw / 2, plotH + this.volH, lw, 15);
+        var timeX = Math.max(lw / 2, Math.min(x, plotW - lw / 2));
+        g.fillRect(timeX - lw / 2, plotH + this.volH, lw, 18);
         g.fillStyle = color("--ink");
         g.textAlign = "center";
-        g.fillText(label, x, plotH + this.volH + 8);
+        g.fillText(label, timeX, plotH + this.volH + 9);
         var interval = volumeIntervalMs(span);
         var buy = 0;
         var sell = 0;
@@ -802,10 +770,10 @@ export const drawMethods = {
             else sell += vis[i][2];
         }
         g.textAlign = "right";
-        g.font = "600 " + color("--chart-fs-mini") + " " + mono;
+        g.font = "600 " + font.mini + " " + mono;
         g.fillStyle = color("--hint");
         var rows = [trf("mini_chart_cursor_rows", { s: Math.round(interval / 1000) }), "Bv: " + compactQty(buy), "Sv: " + compactQty(sell)];
-        for (i = 0; i < rows.length; i++) g.fillText(rows[i], plotW - 8, 70 + i * 15);
+        for (i = 0; i < rows.length; i++) g.fillText(rows[i], plotW - 8, 70 + i * lineH);
     }
 };
 

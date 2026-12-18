@@ -440,8 +440,8 @@ fn colours_and_sizes_come_only_from_the_tokens() {
     }
 }
 
-/// Settings scales UI sizes except text fitted to fixed chart axes and the horizontal
-/// dimensions that must fit six navigation cells across a phone at every scale.
+/// CSS scales UI sizes except the canvas font bases and the horizontal metrics that
+/// must fit six navigation cells on a phone. Auto fits those separately on wide screens.
 ///
 /// Mutation: add `--row-h: 40px;` to the tokens, or drop `* var(--ui-scale)` from `--sp-2`. That
 /// size then stays put while every other one follows the scale.

@@ -22,7 +22,7 @@ export const bookMethods = {
     // it, the deeper visible side reaching the full width. Each side's tint stops where its last
     // level does: past it a dashed edge and «end of book» say the host holds no deeper level,
     // rather than an empty tint passing for a thin book.
-    drawBook: function (g, color, Y, plotH) {
+    drawBook: function (g, color, Y, plotH, font) {
         var book = this.book;
         var x0 = this.bookX;
         var w = this.bookWidth;
@@ -68,7 +68,7 @@ export const bookMethods = {
         // Where a side ends inside the plot: a dashed edge, and the words on the empty side of it.
         // A side the host cut at its depth goes on past its last level: no edge is claimed there.
         var ends = 0;
-        g.font = "600 " + color("--chart-fs-tiny") + " " + color("--font-ui");
+        g.font = "600 " + font.tiny + " " + color("--font-ui");
         g.textAlign = "center";
         g.textBaseline = "middle";
         for (i = 0; i < edges.length; i++) {
@@ -83,8 +83,9 @@ export const bookMethods = {
             g.lineTo(x0 + w, ey);
             g.stroke();
             g.setLineDash([]);
-            var ty = edges[i].ask ? ey - 7 : ey + 7;
-            if (ty > 4 && ty < plotH - 4) {
+            var offset = font.tagH / 2 - 1;
+            var ty = edges[i].ask ? ey - offset : ey + offset;
+            if (ty > offset - 3 && ty < plotH - offset + 3) {
                 g.fillStyle = color("--hint");
                 g.fillText(tr("mini_chart_book_end"), x0 + w / 2, ty, w - 4);
             }
@@ -98,30 +99,38 @@ export const bookMethods = {
     },
 
     /** Spread level names along the left edge and prices along the axis, connecting displaced labels. */
-    drawSpread: function (g, color, tags, Y, plotW, plotH, axisW, nowPrice, drawn) {
+    drawSpread: function (g, color, tags, plotW, plotH, axisW, drawn, font) {
+        var tagH = font.tagH;
+        var labelH = tagH - 2;
+        var above = labelH / 2 + 2;
         var dp = this.opts.dp;
         var mono = color("--font-mono");
         var ui = color("--font-ui");
-        var levels = this.levels;
         var labs = [];
         var i;
-        for (i = 0; i < levels.length; i++) labs.push({ want: Math.max(1, Math.min(plotH - 1, Y(levels[i].price) - 9)), level: levels[i] });
-        g.font = "600 " + color("--chart-fs-micro") + " " + ui;
-        relaxLabels(labs, 15, 1, Math.max(1 + labs.length * 15, plotH - 1));
+        drawn.labels = [];
+        if (!tags.length) return;
+        for (i = 0; i < tags.length; i++) {
+            var tag = tags[i];
+            if (!tag.level) continue;
+            labs.push({ want: Math.max(1, Math.min(plotH - 1, tag.raw - above)), tag: tag });
+            if (tag.edge) drawn.edgeMarks.push({ kind: tag.level.kind, price: tag.price, edge: tag.edge, y: tag.y });
+        }
+        g.font = "600 " + font.micro + " " + ui;
+        relaxLabels(labs, labelH + 1, 1, Math.max(1 + labs.length * (labelH + 1), plotH - 1));
         g.textAlign = "left";
         g.textBaseline = "middle";
-        drawn.labels = [];
         for (i = 0; i < labs.length; i++) {
-            var l = labs[i].level;
+            var l = labs[i].tag.level;
             var col = color(l.color);
             var tw = g.measureText(l.label).width + 10;
             // The connector runs to where the line is drawn: a pinned exit's edge row, or for a
             // line off the plot the edge its label stands at, never off the canvas.
-            var raw = Y(l.price);
+            var raw = labs[i].tag.raw;
             var row = levelRow(l, raw, plotH);
             var ly = row != null ? row : Math.max(0, Math.min(plotH, raw));
             g.globalAlpha = this.dim(l.core, 0.35);
-            if (Math.abs(labs[i].y - (ly - 9)) > 1.5) {
+            if (Math.abs(labs[i].y - (ly - above)) > 1.5) {
                 g.strokeStyle = col;
                 g.lineWidth = 1;
                 g.beginPath();
@@ -130,20 +139,22 @@ export const bookMethods = {
                 g.stroke();
             }
             g.fillStyle = color("--card");
-            g.fillRect(2, labs[i].y - 7, tw, 14);
+            var top = labs[i].y - labelH / 2;
+            g.fillRect(2, top, tw, labelH);
             g.strokeStyle = col;
             g.lineWidth = 1;
-            g.strokeRect(2.5, labs[i].y - 6.5, tw - 1, 13);
+            g.strokeRect(2.5, top + 0.5, tw - 1, labelH - 1);
             g.fillStyle = col;
             g.fillText(l.label, 7, labs[i].y + 0.5);
-            drawn.labels.push({ x: 2, y: labs[i].y - 7, w: tw, h: 14 });
+            drawn.labels.push({ x: 2, y: top, w: tw, h: labelH });
             g.globalAlpha = 1;
         }
-        g.font = "600 " + color("--chart-fs-micro") + " " + mono;
+        g.font = "600 " + font.micro + " " + mono;
         for (i = 0; i < tags.length; i++) {
             var t = tags[i];
-            var tagCol = t.now ? color("--ink") : color(t.level.color);
-            g.globalAlpha = t.now ? 1 : this.dim(t.level.core, 0.35);
+            // The current price has no order level and keeps its neutral colour.
+            var tagCol = t.level ? color(t.level.color) : color("--ink");
+            g.globalAlpha = t.level ? this.dim(t.level.core, 0.35) : 1;
             if (Math.abs(t.y - t.want) > 1.5) {
                 g.strokeStyle = tagCol;
                 g.lineWidth = 1;
@@ -153,10 +164,10 @@ export const bookMethods = {
                 g.stroke();
             }
             g.fillStyle = tagCol;
-            g.fillRect(plotW, t.y - 8, axisW, 16);
+            g.fillRect(plotW, t.y - tagH / 2, axisW, tagH);
             g.fillStyle = color("--card");
-            g.fillText((t.now ? nowPrice : t.level.price).toFixed(dp), plotW + 4, t.y);
-            drawn.tags.push({ x: plotW, y: t.y - 8, w: axisW, h: 16 });
+            g.fillText(t.price.toFixed(dp), plotW + 4, t.y);
+            drawn.tags.push({ x: plotW, y: t.y - tagH / 2, w: axisW, h: tagH });
             g.globalAlpha = 1;
         }
     }

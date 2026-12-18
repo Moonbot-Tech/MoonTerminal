@@ -1,7 +1,7 @@
 // The trade bar over the chart: sizes, leverage, takes, the stop, the scale, the mode and the cores
 // chip, fitted to one row.
 //
-// Owns: its node, the fitted runs and its width watch.
+// Owns: its node, the fitted runs and its size watch.
 // Exports: paintTradePanel, watchTradeBar, paintScaleButton, tradePanelBox (read-only),
 //   setTradePanelBox and setTradeBarHost.
 // Must not: import the Chart tab: the tab's side comes in through setTradeBarHost.
@@ -11,6 +11,7 @@ import { clear, el } from "../core/dom.js";
 import { finiteNumber, pctText, shortNumber } from "../core/format.js";
 import { hapticSelection } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
+import { uiPx } from "../core/scale.js";
 import { prefWrite } from "../core/storage.js";
 import { webapp } from "../core/telegram.js";
 import { button } from "../ui/button.js";
@@ -234,13 +235,13 @@ function fitTradeBar() {
     bar.setAttribute("data-fit", "1,1");
 }
 
-// The trade bar's width when it was last fitted: a resize that changes it refits the bar (a
-// window stretched after the app opened narrow kept the narrow fit).
+// Even at a constant width, changing only the window height can grow the Auto font.
 let tradeBarWidth = 0;
+let tradeBarScale = 0;
 
 let tradeBarWatch = null;
 
-/** Refit the trade bar whenever its width changes, from now on. */
+/** Refit on width or scale changes, including when a hidden bar comes back. */
 export function watchTradeBar(box) {
     function refit() {
         var w = box.clientWidth;
@@ -250,8 +251,10 @@ export function watchTradeBar(box) {
             tradeBarWidth = 0;
             return;
         }
-        if (w === tradeBarWidth) return;
+        var scale = uiPx(1);
+        if (w === tradeBarWidth && scale === tradeBarScale) return;
         tradeBarWidth = w;
+        tradeBarScale = scale;
         fitTradeBar();
     }
     if (typeof ResizeObserver === "function") {

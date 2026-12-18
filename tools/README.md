@@ -13,10 +13,11 @@
 
 ## Telegram Mini App preview
 
-`node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH]`
+`node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH] [--scale auto|small|medium|large]`
 renders every Mini App screen from the synthetic payloads in `miniapp_preview/fixtures/` (shaped
 like `crates/moon-core/src/telegram/web/dto.rs`) at 421x900, 390x844, 320x740 and 1024x768, light and dark, into
 `<dir>` (default `tools/miniapp_preview/out/`, ignored); `--viewports` replaces that default set.
+With no scale preference, Auto fits the viewport. The optional flag seeds a saved device choice.
 The tick-chart screens carry their own sizes, from the seeded payloads in
 `miniapp_preview/tick_fixtures.mjs`: closed trades, open positions, coin sheets and long core names
 at 390x844 only; the Chart tab (trade buttons, presets, minute history, top bar, rows) at phone,

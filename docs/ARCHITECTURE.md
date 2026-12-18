@@ -1356,18 +1356,20 @@ returns `None` before a channel, thread, path, listener, or helper process.**
     stylesheets and the modules read only variables. The stylesheets load in cascade order, the
     order `ASSETS` and `index.html` list them; a rule moves to another sheet only if no earlier
     rule it could meet changes order.
-  - **One scale for every size.** Settings → Scale (Small / Medium / Large) sets `data-ui-scale`
-    on `<html>` (`js/core/scale.js`), and scaled sizes use their base times `--ui-scale`
-    (0.875 / 1 / 1.15): type, spacing, the tap target `--tap`, radii and the dense rows. A
-    one-off size is `calc(N * var(--px))`, one scaled pixel. Medium is the page's sizes before the
-    setting existed. Strokes (borders, outlines, shadows), the 1px hairline, the 999px pill
-    radius and the screen breakpoints stay in px. The chart canvas keeps its own fixed text
-    (`--chart-fs-*`): its axis, volume band and time strip are px constants (`chart/constants.js`)
-    the text has to fit. The bottom bar fits six cells by keeping its pill width, horizontal
-    padding and label metrics fixed. Labels use 11 px, stepping down to 10 px only where needed.
-    The choice is this device's: Telegram's DeviceStorage (Bot API 9.0),
-    with localStorage as the copy read first — not the cloud, since a phone and a desktop want
-    different scales, and not localStorage alone, since it goes with the tunnel's address.
+  - **Window and scale.** Telegram owns the window. The header offers fullscreen on clients
+    that support entry and exit. It follows the host's confirmed state, including native exits.
+    Reads continue automatically in either mode, with pull-to-refresh on lists and retry in
+    the pane if a read fails.
+    Settings → Scale defaults to Auto. Its CSS breakpoints use both viewport dimensions to
+    grow from 1 to 1.4 on larger windows while keeping room for the plot on short ones.
+    Small, Medium and Large stay at 0.875, 1 and 1.15 at every window size. The choice lives
+    in Telegram DeviceStorage and a localStorage copy for first paint. Resizing never writes it.
+    `js/core/scale.js` reflects the choice on `<html>` and reads `--ui-scale` for JS layout.
+    Type, spacing, tap targets, radii and dense rows use their base times that factor. Use
+    `calc(N * var(--px))` for a one-off size. Strokes, hairlines, pill radii and breakpoints stay
+    in px. Six navigation cells keep their original label and pill widths on phones.
+    Auto also scales `--chart-fs-*` in the canvas. The axis measures the actual prices, tags
+    share the available row height, and the time strip and volume band keep their geometry.
   - **Checked by** `web/assets/tests.rs` (every file served, no module nothing imports, imports
     resolve, layers point down, no cycle, links in cascade order, every CSS variable read is
     declared, no colour or raw size outside the tokens, only named exceptions to scaling), `web/theme/tests.rs` (the theme against
@@ -1462,12 +1464,11 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   notice and the hints. Long and Short (Buy on spot), Split and Join (only with a position and
   while Settings → Chart allows them), Take, Cancel and Panic share one row below the chart.
   LIVE appears at the right end of the time axis only off the live edge. Level labels start at
-  the plot's left edge. On a screen 700 px wide or more the detect cards stand beside it. A cramped tab — less than 320 px under the
-  trade bar on a tab at least 628 px wide, a phone held sideways — moves the market strip and the
-  price row into a panel right of the detects, and the chart takes the height under the bar; a
-  window from ~470 px tall keeps them on top however wide it is stretched, and 12 px of slack on
-  both edges keeps a resize across one from flickering; a
-  canvas under 340 px drops the volume band (`CHART_ROWS_ASIDE_*`, `CHART_VOL_MIN_CANVAS_H`). The
+  the plot's left edge. On a screen 700 px wide or more the detect cards stand beside it.
+  The tab moves the market strip and price row to a side panel when it has less than 320 px
+  under the trade bar and at least 628 px across. A canvas under 340 px drops the volume band.
+  These thresholds follow the UI scale (`CHART_ROWS_ASIDE_*`, `CHART_VOL_MIN_CANVAS_H`).
+  The side panel keeps 12 px of slack on both edges to avoid flicker during a resize. The
   view moves by the terminal chart's own rules (`moon-chart` `view.rs`, `chartdx/input.rs`), CSS
   pixels standing for its logical ones: now stands 10 % of the window in from the plot's right
   edge, on a whole pixel; on the live edge the wheel and a two-finger spread change the time scale

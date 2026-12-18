@@ -321,7 +321,7 @@ function watchChartRoom(host) {
         // The room is what the bar leaves: a bar growing or shrinking moves it too.
         if (tradePanelBox) chartRoomWatch.observe(tradePanelBox);
     } else {
-        window.addEventListener("resize", placeChartRows);
+        window.addEventListener("resize", function () { placeChartRows(); });
     }
 }
 
@@ -332,8 +332,10 @@ function watchChartRoom(host) {
  * then takes the whole height under it. Decided on the room under the trade bar, which moving
  * the rows does not change, with CHART_ROWS_ASIDE_HYSTERESIS_PX of slack on both edges, so a
  * size near the edge never flips back and forth.
+ *
+ * A rebuilt list starts at zero. Restore it only after deciding whether it stays horizontal.
  */
-function placeChartRows() {
+function placeChartRows(rebuilt) {
     var host = sections.chart;
     if (!host || !chartSideBox || !marketTabsBox || !chartBody) return;
     // Hidden (another tab): nothing to measure; showing it again resizes and re-places.
@@ -343,6 +345,8 @@ function placeChartRows() {
     // Both edges are Medium-page sizes (the rows and the panel width follow
     // Settings → Scale), so they move with the scale too.
     var aside = room < uiPx(CHART_ROWS_ASIDE_BELOW_PX) + slack && host.clientWidth >= uiPx(CHART_ROWS_ASIDE_MIN_W) - slack;
+    // A scroll and a resize may share a frame. Read the horizontal list before moving it aside.
+    if (!rebuilt && marketStrip) rememberMarketScroll(marketTabsBox.querySelector(".market-list"));
     host.classList.toggle("rows-aside", aside);
     host.setAttribute("data-rows", aside ? "aside" : "top");
     chartSideBox.hidden = !aside;
@@ -364,7 +368,26 @@ function placeChartRows() {
         root.insertBefore(hero, root.querySelector(".chart-notes"));
     }
     if (modes.parentNode !== target) target.appendChild(modes);
-    if (!aside) placeMarketStrip(moved);
+    if (!aside) placeMarketStrip(rebuilt || moved);
+}
+
+/** Save a manual scroll even if the new width is already visible to the scroll handler. */
+function rememberMarketScroll(list) {
+    if (!marketStrip || !list || !list.isConnected || marketTabsBox.parentNode !== marketRow) return;
+    var width = list.clientWidth;
+    if (!width) return;
+    var offset = list.scrollLeft;
+    if (width !== marketStrip.width && offset < marketStrip.offset) {
+        // Auto can shrink the chips before the row follows the window. Ignore a
+        // clamp at either right edge, but keep a scroll into the middle of the list.
+        var limit = list.scrollWidth - width;
+        if (offset >= limit - 1) return;
+        if (uiPx(1) < marketStrip.scale) {
+            var priorLimit = Math.max(0, limit + marketRow.clientWidth - marketStrip.rowWidth);
+            if (Math.abs(offset - priorLimit) <= 1) return;
+        }
+    }
+    marketStrip.offset = offset;
 }
 
 /** Restore a browsed strip, scrolling only enough to reveal a new or newly clipped selection. */
@@ -376,13 +399,19 @@ function placeMarketStrip(restore) {
     if (!width) return;
     // A surviving strip already has the latest offset, even before its scroll event arrives.
     if (restore && marketStrip) list.scrollLeft = marketStrip.offset;
-    if (!marketStrip || width < marketStrip.width) {
-        var left = active.offsetLeft;
-        var right = left + active.offsetWidth;
+    // Auto can grow the tabs faster than the strip widens. Keep a visible selection
+    // in view but leave a user who scrolled to other markets at their chosen offset.
+    var left = active.offsetLeft;
+    var right = left + active.offsetWidth;
+    if (!marketStrip || (marketStrip.left >= marketStrip.offset - 1 &&
+        marketStrip.right <= marketStrip.offset + marketStrip.width + 1)) {
         if (left < list.scrollLeft) list.scrollLeft = left;
         else if (right > list.scrollLeft + width) list.scrollLeft = right - width;
     }
-    marketStrip = { width: width, offset: list.scrollLeft };
+    marketStrip = {
+        width: width, rowWidth: marketRow.clientWidth, scale: uiPx(1),
+        offset: list.scrollLeft, left: left, right: right
+    };
 }
 
 /** The strip of open markets before the timeframes: one tab per market, each with its ×. */
@@ -391,18 +420,13 @@ function paintMarketTabs() {
     // A refresh rebuilds the strip even when the user is browsing other markets.
     var previous = marketTabsBox.querySelector(".market-tab.on");
     if (!previous || previous.getAttribute("data-market-tab") !== chartActive) marketStrip = null;
-    else if (marketStrip && marketTabsBox.parentNode === marketRow && previous.parentNode.clientWidth) {
-        marketStrip.offset = previous.parentNode.scrollLeft;
-    }
+    else rememberMarketScroll(previous.parentNode);
     clear(marketTabsBox);
     var watch = chartViewOnly();
     marketTabsBox.hidden = !chartTabs.length && watch;
     var list = marketTabsBox.appendChild(el("div", "market-list"));
     list.addEventListener("scroll", function () {
-        // A rotation can clamp scrollLeft before the observer moves the strip aside.
-        if (marketStrip && list.isConnected && marketTabsBox.parentNode === marketRow && list.clientWidth === marketStrip.width) {
-            marketStrip.offset = list.scrollLeft;
-        }
+        rememberMarketScroll(list);
     });
     chartTabs.forEach(function (t) {
         var key = tabKey(t);
@@ -437,5 +461,7 @@ function paintMarketTabs() {
     held.setAttribute("data-trade", "positions");
     held.setAttribute("aria-label", tr("mini_chart_positions"));
     marketTabsBox.appendChild(held);
-    if (marketTabsBox.parentNode === marketRow) placeMarketStrip(true);
+    // A refresh can run before ResizeObserver. Choose top or side before replacing
+    // the horizontal snapshot with the new list's clamped scroll position.
+    if (marketTabsBox.parentNode === marketRow) placeChartRows(true);
 }

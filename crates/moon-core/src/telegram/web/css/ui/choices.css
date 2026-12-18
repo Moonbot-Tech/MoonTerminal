@@ -26,6 +26,17 @@
     grid-template-columns: repeat(auto-fit, minmax(calc(72 * var(--px)), 1fr));
 }
 
+/* Four scale modes form complete rows even when only three short labels would fit. */
+[data-settings-scale] .settings-choices.short {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 540px) {
+    [data-settings-scale] .settings-choices.short {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
 .settings-choices.short .settings-choice {
     justify-items: center;
     text-align: center;
