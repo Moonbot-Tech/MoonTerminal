@@ -94,6 +94,7 @@ fn row() -> DealRow {
     DealRow {
         deal: Deal {
             report_uid: 1,
+            record_id: 0,
             core_uid: 1,
             core_name: "CORE_A".into(),
             strategy_id: 1,
@@ -476,14 +477,14 @@ fn unfillable_short_tail_is_in_the_sample_but_fresh_tape_waits() {
     let fresh_now = row.deal.close_ms + 3_600_000;
     assert!(!fillable_at(
         row.address.as_ref().unwrap(),
-        1,
+        row.deal.key(),
         row.deal.close_ms,
         30_000,
         old_now
     ));
     assert!(fillable_at(
         row.address.as_ref().unwrap(),
-        1,
+        row.deal.key(),
         row.deal.close_ms,
         30_000,
         fresh_now

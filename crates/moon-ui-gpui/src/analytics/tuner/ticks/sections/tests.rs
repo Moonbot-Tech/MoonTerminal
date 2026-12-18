@@ -6,6 +6,7 @@ use moon_core::feed::{SchemaField, SchemaFieldUi};
 fn grid_custom_ema_slots_require_compatible_formulas() {
     let deal = Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 11,
         core_name: "CORE_A".into(),
         strategy_id: 101,

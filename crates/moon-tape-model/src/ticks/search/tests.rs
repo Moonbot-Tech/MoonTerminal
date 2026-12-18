@@ -580,6 +580,7 @@ pub(super) fn tick(t_ms: i64, price: f64) -> Tick {
 pub(super) fn prepared(uid: i64, peak: f64) -> PreparedDeal {
     let deal = Deal {
         report_uid: uid,
+        record_id: 0,
         core_uid: 1,
         core_name: "CORE_A".into(),
         strategy_id: 1,

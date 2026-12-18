@@ -57,6 +57,7 @@ fn partial_eta_excludes_kept_strategies() {
 fn deal(uid: i64, strategy_id: i64, core_uid: u64) -> Deal {
     Deal {
         report_uid: uid,
+        record_id: 0,
         core_uid,
         core_name: String::new(),
         strategy_id,
@@ -598,7 +599,7 @@ fn a_covered_row_with_a_short_tail_waits_on_its_market() {
 
 /// A fake stage C read: the targets as rows, nothing asked of a worker.
 fn fake_fetch(targets: Vec<(Deal, Arc<RowAddress>)>) -> Fetched {
-    let settled = targets.iter().map(|(deal, _)| deal.report_uid).collect();
+    let settled = targets.iter().map(|(deal, _)| deal.key()).collect();
     Fetched {
         settled,
         rows: targets
@@ -864,7 +865,7 @@ fn the_fetch_waits_for_room_at_the_byte_budget() {
             let window =
                 moon_core::db::tuner::ticks::model_window(&deal, 0, i64::MAX).expect("a window");
             fetched.tapes.insert(
-                deal.report_uid,
+                deal.key(),
                 (
                     vec![tick; 10],
                     moon_core::market::trade_replay::Coverage::none(),
@@ -954,7 +955,7 @@ fn a_panicking_replay_does_not_leave_the_fetch_waiting() {
                 let window = moon_core::db::tuner::ticks::model_window(&deal, 0, i64::MAX)
                     .expect("a window");
                 fetched.tapes.insert(
-                    deal.report_uid,
+                    deal.key(),
                     (
                         vec![tick; 10],
                         moon_core::market::trade_replay::Coverage::none(),
@@ -986,6 +987,27 @@ fn a_panicking_replay_does_not_leave_the_fetch_waiting() {
         .recv_timeout(Duration::from_secs(10))
         .expect("the pass hung after its replay panicked");
     assert!(panicked, "the replay's panic reaches the caller");
+}
+
+/// Reordering two records with no report uid must not trigger a replay. Reassigning their
+/// tape addresses must, even when both sets of deals and addresses stay the same.
+#[test]
+fn readiness_pairs_tape_addresses_with_their_record_when_report_uids_are_absent() {
+    let mut first = deal(0, 1, 1);
+    first.record_id = 91;
+    let mut second = first.clone();
+    second.record_id = 92;
+    second.coin = "XBETA".into();
+    let alpha = address();
+    let mut beta = address();
+    Arc::make_mut(&mut beta).market = "XBETA".into();
+    let mut rows = [(first, Some(alpha)), (second, Some(beta))];
+    let signature = super::group_signature(&rows);
+    rows.reverse();
+    assert_eq!(super::group_signature(&rows), signature);
+    let [first, second] = &mut rows;
+    std::mem::swap(&mut first.1, &mut second.1);
+    assert_ne!(super::group_signature(&rows), signature);
 }
 
 /// A report move that adds one deal to strategy A recounts A alone; B keeps its count, and a
@@ -1194,6 +1216,40 @@ fn the_pipeline_reports_unsettled_reads() {
     assert_eq!(deadlines.len(), 1);
     assert!(!deadlines[0].2, "not settled");
     assert!(deadlines[0].1.is_some_and(|at| at <= 5_000), "retried soon");
+}
+
+/// A completed read for one record cannot settle another record on the same core, even if a
+/// normal report uid with that second record's number was also read.
+#[test]
+fn readiness_retries_an_unsettled_record_without_a_report_uid() {
+    let mut first = deal(0, 1, 1);
+    first.record_id = 91;
+    let mut second = first.clone();
+    second.record_id = 92;
+    let reported = deal(92, 1, 1);
+    let settled = HashSet::from([first.key(), reported.key()]);
+    let rows = [first, second, reported]
+        .into_iter()
+        .map(|deal| (deal, Some(address())))
+        .collect();
+    let progress = ReadyProgress::default();
+    count_strategies(
+        vec![("1@1".into(), rows)],
+        |targets| Fetched {
+            settled: settled.clone(),
+            ..fake_fetch(targets)
+        },
+        fake_replay,
+        &progress,
+        limits(4),
+        0,
+        30,
+    )
+    .expect("not cancelled");
+    let deadlines = progress.drain_deadlines();
+    assert_eq!(deadlines.len(), 1);
+    assert!(!deadlines[0].2);
+    assert!(deadlines[0].1.is_some_and(|at| at <= 5_000));
 }
 
 /// A calibration move changes the signature of the groups on that core only, and makes the

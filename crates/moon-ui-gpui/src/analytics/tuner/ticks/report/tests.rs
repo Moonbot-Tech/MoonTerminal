@@ -24,6 +24,7 @@ fn synthetic_row(uid: i64) -> super::DealRow {
     super::DealRow {
         deal: Deal {
             report_uid: uid,
+            record_id: 0,
             core_uid: uid as u64 % 10,
             core_name: "CORE_A".into(),
             strategy_id: 1,

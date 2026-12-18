@@ -4,7 +4,7 @@
 //! booked — while the closed deals the axis replays stay what they were. A reload asked for by
 //! such a move would read the same deals, publish the same rows and replay nothing new. The
 //! closed deals' signature lets it see that before stages B and C: every field the report gives
-//! a deal — its identity `(core_uid, report_uid)`, stamps, prices, the entry order's creation,
+//! a deal — its core and tagged record identity, stamps, prices, the entry order's creation,
 //! kind, coin, side, sell reason, deltas, a hook's stated take, a strike's detect, its money —
 //! goes into it, so a same-uid correction of any model input or of the fact changes it. The
 //! order the rows come in does not.
@@ -48,7 +48,7 @@ pub(in crate::analytics::tuner) fn signature_of<'a>(
     deals: impl IntoIterator<Item = &'a Deal>,
 ) -> u64 {
     let mut closed: Vec<&Deal> = deals.into_iter().filter(|d| d.close_ms > 0).collect();
-    closed.sort_by_key(|d| (d.core_uid, d.report_uid));
+    closed.sort_by_key(|d| d.key());
     let mut hasher = DefaultHasher::new();
     closed.len().hash(&mut hasher);
     for deal in closed {

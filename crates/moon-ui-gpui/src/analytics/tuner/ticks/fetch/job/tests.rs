@@ -1,12 +1,13 @@
 // Explicit imports, never `use super::*`: the crate's views import `gpui::*`, whose own
 // `test` shadows the built-in attribute and makes `#[test]` expand recursively.
+use moon_core::db::tuner::ticks::DealId::ReportUid;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use super::super::super::state::TapeStatus;
 use super::{
     ClusterKey, MAX_CONTINUATIONS, MAX_IN_FLIGHT, continues, pick_cluster, pick_dispatchable,
-    retain_flight, retry_wait, rows_leaving_total, soonest_venue_wait, split_by_key,
+    retain_flight, retry_wait, soonest_venue_wait, split_by_key,
 };
 use moon_core::market::trade_replay::TickStatus;
 
@@ -357,16 +358,19 @@ fn cancelling_autoload_clears_the_batch_and_signals_walks() {
         done: 1,
         ..Default::default()
     };
-    state.finished.push((1, Instant::now()));
+    state.finished.push(((1, ReportUid(1)), Instant::now()));
     state.in_flight.push(super::InFlight {
         id: 7,
-        uids: vec![1, 2],
+        uids: vec![(1, ReportUid(1)), (1, ReportUid(2))],
         market: "SYN".into(),
         exchange_key: "synthetic".into(),
         cancel: cancel.clone(),
     });
     assert!(state.working());
-    assert_eq!(state.drop_autoload(), vec![1, 2]);
+    assert_eq!(
+        state.drop_autoload(),
+        vec![(1, ReportUid(1)), (1, ReportUid(2))]
+    );
     assert!(!state.working());
     assert!(cancel.load(Ordering::Relaxed));
     assert!(state.in_flight.is_empty());
@@ -388,13 +392,33 @@ fn a_returning_walk_removes_only_its_own_flight() {
     assert!(booked.is_empty());
 }
 
-/// An id already filed, or named twice across the dropped lists, leaves the batch total once.
+/// Stop cancels every outstanding request, including a new version of an already filed id.
+/// The completed count is left intact even if a flight repeats one of the dropped keys.
 #[test]
 fn a_filed_row_is_not_subtracted_from_the_total_again() {
-    let done = HashSet::from([1]);
-    assert_eq!(rows_leaving_total(&[1, 2, 2, 3], &done), 2);
-    assert_eq!(rows_leaving_total(&[1], &done), 0);
-    assert_eq!(rows_leaving_total(&[], &done), 0);
+    let key = (1, ReportUid(1));
+    for dropped in [
+        vec![key, (1, ReportUid(2)), (1, ReportUid(2)), (1, ReportUid(3))],
+        vec![key],
+        vec![key, (2, ReportUid(1))],
+        vec![],
+    ] {
+        let mut state = super::State {
+            done: 1,
+            total: 1 + dropped.len(),
+            finished: vec![(key, Instant::now())],
+            ..Default::default()
+        };
+        state.in_flight.push(super::InFlight {
+            id: 1,
+            uids: dropped.clone(),
+            market: "XALPHA".into(),
+            exchange_key: "EX-XX".into(),
+            cancel: Default::default(),
+        });
+        assert_eq!(state.drop_autoload(), dropped);
+        assert_eq!((state.done, state.total), (1, 1));
+    }
 }
 
 /// Naming a later host, or a wait while a walk is still out, would tell the user the next
@@ -428,12 +452,12 @@ fn the_caption_wait_is_the_soonest_idle_host() {
 }
 
 /// Build the smallest answered row that still has an independently checkable identity.
-fn answer(uid: i64) -> super::super::super::state::DealRow {
+fn answer(uid: i64) -> super::FetchAnswer {
     let deal = moon_core::db::tuner::ticks::Deal {
         report_uid: uid,
         ..super::super::tests::synthetic_deal()
     };
-    super::super::super::state::DealRow {
+    let row = super::super::super::state::DealRow {
         deal,
         tape: TapeStatus::Missing,
         verdict: None,
@@ -441,6 +465,12 @@ fn answer(uid: i64) -> super::super::super::state::DealRow {
         ticks: None,
         entry_line: None,
         held: None,
+    };
+    super::FetchAnswer {
+        row,
+        report_hook_depth: None,
+        model: Default::default(),
+        sample: super::super::super::signature::SamplePolicy::current(),
     }
 }
 
@@ -457,7 +487,10 @@ fn one_cluster_event_carries_every_answer_in_order() {
     let super::JobEvent::Rows(rows) = rx.recv().unwrap() else {
         panic!("expected a batched row event");
     };
-    let ids: Vec<_> = rows.iter().map(|row| row.deal.report_uid).collect();
+    let ids: Vec<_> = rows
+        .iter()
+        .map(|answer| answer.row.deal.report_uid)
+        .collect();
     assert_eq!(ids, [1, 2, 3]);
     assert!(rx.try_recv().is_err(), "one cluster costs one event");
 }
@@ -472,7 +505,7 @@ fn final_answers_arrive_before_the_job_goes_idle() {
     };
     state.in_flight.push(super::InFlight {
         id: 7,
-        uids: vec![1],
+        uids: vec![(1, ReportUid(1))],
         market: "XALPHAUSDT".into(),
         exchange_key: "synthetic".into(),
         cancel: Default::default(),
@@ -512,4 +545,42 @@ fn bench_cluster_answer_batching_day() {
         "[bench] tuner answer channel events=100000 -> 1 rows=100000 send median={:.6} ms",
         samples[2]
     );
+}
+
+/// A long autoload can outlive a clock correction or a market remap. A finished request for
+/// the old window must not silence the corrected one, or a different core's matching number.
+#[test]
+fn one_walk_per_version_of_a_report_record() {
+    let mut state = super::State::default();
+    let mut deal = super::super::tests::synthetic_deal();
+    let mut address = super::RowAddress {
+        core_uid: deal.core_uid,
+        venue: None,
+        exchange_key: "EX-XX".into(),
+        market: "XALPHA".into(),
+        btc_market: None,
+    };
+    assert!(state.admit(&deal, &address));
+    deal.pnl_pct = !deal.pnl_pct;
+    assert!(!state.admit(&deal, &address), "two units, one walk");
+    deal.close_ms += 1;
+    assert!(state.admit(&deal, &address));
+    assert!(!state.admit(&deal, &address));
+    address.market = "XBETA".into();
+    assert!(state.admit(&deal, &address));
+    deal.deltas.d5s += 0.1;
+    assert!(state.admit(&deal, &address));
+    deal.corridor = Some((1.0, 2.0));
+    assert!(state.admit(&deal, &address));
+    let uid = deal.report_uid;
+    deal.report_uid = 0;
+    deal.record_id = uid;
+    assert!(
+        state.admit(&deal, &address),
+        "local and report numbers differ"
+    );
+    deal.core_uid += 1;
+    address.core_uid = deal.core_uid;
+    assert!(state.admit(&deal, &address));
+    assert!(!state.admit(&deal, &address));
 }

@@ -7,6 +7,7 @@ fn row(tape: TapeStatus) -> DealRow {
     DealRow {
         deal: Deal {
             report_uid: 1,
+            record_id: 0,
             core_uid: 1,
             core_name: String::new(),
             strategy_id: 1,

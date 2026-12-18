@@ -38,7 +38,7 @@ pub(in crate::analytics::tuner) use load::{Fetched, PassReads, fetch_batch, repl
 // The readiness bench times the reads and the model apart and runs the auto-pick itself.
 #[cfg(test)]
 pub(in crate::analytics::tuner) use load::{archived_lines, calibrate_lags, replay_timing};
-use state::DealRow;
+use state::{DealId, DealKey, DealRow};
 pub(in crate::analytics::tuner) use summary::readiness_refusal;
 #[cfg(test)]
 pub(in crate::analytics::tuner) use tape::{PackedTape, PendingDeal, prepare_sample};
@@ -160,9 +160,10 @@ impl AnalyticsView {
                             // against.
                             let order = view.ticks.order.as_ref()?;
                             let row = view.ticks.data.data()?.rows.get(*order.order.get(ix)?)?;
-                            let selected = view.ticks.trade.open
-                                && view.ticks.trade.uid == Some(row.deal.report_uid);
-                            let plan = PlanCell::of(&view.ticks, row.deal.report_uid);
+                            let key = row.deal.key();
+                            let selected =
+                                view.ticks.trade.open && view.ticks.trade.selected == Some(key);
+                            let plan = PlanCell::of(&view.ticks, key);
                             Some(deal_row(
                                 row,
                                 selected,
@@ -362,10 +363,10 @@ impl AnalyticsView {
     /// reason.
     ///
     /// Args:
-    ///     report_uid: The row's `ReportUID` — the core's own key for the trade, not the replica's row id.
+    ///     key: The clicked core and the report or replica identity of its trade.
     ///     cx: View context.
-    fn open_deal_window(&mut self, report_uid: i64, cx: &mut Context<Self>) {
-        let Some((target, axis)) = self.deal_target(report_uid) else {
+    fn open_deal_window(&mut self, key: DealKey, cx: &mut Context<Self>) {
+        let Some((target, axis)) = self.deal_target(key) else {
             return;
         };
         crate::trade_window::open_record::open_trade_record(&self.backend, axis, target, cx);
@@ -376,37 +377,13 @@ impl AnalyticsView {
     /// has no address.
     fn deal_target(
         &self,
-        report_uid: i64,
+        key: DealKey,
     ) -> Option<(
         crate::trade_window::open_record::RecordTarget,
         moon_core::db::ReportAxis,
     )> {
-        let row = self
-            .ticks
-            .data
-            .data()
-            .and_then(|d| d.rows.iter().find(|r| r.deal.report_uid == report_uid))?;
-        let address = row.address.as_ref()?;
         let q = self.tuner_query_all();
-        // The window's neighbours are the core's other trades of this coin over the axis's
-        // period — the Query's bounds are true UTC and `to` is exclusive, as the filter's
-        // `date_to` is inclusive; one second either way on the neighbours is not a trade lost.
-        let filter = moon_core::db::ReportFilter {
-            core_uids: vec![row.deal.core_uid],
-            date_from: (q.from >= 0).then_some(q.from),
-            date_to: Some(q.to),
-            axis: q.axis.clone(),
-            ..moon_core::db::ReportFilter::default()
-        };
-        // By the core's ReportUID, not the replica's row id: the two are different counters, and
-        // `reportuid` is the one the deal table is keyed by.
-        let target = crate::trade_window::open_record::RecordTarget {
-            core: row.deal.core_uid,
-            coin: row.deal.coin.clone(),
-            record: crate::trade_window::open_record::RecordKey::ReportUid(report_uid),
-            market: address.market.clone(),
-            filter,
-        };
+        let target = record_target(&self.ticks, key, &q)?;
         Some((target, q.axis))
     }
 
@@ -621,6 +598,41 @@ fn column_title(col: &DealCol) -> String {
     }
 }
 
+/// Both trade views must open the exact row the user clicked. The same report uid can
+/// occur on another core, including after a refresh has removed the clicked row.
+fn record_target(
+    ticks: &state::TicksState,
+    key: DealKey,
+    query: &moon_core::db::analytics::Query,
+) -> Option<crate::trade_window::open_record::RecordTarget> {
+    use crate::trade_window::open_record::{RecordKey, RecordTarget};
+
+    let (row, address) = ticks.trade_source(key)?;
+    let (core, id) = key;
+    if !query.cores.is_empty() && !query.cores.contains(&core) {
+        return None;
+    }
+    // Keep the period displayed with these rows. Neighbours retain the existing inclusive
+    // upper bound, which admits the first second beyond the query's exclusive end.
+    let (from, to) = ticks.loaded_period.unwrap_or((query.from, query.to));
+    Some(RecordTarget {
+        core,
+        coin: row.deal.coin.clone(),
+        record: match id {
+            DealId::ReportUid(uid) => RecordKey::ReportUid(uid),
+            DealId::RecordId(record) => RecordKey::RecordId(record),
+        },
+        market: address.market.clone(),
+        filter: moon_core::db::ReportFilter {
+            core_uids: vec![core],
+            date_from: (from >= 0).then_some(from),
+            date_to: Some(to),
+            axis: query.axis.clone(),
+            ..Default::default()
+        },
+    })
+}
+
 /// What the plan column shows for one deal: the variant's `(money, per cent)` where it was
 /// scored, `None` in the outer slot while the variant is not scored at all.
 #[derive(Clone, Copy)]
@@ -628,12 +640,12 @@ struct PlanCell(Option<Option<(f64, f64)>>);
 
 impl PlanCell {
     /// The deal's plan under the variant, from the state the column was scored into.
-    fn of(state: &state::TicksState, uid: i64) -> Self {
+    fn of(state: &state::TicksState, key: DealKey) -> Self {
         Self(
             state
                 .var_stats
                 .as_ref()
-                .map(|_| state.plan.get(&uid).copied()),
+                .map(|_| state.plan.get(&key).copied()),
         )
     }
 
@@ -1121,14 +1133,14 @@ fn model_glyph(verdict: Option<moon_core::db::tuner::ticks::Verdict>) -> String 
 
 /// One deal row. A click shows it in the trade pane, while the pane is open; a double-click
 /// opens the trade window on it, as a Report row does.
-type DealAction = std::rc::Rc<dyn Fn(i64, &ClickEvent, &mut Window, &mut App)>;
+type DealAction = std::rc::Rc<dyn Fn(DealKey, &ClickEvent, &mut Window, &mut App)>;
 
 /// Keep row interactions outside the layout builder so probes exercise the same cell tree.
 fn deal_action(view: WeakEntity<AnalyticsView>) -> DealAction {
-    std::rc::Rc::new(move |uid, ev, _, app| {
+    std::rc::Rc::new(move |key, ev, _, app| {
         let _ = view.update(app, |this, cx| match ev.click_count() {
-            1 => this.ticks_select_deal(uid, cx),
-            _ => this.open_deal_window(uid, cx),
+            1 => this.ticks_select_deal(key, cx),
+            _ => this.open_deal_window(key, cx),
         });
     })
 }
@@ -1148,6 +1160,11 @@ fn deal_row(
     cx: &App,
 ) -> AnyElement {
     let d = &row.deal;
+    let identity @ (core, id) = d.key();
+    let (source, uid) = match id {
+        DealId::ReportUid(uid) => ("report", uid),
+        DealId::RecordId(record) => ("record", record),
+    };
     let why = why::DealWhy::display_of_with(row, admission, reading);
     let tape_why = if row.tape == state::TapeStatus::Covered {
         why::DealWhy::tape_of_with(row, admission)
@@ -1164,13 +1181,12 @@ fn deal_row(
             el.font_family(design::ui_font())
         };
         let key = col.key;
-        let uid = d.report_uid;
         let el = el
-            .debug_selector(move || format!("an-ticks-cell-{key}-{uid}"))
+            .debug_selector(move || format!("an-ticks-cell-{key}-{core}-{source}-{uid}"))
             .child(
                 div()
                     .truncate()
-                    .debug_selector(move || format!("an-ticks-text-{key}-{uid}"))
+                    .debug_selector(move || format!("an-ticks-text-{key}-{core}-{source}-{uid}"))
                     .child(text),
             );
         if col.key == COL_TAPE || col.key == COL_WHY || (col.key == COL_MODEL && verdict.is_some())
@@ -1180,8 +1196,7 @@ fn deal_row(
             let covered = row.tape == state::TapeStatus::Covered;
             return el
                 .id(SharedString::from(format!(
-                    "an-ticks-{}-{}",
-                    col.key, d.report_uid
+                    "an-ticks-{key}-{core}-{source}-{uid}"
                 )))
                 .tooltip(move |window, cx| {
                     let text = if tape {
@@ -1204,8 +1219,7 @@ fn deal_row(
         match tip {
             Some(tip) if !tip.is_empty() => el
                 .id(SharedString::from(format!(
-                    "an-ticks-{}-{}",
-                    col.key, d.report_uid
+                    "an-ticks-{key}-{core}-{source}-{uid}"
                 )))
                 .tooltip(crate::panels::common::text_tooltip(tip))
                 .into_any_element(),
@@ -1219,11 +1233,10 @@ fn deal_row(
     // empty on every row and is not drawn.
     let show_plan = plan.0.is_some();
     let mut el = h_flex()
-        .id(SharedString::from(format!("an-tickrow-{}", d.report_uid)))
-        .debug_selector({
-            let uid = d.report_uid;
-            move || format!("an-tickrow-{uid}")
-        })
+        .id(SharedString::from(format!(
+            "an-tickrow-{core}-{source}-{uid}"
+        )))
+        .debug_selector(move || format!("an-tickrow-{core}-{source}-{uid}"))
         .w_full()
         .h(px(row_h))
         .px(design::ui_px(cx, DEAL_ROW_PAD_X))
@@ -1319,9 +1332,8 @@ fn deal_row(
         };
         el = el.child(cell(col, value, color, tip));
     }
-    let uid = d.report_uid;
     el = el
         .hover(move |s| s.bg(moon_alpha(p.panel_high, 0.9)))
-        .on_click(move |ev, window, app| action(uid, ev, window, app));
+        .on_click(move |ev, window, app| action(identity, ev, window, app));
     el.into_any_element()
 }

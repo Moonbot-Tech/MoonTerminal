@@ -1,5 +1,5 @@
 use super::super::columns::{COL_HELD, COL_MODEL, COL_PROFIT, COL_RESULT, COL_TAPE, COL_TIME};
-use super::super::state::{DealRow, TapeStatus, TicksData, TicksState};
+use super::super::state::{DealId, DealKey, DealRow, TapeStatus, TicksData, TicksState};
 use super::{order_for, paint_fixed, result_pct};
 use crate::analytics::tuner::ticks::tail::Admission;
 use moon_core::db::tuner::ticks::{Deal, Deltas, Verdict};
@@ -97,9 +97,9 @@ fn unpublished_rows_are_offered_by_reload_and_marked_fetching() {
     assert!(!row.autoload_ready_at(215_999_999));
     assert!(row.autoload_ready_at(216_000_000));
     assert!(row.autoload_ready_at(216_000_001));
-    let uid = row.deal.report_uid;
+    let key = row.deal.key();
     assert_eq!(state.data.data().unwrap().fetchable_at(1000, 60).count(), 1);
-    state.edit_rows([(uid, RowEdit::MarkFetching)]);
+    state.edit_rows([(key, RowEdit::MarkFetching)]);
     assert_eq!(
         state.data.data().unwrap().rows[0].tape,
         TapeStatus::Fetching
@@ -142,7 +142,7 @@ fn covered_short_tails_are_fetchable_only_while_a_source_can_extend_them() {
     assert!(
         super::super::tail::fillable_at(
             row.address.as_ref().unwrap(),
-            row.deal.report_uid,
+            row.deal.key(),
             row.deal.close_ms,
             30_000,
             now
@@ -236,15 +236,23 @@ fn a_short_tail_progress_mark_restores_covered_on_cancel_and_reload() {
     let mut state = state();
     let trail = i64::from(super::super::tail::effective_s()) * 1_000 - 1;
     state.data.data_mut().unwrap().rows[1].held = Some((30_000, trail));
-    state.edit_rows([(2, RowEdit::MarkFetching), (1, RowEdit::MarkFetching)]);
+    let first = (1, DealId::ReportUid(1));
+    let second = (1, DealId::ReportUid(2));
+    state.edit_rows([
+        (second, RowEdit::MarkFetching),
+        (first, RowEdit::MarkFetching),
+    ]);
     assert_eq!(
         state.data.data().unwrap().rows[1].tape,
         TapeStatus::Fetching
     );
-    state.edit_rows([(2, RowEdit::UnmarkFetching), (1, RowEdit::UnmarkFetching)]);
+    state.edit_rows([
+        (second, RowEdit::UnmarkFetching),
+        (first, RowEdit::UnmarkFetching),
+    ]);
     assert_eq!(state.data.data().unwrap().rows[1].tape, TapeStatus::Covered);
     assert_eq!(state.data.data().unwrap().rows[0].tape, TapeStatus::Missing);
-    state.edit_rows([(2, RowEdit::MarkFetching)]);
+    state.edit_rows([(second, RowEdit::MarkFetching)]);
     state.invalidate_for_axis();
     assert_eq!(state.data.data().unwrap().rows[1].tape, TapeStatus::Covered);
     assert_eq!(
@@ -275,6 +283,7 @@ fn a_stale_covered_read_cannot_reopen_a_refused_short_tail() {
 fn deal(uid: i64, buy_ms: i64, buy: f64, sell: f64, short: bool) -> Deal {
     Deal {
         report_uid: uid,
+        record_id: 0,
         core_uid: 1,
         core_name: String::new(),
         strategy_id: 1,
@@ -405,6 +414,32 @@ fn uids(state: &mut TicksState) -> Vec<i64> {
         .iter()
         .map(|&i| rows[i])
         .collect()
+}
+
+/// Equal report uids must neither share their plan cells nor compare as the same deal.
+#[test]
+fn plan_and_sort_keep_each_cores_result() {
+    use super::super::PlanCell;
+    use super::super::columns::COL_PLAN;
+
+    let mut state = state();
+    let data = state.data.data_mut().unwrap();
+    for (i, core) in [1, 2, 3].into_iter().enumerate() {
+        let deal = &mut data.rows[i].deal;
+        deal.core_uid = core;
+        deal.report_uid = 7;
+    }
+    data.rebuild_row_index();
+    let first = (1, DealId::ReportUid(7));
+    let second = (2, DealId::ReportUid(7));
+    let third = (3, DealId::ReportUid(7));
+    state.plan = [(first, (4.0, 8.0)), (third, (-1.0, -2.0))].into();
+    state.var_stats = Some(Default::default());
+    state.sort = Some((COL_PLAN.to_string(), false));
+    assert_eq!(order_for(&mut state, 60, 0), [1, 2, 0]);
+    assert_eq!(PlanCell::of(&state, first).0, Some(Some((4.0, 8.0))));
+    assert_eq!(PlanCell::of(&state, second).0, Some(None));
+    assert_eq!(PlanCell::of(&state, third).0, Some(Some((-1.0, -2.0))));
 }
 
 #[test]
@@ -919,12 +954,41 @@ fn a_reload_carries_only_the_trade_it_judged() {
     assert!(!super::super::load::carryable(&before, &other));
 }
 
+/// Report ids are local to a core. The answer for the first row must not fall on the last row
+/// with the same id, even when both were missing and the replay finishes out of order.
+#[test]
+fn replay_keeps_equal_report_ids_on_separate_cores() {
+    let mut state = state();
+    let data = state.data.data_mut().unwrap();
+    let first = data.rows[0].clone();
+    let mut second = first.clone();
+    second.deal.core_uid = 2;
+    second.deal.coin = "XBETA".into();
+    data.rows = vec![first.clone(), second.clone()].into();
+    data.rebuild_row_index();
+    let mut answer = first;
+    answer.tape = TapeStatus::Covered;
+    answer.held = Some((10_000, 70_000));
+    state.update_rows(vec![answer], false);
+    let rows = &state.data.data().unwrap().rows;
+    assert_eq!(rows[0].tape, TapeStatus::Covered);
+    assert_eq!(rows[0].held, Some((10_000, 70_000)));
+    assert_eq!(rows[1].tape, TapeStatus::Missing);
+    assert_eq!(rows[1].held, second.held);
+    second.tape = TapeStatus::Refused(TickStatus::NoRoute);
+    state.update_rows(vec![second], false);
+    let rows = &state.data.data().unwrap().rows;
+    assert_eq!(rows[1].tape, TapeStatus::Refused(TickStatus::NoRoute));
+    assert_eq!(rows[0].tape, TapeStatus::Covered);
+}
+
 /// The fetch job's words on a hop land in order and in one pass: a mark, then that row's
 /// answer, leaves the answer; a stop unmarks only what is still fetching; a row not in the
 /// table is skipped.
 #[test]
 fn the_fetch_edits_land_in_order_in_one_pass() {
     use super::super::state::RowEdit;
+    use moon_core::db::tuner::ticks::DealId::ReportUid;
     let mut state = state();
     let answer = DealRow {
         deal: deal(1, 3_000, 100.0, 101.0, false),
@@ -935,12 +999,12 @@ fn the_fetch_edits_land_in_order_in_one_pass() {
         entry_line: None,
         held: Some((60_000, 60_000)),
     };
-    state.edit_rows([
-        (1, RowEdit::MarkFetching),
-        (1, RowEdit::Replay(Box::new(answer))),
-        (2, RowEdit::UnmarkFetching),
-        (99, RowEdit::MarkFetching),
-    ]);
+    assert!(state.edit_rows([
+        ((1, ReportUid(1)), RowEdit::MarkFetching),
+        ((1, ReportUid(1)), RowEdit::Replay(Box::new(answer), None)),
+        ((1, ReportUid(2)), RowEdit::UnmarkFetching),
+        ((1, ReportUid(99)), RowEdit::MarkFetching),
+    ]));
     let data = state.data.data().expect("data");
     let row = |uid: i64| {
         data.rows
@@ -1391,11 +1455,11 @@ fn scale_probe_ticks_render_passes() {
             std::hint::black_box(super::super::delta_summary::delta_summary(&data.rows));
         });
         let clone = time_ms(10, || {
-            let judged: std::collections::HashMap<i64, DealRow> = data
+            let judged: std::collections::HashMap<DealKey, DealRow> = data
                 .rows
                 .iter()
                 .filter(|r| matches!(r.tape, TapeStatus::Covered | TapeStatus::Refused(_)))
-                .map(|r| (r.deal.report_uid, r.clone()))
+                .map(|r| (r.deal.key(), r.clone()))
                 .collect();
             std::hint::black_box(judged);
         });
@@ -1470,5 +1534,46 @@ fn scale_probe_ticks_render_passes() {
         println!(
             "[probe] n={n} readiness={readiness:.3}ms cached_population={cached:.6}ms cached_deltas={cached_deltas:.6}ms"
         );
+    }
+}
+
+/// Late walks can arrive after a reload changed the report but kept its number. The old
+/// verdict must neither claim the new row nor leave its progress mark stranded.
+#[test]
+fn a_delayed_fetch_cannot_overwrite_a_corrected_trade() {
+    use super::super::state::RowEdit;
+    for correction in 0..4 {
+        let mut state = state();
+        let data = state.data.data_mut().unwrap();
+        let mut old = data.rows[0].clone();
+        let key = old.deal.key();
+        let row = &mut data.rows[0];
+        match correction {
+            0 => row.deal.close_ms += 10,
+            1 => row.deal.is_short = !row.deal.is_short,
+            2 => row.deal.buy_price += 1.0,
+            _ => data.report_hook_depths = std::sync::Arc::new([(key, 3.0)].into()),
+        }
+        let held = row.held;
+        old.tape = TapeStatus::Covered;
+        old.held = Some((99_000, 99_000));
+        let snapshot = state.data.data().unwrap().clone();
+        let revision = state.rows_rev;
+        assert!(!state.edit_rows([(key, RowEdit::Replay(Box::new(old.clone()), None))]));
+        assert_eq!(
+            state.rows_rev, revision,
+            "a rejected answer cannot dirty the sort"
+        );
+        assert!(std::ptr::eq(
+            &snapshot.rows[0],
+            &state.data.data().unwrap().rows[0]
+        ));
+        assert!(!state.edit_rows([
+            (key, RowEdit::MarkFetching),
+            (key, RowEdit::Replay(Box::new(old), None)),
+        ]));
+        let actual = &state.data.data().unwrap().rows[0];
+        assert_eq!(actual.tape, TapeStatus::Missing);
+        assert_eq!(actual.held, held);
     }
 }

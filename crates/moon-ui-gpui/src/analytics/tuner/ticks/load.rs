@@ -23,7 +23,8 @@ use gpui::*;
 use super::super::super::AnalyticsView;
 use super::signature::{ReloadKey, SamplePolicy};
 use super::state::{
-    DealRow, NowValue, OwnValues, RowAddress, SearchStop, SettledMiss, TapeStatus, TicksData,
+    DealId, DealKey, DealRow, NowValue, OwnValues, RowAddress, SearchStop, SettledMiss, TapeStatus,
+    TicksData,
 };
 use super::tape;
 use super::unmodelled::{UnmodelledMap, unmodelled_map};
@@ -488,7 +489,7 @@ impl AnalyticsView {
                     same_scope,
                 );
                 let mut report_hook_depths = HashMap::new();
-                let mut carried: HashSet<i64> = HashSet::new();
+                let mut carried: HashSet<DealKey> = HashSet::new();
                 let rows: Vec<DealRow> = read
                     .deals
                     .into_iter()
@@ -498,7 +499,7 @@ impl AnalyticsView {
                             .cloned()
                             .flatten();
                         if let Some(depth) = deal.hook_depth_pct {
-                            report_hook_depths.insert(deal.report_uid, depth);
+                            report_hook_depths.insert(deal.key(), depth);
                         }
                         let before = reuse.lookup(&deal, address.as_deref()).cloned();
                         let mut row = DealRow {
@@ -515,7 +516,7 @@ impl AnalyticsView {
                             held: None,
                         };
                         if let Some(before) = before {
-                            carried.insert(row.deal.report_uid);
+                            carried.insert(row.deal.key());
                             row.take_replay(before);
                         }
                         row
@@ -525,18 +526,12 @@ impl AnalyticsView {
                 let mut kinds: Vec<String> = rows.iter().map(|r| r.deal.kind.clone()).collect();
                 kinds.sort();
                 kinds.dedup();
-                let row_index = Arc::new(
-                    rows.iter()
-                        .enumerate()
-                        .map(|(index, row)| (row.deal.report_uid, index))
-                        .collect(),
-                );
                 let mut data = TicksData {
                     all: read.all,
                     rows: rows.into(),
                     retained_min_s: sample.min_tail_s,
                     report_hook_depths: Arc::new(report_hook_depths),
-                    row_index,
+                    row_index: Default::default(),
                     without_ms: read.without_ms,
                     service: read.service,
                     untunable: read.untunable,
@@ -552,6 +547,7 @@ impl AnalyticsView {
                     spans: scope.spans,
                     integers: scope.integers,
                 };
+                data.rebuild_row_index();
                 data.retain_within_cap();
                 data.refresh_summary();
                 (data, carried, tape_rev)
@@ -562,8 +558,7 @@ impl AnalyticsView {
                 }
                 super::fetch::station::retain_rows(data.rows.iter().map(|row| {
                     (
-                        row.deal.core_uid,
-                        row.deal.report_uid,
+                        row.deal.key(),
                         row.address.as_deref().map(|address| {
                             (address.exchange_key.as_str(), address.market.as_str())
                         }),
@@ -632,13 +627,13 @@ impl AnalyticsView {
     /// Args:
     ///     req: The load generation this stage belongs to.
     ///     carried: The settings the rows stage B carried were judged under, and those rows'
-    ///         `reportuid`s, when it carried any: those rows are not read again. `None` reads
+    ///         core-aware keys, when it carried any: those rows are not read again. `None` reads
     ///         and replays every row.
     ///     key: What the load's rows were read from; in force once this stage has judged them.
     fn start_tape_stage(
         &mut self,
         req: u64,
-        carried: Option<(ModelSettings, Arc<HashSet<i64>>)>,
+        carried: Option<(ModelSettings, Arc<HashSet<DealKey>>)>,
         key: Option<ReloadKey>,
         cx: &mut Context<Self>,
     ) {
@@ -682,7 +677,7 @@ impl AnalyticsView {
             .filter(|r| {
                 let reused = carried
                     .as_ref()
-                    .is_some_and(|keys| keys.contains(&r.deal.report_uid));
+                    .is_some_and(|keys| keys.contains(&r.deal.key()));
                 if reused {
                     partial_cores.insert(r.deal.core_uid);
                 }
@@ -752,17 +747,11 @@ impl AnalyticsView {
                         // Read again behind the job's answer: no settled read speaks for them.
                         misses.retain(|uid, _| !late.contains(uid));
                         let traces = archived_lines(&rows);
-                        for row in rows
-                            .iter_mut()
-                            .filter(|r| late.contains(&r.deal.report_uid))
-                        {
+                        for row in rows.iter_mut().filter(|r| late.contains(&r.deal.key())) {
                             if moon_core::db::current_is_cancelled() {
                                 break;
                             }
-                            let lines = traces
-                                .get(&row.deal.report_uid)
-                                .cloned()
-                                .unwrap_or_default();
+                            let lines = traces.get(&row.deal.key()).cloned().unwrap_or_default();
                             replay_row(
                                 row,
                                 &defaults,
@@ -790,7 +779,7 @@ impl AnalyticsView {
                 // Every row this stage judged has its settled miss replaced by this stage's word.
                 let settled = Arc::make_mut(&mut this.ticks.settled);
                 for row in &rows {
-                    settled.remove(&row.deal.report_uid);
+                    settled.remove(&row.deal.key());
                 }
                 for (uid, (held, short_allowed, market)) in misses {
                     settled.insert(
@@ -893,9 +882,9 @@ fn replay_table(
 #[allow(clippy::too_many_arguments)]
 fn replay_chunked(
     rows: Vec<DealRow>,
-    traces: HashMap<i64, ArchivedLines>,
+    traces: HashMap<DealKey, ArchivedLines>,
     budget: TapeBudget,
-    held: impl FnMut(&[DealRow]) -> (HashMap<i64, HeldTape>, HashSet<i64>),
+    held: impl FnMut(&[DealRow]) -> (HashMap<DealKey, HeldTape>, HashSet<DealKey>),
     defaults: &HashMap<String, f64>,
     model: ModelSettings,
     klines: Option<&KlineCache>,
@@ -914,11 +903,11 @@ fn replay_chunked(
             reads,
             &mut |row, short_allowed| {
                 if row.tape == TapeStatus::Missing
-                    && settled.contains(&row.deal.report_uid)
+                    && settled.contains(&row.deal.key())
                     && let Some(address) = row.address.as_ref()
                 {
                     misses.insert(
-                        row.deal.report_uid,
+                        row.deal.key(),
                         (
                             row.held,
                             short_allowed.unwrap_or(false),
@@ -936,10 +925,10 @@ fn replay_chunked(
     (rows, misses)
 }
 
-/// The rows a stage left missing off a settled held read, by `reportuid`: the held coverage
-/// read, whether the short tail was admitted, and the `(exchange key, market, venue)` asked.
+/// The held coverage, short-tail decision and requested market of each settled miss.
+/// Local record numbers and report UIDs stay distinct even on the same core.
 type Misses = HashMap<
-    i64,
+    DealKey,
     (
         Option<(i64, i64)>,
         bool,
@@ -972,15 +961,15 @@ impl TapeBudget {
 ///
 /// Args:
 ///     rows: The rows to replay, each with its address, still without tape.
-///     traces: Every row's archived lines, by `reportuid`.
+///     traces: Every row's archived lines, by core and report id.
 ///     budget: The chunk cut.
-///     held: Asks the held tape of a chunk; returns the answers and the settled `reportuid`s.
+///     held: Asks the held tape of a chunk; returns the answers and the settled deal keys.
 ///     replay: Replays a fetched chunk.
 pub(in crate::analytics::tuner) fn replay_bounded(
     rows: Vec<DealRow>,
-    mut traces: HashMap<i64, ArchivedLines>,
+    mut traces: HashMap<DealKey, ArchivedLines>,
     budget: TapeBudget,
-    mut held: impl FnMut(&[DealRow]) -> (HashMap<i64, HeldTape>, HashSet<i64>),
+    mut held: impl FnMut(&[DealRow]) -> (HashMap<DealKey, HeldTape>, HashSet<DealKey>),
     mut replay: impl FnMut(Fetched) -> Vec<DealRow>,
 ) -> Vec<DealRow> {
     let mut out = Vec::with_capacity(rows.len());
@@ -1000,8 +989,8 @@ pub(in crate::analytics::tuner) fn replay_bounded(
                 .map(|(ticks, _, _)| ticks.len() * std::mem::size_of::<Tick>())
                 .sum::<usize>();
             for row in &chunk {
-                if let Some(lines) = traces.remove(&row.deal.report_uid) {
-                    pending.traces.insert(row.deal.report_uid, lines);
+                if let Some(lines) = traces.remove(&row.deal.key()) {
+                    pending.traces.insert(row.deal.key(), lines);
                 }
             }
             pending.rows.extend(chunk);
@@ -1034,14 +1023,14 @@ impl PassReads {
 }
 
 /// What a batch's replay reads before the model runs: the rows, still without their tape,
-/// each one's held tape by report uid and each one's archived lines, and the rows whose held
-/// read read every stretch it needed (`TickAnswer::settled`).
+/// each one's held tape and archived lines by deal key, and the rows whose held
+/// read covered every stretch it needed (`TickAnswer::settled`).
 #[derive(Default)]
 pub(in crate::analytics::tuner) struct Fetched {
     pub(in crate::analytics::tuner) rows: Vec<DealRow>,
-    pub(in crate::analytics::tuner) tapes: HashMap<i64, HeldTape>,
-    pub(in crate::analytics::tuner) traces: HashMap<i64, ArchivedLines>,
-    pub(in crate::analytics::tuner) settled: HashSet<i64>,
+    pub(in crate::analytics::tuner) tapes: HashMap<DealKey, HeldTape>,
+    pub(in crate::analytics::tuner) traces: HashMap<DealKey, ArchivedLines>,
+    pub(in crate::analytics::tuner) settled: HashSet<DealKey>,
 }
 
 /// A batch's reads before the model: the held tape of every target asked in one batch, then
@@ -1150,8 +1139,8 @@ fn replay_fetched_with(
         if moon_core::db::current_is_cancelled() {
             break;
         }
-        let lines = traces.remove(&row.deal.report_uid).unwrap_or_default();
-        let tape = tapes.remove(&row.deal.report_uid);
+        let lines = traces.remove(&row.deal.key()).unwrap_or_default();
+        let tape = tapes.remove(&row.deal.key());
         let answered = tape.is_some();
         let short_allowed = replay_row_with(row, defaults, model, lines, tape, klines, reads);
         // Said at load, not after a walk: a row the venue cannot serve is not
@@ -1174,10 +1163,13 @@ fn replay_fetched_with(
 /// The held tape of every addressed row, asked from the worker in one batch and collected in
 /// order, and the rows whose answer read every stretch it needed. A query the worker did not
 /// answer in time, or one cancelled by a scope change, is absent.
-fn held_tapes(rows: &[DealRow], long_position_ms: i64) -> (HashMap<i64, HeldTape>, HashSet<i64>) {
+fn held_tapes(
+    rows: &[DealRow],
+    long_position_ms: i64,
+) -> (HashMap<DealKey, HeldTape>, HashSet<DealKey>) {
     let deadline = std::time::Instant::now() + HELD_ANSWER_WAIT;
     let asked: Vec<(
-        i64,
+        DealKey,
         mpsc::Receiver<moon_core::market::trade_replay::TickAnswer>,
         ReplayWindow,
     )> = rows
@@ -1185,7 +1177,7 @@ fn held_tapes(rows: &[DealRow], long_position_ms: i64) -> (HashMap<i64, HeldTape
         .take_while(|_| !moon_core::db::current_is_cancelled())
         .filter_map(|row| {
             let (rx, window) = ask_held(row.address.as_deref()?, &row.deal, long_position_ms)?;
-            Some((row.deal.report_uid, rx, window))
+            Some((row.deal.key(), rx, window))
         })
         .collect();
     let asked_n = asked.len();
@@ -1413,13 +1405,15 @@ impl ArchivedLines {
     }
 }
 
-/// The archived lines of every deal, read once per core.
-pub(in crate::analytics::tuner) fn archived_lines(rows: &[DealRow]) -> HashMap<i64, ArchivedLines> {
+/// Read archived lines once per core and keep that core in each key when the results merge.
+pub(in crate::analytics::tuner) fn archived_lines(
+    rows: &[DealRow],
+) -> HashMap<DealKey, ArchivedLines> {
     let mut by_core: HashMap<u64, Vec<i64>> = HashMap::new();
     if moon_core::db::current_is_cancelled() {
         return HashMap::new();
     }
-    for row in rows {
+    for row in rows.iter().filter(|row| row.deal.report_uid != 0) {
         by_core
             .entry(row.deal.core_uid)
             .or_default()
@@ -1434,7 +1428,7 @@ pub(in crate::analytics::tuner) fn archived_lines(rows: &[DealRow]) -> HashMap<i
             continue;
         };
         for (uid, entry) in entries {
-            out.insert(uid, ArchivedLines::of(&entry));
+            out.insert((core, DealId::ReportUid(uid)), ArchivedLines::of(&entry));
         }
     }
     out
@@ -1558,7 +1552,7 @@ pub(super) fn replay_row_with(
     // What must be covered is the model's own rule (`required_spans`), not the whole margin.
     let short_allowed = short_allowed(
         &address,
-        row.deal.report_uid,
+        row.deal.key(),
         window.close_ms,
         row.held,
         super::tail::current_s(),
@@ -1704,7 +1698,7 @@ fn held_sides(
 /// short-tail floor and no enabled source can still extend it (`tail::fillable_at`).
 fn short_allowed(
     address: &RowAddress,
-    uid: i64,
+    key: DealKey,
     close_ms: i64,
     held: Option<(i64, i64)>,
     min_tail_s: u32,
@@ -1713,7 +1707,7 @@ fn short_allowed(
     held.is_some_and(|(_, trail)| trail < moon_core::db::tuner::ticks::tail::floor_ms(min_tail_s))
         && !super::tail::fillable_at(
             address,
-            uid,
+            key,
             close_ms,
             held.map_or(0, |(_, trail)| trail),
             now_ms,
@@ -1748,7 +1742,7 @@ pub(super) fn miss_holds(
         && unservable_status(address, deal, admission.now_ms).is_none()
         && short_allowed(
             address,
-            deal.report_uid,
+            deal.key(),
             window.close_ms,
             miss.held,
             miss.sample.min_tail_s,
@@ -1761,14 +1755,14 @@ pub(super) fn miss_holds(
 /// address waits on no clock; one without a settled miss cannot be vouched for.
 fn missing_still_holds(
     row: &DealRow,
-    settled: &HashMap<i64, SettledMiss>,
+    settled: &HashMap<DealKey, SettledMiss>,
     admission: &super::tail::Admission,
 ) -> bool {
     let Some(address) = row.address.as_deref() else {
         return true;
     };
     settled
-        .get(&row.deal.report_uid)
+        .get(&row.deal.key())
         .is_some_and(|miss| miss_holds(row, miss, &row.deal, address, admission))
 }
 
@@ -1858,29 +1852,72 @@ fn tape_line(data: &TicksData) -> String {
 /// Compare report inputs before borrowing a prior verdict. A same-uid correction to the side,
 /// sizing, trigger or close reason also changes the replay even when both prices stay put.
 pub(super) fn carryable(before: &Deal, now: &Deal) -> bool {
-    before.report_uid == now.report_uid
-        && before.core_uid == now.core_uid
-        && before.strategy_id == now.strategy_id
-        && before.buy_ms == now.buy_ms
-        && before.close_ms == now.close_ms
-        && before.buy_price == now.buy_price
-        && before.sell_price == now.sell_price
-        && before.order_open_ms() == now.order_open_ms()
-        && before.kind == now.kind
-        && before.coin == now.coin
-        && before.is_short == now.is_short
+    same_trade(before, now)
         && before.spent == now.spent
         && before.sizing == now.sizing
         && before.pnl_pct == now.pnl_pct
-        && before.leverage == now.leverage
-        && before.sell_reason == now.sell_reason
         && before.fact_pnl == now.fact_pnl
         && before.profit == now.profit
-        && before.deltas == now.deltas
-        && before.corridor == now.corridor
-        && before.hook_stated_take_pct == now.hook_stated_take_pct
-        && before.drops_detect == now.drops_detect
-        && before.strike_detect == now.strike_detect
+}
+
+/// A fetch can come from the percent-based autoload while a card displays money. A change
+/// of display units is safe because the card keeps its own amounts when folding the answer.
+/// The reported Hook depth is checked separately, before the prepared depth is copied over.
+pub(super) fn same_trade(before: &Deal, now: &Deal) -> bool {
+    trade_inputs(before) == trade_inputs(now)
+}
+
+/// The same projection is compared on delivery and hashed at admission. Adding a trigger to
+/// just one side would either suppress a corrected request or accept a stale result.
+pub(super) fn trade_inputs(deal: &Deal) -> impl Eq + std::hash::Hash + '_ {
+    let d = deal.deltas;
+    (
+        deal.key(),
+        (
+            deal.record_id,
+            deal.strategy_id,
+            &deal.kind,
+            &deal.coin,
+            deal.is_short,
+        ),
+        (
+            deal.order_open_ms(),
+            deal.buy_ms,
+            deal.close_ms,
+            &deal.sell_reason,
+        ),
+        (
+            deal.buy_price.to_bits(),
+            deal.sell_price.to_bits(),
+            deal.leverage.map(f64::to_bits),
+        ),
+        deal.corridor
+            .map(|(down, up)| (down.to_bits(), up.to_bits())),
+        deal.hook_stated_take_pct.map(f64::to_bits),
+        deal.drops_detect
+            .map(|hit| (hit.x_price_delta_pct.to_bits(), hit.price_is_low)),
+        deal.strike_detect
+            .map(|hit| (hit.depth_pct.to_bits(), hit.trade_price.to_bits())),
+        [
+            d.d5s,
+            d.d1m,
+            d.d5m,
+            d.d15m,
+            d.d1h,
+            d.d3h,
+            d.d24h,
+            d.dmark,
+            d.pricebug,
+            d.btc1h,
+            d.btc5m,
+            d.btc1m,
+            d.market1h,
+            d.market24h,
+            d.pump1h,
+            d.dump1h,
+        ]
+        .map(f64::to_bits),
+    )
 }
 
 /// Time spent in the replay's per-row reads, summed over every thread — for the readiness

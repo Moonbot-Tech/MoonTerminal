@@ -88,6 +88,7 @@ fn sell_level_short_after_the_fact_sale_keeps_its_verdict() {
 fn ema_deal() -> Deal {
     Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 7,
         core_name: "CORE_A".into(),
         strategy_id: 42,
@@ -408,6 +409,7 @@ fn custom_ema_trigger_before_close_judged_despite_latency() {
 fn default_market_stop_routes_on_fire_and_prices_the_market_print() {
     let mut d = Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 7,
         core_name: String::new(),
         strategy_id: 42,

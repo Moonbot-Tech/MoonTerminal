@@ -26,18 +26,21 @@ use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
 use super::super::shared::collapse_caret;
+use super::state::DealKey;
 use crate::design;
 use crate::design::moon;
 use crate::trade_window::TradeWindowView;
+
+#[cfg(test)]
+mod tests;
 
 /// The pane's state, in `TicksState`.
 #[derive(Default)]
 pub(in crate::analytics::tuner) struct TradePane {
     /// Whether the pane is open; the layout remembers it (`TicksAxisLayout::trade_open`).
     pub(in crate::analytics::tuner) open: bool,
-    /// The deal the pane shows, by `ReportUID` — kept while the pane is folded, so opening it
-    /// again brings the same deal back.
-    pub(in crate::analytics::tuner) uid: Option<i64>,
+    /// Keep the core and deal identity across folds so reopening finds the same trade.
+    pub(super) selected: Option<DealKey>,
     /// The view drawing it: `None` while the deal resolves, and while the pane is folded — a
     /// folded pane holds no chart.
     view: Option<Entity<TradeWindowView>>,
@@ -49,6 +52,32 @@ pub(in crate::analytics::tuner) struct TradePane {
     model_seq: u64,
 }
 
+impl TradePane {
+    /// Invalidate outstanding reads and overlays before dropping the chart. Resetting the
+    /// counters to zero could let a previous reply match the next selection.
+    fn reset_view(&mut self) {
+        self.seq = self.seq.wrapping_add(1);
+        self.model_seq = self.model_seq.wrapping_add(1);
+        self.view = None;
+        self.missing = false;
+    }
+
+    /// A vanished deal cannot be reopened when the pane is unfolded.
+    pub(super) fn clear_selection(&mut self) {
+        self.selected = None;
+        self.reset_view();
+    }
+
+    /// Accept a different core's deal immediately and allow retrying a failed lookup.
+    fn select(&mut self, key: DealKey) -> bool {
+        if !self.open || (self.selected == Some(key) && !self.missing) {
+            return false;
+        }
+        self.selected = Some(key);
+        true
+    }
+}
+
 /// The pen of the variant's modelled trade: dashed — the fact keeps its solid lines.
 const VARIANT_PATTERN: f32 = SEG_PATTERN_DASH;
 
@@ -58,12 +87,10 @@ impl AnalyticsView {
     pub(in crate::analytics::tuner) fn ticks_toggle_trade_pane(&mut self, cx: &mut Context<Self>) {
         let pane = &mut self.ticks.trade;
         pane.open = !pane.open;
-        pane.seq = pane.seq.wrapping_add(1);
-        pane.model_seq = pane.model_seq.wrapping_add(1);
-        pane.view = None;
-        pane.missing = false;
-        if let Some(uid) = pane.uid.filter(|_| pane.open) {
-            self.ticks_show_deal(uid, cx);
+        if let Some(key) = pane.selected.filter(|_| pane.open) {
+            self.ticks_show_deal(key, cx);
+        } else {
+            pane.reset_view();
         }
         self.persist_ticks_settings(cx);
         cx.notify();
@@ -72,27 +99,22 @@ impl AnalyticsView {
     /// A click on a row: show that deal in the pane, while it is open. A folded pane ignores it.
     pub(in crate::analytics::tuner) fn ticks_select_deal(
         &mut self,
-        uid: i64,
+        key: DealKey,
         cx: &mut Context<Self>,
     ) {
-        let pane = &self.ticks.trade;
-        if !pane.open || (pane.uid == Some(uid) && (pane.view.is_some() || !pane.missing)) {
+        if self.ticks.trade_row(key).is_none() || !self.ticks.trade.select(key) {
             return;
         }
-        self.ticks.trade.uid = Some(uid);
-        self.ticks_show_deal(uid, cx);
+        self.ticks_show_deal(key, cx);
         cx.notify();
     }
 
     /// Resolve one deal off the replica and build the pane's view on it.
-    fn ticks_show_deal(&mut self, uid: i64, cx: &mut Context<Self>) {
+    fn ticks_show_deal(&mut self, key: DealKey, cx: &mut Context<Self>) {
         let pane = &mut self.ticks.trade;
-        pane.seq = pane.seq.wrapping_add(1);
-        pane.model_seq = pane.model_seq.wrapping_add(1);
-        pane.view = None;
-        pane.missing = false;
+        pane.reset_view();
         let seq = pane.seq;
-        let Some((target, axis)) = self.deal_target(uid) else {
+        let Some((target, axis)) = self.deal_target(key) else {
             self.ticks.trade.missing = true;
             return;
         };
@@ -137,11 +159,10 @@ impl AnalyticsView {
         let changes = self.ticks.variant_changes();
         let admission = super::tail::Admission::current();
         let job = self.ticks.data.data().and_then(|data| {
-            let uid = self.ticks.trade.uid?;
-            let row = data
-                .rows
-                .iter()
-                .find(|r| r.deal.report_uid == uid)
+            let key = self.ticks.trade.selected?;
+            let row = self
+                .ticks
+                .trade_row(key)
                 // The column's own rows: one on the fact's stop alone sits out a variant that
                 // moves that stop (`AnalyticsView::prepared_deals`).
                 .filter(|r| {
@@ -274,10 +295,10 @@ impl AnalyticsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let pane = &self.ticks.trade;
-        let body = match (&pane.view, pane.uid) {
+        let body = match (&pane.view, pane.selected) {
             (Some(view), _) => div().size_full().child(view.clone()).into_any_element(),
-            (None, uid) => {
-                let key = match uid {
+            (None, selected) => {
+                let key = match selected {
                     None => "analytics.ticks.trade_pick",
                     Some(_) if pane.missing => "analytics.ticks.trade_missing",
                     Some(_) => "analytics.ticks.trade_loading",

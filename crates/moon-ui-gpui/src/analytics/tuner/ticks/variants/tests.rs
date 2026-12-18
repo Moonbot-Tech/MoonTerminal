@@ -1,8 +1,84 @@
-//! Where a search's answer lands in В1.
+//! Variant scores and where a search's answer lands in В1.
 
 use std::collections::HashMap;
 
 use super::land_answer;
+
+/// One core's copy of report uid 7 with its own strategy's exit target.
+fn prepared_on(core: u64, take: &str) -> super::PreparedDeal {
+    use moon_core::feed::types::{Side, Tick};
+    use std::sync::Arc;
+
+    let mut deal = crate::test_support::fixtures::deals(1).pop().unwrap();
+    deal.core_uid = core;
+    deal.report_uid = 7;
+    deal.kind = "PumpsDetection".into();
+    let tick = |offset, price| Tick {
+        time_ms: (deal.buy_ms + offset) as f64,
+        price,
+        qty: 1.0,
+        side: Side::Buy,
+    };
+    let ticks = Arc::from([tick(0, 10.0), tick(1_000, 11.0), tick(15_000, 12.0)]);
+    super::PreparedDeal {
+        deal,
+        ticks,
+        entry_line: None,
+        trail_ms: 0,
+        own: Arc::new(cells(&[("SellPrice", take), ("StopLoss", "-50")])),
+    }
+}
+
+/// The base excludes core 2. Core 3 stays in the cut but cannot close the variant.
+/// Its empty result must not absorb core 4's plan, including on a cached rescore.
+#[test]
+fn fresh_and_cached_scores_keep_equal_report_uids_on_their_own_cores() {
+    use super::super::state::DealId;
+
+    let mut sample = vec![
+        prepared_on(1, "5"),
+        prepared_on(2, "50"),
+        prepared_on(3, "9"),
+        prepared_on(4, "8"),
+    ];
+    sample[2].ticks = std::sync::Arc::from(&sample[2].ticks[..2]);
+    sample[3].deal.spent = 20.0;
+    sample[3].deal.fact_pnl = 4.0;
+    // Both lack a report number. One has the same replica number as core 1's report.
+    for record in [7, 8] {
+        let mut row = prepared_on(1, "5");
+        row.deal.report_uid = 0;
+        row.deal.record_id = record;
+        sample.push(row);
+    }
+    let key = super::CutKey {
+        rows_rev: 1,
+        deals: sample.iter().map(|d| (d.deal.key(), d.trail_ms)).collect(),
+        kind: "PumpsDetection".into(),
+        model: moon_core::db::tuner::ticks::ModelSettings {
+            latency_ms: 0.0,
+            ..Default::default()
+        },
+        defaults: Vec::new(),
+        keep_corridor: false,
+    };
+    let changes = answer(&[("SellPrice", "15")]);
+    let defaults = HashMap::new();
+    let cold = super::score_variant(sample.clone(), key.clone(), None, &defaults, &changes);
+    let warm = super::score_variant(sample, key, Some(cold.cut.clone()), &defaults, &changes);
+    for score in [cold, warm] {
+        assert_eq!((score.n, score.open, score.cut.base_open), (5, 1, 1));
+        assert_eq!(
+            score.plan,
+            HashMap::from([
+                ((1, DealId::ReportUid(7)), (1.5, 15.0)),
+                ((4, DealId::ReportUid(7)), (3.0, 15.0)),
+                ((1, DealId::RecordId(7)), (1.5, 15.0)),
+                ((1, DealId::RecordId(8)), (1.5, 15.0)),
+            ])
+        );
+    }
+}
 
 /// Search hover text must wait with the card rather than claim a finished zero-fit sample.
 #[test]

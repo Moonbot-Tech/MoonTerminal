@@ -25,7 +25,7 @@ use gpui::*;
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
-use super::state::{CutCache, CutKey, StopOutcome, SuggState, stopped_note};
+use super::state::{CutCache, CutKey, DealPlan, StopOutcome, SuggState, stopped_note};
 use super::tape::{PendingDeal, prepare_sample};
 use crate::analytics::bg::ReadLane;
 use moon_core::db::tuner::VarStats;
@@ -33,9 +33,9 @@ use moon_core::db::tuner::threshold_search::SearchHandle;
 use moon_core::db::tuner::ticks::params::range::Grids;
 use moon_core::db::tuner::ticks::params::{self, ParamGroup};
 use moon_core::db::tuner::ticks::search::{
-    DEFAULT_MAX_PASSES, MIN_HOLDOUT, MIN_SEARCH_DEALS, SearchMiss, SearchParams, Suggested,
-    check_corridors, comparable, default_min_n, sample_floor, suggest_with_candidate, train_len,
-    variant_tally_by_deal,
+    DEFAULT_MAX_PASSES, MIN_HOLDOUT, MIN_SEARCH_DEALS, PreparedDeal, SearchMiss, SearchParams,
+    Suggested, check_corridors, comparable, default_min_n, sample_floor, suggest_with_candidate,
+    train_len, variant_tally_by_deal,
 };
 use moon_core::db::tuner::ticks::{fact_stats, stats_of};
 
@@ -63,7 +63,7 @@ pub(super) fn restarts_of(text: &str) -> usize {
 /// One variant scored over the comparable deal set, with the fact over that same set.
 struct Scored {
     stats: VarStats,
-    plan: HashMap<i64, (f64, f64)>,
+    plan: DealPlan,
     open: usize,
     open_profit: f64,
     untraded: usize,
@@ -72,16 +72,61 @@ struct Scored {
     cut: CutCache,
 }
 
-/// A variant's score over the kept deals of `cut`, as the column takes it.
-fn scored_of(
-    score: moon_core::db::tuner::ticks::search::VariantScore,
-    money: moon_core::db::tuner::ticks::search::DealResults,
-    n: usize,
-    cut: CutCache,
+/// Score a fresh or cached cut against exactly the same core-specific deals.
+/// The cached membership and the plan must both survive identical report uids on other cores.
+fn score_variant(
+    mut deals: Vec<PreparedDeal>,
+    key: CutKey,
+    cached: Option<CutCache>,
+    defaults: &HashMap<String, f64>,
+    values: &[(String, String)],
 ) -> Scored {
-    let plan: HashMap<i64, (f64, f64)> = money
-        .into_iter()
-        .filter_map(|(uid, value)| Some((uid, value?)))
+    let cut = if let Some(cut) = cached.filter(|c| c.key == key) {
+        deals.retain(|d| cut.kept.contains(&d.deal.key()));
+        cut
+    } else {
+        // The base is the strategies as they stand, with no fields held or searched.
+        let (held, locked, grids) = (HashMap::new(), Default::default(), Grids::default());
+        let base = SearchParams {
+            held: &held,
+            defaults,
+            kind: &key.kind,
+            vary_entry: false,
+            vary_exit: false,
+            locked: &locked,
+            grids: &grids,
+            restarts: 1,
+            min_n: None,
+            seed: None,
+            train_frac: 1.0,
+            max_passes: 1,
+            model: key.model,
+            keep_corridor: key.keep_corridor,
+            risk: Default::default(),
+            screen_entry: false,
+        };
+        let (kept, base_open, base_nearer) = comparable(&deals, &base);
+        deals = kept;
+        CutCache {
+            key,
+            kept: Arc::new(deals.iter().map(|d| d.deal.key()).collect()),
+            base_open,
+            base_nearer,
+            fact: fact_stats(deals.iter().map(|d| &d.deal)),
+        }
+    };
+    let (score, money) =
+        variant_tally_by_deal(&deals, defaults, &cut.key.kind, values, cut.key.model);
+    // DealResults keeps one slot per input, including a None for an untraded deal.
+    // Pair each result with its originating core before skipping empty slots.
+    debug_assert_eq!(deals.len(), money.len());
+    let plan = deals
+        .iter()
+        .zip(money)
+        .filter_map(|(d, (uid, value))| {
+            debug_assert_eq!(d.deal.report_uid, uid);
+            Some((d.deal.key(), value?))
+        })
         .collect();
     Scored {
         stats: stats_of(score.tally, score.spent),
@@ -89,7 +134,7 @@ fn scored_of(
         open: score.open,
         open_profit: score.open_profit,
         untraded: score.untraded,
-        n,
+        n: deals.len(),
         cut,
     }
 }
@@ -256,18 +301,13 @@ impl AnalyticsView {
         sorted_defaults.sort_by(|a, b| a.0.cmp(&b.0));
         let key = CutKey {
             rows_rev: self.ticks.rows_rev,
-            deals: pending
-                .iter()
-                .map(|p| (p.deal.report_uid, p.trail_ms))
-                .collect(),
-            kind: kind.clone(),
+            deals: pending.iter().map(|p| (p.deal.key(), p.trail_ms)).collect(),
+            kind,
             model,
             defaults: sorted_defaults,
             keep_corridor: self.ticks.keep_corridor,
         };
-        // The columns cut the sample as the search does (`search::comparable`).
-        let keep_corridor = self.ticks.keep_corridor;
-        let cached = self.ticks.cut_cache.clone().filter(|c| c.key == key);
+        let cached = self.ticks.cut_cache.clone();
         self.spawn_latest_db(
             &[ReadLane::TicksVariants],
             false,
@@ -277,47 +317,7 @@ impl AnalyticsView {
                 if values.is_empty() || deals.is_empty() {
                     return None;
                 }
-                // The cut depends on the sample alone: a cached one is reused as it is.
-                if let Some(cut) = cached {
-                    let deals: Vec<_> = deals
-                        .into_iter()
-                        .filter(|d| cut.kept.contains(&d.deal.report_uid))
-                        .collect();
-                    let (score, money) =
-                        variant_tally_by_deal(&deals, &defaults, &kind, &values, model);
-                    return Some(scored_of(score, money, deals.len(), cut));
-                }
-                // The base is the strategies as they stand: nothing held, nothing searched.
-                let (held, locked, grids) = (HashMap::new(), Default::default(), Grids::default());
-                let base = SearchParams {
-                    held: &held,
-                    defaults: &defaults,
-                    kind: &kind,
-                    vary_entry: false,
-                    vary_exit: false,
-                    locked: &locked,
-                    grids: &grids,
-                    restarts: 1,
-                    min_n: None,
-                    seed: None,
-                    train_frac: 1.0,
-                    max_passes: 1,
-                    model,
-                    keep_corridor,
-                    risk: Default::default(),
-                    screen_entry: false,
-                };
-                let (deals, base_open, base_nearer) = comparable(&deals, &base);
-                let cut = CutCache {
-                    key,
-                    kept: Arc::new(deals.iter().map(|d| d.deal.report_uid).collect()),
-                    base_open,
-                    base_nearer,
-                    fact: fact_stats(deals.iter().map(|d| &d.deal)),
-                };
-                let (score, money) =
-                    variant_tally_by_deal(&deals, &defaults, &kind, &values, model);
-                Some(scored_of(score, money, deals.len(), cut))
+                Some(score_variant(deals, key, cached, &defaults, &values))
             },
             move |this, scored, cx| {
                 if this.ticks.var_seq != req {
@@ -347,7 +347,7 @@ impl AnalyticsView {
     }
 
     /// Take the variant's per-deal results; a table sorted by the plan column is re-sorted.
-    fn set_ticks_plan(&mut self, plan: HashMap<i64, (f64, f64)>) {
+    fn set_ticks_plan(&mut self, plan: DealPlan) {
         self.ticks.plan = plan;
         if self
             .ticks

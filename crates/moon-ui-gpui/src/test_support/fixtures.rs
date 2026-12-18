@@ -237,6 +237,7 @@ pub(crate) fn deals(n: usize) -> Vec<Deal> {
             let buy_ms = EPOCH_MS + index as i64 * 60_000;
             Deal {
                 report_uid: index as i64 + 1,
+                record_id: index as i64 + 1,
                 core_uid: 1,
                 core_name: core_name(0),
                 strategy_id: 1,

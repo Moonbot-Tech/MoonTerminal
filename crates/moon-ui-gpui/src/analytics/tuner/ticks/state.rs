@@ -40,6 +40,8 @@ pub(in crate::analytics::tuner) const TICKS_DEFAULT_TRAIN: usize = 70;
 /// the row sits out of the variant columns; the caption says how many.
 pub(in crate::analytics::tuner) const MAX_RETAINED_BYTES: usize = 4_000_000 * 24;
 
+pub(in crate::analytics::tuner) use moon_core::db::tuner::ticks::{DealId, DealKey};
+
 /// What the terminal holds for one deal's window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::analytics::tuner) enum TapeStatus {
@@ -272,7 +274,7 @@ impl DealRow {
 }
 
 /// Where a deal's prints live, as the replay worker keys them, plus what a fetch needs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::analytics::tuner) struct RowAddress {
     pub(in crate::analytics::tuner) core_uid: u64,
     /// The directory venue, when known; cores also serve exchanges without public routes.
@@ -300,21 +302,21 @@ pub(in crate::analytics::tuner) struct TicksData {
     pub(in crate::analytics::tuner) all: VarStats,
     /// Chronological by close, as `read_deals` orders them.
     pub(in crate::analytics::tuner) rows: super::snapshots::SnapshotRows<DealRow>,
-    /// Report uid to chronological row position, built once when the publication lands.
-    pub(in crate::analytics::tuner) row_index: Arc<HashMap<i64, usize>>,
+    /// Deal key to chronological row position, built once per publication.
+    pub(in crate::analytics::tuner) row_index: Arc<HashMap<DealKey, usize>>,
     /// The floor under which this publication discarded tapes outside the replayable sample.
     pub(in crate::analytics::tuner) retained_min_s: u32,
     /// The report's Depth, before prepare_deal replaces it with the depth implied by the take.
     /// Only MoonHook reports with a parsed depth contribute an entry.
-    pub(in crate::analytics::tuner) report_hook_depths: Arc<HashMap<i64, f64>>,
+    pub(in crate::analytics::tuner) report_hook_depths: Arc<HashMap<DealKey, f64>>,
     /// Scope rows without millisecond stamps — in the Fact column, not in the table.
     pub(in crate::analytics::tuner) without_ms: usize,
     /// Service rows with stamps the axis never takes (funding, liquidations, joined sells, no
     /// strategy, and a sale that moved more coins than the entry bought — a spot position
     /// topped up from the wallet balance) — in the Fact column, not in the table.
     pub(in crate::analytics::tuner) service: usize,
-    /// Trades the tuner cannot be run on — container or unresolved kinds, exits by hand or by
-    /// the global panic sell — in the Fact column, not in the table.
+    /// Trades without an identity, with unsupported kinds or with manual or panic exits.
+    /// They still contribute to the Fact column.
     pub(in crate::analytics::tuner) untunable: usize,
     /// One column: the rows fit for the search ([`DealRow::fit_with`]) whose tape is in memory — the
     /// sample the variants replay, and the baseline they are compared with. The whole scope is not shown: the axis
@@ -371,23 +373,23 @@ impl TicksData {
     /// when a new strategy snapshot no longer provides a usable HookSellLevel.
     pub(super) fn replay_input(&self, row: &DealRow) -> Deal {
         let mut deal = row.deal.clone();
-        deal.hook_depth_pct = self.report_hook_depths.get(&deal.report_uid).copied();
+        deal.hook_depth_pct = self.report_hook_depths.get(&deal.key()).copied();
         deal
     }
 
-    /// Build the report-uid index for a newly published row set.
+    /// Build the core-aware index for a newly published row set.
     pub(in crate::analytics::tuner) fn rebuild_row_index(&mut self) {
         self.row_index = Arc::new(
             self.rows
                 .iter()
                 .enumerate()
-                .map(|(index, row)| (row.deal.report_uid, index))
+                .map(|(index, row)| (row.deal.key(), index))
                 .collect(),
         );
     }
 
     /// Return the persistent index, lazily initializing synthetic or test publications.
-    fn row_index(&mut self) -> &Arc<HashMap<i64, usize>> {
+    fn row_index(&mut self) -> &Arc<HashMap<DealKey, usize>> {
         if self.row_index.is_empty() && !self.rows.is_empty() {
             self.rebuild_row_index();
         }
@@ -535,8 +537,8 @@ pub(in crate::analytics::tuner) enum RowEdit {
     MarkFetching,
     /// The walk was stopped: restore any pad coverage the refill started with.
     UnmarkFetching,
-    /// The row's replay after the walk.
-    Replay(Box<DealRow>),
+    /// The replay and its original Hook depth, before the model prepared the row.
+    Replay(Box<DealRow>, Option<f64>),
 }
 
 /// The search of the axis, as far as the row shows it.
@@ -866,11 +868,11 @@ pub(in crate::analytics) struct TicksState {
     pub(in crate::analytics::tuner) entry_tape_moved: bool,
     /// The trade pane under the table (`trade_pane.rs`).
     pub(in crate::analytics::tuner) trade: super::trade_pane::TradePane,
-    /// The variant's result per deal, by `ReportUID`, as `(money in the sample's unit, per cent)`
+    /// The variant's result per core and deal, as `(money in the sample's unit, per cent)`
     /// — what the column counted for that deal (`variant_tally_by_deal`). A deal absent is one
     /// the variant makes no trade of, or one outside the replayed sample. Scored with the
     /// column, cleared with it.
-    pub(in crate::analytics::tuner) plan: HashMap<i64, (f64, f64)>,
+    pub(in crate::analytics::tuner) plan: DealPlan,
     /// `sections::schema_signature` of the store when the latest load chose the keys of its
     /// "now" values — set when the load is ASKED, so a load already running under a new schema
     /// is not asked for again (`grid.rs`).
@@ -881,9 +883,9 @@ pub(in crate::analytics) struct TicksState {
     /// The grid's sections the user opened; every section starts folded (`grid.rs`).
     pub(in crate::analytics::tuner) open_sections: HashSet<ParamSection>,
     /// The rows the last tape stage left "missing" after a held read that read every stretch
-    /// it needed, by `reportuid`, with what that verdict was made under: a reload carries such a
+    /// it needed, by deal key, with the inputs to each verdict. A reload carries such a
     /// row while all of it still holds instead of asking the store again (`load.rs`, stage B).
-    pub(in crate::analytics::tuner) settled: Arc<HashMap<i64, SettledMiss>>,
+    pub(in crate::analytics::tuner) settled: Arc<HashMap<DealKey, SettledMiss>>,
     /// What the published rows were loaded from, once their tape stage has judged them: a
     /// report-driven reload under an equal key keeps them as they are (`signature.rs`).
     pub(in crate::analytics::tuner) reload_key: Option<super::signature::ReloadKey>,
@@ -1037,13 +1039,16 @@ impl Default for TicksState {
     }
 }
 
+/// The plan column and its sort read the same result for each core's own deal.
+pub(in crate::analytics::tuner) type DealPlan = HashMap<DealKey, (f64, f64)>;
+
 /// What the comparable cut is keyed on: the rows' revision, each deal with its held trail, the
 /// kind, the model and the defaults — every input of `search::comparable` but the tapes, which
 /// the revision covers.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::analytics::tuner) struct CutKey {
     pub(in crate::analytics::tuner) rows_rev: u64,
-    pub(in crate::analytics::tuner) deals: Vec<(i64, i64)>,
+    pub(in crate::analytics::tuner) deals: Vec<(DealKey, i64)>,
     pub(in crate::analytics::tuner) kind: String,
     pub(in crate::analytics::tuner) model: moon_core::db::tuner::ticks::ModelSettings,
     pub(in crate::analytics::tuner) defaults: Vec<(String, f64)>,
@@ -1057,7 +1062,7 @@ pub(in crate::analytics::tuner) struct CutKey {
 #[derive(Clone, Debug)]
 pub(in crate::analytics::tuner) struct CutCache {
     pub(in crate::analytics::tuner) key: CutKey,
-    pub(in crate::analytics::tuner) kept: Arc<HashSet<i64>>,
+    pub(in crate::analytics::tuner) kept: Arc<HashSet<DealKey>>,
     pub(in crate::analytics::tuner) base_open: usize,
     /// How many the strategies as stored come nearer than (`search::comparable`).
     pub(in crate::analytics::tuner) base_nearer: usize,
@@ -1246,6 +1251,7 @@ impl TicksState {
         // The rows on screen now belong to the previous scope: no write until the new scope's
         // rows are published and judged (`write_scope_settled`).
         self.scope_rev = self.scope_rev.wrapping_add(1);
+        self.trade.clear_selection();
         self.write_confirm = None;
         // What the previous scope was behind on, and a search asked for over it, go with it.
         self.report_behind = false;
@@ -1474,6 +1480,39 @@ impl TicksState {
             && self.search_available()
     }
 
+    /// Resolve clicks and overlays only against rows published for the current selection.
+    /// A scope change can leave its predecessor's rows on screen until the next read lands.
+    pub(super) fn trade_row(&self, key: DealKey) -> Option<&DealRow> {
+        if self.rows_scope != Some(self.scope_rev) {
+            return None;
+        }
+        self.data.data()?.indexed_trade(key)
+    }
+
+    /// A replica row can outlive the core that supplied its market address.
+    pub(super) fn trade_source(&self, key: DealKey) -> Option<(&DealRow, &RowAddress)> {
+        let row = self.trade_row(key)?;
+        let address = row.address.as_deref().filter(|a| a.core_uid == key.0)?;
+        Some((row, address))
+    }
+
+    /// Keep a resolved chart only while the same trade, replay inputs and market survive.
+    /// A corrected replica record can retain the core's report number.
+    fn keeps_trade(&self, key: DealKey, next: &TicksData) -> bool {
+        let Some((before, address)) = self.trade_source(key) else {
+            return false;
+        };
+        let Some(after) = next.indexed_trade(key) else {
+            return false;
+        };
+        after.address.as_deref() == Some(address)
+            && self.data.data().is_some_and(|data| {
+                data.report_hook_depths.get(&key) == next.report_hook_depths.get(&key)
+            })
+            && before.deal.buy_set_ms == after.deal.buy_set_ms
+            && super::load::carryable(&before.deal, &after.deal)
+    }
+
     /// Whether the rows in force were published for the current scope and a tape stage has
     /// judged them at least once.
     pub(in crate::analytics::tuner) fn rows_judged_for_scope(&self) -> bool {
@@ -1532,26 +1571,32 @@ impl TicksState {
     /// scope moved on) is skipped.
     ///
     /// Args:
-    ///     edits: `(report_uid, what to do)`, in the order the job said it.
+    ///     edits: The deal key and change, in the order the job published them.
+    ///
+    /// Returns:
+    ///     Whether a new replay landed in this sample and its variant scores are due.
     pub(in crate::analytics::tuner) fn edit_rows(
         &mut self,
-        edits: impl IntoIterator<Item = (i64, RowEdit)>,
-    ) {
+        edits: impl IntoIterator<Item = (DealKey, RowEdit)>,
+    ) -> bool {
         let mut edits = edits.into_iter().peekable();
         if edits.peek().is_none() {
-            return;
+            return false;
         }
         let Some(data) = self.data.data_mut() else {
-            return;
+            return false;
         };
         let index = Arc::clone(data.row_index());
         let mut touched = false;
         let mut replayed = false;
-        for (uid, edit) in edits {
-            let Some(row) = index.get(&uid).and_then(|&i| data.rows.get_mut(i)) else {
+        for (key, edit) in edits {
+            let Some(&i) = index.get(&key) else {
                 continue;
             };
-            touched = true;
+            // Inspect the shared row first. An ignored answer must not copy its whole chunk.
+            let Some(row) = data.rows.get(i) else {
+                continue;
+            };
             match edit {
                 RowEdit::MarkFetching
                     if matches!(
@@ -1560,18 +1605,32 @@ impl TicksState {
                             | TapeStatus::Refused(TickStatus::ArchivePending { .. })
                     ) || (row.reproduced() && !super::tail::holds(row.held)) =>
                 {
-                    row.tape = TapeStatus::Fetching;
+                    data.rows[i].tape = TapeStatus::Fetching;
                 }
-                RowEdit::UnmarkFetching => row.unmark_fetching(),
-                RowEdit::MarkFetching => {}
-                RowEdit::Replay(answer) => {
-                    row.take_replay(*answer);
-                    replayed = true;
+                RowEdit::UnmarkFetching if row.tape == TapeStatus::Fetching => {
+                    data.rows[i].unmark_fetching();
+                }
+                RowEdit::MarkFetching | RowEdit::UnmarkFetching => continue,
+                RowEdit::Replay(answer, report_hook_depth) => {
+                    // The fetch job outlives the table. A report correction, clock-axis
+                    // change or new market resolution can precede this older answer.
+                    if row.address == answer.address
+                        && data.report_hook_depths.get(&key).copied() == report_hook_depth
+                        && super::load::same_trade(&row.deal, &answer.deal)
+                    {
+                        data.rows[i].take_replay(*answer);
+                        replayed = true;
+                    } else if row.tape == TapeStatus::Fetching {
+                        data.rows[i].unmark_fetching();
+                    } else {
+                        continue;
+                    }
                 }
             }
+            touched = true;
         }
         if !touched {
-            return;
+            return false;
         }
         // A mark moves neither the sample nor the shares; only an answer is worth the recount.
         if replayed {
@@ -1588,6 +1647,7 @@ impl TicksState {
         // rows themselves stay where they are.
         self.rows_rev = self.rows_rev.wrapping_add(1);
         self.order = None;
+        replayed
     }
 
     /// Fold a batch of answered rows in by id — the tape stage's whole result — with one
@@ -1609,7 +1669,7 @@ impl TicksState {
         };
         let index = Arc::clone(data.row_index());
         for answer in answers {
-            let Some(&i) = index.get(&answer.deal.report_uid) else {
+            let Some(&i) = index.get(&answer.deal.key()) else {
                 continue;
             };
             let slot = &mut data.rows[i];
@@ -1685,18 +1745,38 @@ impl TicksState {
         }
         // Published rows carry the scope they were loaded for; a failure keeps whatever rows,
         // and mark, stood before it.
-        if result.is_ok() {
+        if let Ok(data) = &result {
+            if self
+                .trade
+                .selected
+                .is_some_and(|key| !self.keeps_trade(key, data))
+            {
+                self.trade.clear_selection();
+            }
             self.rows_scope = Some(self.scope_rev);
         }
         let kpi = result.as_ref().map(|d| d.kpi.clone()).map_err(Clone::clone);
         self.kpi.apply_or_keep(kpi, keep_on_failure);
         self.data.apply_or_keep(result, keep_on_failure);
+        if self.trade.selected.is_some() && self.data.data().is_none() {
+            self.trade.clear_selection();
+        }
         self.rows_rev = self.rows_rev.wrapping_add(1);
         self.order = None;
     }
 }
 
 impl TicksData {
+    /// An absent report number needs a real replica record before either trade view can open.
+    fn indexed_trade(&self, key: DealKey) -> Option<&DealRow> {
+        if matches!(key.1, DealId::ReportUid(0) | DealId::RecordId(0)) {
+            return None;
+        }
+        self.rows
+            .get(*self.row_index.get(&key)?)
+            .filter(|row| row.deal.key() == key)
+    }
+
     /// A row as the variants and the search replay it — its tape, its archived entry line, its
     /// held trail, its strategy's current values; `None` without a tape in memory. The tape
     /// stays packed and uncut: the caller unpacks off the UI thread and limits each deal to its

@@ -975,6 +975,9 @@ pub(in crate::db) fn unified_from_mode(
             "({}) AS \"prices_in_money_quote\"",
             super::super::quote::prices_share_money_quote_expr("r", &src.cols)
         );
+        // A tuner row without a report UID must still open the same record as the chart.
+        // Resolve the source-specific fallback while the raw columns are still available.
+        let record_id = super::super::report_read::record_identity_expr(&src);
         let joins = valuation
             .as_ref()
             .map(|parts| parts.joins.as_str())
@@ -991,7 +994,7 @@ pub(in crate::db) fn unified_from_mode(
                 where_sql.push_str(&format!(" AND ({})", parts.valued));
             }
             branches.push(format!(
-                "SELECT {proj}, {pnl}, {quote_rate}, {prices_in_money_quote}
+                "SELECT {proj}, {pnl}, {quote_rate}, {prices_in_money_quote}, {record_id} AS record_id
                  FROM {} r{joins} WHERE {where_sql}",
                 src.table,
             ));

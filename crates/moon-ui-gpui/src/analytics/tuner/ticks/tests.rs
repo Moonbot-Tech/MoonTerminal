@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::fetch_wait_text;
+use moon_core::db::tuner::ticks::DealId::ReportUid;
 
 /// Deals viewport with the production row builder and no trade-opening callback.
 struct BenchDeals {
@@ -242,7 +243,7 @@ fn fetch_waiting_names_the_active_source_and_preserves_venue_progress() {
     progress.venue_wait = Some(Duration::from_secs(30));
     assert!(super::fetch_caption(&progress, true, true, false).contains("station"));
     assert!(super::fetch_caption(&progress, true, false, false).contains("30"));
-    progress.in_flight = vec![(vec![1], "SYNTH".into())];
+    progress.in_flight = vec![(vec![(1, ReportUid(1))], "SYNTH".into())];
     assert!(super::fetch_caption(&progress, true, false, false).contains("SYNTH"));
     assert!(super::fetch_caption(&progress, false, true, false).is_empty());
 }

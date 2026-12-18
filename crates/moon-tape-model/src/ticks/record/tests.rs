@@ -81,6 +81,7 @@ const BOOK_REASON: &str = "StopLoss AutoActivated on price drop: BID = 98.800 AS
 fn stopped() -> Deal {
     Deal {
         report_uid: 1,
+        record_id: 0,
         core_uid: 7,
         core_name: "C".into(),
         strategy_id: 42,

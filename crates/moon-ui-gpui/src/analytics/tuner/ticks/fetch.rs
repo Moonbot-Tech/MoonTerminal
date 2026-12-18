@@ -16,7 +16,7 @@ use std::time::Duration;
 use gpui::*;
 
 use super::super::super::AnalyticsView;
-use super::state::{RowAddress, RowEdit, TapeStatus};
+use super::state::{DealKey, RowAddress, RowEdit, TapeStatus};
 use crate::Backend;
 use moon_core::db::tuner::ticks::{Deal, model_window};
 use moon_core::market::MarketDataSource;
@@ -63,7 +63,7 @@ pub(super) fn station_load_candidate(
         to,
         row.deal.close_ms,
         admission.now_ms,
-    ) || admission.candidate(row.deal.core_uid, row.deal.report_uid)
+    ) || admission.candidate(row.deal.key())
 }
 
 /// How long one blocking receive holds a background-pool thread before checking back.
@@ -428,7 +428,7 @@ impl AnalyticsView {
         if rows.is_empty() {
             return;
         }
-        let wanted: HashSet<i64> = rows.iter().map(|r| r.deal.report_uid).collect();
+        let wanted: HashSet<DealKey> = rows.iter().map(|r| r.deal.key()).collect();
         let defaults = strategy_field_defaults(backend);
         if station_first {
             let rx = station::prefill_then_enqueue(rows, defaults);
@@ -481,10 +481,10 @@ impl AnalyticsView {
         let Some(data) = self.ticks.data.data() else {
             return;
         };
-        let wanted: HashSet<i64> = data
+        let wanted: HashSet<DealKey> = data
             .fetchable()
             .chain(data.rows.iter().filter(|r| r.tape == TapeStatus::Fetching))
-            .map(|r| r.deal.report_uid)
+            .map(|r| r.deal.key())
             .collect();
         let moved = job::prioritize(&wanted);
         if moved > 0 {
@@ -563,7 +563,6 @@ impl AnalyticsView {
         // A start still queued when the batch was stopped marks nothing: no answer would follow
         // to unmark it.
         let active = job::progress().active;
-        let mut answered = false;
         let mut station_filled = false;
         let mut edits = Vec::new();
         for event in events {
@@ -576,17 +575,24 @@ impl AnalyticsView {
                     edits.push((uid, RowEdit::UnmarkFetching));
                 }
                 job::JobEvent::Rows(answers) => {
-                    answered = true;
-                    edits.extend(
-                        answers.into_iter().map(|answer| {
-                            (answer.deal.report_uid, RowEdit::Replay(Box::new(answer)))
-                        }),
-                    );
+                    let model = super::model_cfg::current();
+                    let sample = super::signature::SamplePolicy::current();
+                    for answer in answers {
+                        let key = answer.row.deal.key();
+                        // A model edit while a cluster was running already started a local
+                        // re-judgement. Never fold an old verdict over its newer result.
+                        let edit = if answer.model == model && answer.sample == sample {
+                            RowEdit::Replay(Box::new(answer.row), answer.report_hook_depth)
+                        } else {
+                            RowEdit::UnmarkFetching
+                        };
+                        edits.push((key, edit));
+                    }
                 }
                 job::JobEvent::Started(_) | job::JobEvent::Progress => {}
             }
         }
-        self.ticks.edit_rows(edits);
+        let answered = self.ticks.edit_rows(edits);
         if station_filled {
             self.refresh_station_tape(cx);
         }
