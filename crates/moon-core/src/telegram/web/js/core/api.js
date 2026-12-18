@@ -201,9 +201,9 @@ function retryLimit(job) {
     // A strategy save that timed out may already be queued for the core; sending it again could
     // land twice or read its own first copy as a change. The editor re-reads instead.
     if (job.path === "/api/strategy/edit") return 0;
-    // The chart's minute history asks again on its own schedule; a retry here would hold the
-    // tape's poll behind it in the queue.
-    if (job.path === "/api/coin/history") return 0;
+    // The chart retries history and market metadata on its own timers. Sleeping in the
+    // shared queue would hold up the price stream behind a busy market.
+    if (job.path === "/api/coin/history" || job.path === "/api/chart/market") return 0;
     return slowRead(job.path) ? REPORT_RETRY_LIMIT : RETRY_MS.length;
 }
 

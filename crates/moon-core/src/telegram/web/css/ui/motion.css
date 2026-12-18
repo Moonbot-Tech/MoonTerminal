@@ -47,7 +47,23 @@ section.enter-left {
     transition: none;
 }
 
-.pull-refresh.armed {
+.pull-refresh.spinning {
+    transform: translate(-50%, var(--sp-2));
+    opacity: 1;
+}
+
+.pull-refresh.spinning svg {
+    animation: spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pull-refresh.spinning svg {
+        animation: none;
+    }
+}
+
+.pull-refresh.armed,
+.pull-refresh.spinning {
     color: var(--accent);
     border-color: var(--accent);
 }

@@ -1,34 +1,25 @@
-// The header's command line: one line of feedback that fades after four seconds.
+// Short status messages in the Mini App header.
 //
-// Owns: its fade timer.
-// Exports: showCmdLine.
-// Must not: decide what to say: callers pass the text.
+// Owns: a separate expiry timer for each line.
+// Exports: showCmdLine, showScreenStatus.
+// Must not: let a delayed window notification replace a command outcome.
 
-import { el } from "../core/dom.js";
-import { header, observesHeader, syncHeaderHeight } from "./header.js";
+import { observesHeader, syncHeaderHeight } from "./header.js";
 
-let cmdTimer = null;
-
-export function showCmdLine(text) {
-    var node = document.getElementById("cmd-status");
-    if (!node) {
-        node = el("p", "cmd-status", "");
-        node.id = "cmd-status";
-        if (header) header.appendChild(node);
-        else document.body.appendChild(node);
-    }
-    if (cmdTimer) {
-        clearTimeout(cmdTimer);
-        cmdTimer = null;
-    }
-    node.textContent = text || "";
-    node.hidden = !text;
-    if (!observesHeader) syncHeaderHeight();
-    if (!text) return;
-    cmdTimer = setTimeout(function () {
-        cmdTimer = null;
-        node.textContent = "";
-        node.hidden = true;
+/** Keep the live region mounted so assistive technology announces each change. */
+function statusLine(id) {
+    var node = document.getElementById(id);
+    var timer = null;
+    return function show(text) {
+        clearTimeout(timer);
+        node.textContent = text || "";
         if (!observesHeader) syncHeaderHeight();
-    }, 4000);
+        if (text) timer = setTimeout(function () { show(""); }, 4000);
+    };
 }
+
+/** The latest command result, also used for trading feedback outside the chart. */
+export const showCmdLine = statusLine("cmd-status");
+
+/** Window feedback can arrive after the user has moved on to another action. */
+export const showScreenStatus = statusLine("fullscreen-status");

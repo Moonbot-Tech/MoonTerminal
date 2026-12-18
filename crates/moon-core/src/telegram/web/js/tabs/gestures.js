@@ -1,26 +1,21 @@
 // Touch gestures of the list panes: a sideways swipe changes the tab, a pull from the top
 // refreshes.
 //
-// Owns: the pull indicator.
+// Owns: the direction and travel of the current list gesture.
 // Exports: bindPaneGestures.
 // Must not: act on the chart: the chart owns its own touches (data-no-gestures).
 
-import { el, innerScrolled, ownsHorizontalTouch } from "../core/dom.js";
+import { innerScrolled, ownsHorizontalTouch } from "../core/dom.js";
 import { current } from "../core/nav.js";
-import { uiPx } from "../core/scale.js";
+import { PULL_TRIGGER_PX, paintPull } from "../ui/pull.js";
 import { sheetOpen } from "../ui/sheet.js";
 import { coreDetailId } from "./cores.js";
-import { NAV_ORDER, dealsSegment, main, navTabOf, refreshButton, refreshCurrent, selectTab, sessionOk } from "./shell.js";
+import { NAV_ORDER, dealsSegment, main, navTabOf, refreshCurrent, selectTab, sessionOk } from "./shell.js";
 
 // A horizontal swipe must travel this far, mostly sideways, within this time to change tabs.
 const SWIPE_MIN_PX = 64;
 
 const SWIPE_MAX_MS = 700;
-
-// Pulling the list down from its top past this refreshes it; the indicator stops here.
-const PULL_TRIGGER_PX = 72;
-
-const PULL_MAX_PX = 110;
 
 /** Move one tab left (-1) or right (+1) along the bottom bar. */
 function stepTab(dir) {
@@ -31,35 +26,6 @@ function stepTab(dir) {
     selectTab(next === "deals" ? dealsSegment : next);
 }
 
-let pullNode = null;
-
-/** The pull-to-refresh disc under the header, with the header's own refresh arrow. */
-function pullIndicator() {
-    if (pullNode) return pullNode;
-    pullNode = el("div", "pull-refresh");
-    pullNode.setAttribute("aria-hidden", "true");
-    var icon = refreshButton && refreshButton.querySelector("svg");
-    if (icon) pullNode.appendChild(icon.cloneNode(true));
-    document.body.appendChild(pullNode);
-    return pullNode;
-}
-
-/** Draw the pull disc `dy` px down; null hides it. */
-function paintPull(dy) {
-    var node = pullIndicator();
-    if (dy == null) {
-        node.classList.remove("pulling", "armed");
-        node.style.transform = "";
-        node.style.opacity = "";
-        return;
-    }
-    var y = Math.min(PULL_MAX_PX, dy);
-    node.classList.add("pulling");
-    node.classList.toggle("armed", y >= PULL_TRIGGER_PX);
-    node.style.opacity = String(Math.min(1, y / PULL_TRIGGER_PX));
-    node.style.transform = "translate(-50%, " + (y - uiPx(44)).toFixed(1) + "px) rotate(" + (y * 3).toFixed(0) + "deg)";
-}
-
 /**
  * Touch gestures of the list panes: a sideways swipe changes the tab, a pull down from the
  * top refreshes. The first 10 px of travel pick the axis, so a vertical scroll never turns
@@ -68,6 +34,8 @@ function paintPull(dy) {
 export function bindPaneGestures() {
     var g = null;
     main.addEventListener("touchstart", function (e) {
+        // A second finger cancels the gesture before touchend can retract its disc.
+        if (g && g.pull) paintPull(null);
         g = null;
         if (e.touches.length !== 1 || sheetOpen || !sessionOk) return;
         // The chart's trade stage owns every touch on it: holds, taps and drags.
