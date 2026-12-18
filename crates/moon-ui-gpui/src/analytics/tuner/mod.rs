@@ -715,8 +715,11 @@ impl AnalyticsView {
         }
     }
 
-    /// Stop the hidden axis' ordinary work before either its mode or its root tab changes.
+    /// Stop the hidden axis' reads and the list's readiness pass on both mode and tab changes.
     pub(in crate::analytics) fn retire_hidden_tuner_reads(&mut self) {
+        if self.strat_mode.shows_ready() {
+            self.ready.leave_axis(&mut self.latest_reads);
+        }
         retire_hidden_axis_reads(
             self.strat_mode,
             &mut self.latest_reads,

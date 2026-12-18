@@ -4,6 +4,46 @@
 
 mod carry;
 
+/// The sender stays alive and silent, as when a previous disk request blocks the queue.
+/// Cancelling the owning pass must release its lane well before the shared batch deadline.
+#[test]
+fn a_cancelled_held_read_releases_the_lane_while_the_worker_is_still_busy() {
+    use moon_core::db::{ReadCancellation, with_read_cancellation};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let (writer, reader) = mpsc::channel::<u32>();
+    let (started, waiting) = mpsc::channel();
+    let (finished, result) = mpsc::channel();
+    let cancel = ReadCancellation::new();
+    std::thread::scope(|scope| {
+        let worker = cancel.clone();
+        scope.spawn(move || {
+            with_read_cancellation(worker, || {
+                started.send(()).unwrap();
+                let answer = super::held_answer(&reader, Instant::now() + Duration::from_secs(10));
+                let _ = finished.send(answer);
+            });
+        });
+        waiting.recv().unwrap();
+        cancel.cancel();
+        let reply = result.recv_timeout(Duration::from_secs(2));
+        drop(writer);
+        assert_eq!(reply, Ok(None));
+    });
+}
+
+/// A ready answer must still be drained when a preceding row used the entire batch budget.
+#[test]
+fn an_answer_already_waiting_survives_the_batch_deadline() {
+    use moon_core::db::{ReadCancellation, with_read_cancellation};
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(7).unwrap();
+    let answer = with_read_cancellation(ReadCancellation::new(), || {
+        super::held_answer(&rx, std::time::Instant::now())
+    });
+    assert_eq!(answer, Some(7));
+}
+
 use super::unservable_status;
 use crate::analytics::tuner::ticks::state::{RowAddress, TapeStatus};
 use moon_core::db::tuner::ticks::Deal;

@@ -333,3 +333,30 @@ fn settled_miss_stops_vouching_once_the_clock_moves_it() {
         &admission(gone)
     ));
 }
+
+/// Cancelling the first row of one large strategy must not spend time on the remaining rows.
+#[test]
+fn cancellation_stops_within_a_single_replay_batch() {
+    use moon_core::db::{ReadCancellation, with_read_cancellation};
+    let fetched = Fetched {
+        rows: (1..=4).map(blank).collect(),
+        ..Default::default()
+    };
+    let cancel = ReadCancellation::new();
+    let mut visited = Vec::new();
+    with_read_cancellation(cancel.clone(), || {
+        super::super::replay_fetched_with(
+            fetched,
+            &Default::default(),
+            Default::default(),
+            None,
+            0,
+            None,
+            &mut |row, _| {
+                visited.push(row.deal.report_uid);
+                cancel.cancel();
+            },
+        );
+    });
+    assert_eq!(visited, [1]);
+}

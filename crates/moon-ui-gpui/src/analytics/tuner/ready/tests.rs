@@ -16,6 +16,9 @@ use super::{
     ChunkLimits, LAUNCH_DEBOUNCE, RERUN_GAP, ReadyClass, ReadyFilter, ReadyKey, ReadyPass,
     ReadyProgress, ReadyRun, count_strategies, group_by_strategy, verdict_deadline,
 };
+use crate::analytics::bg::{LatestReads, ReadLane};
+use crate::analytics::cache::{CacheKey, CacheRevisions};
+use moon_core::db::analytics::Query;
 use moon_core::db::tuner::ticks::{Deal, Deltas, ModelSettings};
 
 mod real_data;
@@ -1338,4 +1341,298 @@ fn recount_on_request_never_reads_the_whole_list() {
         .expect("run_ready_pass");
     assert!(run.contains("self.tuner_query()"));
     assert!(run.contains("if self.ticks.manual_refresh && q.strategies.is_empty()"));
+}
+
+/// Navigation uses this one hook both when switching modes and when leaving Strategies.
+/// A separate pass-level test cannot catch a disconnected hook in the live view.
+#[test]
+fn hidden_readiness_is_retired_at_the_shared_navigation_boundary() {
+    let retirement = include_str!("../mod.rs")
+        .split_once("fn retire_hidden_tuner_reads(")
+        .expect("shared mode and tab retirement")
+        .1
+        .split_once("\n    }")
+        .expect("retirement boundary")
+        .0;
+    assert!(
+        retirement.contains("self.ready.leave_axis(&mut self.latest_reads);"),
+        "the readiness pass still owns its replay and delayed launches after navigation"
+    );
+    let invalidation = include_str!("../../load.rs")
+        .split_once("fn invalidate_strategy_scope(")
+        .expect("shared strategy scope")
+        .1
+        .split_once("\n    }")
+        .expect("scope boundary")
+        .0;
+    assert!(
+        invalidation.contains("self.ready.invalidate(&mut self.latest_reads);"),
+        "a fresh cache hit can skip a hand-made reload after a hidden scope change"
+    );
+}
+
+/// Cancelling the worker alone lets a late reply masquerade as the next pass on a rapid return.
+#[test]
+fn hidden_readiness_stops_the_worker_and_rejects_late_answers() {
+    let mut reads = LatestReads::default();
+    let token = reads.replace(&[ReadLane::TicksReady]);
+    let search = reads.replace(&[ReadLane::TicksSearch]);
+    let mut pass = ReadyPass::default();
+    let same = key(1, 1);
+    let now = Instant::now();
+    let (old, progress) = pass.begin(same, now);
+    let fit = Readiness::min();
+    progress.push("1@1".into(), ready(fit, fit));
+    assert!(pass.absorb(old));
+    assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
+    pass.queued = true;
+    pass.ticker = Some(gpui::Task::ready(()));
+    pass.leave_axis(&mut reads);
+
+    assert!(token.is_cancelled() && !reads.contains(ReadLane::TicksReady));
+    assert!(progress.is_cancelled());
+    assert!(!search.is_cancelled());
+    assert!(pass.ticker.is_none() && !pass.queued);
+    assert_eq!(pass.class("1@1"), ReadyClass::Pending);
+    assert!(!pass.held_on_request(true, &same));
+    assert_eq!(pass.delay(&same, now), LAUNCH_DEBOUNCE);
+    assert_eq!(pass.land(old, Ok(Some(HashMap::new()))), (false, false));
+
+    let next = reads.replace(&[ReadLane::TicksReady]);
+    let (seq, _) = pass.begin(same, now);
+    reads.finish(&token);
+    assert!(reads.contains(ReadLane::TicksReady) && !next.is_cancelled());
+    assert_eq!(pass.land(old, Ok(None)), (false, false));
+    assert!(pass.land(seq, Ok(Some(HashMap::new()))).0);
+}
+
+/// A pending launch may be the first debounce, a busy retry or a throttled recount. Only the
+/// latter has certified counts. A return must still notice expiry and any new filing.
+#[test]
+fn hidden_readiness_drops_timers_and_reuses_only_settled_counts() {
+    let executor = gpui::BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(0)));
+    let pending = || executor.spawn(std::future::pending::<()>());
+    let mut reads = LatestReads::default();
+    let same = key(1, 1);
+    let mut retry = ReadyPass::default();
+    let (seq, _) = retry.begin(same, Instant::now());
+    let busy = moon_core::db::ReadFail::failed(
+        moon_core::db::FailKind::Busy,
+        "busy",
+        "replica",
+        "readiness",
+        moon_core::db::FailCode::None,
+    );
+    assert_eq!(retry.land(seq, Err(busy)), (true, true));
+    for mut pass in [ReadyPass::default(), retry] {
+        pass.launched = Some(same);
+        pass.launch_task = Some(pending());
+        pass.leave_axis(&mut reads);
+        assert!(pass.launch_task.is_none() && pass.launched.is_none());
+        assert!(pass.stale_strategies(&same, &HashSet::new(), 0).is_none());
+    }
+
+    let mut pass = ReadyPass::default();
+    let (seq, progress) = pass.begin(same, Instant::now());
+    progress.wait_on("1@1", market("XALPHA"));
+    progress.settle("2@1".into(), Some(1_000), true);
+    let fit = Readiness::min();
+    let counts = HashMap::from([
+        ("1@1".into(), ready(fit, fit)),
+        ("2@1".into(), ready(fit + 1, fit + 1)),
+    ]);
+    assert!(pass.land(seq, Ok(Some(counts.clone()))).0);
+    pass.launched = Some(key(1, 2));
+    pass.launch_task = Some(pending());
+    pass.deadline_task = Some(pending());
+    pass.leave_axis(&mut reads);
+    assert!(pass.launch_task.is_none() && pass.deadline_task.is_none());
+    assert!(pass.launched.is_none());
+    let stale = pass.stale_strategies(&same, &HashSet::new(), 0);
+    assert!(pass.stands(&same, stale.as_ref()));
+    assert_eq!(pass.counts, counts);
+    assert!(pass.take_due(1_000));
+    let filed = HashSet::from([market("XALPHA")]);
+    assert_eq!(
+        pass.stale_strategies(&same, &filed, 1_000),
+        Some(HashSet::from(["1@1".into(), "2@1".into()]))
+    );
+    pass.invalidate(&mut reads);
+    assert!(pass.stale_strategies(&same, &HashSet::new(), 0).is_none());
+}
+
+/// A finished selective pass stays held on return unless a refresh was requested. A selection
+/// changed on another axis must lose the old count before the next debounce starts.
+#[test]
+fn hidden_readiness_remembers_an_armed_manual_refresh_only() {
+    let mut pass = ReadyPass {
+        selective: true,
+        ..Default::default()
+    };
+    let mut reads = LatestReads::default();
+    let first = ReadyKey {
+        selection: super::selection_signature(&[(1, Some(1))]),
+        ..key(1, 1)
+    };
+    let moved = ReadyKey {
+        report_gen: 2,
+        ..first
+    };
+    let (seq, _) = pass.begin(first, Instant::now());
+    let fit = Readiness::min();
+    let counts = HashMap::from([("1@1".into(), ready(fit, fit))]);
+    assert!(pass.land(seq, Ok(Some(counts))).0);
+    pass.launch_task = Some(gpui::Task::ready(()));
+    pass.leave_axis(&mut reads);
+    pass.resume_for(&moved);
+    assert!(pass.held_on_request(true, &moved));
+
+    let executor = gpui::BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(0)));
+    pass.launched = Some(moved);
+    pass.launch_task = Some(executor.spawn(std::future::pending::<()>()));
+    pass.leave_axis(&mut reads);
+    assert!(pass.launch_task.is_none());
+    assert!(!pass.held_on_request(true, &moved));
+    assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
+    pass.resume_for(&ReadyKey {
+        selection: super::selection_signature(&[(2, Some(1))]),
+        ..moved
+    });
+    assert_eq!(pass.class("1@1"), ReadyClass::Pending);
+    assert!(matches!(pass.run, ReadyRun::Idle));
+}
+
+/// A civil-day rollover and a remapped report clock can both leave the manual scope unchanged.
+fn strategy_windows() -> (Query, [Query; 2]) {
+    use moon_core::db::{OffsetSegment, ReportAxis};
+
+    let today = Query {
+        from: 86_400,
+        to: 172_800,
+        ..Query::default()
+    };
+    let mut tomorrow = today.clone();
+    tomorrow.from += 86_400;
+    tomorrow.to += 86_400;
+    let mut shifted = today.clone();
+    shifted.axis = ReportAxis::from_measured(
+        HashMap::from([(
+            1,
+            vec![OffsetSegment {
+                from_utc: 1,
+                offset_secs: 3_600,
+            }],
+        )]),
+        jiff::tz::TimeZone::UTC,
+    );
+    (today, [tomorrow, shifted])
+}
+
+/// Keep publication changes independent of the clock and the calendar.
+fn strategy_snapshot(query: &Query, revision: u64) -> CacheKey {
+    CacheKey::strategies(
+        query,
+        None,
+        CacheRevisions {
+            reports: revision,
+            valuation: revision,
+            read_state: Some(1),
+            valuation_attachment: Some(1),
+            ..Default::default()
+        },
+    )
+}
+
+/// A new report or rate still permits partial recounts after navigating away and back.
+#[test]
+fn hidden_readiness_checks_the_resolved_window_without_losing_incremental_reuse() {
+    let (today, windows) = strategy_windows();
+    let previous = strategy_snapshot(&today, 0);
+    for window in windows {
+        let mut reads = LatestReads::default();
+        let mut pass = ReadyPass::default();
+        let (seq, _) = pass.begin(key(1, 1), Instant::now());
+        assert!(pass.land(seq, Ok(Some(HashMap::new()))).0);
+        pass.leave_axis(&mut reads);
+        pass.check_scope(&previous, &strategy_snapshot(&today, 1), &mut reads);
+        let none = HashSet::new();
+        let same = key(1, 1);
+        let stale = pass.stale_strategies(&same, &none, 0);
+        assert!(pass.stands(&same, stale.as_ref()), "no replay on return");
+        let report = key(1, 2);
+        let stale = pass.stale_strategies(&report, &none, 0);
+        assert_eq!(stale, Some(HashSet::new()), "the report can be diffed");
+        assert!(!pass.stands(&report, stale.as_ref()), "re-read the deals");
+        pass.check_scope(&previous, &strategy_snapshot(&window, 1), &mut reads);
+        assert!(pass.stale_strategies(&report, &none, 0).is_none());
+        assert_eq!(pass.view_missing(), ReadyClass::Pending);
+    }
+}
+
+/// The selected rows can remain on screen across a new day or axis. A completed pass still
+/// has a launch key there. Neither mode may keep its counts just because that key is unchanged.
+#[test]
+fn visible_readiness_retires_held_counts_when_the_resolved_window_changes() {
+    let (today, windows) = strategy_windows();
+    let previous = strategy_snapshot(&today, 0);
+    let publication = strategy_snapshot(&today, 1);
+    let fit = Readiness::min();
+    for window in windows {
+        let current = strategy_snapshot(&window, 0);
+        let range = (window.from, window.to);
+        assert!(publication.same_window(&today.axis, (today.from, today.to)));
+        assert!(!previous.same_window(&window.axis, range));
+        assert!(current.same_window(&window.axis, range));
+        for manual in [false, true] {
+            let mut reads = LatestReads::default();
+            let mut pass = ReadyPass {
+                selective: manual,
+                ..ReadyPass::default()
+            };
+            let mut same = key(1, 1);
+            if manual {
+                same.selection = 7;
+            }
+            let (seq, _) = pass.begin(same, Instant::now());
+            let counts = HashMap::from([("1@1".into(), ready(fit, fit))]);
+            assert!(pass.land(seq, Ok(Some(counts))).0);
+            pass.check_scope(&previous, &publication, &mut reads);
+            assert_eq!(pass.launched, Some(same));
+            assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
+            assert_eq!(pass.held_on_request(manual, &same), manual);
+
+            pass.check_scope(&previous, &current, &mut reads);
+            assert!(pass.launched.is_none() && pass.ran.is_none());
+            assert_eq!(pass.class("1@1"), ReadyClass::Pending);
+            assert!(!pass.held_on_request(manual, &same));
+            assert_eq!(pass.delay(&same, Instant::now()), LAUNCH_DEBOUNCE);
+        }
+    }
+}
+
+/// A writer refresh can move the clock while the worker still owns a database read. Its late
+/// completion must not answer for the new window or cancel the explicit search.
+#[test]
+fn visible_readiness_cancels_the_old_window_and_rejects_late_answers() {
+    let (today, windows) = strategy_windows();
+    let previous = strategy_snapshot(&today, 0);
+    for window in windows {
+        let mut reads = LatestReads::default();
+        let token = reads.replace(&[ReadLane::TicksReady]);
+        let search = reads.replace(&[ReadLane::TicksSearch]);
+        let mut pass = ReadyPass::default();
+        let same = key(1, 1);
+        let (old, progress) = pass.begin(same, Instant::now());
+        pass.queued = true;
+        pass.check_scope(&previous, &strategy_snapshot(&today, 1), &mut reads);
+        assert!(!token.is_cancelled() && !progress.is_cancelled() && pass.queued);
+
+        pass.check_scope(&previous, &strategy_snapshot(&window, 0), &mut reads);
+        assert!(token.is_cancelled() && progress.is_cancelled());
+        assert!(!reads.contains(ReadLane::TicksReady) && !pass.queued);
+        assert!(!search.is_cancelled() && reads.contains(ReadLane::TicksSearch));
+        let (fresh, _) = pass.begin(same, Instant::now());
+        assert_eq!(pass.land(old, Ok(Some(HashMap::new()))), (false, false));
+        assert!(pass.land(fresh, Ok(Some(HashMap::new()))).0);
+    }
 }

@@ -54,7 +54,7 @@ impl AnalyticsView {
     /// writer-driven catch-up, not a user reload: the visible snapshot stays on screen, with no
     /// blocking overlay, until the replacement lands. The observer retires EVERY in-flight read
     /// identity for the old axis — `summary_seq`, `strategy_seq`, `cal_seq`,
-    /// `cancel_reads_for_axis_move`, plus `time_tuner`,
+    /// `cancel_reads_for_axis_move`, the readiness pass, plus `time_tuner`,
     /// `coins` and `coin_lists` `invalidate()` for the axes that keep their own request
     /// generations — because a cancelled read is not silently dropped: the DB layer raises a
     /// real SQLite interrupt that gets classified as a durable `Settled` failure, so a read
@@ -105,6 +105,8 @@ impl AnalyticsView {
         self.strategy_seq = self.strategy_seq.wrapping_add(1);
         self.cal_seq = self.cal_seq.wrapping_add(1);
         self.cancel_reads_for_axis_move();
+        // A running list replay holds the database gate that the new base must pass through.
+        self.ready.invalidate(&mut self.latest_reads);
         self.tuner.invalidate_for_axis();
         self.time_tuner.invalidate();
         self.coins.invalidate();

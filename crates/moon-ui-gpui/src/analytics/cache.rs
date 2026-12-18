@@ -193,6 +193,12 @@ impl CacheKey {
         }
     }
 
+    /// Check the clock and resolved bounds of a retained page without rebuilding its filters.
+    /// Report and valuation publications can refresh that page within the same window.
+    pub(super) fn same_window(&self, axis: &ReportAxis, range: (i64, i64)) -> bool {
+        &self.query.axis == axis && (self.query.from, self.query.to) == range
+    }
+
     /// Compare only data meaning; a stale hit is explicitly classified by the caller.
     pub(super) fn same_scope(&self, other: &Self) -> bool {
         self.query == other.query

@@ -27,14 +27,15 @@ use moon_core::db::ReadFail;
 use moon_core::db::tuner::ticks::{Deal, ModelSettings};
 use rust_i18n::t;
 
-use super::super::AnalyticsView;
+use super::super::{AnalyticsView, Tab};
 use super::auto_picks::AutoEmpty;
 use super::ticks::Fetched;
 use super::ticks::readiness::Readiness;
 use super::ticks::readiness_refusal;
 use super::ticks::signature::SamplePolicy;
 use super::ticks::state::{DealRow, RowAddress, TapeStatus, TicksData};
-use crate::analytics::bg::ReadLane;
+use crate::analytics::bg::{LatestReads, ReadLane};
+use crate::analytics::cache::CacheKey;
 use crate::analytics::refresh::CatchUpOutcome;
 
 /// How long a burst of input changes keeps coalescing before the pass is launched.
@@ -594,6 +595,62 @@ impl ReadyPass {
             })
     }
 
+    /// Stop work owned by the hidden column. Only a finished pass has a complete set of
+    /// counts and market indexes that the next visit can safely check for staleness.
+    pub(super) fn leave_axis(&mut self, reads: &mut LatestReads) {
+        if !matches!(self.run, ReadyRun::Done) {
+            self.invalidate(reads);
+            return;
+        }
+        // A pending refresh of an otherwise held selection was requested by hand. Preserve
+        // that request for the next visit, without running its timer in the background.
+        if let Some(key) = self.launched
+            && let Some(task) = &self.launch_task
+            && !task.is_ready()
+            && self.held_on_request(self.selective, &key)
+        {
+            self.recount_asked = true;
+        }
+        self.disarm();
+    }
+
+    /// Cancel either stage's database token as well as the replay and its publication rights.
+    pub(in crate::analytics) fn invalidate(&mut self, reads: &mut LatestReads) {
+        reads.cancel(&[ReadLane::TicksReady]);
+        self.retire_counts();
+    }
+
+    /// An open or hidden pass can outlive a civil-day boundary or a report-axis move.
+    /// Retire the read and its counts together. Publications alone keep the incremental path.
+    pub(in crate::analytics) fn check_scope(
+        &mut self,
+        previous: &CacheKey,
+        current: &CacheKey,
+        reads: &mut LatestReads,
+    ) {
+        if !previous.same_scope(current) {
+            self.invalidate(reads);
+        }
+    }
+
+    /// A selection or model can change on another axis without moving the base snapshot.
+    /// Hide its old counts before the first paint, even during the next pass's debounce.
+    fn resume_for(&mut self, key: &ReadyKey) {
+        if self.launched.is_none() && self.ran.is_some_and(|ran| ran.restarts(key)) {
+            self.retire_counts();
+        }
+    }
+
+    /// Drop every scheduled callback. Clearing the launch key makes re-entry check deadlines
+    /// and filings even when the last armed key happens to match the visible list again.
+    fn disarm(&mut self) {
+        self.launched = None;
+        self.queued = false;
+        self.launch_task = None;
+        self.ticker = None;
+        self.deadline_task = None;
+    }
+
     /// Retire every count and any pass armed or running. "Recount on request only" with nothing
     /// selected counts nothing, and a whole-list pass started before the switch went on must not
     /// go on replaying the list; a switch flipped either way leaves counts of the other kind,
@@ -615,15 +672,13 @@ impl ReadyPass {
         // A reply of the retired pass is dropped by its generation.
         self.seq = self.seq.wrapping_add(1);
         self.run = ReadyRun::Idle;
-        self.launched = None;
+        self.disarm();
         self.ran = None;
         self.started = None;
-        self.queued = false;
-        self.launch_task = None;
-        self.ticker = None;
-        self.deadline_task = None;
         self.counts.clear();
         self.classes = Arc::default();
+        self.markets.clear();
+        self.traded.clear();
         self.signatures.clear();
         self.pending.clear();
         self.deadlines.clear();
@@ -1512,7 +1567,7 @@ impl AnalyticsView {
     }
 
     /// Arm a pass when the list is loaded on "Entry/Exit" and its inputs moved since the last
-    /// launch. Called on every render of the strategy list; cheap when nothing moved.
+    /// launch. A return to settled counts restores their deadline without replaying the list.
     pub(in crate::analytics::tuner) fn ensure_ready_pass(&mut self, cx: &mut Context<Self>) {
         if !self.strat_mode.shows_ready() {
             return;
@@ -1523,8 +1578,17 @@ impl AnalyticsView {
             // or the whole list — and the class of an uncounted row and the filter both moved:
             // the counts go, the next pass counts under the new rules, and the list's memo,
             // which compares the generation, sorts and filters again.
-            self.ready.retire_counts();
+            self.ready.invalidate(&mut self.latest_reads);
             self.ready.generation = self.ready.generation.wrapping_add(1);
+        }
+        // A writer refresh keeps the old list visible until its replacement arrives. A pass
+        // launched for a different clock or day would count the wrong rows and delay that read.
+        if self.strategy_dirty
+            && let Some(base) = &self.snapshot_keys[Tab::Strategies.snapshot_index()]
+            && !base.same_window(&self.axis, self.strat_period.range(self.bound_zone()))
+        {
+            self.ready.invalidate(&mut self.latest_reads);
+            return;
         }
         let loaded = self.strategy_data.data().is_some()
             && !matches!(
@@ -1535,10 +1599,16 @@ impl AnalyticsView {
         // there is nothing to count, and the whole list is never replayed — a pass armed or
         // running for an earlier selection, or for the whole list, is retired with its counts.
         if self.ticks.manual_refresh && self.visible_target_count(self.read_core_ids()) == 0 {
+            // This branch runs on every paint with no selection. Avoid scanning every active
+            // lane once the old read is gone. An armed timer can still own counts without a read.
+            if self.latest_reads.contains(ReadLane::TicksReady) {
+                self.latest_reads.cancel(&[ReadLane::TicksReady]);
+            }
             self.ready.retire_counts();
             return;
         }
         let key = self.ready_key(cx);
+        self.ready.resume_for(&key);
         if !loaded {
             return;
         }
@@ -1561,6 +1631,9 @@ impl AnalyticsView {
             .stands(&key, self.ready_stale(&key, now_ms).as_ref())
         {
             self.ready.adopt(key);
+            if self.ready.deadline_task.is_none() {
+                self.arm_ready_deadline(cx);
+            }
             return;
         }
         // Marked as launched now so the next render does not re-arm the timer.
@@ -1747,7 +1820,7 @@ impl AnalyticsView {
         );
     }
 
-    /// Publish a pass's end and launch whatever came due while it ran.
+    /// Publish a pass's end without letting a cancelled reply consume a newer pass's queue.
     fn finish_ready_pass(
         &mut self,
         key: ReadyKey,
@@ -1755,10 +1828,11 @@ impl AnalyticsView {
         result: moon_core::db::ReadResult<Option<HashMap<String, Readiness>>>,
         cx: &mut Context<Self>,
     ) {
-        let (landed, retry) = self.ready.land(seq, result);
-        if seq == self.ready.seq {
-            self.ready.ticker = None;
+        if seq != self.ready.seq {
+            return;
         }
+        let (landed, retry) = self.ready.land(seq, result);
+        self.ready.ticker = None;
         self.arm_ready_deadline(cx);
         // A finished pass changes what the list filters and sorts by.
         self.strat_visible = None;
