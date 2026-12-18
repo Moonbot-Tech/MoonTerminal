@@ -28,9 +28,8 @@ mod tests;
 pub(in crate::settings) use columns::{CONN_INDENT_MARGIN, CONN_INDENT_PAD, CONN_TABLE_INSET};
 pub(in crate::settings) use entries::{EntryLabels, flatten_entries};
 pub(in crate::settings) use local::LocalWatch;
-// The question before the terminal closes names positions the same way, and the tray shows a core
-// on this computer and asks before stopping it as its card does.
-pub(crate) use local::{LocalCard, ask_stop, coins_text};
+// The tray shows a core on this computer and asks before stopping it as its card does.
+pub(crate) use local::{LocalCard, ask_stop};
 pub(in crate::settings) use tab::{
     ServerRowMeta, group_count, group_icon, group_name, group_pill, sorted_group_rows,
     subsection_header_row,

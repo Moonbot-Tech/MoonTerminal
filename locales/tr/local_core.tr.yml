@@ -7,9 +7,6 @@ local_core.name_demo: "Demo"
 # --- The core card ---
 local_core.here: "Bu bilgisayarda"
 local_core.here_hint: "Bu bilgisayarın bir hizmeti olarak çalışır."
-local_core.stops.title: "MoonTerminal ile durdur"
-local_core.stops.hint: "Açık: terminal açılırken çekirdeği başlatır, kapanırken durdurur; çekirdek bilgisayarla birlikte başlamaz. Kapalı: çekirdek bilgisayarla birlikte başlar ve terminal olmadan çalışır. Değiştirmek yönetici parolası ister."
-local_core.stops.remote: "Yalnızca bu bilgisayardaki çekirdek için: sunucudaki çekirdek terminal olmadan çalışır."
 local_core.state.running: "Çalışıyor"
 local_core.state.stopped: "Çalışmıyor"
 local_core.state.silent: "Başladı, henüz yanıt vermiyor"
@@ -22,30 +19,14 @@ local_core.stop: "Durdur…"
 
 # --- Questions before a stop and a removal ---
 local_core.ask_stop.title: "«%{name}» çekirdeği durdurulsun mu?"
-local_core.ask_stop.body: "Çekirdek giriş emirlerini iptal eder ve kapanır. Yeniden başlatana kadar stratejiler çalışmaz. Terminal bir sonraki açılışında onu kendisi başlatır."
+local_core.ask_stop.body: "Çekirdek giriş emirlerini iptal eder ve kapanır. Onu yeniden başlatana ya da bilgisayar yeniden başlayana kadar stratejiler çalışmaz."
 local_core.ask_stop.confirm: "Durdur"
 local_core.ask_remove.body: "«%{name}» çekirdeği durur ve ayarları, borsa anahtarları ve işlem geçmişiyle birlikte bu bilgisayardan silinir. Geri getirilemezler. Terminaldeki raporlar kalır."
 local_core.holds.positions: "Açık pozisyon: %{n} (%{coins}). Çekirdek olmadan onları kimse izlemez."
 local_core.holds.orders: "Aktif emir: %{n}."
 local_core.holds.unknown: "Terminal çekirdeğe bağlı değil; pozisyon veya emir olup olmadığını göremiyor."
 
-# --- Closing the terminal ---
-local_core.quit.body: "Grafik pencereleriyle birlikte tüm terminal kapanır. Bu bilgisayardaki çekirdek durur, sunuculardaki çekirdekler çalışmaya devam eder. Pencere düzeni bir sonraki açılışta geri gelir."
-local_core.quit.lives_on: "Şu çekirdekler çalışmaya devam edecek: %{names}."
-local_core.quit.positions: "Bu bilgisayardaki çekirdekte açık pozisyon var: %{n} (%{coins}). Terminalle birlikte durur ve terminal kapalıyken onları kimse izlemez."
-local_core.quit.unseen: "Terminal bu bilgisayardaki çekirdeğe (%{names}) bağlı değil ve açık pozisyonu olup olmadığını göremiyor. Çekirdek terminalle birlikte durur."
-local_core.quit.stopping: "Çekirdek durduruluyor…"
-local_core.quit.stopping_note: "Çekirdek emirleri iptal edip verileri kaydediyor. Terminal kendiliğinden kapanacak."
-local_core.quit.goes_on: "Terminali şimdi kapatırsanız çekirdek onsuz çalışmaya devam eder."
-
-# --- A core taken out of the settings, and stopped for that ---
-local_core.left.title: "«%{name}» çekirdeği durduruldu"
-local_core.left.body: "Çekirdek listesinden silindi ya da anahtarı veya adresi değiştirildi, bu yüzden terminal onu durdurdu."
-local_core.left.positions: "Son verilere göre açık pozisyonları var: %{n} (%{coins}). Artık onları kimse izlemiyor."
-local_core.left.unseen: "Terminal ona bağlı değildi ve açık pozisyon kalıp kalmadığını bilmiyor."
-local_core.left.failed: "«%{name}» çekirdeği durdurulamadı"
-local_core.left.runs_on: "Çekirdek listesinden silindi ya da anahtarı veya adresi değiştirildi, ancak henüz kapanmadı. Birkaç dakika bekleyin. MoonBot.exe hâlâ Görev Yöneticisi’ndeyse orada sonlandırın. Çekirdeğin klasörü: %{folder}"
-local_core.left.runs_on_linux: "Çekirdek listesinden silindi ya da anahtarı veya adresi değiştirildi, ancak henüz kapanmadı. Birkaç dakika bekleyin. Bu klasörden bir MoonBot işlemi hâlâ çalışıyorsa sistem izleyicisinde sonlandırın. Çekirdeğin klasörü: %{folder}"
+# --- A core moved to a server, which must not start with the computer ---
 local_core.left.autostart: "%{folder} içindeki çekirdek hâlâ bilgisayarla birlikte başlıyor: %{reason}"
 
 # --- What did not work, and what to do next ---
@@ -62,7 +43,6 @@ local_core.unfit.no_glibc: "Linux için Moonbot çekirdeği glibc 2.38 veya daha
 local_core.unfit.no_systemd: "Linux için Moonbot çekirdeği, sunucuda olduğu gibi bir systemd hizmeti olarak çalışır; bu sistemde systemd yok."
 local_core.unfit.no_pkexec: "Kurulum yönetici parolasını pkexec ile sorar ve bu sistemde pkexec yok. polkit paketini kurun."
 local_core.error.download: "Çekirdek indirilemedi. İnterneti kontrol edip yeniden deneyin. (%{reason})"
-local_core.error.checksum: "İndirilen dosya doğrulanamadı, çekirdek kurulmadı. Yeniden deneyin."
 local_core.error.package: "Çekirdek dosyası bozuk. Yeniden deneyin; işe yaramazsa terminali güncelleyin."
 local_core.error.disk_full: "Disk dolu. Yer açıp yeniden deneyin."
 local_core.error.blocked: "Antivirüs veya Windows koruması MoonBot.exe dosyasını engelledi. Orada izin verip yeniden deneyin."
@@ -78,6 +58,17 @@ local_core.error.bad_key: "Ayarlardaki çekirdek anahtarı okunamıyor. Çekirde
 local_core.error.refused: "Windows buna izin vermedi: %{reason} Yeniden deneyin."
 local_core.error.refused_linux: "Linux buna izin vermedi: %{reason} Yeniden deneyin."
 local_core.error.not_saved: "Terminal ayarları kaydedilemedi: %{reason}. Yeniden deneyin."
+local_core.error.unsigned: "İndirilen paketteki yükleyici Moonbot tarafından imzalanmamış, bu yüzden çalıştırılmadı. Daha sonra yeniden deneyin."
+local_core.error.port_taken_windows: "Bu çekirdeğin dinlediği %{port} bağlantı noktası başka bir programda. O programı kapatıp çekirdeği yeniden başlatın."
+local_core.error.setup_rights: "Yükleyici yönetici haklarını alamadı, bu yüzden çekirdek kurulmadı. Yönetici olarak oturum açıp yeniden deneyin."
+local_core.error.setup_taken: "Çekirdeğin Program Files içindeki klasörü zaten var, bu yüzden çekirdek kurulmadı. Silinmiş bir çekirdekten kaldıysa klasörü silip yeniden deneyin."
+local_core.error.setup_args: "Yükleyici terminalin isteğini kabul etmedi. Terminali güncelleyip yeniden deneyin."
+local_core.error.setup_failed: "Yükleyici çekirdeği kuramadı. Yeniden deneyin; işe yaramazsa terminali güncelleyin."
+local_core.error.setup_code: "Yükleyici %{code} koduyla durdu. Yeniden deneyin."
+
+# --- Lines of the Windows install ---
+local_core.line.uac: "Windows çekirdeği kurmak için yönetici iznini ister."
+local_core.line.continued: "Daha önce %{port} bağlantı noktasına kurulmuş bir çekirdek bulundu: kurulumu sürüyor."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "MoonTerminal'i aç"

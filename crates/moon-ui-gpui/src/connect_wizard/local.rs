@@ -1,8 +1,10 @@
-//! The "core on this computer" branch: its card on the start screen, the three steps of its install
-//! and the result. The install itself is `backend::local_core`.
+//! The "core on this computer" branch: its card on the start screen, the steps of its install and
+//! the result. The install itself is `backend::local_core`.
 //!
-//! A core installed without the demo has no exchange. The terminal has no way to give this core the
-//! user's keys, so the card says so before the install and the result says what to do instead.
+//! On Windows the install goes on as one on a server does — the exchange, the keys, the login —
+//! over the core's own pipe, so its screens are the server install's (`new_core`). On Linux a core
+//! installed without the demo has no exchange: the terminal has no way to give it the user's keys,
+//! so the card says so before the install and the result says what to do instead.
 
 use gpui::*;
 use moon_ui::{MoonButton, MoonCheckbox, MoonPalette, h_flex, rgba_from, v_flex};
@@ -51,13 +53,15 @@ impl ConnectWizardView {
                 })),
             if self.local_demo {
                 t!("connect_wizard.start.demo_desc").to_string()
+            } else if cfg!(windows) {
+                t!("connect_wizard.local.keys_desc").to_string()
             } else {
                 t!("connect_wizard.local.no_demo_desc").to_string()
             },
             cx,
         );
         // A core with no exchange answers no question worth asking.
-        let ai = self.local_demo.then(|| self.ai_tick(cx)).flatten();
+        let ai = traded(self.local_demo).then(|| self.ai_tick(cx)).flatten();
         card.child(demo)
             .children(ai.map(|ai| div().pt(design::ui_px(cx, 8.0)).child(ai)))
             .into_any_element()
@@ -78,7 +82,7 @@ impl ConnectWizardView {
             .as_ref()
             .is_some_and(|job| job.local);
         if local {
-            self.ai_go(demo.then_some(After::Install), cx);
+            self.ai_go(traded(demo).then_some(After::Install), cx);
         }
         self.branch = Some(if local {
             Branch::Local
@@ -89,7 +93,11 @@ impl ConnectWizardView {
     }
 
     /// Where the install stands.
-    pub(super) fn local_screen(&mut self, cx: &mut Context<Self>) -> Screen {
+    pub(super) fn local_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+        // The Windows install runs the server install's steps, so it shows its screens.
+        if cfg!(windows) && self.backend.read(cx).core_new.is_some() {
+            return self.new_core_screen(window, cx);
+        }
         let job = self.backend.read(cx).core_new.as_ref();
         let Some((phase, uid, demo)) = job.map(|job| (job.phase.clone(), job.uid, job.demo)) else {
             // The core was deleted from its card meanwhile.
@@ -221,6 +229,12 @@ impl ConnectWizardView {
     }
 }
 
+/// Whether a core installed with the demo ticked as `demo` gets an exchange: the demo's, or on
+/// Windows the one the user picks after the install.
+fn traded(demo: bool) -> bool {
+    demo || cfg!(windows)
+}
+
 /// "Try again", which does `again`.
 fn retry_button(
     cx: &mut Context<ConnectWizardView>,
@@ -254,14 +268,10 @@ fn steps(phase: &NewPhase, demo: bool, ai: Option<String>, cx: &App) -> AnyEleme
             t!("connect_wizard.local.step.install"),
             t!("connect_wizard.local.step.installing"),
         ),
+        // Shown on Linux alone: the Windows install shows the server install's screens.
         (
             t!("connect_wizard.local.step.start"),
-            // Only Windows asks about the network when a program first listens.
-            if cfg!(windows) {
-                t!("connect_wizard.local.step.starting")
-            } else {
-                t!("connect_wizard.local.step.starting_linux")
-            },
+            t!("connect_wizard.local.step.starting_linux"),
         ),
         (
             t!("connect_wizard.local.step.connect"),

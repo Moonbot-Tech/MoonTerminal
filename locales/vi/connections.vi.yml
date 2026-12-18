@@ -139,7 +139,7 @@ conn.compact.warn_over: "Chú ý: danh sách trắng có %{n} coin, nhưng lõi 
 conn.compact.warn_unknown: "Chiến lược của lõi chưa đến (hoặc việc nhận đang tắt), nên không thể kiểm tra danh sách trắng. Nếu các chiến lược đã đánh dấu không có danh sách trắng, lõi sẽ chỉ tải BTC."
 conn.compact.loads: "Số coin từ danh sách trắng sẽ được tải: %{n} (chiến lược có danh sách: %{strategies})."
 conn.compact.loads_masks: "Cộng mặt nạ: %{masks}."
-conn.compact.restart_note: "Chỉ lõi Linux chạy dưới dạng dịch vụ mới chuyển được: nó lưu chế độ và khởi động lại, thường trong một hai phút, và các chiến lược dừng trong lúc đó. Lõi trên Windows sẽ từ chối: ở đó chế độ được thay đổi trong cài đặt hệ thống của MoonBot."
+conn.compact.restart_note: "Chỉ lõi Linux chạy dưới dạng dịch vụ mới chuyển được: nó lưu chế độ và khởi động lại, thường trong một hai phút, và các chiến lược dừng trong lúc đó. Lõi trên Windows sẽ từ chối; MoonBot có cửa sổ có chế độ này trong cài đặt hệ thống của chính nó."
 conn.compact.no: "Không"
 conn.compact.yes: "Có, chuyển"
 conn.compact.not_sent: "Chưa gửi yêu cầu chuyển: %{error}"

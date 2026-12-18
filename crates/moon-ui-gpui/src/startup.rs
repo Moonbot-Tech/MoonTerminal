@@ -1001,7 +1001,6 @@ mod lines_migration;
 #[cfg(any(unix, test))]
 mod open_file_limit;
 mod path_visibility_migration;
-pub(crate) mod session_end;
 mod strategy_filters_migration;
 mod unlock;
 

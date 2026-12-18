@@ -1,63 +1,70 @@
 //! Moonbot cores on this computer (`moon_core::local_core`), as the user runs them: installed by the
-//! connect wizard, then started, stopped and removed from the core's card in Settings.
+//! connect wizard, then started, stopped and removed from the core's card in Settings and from the
+//! tray.
 //!
-//! Each runs as a service of the system. By default it starts with the computer and lives without
-//! the terminal; with "Stop with the terminal" ticked on its card it does not, and the terminal's
-//! close, where the user closes it, stops it first (`window::quit_confirm`, [`stop_all`]). The
-//! terminal's start starts every one of them that its settings have and do not keep switched off
-//! ([`Backend::local_cores_open`]). A crash and the restart of an update stop nothing, and the
-//! next start finds them as they were. A bench, a scripted run and a capture build never call the
-//! first of these, so for them there is no core on this computer.
+//! Each runs as a service of the system that starts with the computer and lives on without the
+//! terminal: the terminal never stops one by itself, not at its close, not when the session ends,
+//! not when a row stops leading to it. A core whose row is deleted runs on unseen, as a server's
+//! core does; on Windows the wizard takes such a core up again instead of installing another
+//! ([`adopt_or_install`]). A core moved to a server no longer starts with the computer
+//! ([`Backend::local_core_moved_away`]): its copy there trades on the same account.
 //!
 //! A core in the settings stands on this computer when it is reached at this computer's own address
 //! and at the port of a core installed here ([`Backend::local_core`]). Nothing else ties the two
-//! together, and a Moonbot of the user's own is never among the installed.
-//!
-//! The row may leave its core: another key or address, the row or its group deleted. Nothing would
-//! show that core or stop it any more, so it is stopped at once and the user is told
-//! ([`Backend::sessions_reconcile`]). A row or a group that is only switched off leaves nothing: a
-//! position may be open, and the core runs on until the close.
+//! together. A Moonbot of the user's own with windows is never among the installed; on Windows
+//! every `MoonBotCore-<port>` service is, whoever ran Moonbot's installer for it.
 //!
 //! An install is a [`NewJob`] like one on a server: it outlives the wizard's window, and opening
-//! the wizard again shows where it stands. The core's row is saved before the core first starts, so
-//! nothing runs here that the terminal has no key for.
+//! the wizard again shows where it stands. On Linux the install hands back the core's key with it,
+//! and the core's row is saved before the core is started. On Windows the install is Moonbot's own
+//! signed installer, and then the same steps as on a server — the exchange, its connection key and
+//! the user's keys — go over the core's pipe instead of SSH ([`Pipe`]), through the server wizard's
+//! own worker steps and screens.
+//!
+//! On Windows a start, a stop and a deletion each ask for an administrator; a restart asks the
+//! connected core over MoonProto, or the core's pipe, and asks for nobody
+//! ([`Backend::local_core_restart_here`]).
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, WeakEntity};
-use moon_core::config::{ServerConfig, paths};
+use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, Context, WeakEntity};
+use moon_core::config::ServerConfig;
 use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_core::feed::{ConnStatus, order_math::position_qty};
 use moon_core::local_core::{self, Error, LocalCore, Package, State, Unfit};
 use moon_core::session::store::CoreData;
+#[cfg(not(windows))]
 use moon_remote::core_new::DEMO_SETTINGS;
 use moon_ui::{MoonNotification, MoonWindowExt as _};
 use rust_i18n::t;
+#[cfg(target_os = "linux")]
 use zeroize::Zeroizing;
 
-use super::core_new::{NewJob, NewPhase, POLL};
+#[cfg(not(windows))]
+use super::core_new::NewJob;
+use super::core_new::{NewPhase, POLL};
 use crate::Backend;
-use crate::settings::connections::coins_text;
 
-/// The console build of the core for Windows: where it is downloaded and the SHA-256 it must have.
-/// Until there is one, the terminal offers no core on this computer to Windows users. There is no
-/// core for macOS at all.
-#[cfg(not(target_os = "linux"))]
-const RELEASE: Option<Package<'static>> = None;
+/// The core for Windows: Moonbot's full package with its signed installer. No SHA-256 is pinned:
+/// the terminal computes it, and the installer checks the archive by it as the administrator.
+#[cfg(windows)]
+const RELEASE: Option<Package<'static>> = Some(Package::Url(
+    "https://api.moon-bot.com/files/win-core/MoonBot.zip",
+));
 /// The core for Linux: the package a Linux server installs, which the server's own install script
 /// fetches and checks.
 #[cfg(target_os = "linux")]
-const RELEASE: Option<Package<'static>> = Some(Package::Url {
-    url: moon_remote::core_move::RELEASE_PACKAGE,
-    sha256: None,
-});
-/// Names a local package, for development on Windows: the terminal then offers the install with it.
-/// Such cores stay apart from the ones a user installed. A Linux core installs only as a server's
-/// does, from its published package.
+const RELEASE: Option<Package<'static>> =
+    Some(Package::Url(moon_remote::core_move::RELEASE_PACKAGE));
+/// There is no core for macOS.
+#[cfg(not(any(windows, target_os = "linux")))]
+const RELEASE: Option<Package<'static>> = None;
+/// Names a local package, for development on Windows: the install then takes it instead of the
+/// published one. A Linux core installs only as a server's does, from its published package.
 const PACKAGE_ENV: &str = "MOON_LOCAL_CORE_PACKAGE";
 
 /// The development package, when one is named.
@@ -69,24 +76,34 @@ fn development_package() -> Option<PathBuf> {
     std::env::var_os(PACKAGE_ENV).map(PathBuf::from)
 }
 
-/// The folder the cores of this computer are in.
-fn root() -> PathBuf {
-    match development_package() {
-        Some(_) => paths::local_dev_cores_dir(),
-        None => paths::local_cores_dir(),
+/// The name a new core's row gets: the demo's, or Moonbot's.
+pub(crate) fn row_name(demo: bool) -> String {
+    if demo {
+        t!("local_core.name_demo").to_string()
+    } else {
+        "Moonbot".to_owned()
     }
 }
 
 /// Put a new core on this computer, on Moonbot's demo settings or on its own defaults, at none of the
-/// `reserved` ports. Blocks.
-fn install(demo: bool, reserved: &[u16]) -> Result<(LocalCore, Zeroizing<String>), Error> {
+/// `reserved` ports. Blocks. The Windows install goes through [`piped`] instead.
+#[cfg(not(windows))]
+fn install(
+    demo: bool,
+    reserved: &[u16],
+) -> Result<(LocalCore, Option<zeroize::Zeroizing<String>>), Error> {
     let development = development_package();
     let package = match (&development, RELEASE) {
         (Some(path), _) => Package::File(path),
         (None, Some(release)) => release,
         (None, None) => return Err(Error::Unsupported),
     };
-    local_core::install(&root(), package, demo.then_some(DEMO_SETTINGS), reserved)
+    local_core::install(
+        &local_core::root(),
+        package,
+        demo.then_some(DEMO_SETTINGS),
+        reserved,
+    )
 }
 
 /// What the user does with a core on this computer.
@@ -94,7 +111,8 @@ fn install(demo: bool, reserved: &[u16]) -> Result<(LocalCore, Zeroizing<String>
 pub(crate) enum LocalAct {
     Start,
     Stop,
-    /// Stop, then start: the same on every system, which MoonProto's own restart is not.
+    /// Restart: on Linux a stop and a start of the service; on Windows the core's own restart,
+    /// asked over its pipe ([`Backend::local_core_restart_here`]).
     Restart,
     /// Stop, then delete with everything in its folder and take its row out of the settings.
     Remove,
@@ -106,98 +124,17 @@ pub(crate) fn look(core: &LocalCore) -> Result<State, String> {
     core.state().map_err(|e| error_text(&e))
 }
 
-/// Stop every core installed on this computer that stops with the terminal, as many at once as
-/// there are. Blocks until the last has ended or refused.
-///
-/// For the ends the terminal's own close never sees, the end of the Windows session and SIGTERM on
-/// Linux (`startup::session_end`): a service would outlive the terminal.
-#[cfg(any(windows, target_os = "linux"))]
-pub(crate) fn stop_for_session_end() {
-    std::thread::scope(|scope| {
-        for core in local_core::installed(&root()) {
-            if !core.stops_with_terminal().unwrap_or(true) {
-                continue;
-            }
-            scope.spawn(move || {
-                if let Err(e) = core.stop() {
-                    log::warn!(target: CORE_MOVE_TARGET, "local core: the session ends: {e}");
-                }
-            });
-        }
-    });
-}
-
 /// The cores of this computer and what is being done with them.
 #[derive(Default)]
 pub(crate) struct LocalCores {
     /// This run has cores on this computer at all ([`Backend::local_cores_open`]).
     open: bool,
-    /// The terminal is closing and stops them: nothing starts any more.
-    leaving: bool,
     /// Every core installed here, as read at startup and changed since by this terminal.
     installed: Vec<LocalCore>,
-    /// The ones of them that start with the computer and live without the terminal, by folder: the
-    /// service manager's answer, read with them, read again with the tray's look at them, and
-    /// changed since by this terminal. The close reads this rather than ask the system whether each
-    /// lives on while the window waits.
-    lives_on: HashSet<PathBuf>,
-    /// The cores whose start with the computer is being changed now, behind the administrator's
-    /// prompt, by folder: one change of it at a time, and no reading of it meanwhile, as the system
-    /// still gives the old answer then.
-    changing: HashSet<PathBuf>,
     /// What runs now, by the core's folder: one thing at a time.
-    busy: HashMap<PathBuf, Busy>,
-    /// The cores the user stopped in this run or moved to a server, by folder: such a one stays down
-    /// until it is started again or the terminal is.
-    put_down: HashSet<PathBuf>,
+    busy: HashMap<PathBuf, LocalAct>,
     /// Moves with every change a core's card shows, except what the system alone knows.
     pub(crate) revision: u64,
-}
-
-/// What is being done with a core.
-struct Busy {
-    act: LocalAct,
-    /// The last row that led to the core has left it; what to tell of it once it is stopped.
-    left: Option<Known>,
-}
-
-/// What the user is told of a core: its name and the positions it was last seen to hold.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Known {
-    name: String,
-    /// The coins of its positions, one entry a position.
-    coins: Vec<String>,
-    /// Whether the terminal was connected to it: otherwise it may hold others.
-    connected: bool,
-}
-
-impl Known {
-    /// What is known of a core called `name` from `data`, what the sessions of its rows hold.
-    fn new<'a>(name: &str, data: impl Iterator<Item = &'a CoreData>) -> Self {
-        let connected = |data: &&CoreData| matches!(data.status, ConnStatus::Ready);
-        let best = data.max_by_key(connected);
-        Self {
-            name: name.to_owned(),
-            coins: best.map(|data| held(data).positions).unwrap_or_default(),
-            connected: best.as_ref().is_some_and(connected),
-        }
-    }
-}
-
-/// What the cores the close stops hold, as far as it can be told.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct AtStake {
-    /// The coins of the positions last seen, one entry a position.
-    pub(crate) coins: Vec<String>,
-    /// The running cores the terminal is not connected to, by name.
-    pub(crate) unseen: Vec<String>,
-}
-
-impl AtStake {
-    /// Whether there is nothing to ask about.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.coins.is_empty() && self.unseen.is_empty()
-    }
 }
 
 impl LocalCores {
@@ -216,18 +153,6 @@ impl LocalCores {
         led
     }
 
-    /// The cores here that the rows `before` led to and the rows `now` do not.
-    fn left<'a>(
-        &self,
-        before: &'a [ServerConfig],
-        now: &[ServerConfig],
-    ) -> Vec<(LocalCore, Vec<&'a ServerConfig>)> {
-        let now = self.led(now);
-        let mut left = self.led(before);
-        left.retain(|(core, _)| !now.iter().any(|(led, _)| led == core));
-        left
-    }
-
     /// The core here that `row` leads to.
     fn of(&self, row: &ServerConfig) -> Option<&LocalCore> {
         if self.installed.is_empty() {
@@ -239,90 +164,41 @@ impl LocalCores {
 
     /// What is being done with `core`.
     pub(crate) fn busy(&self, core: &LocalCore) -> Option<LocalAct> {
-        self.busy.get(core.dir()).map(|busy| busy.act)
+        self.busy.get(core.dir()).copied()
     }
 
-    /// Whether the terminal is closing and stops its cores.
-    pub(crate) fn leaving(&self) -> bool {
-        self.leaving
-    }
-
-    /// Take `core` for `act`; `false` when something is being done with it already, or the terminal
-    /// is closing.
+    /// Take `core` for `act`; `false` when something is being done with it already.
     fn begin(&mut self, core: &LocalCore, act: LocalAct) -> bool {
-        if self.leaving || self.busy(core).is_some() {
+        if self.busy(core).is_some() {
             return false;
         }
-        self.take(core, act, None);
+        self.busy.insert(core.dir().to_owned(), act);
+        self.revision += 1;
         true
     }
 
-    /// Take `core`, free now, for `act`.
-    fn take(&mut self, core: &LocalCore, act: LocalAct, left: Option<Known>) {
-        let busy = Busy { act, left };
-        self.busy.insert(core.dir().to_owned(), busy);
+    /// Let `core` go.
+    fn end(&mut self, core: &LocalCore) {
         self.revision += 1;
-    }
-
-    /// Let `core` go. Returns what is known of it when its last row has left it meanwhile.
-    fn end(&mut self, core: &LocalCore) -> Option<Known> {
-        self.revision += 1;
-        self.busy.remove(core.dir())?.left
-    }
-
-    /// The last row that led to `core`, of which `known` is known, has left it: take it for the stop
-    /// this calls for. `false` when that is not the caller's to do: the user has stopped it, or
-    /// something is being done with it, and the end of that comes back here ([`Self::end`]).
-    fn abandon(&mut self, core: &LocalCore, known: Known) -> bool {
-        if let Some(busy) = self.busy.get_mut(core.dir()) {
-            busy.left = Some(known);
-            return false;
-        }
-        if self.put_down.contains(core.dir()) {
-            return false;
-        }
-        self.take(core, LocalAct::Stop, Some(known));
-        true
+        self.busy.remove(core.dir());
     }
 
     /// Record `core`, new here or moved to another port.
-    fn keep(&mut self, core: LocalCore) {
+    pub(super) fn keep(&mut self, core: LocalCore) {
         self.installed.retain(|known| known.dir() != core.dir());
         self.installed.push(core);
+        self.revision += 1;
     }
 
     /// Drop `core`, whatever port it was known at.
     fn forget(&mut self, core: &LocalCore) {
         self.installed.retain(|known| known.dir() != core.dir());
-        self.lives_on.remove(core.dir());
+        self.revision += 1;
     }
 
-    /// Whether `core` starts with the computer and lives without the terminal: the close leaves it.
-    pub(crate) fn lives_on(&self, core: &LocalCore) -> bool {
-        self.lives_on.contains(core.dir())
-    }
-
-    /// Take `core` for a change of its start with the computer; `false` when one is under way.
-    pub(crate) fn begin_change(&mut self, core: &LocalCore) -> bool {
-        self.changing.insert(core.dir().to_owned())
-    }
-
-    /// The change of `core`'s start with the computer has ended, its outcome `lives_on` when it
-    /// went through. A core removed meanwhile keeps no entry.
-    pub(crate) fn end_change(&mut self, core: &LocalCore, lives_on: Option<bool>) {
-        self.changing.remove(core.dir());
-        if let Some(lives_on) = lives_on.filter(|_| !self.gone(core)) {
-            self.set_lives_on(core, lives_on);
-        }
-    }
-
-    /// Record whether `core` lives without the terminal.
-    fn set_lives_on(&mut self, core: &LocalCore, on: bool) {
-        if on {
-            self.lives_on.insert(core.dir().to_owned());
-        } else {
-            self.lives_on.remove(core.dir());
-        }
+    /// Drop the core at `port`: the wizard deleted it.
+    pub(super) fn forget_port(&mut self, port: u16) {
+        self.installed.retain(|known| known.port() != port);
         self.revision += 1;
     }
 
@@ -354,8 +230,6 @@ pub(crate) struct LocalShown {
     /// That row's name.
     pub(crate) name: String,
     pub(crate) core: LocalCore,
-    /// It starts with the computer and lives without the terminal.
-    pub(crate) lives_on: bool,
     /// What is being done with it now.
     pub(crate) busy: Option<LocalAct>,
 }
@@ -398,8 +272,13 @@ pub(crate) fn error_text(error: &Error) -> String {
         Error::Declined => t!("local_core.error.declined"),
         Error::NoAdminPrompt => t!("local_core.error.no_prompt"),
         Error::Download(reason) => t!("local_core.error.download", reason = reason),
-        Error::WrongChecksum => t!("local_core.error.checksum"),
         Error::BadPackage(_) => t!("local_core.error.package"),
+        Error::Unsigned => t!("local_core.error.unsigned"),
+        Error::Setup(5) => t!("local_core.error.setup_rights"),
+        Error::Setup(183) => t!("local_core.error.setup_taken"),
+        Error::Setup(87) => t!("local_core.error.setup_args"),
+        Error::Setup(1) => t!("local_core.error.setup_failed"),
+        Error::Setup(code) => t!("local_core.error.setup_code", code = code),
         Error::DiskFull => t!("local_core.error.disk_full"),
         #[cfg(windows)]
         Error::Blocked(_) => t!("local_core.error.blocked"),
@@ -407,6 +286,10 @@ pub(crate) fn error_text(error: &Error) -> String {
         #[cfg(not(windows))]
         Error::Blocked(_) => t!("local_core.error.blocked_linux"),
         Error::NoFreePort => t!("local_core.error.no_port"),
+        // A Windows core's port is its service's name: it cannot take another.
+        #[cfg(windows)]
+        Error::PortTaken(port) => t!("local_core.error.port_taken_windows", port = port),
+        #[cfg(not(windows))]
         Error::PortTaken(port) => t!("local_core.error.port_taken", port = port),
         Error::ConfigRefused => t!("local_core.error.config"),
         Error::Exited(code) => t!("local_core.error.exited", code = format!("{code:#x}")),
@@ -441,8 +324,12 @@ fn worded(error: Error) -> String {
 }
 
 impl Backend {
-    /// Find the cores on this computer and start the ones of these settings, once at startup. The
-    /// window and the other cores wait for none of it.
+    /// Find the cores on this computer, once at startup. On Windows nothing is started: a core
+    /// starts with the computer, one the user stopped stays stopped until they start it, and a start
+    /// asks for an administrator. On Linux, where the install let the user start the service without
+    /// a password, the cores the settings lead to are started, as before: one an older terminal left
+    /// not starting with the computer runs again this way. The window and the other cores wait for
+    /// none of it.
     pub(crate) fn local_cores_open(&mut self, cx: &mut Context<Self>) {
         // There is no core for any other system.
         if !cfg!(any(windows, target_os = "linux")) {
@@ -451,33 +338,34 @@ impl Backend {
         self.local_cores.open = true;
         cx.spawn(async move |this, cx| {
             let found = cx
-                .background_spawn(async {
-                    let cores = local_core::installed(&root());
-                    // One the system cannot answer for is taken as stopping with the terminal: the
-                    // close then asks about it rather than leave it running unseen.
-                    let lives_on =
-                        |core: &LocalCore| core.stops_with_terminal().is_ok_and(|on| !on);
-                    let found: Vec<(LocalCore, bool)> = cores
-                        .into_iter()
-                        .map(|core| {
-                            let lives = lives_on(&core);
-                            (core, lives)
-                        })
-                        .collect();
-                    found
-                })
+                .background_spawn(async { local_core::installed(&local_core::root()) })
                 .await;
             let _ = this.update(cx, |b, cx| {
                 // An install may have come first.
-                for (core, lives_on) in found {
-                    b.local_cores.set_lives_on(&core, lives_on);
+                for core in found {
                     b.local_cores.keep(core);
                 }
-                b.local_cores.revision += 1;
-                b.local_cores_start(LocalAct::Start, cx);
+                #[cfg(target_os = "linux")]
+                b.local_cores_start(cx);
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Start every Linux core these settings lead to through a row that is switched on with its
+    /// group. A failure is told in a main window.
+    #[cfg(target_os = "linux")]
+    fn local_cores_start(&mut self, cx: &mut Context<Self>) {
+        let led = self.local_cores.led(&self.config.servers);
+        let on = |row: &&&ServerConfig| row.active && self.config.group(&row.group).active;
+        let starts: Vec<u64> = led
+            .iter()
+            .filter_map(|(_, rows)| rows.iter().find(on).map(|row| row.uid))
+            .collect();
+        for uid in starts {
+            self.local_core_run(uid, LocalAct::Start, None, cx);
+        }
     }
 
     /// Whether the wizard offers a core on this computer, which [`Self::local_core_unfit`] may still
@@ -492,35 +380,6 @@ impl Backend {
         local_core::unfit().as_ref().map(unfit_text)
     }
 
-    /// The cores the close stops, each with what is known of it: the ones the settings lead to that
-    /// stop with the terminal, and the ones being stopped now because no row does any more.
-    fn local_cores_ending(&self) -> Vec<(LocalCore, Known)> {
-        let led = self.local_cores.led(&self.config.servers);
-        let left = self.local_cores.installed.iter().filter_map(|core| {
-            let left = self.local_cores.busy.get(core.dir())?.left.clone()?;
-            let back = led.iter().any(|(led, _)| led == core);
-            (!back).then(|| (core.clone(), left))
-        });
-        let known = led
-            .iter()
-            .filter(|(core, _)| !self.local_cores.lives_on(core))
-            .map(|(core, rows)| (core.clone(), self.known(rows)));
-        known.chain(left).collect()
-    }
-
-    /// The names of the cores the settings lead to that live on after the close and run now: the
-    /// close leaves them running and says so. Asks the system whether each runs, which takes a
-    /// moment: for the close alone, as [`Self::local_cores_at_stake`].
-    pub(crate) fn local_cores_living_on(&self) -> Vec<String> {
-        let led = self.local_cores.led(&self.config.servers);
-        let living = led.into_iter().filter(|(core, _)| {
-            self.local_cores.lives_on(core)
-                && !self.local_cores.put_down.contains(core.dir())
-                && !matches!(core.state(), Ok(State::Stopped))
-        });
-        living.map(|(_, rows)| rows[0].name.clone()).collect()
-    }
-
     /// The cores on this computer the settings lead to, one entry a core, for the tray. Empty in a run
     /// that has none: macOS, a bench, nothing installed.
     pub(crate) fn local_cores_shown(&self) -> Vec<LocalShown> {
@@ -529,52 +388,10 @@ impl Backend {
             .map(|(core, rows)| LocalShown {
                 uid: rows[0].uid,
                 name: rows[0].name.clone(),
-                lives_on: self.local_cores.lives_on(&core),
                 busy: self.local_cores.busy(&core),
                 core,
             })
             .collect()
-    }
-
-    /// What the system says now of whether each installed core lives on after the close, read
-    /// where the cores' state is read anyway (the tray's look): a change made outside the terminal,
-    /// or a first read that failed, is taken up here. An answer the system could not give leaves
-    /// what is known as it is.
-    pub(crate) async fn local_cores_reread(backend: &Entity<Backend>, cx: &mut AsyncApp) {
-        let cores = cx.update(|cx| backend.read(cx).local_cores.installed.clone());
-        if cores.is_empty() {
-            return;
-        }
-        let read = cx
-            .background_spawn(async move {
-                let read = cores.into_iter().filter_map(|core| {
-                    let stops = core.stops_with_terminal().ok()?;
-                    Some((core, !stops))
-                });
-                read.collect::<Vec<_>>()
-            })
-            .await;
-        cx.update(|cx| {
-            backend.update(cx, |b, cx| {
-                let mut changed = false;
-                for (core, lives_on) in read {
-                    // One changed by the terminal meanwhile is its own, and one gone is gone.
-                    let busy = b.local_cores.busy(&core).is_some()
-                        || b.local_cores.changing.contains(core.dir());
-                    if busy
-                        || b.local_cores.gone(&core)
-                        || b.local_cores.lives_on(&core) == lives_on
-                    {
-                        continue;
-                    }
-                    b.local_cores.set_lives_on(&core, lives_on);
-                    changed = true;
-                }
-                if changed {
-                    cx.notify();
-                }
-            })
-        });
     }
 
     /// Whether this run has a core installed on this computer at all.
@@ -582,278 +399,58 @@ impl Backend {
         self.local_cores.open && !self.local_cores.installed.is_empty()
     }
 
-    /// Whether the core on this computer of row `uid` stops with the terminal; `None` for any other
-    /// core.
-    pub(crate) fn local_core_stops(&self, uid: u64) -> Option<bool> {
-        let core = self.local_core(uid)?;
-        Some(!self.local_cores.lives_on(core))
-    }
-
-    /// Let the core on this computer of row `uid` stop with the terminal (`on`), or start with the
-    /// computer and live without it. The system asks for an administrator; a refusal, or any other
-    /// failure, is told in `window` and changes nothing.
-    pub(crate) fn local_core_set_stops(
-        &mut self,
-        uid: u64,
-        on: bool,
-        window: AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(core) = self.local_core(uid).cloned() else {
-            return;
-        };
-        // A second click while the prompt is up asks nothing more.
-        if !self.local_cores.begin_change(&core) {
-            return;
-        }
-        log::info!(target: CORE_MOVE_TARGET, "local core {uid}: stops with the terminal: {on}");
-        cx.spawn(async move |this, cx| {
-            let changing = core.clone();
-            let done = cx
-                .background_spawn(async move { changing.set_stops_with_terminal(on) })
-                .await;
-            let _ = this.update(cx, |b, cx| {
-                b.local_cores.end_change(&core, done.is_ok().then_some(!on));
-                cx.notify();
-            });
-            match done {
-                Ok(()) => {}
-                Err(e) => {
-                    let note = MoonNotification::error(worded(e))
-                        .title(t!("local_core.failed.stops").to_string());
-                    tell(window, note, cx);
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// What is known now of the core that `rows`, at least one, lead to.
-    fn known(&self, rows: &[&ServerConfig]) -> Known {
-        let store = self.session.store();
-        let data = rows.iter().filter_map(|row| store.core(row.uid));
-        Known::new(&rows[0].name, data)
-    }
-
-    /// Whether closing the terminal has a core on this computer to stop.
-    pub(crate) fn local_cores_any(&self) -> bool {
-        !self.local_cores_ending().is_empty()
-    }
-
-    /// What the user has to be asked about before the cores on this computer stop with the terminal.
-    /// Asks the system whether a core the terminal is not connected to runs at all, which takes a
-    /// moment: for the close alone.
-    pub(crate) fn local_cores_at_stake(&self) -> AtStake {
-        let mut at_stake = AtStake::default();
-        for (core, known) in self.local_cores_ending() {
-            if known.connected {
-                at_stake.coins.extend(known.coins);
-            } else if !matches!(core.state(), Ok(State::Stopped)) {
-                at_stake.coins.extend(known.coins);
-                at_stake.unseen.push(known.name);
-            }
-        }
-        at_stake
-    }
-
-    /// The saved rows have changed from `before`: stop the cores on this computer no row leads to any
-    /// more, and bring the sessions in line. Every change of a row comes through here.
-    pub(crate) fn sessions_reconcile(&mut self, before: &[ServerConfig], cx: &mut Context<Self>) {
-        // First the cores: what one held is known to its session, which ends here.
-        let left = self.local_cores.left(before, &self.config.servers);
-        let left = left.into_iter().map(|(core, rows)| {
-            let known = self.known(&rows);
-            (core, known)
-        });
-        for (core, known) in left.collect::<Vec<_>>() {
-            self.local_core_left(core, known, cx);
-        }
+    /// The saved rows have changed: bring the sessions in line. Every change of a row comes through
+    /// here. A core on this computer that no row leads to any more is left running, as a server's
+    /// core is.
+    pub(crate) fn sessions_reconcile(&mut self, _before: &[ServerConfig], cx: &mut Context<Self>) {
         // Which rows lead to which core, and their names, are what the tray shows of them.
         self.local_cores.revision += 1;
+        cx.notify();
         let reports = self.reports.as_ref().map(|h| &h.tx);
         self.session.reconcile(&self.config, reports);
     }
 
-    /// No row leads to `core` any more: stop it as the close would and tell the user.
-    fn local_core_left(&mut self, core: LocalCore, known: Known, cx: &mut Context<Self>) {
-        // One the user stopped is left stopped, but its start with the computer still goes: no row
-        // would show it after the next start. One being done something with comes back here.
-        let put_down = self.local_cores.put_down.contains(core.dir());
-        if !self.local_cores.abandon(&core, known) {
-            if put_down && self.local_cores.busy(&core).is_none() {
-                self.local_core_keep_down(core, cx);
-            }
-            return;
-        }
-        let folder = core.dir().display().to_string();
-        log::info!(target: CORE_MOVE_TARGET, "local core in {folder}: no row leads to it, stopping");
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let stopping = core.clone();
-            // `false` for one that did not run: there is nothing to tell of it.
-            let stopped = cx.background_spawn(async move {
-                let ran = !matches!(stopping.state(), Ok(State::Stopped));
-                stopping.stop().map(|()| ran)
-            });
-            let stopped = stopped.await;
-            let left = this.update(cx, |b, cx| {
-                cx.notify();
-                let known = b.local_cores.end(&core)?;
-                let led = b.local_cores.led(&b.config.servers);
-                let back = led.iter().find(|(led, _)| led.dir() == core.dir());
-                // `None` when no row leads to it any more; else the first row switched on.
-                let back = back.map(|(_, rows)| b.local_row_on(rows));
-                drop(led);
-                if back.is_none() {
-                    b.local_core_keep_down(core.clone(), cx);
-                }
-                if matches!(stopped, Ok(false)) {
-                    return None;
-                }
-                let Some(uid) = back.flatten() else {
-                    return Some(known);
-                };
-                // A row leads to it again, and it is to run as if none had left. One that did not stop
-                // in time still has the request, and so it is a restart.
-                b.local_core_run(uid, LocalAct::Restart, core.clone(), None, cx);
-                None
-            });
-            let Ok(Some(known)) = left else {
-                return;
-            };
-            let note = match stopped {
-                Ok(false) => return,
-                Ok(true) => {
-                    log::info!(
-                        target: CORE_MOVE_TARGET,
-                        "local core in {folder}: stopped, last seen to hold {:?} (connected: {})",
-                        known.coins, known.connected
-                    );
-                    MoonNotification::warning(stopped_text(&known))
-                        .title(t!("local_core.left.title", name = known.name).to_string())
-                }
-                Err(e) => {
-                    log::warn!(target: CORE_MOVE_TARGET, "local core in {folder}: not stopped: {e}");
-                    // Where to find and end the process is the system's own.
-                    let runs_on = if cfg!(windows) {
-                        t!("local_core.left.runs_on", folder = folder)
-                    } else {
-                        t!("local_core.left.runs_on_linux", folder = folder)
-                    };
-                    MoonNotification::error(runs_on.to_string())
-                        .title(t!("local_core.left.failed", name = known.name).to_string())
-                }
-            };
-            if let Some(window) = main_window(&this, cx).await {
-                tell(window, note, cx);
-            }
-        })
-        .detach();
-    }
-
-    /// What was being done with `core` has ended. A row may have left it meanwhile.
+    /// What was being done with `core` has ended.
     fn local_core_done(&mut self, core: &LocalCore, cx: &mut Context<Self>) {
-        if let Some(known) = self.local_cores.end(core)
-            && !self.local_cores.gone(core)
-            && !self.local_core_led(core)
-        {
-            self.local_core_left(core.clone(), known, cx);
-        }
+        self.local_cores.end(core);
         cx.notify();
     }
 
-    /// Whether a saved row leads to `core`, whatever port it was known at.
+    /// Whether a saved row leads to `core`, whatever port it was known at. Only a Linux core moves
+    /// to another port.
+    #[cfg(target_os = "linux")]
     fn local_core_led(&self, core: &LocalCore) -> bool {
         let led = self.local_cores.led(&self.config.servers);
         led.iter().any(|(led, _)| led.dir() == core.dir())
     }
 
-    /// The move of core `uid` to a server has stopped it: it stays down, at the next start of the
-    /// computer too, while the server's core trades in its place.
+    /// The move of core `uid` to a server has stopped it: it must not start with the computer any
+    /// more, while the server's core trades in its place on the same account. The system asks for
+    /// an administrator; a refusal is told, with what is left to do.
     pub(crate) fn local_core_moved_away(&mut self, uid: u64, cx: &mut Context<Self>) {
-        if let Some(core) = self.local_core(uid).cloned() {
-            self.local_cores.put_down.insert(core.dir().to_owned());
-            self.local_core_keep_down(core, cx);
-        }
-    }
-
-    /// `core` was stopped for good, nothing leading to it any more: when it starts with the
-    /// computer, it would run again at the next start with no card to show or stop it, so it stops
-    /// starting with it. The system asks for an administrator; a refusal is told.
-    fn local_core_keep_down(&mut self, core: LocalCore, cx: &mut Context<Self>) {
-        // A move to a server leaves the core both here and through its row's change: the one
-        // change asks for the administrator once.
-        if !self.local_cores.lives_on(&core) || !self.local_cores.begin_change(&core) {
+        let Some(core) = self.local_core(uid).cloned() else {
             return;
-        }
+        };
         let folder = core.dir().display().to_string();
-        log::info!(target: CORE_MOVE_TARGET, "local core in {folder}: no longer starts with the computer");
+        log::info!(target: CORE_MOVE_TARGET, "local core in {folder}: moved away, no longer starts with the computer");
         cx.spawn(async move |this, cx| {
-            let changing = core.clone();
-            let done = cx
-                .background_spawn(async move { changing.set_stops_with_terminal(true) })
-                .await;
-            let gone = this.update(cx, |b, cx| {
-                b.local_cores
-                    .end_change(&core, done.is_ok().then_some(false));
-                cx.notify();
-                b.local_cores.gone(&core)
-            });
-            match done {
-                Ok(()) => {}
-                // A core deleted meanwhile starts with nothing any more.
-                Err(_) if gone.unwrap_or(true) => {}
-                Err(e) => {
-                    let reason = worded(e);
-                    let note = MoonNotification::error(
-                        t!(
-                            "local_core.left.autostart",
-                            folder = folder,
-                            reason = reason
-                        )
-                        .to_string(),
-                    )
-                    .title(t!("local_core.failed.stops").to_string());
-                    if let Some(window) = main_window(&this, cx).await {
-                        tell(window, note, cx);
-                    }
-                }
+            let done = cx.background_spawn(async move { core.keep_down() }).await;
+            let Err(e) = done else {
+                return;
+            };
+            let reason = worded(e);
+            let text = t!(
+                "local_core.left.autostart",
+                folder = folder,
+                reason = reason
+            );
+            let note = MoonNotification::error(text.to_string())
+                .title(t!("local_core.failed.stops").to_string());
+            if let Some(window) = main_window(&this, cx).await {
+                tell(window, note, cx);
             }
         })
         .detach();
-    }
-
-    /// The first of `rows` that is switched on together with its group.
-    fn local_row_on(&self, rows: &[&ServerConfig]) -> Option<u64> {
-        let on = |row: &&&ServerConfig| row.active && self.config.group(&row.group).active;
-        rows.iter().find(on).map(|row| row.uid)
-    }
-
-    /// Do `act`, a start or a restart, with every core on this computer these settings connect to. A
-    /// start only waits for one that runs. The user is told of a failure, having asked for nothing but
-    /// the terminal.
-    fn local_cores_start(&mut self, act: LocalAct, cx: &mut Context<Self>) {
-        let led = self.local_cores.led(&self.config.servers);
-        if !led.is_empty() {
-            crate::startup::session_end::watch();
-        }
-        let on = led.into_iter().filter_map(|(core, rows)| {
-            // A restart is for the cores the close stopped; one that lives on was left running.
-            let lives_on = act == LocalAct::Restart && self.local_cores.lives_on(&core);
-            let down = lives_on || self.local_cores.put_down.contains(core.dir());
-            let uid = self.local_row_on(&rows).filter(|_| !down)?;
-            Some((uid, core))
-        });
-        for (uid, core) in on.collect::<Vec<_>>() {
-            self.local_core_run(uid, act, core, None, cx);
-        }
-    }
-
-    /// The user stays after the terminal could not stop a core: run its cores again. The one that did
-    /// not stop in time still has the request and would end on it later, so it is restarted too.
-    pub(crate) fn local_cores_stay(&mut self, cx: &mut Context<Self>) {
-        self.local_cores.leaving = false;
-        self.local_cores_start(LocalAct::Restart, cx);
     }
 
     /// The ports on this computer the settings connect to already. A core here gets none of them: a
@@ -874,6 +471,18 @@ impl Backend {
         self.local_cores.of(row)
     }
 
+    /// Whether the restart of row `uid`'s core is this module's ([`LocalAct::Restart`]) rather than
+    /// MoonProto's. On Windows a connected core restarts itself over MoonProto and one that is not
+    /// connected over its pipe, neither asking for an administrator; on Linux the terminal stops and
+    /// starts the service, which the install let the user do.
+    pub(crate) fn local_core_restart_here(&self, uid: u64) -> bool {
+        if self.local_core(uid).is_none() {
+            return false;
+        }
+        let connected = matches!(self.session.status_map().get(&uid), Some(ConnStatus::Ready));
+        !(cfg!(windows) && connected)
+    }
+
     /// Do `act` with the core on this computer of row `uid`. A failure is told in `window`, the one
     /// the user asked from; the terminal may be used, and that window closed, meanwhile.
     pub(crate) fn local_core_act(
@@ -883,22 +492,21 @@ impl Backend {
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        let Some(core) = self.local_core(uid).cloned() else {
-            return;
-        };
-        self.local_core_run(uid, act, core, Some(window), cx);
+        self.local_core_run(uid, act, Some(window), cx);
     }
 
-    /// Do `act` with `core` of row `uid`, unless something is being done with it. A failure is told
-    /// in `window`, or in a main one.
+    /// Do `act` with the core on this computer of row `uid`, unless something is being done with
+    /// it. A failure is told in `window`, or in a main window.
     fn local_core_run(
         &mut self,
         uid: u64,
         act: LocalAct,
-        core: LocalCore,
         window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
+        let Some(core) = self.local_core(uid).cloned() else {
+            return;
+        };
         if !self.local_cores.begin(&core, act) {
             return;
         }
@@ -906,12 +514,7 @@ impl Backend {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let done = carry_out(&this, uid, act, core.clone(), cx).await;
-            let _ = this.update(cx, |b, cx| {
-                if act == LocalAct::Stop && done.is_ok() {
-                    b.local_cores.put_down.insert(core.dir().to_owned());
-                }
-                b.local_core_done(&core, cx);
-            });
+            let _ = this.update(cx, |b, cx| b.local_core_done(&core, cx));
             match done {
                 Ok(()) => log::info!(target: CORE_MOVE_TARGET, "local core {uid}: {act:?} done"),
                 Err(reason) => {
@@ -934,34 +537,63 @@ impl Backend {
         .detach();
     }
 
-    /// Install a core on this computer for the connect wizard, save its row, start it and connect.
-    /// `demo`: on Moonbot's demo settings.
+    /// Install a core on this computer for the connect wizard, save its row and connect. `demo`: on
+    /// Moonbot's demo settings.
     pub(crate) fn local_install(&mut self, demo: bool, cx: &mut Context<Self>) {
         if self.core_new.as_ref().is_some_and(|job| !job.phase.ended()) {
             return;
         }
+        #[cfg(windows)]
+        self.local_install_piped(demo, cx);
+        #[cfg(not(windows))]
+        self.local_install_keyed(demo, cx);
+    }
+
+    /// The Windows install: Moonbot's installer, then the server wizard's steps over the core's
+    /// pipe, run by a worker thread the wizard's commands go to, as a server install's are.
+    #[cfg(windows)]
+    fn local_install_piped(&mut self, demo: bool, cx: &mut Context<Self>) {
+        let reserved = self.local_ports();
+        let package = development_package();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (commands, answers) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("local-core-install".into())
+            .spawn(move || piped::run(demo, &reserved, package, &tx, &answers));
+        if let Err(e) = spawned {
+            log::warn!(target: CORE_MOVE_TARGET, "local core: the install did not start: {e}");
+            return;
+        }
+        let here = std::net::Ipv4Addr::LOCALHOST.to_string();
+        self.core_new_track(NewPhase::Installing, Some(commands), rx, here, 0, demo, cx);
+        if let Some(job) = self.core_new.as_mut() {
+            job.local = true;
+        }
+    }
+
+    /// The Linux install: the server's script hands back the core's key, its row is saved, then
+    /// the core is started and connected to.
+    #[cfg(not(windows))]
+    fn local_install_keyed(&mut self, demo: bool, cx: &mut Context<Self>) {
         let reserved = self.local_ports();
         let task = cx.spawn(async move |this, cx| {
             let made = cx
                 .background_spawn(async move { install(demo, &reserved) })
                 .await;
             let (core, key) = match made {
-                Ok(made) => made,
+                Ok((core, Some(key))) => (core, key),
+                Ok((core, None)) => {
+                    log::warn!(target: CORE_MOVE_TARGET, "local core at {}: no key handed back", core.port());
+                    let reason = worded(Error::Local("the core did not hand back a key".into()));
+                    return fail(&this, reason, cx);
+                }
                 Err(e) => return fail(&this, worded(e), cx),
             };
-            let name = if demo {
-                t!("local_core.name_demo")
-            } else {
-                "Moonbot".into()
-            };
             let row = this.update(cx, |b, cx| {
-                let uid = b.wizard_add_row(&name, &key, "", cx)?;
-                // An install leaves the core starting with the computer, the default.
-                b.local_cores.set_lives_on(&core, true);
+                let uid = b.wizard_add_row(&row_name(demo), &key, "", cx)?;
                 b.local_cores.keep(core.clone());
                 // The row's card in Settings can be opened from here on.
                 b.local_cores.begin(&core, LocalAct::Start);
-                crate::startup::session_end::watch();
                 if let Some(job) = b.core_new.as_mut() {
                     job.uid = Some(uid);
                 }
@@ -972,10 +604,7 @@ impl Backend {
                 Ok(Err(e)) => {
                     log::warn!(target: CORE_MOVE_TARGET, "local core: the row was not saved: {e:#}");
                     // Without its row nothing would ever connect to the core or remove it.
-                    // A Linux install leaves it running.
-                    let left = cx
-                        .background_spawn(async move { core.stop().and_then(|()| core.uninstall()) })
-                        .await;
+                    let left = cx.background_spawn(async move { core.remove() }).await;
                     if let Err(e) = left {
                         log::warn!(target: CORE_MOVE_TARGET, "local core: not removed again: {e}");
                     }
@@ -1055,6 +684,7 @@ fn stuck(reason: String) -> NewPhase {
 }
 
 /// End the wizard's install: nothing of it is left on this computer.
+#[cfg(not(windows))]
 fn fail(this: &WeakEntity<Backend>, reason: String, cx: &mut AsyncApp) {
     let _ = this.update(cx, |b, cx| {
         if let Some(job) = b.core_new.as_mut() {
@@ -1078,8 +708,7 @@ async fn bring_up(this: &WeakEntity<Backend>, uid: u64, core: LocalCore, cx: &mu
         }
         taken
     });
-    // The terminal is closing. Its next start starts this core with the others, and so does the
-    // user's choice to stay.
+    // The terminal is closing.
     if !matches!(taken, Ok(true)) {
         return;
     }
@@ -1121,18 +750,23 @@ async fn carry_out(
     core: LocalCore,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
-    if act != LocalAct::Start {
-        let core = core.clone();
-        cx.background_spawn(async move { core.stop() })
-            .await
-            .map_err(worded)?;
-    }
     match act {
-        LocalAct::Stop => Ok(()),
-        LocalAct::Start | LocalAct::Restart => start(this, uid, core, cx).await,
+        LocalAct::Start => start(this, uid, core, cx).await,
+        LocalAct::Restart => {
+            let restarting = core.clone();
+            cx.background_spawn(async move { restarting.restart() })
+                .await
+                .map_err(worded)?;
+            connect_now(this, uid, cx);
+            Ok(())
+        }
+        LocalAct::Stop => cx
+            .background_spawn(async move { core.stop() })
+            .await
+            .map_err(worded),
         LocalAct::Remove => {
             let files = core.clone();
-            cx.background_spawn(async move { files.uninstall() })
+            cx.background_spawn(async move { files.remove() })
                 .await
                 .map_err(worded)?;
             this.update(cx, |b, cx| {
@@ -1152,20 +786,37 @@ async fn carry_out(
     }
 }
 
-/// Start `core` of row `uid`. When another program has taken its port, the core gets a free one
-/// and the row follows, and the user is not asked: the port means nothing to them. The new key is
-/// saved before the core starts with it. A row that has left the core meanwhile is not brought back.
+/// Start `core` of row `uid`. On Linux, when another program has taken its port, the core gets a
+/// free one and the row follows, and the user is not asked: the port means nothing to them. The new
+/// key is saved before the core starts with it. A row that has left the core meanwhile is not
+/// brought back. A Windows core's port is its service's name and stays.
 async fn start(
     this: &WeakEntity<Backend>,
     uid: u64,
-    mut core: LocalCore,
+    core: LocalCore,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let first = core.clone();
-    let taken = match cx.background_spawn(async move { first.start() }).await {
-        Err(Error::PortTaken(port)) => port,
-        started => return finish_start(this, uid, &core, started, cx),
-    };
+    let started = cx.background_spawn(async move { first.start() }).await;
+    #[cfg(target_os = "linux")]
+    if let Err(Error::PortTaken(taken)) = started {
+        return move_and_start(this, uid, core, taken, cx).await;
+    }
+    started.map_err(worded)?;
+    connect_now(this, uid, cx);
+    Ok(())
+}
+
+/// Give the Linux `core` of row `uid`, whose port `taken` another program has, a free port, save
+/// the row's new key, and start it there.
+#[cfg(target_os = "linux")]
+async fn move_and_start(
+    this: &WeakEntity<Backend>,
+    uid: u64,
+    core: LocalCore,
+    taken: u16,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
     log::info!(target: CORE_MOVE_TARGET, "local core {uid}: port {taken} is taken, moving");
     let at_old_port = core.clone();
     let (key, reserved) = this
@@ -1180,11 +831,12 @@ async fn start(
         return Err(worded(Error::PortTaken(taken)));
     };
     let old = key.clone();
+    let mut moving = core;
     let (mut core, key) = cx
         .background_spawn(async move {
-            core.stop()?;
-            let key = core.move_port(&key, &reserved)?;
-            Ok((core, key))
+            moving.stop()?;
+            let key = moving.move_port(&key, &reserved)?;
+            Ok((moving, key))
         })
         .await
         .map_err(worded)?;
@@ -1215,39 +867,17 @@ async fn start(
         return Err(t!("local_core.error.not_saved", reason = format!("{e:#}")).to_string());
     }
     let moved = core.clone();
-    let started = cx.background_spawn(async move { moved.start() }).await;
-    finish_start(this, uid, &core, started, cx)
-}
-
-/// Connect to `core`, which has started, at once: the session may be waiting longer and longer
-/// between its attempts by now.
-fn finish_start(
-    this: &WeakEntity<Backend>,
-    uid: u64,
-    core: &LocalCore,
-    started: Result<(), Error>,
-    cx: &mut AsyncApp,
-) -> Result<(), String> {
-    started.map_err(worded)?;
-    let _ = this.update(cx, |b, _| {
-        b.local_cores.put_down.remove(core.dir());
-        b.reconnect_request.push(uid);
-    });
+    cx.background_spawn(async move { moved.start() })
+        .await
+        .map_err(worded)?;
+    connect_now(this, uid, cx);
     Ok(())
 }
 
-/// What the user is told of a core that was stopped because no row leads to it: why, and what it was
-/// last seen to hold.
-fn stopped_text(known: &Known) -> String {
-    let mut lines = vec![t!("local_core.left.body").to_string()];
-    if !known.coins.is_empty() {
-        let (n, coins) = (known.coins.len(), coins_text(&known.coins));
-        lines.push(t!("local_core.left.positions", n = n, coins = coins).to_string());
-    }
-    if !known.connected {
-        lines.push(t!("local_core.left.unseen").to_string());
-    }
-    lines.join("\n\n")
+/// Connect to the core of row `uid`, which has started, at once: the session may be waiting longer
+/// and longer between its attempts by now.
+fn connect_now(this: &WeakEntity<Backend>, uid: u64, cx: &mut AsyncApp) {
+    let _ = this.update(cx, |b, _| b.reconnect_request.push(uid));
 }
 
 /// A main window to tell the user something in. A save of the settings may be opening them anew: one
@@ -1274,60 +904,188 @@ fn tell(window: AnyWindowHandle, note: MoonNotification, cx: &mut AsyncApp) {
     });
 }
 
-/// Stop every core on this computer that is this terminal's, all at once, and let nothing start any
-/// more. What is being done with one of them is waited out first.
-///
-/// Returns:
-///     What to tell the user: for each core that goes on running, its name and why.
-pub(crate) async fn stop_all(backend: &Entity<Backend>, cx: &mut AsyncApp) -> Vec<String> {
-    let before = cx.update(|cx| {
-        backend.update(cx, |b, cx| {
-            b.local_cores.leaving = true;
-            b.local_cores.revision += 1;
-            cx.notify();
-            b.local_cores_ending()
-        })
-    });
-    let cores = loop {
-        let free = cx.update(|cx| {
-            backend.update(cx, |b, _| {
-                if !b.local_cores.busy.is_empty() {
-                    return None;
-                }
-                // Read after the wait: what was waited out may have moved a core or deleted it. One
-                // that no row leads to should have stopped by now, and is asked again if it has not.
-                let mut cores = b.local_cores_ending();
-                let left = before
-                    .iter()
-                    .filter(|(core, _)| !b.local_cores.gone(core) && !b.local_core_led(core));
-                cores.extend(left.cloned());
-                for (core, _) in &cores {
-                    b.local_cores.take(core, LocalAct::Stop, None);
-                }
-                Some(cores)
-            })
-        });
-        match free {
-            Some(cores) => break cores,
-            None => cx.background_executor().timer(POLL).await,
-        }
+/// The Windows install's worker thread: Moonbot's installer, then the server wizard's steps over
+/// the core's pipe.
+#[cfg(windows)]
+mod piped {
+    use std::net::Ipv4Addr;
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use moon_core::diagnostics::CORE_MOVE_TARGET;
+    use moon_core::local_core::{self, Error, LocalCore, Package};
+    use moon_remote::core_new::{self, Ask, Channel, CoreStatus, DEMO_SETTINGS};
+    use rust_i18n::t;
+
+    use super::super::core_new::{
+        Event, NewCommand, connect_on_settings_on, retry_on, set_keys_on,
     };
-    let stops: Vec<_> = cores
-        .into_iter()
-        .map(|(core, known)| {
-            let port = core.port();
-            log::info!(target: CORE_MOVE_TARGET, "local core at {port}: the terminal closes, stopping");
-            let stopping = core.clone();
-            let stop = cx.background_spawn(async move { stopping.stop() });
-            (core, known.name, stop)
-        })
-        .collect();
-    let mut failed = Vec::new();
-    for (core, name, stop) in stops {
-        if let Err(error) = stop.await {
-            failed.push(format!("{name}: {}", worded(error)));
-        }
-        cx.update(|cx| backend.update(cx, |b, cx| b.local_core_done(&core, cx)));
+    use super::{RELEASE, error_text, worded};
+
+    /// How long a core already installed is given to answer on its pipe before a new one is
+    /// installed: a running core answers at once, one starting with the computer within seconds.
+    const ADOPT_WAIT: Duration = Duration::from_secs(15);
+
+    /// The pipe of a core on this computer as a command channel of the wizard's steps.
+    struct Pipe {
+        core: LocalCore,
+        place: String,
     }
-    failed
+
+    impl Pipe {
+        /// The channel of `core`.
+        fn new(core: LocalCore) -> Self {
+            let place = format!("the core at port {}", core.port());
+            Self { core, place }
+        }
+    }
+
+    impl Channel for Pipe {
+        /// Send `ask` as JSON over the pipe and read the core's answer.
+        fn ask(&self, ask: Ask<'_>, timeout: Duration) -> anyhow::Result<serde_json::Value> {
+            let request = ask.json();
+            let reply = self
+                .core
+                .ask(&request, timeout)
+                .map_err(|e| anyhow::anyhow!(error_text(&e)))?;
+            core_new::channel_reply(&reply)
+        }
+
+        fn place(&self) -> &str {
+            &self.place
+        }
+    }
+
+    /// Install a core, or go on with one already installed for this user, then carry out the
+    /// wizard's commands until the install is removed or the backend lets go of it.
+    pub(super) fn run(
+        demo: bool,
+        reserved: &[u16],
+        package: Option<PathBuf>,
+        tx: &mpsc::Sender<Event>,
+        commands: &mpsc::Receiver<NewCommand>,
+    ) {
+        let send = |event: Event| {
+            let _ = tx.send(event);
+        };
+        let core = match adopt_or_install(demo, reserved, package.as_deref(), &send) {
+            Ok(core) => core,
+            Err(e) => {
+                send(Event::Failed(worded(e)));
+                return;
+            }
+        };
+        send(Event::Local(core.clone()));
+        let pipe = Pipe::new(core.clone());
+        let (host, port) = (Ipv4Addr::LOCALHOST, core.port());
+        let dir = core.dir().display().to_string();
+        let after = || -> anyhow::Result<_> {
+            core_new::wait_initialized_on(&pipe, None, core_new::SETTLE_TIMEOUT)?;
+            core_new::exchanges_on(&pipe)
+        };
+        let first = match after() {
+            Ok(exchanges) => {
+                send(Event::Installed { dir, exchanges });
+                // A core on the demo's settings is on its way to its login already.
+                if demo {
+                    connect_on_settings_on(&pipe, host, port, &send)
+                } else {
+                    Ok(())
+                }
+            }
+            Err(e) => {
+                // The core is installed all the same: the stuck screen retries it.
+                send(Event::Installed {
+                    dir,
+                    exchanges: Vec::new(),
+                });
+                Err(e)
+            }
+        };
+        if let Err(e) = first {
+            send(Event::StepFailed(format!("{e:#}")));
+        }
+        // A dropped channel is the backend forgetting the install.
+        while let Ok(command) = commands.recv() {
+            let result = match command {
+                NewCommand::SetKeys { exchange, keys } => {
+                    set_keys_on(&pipe, host, port, &exchange, &keys, &send)
+                }
+                NewCommand::Retry => retry_on(&pipe, host, port, &send),
+                NewCommand::Remove => match core.clone().remove() {
+                    Ok(()) => {
+                        send(Event::Removed);
+                        return;
+                    }
+                    Err(e) => Err(anyhow::anyhow!(worded(e))),
+                },
+                // The install ran first: the backend never sends this one.
+                NewCommand::Install { .. } => Ok(()),
+            };
+            if let Err(e) = result {
+                send(Event::StepFailed(format!("{e:#}")));
+            }
+        }
+        log::info!(target: CORE_MOVE_TARGET, "local core install: the wizard let go of it");
+    }
+
+    /// The core to set up: one installed for this user whose port no row leads to — an install that
+    /// stopped before its row was saved, or a core whose row was deleted — or else a new one at
+    /// none of the `reserved` ports. Only the user who ran the installer may use a core's pipe, so
+    /// one that answers is this user's.
+    fn adopt_or_install(
+        demo: bool,
+        reserved: &[u16],
+        package: Option<&Path>,
+        send: &dyn Fn(Event),
+    ) -> Result<LocalCore, Error> {
+        let root = local_core::root();
+        let unled = local_core::installed(&root)
+            .into_iter()
+            .filter(|core| !reserved.contains(&core.port()));
+        for core in unled {
+            // Only a core on the settings this install asks for: a demo install must not save a
+            // core that trades for real as a demo row, nor the other way round. A core that does
+            // not report its mode is not taken.
+            let fits = core
+                .ask(br#"{"command":"status"}"#, ADOPT_WAIT)
+                .ok()
+                .and_then(|reply| core_new::channel_reply(&reply).ok())
+                .and_then(|reply| serde_json::from_value::<CoreStatus>(reply).ok())
+                .is_some_and(|status| status.emulator == Some(demo));
+            if fits {
+                let port = core.port();
+                log::info!(target: CORE_MOVE_TARGET, "local core at {port}: going on with its setup");
+                send(Event::Line(
+                    t!("local_core.line.continued", port = port).to_string(),
+                ));
+                return Ok(core);
+            }
+        }
+        let package = match (package, RELEASE) {
+            (Some(path), _) => Package::File(path),
+            (None, Some(release)) => release,
+            (None, None) => return Err(Error::Unsupported),
+        };
+        send(Event::Line(
+            if demo {
+                t!("connect_wizard.line.downloading_demo")
+            } else {
+                t!("connect_wizard.line.downloading")
+            }
+            .to_string(),
+        ));
+        send(Event::Line(t!("local_core.line.uac").to_string()));
+        let settings = demo.then_some(DEMO_SETTINGS);
+        let (core, _) = local_core::install(&root, package, settings, reserved)?;
+        send(Event::Line(
+            t!(
+                "connect_wizard.line.installed",
+                dir = core.dir().display().to_string()
+            )
+            .to_string(),
+        ));
+        Ok(core)
+    }
 }

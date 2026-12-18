@@ -6,7 +6,7 @@ use std::sync::mpsc;
 
 use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_remote::core_move;
-use moon_remote::core_new::{self, ApiKeys, CoreState, CoreStatus};
+use moon_remote::core_new::{self, ApiKeys, Channel, CoreState, CoreStatus, Mb};
 use moon_remote::key_only::{self, Closed};
 use moon_remote::script::Privilege;
 use moon_remote::setup::{self, FirstAccess};
@@ -321,29 +321,43 @@ fn install(
     }
 }
 
-/// Connect a core started on ready settings — the demo's or the user's archive: turn on MoonProto
-/// for the exchange the settings selected, hand the key to the backend and wait for the login
-/// those settings started to settle. The exchange is left as the settings have it — the keys they
-/// carry belong to it. An exchange whose MoonProto the archive already had set up for this address
-/// keeps its key (`--setup-moonproto` without `--rotate-key`), so a row that holds that key finds
-/// its core again.
+/// Connect a core started on ready settings over SSH: [`connect_on_settings_on`] through `mb`.
 fn connect_on_settings(form: &NewForm, dir: &str, send: &dyn Fn(Event)) -> anyhow::Result<()> {
     let (conn, privilege) = login(form)?;
-    let key = core_new::setup_moonproto(&conn, &privilege, dir, form.public_ip, form.proto_port)?;
+    let mb = Mb {
+        conn: &conn,
+        privilege: &privilege,
+        dir,
+    };
+    connect_on_settings_on(&mb, form.public_ip, form.proto_port, send)
+}
+
+/// Connect a core started on ready settings — the demo's or the user's archive: turn on MoonProto
+/// for the exchange the settings selected at `host:port`, hand the key to the backend and wait for
+/// the login those settings started to settle. The exchange is left as the settings have it — the
+/// keys they carry belong to it. An exchange whose MoonProto the archive already had set up for
+/// this address keeps its key (`--setup-moonproto` without `--rotate-key`), so a row that holds
+/// that key finds its core again. Over any channel: a server's `mb`, or the pipe of a core on this
+/// computer (`backend::local_core`).
+pub(in crate::backend) fn connect_on_settings_on(
+    ch: &dyn Channel,
+    host: Ipv4Addr,
+    port: u16,
+    send: &dyn Fn(Event),
+) -> anyhow::Result<()> {
+    let key = core_new::setup_moonproto_on(ch, host, port)?;
     send(Event::Line(
         t!(
             "connect_wizard.line.key",
-            address = format!("{}:{}", form.public_ip, form.proto_port)
+            address = format!("{host}:{port}")
         )
         .to_string(),
     ));
     send(Event::Key(key));
-    settle(&conn, &privilege, dir, send)
+    settle(ch, send)
 }
 
-/// Switch to the exchange and take its connection key, give it the keys and wait for the login to
-/// settle. Every pick of an exchange — the first, or another one after a failed login — asks the
-/// core for that exchange's own key: the row follows it rather than keeping the previous one.
+/// The keys step over SSH: [`set_keys_on`] through `mb`.
 fn set_keys(
     form: &NewForm,
     dir: &str,
@@ -352,23 +366,36 @@ fn set_keys(
     send: &dyn Fn(Event),
 ) -> anyhow::Result<()> {
     let (conn, privilege) = login(form)?;
-    let key = core_new::switch_exchange(
-        &conn,
-        &privilege,
+    let mb = Mb {
+        conn: &conn,
+        privilege: &privilege,
         dir,
-        exchange,
-        form.public_ip,
-        form.proto_port,
-    )?;
+    };
+    set_keys_on(&mb, form.public_ip, form.proto_port, exchange, keys, send)
+}
+
+/// Switch to the exchange and take its connection key for `host:port`, give it the keys and wait
+/// for the login to settle. Every pick of an exchange — the first, or another one after a failed
+/// login — asks the core for that exchange's own key: the row follows it rather than keeping the
+/// previous one.
+pub(in crate::backend) fn set_keys_on(
+    ch: &dyn Channel,
+    host: Ipv4Addr,
+    port: u16,
+    exchange: &str,
+    keys: &ApiKeys,
+    send: &dyn Fn(Event),
+) -> anyhow::Result<()> {
+    let key = core_new::switch_exchange_on(ch, exchange, host, port)?;
     send(Event::Line(
         t!(
             "connect_wizard.line.key",
-            address = format!("{}:{}", form.public_ip, form.proto_port)
+            address = format!("{host}:{port}")
         )
         .to_string(),
     ));
     send(Event::Key(key));
-    core_new::set_api_keys(&conn, &privilege, dir, keys)?;
+    core_new::set_api_keys_on(ch, keys)?;
     // Only now does a demo core hold keys of the user's own. Until then whatever it can log in
     // with — on the exchange it started on or the one just switched to — came with the demo
     // settings, so a step that failed above leaves the install a demo one.
@@ -376,7 +403,18 @@ fn set_keys(
     send(Event::Line(
         t!("connect_wizard.line.keys_sent", exchange = exchange).to_string(),
     ));
-    settle(&conn, &privilege, dir, send)
+    settle(ch, send)
+}
+
+/// The retry over SSH: [`retry_on`] through `mb`.
+fn retry(form: &NewForm, dir: &str, send: &dyn Fn(Event)) -> anyhow::Result<()> {
+    let (conn, privilege) = login(form)?;
+    let mb = Mb {
+        conn: &conn,
+        privilege: &privilege,
+        dir,
+    };
+    retry_on(&mb, form.public_ip, form.proto_port, send)
 }
 
 /// Log in again with the stored keys and wait for it to settle.
@@ -387,17 +425,18 @@ fn set_keys(
 /// another exchange's key would never connect. Read after the login, not before it, so a core
 /// stuck initializing is still sent its new login at once; it is left as it is while it still
 /// initializes, since it would refuse the setup.
-fn retry(form: &NewForm, dir: &str, send: &dyn Fn(Event)) -> anyhow::Result<()> {
-    let (conn, privilege) = login(form)?;
-    core_new::retry_login(&conn, &privilege, dir)?;
+pub(in crate::backend) fn retry_on(
+    ch: &dyn Channel,
+    host: Ipv4Addr,
+    port: u16,
+    send: &dyn Fn(Event),
+) -> anyhow::Result<()> {
+    core_new::retry_login_on(ch)?;
     send(Event::Line(t!("connect_wizard.line.retry").to_string()));
-    let end = wait_login(&conn, &privilege, dir, send)?;
+    let end = wait_login(ch, send)?;
     if end.state != CoreState::Initializing {
-        send(Event::Exchanges(core_new::exchanges(
-            &conn, &privilege, dir,
-        )?));
-        let key =
-            core_new::setup_moonproto(&conn, &privilege, dir, form.public_ip, form.proto_port)?;
+        send(Event::Exchanges(core_new::exchanges_on(ch)?));
+        let key = core_new::setup_moonproto_on(ch, host, port)?;
         send(Event::Key(key));
     }
     send(Event::Settled(end));
@@ -405,38 +444,22 @@ fn retry(form: &NewForm, dir: &str, send: &dyn Fn(Event)) -> anyhow::Result<()> 
 }
 
 /// Report every status while the login settles, then the one it settled on.
-fn settle(
-    conn: &Conn,
-    privilege: &Privilege,
-    dir: &str,
-    send: &dyn Fn(Event),
-) -> anyhow::Result<()> {
-    let end = wait_login(conn, privilege, dir, send)?;
+fn settle(ch: &dyn Channel, send: &dyn Fn(Event)) -> anyhow::Result<()> {
+    let end = wait_login(ch, send)?;
     send(Event::Settled(end));
     Ok(())
 }
 
 /// Report every status while the login settles and return the one it settled on, unreported.
-fn wait_login(
-    conn: &Conn,
-    privilege: &Privilege,
-    dir: &str,
-    send: &dyn Fn(Event),
-) -> anyhow::Result<CoreStatus> {
+fn wait_login(ch: &dyn Channel, send: &dyn Fn(Event)) -> anyhow::Result<CoreStatus> {
     send(Event::Busy(NewPhase::LoggingIn));
     let mut last: Option<CoreStatus> = None;
-    core_new::wait_settled(
-        conn,
-        privilege,
-        dir,
-        core_new::SETTLE_TIMEOUT,
-        &mut |status| {
-            if last.as_ref() != Some(status) {
-                send(Event::Status(status.clone()));
-                last = Some(status.clone());
-            }
-        },
-    )
+    core_new::wait_settled_on(ch, core_new::SETTLE_TIMEOUT, &mut |status| {
+        if last.as_ref() != Some(status) {
+            send(Event::Status(status.clone()));
+            last = Some(status.clone());
+        }
+    })
 }
 
 /// Take the instance out of the server, with the firewall rule its install opened.

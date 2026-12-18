@@ -139,7 +139,7 @@ conn.compact.warn_over: "Dikkat: beyaz listelerde %{n} coin var, ancak çekirdek
 conn.compact.warn_unknown: "Çekirdeğin stratejileri henüz gelmedi (veya alımı kapalı), bu yüzden beyaz listeler kontrol edilemiyor. İşaretli stratejilerin beyaz listesi yoksa çekirdek yalnızca BTC yükler."
 conn.compact.loads: "Beyaz listelerden yüklenecek coinler: %{n} (listeli strateji: %{strategies})."
 conn.compact.loads_masks: "Artı maskeler: %{masks}."
-conn.compact.restart_note: "Yalnızca hizmet olarak çalışan bir Linux çekirdeği geçiş yapar: modu kaydeder ve genellikle bir iki dakika içinde yeniden başlar; bu sırada stratejileri durur. Windows'taki bir çekirdek reddeder: orada mod MoonBot'un sistem ayarlarından değiştirilir."
+conn.compact.restart_note: "Yalnızca hizmet olarak çalışan bir Linux çekirdeği geçiş yapar: modu kaydeder ve genellikle bir iki dakika içinde yeniden başlar; bu sırada stratejileri durur. Windows'taki bir çekirdek reddeder; pencereli bir MoonBot'ta bu mod kendi sistem ayarlarındadır."
 conn.compact.no: "Hayır"
 conn.compact.yes: "Evet, geçir"
 conn.compact.not_sent: "Geçiş gönderilmedi: %{error}"

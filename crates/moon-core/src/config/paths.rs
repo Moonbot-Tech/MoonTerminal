@@ -976,33 +976,16 @@ pub fn claude_desktop_bundle() -> PathBuf {
     data_dir().join("ai-clients").join("MoonTerminal.mcpb")
 }
 
-/// Where the cores of this computer (`local_core`) go: outside the installation, which may lie in a
-/// synchronized folder or one that others can read, while a core's folder holds live databases and
-/// exchange keys. On Windows `ProgramData`, as a service there must run from a folder only
-/// administrators and the service may write. On Linux the cores are root's, as on a server, and this
-/// folder of the user's own holds the terminal's record of each. Not created here.
+/// Where the terminal keeps its record of each core of this computer (`local_core`) on Linux, where
+/// a core's own folder is root's, as on a server. A Windows core is found by its service and needs
+/// no record. Not created here.
 pub fn local_cores_dir() -> PathBuf {
-    local_cores_named("cores")
-}
-
-/// Where the Windows cores installed from a development package (`MOON_LOCAL_CORE_PACKAGE`) go:
-/// apart from a user's, and just as locked. A Linux core installs only as a server's does.
-pub fn local_dev_cores_dir() -> PathBuf {
-    local_cores_named("cores-dev")
-}
-
-/// The folder `name` of the terminal's cores, beside [`local_cores_dir`].
-fn local_cores_named(name: &str) -> PathBuf {
     if has_data_dir_override() {
-        return data_dir().join(name);
+        return data_dir().join("cores");
     }
-    #[cfg(windows)]
-    let base = std::env::var_os("ProgramData").map(PathBuf::from);
-    #[cfg(not(windows))]
-    let base = dirs::data_local_dir();
-    match base {
-        Some(base) => base.join("MoonTerminal").join(name),
-        None => data_dir().join(name),
+    match dirs::data_local_dir() {
+        Some(base) => base.join("MoonTerminal").join("cores"),
+        None => data_dir().join("cores"),
     }
 }
 

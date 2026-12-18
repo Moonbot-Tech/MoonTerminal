@@ -7,9 +7,6 @@ local_core.name_demo: "Demo"
 # --- The core card ---
 local_core.here: "On this computer"
 local_core.here_hint: "Runs as a service of this computer."
-local_core.stops.title: "Stop with MoonTerminal"
-local_core.stops.hint: "On: the terminal starts the core when it starts and stops it when you close it, and the core does not start with the computer. Off: the core starts with the computer and works without the terminal. Changing it asks for the administrator's password."
-local_core.stops.remote: "Only for a core on this computer: a core on a server works without the terminal."
 local_core.state.running: "Running"
 local_core.state.stopped: "Not running"
 local_core.state.silent: "Started, not answering yet"
@@ -22,30 +19,14 @@ local_core.stop: "Stop…"
 
 # --- Questions before a stop and a removal ---
 local_core.ask_stop.title: "Stop core \"%{name}\"?"
-local_core.ask_stop.body: "The core cancels its entry orders and closes. Strategies do not run until you start it again. It starts by itself the next time the terminal opens."
+local_core.ask_stop.body: "The core cancels its entry orders and closes. Strategies do not run until you start it again or the computer restarts."
 local_core.ask_stop.confirm: "Stop"
 local_core.ask_remove.body: "Core \"%{name}\" stops and is deleted from this computer with its settings, exchange keys and trade history. They cannot be restored. Reports in the terminal stay."
 local_core.holds.positions: "Open positions: %{n} (%{coins}). Nothing watches them without the core."
 local_core.holds.orders: "Active orders: %{n}."
 local_core.holds.unknown: "The terminal is not connected to the core and cannot see whether it has positions or orders."
 
-# --- Closing the terminal ---
-local_core.quit.body: "The whole terminal closes together with its chart windows. The core on this computer stops; cores on servers keep running. The window layout comes back on the next launch."
-local_core.quit.lives_on: "These cores keep running: %{names}."
-local_core.quit.positions: "The core on this computer has open positions: %{n} (%{coins}). It stops with the terminal, and nothing watches them while the terminal is closed."
-local_core.quit.unseen: "The terminal is not connected to the core on this computer (%{names}) and cannot see whether it has open positions. The core stops with the terminal."
-local_core.quit.stopping: "Stopping the core…"
-local_core.quit.stopping_note: "The core is cancelling orders and saving. The terminal closes by itself."
-local_core.quit.goes_on: "If you close the terminal now, the core keeps running without it."
-
-# --- A core taken out of the settings, and stopped for that ---
-local_core.left.title: "Core \"%{name}\" stopped"
-local_core.left.body: "It was removed from the list of cores, or its key or address was changed, so the terminal stopped it."
-local_core.left.positions: "When last seen, it had open positions: %{n} (%{coins}). Nothing watches them now."
-local_core.left.unseen: "The terminal was not connected to it and does not know whether it still has open positions."
-local_core.left.failed: "Core \"%{name}\" did not stop"
-local_core.left.runs_on: "It was removed from the list of cores, or its key or address was changed, but it has not closed yet. Wait a couple of minutes. If MoonBot.exe is still in Task Manager then, end it there. The core's folder: %{folder}"
-local_core.left.runs_on_linux: "It was removed from the list of cores, or its key or address was changed, but it has not closed yet. Wait a couple of minutes. If a MoonBot process from this folder still runs then, end it in the system monitor. The core's folder: %{folder}"
+# --- A core moved to a server, which must not start with the computer ---
 local_core.left.autostart: "The core in %{folder} still starts with the computer: %{reason}"
 
 # --- What did not work, and what to do next ---
@@ -62,7 +43,6 @@ local_core.unfit.no_glibc: "The Moonbot core for Linux needs glibc 2.38 or newer
 local_core.unfit.no_systemd: "The Moonbot core for Linux runs as a systemd service, as on a server, and this system has no systemd."
 local_core.unfit.no_pkexec: "The install asks for the administrator's password through pkexec, and this system has none. Install the polkit package."
 local_core.error.download: "The core was not downloaded. Check the internet and try again. (%{reason})"
-local_core.error.checksum: "The downloaded file failed its check, so the core was not installed. Try again."
 local_core.error.package: "The core file is damaged. Try again; if that does not help, update the terminal."
 local_core.error.disk_full: "The disk is full. Free some space and try again."
 local_core.error.blocked: "An antivirus or Windows protection blocked MoonBot.exe. Allow it there and try again."
@@ -78,6 +58,17 @@ local_core.error.bad_key: "The core key in the settings cannot be read. Delete t
 local_core.error.refused: "Windows refused: %{reason} Try again."
 local_core.error.refused_linux: "Linux refused: %{reason} Try again."
 local_core.error.not_saved: "The terminal settings were not saved: %{reason}. Try again."
+local_core.error.unsigned: "The installer in the downloaded package is not signed by Moonbot, so it was not run. Try again later."
+local_core.error.port_taken_windows: "Another program has port %{port}, which this core listens on. Close that program and start the core again."
+local_core.error.setup_rights: "The installer did not get administrator rights, so the core was not installed. Sign in as an administrator and try again."
+local_core.error.setup_taken: "The core's folder in Program Files already exists, so the core was not installed. If it was left by a deleted core, delete the folder and try again."
+local_core.error.setup_args: "The installer did not accept the terminal's request. Update the terminal and try again."
+local_core.error.setup_failed: "The installer could not install the core. Try again; if that does not help, update the terminal."
+local_core.error.setup_code: "The installer stopped with code %{code}. Try again."
+
+# --- Lines of the Windows install ---
+local_core.line.uac: "Windows asks for the administrator's permission to install the core."
+local_core.line.continued: "A core installed earlier at port %{port} is found: its setup goes on."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "Open MoonTerminal"

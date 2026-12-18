@@ -262,6 +262,112 @@ pub fn install(
     })
 }
 
+/// One command of a core's command channel: what `mb` takes on a server, and what the named pipe of
+/// a Windows service core takes as JSON (`{"command":"status"}`).
+pub enum Ask<'a> {
+    /// Where the core stands ([`CoreStatus`]).
+    Status,
+    /// The exchanges it can trade on.
+    Exchanges,
+    /// Select the exchange with this id.
+    Exchange(&'a str),
+    /// Turn on MoonProto for `host:port`; the reply carries the connection key.
+    SetupMoonproto { host: Ipv4Addr, port: u16 },
+    /// Give the selected exchange these keys.
+    SetApiKeys(&'a ApiKeys),
+    /// Log in again with the stored keys.
+    RetryLogin,
+}
+
+impl Ask<'_> {
+    /// The request as the JSON object a channel that takes JSON reads, in a buffer wiped when
+    /// dropped: the keys travel in it.
+    pub fn json(&self) -> Zeroizing<Vec<u8>> {
+        let value = match self {
+            Self::Status => serde_json::json!({"command": "status"}),
+            Self::Exchanges => serde_json::json!({"command": "exchanges"}),
+            Self::Exchange(id) => serde_json::json!({"command": "exchange", "exchange": id}),
+            Self::SetupMoonproto { host, port } => serde_json::json!({
+                "command": "setup-moonproto",
+                "host": host.to_string(),
+                "port": port,
+            }),
+            Self::RetryLogin => serde_json::json!({"command": "retry-login"}),
+            Self::SetApiKeys(keys) => {
+                // Built by hand into one wiped buffer: a `Value` would leave copies of the keys.
+                let body = keys.json();
+                let mut buf = Zeroizing::new(Vec::with_capacity(body.len() + 32));
+                buf.extend_from_slice(br#"{"command":"set-api-keys","#);
+                // `body` is a JSON object: its fields follow the command's.
+                buf.extend_from_slice(&body[1..]);
+                return buf;
+            }
+        };
+        Zeroizing::new(value.to_string().into_bytes())
+    }
+}
+
+/// Where a core's commands go: `mb` over SSH on a server ([`Mb`]), or the named pipe of a service
+/// core on this computer. Every step below runs over either, so the wizard has one sequence.
+pub trait Channel {
+    /// Send `ask` and return the core's JSON reply; a reply without `ok: true` is a
+    /// [`CoreRefusal`]. `timeout` bounds the whole exchange.
+    fn ask(&self, ask: Ask<'_>, timeout: Duration) -> anyhow::Result<serde_json::Value>;
+
+    /// Where the core is, for the log.
+    fn place(&self) -> &str;
+}
+
+/// The `mb` command of a core on a server, in its folder, over a logged-in SSH connection.
+pub struct Mb<'a> {
+    pub conn: &'a Conn,
+    pub privilege: &'a Privilege,
+    pub dir: &'a str,
+}
+
+impl Channel for Mb<'_> {
+    /// Run the `mb` command `ask` stands for; the keys go on its stdin only.
+    fn ask(&self, ask: Ask<'_>, timeout: Duration) -> anyhow::Result<serde_json::Value> {
+        let (host, port);
+        let (args, stdin): (Vec<&str>, Zeroizing<Vec<u8>>) = match &ask {
+            Ask::Status => (vec!["--status"], Zeroizing::default()),
+            Ask::Exchanges => (vec!["--exchanges"], Zeroizing::default()),
+            Ask::Exchange(id) => (vec!["--exchange", id], Zeroizing::default()),
+            Ask::SetupMoonproto { host: h, port: p } => {
+                (host, port) = (h.to_string(), p.to_string());
+                (
+                    vec!["--setup-moonproto", "--host", &host, "--port", &port],
+                    Zeroizing::default(),
+                )
+            }
+            Ask::SetApiKeys(keys) => (vec!["--set-api-keys"], keys.json()),
+            Ask::RetryLogin => (vec!["--retry-login"], Zeroizing::default()),
+        };
+        mb_within(self.conn, self.privilege, self.dir, &args, &stdin, timeout)
+    }
+
+    fn place(&self) -> &str {
+        self.dir
+    }
+}
+
+/// The reply of a channel that answers with one JSON object, such as a Windows core's named pipe:
+/// the object when it says `ok: true`, else its `error` as a [`CoreRefusal`]. Never the text as a
+/// whole in an error: the reply of `setup-moonproto` carries the connection key.
+pub fn channel_reply(bytes: &[u8]) -> anyhow::Result<serde_json::Value> {
+    let reply: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|_| anyhow::anyhow!("the core gave no reply ({} bytes)", bytes.len()))?;
+    if reply.get("ok") == Some(&serde_json::Value::Bool(true)) {
+        return Ok(reply);
+    }
+    let said = reply
+        .get("error")
+        .and_then(|e| e.as_str())
+        .filter(|e| !e.is_empty())
+        .unwrap_or("no reason given");
+    Err(CoreRefusal::new(format!("the core refused: {said}")).into())
+}
+
 /// Turn on the core's MoonProto server for `host:port` and return its connection key. The core
 /// makes the key and keeps it: asked again, it hands back the same one.
 pub fn setup_moonproto(
@@ -271,15 +377,24 @@ pub fn setup_moonproto(
     host: Ipv4Addr,
     port: u16,
 ) -> anyhow::Result<Zeroizing<String>> {
-    let host = host.to_string();
-    let port = port.to_string();
-    let reply = mb(
-        conn,
-        privilege,
-        dir,
-        &["--setup-moonproto", "--host", &host, "--port", &port],
-        &[],
-    )?;
+    setup_moonproto_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        host,
+        port,
+    )
+}
+
+/// [`setup_moonproto`] over any channel.
+pub fn setup_moonproto_on(
+    ch: &dyn Channel,
+    host: Ipv4Addr,
+    port: u16,
+) -> anyhow::Result<Zeroizing<String>> {
+    let reply = ch.ask(Ask::SetupMoonproto { host, port }, STEP_TIMEOUT)?;
     let key = reply
         .get("key")
         .and_then(|key| key.as_str())
@@ -291,8 +406,16 @@ pub fn setup_moonproto(
 
 /// The exchanges the core can trade on.
 pub fn exchanges(conn: &Conn, privilege: &Privilege, dir: &str) -> anyhow::Result<Vec<Exchange>> {
-    let reply = mb(conn, privilege, dir, &["--exchanges"], &[])?;
-    parse_exchanges(reply)
+    exchanges_on(&Mb {
+        conn,
+        privilege,
+        dir,
+    })
+}
+
+/// [`exchanges`] over any channel.
+pub fn exchanges_on(ch: &dyn Channel) -> anyhow::Result<Vec<Exchange>> {
+    parse_exchanges(ch.ask(Ask::Exchanges, STEP_TIMEOUT)?)
 }
 
 /// Select exchange `id` with the keys stored for it, if any. Stops the core's strategies and
@@ -305,7 +428,19 @@ pub fn select_exchange(
     dir: &str,
     id: &str,
 ) -> anyhow::Result<()> {
-    mb(conn, privilege, dir, &["--exchange", id], &[]).map(drop)
+    select_exchange_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        id,
+    )
+}
+
+/// [`select_exchange`] over any channel.
+pub fn select_exchange_on(ch: &dyn Channel, id: &str) -> anyhow::Result<()> {
+    ch.ask(Ask::Exchange(id), STEP_TIMEOUT).map(drop)
 }
 
 /// Give the selected exchange its keys; the core logs in with them by itself.
@@ -315,18 +450,49 @@ pub fn set_api_keys(
     dir: &str,
     keys: &ApiKeys,
 ) -> anyhow::Result<()> {
-    mb(conn, privilege, dir, &["--set-api-keys"], &keys.json()).map(drop)
+    set_api_keys_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        keys,
+    )
+}
+
+/// [`set_api_keys`] over any channel.
+pub fn set_api_keys_on(ch: &dyn Channel, keys: &ApiKeys) -> anyhow::Result<()> {
+    ch.ask(Ask::SetApiKeys(keys), STEP_TIMEOUT).map(drop)
 }
 
 /// Log in again with the stored keys — after the user fixed the key's IP list or rights.
 pub fn retry_login(conn: &Conn, privilege: &Privilege, dir: &str) -> anyhow::Result<()> {
-    mb(conn, privilege, dir, &["--retry-login"], &[]).map(drop)
+    retry_login_on(&Mb {
+        conn,
+        privilege,
+        dir,
+    })
+}
+
+/// [`retry_login`] over any channel.
+pub fn retry_login_on(ch: &dyn Channel) -> anyhow::Result<()> {
+    ch.ask(Ask::RetryLogin, STEP_TIMEOUT).map(drop)
 }
 
 /// Where the core stands.
 pub fn status(conn: &Conn, privilege: &Privilege, dir: &str) -> anyhow::Result<CoreStatus> {
-    let reply = mb_within(conn, privilege, dir, &["--status"], &[], STATUS_TIMEOUT)?;
-    Ok(serde_json::from_value(reply)?)
+    status_on(&Mb {
+        conn,
+        privilege,
+        dir,
+    })
+}
+
+/// [`status`] over any channel.
+pub fn status_on(ch: &dyn Channel) -> anyhow::Result<CoreStatus> {
+    Ok(serde_json::from_value(
+        ch.ask(Ask::Status, STATUS_TIMEOUT)?,
+    )?)
 }
 
 /// Ask [`status`] until the core is done initializing — on `exchange`, when given — or `timeout`
@@ -344,10 +510,27 @@ pub fn wait_initialized(
     exchange: Option<&str>,
     timeout: Duration,
 ) -> anyhow::Result<CoreStatus> {
+    wait_initialized_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        exchange,
+        timeout,
+    )
+}
+
+/// [`wait_initialized`] over any channel.
+pub fn wait_initialized_on(
+    ch: &dyn Channel,
+    exchange: Option<&str>,
+    timeout: Duration,
+) -> anyhow::Result<CoreStatus> {
     let start = Instant::now();
     let mut failures = 0;
     loop {
-        match status(conn, privilege, dir) {
+        match status_on(ch) {
             Ok(now) => {
                 failures = 0;
                 if initialized_on(&now, exchange) {
@@ -367,7 +550,10 @@ pub fn wait_initialized(
                 if failures >= STATUS_FAILURES || start.elapsed() >= timeout {
                     return Err(e);
                 }
-                log::debug!("core status in {dir} not read, asking again: {e:#}");
+                log::debug!(
+                    "core status in {} not read, asking again: {e:#}",
+                    ch.place()
+                );
             }
         }
         std::thread::sleep(POLL);
@@ -395,10 +581,29 @@ pub fn switch_exchange(
     host: Ipv4Addr,
     port: u16,
 ) -> anyhow::Result<Zeroizing<String>> {
-    if status(conn, privilege, dir).map_or(true, |now| now.exchange != id) {
-        select_exchange(conn, privilege, dir, id)?;
+    switch_exchange_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        id,
+        host,
+        port,
+    )
+}
+
+/// [`switch_exchange`] over any channel.
+pub fn switch_exchange_on(
+    ch: &dyn Channel,
+    id: &str,
+    host: Ipv4Addr,
+    port: u16,
+) -> anyhow::Result<Zeroizing<String>> {
+    if status_on(ch).map_or(true, |now| now.exchange != id) {
+        select_exchange_on(ch, id)?;
     }
-    moonproto_after_switch(conn, privilege, dir, id, host, port)
+    moonproto_after_switch_on(ch, id, host, port)
 }
 
 /// The second half of [`switch_exchange`], for a caller that selected exchange `id` itself and has
@@ -412,8 +617,27 @@ pub fn moonproto_after_switch(
     host: Ipv4Addr,
     port: u16,
 ) -> anyhow::Result<Zeroizing<String>> {
-    wait_initialized(conn, privilege, dir, Some(id), SETTLE_TIMEOUT)?;
-    setup_moonproto(conn, privilege, dir, host, port)
+    moonproto_after_switch_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        id,
+        host,
+        port,
+    )
+}
+
+/// [`moonproto_after_switch`] over any channel.
+pub fn moonproto_after_switch_on(
+    ch: &dyn Channel,
+    id: &str,
+    host: Ipv4Addr,
+    port: u16,
+) -> anyhow::Result<Zeroizing<String>> {
+    wait_initialized_on(ch, Some(id), SETTLE_TIMEOUT)?;
+    setup_moonproto_on(ch, host, port)
 }
 
 /// Ask [`status`] until the core is [`CoreStatus::connectable`], [`CoreStatus::needs_user`], or
@@ -430,10 +654,27 @@ pub fn wait_settled(
     timeout: Duration,
     seen: &mut dyn FnMut(&CoreStatus),
 ) -> anyhow::Result<CoreStatus> {
+    wait_settled_on(
+        &Mb {
+            conn,
+            privilege,
+            dir,
+        },
+        timeout,
+        seen,
+    )
+}
+
+/// [`wait_settled`] over any channel.
+pub fn wait_settled_on(
+    ch: &dyn Channel,
+    timeout: Duration,
+    seen: &mut dyn FnMut(&CoreStatus),
+) -> anyhow::Result<CoreStatus> {
     let start = Instant::now();
     let mut failures = 0;
     loop {
-        match status(conn, privilege, dir) {
+        match status_on(ch) {
             Ok(now) => {
                 seen(&now);
                 failures = 0;
@@ -446,25 +687,17 @@ pub fn wait_settled(
                 if failures >= STATUS_FAILURES || start.elapsed() >= timeout {
                     return Err(e);
                 }
-                log::debug!("core status in {dir} not read, asking again: {e:#}");
+                log::debug!(
+                    "core status in {} not read, asking again: {e:#}",
+                    ch.place()
+                );
             }
         }
         std::thread::sleep(POLL);
     }
 }
 
-/// Run one `mb` command in `dir` and return its JSON reply.
-pub(crate) fn mb(
-    conn: &Conn,
-    privilege: &Privilege,
-    dir: &str,
-    args: &[&str],
-    stdin: &[u8],
-) -> anyhow::Result<serde_json::Value> {
-    mb_within(conn, privilege, dir, args, stdin, STEP_TIMEOUT)
-}
-
-/// [`mb`] with its own deadline.
+/// Run one `mb` command in `dir` within `timeout` and return its JSON reply.
 pub(crate) fn mb_within(
     conn: &Conn,
     privilege: &Privilege,

@@ -1,221 +1,255 @@
-//! What a local core needs of Windows: a service of its own under a virtual account, which the
-//! administrator's half of this program creates, changes and deletes, and which the user who
-//! installed it starts, stops and looks at; and who has which UDP port.
+//! What a local core needs of Windows: the service `MoonBotCore-<port>` that Moonbot's own signed
+//! installer makes, the system's own tools behind one administrator's prompt for each change of
+//! it, and who has which UDP port.
 //!
-//! # The administrator's half
+//! # The install
 //!
-//! A service is the system's to create, so the install, a new key, the start with the computer and
-//! the deletion run in a second copy of this program that Windows starts with an administrator's
-//! rights after its prompt ([`elevated`], [`run_admin_if_asked`]). The request and the answer go
-//! through a folder of the user's own in the temporary one, never the command line, which every
-//! program may read. That copy acts only on the terminal's own roots of cores and the core folders
-//! right under them, whatever it is asked.
+//! The terminal downloads the core's package, computes its SHA-256, takes `CoreSetup.exe` out of it
+//! and runs it only when its Authenticode signature is valid and Moonbot's (`trust.rs`). It runs it
+//! as the user, with absolute paths, and the installer asks Windows for the administrator itself;
+//! running as one, it checks the package by that SHA-256 again, so a package changed in between is
+//! refused. The service it makes starts with the computer, runs as the system, lives in
+//! `%ProgramFiles%\MoonBotCore-<port>`, where only administrators may write, and opens its command
+//! channel (`pipe.rs`) to the user who ran the installer.
 //!
-//! # Who may do what
+//! # The changes after it
 //!
-//! The core runs as `NT SERVICE\<name>`, an account of its own with no password and no rights
-//! beyond its folder, and with only the one privilege it needs, to pass through folders: a virtual
-//! account otherwise holds the right to act as whoever connects to it, which would let a program in
-//! its place reach the system's own. Its folder is the administrators' and the system's, the
-//! service may change it, and the user who installed it may read it (the marker says the port, and
-//! the logs are the user's). Nobody else may write there, so nobody else can put a program in the
-//! service's place; the roots above it are locked the same way, so no folder can be renamed in its
-//! place either. The administrator's half follows no link on its way there (`safe_fs`): a folder of
-//! the terminal's that another user made, or laid as a junction, is refused, never taken over. The service lets that user start, stop and query it, and lets the core do the same,
-//! as its updater restarts it so (`--restart-service`). Changing its program, account or start is
-//! the administrators' alone: any of those is a way to run anything under it.
+//! Its status is everybody's to read. A start, a stop, the end of its start with the computer and
+//! its deletion are the administrators': each runs one system tool (`sc.exe`, and PowerShell for
+//! the deletion, which waits for the stop) through the system's prompt, and nothing of the
+//! terminal ever runs elevated. The only text of the terminal's in those command lines is the
+//! port, a number.
 
-use std::ffi::{OsStr, c_void};
-use std::io;
+use std::ffi::OsStr;
+use std::io::{self, Read as _};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_ALREADY_RUNNING,
-    ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS,
-    ERROR_SERVICE_NOT_ACTIVE, ERROR_SERVICE_SPECIFIC_ERROR, ERROR_SUCCESS, HANDLE, LocalFree,
-    WAIT_OBJECT_0,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_SERVICE_SPECIFIC_ERROR, ERROR_SUCCESS, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedUdpTable, MIB_UDPROW_OWNER_PID, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::AF_INET;
-use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
-};
-use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
-    GetTokenInformation, LookupAccountNameW, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
-};
-use windows_sys::Win32::Storage::FileSystem::DELETE;
 use windows_sys::Win32::System::Services::{
-    ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
-    CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
-    QueryServiceConfigW, QueryServiceStatusEx, SC_ACTION, SC_ACTION_RESTART, SC_HANDLE,
-    SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_ALL_ACCESS,
-    SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION,
-    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_PRESHUTDOWN_INFO,
-    SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONTROL_STOP, SERVICE_DEMAND_START,
-    SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_NO_CHANGE,
-    SERVICE_PRESHUTDOWN_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
-    SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
-    SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
-    SERVICE_WIN32_OWN_PROCESS, SetServiceObjectSecurity, StartServiceW,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_HANDLE,
+    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
+    SERVICE_STOP_PENDING, SERVICE_STOPPED,
 };
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
-};
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    ShellExecuteExW,
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use zeroize::Zeroizing;
 
-use super::{Error, Holder, LocalCore, MARKER, PROGRAM, Package, STOP_TIMEOUT, Status};
-
-#[path = "safe_fs.rs"]
-mod safe_fs;
+use super::{Error, Holder, LocalCore, Package, Status, free_port};
+use crate::moonbot_windows;
 
 /// Windows reports a program it could not start through the start itself, not an exit code.
 pub(super) const EXIT_EXEC: Option<u32> = None;
-/// The first argument the administrator's half is started with.
-const ADMIN: &str = "local-core-admin";
-/// The request in the folder the two halves share.
-const REQUEST: &str = "request.json";
-/// The answer in it.
-const ANSWER: &str = "answer.json";
-/// The settings archive of an install in it.
-const SETTINGS: &str = "settings.zip";
-/// How the administrator's half ends when it will not use the shared folder, which it then writes
-/// nothing to, not even its answer: the folder is a link or is reached through one ...
-const SHARED_LINK: u32 = 3;
-/// ... is not there ...
-const SHARED_MISSING: u32 = 4;
-/// ... the system would not open it ...
-const SHARED_DENIED: u32 = 5;
-/// ... what it is could not be told ...
-const SHARED_UNKNOWN: u32 = 6;
-/// ... it is a file ...
-const SHARED_NOT_FOLDER: u32 = 7;
-/// ... or another program holds it open for writing.
-const SHARED_BUSY: u32 = 8;
-/// The half was started without its folder.
-const NO_FOLDER: u32 = 2;
-/// The half could not write its answer.
-const NO_ANSWER: u32 = 1;
-/// The terminal's folder in `ProgramData`, which holds its roots of cores.
-const TERMINAL: &str = "MoonTerminal";
-/// How long a stop waits for a starting core to take it.
-const ACCEPT_TIMEOUT: Duration = Duration::from_secs(60);
-/// How often that is tried again.
-const ACCEPT_POLL: Duration = Duration::from_millis(250);
-/// The one privilege the core's account keeps: passing through folders it may not list, as on the
-/// way to its own. Not `SeImpersonatePrivilege`, which a virtual account has by default.
-const PRIVILEGES: &str = "SeChangeNotifyPrivilege";
-/// How long Windows waits for a core to save at a shutdown: as long as a stop is waited for.
-const PRESHUTDOWN: Duration = STOP_TIMEOUT;
-/// After a crash the service starts again this much later, as the server's `RestartSec=5`.
-const RESTART_DELAY: Duration = Duration::from_secs(5);
-/// Read and run a folder's files, and list it: `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`.
-const READ_RUN: &str = "0x1200a9";
-/// Change a folder's files, but not its access: the rights of "Modify".
-const MODIFY: &str = "0x1301bf";
+/// The start of every core service's name and folder; its port follows.
+const SERVICE: &str = "MoonBotCore-";
+/// Moonbot's installer inside the core's package.
+const SETUP: &str = "CoreSetup.exe";
+/// The installer is tens of kilobytes; anything far past that is not it.
+const SETUP_MAX: u64 = 16 * 1024 * 1024;
+/// `CREATE_NO_WINDOW`: the installer's console stays hidden.
+const NO_WINDOW: u32 = 0x0800_0000;
+/// What `sc.exe start` answers for a service that runs already.
+const ALREADY_RUNNING: u32 = 1056;
+/// What `sc.exe stop` answers for a service that does not run.
+const NOT_ACTIVE: u32 = 1062;
+/// What the deletion ends with when the core's folder is still there.
+const FOLDER_LEFT: u32 = 145;
 
-/// What the administrator's half is asked to do.
-#[derive(Serialize, Deserialize)]
-enum Request {
-    /// Install a core under `root` and create its service, for the user with the SID `user`.
-    Install {
-        root: PathBuf,
-        package: Source,
-        reserved: Vec<u16>,
-        user: String,
-    },
-    /// Leave `key` for the stopped core in `dir`.
-    Key { dir: PathBuf, key: String },
-    /// Let the core in `dir` start with the computer, or not.
-    StartsWithSystem { dir: PathBuf, on: bool },
-    /// Delete the stopped core in `dir`, with its service.
-    Uninstall { dir: PathBuf },
+/// The name of the service, and of the folder, of the core at `port`.
+fn service_name(port: u16) -> String {
+    format!("{SERVICE}{port}")
 }
 
-/// A [`Package`] that can be written down.
-#[derive(Serialize, Deserialize)]
-enum Source {
-    File(PathBuf),
-    Url {
-        url: String,
-        sha256: Option<[u8; 32]>,
-    },
+/// The port a service or folder named `name` is the core of, when it is one: `MoonBotCore-` and
+/// the port as the installer writes it.
+pub(super) fn port_of(name: &OsStr) -> Option<u16> {
+    let port: u16 = name.to_str()?.strip_prefix(SERVICE)?.parse().ok()?;
+    (port != 0 && name.to_str()? == service_name(port)).then_some(port)
 }
 
-/// What an install made.
-#[derive(Serialize, Deserialize)]
-struct Installed {
-    dir: PathBuf,
-    port: u16,
-    key: String,
+/// The folder of programs, where every core's folder is.
+pub(super) fn default_root() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
-/// The answer of the administrator's half.
-type Answer = Result<Option<Installed>, Error>;
-
-/// Every core installed under `root`: the folders with our marker.
+/// Every core installed in `root`: a folder named as a core's whose service is there.
 pub(super) fn installed(root: &Path) -> Vec<LocalCore> {
-    let entries = std::fs::read_dir(root).into_iter().flatten();
+    let entries = std::fs::read_dir(root).into_iter().flatten().flatten();
     entries
-        .filter_map(|entry| super::open(&entry.ok()?.path()))
+        .filter_map(|entry| {
+            let port = port_of(&entry.file_name())?;
+            let exists = Service::open(port).ok()?.is_some();
+            exists.then(|| LocalCore {
+                dir: entry.path(),
+                port,
+            })
+        })
         .collect()
 }
 
-/// The folder the cores beside `core` are in.
-pub(super) fn root_of(core: &LocalCore) -> Option<PathBuf> {
-    core.dir.parent().map(Path::to_path_buf)
-}
-
-/// Install a core under `root` through the administrator's half. It starts with the computer.
+/// Install a core in `root` with Moonbot's installer, which asks for the administrator itself.
 pub(super) fn install(
     root: &Path,
     package: Package<'_>,
     settings: Option<&[u8]>,
     reserved: &[u16],
-) -> Result<(LocalCore, Zeroizing<String>), Error> {
-    let package = match package {
-        Package::File(path) => Source::File(std::path::absolute(path)?),
-        Package::Url { url, sha256 } => Source::Url {
-            url: url.to_owned(),
-            sha256,
-        },
+) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
+    let bytes = match package {
+        Package::File(path) => {
+            log::info!(
+                "local core install: the package is the file {}",
+                path.display()
+            );
+            let what = "read the package file";
+            let size = step(what, path, std::fs::metadata(path))?.len();
+            if size > moonbot_windows::MAX_BYTES {
+                return Err(Error::BadPackage(format!("{size} bytes")));
+            }
+            step(what, path, std::fs::read(path))?
+        }
+        Package::Url(url) => {
+            log::info!("local core install: downloading {url}");
+            moonbot_windows::download(url).map_err(|e| Error::Download(format!("{e:#}")))?
+        }
     };
-    let request = Request::Install {
-        root: root.to_path_buf(),
-        package,
-        reserved: reserved.to_vec(),
-        user: current_user()?,
-    };
-    let installed = elevated(&request, settings)?
-        .ok_or_else(|| Error::Local("the install answered nothing".into()))?;
-    let core = LocalCore {
-        dir: installed.dir,
-        port: installed.port,
-    };
-    Ok((core, Zeroizing::new(installed.key)))
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    log::info!(
+        "local core install: the package has {} bytes, SHA-256 {digest}",
+        bytes.len()
+    );
+    let work = Work::new()?;
+    let archive = work.0.join("MoonBot.zip");
+    step(
+        "write the package",
+        &archive,
+        std::fs::write(&archive, &bytes),
+    )?;
+    let setup = work.0.join(SETUP);
+    let installer = setup_of(&bytes)?;
+    step(
+        "write the installer",
+        &setup,
+        std::fs::write(&setup, installer),
+    )?;
+    drop(bytes);
+    if !super::trust::signed_by_moonbot(&setup) {
+        // The signer found, or none: a missing or broken signature, or a file taken away.
+        let found = super::trust::signer(&setup);
+        log::warn!(
+            "local core install: {} is not signed by Moonbot (signer: {found:?})",
+            setup.display()
+        );
+        return Err(Error::Unsigned);
+    }
+    // A folder left by a core whose service is gone takes its port too: the installer refuses it.
+    let mut taken = reserved.to_vec();
+    let folders = std::fs::read_dir(root).into_iter().flatten().flatten();
+    taken.extend(folders.filter_map(|entry| port_of(&entry.file_name())));
+    let port = free_port(Some(root), &taken).map_err(|e| {
+        log::warn!("local core install: choose a free port: {e}");
+        match e {
+            Error::Local(text) => Error::Local(format!("choose a free port: {text}")),
+            named => named,
+        }
+    })?;
+    let mut command = std::process::Command::new(&setup);
+    command
+        .arg("--install")
+        .arg(port.to_string())
+        .arg(&archive)
+        .arg(&digest);
+    if let Some(settings) = settings {
+        let path = work.0.join("demo-settings.zip");
+        step(
+            "write the demo settings",
+            &path,
+            std::fs::write(&path, settings),
+        )?;
+        command.arg(path);
+    }
+    log::info!(
+        "local core install: running {} for port {port}",
+        setup.display()
+    );
+    let run = command.creation_flags(NO_WINDOW).status();
+    let code = step("run the installer", &setup, run)?
+        .code()
+        .map_or(1, |code| code as u32);
+    log::info!("local core install: the installer ended with code {code}");
+    match code {
+        0 => Ok((
+            LocalCore {
+                dir: root.join(service_name(port)),
+                port,
+            },
+            None,
+        )),
+        // ERROR_CANCELLED: the prompt was refused.
+        1223 => Err(Error::Declined),
+        code => Err(Error::Setup(code)),
+    }
+}
+
+/// `done`, an io step of the install, with the step and its path named in the log and, for a
+/// refusal without a name of its own, in the error the user is told: the next failure points at
+/// the call that failed by itself.
+fn step<T>(what: &str, path: &Path, done: io::Result<T>) -> Result<T, Error> {
+    done.map_err(|e| {
+        let shown = path.display();
+        log::warn!("local core install: {what} {shown}: {e}");
+        match Error::from(e) {
+            Error::Local(text) => Error::Local(format!("{what} {shown}: {text}")),
+            named => named,
+        }
+    })
+}
+
+/// The installer out of the package `zip`.
+pub(super) fn setup_of(zip: &[u8]) -> Result<Vec<u8>, Error> {
+    let bad = |e: zip::result::ZipError| Error::BadPackage(e.to_string());
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(zip)).map_err(bad)?;
+    let mut entry = archive.by_name(SETUP).map_err(bad)?;
+    if entry.size() > SETUP_MAX {
+        return Err(Error::BadPackage(format!(
+            "{SETUP}: {} bytes",
+            entry.size()
+        )));
+    }
+    let mut setup = Vec::with_capacity(entry.size() as usize);
+    entry
+        .by_ref()
+        .take(SETUP_MAX)
+        .read_to_end(&mut setup)
+        .map_err(|e| Error::BadPackage(format!("{SETUP}: {e}")))?;
+    Ok(setup)
 }
 
 /// What the service manager says of the service of `core`. A service that is not there is a
-/// stopped one: its install was cut off, and only its deletion is left.
+/// stopped one: it was deleted outside the terminal.
 pub(super) fn status(core: &LocalCore) -> io::Result<Status> {
-    service_status(&core.dir)
+    service_status(core.port)
 }
 
-/// What the service manager says of the service of the core in `dir`.
-fn service_status(dir: &Path) -> io::Result<Status> {
-    let Some(service) = Service::open(dir, SERVICE_QUERY_STATUS)? else {
+/// What the service manager says of the service of the core at `port`.
+pub(super) fn service_status(port: u16) -> io::Result<Status> {
+    let Some(service) = Service::open(port)? else {
         return Ok(Status::default());
     };
     let mut seen = SERVICE_STATUS_PROCESS::default();
@@ -253,125 +287,128 @@ fn service_status(dir: &Path) -> io::Result<Status> {
     })
 }
 
-/// Start the service of `core`; one that runs already is fine.
-pub(super) fn start(core: &LocalCore) -> io::Result<()> {
-    let service = Service::open(&core.dir, SERVICE_START)?.ok_or_else(not_installed)?;
-    // SAFETY: no arguments are passed.
-    if unsafe { StartServiceW(service.0, 0, std::ptr::null()) } != 0 {
-        return Ok(());
-    }
-    match io::Error::last_os_error() {
-        e if e.raw_os_error() == Some(ERROR_SERVICE_ALREADY_RUNNING as i32) => Ok(()),
-        e => Err(e),
+/// Start the service of `core`, as an administrator; one that runs already is fine.
+pub(super) fn start(core: &LocalCore) -> Result<(), Error> {
+    let name = service_name(core.port);
+    match elevated(&system_tool("sc.exe")?, &format!("start {name}"))? {
+        0 | ALREADY_RUNNING => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32).into()),
     }
 }
 
-/// Ask the service of `core` to stop. One still starting cannot take the request yet, and is asked
-/// again until it can.
-pub(super) fn stop(core: &LocalCore) -> io::Result<()> {
-    let Some(service) = Service::open(&core.dir, SERVICE_STOP)? else {
-        return Ok(());
-    };
-    let deadline = Instant::now() + ACCEPT_TIMEOUT;
-    loop {
-        let mut seen = SERVICE_STATUS::default();
-        // SAFETY: `seen` is a live SERVICE_STATUS.
-        if unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut seen) } != 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        match e.raw_os_error().map(|code| code as u32) {
-            Some(ERROR_SERVICE_NOT_ACTIVE) => return Ok(()),
-            Some(ERROR_SERVICE_CANNOT_ACCEPT_CTRL)
-                if seen.dwCurrentState == SERVICE_START_PENDING && Instant::now() < deadline =>
-            {
-                std::thread::sleep(ACCEPT_POLL);
-            }
-            // Stopping already.
-            Some(ERROR_SERVICE_CANNOT_ACCEPT_CTRL) => return Ok(()),
-            _ => return Err(e),
-        }
+/// Ask the service of `core` to stop, as an administrator, without waiting for it.
+pub(super) fn stop(core: &LocalCore) -> Result<(), Error> {
+    let name = service_name(core.port);
+    match elevated(&system_tool("sc.exe")?, &format!("stop {name}"))? {
+        0 | NOT_ACTIVE => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32).into()),
     }
 }
 
-/// Whether the service of `core` starts with the computer.
-pub(super) fn starts_with_system(core: &LocalCore) -> io::Result<bool> {
-    let Some(service) = Service::open(&core.dir, SERVICE_QUERY_CONFIG)? else {
-        return Ok(false);
-    };
-    let mut needed = 0;
-    // SAFETY: a null buffer of size 0 asks for the size.
-    unsafe { QueryServiceConfigW(service.0, std::ptr::null_mut(), 0, &mut needed) };
-    // In u64, the alignment of the structure's pointers.
-    let mut buffer = vec![0u64; (needed as usize).div_ceil(size_of::<u64>())];
-    // SAFETY: the buffer holds `needed` bytes, aligned for QUERY_SERVICE_CONFIGW.
-    let read = unsafe {
-        QueryServiceConfigW(
-            service.0,
-            buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>(),
-            needed,
-            &mut needed,
-        )
-    };
-    if read == 0 {
-        return Err(io::Error::last_os_error());
+/// Let the service of `core` start only when it is started, as an administrator.
+pub(super) fn keep_down(core: &LocalCore) -> Result<(), Error> {
+    let name = service_name(core.port);
+    match elevated(
+        &system_tool("sc.exe")?,
+        &format!("config {name} start= demand"),
+    )? {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32).into()),
     }
-    // SAFETY: the call filled the structure at the buffer's start.
-    let config = unsafe { &*buffer.as_ptr().cast::<QUERY_SERVICE_CONFIGW>() };
-    Ok(config.dwStartType == SERVICE_AUTO_START)
 }
 
-/// Let the service of `core` start with the computer, or not, through the administrator's half.
-pub(super) fn set_starts_with_system(core: &LocalCore, on: bool) -> Result<(), Error> {
-    let request = Request::StartsWithSystem {
-        dir: core.dir.clone(),
-        on,
-    };
-    elevated(&request, None).map(|_| ())
-}
-
-/// Leave `key` for the stopped `core`, through the administrator's half: its folder is not the
-/// user's to write.
-pub(super) fn give_key(core: &LocalCore, key: &str) -> Result<(), Error> {
-    let request = Request::Key {
-        dir: core.dir.clone(),
-        key: key.to_owned(),
-    };
-    elevated(&request, None).map(|_| ())
-}
-
-/// Delete the stopped `core`, with its service, through the administrator's half.
+/// Stop the service of `core`, wait for it, delete it and its folder: one step as an
+/// administrator. A service or folder already gone is fine.
 pub(super) fn uninstall(core: &LocalCore) -> Result<(), Error> {
-    let request = Request::Uninstall {
-        dir: core.dir.clone(),
-    };
-    elevated(&request, None).map(|_| ())
+    let script = removal_script(core.port);
+    let encoded: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let parameters = format!(
+        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        base64(&encoded)
+    );
+    let shell = system_tool(r"WindowsPowerShell\v1.0\powershell.exe")?;
+    match elevated(&shell, &parameters)? {
+        0 => Ok(()),
+        FOLDER_LEFT => Err(Error::Local(format!(
+            "the folder {} was not deleted",
+            core.dir.display()
+        ))),
+        code => Err(io::Error::from_raw_os_error(code as i32).into()),
+    }
 }
 
-/// Have the administrator's half do `request` and give its answer. Windows asks the user first;
-/// a refusal is [`Error::Declined`].
-fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Installed>, Error> {
-    let shared = Shared::new()?;
-    let text = serde_json::to_vec(request).map_err(|e| Error::Local(e.to_string()))?;
-    std::fs::write(shared.0.join(REQUEST), Zeroizing::new(text).as_slice())?;
-    if let Some(settings) = settings {
-        std::fs::write(shared.0.join(SETTINGS), settings)?;
+/// The PowerShell that deletes the core at `port`: stop and wait up to the core's own two minutes,
+/// delete the service, then the folder, with `rd`, which removes a link rather than follow it.
+/// The system's and the programs' folders are asked of the system, not read from the environment,
+/// which the user's own settings shape. Ends with the Win32 code of what failed.
+pub(super) fn removal_script(port: u16) -> String {
+    let name = service_name(port);
+    let wait = super::STOP_TIMEOUT.as_secs();
+    format!(
+        "$ErrorActionPreference = 'Stop'\n\
+         $name = '{name}'\n\
+         $sys = [Environment]::SystemDirectory\n\
+         $service = Get-Service -Name $name -ErrorAction SilentlyContinue\n\
+         if ($service) {{\n\
+             if ($service.Status -ne 'Stopped') {{\n\
+                 try {{\n\
+                     if ($service.Status -ne 'StopPending') {{ $service.Stop() }}\n\
+                     $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds({wait}))\n\
+                 }} catch {{ exit 1053 }}\n\
+             }}\n\
+             & (Join-Path $sys 'sc.exe') delete $name | Out-Null\n\
+             if (@(0, 1060, 1072) -notcontains $LASTEXITCODE) {{ exit $LASTEXITCODE }}\n\
+         }}\n\
+         $folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $name\n\
+         if (Test-Path -LiteralPath $folder) {{\n\
+             & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$folder\"\n\
+             if (Test-Path -LiteralPath $folder) {{ exit {FOLDER_LEFT} }}\n\
+         }}\n\
+         exit 0\n"
+    )
+}
+
+/// `bytes` as standard base64, the form `-EncodedCommand` takes.
+pub(super) fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let triple = chunk.iter().enumerate().fold(0u32, |all, (i, byte)| {
+            all | (u32::from(*byte) << (16 - 8 * i))
+        });
+        for i in 0..4 {
+            if i <= chunk.len() {
+                text.push(ALPHABET[(triple >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                text.push('=');
+            }
+        }
     }
-    // Made here, by the user: the administrator's half writes into it and makes nothing.
-    std::fs::write(shared.0.join(ANSWER), b"")?;
-    let exe = std::env::current_exe()?;
-    let (verb, file) = (wide("runas"), wide(&exe));
-    // The folder as the system names it: a link above it on the user's own way to the temporary
-    // folder (a moved profile, SUBST) is resolved here, and any link the half meets is a new one.
-    let resolved = std::fs::canonicalize(&shared.0)?;
-    let parameters = wide(format!("{ADMIN} \"{}\"", resolved.display()));
+    text
+}
+
+/// The system's own program `name` in its folder, as Windows names that folder.
+fn system_tool(name: &str) -> Result<PathBuf, Error> {
+    let mut buffer = [0u16; 260];
+    // SAFETY: the buffer and its length are given.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..length])).join(name))
+}
+
+/// Run `program` with `parameters` as an administrator, through the system's prompt, and wait for
+/// it; its exit code. A refused prompt is [`Error::Declined`].
+fn elevated(program: &Path, parameters: &str) -> Result<u32, Error> {
+    let (verb, file, parameters) = (wide("runas"), wide(program), wide(parameters));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: verb.as_ptr(),
         lpFile: file.as_ptr(),
         lpParameters: parameters.as_ptr(),
-        // SW_HIDE: the half opens no window anyway.
+        // SW_HIDE: the tools' consoles stay hidden; the prompt is the system's own.
         nShow: 0,
         ..Default::default()
     };
@@ -379,438 +416,63 @@ fn elevated(request: &Request, settings: Option<&[u8]>) -> Result<Option<Install
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    let process = Handle(info.hProcess);
-    // SAFETY: the handle is the half's process, open while `process` lives.
-    if unsafe { WaitForSingleObject(process.0, INFINITE) } != WAIT_OBJECT_0 {
-        return Err(io::Error::last_os_error().into());
+    if info.hProcess.is_null() {
+        return Err(Error::Local(format!("{} did not start", program.display())));
     }
+    let process = info.hProcess;
+    // SAFETY: the handle is the started process's, closed below.
+    let waited = unsafe { WaitForSingleObject(process, INFINITE) };
     let mut code = 0;
     // SAFETY: as above; `code` is writable.
-    unsafe { GetExitCodeProcess(process.0, &mut code) };
-    // The file is there from the start: an empty one is no answer.
-    let answer = std::fs::read(shared.0.join(ANSWER))
-        .and_then(|answer| match answer.is_empty() {
-            true => Err(io::Error::new(io::ErrorKind::NotFound, "an empty answer")),
-            false => Ok(answer),
-        })
-        .map(Zeroizing::new)
-        .map_err(|e| {
-            let folder = resolved.display();
-            Error::Local(match code {
-                SHARED_LINK => format!(
-                    "the administrator's half refused {folder}: it is a link or is reached through one"
-                ),
-                SHARED_MISSING => format!("the administrator's half did not find {folder}"),
-                SHARED_DENIED => format!("the administrator's half was not let open {folder}"),
-                SHARED_UNKNOWN => format!(
-                    "the administrator's half could not tell what {folder} is, so it did not use it"
-                ),
-                SHARED_NOT_FOLDER => format!("the administrator's half found a file at {folder}"),
-                SHARED_BUSY => format!(
-                    "another program holds {folder} open, so the administrator's half did not use it"
-                ),
-                NO_ANSWER => format!(
-                    "the administrator's half could not write its answer in {folder}"
-                ),
-                code => format!("the administrator's half ended with {code:#x} and no answer: {e}"),
-            })
-        })?;
-    serde_json::from_slice::<Answer>(&answer)
-        .map_err(|e| Error::Local(format!("the administrator's half answered: {e}")))?
-}
-
-/// Run as the administrator's half when the command line asks for it.
-pub(super) fn run_admin_if_asked() -> Option<i32> {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().is_none_or(|first| first != ADMIN) {
-        return None;
-    }
-    let Some(shared) = args.next().map(PathBuf::from) else {
-        return Some(NO_FOLDER as i32);
-    };
-    // Nothing is read, written or deleted in a folder that is a link or is reached through one.
-    let shared = match safe_fs::SharedDir::open(&shared) {
-        Ok(shared) => shared,
-        Err(refusal) => {
-            let code = match refusal {
-                safe_fs::SharedRefusal::Link => SHARED_LINK,
-                safe_fs::SharedRefusal::Missing => SHARED_MISSING,
-                safe_fs::SharedRefusal::Denied => SHARED_DENIED,
-                safe_fs::SharedRefusal::Unknown => SHARED_UNKNOWN,
-                safe_fs::SharedRefusal::NotFolder => SHARED_NOT_FOLDER,
-                safe_fs::SharedRefusal::Busy => SHARED_BUSY,
-            };
-            return Some(code as i32);
-        }
-    };
-    let answer: Answer = shared
-        .take(REQUEST)
-        .and_then(|text| {
-            text.map(Zeroizing::new)
-                .ok_or(Error::Local("no request".into()))
-        })
-        .and_then(|text| {
-            serde_json::from_slice::<Request>(&text).map_err(|e| Error::Local(e.to_string()))
-        })
-        .and_then(|request| serve(request, &shared));
-    let written = serde_json::to_vec(&answer)
-        .map(Zeroizing::new)
-        .is_ok_and(|text| shared.write(ANSWER, text.as_slice()).is_ok());
-    Some(if written { 0 } else { NO_ANSWER as i32 })
-}
-
-/// Do `request`, as an administrator. `shared` is the folder it came in.
-fn serve(request: Request, shared: &safe_fs::SharedDir) -> Answer {
-    match request {
-        Request::Install {
-            root,
-            package,
-            reserved,
-            user,
-        } => {
-            let user = sid(&user)?;
-            let root = secure_root(&root)?;
-            let settings = shared.read(SETTINGS)?;
-            let package = match &package {
-                Source::File(path) => Package::File(path),
-                Source::Url { url, sha256 } => Package::Url {
-                    url,
-                    sha256: *sha256,
-                },
-            };
-            let (core, key) = super::install_files(&root, package, settings.as_deref(), &reserved)?;
-            if let Err(e) = register(core.dir(), &user) {
-                let _ = delete_service(core.dir());
-                let _ = super::remove_files(core.dir());
-                return Err(e);
-            }
-            Ok(Some(Installed {
-                dir: core.dir,
-                port: core.port,
-                key: key.to_string(),
-            }))
-        }
-        Request::Key { dir, key } => {
-            let dir = core_dir(&dir)?;
-            if service_status(&dir)?.up {
-                return Err(Error::StillRunning);
-            }
-            super::write_key(&dir, &key).map(|()| None)
-        }
-        Request::StartsWithSystem { dir, on } => {
-            let dir = core_dir(&dir)?;
-            let service = Service::open(&dir, SERVICE_CHANGE_CONFIG)?.ok_or_else(not_installed)?;
-            service.starts_with_system(on)?;
-            Ok(None)
-        }
-        Request::Uninstall { dir } => {
-            let dir = core_dir(&dir)?;
-            if service_status(&dir)?.up {
-                return Err(Error::StillRunning);
-            }
-            delete_service(&dir)?;
-            super::remove_files(&dir).map(|()| None)
-        }
-    }
-}
-
-/// The terminal's roots of cores, under `ProgramData` as Windows names it: the cores of a user and
-/// of a development package.
-fn roots() -> Result<[PathBuf; 2], Error> {
-    let terminal = safe_fs::program_data()?.join(TERMINAL);
-    Ok([terminal.join("cores"), terminal.join("cores-dev")])
-}
-
-/// Make the asked `root` safe to fill, or refuse it. Only the administrators and the system may
-/// change it or the folder of the terminal's above it, so nobody else can rename either or slip a
-/// folder of theirs in a core's place, and neither is a link or reached through one. One already
-/// there is taken only when it is the administrators': one another user made is refused, never
-/// taken over. Every user may list them, to find the cores each may read.
-fn secure_root(root: &Path) -> Result<PathBuf, Error> {
-    let roots = roots()?;
-    let root = roots
-        .into_iter()
-        .find(|known| same(known, root))
-        .ok_or_else(|| not_ours(root))?;
-    let terminal = root.parent().ok_or_else(|| not_ours(&root))?;
-    let program_data = terminal.parent().ok_or_else(|| not_ours(&root))?;
-    safe_fs::check_dir(program_data)?;
-    let sddl = format!("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;{READ_RUN};;;BU)");
-    safe_fs::secure_dir(terminal, &sddl)?;
-    safe_fs::secure_dir(&root, &sddl)?;
-    Ok(root)
-}
-
-/// A core folder of the terminal's, with its marker, right under one of its roots; neither, nor
-/// any folder above them, a link or another's.
-fn core_dir(dir: &Path) -> Result<PathBuf, Error> {
-    let roots = roots()?;
-    let root = dir
-        .parent()
-        .and_then(|parent| roots.into_iter().find(|known| same(known, parent)));
-    let (Some(root), Some(name)) = (root, dir.file_name()) else {
-        return Err(not_ours(dir));
-    };
-    let dir = root.join(name);
-    for folder in dir.ancestors().take(4) {
-        safe_fs::check_dir(folder)?;
-    }
-    if !dir.join(MARKER).is_file() {
-        return Err(Error::Local(format!("{} holds no core", dir.display())));
-    }
-    Ok(dir)
-}
-
-/// The refusal of a folder that is not one of the terminal's cores.
-fn not_ours(path: &Path) -> Error {
-    let shown = path.display();
-    Error::Local(format!("{shown} is not a folder of the terminal's cores"))
-}
-
-/// Whether `a` and `b` name one folder: Windows compares names without case.
-fn same(a: &Path, b: &Path) -> bool {
-    let name = |path: &Path| {
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        path.to_string_lossy().trim_end_matches('\\').to_lowercase()
-    };
-    name(a) == name(b)
-}
-
-/// Create the service of the core in `dir`, starting with the computer, and give its folder and
-/// the service their access.
-fn register(dir: &Path, user: &str) -> Result<(), Error> {
-    let name = service_name(dir)?;
-    let account = format!("NT SERVICE\\{name}");
-    let program = format!("\"{}\" --service", dir.join(PROGRAM).display());
-    let service = Service::create(&name, &program, &account)?;
-    let mut description = wide(format!("Moonbot core of MoonTerminal in {}", dir.display()));
-    service.configure(
-        SERVICE_CONFIG_DESCRIPTION,
-        &SERVICE_DESCRIPTIONW {
-            lpDescription: description.as_mut_ptr(),
-        },
-    )?;
-    let mut privileges: Vec<u16> = OsStr::new(PRIVILEGES).encode_wide().chain([0, 0]).collect();
-    service.configure(
-        SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
-        &SERVICE_REQUIRED_PRIVILEGES_INFOW {
-            pmszRequiredPrivileges: privileges.as_mut_ptr(),
-        },
-    )?;
-    service.configure(
-        SERVICE_CONFIG_PRESHUTDOWN_INFO,
-        &SERVICE_PRESHUTDOWN_INFO {
-            dwPreshutdownTimeout: PRESHUTDOWN.as_millis() as u32,
-        },
-    )?;
-    // A crash restarts it; a core that stops by itself, its settings refused among them, does not.
-    let mut restart = [SC_ACTION {
-        Type: SC_ACTION_RESTART,
-        Delay: RESTART_DELAY.as_millis() as u32,
-    }; 3];
-    service.configure(
-        SERVICE_CONFIG_FAILURE_ACTIONS,
-        &SERVICE_FAILURE_ACTIONSW {
-            dwResetPeriod: 24 * 60 * 60,
-            cActions: restart.len() as u32,
-            lpsaActions: restart.as_mut_ptr(),
-            ..Default::default()
-        },
-    )?;
-    service.starts_with_system(true)?;
-    let core = account_sid(&account)?;
-    // The defaults of a new service, then the user and the core's own account: start, stop, query.
-    service.secure(&format!(
-        "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
-         (A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)\
-         (A;;CCLCSWRPWPLOCRRC;;;{user})(A;;LCRPWP;;;{core})"
-    ))?;
-    secure_folder(
-        dir,
-        &format!(
-            "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;{MODIFY};;;{core})\
-             (A;OICI;{READ_RUN};;;{user})"
-        ),
-    )
-}
-
-/// Delete the service of the core in `dir`; one that is not there is fine.
-fn delete_service(dir: &Path) -> Result<(), Error> {
-    let Some(service) = Service::open(dir, DELETE)? else {
-        return Ok(());
-    };
-    // SAFETY: the handle is open for DELETE.
-    if unsafe { DeleteService(service.0) } == 0 {
+    let read = unsafe { GetExitCodeProcess(process, &mut code) };
+    // SAFETY: the handle ShellExecuteExW gave this call.
+    unsafe { CloseHandle(process) };
+    if waited != WAIT_OBJECT_0 || read == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    Ok(())
+    Ok(code)
 }
 
-/// Give `dir` and everything in it the owner and access the SDDL text `sddl` says, inherited by
-/// what is in it and by nothing from above.
-fn secure_folder(dir: &Path, sddl: &str) -> Result<(), Error> {
-    let descriptor = Descriptor::parse(sddl)?;
-    let mut owner: PSID = std::ptr::null_mut();
-    let mut dacl: *mut ACL = std::ptr::null_mut();
-    let (mut defaulted, mut present) = (0, 0);
-    // SAFETY: the descriptor is valid while `descriptor` lives; the out pointers point into it.
-    let read = unsafe {
-        GetSecurityDescriptorOwner(descriptor.0, &mut owner, &mut defaulted) != 0
-            && GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted) != 0
-    };
-    if !read {
-        return Err(io::Error::last_os_error().into());
-    }
-    let path = wide(dir);
-    let what = OWNER_SECURITY_INFORMATION
-        | DACL_SECURITY_INFORMATION
-        | PROTECTED_DACL_SECURITY_INFORMATION;
-    // SAFETY: the path is NUL-terminated; owner and DACL live in `descriptor`. The call passes the
-    // inherited entries on to what the folder holds.
-    let code = unsafe {
-        SetNamedSecurityInfoW(
-            path.as_ptr(),
-            SE_FILE_OBJECT,
-            what,
-            owner,
-            std::ptr::null_mut(),
-            dacl,
-            std::ptr::null(),
-        )
-    };
-    if code != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(code as i32).into());
-    }
-    Ok(())
-}
+/// A folder of the user's own for the package and the installer, deleted on drop.
+struct Work(PathBuf);
 
-/// The service name of the core in `dir`, from its root and its folder: `MoonTerminal-cores-core-1`.
-fn service_name(dir: &Path) -> Result<String, Error> {
-    let part = |path: Option<&Path>| {
-        let name = path.and_then(Path::file_name).and_then(OsStr::to_str)?;
-        let safe = |c: char| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        };
-        Some(name.chars().map(safe).collect::<String>())
-    };
-    match (part(dir.parent()), part(Some(dir))) {
-        (Some(root), Some(core)) => Ok(format!("MoonTerminal-{root}-{core}")),
-        _ => Err(Error::Local(format!("{} names no core", dir.display()))),
+impl Work {
+    /// Make a new one in the temporary folder, with a name nobody can guess.
+    fn new() -> Result<Self, Error> {
+        let mut random = [0u8; 8];
+        getrandom::getrandom(&mut random).map_err(|e| Error::Local(e.to_string()))?;
+        let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let temp = std::env::temp_dir().join(format!("moonterminal-core-{name}"));
+        let what = "make the install's temporary folder";
+        let dir = step(what, &temp, std::path::absolute(&temp))?;
+        step(what, &dir, std::fs::create_dir(&dir))?;
+        Ok(Self(dir))
     }
 }
 
-/// The SID of this process's user, as text.
-fn current_user() -> Result<String, Error> {
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo-handle of this process; `token` is writable.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error().into());
+impl Drop for Work {
+    /// Delete the folder with what is left in it.
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
-    let token = Handle(token);
-    let mut needed = 0;
-    // SAFETY: a null buffer of size 0 asks for the size.
-    unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut needed) };
-    let mut buffer = vec![0u64; (needed as usize).div_ceil(size_of::<u64>())];
-    // SAFETY: the buffer holds `needed` bytes, aligned for TOKEN_USER.
-    let read = unsafe {
-        GetTokenInformation(
-            token.0,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            needed,
-            &mut needed,
-        )
-    };
-    if read == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    // SAFETY: the call filled a TOKEN_USER at the buffer's start, its SID inside the buffer.
-    let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-    sid_text(user.User.Sid)
-}
-
-/// The SID of `account`, as text.
-fn account_sid(account: &str) -> Result<String, Error> {
-    let name = wide(account);
-    let (mut size, mut domain_size) = (0u32, 0u32);
-    let mut kind: SID_NAME_USE = 0;
-    // SAFETY: null buffers of size 0 ask for the sizes.
-    unsafe {
-        LookupAccountNameW(
-            std::ptr::null(),
-            name.as_ptr(),
-            std::ptr::null_mut(),
-            &mut size,
-            std::ptr::null_mut(),
-            &mut domain_size,
-            &mut kind,
-        )
-    };
-    let mut sid = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
-    let mut domain = vec![0u16; domain_size as usize];
-    // SAFETY: both buffers hold the sizes asked for.
-    let found = unsafe {
-        LookupAccountNameW(
-            std::ptr::null(),
-            name.as_ptr(),
-            sid.as_mut_ptr().cast(),
-            &mut size,
-            domain.as_mut_ptr(),
-            &mut domain_size,
-            &mut kind,
-        )
-    };
-    if found == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    sid_text(sid.as_mut_ptr().cast())
-}
-
-/// `sid` as text, `S-1-5-…`.
-fn sid_text(sid: PSID) -> Result<String, Error> {
-    let mut text: *mut u16 = std::ptr::null_mut();
-    // SAFETY: `sid` is valid; the system allocates `text`, freed below.
-    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    // SAFETY: a NUL-terminated string the call made.
-    let length = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
-    // SAFETY: as above, `length` characters long.
-    let value = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
-    // SAFETY: allocated by the call with LocalAlloc.
-    unsafe { LocalFree(text.cast()) };
-    Ok(value)
-}
-
-/// `text` when it is a SID as text: it goes into SDDL, where anything else could add an entry.
-fn sid(text: &str) -> Result<String, Error> {
-    let digits = text.strip_prefix("S-1-");
-    if !digits.is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == '-')) {
-        return Err(Error::Local(format!("not a SID: {text:?}")));
-    }
-    Ok(text.to_owned())
-}
-
-/// The error of a core whose service is not there.
-fn not_installed() -> io::Error {
-    io::Error::other("the core's service is not installed: remove the core and install it again")
 }
 
 /// A service handle, closed on drop.
 struct Service(SC_HANDLE);
 
 impl Service {
-    /// The service of the core in `dir`, opened for `access`; `None` when there is none.
-    fn open(dir: &Path, access: u32) -> io::Result<Option<Self>> {
-        let name = service_name(dir).map_err(|e| io::Error::other(e.to_string()))?;
-        let manager = Manager::open(SC_MANAGER_CONNECT)?;
-        let name = wide(name);
+    /// The service of the core at `port`, opened to read its status; `None` when there is none.
+    fn open(port: u16) -> io::Result<Option<Self>> {
+        // SAFETY: the local computer's active database.
+        let manager =
+            unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+        if manager.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let manager = Service(manager);
+        let name = wide(service_name(port));
         // SAFETY: the name is NUL-terminated.
-        let handle = unsafe { OpenServiceW(manager.0, name.as_ptr(), access) };
+        let handle = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
         if !handle.is_null() {
             return Ok(Some(Self(handle)));
         }
@@ -819,116 +481,6 @@ impl Service {
             e => Err(e),
         }
     }
-
-    /// Create the service `name` running `program` as `account`; an existing one of that name,
-    /// left by an install that was cut off, is set to the same.
-    fn create(name: &str, program: &str, account: &str) -> Result<Self, Error> {
-        let manager = Manager::open(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-        let (display, name) = (wide(format!("Moonbot core ({name})")), wide(name));
-        let (program, account) = (wide(program), wide(account));
-        // SAFETY: every string is NUL-terminated and lives through the call.
-        let handle = unsafe {
-            CreateServiceW(
-                manager.0,
-                name.as_ptr(),
-                display.as_ptr(),
-                SERVICE_ALL_ACCESS,
-                SERVICE_WIN32_OWN_PROCESS,
-                SERVICE_DEMAND_START,
-                SERVICE_ERROR_NORMAL,
-                program.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                account.as_ptr(),
-                std::ptr::null(),
-            )
-        };
-        if !handle.is_null() {
-            return Ok(Self(handle));
-        }
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() != Some(ERROR_SERVICE_EXISTS as i32) {
-            return Err(e.into());
-        }
-        // SAFETY: the name is NUL-terminated.
-        let handle = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_ALL_ACCESS) };
-        if handle.is_null() {
-            return Err(io::Error::last_os_error().into());
-        }
-        let service = Self(handle);
-        // SAFETY: as for the creation.
-        let changed = unsafe {
-            ChangeServiceConfigW(
-                service.0,
-                SERVICE_WIN32_OWN_PROCESS,
-                SERVICE_DEMAND_START,
-                SERVICE_ERROR_NORMAL,
-                program.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                account.as_ptr(),
-                std::ptr::null(),
-                display.as_ptr(),
-            )
-        };
-        if changed == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        Ok(service)
-    }
-
-    /// Let the service start with the computer, or only when it is started.
-    fn starts_with_system(&self, on: bool) -> io::Result<()> {
-        let start = if on {
-            SERVICE_AUTO_START
-        } else {
-            SERVICE_DEMAND_START
-        };
-        // SAFETY: null strings change nothing.
-        let changed = unsafe {
-            ChangeServiceConfigW(
-                self.0,
-                SERVICE_NO_CHANGE,
-                start,
-                SERVICE_NO_CHANGE,
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        if changed == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    /// Set the optional configuration `level` to `info`.
-    fn configure<T>(&self, level: u32, info: &T) -> io::Result<()> {
-        let info = (info as *const T).cast::<c_void>();
-        // SAFETY: `info` is the structure `level` names, live through the call.
-        if unsafe { ChangeServiceConfig2W(self.0, level, info) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    /// Give the service the access the SDDL text `sddl` says.
-    fn secure(&self, sddl: &str) -> Result<(), Error> {
-        let descriptor = Descriptor::parse(sddl)?;
-        // SAFETY: a valid descriptor, live through the call.
-        let set =
-            unsafe { SetServiceObjectSecurity(self.0, DACL_SECURITY_INFORMATION, descriptor.0) };
-        if set == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        Ok(())
-    }
 }
 
 impl Drop for Service {
@@ -936,96 +488,6 @@ impl Drop for Service {
     fn drop(&mut self) {
         // SAFETY: a handle this owns.
         unsafe { CloseServiceHandle(self.0) };
-    }
-}
-
-/// The service control manager, closed on drop.
-struct Manager(SC_HANDLE);
-
-impl Manager {
-    /// Connect to it for `access`.
-    fn open(access: u32) -> io::Result<Self> {
-        // SAFETY: the local computer's active database.
-        let handle = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), access) };
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self(handle))
-    }
-}
-
-impl Drop for Manager {
-    /// Close the handle.
-    fn drop(&mut self) {
-        // SAFETY: a handle this owns.
-        unsafe { CloseServiceHandle(self.0) };
-    }
-}
-
-/// A security descriptor made from SDDL text, freed on drop.
-struct Descriptor(PSECURITY_DESCRIPTOR);
-
-impl Descriptor {
-    /// Parse `sddl`.
-    fn parse(sddl: &str) -> Result<Self, Error> {
-        let text = wide(sddl);
-        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: the text is NUL-terminated; the system allocates the descriptor.
-        let made = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                text.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                std::ptr::null_mut(),
-            )
-        };
-        if made == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        Ok(Self(descriptor))
-    }
-}
-
-impl Drop for Descriptor {
-    /// Free the descriptor.
-    fn drop(&mut self) {
-        // SAFETY: allocated by the parse with LocalAlloc.
-        unsafe { LocalFree(self.0.cast()) };
-    }
-}
-
-/// A kernel handle, closed on drop.
-struct Handle(HANDLE);
-
-impl Drop for Handle {
-    /// Close the handle.
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: a handle this owns.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-}
-
-/// The folder the two halves share, in the user's temporary folder, deleted on drop.
-struct Shared(PathBuf);
-
-impl Shared {
-    /// Make a new one.
-    fn new() -> Result<Self, Error> {
-        let mut random = [0u8; 8];
-        getrandom::getrandom(&mut random).map_err(|e| Error::Local(e.to_string()))?;
-        let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("moonterminal-core-{name}"));
-        std::fs::create_dir(&dir)?;
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for Shared {
-    /// Delete the folder with what is left in it.
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -1057,7 +519,7 @@ fn udp_table() -> io::Result<Vec<(u16, u32)>> {
         // the size it needs into `size`.
         let result = unsafe {
             GetExtendedUdpTable(
-                table.as_mut_ptr().cast::<c_void>(),
+                table.as_mut_ptr().cast::<core::ffi::c_void>(),
                 &mut size,
                 0,
                 u32::from(AF_INET),

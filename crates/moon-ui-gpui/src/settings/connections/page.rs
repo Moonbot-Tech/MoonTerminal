@@ -277,7 +277,6 @@ impl SettingsView {
             CoreAction::CompactMode(on) => self.ask_compact_mode(on, window, cx),
             CoreAction::LocalStart => self.act_on_local(LocalAct::Start, window, cx),
             CoreAction::LocalStop => self.ask_stop_local(window, cx),
-            CoreAction::LocalStops(on) => self.set_local_stops(on, window, cx),
             // Its files go with the row: left alone they would run on with nobody to stop them.
             CoreAction::AskDelete if self.selected_local(cx).is_some() => {
                 self.ask_remove_local(window, cx)
@@ -986,7 +985,8 @@ impl SettingsView {
                 let log_ignored =
                     !s.feed.log_delivery && core.as_ref().is_some_and(|c| c.log_delivery_ignored);
                 // Offered only for a connected core that has reported its mode: the switch is
-                // labelled by the mode it moves to, and an unknown mode has no such label.
+                // labelled by the mode it moves to, and an unknown mode has no such label. A
+                // Windows core on this computer gets none at all (`cores::compact_offered`).
                 let compact = core.as_ref().and_then(|c| {
                     let ready = matches!(c.status, moon_core::feed::ConnStatus::Ready);
                     let on = c.sys.extreme_memory_mode.filter(|_| ready && s.active)?;
@@ -1031,7 +1031,7 @@ impl SettingsView {
                 proto: s.transport,
                 preset: s.workspace_membership,
                 total: s.total_mode,
-                compact,
+                compact: super::cores::compact_offered(compact, local.is_some()),
                 local: local.clone(),
             };
             let inputs = CardInputs {

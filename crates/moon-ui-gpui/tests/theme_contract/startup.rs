@@ -402,13 +402,16 @@ fn ai_client_modes_are_answered_before_anything_else_in_main() {
     );
 }
 
-/// Closing the terminal stops its cores on this computer, and the restart of an update must not: the
-/// new version finds them running. The update quits through `App::quit` alone, so the stop belongs to
-/// the user's close and not to what every quit runs. A bench and a scripted run have no such cores.
+/// A core on this computer is a service that lives on without the terminal: no way out of the
+/// terminal stops it — the user's close, the tray's quit, an update's restart, the end of the
+/// session. A bench and a scripted run have no such cores. Mutation: stop the cores from the quit
+/// question or from `on_app_quit`.
 #[test]
-fn cores_of_this_computer_stop_where_the_user_closes_the_terminal() {
+fn no_way_out_of_the_terminal_stops_a_core_of_this_computer() {
     let update = code_only(&read_src("update.rs"));
     assert!(update.contains("cx.quit()") && !update.contains("quit_confirm"));
+    let quit = code_only(&read_src("window/quit_confirm.rs"));
+    assert!(!quit.contains("local_core"), "{quit}");
     let boot = code_only(&read_src("startup/boot.rs"));
     let on_quit = boot.split_once("cx.on_app_quit(").unwrap().1;
     let on_quit = on_quit.split_once(".detach()").unwrap().0;
@@ -430,9 +433,9 @@ fn ai_calls_have_no_way_to_notify_the_window() {
     assert!(!host.contains("gpui") && !host.contains("Context<"));
 }
 
-/// A row that is pointed elsewhere or deleted may leave a core on this computer, which is stopped for
-/// that. The one place that notices stands before every change of the sessions; the change of a key
-/// alone dials anew and leaves the rows as they are.
+/// Every change of the rows goes through one place before the sessions follow it, the one that
+/// tells the tray which rows lead to which core on this computer; the change of a key alone dials
+/// anew and leaves the rows as they are.
 #[test]
 fn sessions_follow_the_settings_through_one_door() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
