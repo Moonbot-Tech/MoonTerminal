@@ -3,12 +3,13 @@
 //!
 //! # Where it starts
 //!
-//! By itself when the connect wizard that opened by itself at startup — a profile with no core —
-//! closes, whatever it ended with ([`auto_start`], called from `connect_wizard`), unless the
-//! operator ticked «Don't show again» — the one persisted fact, `WindowLayout::tour`
-//! (`moon_core::config::tour`). The wizard an established trader opens to add or move a core never
-//! starts it. By hand from the «Tour» button of the eye
-//! popup (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
+//! By itself when the connect wizard that opened by itself at startup for a profile that never
+//! had a core (`connect_wizard::WizardOrigin::at_startup`) closes, whatever it ended with
+//! ([`auto_start`], called from `connect_wizard`), unless the operator ticked «Don't show again» —
+//! the one persisted fact, `WindowLayout::tour` (`moon_core::config::tour`). The wizard an
+//! established trader opens to add or move a core never starts it, nor does the startup wizard of
+//! a profile that removed all its cores. By hand from the «Tour» button of the eye popup
+//! (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
 //!
 //! # What a step does
 //!

@@ -472,8 +472,12 @@ fn startup_wizard_carries_its_origin_to_the_tour() {
     let wizard = code_only(&read_src("connect_wizard/mod.rs"));
     let open = braced_body(&wizard, "pub(crate) fn open(");
     assert!(open.contains("WizardOrigin::User"));
+    // The startup opening is a newcomer's only while the profile never had a core, read at open.
     let at_startup = braced_body(&wizard, "pub(crate) fn open_at_startup(");
-    assert!(at_startup.contains("WizardOrigin::Startup"));
+    assert!(
+        at_startup
+            .contains("WizardOrigin::at_startup(backend.read(cx).config.newcomer_exit_pending)")
+    );
     let open_from = braced_body(&wizard, "fn open_from(");
     assert!(open_from.contains("view.origin = origin;"));
     assert!(open_from.contains("let origin = view.origin;"));

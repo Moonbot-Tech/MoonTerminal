@@ -68,12 +68,32 @@ pub(crate) enum Branch {
 /// Why the wizard window opened: what decides whether closing it starts the newcomer tour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WizardOrigin {
-    /// By itself at startup, because the profile has no core yet ([`open_at_startup`]) — the
+    /// By itself at startup, for a profile that never had a core ([`Self::at_startup`]) — the
     /// newcomer's first look at the terminal.
     Startup,
-    /// By the user, from an established terminal: Settings' «Connect a core», a core card's move,
-    /// a login for core server commands.
+    /// Any other opening: by the user from an established terminal (Settings' «Connect a core», a
+    /// core card's move, a login for core server commands), or by itself at startup for a profile
+    /// that had cores and removed them all.
     User,
+}
+
+impl WizardOrigin {
+    /// The origin of the wizard that opens by itself at startup, because the core list is empty.
+    ///
+    /// Only a profile that never had a core is a newcomer: `AppConfig::newcomer_exit_pending`,
+    /// set on a first-run profile and cleared by the first save that has a core. It is read when
+    /// the wizard OPENS, not when it closes: a newcomer who adds a core in this very wizard clears
+    /// it before the close (`AppConfig::persistence_snapshot`), and is the one the tour is for.
+    ///
+    /// Args:
+    ///     newcomer_exit_pending: The live config's flag at the moment the wizard opens.
+    pub(crate) fn at_startup(newcomer_exit_pending: bool) -> Self {
+        if newcomer_exit_pending {
+            WizardOrigin::Startup
+        } else {
+            WizardOrigin::User
+        }
+    }
 }
 
 /// The wizard's view.
@@ -729,14 +749,15 @@ pub(crate) fn open(
     open_from(backend, owner, owner_display, WizardOrigin::User, cx);
 }
 
-/// Open the wizard by itself at startup, for a profile with no core: the one opening whose close
-/// starts the newcomer tour ([`WizardOrigin::Startup`]).
+/// Open the wizard by itself at startup, for a profile with no core: for a profile that never had
+/// one, the one opening whose close starts the newcomer tour ([`WizardOrigin::at_startup`]).
 pub(crate) fn open_at_startup(
     backend: Entity<Backend>,
     owner: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
-    open_from(backend, owner, None, WizardOrigin::Startup, cx);
+    let origin = WizardOrigin::at_startup(backend.read(cx).config.newcomer_exit_pending);
+    open_from(backend, owner, None, origin, cx);
 }
 
 /// [`open`] for an opening of the given origin. A wizard already open is brought up and keeps the

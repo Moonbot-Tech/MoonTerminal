@@ -3,13 +3,16 @@ use moon_core::config::tour::TourCfg;
 use super::{Dir, STEPS, skip, starts_after_wizard};
 use crate::connect_wizard::WizardOrigin;
 
-/// The wizard that opened by itself at startup starts the tour on close, until «Don't show again»
-/// is ticked; the wizard an established trader opens from Settings, a move or a login never does.
+/// The startup wizard of a profile that never had a core starts the tour on close, until «Don't
+/// show again» is ticked. The startup wizard of a profile that removed all its cores does not, nor
+/// does the wizard an established trader opens from Settings, a move or a login.
 #[test]
-fn only_the_startup_wizard_starts_the_tour() {
+fn only_a_newcomers_startup_wizard_starts_the_tour() {
     let off = TourCfg { disabled: true };
-    assert!(starts_after_wizard(WizardOrigin::Startup, None));
-    assert!(!starts_after_wizard(WizardOrigin::Startup, Some(&off)));
+    let newcomer = WizardOrigin::at_startup(true);
+    assert!(starts_after_wizard(newcomer, None));
+    assert!(!starts_after_wizard(newcomer, Some(&off)));
+    assert!(!starts_after_wizard(WizardOrigin::at_startup(false), None));
     assert!(!starts_after_wizard(WizardOrigin::User, None));
     assert!(!starts_after_wizard(
         WizardOrigin::User,
