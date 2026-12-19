@@ -542,7 +542,6 @@ hotkeys.cancel_all_buys: ru es uk tr pt vi zh
 hotkeys.cancel_all_buys_all_cores: ru es uk tr pt vi zh
 hotkeys.cancel_buy: ru es uk tr pt vi zh
 hotkeys.chart_shot: ru es uk tr pt vi zh
-hotkeys.cmd.sell_preset: ru es uk tr pt vi zh
 hotkeys.join_sells: ru es uk tr pt vi zh
 hotkeys.mouse.pending_long: ru es uk tr pt vi zh
 hotkeys.mouse.pending_short: ru es uk tr pt vi zh

@@ -281,6 +281,63 @@ fn page_header_and_dirty_bar_fit_the_body(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// The hotkeys page previews changes before Save. The warning must stay readable alongside
+/// the mode chip and all three translated actions, even when the sidebar is still visible.
+#[gpui::test]
+fn hotkeys_header_shows_when_bindings_take_effect(cx: &mut gpui::TestAppContext) {
+    use crate::settings::general::probe_host::window_text;
+    let tab = Tab::Hotkeys;
+    let actions = [
+        ("probe-pull", "hotkeys.pull.open"),
+        ("probe-copy", "settings.copy"),
+        ("probe-paste", "settings.paste"),
+    ];
+    sweep(
+        cx,
+        host(move |window, cx, _| {
+            let narrow = super::nav_hidden(f32::from(window.viewport_size().width), cx);
+            let header = PageHeader {
+                tab,
+                mode: tab.save_mode(false),
+                desc_override: None,
+                actions: actions
+                    .into_iter()
+                    .map(|(id, key)| {
+                        div()
+                            .debug_selector(move || id.into())
+                            .child(
+                                moon_ui::MoonButton::new(id)
+                                    .variant(moon_ui::MoonButtonVariant::Neutral)
+                                    .label(rust_i18n::t!(key).to_string())
+                                    .render(),
+                            )
+                            .into_any_element()
+                    })
+                    .collect(),
+            };
+            window_text(page_header(header, narrow, cx), cx)
+        }),
+        |_| {
+            let title = format!("settings-page-title-{}", tab.id());
+            let desc = format!("settings-page-desc-{}", tab.id());
+            let mut cells = vec![
+                title.clone(),
+                format!("settings-page-mode-{}", tab.id()),
+                desc.clone(),
+            ];
+            cells.extend(actions.map(|(id, _)| id.to_owned()));
+            ProbeSpec {
+                container: "probe-body",
+                inside: cells.clone(),
+                no_overlap: vec![cells],
+                fits: vec![(title, tab.title(), TextFace::Title)],
+                wraps: vec![(desc, tab.desc())],
+                ..Default::default()
+            }
+        },
+    );
+}
+
 /// Three hint rows — a short hint, a long help unfolded, a number field with a unit — keep their
 /// controls inside the body and their unfolded help uncut, in every language. The number field
 /// must stay at least as wide as its widest value and unit: it used to collapse to an empty box

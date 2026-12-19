@@ -12,38 +12,41 @@ use moon_core_settings::{CoreHotkeyAction, CoreHotkeyLayout};
 
 use super::super::clash::Severity;
 use super::super::pull::{PullRow, apply_pull, preview_core_hotkeys};
-use super::super::registry::HotkeyGroup;
+use super::super::registry::{self, HotkeyGroup, SlotSpec};
 use super::{EDITOR_W, HkRow, RowText, banner, builtin, categories, filter_rows, gesture_shown};
 use super::{split_combo, table};
-use crate::settings::layout_probe::{ProbeSpec, Probed, sweep};
+use crate::settings::layout_probe::{ProbeSpec, Probed, SIZES, WIDE, probe_once, sweep};
 use crate::settings::{Tab, dirty_pages};
 
-fn text(name: &str, moonbot: Option<&str>, keys: &[&str], problem: bool) -> RowText {
-    RowText {
-        name: name.to_string(),
-        moonbot: moonbot.map(str::to_string),
-        keys: keys.iter().map(|k| k.to_string()).collect(),
-        problem,
-    }
+/// Use the actual command names, aliases and scopes in search and layout checks.
+fn command(slot: KeySlot) -> SlotSpec {
+    registry::slots()
+        .find(|row| row.key() == Some(slot))
+        .expect("command on the hotkeys page")
 }
 
+/// Keep bindings and conflicts independent of the user's layout while testing the shipped text.
 fn rows() -> Vec<RowText> {
-    vec![
-        text("Отменить покупку", Some("Cancel Buy"), &["alt-z"], false),
-        text(
-            "Продать всё по рынку",
-            Some("Panic Sell"),
-            &["alt-6"],
-            false,
-        ),
-        text(
-            "Разделить ордер на части",
-            Some("Split Order X"),
-            &["ctrl-x"],
-            true,
-        ),
-        text("Новый Long", Some("New Long"), &[], false),
+    let _locale = crate::test_locale::force("ru");
+    [
+        (KeySlot::CancelBuy, Some("alt-z"), false),
+        (KeySlot::PanicSell, Some("alt-6"), false),
+        (KeySlot::SplitOrderX, Some("ctrl-x"), true),
+        (KeySlot::NewLong, None, false),
+        (KeySlot::CancelAllBuys, Some("alt-a"), false),
+        (KeySlot::CancelAllBuysAllCores, None, false),
     ]
+    .into_iter()
+    .map(|(slot, key, problem)| {
+        let spec = command(slot);
+        RowText {
+            name: spec.name(),
+            moonbot: spec.moonbot_name(),
+            keys: key.into_iter().map(str::to_owned).collect(),
+            problem,
+        }
+    })
+    .collect()
 }
 
 /// A key typed the way the user reads it ("Alt+Z", any case, blanks) finds the row whose stored
@@ -56,16 +59,19 @@ fn the_search_finds_a_row_by_its_key() {
     assert_eq!(filter_rows(&rows, "ALT-Z", false), vec![0]);
 }
 
-/// A name query matches the Russian name and the MoonBot name alike; a blank query keeps every
-/// row; the conflict filter keeps only problem rows, and both filters combine.
+/// A trader can distinguish the three cancellation scopes by name, still find a command by
+/// its Moonbot alias, and narrow the results to conflicts.
 #[test]
 fn the_search_finds_a_row_by_either_name_and_the_conflict_filter_narrows_it() {
     let rows = rows();
-    assert_eq!(filter_rows(&rows, "продать", false), vec![1]);
+    assert_eq!(filter_rows(&rows, "покупки по монете", false), vec![0]);
+    assert_eq!(filter_rows(&rows, "активного бота", false), vec![4]);
+    assert_eq!(filter_rows(&rows, "во всех ботах", false), vec![5]);
+    assert_eq!(filter_rows(&rows, "аварийная", false), vec![1]);
     assert_eq!(filter_rows(&rows, "panic sell", false), vec![1]);
-    assert_eq!(filter_rows(&rows, "  ", false), vec![0, 1, 2, 3]);
+    assert_eq!(filter_rows(&rows, "  ", false), vec![0, 1, 2, 3, 4, 5]);
     assert_eq!(filter_rows(&rows, "", true), vec![2]);
-    assert_eq!(filter_rows(&rows, "продать", true), Vec::<usize>::new());
+    assert_eq!(filter_rows(&rows, "аварийная", true), Vec::<usize>::new());
 }
 
 /// Outside the Mouse category an unset gesture stays hidden until "+ жест"; a set one shows; on
@@ -179,39 +185,38 @@ fn conflict_text() -> String {
     .to_string()
 }
 
-/// Synthetic rows: a plain key row, a conflict on a long name, a row whose gesture is hidden, and
-/// a mouse row with two editors.
+/// A search can put all three cancellation scopes, the longer cursor/selection scope and
+/// a two-editor mouse row on the same page.
 fn synthetic_rows() -> Vec<HkRow> {
     let noop: crate::settings::common::Action = Rc::new(|_, _| {});
-    vec![
+    let key_row = |slot, problems| {
+        let spec = command(slot);
         HkRow {
-            id: "cancel-buy".into(),
-            name: rust_i18n::t!("hotkeys.cmd.cancel_buy").to_string(),
-            moonbot: Some("Cancel Buy".into()),
-            hint: None,
-            scope: rust_i18n::t!("hotkeys.scope.cursor").to_string(),
-            problems: Vec::new(),
+            id: registry::key_id(slot),
+            name: spec.name(),
+            moonbot: spec.moonbot_name(),
+            hint: Some(spec.hint()),
+            scope: spec.meta().scope.resolved().label(),
+            problems,
             muted: false,
             editors: vec![editor()],
             add_gesture: Some(noop.clone()),
-        },
-        HkRow {
-            id: "cancel-all-buys-all-cores".into(),
-            name: rust_i18n::t!("hotkeys.cmd.cancel_all_buys_all_cores").to_string(),
-            moonbot: Some("Cancel buys in all bots".into()),
-            hint: None,
-            scope: rust_i18n::t!("hotkeys.scope.window").to_string(),
-            problems: vec![
+        }
+    };
+    vec![
+        key_row(KeySlot::CancelBuy, Vec::new()),
+        key_row(KeySlot::CancelAllBuys, Vec::new()),
+        key_row(
+            KeySlot::CancelAllBuysAllCores,
+            vec![
                 (conflict_text(), Severity::Shadowed),
                 (
                     rust_i18n::t!("hotkeys.clash.bare_key").to_string(),
                     Severity::Bare,
                 ),
             ],
-            muted: false,
-            editors: vec![editor()],
-            add_gesture: Some(noop),
-        },
+        ),
+        key_row(KeySlot::FigDelete, Vec::new()),
         HkRow {
             id: "buy-move".into(),
             name: rust_i18n::t!("hotkeys.cmd.buy_move2").to_string(),
@@ -228,83 +233,173 @@ fn synthetic_rows() -> Vec<HkRow> {
 
 /// The banner, the category strip, a table with a conflict, an empty table and the unfolded
 /// built-ins stay inside the body, wrap their prose uncut and never overlap, in every language
-/// at the default window, the narrowest one with the sidebar (760) and the minimum window; the
-/// problem and action cells of a conflicting row stay inside, so no column overflows.
+/// at the default window, the narrowest one with the sidebar (760) and the minimum window.
+/// Repeat the reported Russian case in each theme at the narrow and wide extremes.
 #[gpui::test]
 fn the_hotkeys_page_fits_the_body(cx: &mut gpui::TestAppContext) {
-    sweep(
-        cx,
-        |_window, _cx: &mut Context<Host>, (width, _)| Host {
-            scroll: ScrollHandle::new(),
-            width,
-            build: Rc::new(move |_window, cx| {
-                let noop: crate::settings::common::Action = Rc::new(|_, _| {});
-                let pick: Rc<dyn Fn(HotkeyGroup, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .children(banner(3, false, noop.clone(), cx))
-                    .child(categories(
-                        HotkeyGroup::Chart,
-                        &[0, 1, 2, 0, 0, 0, 0],
-                        pick,
-                        cx,
-                    ))
-                    .child(table(synthetic_rows(), false, String::new(), cx))
-                    .child(
-                        div()
-                            .debug_selector(|| "hotkeys-empty-host".into())
-                            .child(table(
-                                Vec::new(),
-                                true,
-                                rust_i18n::t!("hotkeys.conflicts.none").to_string(),
-                                cx,
-                            )),
-                    )
-                    .child(builtin(true, noop, cx))
-                    .into_any_element()
-            }),
-        },
-        |_| ProbeSpec {
-            container: "probe-body",
-            inside: vec![
+    use moon_core::config::UiThemeMode;
+
+    let make = |_window: &mut Window, _cx: &mut Context<Host>, (width, _): (f32, f32)| Host {
+        scroll: ScrollHandle::new(),
+        width,
+        build: Rc::new(move |_window, cx| {
+            let noop: crate::settings::common::Action = Rc::new(|_, _| {});
+            let pick: Rc<dyn Fn(HotkeyGroup, &mut Window, &mut App)> = Rc::new(|_, _, _| {});
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .children(banner(3, false, noop.clone(), cx))
+                .child(categories(
+                    HotkeyGroup::Chart,
+                    &[0, 1, 2, 0, 0, 0, 0],
+                    pick,
+                    cx,
+                ))
+                .child(table(synthetic_rows(), false, String::new(), cx))
+                .child(
+                    div()
+                        .debug_selector(|| "hotkeys-empty-host".into())
+                        .child(table(
+                            Vec::new(),
+                            true,
+                            rust_i18n::t!("hotkeys.conflicts.none").to_string(),
+                            cx,
+                        )),
+                )
+                .child(builtin(true, noop, cx))
+                .into_any_element()
+        }),
+    };
+    let checks = || ProbeSpec {
+        container: "probe-body",
+        inside: vec![
+            "hotkeys-banner".into(),
+            "hotkeys-categories".into(),
+            "hk-row-cancel-buy".into(),
+            "hk-row-cancel-all-buys".into(),
+            "hk-row-cancel-all-buys-all-cores".into(),
+            "hk-row-fig-delete".into(),
+            "hk-row-buy-move".into(),
+            // The row's last cells: a column that does not fit the body would push these out.
+            "hk-problem-cancel-all-buys-all-cores".into(),
+            "hk-action-cancel-all-buys-all-cores".into(),
+            "hk-scope-cancel-all-buys-all-cores".into(),
+            "hk-action-buy-move".into(),
+            "hotkeys-empty".into(),
+            "hotkeys-builtin-head".into(),
+            "hotkeys-builtin-body".into(),
+        ],
+        no_overlap: vec![
+            vec![
                 "hotkeys-banner".into(),
                 "hotkeys-categories".into(),
                 "hk-row-cancel-buy".into(),
+                "hk-row-cancel-all-buys".into(),
                 "hk-row-cancel-all-buys-all-cores".into(),
+                "hk-row-fig-delete".into(),
                 "hk-row-buy-move".into(),
-                // The row's last cells: a column that does not fit the body would push these out.
-                "hk-problem-cancel-all-buys-all-cores".into(),
-                "hk-action-cancel-all-buys-all-cores".into(),
-                "hk-scope-cancel-all-buys-all-cores".into(),
-                "hk-action-buy-move".into(),
-                "hotkeys-empty".into(),
+                "hotkeys-empty-host".into(),
                 "hotkeys-builtin-head".into(),
-                "hotkeys-builtin-body".into(),
             ],
-            no_overlap: vec![
-                vec![
-                    "hotkeys-banner".into(),
-                    "hotkeys-categories".into(),
-                    "hk-row-cancel-buy".into(),
-                    "hk-row-cancel-all-buys-all-cores".into(),
-                    "hk-row-buy-move".into(),
-                    "hotkeys-empty-host".into(),
-                    "hotkeys-builtin-head".into(),
-                ],
-                vec![
-                    "hk-name-cancel-all-buys-all-cores".into(),
-                    "hk-problem-cancel-all-buys-all-cores".into(),
-                ],
+            vec!["hk-name-cancel-buy".into(), "hk-scope-cancel-buy".into()],
+            vec![
+                "hk-name-cancel-all-buys".into(),
+                "hk-scope-cancel-all-buys".into(),
             ],
-            wraps: vec![(
+            vec![
                 "hk-name-cancel-all-buys-all-cores".into(),
-                rust_i18n::t!("hotkeys.cmd.cancel_all_buys_all_cores").to_string(),
-            )],
-            last: Some("hotkeys-builtin-body".into()),
-            ..Default::default()
+                "hk-scope-cancel-all-buys-all-cores".into(),
+                "hk-problem-cancel-all-buys-all-cores".into(),
+            ],
+        ],
+        wraps: [
+            KeySlot::CancelBuy,
+            KeySlot::CancelAllBuys,
+            KeySlot::CancelAllBuysAllCores,
+            KeySlot::FigDelete,
+        ]
+        .into_iter()
+        .map(|key| {
+            (
+                format!("hk-name-{}", registry::key_id(key)),
+                command(key).name(),
+            )
+        })
+        .collect(),
+        last: Some("hotkeys-builtin-body".into()),
+        ..Default::default()
+    };
+    sweep(cx, make, |_| checks());
+
+    let _locale = crate::test_locale::force("ru");
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Graphite,
+        UiThemeMode::Dark,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            );
+        });
+        for size in [SIZES[1], SIZES[2], WIDE] {
+            if let Err(broken) = probe_once(cx, size, &make, &checks()) {
+                panic!("{broken} ({mode:?} at {size:?})");
+            }
+        }
+    }
+}
+
+/// A fixed scope column cut off the second half of "window / cursor" even on a wide screen.
+/// Check the laid-out column against both its heading and the translated row captions. The
+/// adjoining gesture button also needs room for its label and both horizontal insets.
+#[gpui::test]
+fn wide_table_shows_the_full_cancellation_scopes(cx: &mut gpui::TestAppContext) {
+    crate::controls::trigger_fit::probe::every_locale(
+        cx,
+        |_, cx| table(synthetic_rows(), false, String::new(), cx),
+        |frame| {
+            let header = frame.bounds("hk-scope-head");
+            let heading = rust_i18n::t!("hotkeys.col.scope").to_string();
+            let need =
+                frame.measure(|cx| crate::design::ui_caption_text_width(cx, &heading, 400.0));
+            assert!(
+                header.size.width + px(0.5) >= px(need),
+                "{heading}: {}",
+                frame.at
+            );
+            let gesture = rust_i18n::t!("hotkeys.add_gesture").to_string();
+            let need = frame.measure(|cx| {
+                let metrics = crate::design::CONTROL_TIER.control_metrics();
+                crate::design::ui_body_text_width(cx, &gesture, 400.0)
+                    + 2.0 * crate::design::ui_value(cx, metrics.pad_x)
+            });
+            let action = frame.bounds("hk-action-cancel-buy");
+            assert!(
+                action.size.width + px(0.5) >= px(need),
+                "{gesture}: {}",
+                frame.at
+            );
+            for row in synthetic_rows() {
+                let cell = frame.bounds(&format!("hk-scope-{}", row.id));
+                let need =
+                    frame.measure(|cx| crate::design::ui_caption_text_width(cx, &row.scope, 400.0));
+                assert!(
+                    cell.size.width + px(0.5) >= px(need),
+                    "{:?} has {:?}, needs {need}px: {}",
+                    row.scope,
+                    cell.size.width,
+                    frame.at
+                );
+                assert_eq!(cell.origin.x, header.origin.x, "{}", frame.at);
+                assert_eq!(cell.size.width, header.size.width, "{}", frame.at);
+            }
         },
     );
 }

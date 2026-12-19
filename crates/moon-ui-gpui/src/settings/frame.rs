@@ -1,5 +1,5 @@
 //! Page chrome of the Settings window: the header every page opens with (title, save-mode chip,
-//! one-line description, page actions) and the save bar under the page body.
+//! description, page actions) and the save bar under the page body.
 //!
 //! Page files build only their body and actions and hand them over as [`PageParts`]; `render.rs`
 //! is the one place that composes the navigation, the header, the body and the bar.
@@ -84,6 +84,7 @@ fn mode_label(mode: SaveMode) -> String {
 /// Draw a page header.
 ///
 /// Under the Facet skin the rule under the header fades toward both edges of the page.
+/// Hotkey edits take effect before Save, so the notice must stay visible with all actions.
 ///
 /// Args:
 ///     h: Title source, chip, description and actions.
@@ -117,9 +118,12 @@ pub(super) fn page_header(h: PageHeader, narrow: bool, cx: &App) -> AnyElement {
         // A child, not `label()`: the mockup's chip is sentence case, `label()` upper-cases.
         .child(mode_label(h.mode));
     let desc = h.desc_override.unwrap_or_else(|| h.tab.desc());
+    // Let the notice take its natural width. When the actions no longer fit beside it,
+    // they move below it and the text can wrap across the entire header.
+    let keep_notice = h.tab == Tab::Hotkeys;
     let title = v_flex()
         .min_w_0()
-        .flex_1()
+        .when(!keep_notice, |col| col.flex_1())
         .gap(design::ui_px(cx, 4.0))
         .child(
             h_flex()
@@ -141,12 +145,24 @@ pub(super) fn page_header(h: PageHeader, narrow: bool, cx: &App) -> AnyElement {
                         .text_size(design::ui_px(cx, 17.0))
                         .child(h.tab.title()),
                 )
-                .child(div().flex_none().child(chip)),
+                .child(
+                    div()
+                        .debug_selector({
+                            let id = h.tab.id();
+                            move || format!("settings-page-mode-{id}")
+                        })
+                        .flex_none()
+                        .child(chip),
+                ),
         )
         .child(
             div()
+                .debug_selector({
+                    let id = h.tab.id();
+                    move || format!("settings-page-desc-{id}")
+                })
                 .min_w_0()
-                .truncate()
+                .when(!keep_notice, |el| el.truncate())
                 .text_color(rgba_from(p.text_muted, 1.0))
                 .child(desc),
         );
@@ -154,6 +170,7 @@ pub(super) fn page_header(h: PageHeader, narrow: bool, cx: &App) -> AnyElement {
         h_flex()
             .flex_none()
             .flex_wrap()
+            .when(keep_notice, |row| row.max_w_full())
             .gap(design::ui_px(cx, 8.0))
             .children(h.actions)
     });
@@ -168,6 +185,7 @@ pub(super) fn page_header(h: PageHeader, narrow: bool, cx: &App) -> AnyElement {
         // truncating title collapses to a bare ellipsis.
         h_flex()
             .w_full()
+            .when(keep_notice, |row| row.flex_wrap().justify_between())
             .gap(design::ui_px(cx, 12.0))
             .items_start()
             .child(title)

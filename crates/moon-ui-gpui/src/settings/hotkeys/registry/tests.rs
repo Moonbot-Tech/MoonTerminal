@@ -110,30 +110,38 @@ fn editor_ids_are_unique() {
     }
 }
 
-/// Every title and hint resolves to real text, in the locale whose echo is easiest to tell apart.
+/// Search mixes all groups, so each translated command must identify one action even before
+/// the reader opens a tooltip. A lost preset number or scope can otherwise hide the difference.
 ///
 /// The ids and locale keys are DERIVED from the slot stems, which is what makes this worth a test:
 /// nothing else checks that `hotkeys.<stem>_hint` exists for a new slot. rust-i18n answers an
 /// unknown key with `"<locale>.<key>"`, so an echo still contains the `hotkeys.` prefix.
 #[test]
 fn every_row_names_itself_in_words() {
-    let _locale = crate::test_locale::force("en");
-    for spec in slots() {
-        for text in [spec.title(), spec.hint()] {
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        let mut names = HashSet::new();
+        for spec in slots() {
+            let name = spec.name();
             assert!(
-                !text.is_empty() && !text.contains("hotkeys."),
-                "{}: a locale key did not resolve: {text:?}",
-                spec.title()
+                names.insert(name.trim().to_lowercase()),
+                "{}: duplicate command {name:?}",
+                language.code()
             );
-        }
-    }
-    // The titles a caption or a preview line uses to name a slot are the row's own.
-    for spec in slots() {
-        if let Some(key) = spec.key() {
-            assert_eq!(key_title(key), spec.title());
-        }
-        if let Some(mouse) = spec.mouse() {
-            assert_eq!(gesture_title(mouse), spec.title());
+            for text in [name, spec.title(), spec.hint()] {
+                assert!(
+                    !text.trim().is_empty() && !text.contains("hotkeys.") && !text.contains("%{"),
+                    "{} {spec:?}: unresolved text {text:?}",
+                    language.code()
+                );
+            }
+            // Conflict captions and import previews must name the same row.
+            if let Some(key) = spec.key() {
+                assert_eq!(key_title(key), spec.title());
+            }
+            if let Some(mouse) = spec.mouse() {
+                assert_eq!(gesture_title(mouse), spec.title());
+            }
         }
     }
 }

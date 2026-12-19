@@ -2490,22 +2490,22 @@ const WINDOWS = [
 const HOTKEYS = [
   {
     "cat": {
-      "ru": "Размеры и продажи",
-      "en": "Sizes and sells"
+      "ru": "Пресеты ордера",
+      "en": "Order presets"
     },
     "rows": [
       [
         "F1 … F6",
         {
-          "ru": "Выбрать размер ручного ордера 1–6",
-          "en": "Select manual order size 1–6"
+          "ru": "Выбрать размер ручного ордера B1–B6",
+          "en": "Select manual order size B1–B6"
         }
       ],
       [
         "Shift+F7 … Shift+F12",
         {
-          "ru": "Выбрать фиксированную продажу S1–S6",
-          "en": "Select fixed sell S1–S6"
+          "ru": "Выбрать фиксированный тейк-профит S1–S6",
+          "en": "Select fixed take profit S1–S6"
         }
       ]
     ]
@@ -2519,71 +2519,71 @@ const HOTKEYS = [
       [
         "Alt+1",
         {
-          "ru": "Новый лонг",
+          "ru": "Новый Long",
           "en": "New Long"
         }
       ],
       [
         "Alt+3",
         {
-          "ru": "Новый шорт",
+          "ru": "Новый Short",
           "en": "New Short"
         }
       ],
       [
         "Alt+Z",
         {
-          "ru": "Отменить покупку",
-          "en": "Cancel Buy"
+          "ru": "Снимает все ордера на вход в Long и Short по одной торговой паре, включая отложенные. Открытые позиции и ордера на выход остаются.",
+          "en": "Cancels all Long and Short entry orders for one trading pair, including pending entries. Open positions and exit orders stay in place."
         }
       ],
       [
         "Alt+A",
         {
-          "ru": "Отменить все покупки",
-          "en": "Cancel All Buys"
+          "ru": "Снимает все ордера на вход в Long и Short по всем парам активного бота, включая отложенные. В других ботах ордера остаются. В Moonbot по умолчанию Alt+A.",
+          "en": "Cancels all Long and Short entries, including pending ones, across every pair in the active bot. Other bots keep their orders. Moonbot defaults to Alt+A."
         }
       ],
       [
         "Alt+5",
         {
-          "ru": "Паник-селл одной позиции",
-          "en": "Panic Sell One"
+          "ru": "Закрыть позицию по рынку",
+          "en": "Close position at market"
         }
       ],
       [
         "Alt+6",
         {
-          "ru": "Паник-селл",
-          "en": "Panic Sell"
+          "ru": "Аварийная продажа по монете (вкл./выкл.)",
+          "en": "Toggle Panic Sell for this coin"
         }
       ],
       [
         "Alt+E",
         {
-          "ru": "Объединить продажи",
-          "en": "Join Sells"
+          "ru": "Объединить ордера на выход по монете",
+          "en": "Join exit orders for this coin"
         }
       ],
       [
         "Alt+C",
         {
-          "ru": "Разбить ордер на 3 части",
-          "en": "Split order into 3 parts"
+          "ru": "Разделить ордер на выход на 3 части",
+          "en": "Split exit order into 3 parts"
         }
       ],
       [
         "Ctrl+X",
         {
-          "ru": "Разбить ордер на N частей",
-          "en": "Split order into N parts"
+          "ru": "Разделить ордер на выход на N частей",
+          "en": "Split exit order into N parts"
         }
       ],
       [
         "Ctrl+S",
         {
-          "ru": "Продажи в прямоугольник",
-          "en": "Sells to rectangle"
+          "ru": "Продажа в зону",
+          "en": "Sells to zone"
         }
       ]
     ]
@@ -2591,21 +2591,21 @@ const HOTKEYS = [
   {
     "cat": {
       "ru": "Сдвиг ордеров",
-      "en": "Shifting orders"
+      "en": "Order shift"
     },
     "rows": [
       [
         "Shift+↑ / Shift+↓",
         {
-          "ru": "Сдвинуть покупку на ±1%",
-          "en": "Shift buy by ±1%"
+          "ru": "Сдвинуть цены входа по монете на ±1%",
+          "en": "Shift entry prices for this coin by ±1%"
         }
       ],
       [
         "Alt+↑ / Alt+↓",
         {
-          "ru": "Сдвинуть продажу на ±1%",
-          "en": "Shift sell by ±1%"
+          "ru": "Сдвинуть цены выхода по монете на ±1%",
+          "en": "Shift exit prices for this coin by ±1%"
         }
       ]
     ]
@@ -2619,22 +2619,29 @@ const HOTKEYS = [
       [
         "Alt+F",
         {
-          "ru": "Переключить графики",
-          "en": "Switch charts"
+          "ru": "Следующий график в Main",
+          "en": "Next chart in Main"
         }
       ],
       [
         "Ctrl+Q / Ctrl+W",
         {
-          "ru": "Масштаб + / −",
-          "en": "Scale + / −"
+          "ru": "Расширить или сузить диапазон цен",
+          "en": "Widen or narrow the price range"
         }
       ],
       [
         "Ctrl+→",
         {
-          "ru": "Центрировать все графики по цене и вернуть Live",
-          "en": "Center every chart on the price and return to Live"
+          "ru": "Центрировать все графики и вернуться в Live",
+          "en": "Center all charts and resume Live"
+        }
+      ],
+      [
+        "Space",
+        {
+          "ru": "Live / пауза для всех графиков",
+          "en": "Live / pause for all charts"
         }
       ],
       [
@@ -2661,8 +2668,8 @@ const HOTKEYS = [
       [
         "Ctrl+K",
         {
-          "ru": "Канал",
-          "en": "Draw channel"
+          "ru": "Зона",
+          "en": "Zone"
         }
       ],
       [
@@ -2675,8 +2682,15 @@ const HOTKEYS = [
       [
         "Ctrl+B",
         {
-          "ru": "Поставить фигуру на сигнал",
-          "en": "Arm the figure as an alert"
+          "ru": "Включить или выключить алерт на выделенной фигуре",
+          "en": "Toggle the alert on the selected figure"
+        }
+      ],
+      [
+        "Ctrl+Z",
+        {
+          "ru": "Удалить последнюю нарисованную фигуру на графике под курсором",
+          "en": "Delete the last figure drawn on the chart under the pointer"
         }
       ],
       [
@@ -2725,22 +2739,22 @@ const HOTKEYS = [
       [
         "Escape",
         {
-          "ru": "Закрыть активный Main-график (режим рисования не выключает)",
-          "en": "Close the active Main chart (does not leave draw mode)"
+          "ru": "Закрыть активный график Main. В режиме «Продажа в зону» первое нажатие только выключает этот режим.",
+          "en": "Close the active Main chart. In Sells to zone mode the first press only leaves that mode."
         }
       ],
       [
         "Shift+Escape",
         {
-          "ru": "Закрыть все Main-графики во всех группах",
-          "en": "Close every Main chart in every group"
+          "ru": "Закрыть все графики Main во всех группах. В режиме «Продажа в зону» первое нажатие только выключает этот режим.",
+          "en": "Close every Main chart in every group. In Sells to zone mode the first press only leaves that mode."
         }
       ],
       [
         "Tab / Delete",
         {
-          "ru": "На линии ордера на вход — отменить его; зажать и провести мышью — снять все входы под курсором; Delete сначала удаляет фигуру под курсором, иначе отменяет ордер под курсором, а без ордера — выделенную фигуру",
-          "en": "Over an entry order line — cancel it; hold and sweep to cancel every entry the pointer crosses; Delete first removes a figure under the pointer, else cancels the order under it, and only with no order removes the selected figure"
+          "ru": "Отменить ордер на вход под курсором. Удерживайте клавишу и проводите мышью по линиям, чтобы снять несколько входов. При стандартной привязке Delete сперва удаляет фигуру под курсором, затем по приоритету идут вход под курсором и выделенная фигура.",
+          "en": "Cancel the entry order under the pointer. Hold and sweep across lines to cancel several entries. With its default binding, Delete prioritizes the figure under the pointer, then the entry under it, then the selected figure."
         }
       ],
       [
@@ -2954,7 +2968,7 @@ function render(){
     }
   ],
   [
-    "32",
+    "34",
     {
       "ru": "горячих клавиш",
       "en": "hotkeys"
