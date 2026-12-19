@@ -94,6 +94,9 @@ pub(super) fn snap5_row_candle(
 /// Deliberately the same 30 seconds the effective-kind deep request starts from, so the two
 /// request paths cannot beat each other into the core's API-limit auto-stop.
 pub(super) const HISTORY_RETRY_MIN_S: u32 = 30;
+/// CoinCard requests a chart owes its core after the computer woke ([`crate::util::wake`]),
+/// [`HISTORY_RETRY_MIN_S`] apart: the link may not be back at the first.
+pub(super) const WAKE_DEEP_ASKS: u8 = 2;
 /// Upper bound of every history-retry delay in this file, in seconds.
 pub(super) const HISTORY_RETRY_MAX_S: u32 = 600;
 /// Minimum gap between two attempts at a cache read that timed out, in milliseconds.

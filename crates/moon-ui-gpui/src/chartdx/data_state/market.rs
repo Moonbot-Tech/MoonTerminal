@@ -1064,11 +1064,16 @@ impl ChartDataState {
                     let stale_append = pr.price_line_epoch != epoch
                         && (history.last_line == PriceLineUpdate::Append
                             || history.mark_line == PriceLineUpdate::Append);
+                    // A live chart's line breaks across a stretch nothing arrived for; the trade
+                    // window's recorded stretches hold their price between changes, so a long step
+                    // there is no hole, and the window breaks only at their edges.
+                    let break_holes = self.trade_replay.is_none();
                     let (last_ship, last_from) = apply_price_line(
                         &mut pr.last_line_rows,
                         history.last_line,
                         &pr.history_buffers.last_points,
                         self.chart_graphics.last_price_line,
+                        break_holes,
                         cap,
                         epoch,
                         pr.price_line_epoch,
@@ -1078,6 +1083,7 @@ impl ChartDataState {
                         history.mark_line,
                         &pr.history_buffers.mark_points,
                         self.chart_graphics.mark_price_line,
+                        break_holes,
                         cap,
                         epoch,
                         pr.price_line_epoch,

@@ -3,7 +3,9 @@
 //! The chart looks at its holes when its composition changed — the series layout or the cache
 //! rows — and again every [`RECHECK`], and only once its identity has settled and its cache prefix
 //! is in: a hole seen before the core's deep ring and the cache answered is not missing history,
-//! only history not read yet. The periodic look is what re-asks a window the service turned away
+//! only history not read yet. The one exception is a hole older than any ring of the core reaches
+//! ([`core_reach_ms`]): nothing but the venue closes it, so it is asked as soon as the cache prefix
+//! is in, without the settle wait. The periodic look is what re-asks a window the service turned away
 //! (its queue was full) or gave up on (its retry wait ran out); the service's memo makes every
 //! other look free of requests. What the venue sends lands in the shared kline cache;
 //! [`venue_fill_landed`] then makes the chart re-read its prefix, the same path every other
@@ -21,7 +23,8 @@ use crate::market::kline_cache::KlineCache;
 use crate::market::kline_fill::{self, RECENT_GUARD_MS, holes_in, plan_fill};
 use crate::venue::Venue;
 
-/// How long a chart's identity must hold before its holes count.
+/// How long a chart's identity must hold before its holes within the core's reach count; those
+/// beyond it ([`core_reach_ms`]) count at once.
 ///
 /// The core's deep ring and the cache prefix normally arrive within a second of opening a chart.
 const SETTLE: Duration = Duration::from_secs(5);
@@ -37,6 +40,21 @@ const RECHECK_SLACK: Duration = Duration::from_secs(2);
 /// settles (its timeframe moved under a minute, its venue became unknown) must not keep reading
 /// every second.
 const SETTLE_WAKE: Duration = Duration::from_secs(15);
+
+/// Bars of its own kind the core's deep ring answers a chart with (`request_coin_card`).
+const CORE_RING_BARS: i64 = 500;
+
+/// How far back the core's 5-minute ring reaches (~41.6 hours), rounded up.
+const CORE_5M_REACH_MS: i64 = 42 * 3_600_000;
+
+/// How far back from now the core's own rings can still fill a chart of this kind.
+///
+/// [`SETTLE`] waits for those rings so a stretch they are about to fill is not asked of the venue.
+/// A hole older than this is out of their reach: no answer of the core will close it, so waiting
+/// only leaves the chart torn for the length of the wait after every timeframe switch.
+fn core_reach_ms(native_kind_min: u32) -> i64 {
+    (CORE_RING_BARS * native_kind_min as i64 * 60_000).max(CORE_5M_REACH_MS)
+}
 
 /// One chart's top-up bookkeeping, kept in its [`ChartHistoryCursor`].
 #[derive(Default)]
@@ -57,6 +75,9 @@ pub(crate) struct VenueFill {
     wake_any: AtomicU64,
     /// This market's landing counter as of `wake_any`.
     wake_mine: AtomicU64,
+    /// Whether the holes beyond the core's reach were already asked for while the current
+    /// identity settles.
+    early_asked: bool,
 }
 
 /// What one chart is and where its bars go.
@@ -136,7 +157,7 @@ pub(super) fn venue_fill_landed(
 }
 
 /// Asks the venue for the holes this chart draws: on a new composition or every [`RECHECK`],
-/// after it settled.
+/// after it settled — and, once per identity, the holes beyond [`core_reach_ms`] before that.
 pub(super) fn request_venue_fill(cursor: &mut ChartHistoryCursor, target: &VenueFillTarget<'_>) {
     let (Some(cache), Some(exchange), Some(venue)) = (target.cache, target.exchange, target.venue)
     else {
@@ -163,18 +184,28 @@ pub(super) fn request_venue_fill(cursor: &mut ChartHistoryCursor, target: &Venue
                 .wake_any
                 .store(u64::MAX, Ordering::Relaxed);
             cursor.venue_fill.checked = None;
+            cursor.venue_fill.early_asked = false;
             return;
         }
     };
-    if now.duration_since(since) < SETTLE
-        || cursor.cache_pending.is_some()
-        || cursor.cache_kind != Some(target.native_kind_min)
-    {
+    if cursor.cache_pending.is_some() || cursor.cache_kind != Some(target.native_kind_min) {
         return;
     }
     let Some(key) = cursor.coarse_fill_key else {
         return;
     };
+    // While the identity settles, the holes no ring of the core can reach are asked at once, and
+    // once; the stretch the core may still fill waits out SETTLE as before. The service's memo
+    // keeps the later full look from asking those windows again.
+    if now.duration_since(since) < SETTLE {
+        if !cursor.venue_fill.early_asked {
+            cursor.venue_fill.early_asked = true;
+            let now_ms = crate::util::time::now_unix_ms_i64();
+            let hi_ms = now_ms - core_reach_ms(target.native_kind_min);
+            ask_holes(cursor, target, cache, exchange, venue, hi_ms, now_ms);
+        }
+        return;
+    }
     let due = cursor
         .venue_fill
         .checked
@@ -184,7 +215,27 @@ pub(super) fn request_venue_fill(cursor: &mut ChartHistoryCursor, target: &Venue
     }
     cursor.venue_fill.checked = Some((key, now));
     let now_ms = crate::util::time::now_unix_ms_i64();
-    let hi_ms = now_ms - RECENT_GUARD_MS;
+    ask_holes(
+        cursor,
+        target,
+        cache,
+        exchange,
+        venue,
+        now_ms - RECENT_GUARD_MS,
+        now_ms,
+    );
+}
+
+/// Asks the venue for the chart's holes between its floor and `hi_ms`.
+fn ask_holes(
+    cursor: &ChartHistoryCursor,
+    target: &VenueFillTarget<'_>,
+    cache: &KlineCache,
+    exchange: &str,
+    venue: Venue,
+    hi_ms: i64,
+    now_ms: i64,
+) {
     if now_ms <= 0 || target.floor_ms >= hi_ms {
         return;
     }

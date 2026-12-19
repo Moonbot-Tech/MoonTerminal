@@ -61,22 +61,69 @@ pub fn fill_liq_upload(ticks: &[Tick], epoch_ms: f64, out: &mut Vec<ChartCross>)
 }
 
 /// Fill a last or mark price-line point buffer from `PricePoint`, discarding non-finite and
-/// non-positive prices; a [`PricePoint::gap`] is kept as the GPU's gap point.
-pub fn fill_price_upload(points: &[PricePoint], epoch_ms: f64, out: &mut Vec<PriceLinePoint>) {
+/// non-positive prices; a [`PricePoint::gap`] is kept as the GPU's gap point. `break_holes` as
+/// in [`extend_price_upload`].
+pub fn fill_price_upload(
+    points: &[PricePoint],
+    epoch_ms: f64,
+    break_holes: bool,
+    out: &mut Vec<PriceLinePoint>,
+) {
     out.clear();
-    extend_price_upload(points, epoch_ms, out);
+    extend_price_upload(points, epoch_ms, break_holes, out);
 }
 
+/// Longest step between two LIVE price-line points still drawn as one straight segment, in ms.
+///
+/// The core sends its whole price list about every two seconds, and both the live ring and the
+/// core's archive keep every list, so a longer step is a stretch the terminal received nothing
+/// for — the computer slept, the link was down — and a straight segment across it would draw a
+/// move that never happened. Fifteen minutes: far past the live cadence, far short of a sleep.
+const PRICE_LINE_HOLE_MS: f32 = 15.0 * 60_000.0;
+
 /// [`fill_price_upload`] without the clear: appends the converted `points` to `out`.
-pub fn extend_price_upload(points: &[PricePoint], epoch_ms: f64, out: &mut Vec<PriceLinePoint>) {
+///
+/// With `break_holes`, a step longer than [`PRICE_LINE_HOLE_MS`] between two real points — the
+/// last one already in `out` included, so an append breaks exactly where a full rebuild would —
+/// gets a gap point in its middle. Only for the live chart: the trade window lays the price
+/// file's lines over the rings, and inside a recorded stretch those keep a point per CHANGE, so a
+/// long step there is a price that held. The window breaks its lines only at the stretches' edges
+/// (`replay_prices.rs`); a hole in the ring part around them is still bridged there.
+pub fn extend_price_upload(
+    points: &[PricePoint],
+    epoch_ms: f64,
+    break_holes: bool,
+    out: &mut Vec<PriceLinePoint>,
+) {
     out.reserve(points.len());
-    // A gap passes through as one: the shaders draw nothing to it or from it.
-    out.extend(points.iter().filter_map(|p| {
-        (p.is_gap() || (p.price.is_finite() && p.price > 0.0)).then_some(PriceLinePoint {
-            time_rel_ms: (p.time_ms - epoch_ms) as f32,
+    let mut prev = out
+        .last()
+        .filter(|p| break_holes && !p.is_gap())
+        .map(|p| p.time_rel_ms);
+    for p in points {
+        // A gap passes through as one: the shaders draw nothing to it or from it.
+        if !(p.is_gap() || (p.price.is_finite() && p.price > 0.0)) {
+            continue;
+        }
+        let time_rel_ms = (p.time_ms - epoch_ms) as f32;
+        match p.is_gap() {
+            true => prev = None,
+            false if break_holes => {
+                if let Some(at) = prev.filter(|at| time_rel_ms - at > PRICE_LINE_HOLE_MS) {
+                    out.push(PriceLinePoint {
+                        time_rel_ms: (at + time_rel_ms) * 0.5,
+                        price: moon_core::data::price_line::PRICE_LINE_GAP,
+                    });
+                }
+                prev = Some(time_rel_ms);
+            }
+            false => {}
+        }
+        out.push(PriceLinePoint {
+            time_rel_ms,
             price: p.price,
-        })
-    }));
+        });
+    }
 }
 
 /// Shared trade-cross storage lets the optimized chart crate copy owned ring snapshots.
