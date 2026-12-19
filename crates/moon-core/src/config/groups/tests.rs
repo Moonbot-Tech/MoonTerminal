@@ -187,7 +187,10 @@ fn a_wire_stop_loss_lands_on_the_cores_grid() {
 /// an exit section and a repaired exit reach) stays without a stop and with zero presets.
 #[test]
 fn the_newcomer_exit_is_seeded_only_and_survives_repair() {
-    let mut trade = GroupConfig::newcomer("default").trade;
+    let mut trade = GroupTradeSettings {
+        exit: GroupExitSettings::newcomer(),
+        ..GroupTradeSettings::default()
+    };
     assert!(!trade.repair(), "the newcomer exit is already canonical");
     assert!(trade.exit.stop_loss_enabled);
     assert_eq!(trade.exit.stop_loss_pct, -2.0);

@@ -519,3 +519,31 @@ fn only_the_first_cores_group_gets_the_newcomer_exit() {
     assert_eq!(exit_of("default"), super::GroupExitSettings::newcomer());
     assert_eq!(exit_of("other"), super::GroupExitSettings::default());
 }
+
+/// Protects the wizard-then-Settings path. The wizard stores the first core (the live flag
+/// clears) and pushes it into an open Settings preview, which still carries the flag it was opened
+/// with and gets a NEUTRAL row for the core's group (`ensure_server_group_configs`). A Settings
+/// Save saves that preview — and its own `prepare_save` must still give the untouched row the
+/// newcomer exit, or the Save would write a neutral row over the one the wizard stored. The exit
+/// engages S1, so the first order sells at the visible 1 % preset, not the hidden main TP.
+#[test]
+fn a_settings_save_after_the_wizard_keeps_the_newcomer_exit() {
+    let mut preview = one_core_in_the_default_group();
+    preview.newcomer_exit_pending = true;
+    assert_eq!(
+        preview.group_ref("default").map(|g| g.trade.exit),
+        Some(super::GroupExitSettings::default()),
+        "the preview holds a neutral row for the wizard's core"
+    );
+    preview.prepare_save().expect("the Settings Save prepares");
+
+    let exit = preview
+        .group_ref("default")
+        .expect("the core's group row is stored")
+        .trade
+        .exit;
+    assert_eq!(exit, super::GroupExitSettings::newcomer());
+    assert_eq!(exit.fixed_sell_slot, Some(1));
+    assert_eq!(exit.effective_take_profit_pct(), 1.0);
+    assert!(!preview.newcomer_exit_pending);
+}

@@ -1243,13 +1243,22 @@ impl AppConfig {
         }
     }
 
+    /// The whole manual-trading generation of a group this config does not store yet: the
+    /// standard sizes with [`Self::unstored_group_exit`]. For a reader that seeds from the group —
+    /// a core switching on its own sizes copies it — so the seed and the toolbar agree.
+    pub fn unstored_group_trade(&self) -> GroupTradeSettings {
+        GroupTradeSettings {
+            exit: self.unstored_group_exit(),
+            ..GroupTradeSettings::default()
+        }
+    }
+
     /// A group row this config makes up for a group it does not store: the newcomer exit while
     /// [`Self::newcomer_exit_pending`] is set, the neutral [`GroupConfig::new`] otherwise.
     fn new_group_row(&self, name: &str) -> GroupConfig {
-        if self.newcomer_exit_pending {
-            GroupConfig::newcomer(name)
-        } else {
-            GroupConfig::new(name)
+        GroupConfig {
+            trade: self.unstored_group_trade(),
+            ..GroupConfig::new(name)
         }
     }
 
@@ -1263,6 +1272,11 @@ impl AppConfig {
     /// stay neutral). The row is given it only while its exit is still untouched (equal to
     /// [`GroupExitSettings::default`]): the Settings draft and the loader make rows with the
     /// neutral exit, and anything else is a choice the trader already made.
+    ///
+    /// A Settings Save saves a clone of the open preview, whose flag was copied when Settings
+    /// opened. If the wizard stored the first core meanwhile (clearing the live flag), the preview
+    /// still carries the flag and a neutral row for that core's group — and this step, run on the
+    /// preview's own save, gives that untouched row the newcomer exit all the same.
     fn write_newcomer_exit(&mut self) {
         if !self.newcomer_exit_pending {
             return;

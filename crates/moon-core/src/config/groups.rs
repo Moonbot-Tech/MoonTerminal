@@ -170,8 +170,12 @@ pub const NEWCOMER_STOP_LOSS_PCT: f32 = -2.0;
 
 impl GroupExitSettings {
     /// The exit generation of a brand-new profile: the stop loss on at
-    /// [`NEWCOMER_STOP_LOSS_PCT`] and the S presets at [`NEWCOMER_FIXED_SELL_PCTS`], everything
-    /// else as [`Default`].
+    /// [`NEWCOMER_STOP_LOSS_PCT`], the S presets at [`NEWCOMER_FIXED_SELL_PCTS`] with S1 engaged,
+    /// everything else as [`Default`].
+    ///
+    /// S1 is engaged so the first order sells at a target the newcomer can see: the newcomer Lite
+    /// set shows three S buttons and hides the main take profit, whose `0 %` would otherwise be what
+    /// an order carries (`effective_take_profit_pct`, and the core's `fixed_sell_mode` on the wire).
     ///
     /// Deliberately NOT the `Default`: an established profile reaches `Default` too — a group it
     /// creates later (`GroupConfig::new`), a settings file written before the exit section, a
@@ -181,6 +185,7 @@ impl GroupExitSettings {
     pub fn newcomer() -> Self {
         Self {
             fixed_sell_pcts: NEWCOMER_FIXED_SELL_PCTS,
+            fixed_sell_slot: Some(1),
             stop_loss_pct: NEWCOMER_STOP_LOSS_PCT,
             stop_loss_enabled: true,
             ..Self::default()
@@ -350,18 +355,6 @@ impl GroupConfig {
             icon: 0,
             trade: GroupTradeSettings::default(),
         }
-    }
-
-    /// The group a brand-new profile is seeded with: [`Self::new`] carrying the newcomer exit
-    /// ([`GroupExitSettings::newcomer`]).
-    ///
-    /// A SEED, like the first-run workspace mode and Lite: `AppConfig::load` marks a brand-new
-    /// profile as pending, and the first save that has a core writes this exit into that core's
-    /// group row — from then on an ordinary stored value the trader edits like any other.
-    pub fn newcomer(name: impl Into<String>) -> Self {
-        let mut group = Self::new(name);
-        group.trade.exit = GroupExitSettings::newcomer();
-        group
     }
 }
 

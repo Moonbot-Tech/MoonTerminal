@@ -284,3 +284,28 @@ fn a_refused_panic_toggle_leaves_no_override() {
     assert_eq!(host.state.panic_rev(), 0);
     assert!(host.state.panic_local.is_empty());
 }
+
+/// A core switching on its own sizes seeds from what the toolbar showed for its group: on a fresh
+/// profile whose newcomer exit is pending and whose group row is not stored yet, that is the
+/// newcomer exit (SL on −2 %, S1 engaged), not the neutral one.
+///
+/// Mutation: let `group_trade_settings` fall back to `GroupTradeSettings::default()` again and the
+/// core's own generation starts with no stop while the toolbar a moment earlier showed −2 %.
+#[test]
+fn own_sizes_seed_from_the_exit_the_toolbar_showed() {
+    let mut host = Host::new(false, false);
+    host.config.groups.clear();
+    host.config.newcomer_exit_pending = true;
+    let shown = host.edit().view().group_exit_settings(GROUP);
+    assert_eq!(shown, moon_core::config::GroupExitSettings::newcomer());
+
+    host.edit().set_core_own_trade(CORE, true);
+    let own = host
+        .config
+        .servers
+        .iter()
+        .find(|s| s.id == CORE)
+        .and_then(|s| s.trade.clone())
+        .expect("switching own sizes on stores a generation");
+    assert_eq!(own.exit, shown);
+}
