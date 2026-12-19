@@ -18,9 +18,6 @@ use crate::settings::common::Action;
 
 /// The least the Команда column gets; it shares the rest with the Проблема column.
 const NAME_MIN_W: f32 = 120.0;
-/// Width of the Где работает column when the body has room; narrower bodies shrink it, the
-/// caption truncated with its full text in a tooltip.
-const SCOPE_W: f32 = 76.0;
 /// Floor of the Клавиша column: `MoonHotkeyInput` keeps a minimum of 176 of its own.
 pub(super) const KEY_W: f32 = 184.0;
 /// Logical width of an editor inside the key cell, at the column's floor.
@@ -78,8 +75,6 @@ pub(super) fn editor_dropdown(
 pub(super) fn key_w(cx: &App) -> Pixels {
     px(editor_w(cx) + design::ui_value(cx, KEY_W - EDITOR_W))
 }
-/// Width of the last column, which holds "+ жест".
-const ACTION_W: f32 = 64.0;
 /// Gap between the columns.
 const GAP: f32 = 8.0;
 
@@ -157,7 +152,6 @@ pub(super) struct HkRow {
     pub add_gesture: Option<Action>,
 }
 
-/// One line of muted text that wraps.
 /// One line that gives way in a narrow body: truncated, its full text in a tooltip.
 ///
 /// Args:
@@ -298,7 +292,18 @@ pub(super) fn categories(
         .into_any_element()
 }
 
-/// The table: a header and one line per row, or `empty` when no row is left.
+/// Shared measurements keep the header and every row aligned. The two flexible text columns
+/// start at the same width so a long scope shrinks alongside the problem text in a narrow body.
+#[derive(Clone, Copy)]
+struct Columns {
+    scope: Pixels,
+    key: Pixels,
+    action: Pixels,
+    text_basis: Pixels,
+}
+
+/// Size the scope to the widest visible translation, keeping its tooltip when space runs out.
+/// The table has a header and one line per row, or `empty` when no row is left.
 ///
 /// Args:
 ///     rows: The rows, filtered.
@@ -311,6 +316,21 @@ pub(super) fn categories(
 pub(super) fn table(rows: Vec<HkRow>, mouse: bool, empty: String, cx: &App) -> AnyElement {
     let p = MoonPalette::active(cx);
     let head = |text: String| muted(text, cx);
+    let scope = t!("hotkeys.col.scope").to_string();
+    let problem = t!("hotkeys.col.problem").to_string();
+    let caption_w = |text: &str| design::ui_caption_text_width(cx, text, 400.0).ceil();
+    let button = design::CONTROL_TIER.control_metrics();
+    let gesture_w = design::ui_body_text_width(cx, &t!("hotkeys.add_gesture"), 400.0)
+        + 2.0 * design::ui_value(cx, button.pad_x + 1.0);
+    let columns = Columns {
+        scope: px(rows
+            .iter()
+            .map(|row| caption_w(&row.scope))
+            .fold(caption_w(&scope), f32::max)),
+        key: key_w(cx),
+        action: px(gesture_w.ceil()),
+        text_basis: px(caption_w(&problem)),
+    };
     let header = h_flex()
         .w_full()
         .gap(design::ui_px(cx, GAP))
@@ -320,14 +340,16 @@ pub(super) fn table(rows: Vec<HkRow>, mouse: bool, empty: String, cx: &App) -> A
         .child(
             head(t!("hotkeys.col.command").to_string())
                 .flex_1()
+                .flex_basis(columns.text_basis)
                 .min_w(design::ui_px(cx, NAME_MIN_W)),
         )
         .child(
-            head(t!("hotkeys.col.scope").to_string())
+            head(scope)
+                .debug_selector(|| "hk-scope-head".into())
                 .flex_shrink(1.0)
                 .min_w_0()
                 .truncate()
-                .w(design::ui_px(cx, SCOPE_W)),
+                .w(columns.scope),
         )
         .child(
             head(if mouse {
@@ -336,15 +358,16 @@ pub(super) fn table(rows: Vec<HkRow>, mouse: bool, empty: String, cx: &App) -> A
                 t!("hotkeys.col.key").to_string()
             })
             .flex_none()
-            .w(key_w(cx)),
+            .w(columns.key),
         )
         .child(
-            head(t!("hotkeys.col.problem").to_string())
+            head(problem)
                 .flex_1()
+                .flex_basis(columns.text_basis)
                 .min_w_0()
                 .truncate(),
         )
-        .child(div().flex_none().w(design::ui_px(cx, ACTION_W)));
+        .child(div().flex_none().w(columns.action));
     let body: Vec<AnyElement> = if rows.is_empty() {
         vec![
             muted(empty, cx)
@@ -355,7 +378,9 @@ pub(super) fn table(rows: Vec<HkRow>, mouse: bool, empty: String, cx: &App) -> A
                 .into_any_element(),
         ]
     } else {
-        rows.into_iter().map(|row| table_row(row, cx)).collect()
+        rows.into_iter()
+            .map(|row| table_row(row, columns, cx))
+            .collect()
     };
     v_flex()
         .id("hotkeys-table")
@@ -366,8 +391,8 @@ pub(super) fn table(rows: Vec<HkRow>, mouse: bool, empty: String, cx: &App) -> A
         .into_any_element()
 }
 
-/// One line of the table.
-fn table_row(row: HkRow, cx: &App) -> AnyElement {
+/// Lay out one command using the same column widths and shrink rules as the header.
+fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
     let p = MoonPalette::active(cx);
     let HkRow {
         id,
@@ -387,6 +412,7 @@ fn table_row(row: HkRow, cx: &App) -> AnyElement {
             move || sel.clone()
         })
         .flex_1()
+        .flex_basis(columns.text_basis)
         .min_w(design::ui_px(cx, NAME_MIN_W))
         .child(
             div()
@@ -418,6 +444,7 @@ fn table_row(row: HkRow, cx: &App) -> AnyElement {
             move || sel.clone()
         })
         .flex_1()
+        .flex_basis(columns.text_basis)
         .min_w_0()
         .gap(design::ui_px(cx, 2.0))
         .children(
@@ -443,7 +470,7 @@ fn table_row(row: HkRow, cx: &App) -> AnyElement {
             move || sel.clone()
         })
         .flex_none()
-        .w(design::ui_px(cx, ACTION_W))
+        .w(columns.action)
         .flex()
         .justify_end()
         .children(add_gesture.map(|on| {
@@ -474,7 +501,7 @@ fn table_row(row: HkRow, cx: &App) -> AnyElement {
                 })
                 .flex_shrink(1.0)
                 .min_w_0()
-                .w(design::ui_px(cx, SCOPE_W))
+                .w(columns.scope)
                 .child(shrinking_line(
                     format!("hk-scope-text-{id}"),
                     scope.to_string(),
@@ -485,7 +512,7 @@ fn table_row(row: HkRow, cx: &App) -> AnyElement {
         .child(
             v_flex()
                 .flex_none()
-                .w(key_w(cx))
+                .w(columns.key)
                 .gap(design::ui_px(cx, 4.0))
                 .children(editors),
         )

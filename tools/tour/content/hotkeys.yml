@@ -4,90 +4,62 @@
 
 _schema: tour.hotkeys.v1
 groups:
-- caption:
-    ru: Размеры и продажи
-    en: Sizes and sells
+- caption: {locale: hotkeys.group.presets}
   rows:
   - combo: F1 … F6
     action:
-      ru: Выбрать размер ручного ордера 1–6
-      en: Select manual order size 1–6
+      ru: Выбрать размер ручного ордера B1–B6
+      en: Select manual order size B1–B6
   - combo: Shift+F7 … Shift+F12
     action:
-      ru: Выбрать фиксированную продажу S1–S6
-      en: Select fixed sell S1–S6
-- caption:
-    ru: Торговые команды
-    en: Trading commands
+      ru: Выбрать фиксированный тейк-профит S1–S6
+      en: Select fixed take profit S1–S6
+- caption: {locale: hotkeys.group.trading}
   rows:
   - combo: Alt+1
-    action:
-      ru: Новый лонг
-      en: New Long
+    action: {locale: hotkeys.cmd.new_long}
   - combo: Alt+3
-    action:
-      ru: Новый шорт
-      en: New Short
+    action: {locale: hotkeys.cmd.new_short}
   - combo: Alt+Z
-    action:
-      ru: Отменить покупку
-      en: Cancel Buy
+    action: {locale: hotkeys.cancel_buy_hint}
   - combo: Alt+A
-    action:
-      ru: Отменить все покупки
-      en: Cancel All Buys
+    action: {locale: hotkeys.cancel_all_buys_hint}
   - combo: Alt+5
-    action:
-      ru: Паник-селл одной позиции
-      en: Panic Sell One
+    action: {locale: hotkeys.cmd.panic_sell_one}
   - combo: Alt+6
-    action:
-      ru: Паник-селл
-      en: Panic Sell
+    action: {locale: hotkeys.cmd.panic_sell}
   - combo: Alt+E
-    action:
-      ru: Объединить продажи
-      en: Join Sells
+    action: {locale: hotkeys.cmd.join_sells}
   - combo: Alt+C
-    action:
-      ru: Разбить ордер на 3 части
-      en: Split order into 3 parts
+    action: {locale: hotkeys.cmd.split_order, args: {n: 3}}
   - combo: Ctrl+X
-    action:
-      ru: Разбить ордер на N частей
-      en: Split order into N parts
+    action: {locale: hotkeys.cmd.split_order_x}
   - combo: Ctrl+S
-    action:
-      ru: Продажи в прямоугольник
-      en: Sells to rectangle
-- caption:
-    ru: Сдвиг ордеров
-    en: Shifting orders
+    action: {locale: hotkeys.cmd.sells_to_rect}
+- caption: {locale: hotkeys.group.order_move}
   rows:
   - combo: Shift+↑ / Shift+↓
     action:
-      ru: Сдвинуть покупку на ±1%
-      en: Shift buy by ±1%
+      ru: Сдвинуть цены входа по монете на ±1%
+      en: Shift entry prices for this coin by ±1%
   - combo: Alt+↑ / Alt+↓
     action:
-      ru: Сдвинуть продажу на ±1%
-      en: Shift sell by ±1%
+      ru: Сдвинуть цены выхода по монете на ±1%
+      en: Shift exit prices for this coin by ±1%
 - caption:
     ru: График и фигуры
     en: Chart and figures
   rows:
   - combo: Alt+F
-    action:
-      ru: Переключить графики
-      en: Switch charts
+    action: {locale: hotkeys.cmd.switch_charts}
   - combo: Ctrl+Q / Ctrl+W
     action:
-      ru: Масштаб + / −
-      en: Scale + / −
+      ru: Расширить или сузить диапазон цен
+      en: Widen or narrow the price range
   - combo: Ctrl+→
-    action:
-      ru: Центрировать все графики по цене и вернуть Live
-      en: Center every chart on the price and return to Live
+    action: {locale: hotkeys.cmd.center_chart}
+  - combo: Space
+    action: {locale: hotkeys.cmd.toggle_live}
   - combo: Ctrl+H
     action:
       ru: Горизонтальная линия
@@ -101,17 +73,19 @@ groups:
       ru: Треугольник
       en: Draw triangle
   - combo: Ctrl+K
-    action:
-      ru: Канал
-      en: Draw channel
+    action: {locale: hotkeys.cmd.draw_channel}
   - combo: Alt+D
     action:
       ru: Следующий инструмент рисования, режим не выключается
       en: Next drawing tool, the mode stays on
   - combo: Ctrl+B
     action:
-      ru: Поставить фигуру на сигнал
-      en: Arm the figure as an alert
+      ru: Включить или выключить алерт на выделенной фигуре
+      en: Toggle the alert on the selected figure
+  - combo: Ctrl+Z
+    action:
+      ru: Удалить последнюю нарисованную фигуру на графике под курсором
+      en: Delete the last figure drawn on the chart under the pointer
   - combo: Ctrl+F10
     action:
       ru: Скопировать график в буфер — Windows и macOS 14.4+, на диск ничего не пишется
@@ -138,16 +112,16 @@ groups:
       en: Sync the time scale across every chart in the window
   - combo: Escape
     action:
-      ru: Закрыть активный Main-график (режим рисования не выключает)
-      en: Close the active Main chart (does not leave draw mode)
+      ru: Закрыть активный график Main. В режиме «Продажа в зону» первое нажатие только выключает этот режим.
+      en: Close the active Main chart. In Sells to zone mode the first press only leaves that mode.
   - combo: Shift+Escape
     action:
-      ru: Закрыть все Main-графики во всех группах
-      en: Close every Main chart in every group
+      ru: Закрыть все графики Main во всех группах. В режиме «Продажа в зону» первое нажатие только выключает этот режим.
+      en: Close every Main chart in every group. In Sells to zone mode the first press only leaves that mode.
   - combo: Tab / Delete
     action:
-      ru: На линии ордера на вход — отменить его; зажать и провести мышью — снять все входы под курсором; Delete сначала удаляет фигуру под курсором, иначе отменяет ордер под курсором, а без ордера — выделенную фигуру
-      en: Over an entry order line — cancel it; hold and sweep to cancel every entry the pointer crosses; Delete first removes a figure under the pointer, else cancels the order under it, and only with no order removes the selected figure
+      ru: Отменить ордер на вход под курсором. Удерживайте клавишу и проводите мышью по линиям, чтобы снять несколько входов. При стандартной привязке Delete сперва удаляет фигуру под курсором, затем по приоритету идут вход под курсором и выделенная фигура.
+      en: Cancel the entry order under the pointer. Hold and sweep across lines to cancel several entries. With its default binding, Delete prioritizes the figure under the pointer, then the entry under it, then the selected figure.
   - combo: Ctrl+Shift+F10
     action:
       ru: Вернуть все окна на экран
