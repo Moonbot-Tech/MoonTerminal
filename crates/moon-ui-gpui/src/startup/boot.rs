@@ -1246,7 +1246,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         let backend = backend.clone();
         cx.defer(move |cx| {
             let owner = cx.active_window();
-            crate::connect_wizard::open(backend, owner, None, cx);
+            crate::connect_wizard::open_at_startup(backend, owner, cx);
         });
     }
 }

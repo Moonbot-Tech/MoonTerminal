@@ -1,4 +1,21 @@
-use super::{Dir, STEPS, skip};
+use moon_core::config::tour::TourCfg;
+
+use super::{Dir, STEPS, skip, starts_after_wizard};
+use crate::connect_wizard::WizardOrigin;
+
+/// The wizard that opened by itself at startup starts the tour on close, until «Don't show again»
+/// is ticked; the wizard an established trader opens from Settings, a move or a login never does.
+#[test]
+fn only_the_startup_wizard_starts_the_tour() {
+    let off = TourCfg { disabled: true };
+    assert!(starts_after_wizard(WizardOrigin::Startup, None));
+    assert!(!starts_after_wizard(WizardOrigin::Startup, Some(&off)));
+    assert!(!starts_after_wizard(WizardOrigin::User, None));
+    assert!(!starts_after_wizard(
+        WizardOrigin::User,
+        Some(&TourCfg::default())
+    ));
+}
 
 /// Walking back past an absent first step turns forward instead of ending the tour: the operator
 /// came from a later step, which is still there.

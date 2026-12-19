@@ -65,9 +65,22 @@ pub(crate) enum Branch {
     Login,
 }
 
+/// Why the wizard window opened: what decides whether closing it starts the newcomer tour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WizardOrigin {
+    /// By itself at startup, because the profile has no core yet ([`open_at_startup`]) — the
+    /// newcomer's first look at the terminal.
+    Startup,
+    /// By the user, from an established terminal: Settings' «Connect a core», a core card's move,
+    /// a login for core server commands.
+    User,
+}
+
 /// The wizard's view.
 pub(crate) struct ConnectWizardView {
     backend: Entity<Backend>,
+    /// Why this window opened; read when it closes (`tour::auto_start`).
+    origin: WizardOrigin,
     /// The branch the user went into; `None` on the start screen.
     branch: Option<Branch>,
     /// The branch picked on the start screen.
@@ -189,6 +202,7 @@ impl ConnectWizardView {
             error: None,
             log_scroll: ScrollHandle::new(),
             backend,
+            origin: WizardOrigin::User,
             branch,
             choice,
             demo: false,
@@ -712,6 +726,28 @@ pub(crate) fn open(
     owner_display: Option<DisplayId>,
     cx: &mut App,
 ) {
+    open_from(backend, owner, owner_display, WizardOrigin::User, cx);
+}
+
+/// Open the wizard by itself at startup, for a profile with no core: the one opening whose close
+/// starts the newcomer tour ([`WizardOrigin::Startup`]).
+pub(crate) fn open_at_startup(
+    backend: Entity<Backend>,
+    owner: Option<AnyWindowHandle>,
+    cx: &mut App,
+) {
+    open_from(backend, owner, None, WizardOrigin::Startup, cx);
+}
+
+/// [`open`] for an opening of the given origin. A wizard already open is brought up and keeps the
+/// origin it opened with.
+fn open_from(
+    backend: Entity<Backend>,
+    owner: Option<AnyWindowHandle>,
+    owner_display: Option<DisplayId>,
+    origin: WizardOrigin,
+    cx: &mut App,
+) {
     if let Some(handle) = backend.read(cx).connect_wizard_window
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -743,13 +779,15 @@ pub(crate) fn open(
         crate::window::windowing::configure_shell_clear_color(window, cx);
         let view = cx.new(|cx| ConnectWizardView::new(b.clone(), window, cx));
         // The handle goes when the window does; an install it shows goes on in the backend. The
-        // newcomer tour starts once the wizard is gone, whatever it ended with (`tour::auto_start`
-        // says when it does not).
+        // newcomer tour may start once the wizard is gone, whatever it ended with; its origin,
+        // read here at the close, is what `tour::auto_start` decides on.
         let release = b.clone();
-        view.update(cx, |_, cx| {
-            cx.on_release(move |_, app| {
+        view.update(cx, |view, cx| {
+            view.origin = origin;
+            cx.on_release(move |view: &mut ConnectWizardView, app| {
                 release.update(app, |backend, _| backend.connect_wizard_window = None);
-                app.defer(move |cx| crate::tour::auto_start(release, owner, cx));
+                let origin = view.origin;
+                app.defer(move |cx| crate::tour::auto_start(release, owner, origin, cx));
             })
             .detach();
         });

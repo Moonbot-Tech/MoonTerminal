@@ -456,3 +456,26 @@ fn sessions_follow_the_settings_through_one_door() {
         ["key_change.rs", "local_core.rs"].map(|file| backend.join(file))
     );
 }
+
+/// The newcomer tour starts after the wizard that opened BY ITSELF at startup and never after one
+/// an established trader opens from Settings, a move or a login. The decision is a pure predicate
+/// (`tour::starts_after_wizard`, unit-tested); what no unit test reaches is the wiring around it.
+///
+/// Mutation: boot opening the wizard through the plain `connect_wizard::open` (the origin is lost
+/// and the newcomer never sees the tour), or the close passing a fixed origin instead of the one
+/// the window opened with.
+#[test]
+fn startup_wizard_carries_its_origin_to_the_tour() {
+    let boot = code_only(&read_src("startup/boot.rs"));
+    assert!(boot.contains("crate::connect_wizard::open_at_startup(backend, owner, cx)"));
+    assert!(!boot.contains("crate::connect_wizard::open("));
+    let wizard = code_only(&read_src("connect_wizard/mod.rs"));
+    let open = braced_body(&wizard, "pub(crate) fn open(");
+    assert!(open.contains("WizardOrigin::User"));
+    let at_startup = braced_body(&wizard, "pub(crate) fn open_at_startup(");
+    assert!(at_startup.contains("WizardOrigin::Startup"));
+    let open_from = braced_body(&wizard, "fn open_from(");
+    assert!(open_from.contains("view.origin = origin;"));
+    assert!(open_from.contains("let origin = view.origin;"));
+    assert!(open_from.contains("crate::tour::auto_start(release, owner, origin, cx)"));
+}

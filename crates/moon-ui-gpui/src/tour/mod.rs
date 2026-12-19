@@ -3,9 +3,11 @@
 //!
 //! # Where it starts
 //!
-//! By itself when the connect wizard closes, whatever it ended with ([`auto_start`], called from
-//! `connect_wizard::open`), unless the operator ticked «Don't show again» — the one persisted fact,
-//! `WindowLayout::tour` (`moon_core::config::tour`). By hand from the «Tour» button of the eye
+//! By itself when the connect wizard that opened by itself at startup — a profile with no core —
+//! closes, whatever it ended with ([`auto_start`], called from `connect_wizard`), unless the
+//! operator ticked «Don't show again» — the one persisted fact, `WindowLayout::tour`
+//! (`moon_core::config::tour`). The wizard an established trader opens to add or move a core never
+//! starts it. By hand from the «Tour» button of the eye
 //! popup (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
 //!
 //! # What a step does
@@ -56,6 +58,7 @@ pub(crate) use steps::STEPS;
 
 use crate::Backend;
 use crate::chrome::lite::{self, LiteControl, LiteKind};
+use crate::connect_wizard::WizardOrigin;
 
 /// A control the tour can point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,7 +187,7 @@ pub(crate) fn start(backend: &Entity<Backend>, window: &mut Window, cx: &mut App
     open_step(backend.clone(), 0, Dir::Forward, window, cx);
 }
 
-/// Start the tour after the connect wizard closed, unless the operator turned that off.
+/// Start the tour after the connect wizard closed, when [`starts_after_wizard`] says so.
 ///
 /// It runs in the group window the wizard was opened from, else the active group window, else any
 /// group window; a terminal with no group window open has nothing to show it in.
@@ -192,8 +195,14 @@ pub(crate) fn start(backend: &Entity<Backend>, window: &mut Window, cx: &mut App
 /// Args:
 ///     backend: Owner of the persisted layout and the group windows.
 ///     owner: The window the wizard was opened from, if any.
+///     origin: Why the closed wizard had opened.
 ///     cx: Application context.
-pub(crate) fn auto_start(backend: Entity<Backend>, owner: Option<AnyWindowHandle>, cx: &mut App) {
+pub(crate) fn auto_start(
+    backend: Entity<Backend>,
+    owner: Option<AnyWindowHandle>,
+    origin: WizardOrigin,
+    cx: &mut App,
+) {
     let (enabled, windows) = {
         let b = backend.read(cx);
         let windows: Vec<AnyWindowHandle> = b
@@ -201,10 +210,7 @@ pub(crate) fn auto_start(backend: Entity<Backend>, owner: Option<AnyWindowHandle
             .values()
             .map(|handle| (*handle).into())
             .collect();
-        (
-            moon_core::config::tour::auto_start(b.layout.tour.as_ref()),
-            windows,
-        )
+        (starts_after_wizard(origin, b.layout.tour.as_ref()), windows)
     };
     if !enabled {
         return;
@@ -218,6 +224,12 @@ pub(crate) fn auto_start(backend: Entity<Backend>, owner: Option<AnyWindowHandle
         return;
     };
     let _ = handle.update(cx, |_, window, cx| start(&backend, window, cx));
+}
+
+/// Whether closing a wizard of `origin` starts the tour: only the wizard that opened by itself at
+/// startup, and only while «Don't show again» is not ticked.
+fn starts_after_wizard(origin: WizardOrigin, stored: Option<&TourCfg>) -> bool {
+    origin == WizardOrigin::Startup && moon_core::config::tour::auto_start(stored)
 }
 
 /// Open step `step`, reached going `dir`: hold its control and show its popup.
@@ -254,10 +266,12 @@ fn open_step(backend: Entity<Backend>, step: usize, dir: Dir, window: &mut Windo
         _root_watch: root_watch,
     });
     // A tour restarted from another group window leaves nothing behind in the first one.
+    // Its popup held that window's focus, so the focus is handed back there too (see [`close`]).
     if let Some(previous) = previous.filter(|previous| previous.window != handle) {
-        let _ = previous
-            .window
-            .update(cx, |_, window, cx| close_overlay(window, cx));
+        let _ = previous.window.update(cx, |_, window, cx| {
+            close_overlay(window, cx);
+            window.blur();
+        });
     }
     // Publishes the hold on the Lite channel, and drives the blink of the flash.
     lite::start_reveal_mask(entry.target.reveal_mask(), handle, cx);
