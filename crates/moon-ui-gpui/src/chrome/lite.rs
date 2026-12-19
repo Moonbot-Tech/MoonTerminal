@@ -378,29 +378,31 @@ impl LiteControl {
         }
     }
 
-    /// Whether the newcomer set shows the control. Counts have their defaults in `moon-core`.
+    /// Whether the newcomer set shows the control — what a brand-new profile starts with and what
+    /// «Reset to default» restores (`LiteCfg::reset_to_newcomer` clears every override back to
+    /// these). The developer's set of 19.12; counts have their defaults in `moon-core`.
     pub(crate) fn lite_default(self) -> bool {
         match self {
-            LiteControl::Balance
-            | LiteControl::Clock
+            LiteControl::MarketBadge
+            | LiteControl::Balance
             | LiteControl::SizeButtons
             | LiteControl::Leverage
-            | LiteControl::TakeProfit
             | LiteControl::Live
+            | LiteControl::Screener
             | LiteControl::Strategies
             | LiteControl::Settings
             | LiteControl::ChartCoinSearch
             | LiteControl::ChartScale => true,
             LiteControl::WorkspaceMode
-            | LiteControl::MarketBadge
             | LiteControl::CoreGear
             | LiteControl::ManualStrategy
             | LiteControl::Ticker
             | LiteControl::Quiet
+            | LiteControl::Clock
             | LiteControl::OwnTrade
             | LiteControl::SellButtons
+            | LiteControl::TakeProfit
             | LiteControl::ProfitMonitor
-            | LiteControl::Screener
             | LiteControl::Analytics
             | LiteControl::ChartFigTools
             | LiteControl::ChartAllCores

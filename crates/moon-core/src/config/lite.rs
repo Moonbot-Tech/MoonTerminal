@@ -33,8 +33,9 @@ pub const SIZE_BUTTONS_DEFAULT: usize = 3;
 pub const SELL_BUTTONS_MIN: usize = 0;
 /// Most sell-preset buttons — every S slot there is.
 pub const SELL_BUTTONS_MAX: usize = 6;
-/// Sell-preset buttons a newcomer starts with.
-pub const SELL_BUTTONS_DEFAULT: usize = 0;
+/// Sell-preset buttons a newcomer starts with: S1-S3, the developer's newcomer set of 19.12, in
+/// which they are the exit targets on screen and the main take-profit button is hidden.
+pub const SELL_BUTTONS_DEFAULT: usize = 3;
 
 /// Persisted Lite-mode configuration.
 ///
@@ -170,9 +171,8 @@ pub fn first_run_lite(age: ProfileAge, stored: Option<&LiteCfg>) -> Option<LiteC
 /// An order must never go out at a size or a sell preset the operator cannot see. A selected size
 /// past the last visible button moves ONTO the last visible one — the nearest size still on
 /// screen; an engaged sell preset past the visible ones drops back to the main take profit — the
-/// TP button, which the newcomer set shows (the operator may hide it; its value is then the one
-/// the order carries, exactly as in Full with no S slot engaged). Everything else is left exactly
-/// as stored.
+/// TP button's value, which the order carries even while Lite hides that button (the newcomer set
+/// does), exactly as in Full with no S slot engaged. Everything else is left exactly as stored.
 ///
 /// Args:
 ///     trade: The generation to bound, a group's or a core's own.

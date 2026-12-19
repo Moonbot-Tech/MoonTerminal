@@ -81,12 +81,13 @@ fn the_newcomer_set_matches_the_specification() {
     assert_eq!(
         shown,
         vec![
+            LiteControl::MarketBadge,
             LiteControl::Balance,
-            LiteControl::Clock,
             LiteControl::SizeButtons,
             LiteControl::Leverage,
-            LiteControl::TakeProfit,
+            LiteControl::SellButtons,
             LiteControl::Live,
+            LiteControl::Screener,
             LiteControl::Strategies,
             LiteControl::Settings,
             LiteControl::ChartCoinSearch,
@@ -94,11 +95,7 @@ fn the_newcomer_set_matches_the_specification() {
         ]
     );
     assert_eq!(view.size_buttons(), 3);
-    assert_eq!(view.sell_buttons(), 0);
-    assert!(
-        !view.shows(LiteControl::SellButtons),
-        "zero S buttons draws no strip"
-    );
+    assert_eq!(view.sell_buttons(), 3);
 }
 
 /// Protects Full mode: the per-control set describes Lite only and must hide nothing in Full.
@@ -226,13 +223,14 @@ fn switching_to_full_flashes_exactly_what_lite_hid() {
     );
     assert!(
         newcomer.contains(&LiteControl::SellButtons),
-        "zero S buttons: the strip appears"
+        "three of six S buttons: the strip grows"
     );
+    assert!(newcomer.contains(&LiteControl::Clock));
     assert!(
-        !newcomer.contains(&LiteControl::Clock),
+        !newcomer.contains(&LiteControl::Balance),
         "a control Lite already showed does not flash"
     );
-    assert!(!newcomer.contains(&LiteControl::Balance));
+    assert!(!newcomer.contains(&LiteControl::Screener));
 
     cfg.set_size_buttons(6);
     cfg.set_shown(LiteControl::Ticker.key(), false, true);

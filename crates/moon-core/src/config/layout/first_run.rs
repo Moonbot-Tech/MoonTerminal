@@ -13,9 +13,11 @@ pub const FIRST_RUN_WINDOW_FRACTION: f32 = 0.75;
 /// Split out of [`WindowLayout::load`] so the decision is a pure function with a mutation-sensitive
 /// test rather than an inline branch reachable only by running startup against a real filesystem.
 ///
-/// Auto is chosen for a brand-new profile because the rail gives a user with no cores something
-/// coherent to look at, where Classic opens onto an empty chart. It is a SEED and not an override:
-/// once written it is an ordinary stored value, and any group's own entry outranks it.
+/// Classic (MANUAL) is chosen for a brand-new profile: a newcomer starts in the manual workspace
+/// together with Lite (`lite::first_run_lite`) — the developer's decision of 19.12. A terminal with
+/// no core is not left on an empty chart either way: the connect wizard opens by itself until a
+/// core is added. It is a SEED and not an override: once written it is an ordinary stored value,
+/// and any group's own entry outranks it.
 ///
 /// Args:
 ///     age: Whether any file of a configured profile existed at launch.
@@ -29,7 +31,7 @@ pub fn first_run_workspace_mode(
     stored: Option<WorkspaceMode>,
 ) -> Option<WorkspaceMode> {
     match (age, stored) {
-        (super::ProfileAge::FirstRun, None) => Some(WorkspaceMode::AutoTrading),
+        (super::ProfileAge::FirstRun, None) => Some(WorkspaceMode::Classic),
         (super::ProfileAge::FirstRun, Some(_)) | (super::ProfileAge::Established, _) => None,
     }
 }
