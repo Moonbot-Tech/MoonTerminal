@@ -28,22 +28,20 @@ pub(crate) fn lite_preview(
     let shell = ctx.shell.clone();
     let p = ctx.p;
     // The same Overview gate the header applies before any per-core readout.
-    let (overview, scoped, balance, trade_emu) = {
+    let (overview, scoped, balance) = {
         let b = backend.read(cx);
         let overview = b.is_auto_overview_scope(group);
         let scoped = (!overview).then(|| b.active_trade_core(group)).flatten();
-        let (balance, trade_emu) = scoped_readouts(b, scoped);
-        (overview, scoped, balance, trade_emu)
+        let (balance, _) = scoped_readouts(b, scoped);
+        (overview, scoped, balance)
     };
     match control {
         LiteControl::WorkspaceMode => {
             Some(workspace_mode_selector(group, backend, shell, false, p, cx))
         }
-        LiteControl::CoreSelector => Some(core_selector(group, backend, shell, false, p, cx)),
         LiteControl::MarketBadge => {
             crate::chrome::market_badge::market_badge(scoped, backend, shell, false, p, cx)
         }
-        LiteControl::TradeModeTag => header_trade_mode_tag(trade_emu),
         LiteControl::CoreGear => (!overview).then(|| gear_trigger().render().into_any_element()),
         LiteControl::Balance => (!overview).then(|| {
             balance_label(group.to_string(), backend.clone(), balance, true, p, cx)

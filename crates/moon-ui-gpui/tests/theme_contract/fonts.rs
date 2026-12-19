@@ -391,18 +391,6 @@ fn width_measurements_agree_with_their_rendered_family_and_cache_key() {
             .contains(".mono(false)"),
         "the quiet toggle's label must render in the UI family that header_quiet_width measures"
     );
-    // Its twin, the header's Lite toggle, is measured and rendered the same way.
-    let lite = read_src("chrome/lite.rs");
-    assert!(
-        code_only(braced_body(&lite, "pub(crate) fn header_lite_width("))
-            .contains("design::ui_text_width_zoomed("),
-        "header_lite_width must measure the toggle's own zoomed tier text, like header_quiet_width"
-    );
-    assert!(
-        code_only(braced_body(&lite, "pub(crate) fn header_lite_cluster("))
-            .contains(".mono(false)"),
-        "the Lite toggle's label must render in the UI family that header_lite_width measures"
-    );
     let wrap_fit = read_src("controls/wrap_fit.rs");
     let signature = code_only(braced_body(&wrap_fit, "pub(crate) fn signature("));
     assert!(

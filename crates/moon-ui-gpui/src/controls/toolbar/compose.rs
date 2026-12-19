@@ -344,42 +344,38 @@ pub fn toolbar(
             )
         })
         // §3 RISK: the on/off toggle (`panic_if_price_drop`) plus the value button and its popup.
-        // Never hidden by Lite: the stop is always on screen.
+        // Never hidden by Lite, so not a Lite control: the stop is always on screen.
         .child(design::chrome_divider(cx, p))
         .child(
-            lite.mark(
-                LiteControl::StopLoss,
-                section()
-                    // Disabled only where the stop is not this terminal's to move: with a manual
-                    // strategy selected and Moonbot's own rule in force, this reports the strategy's
-                    // `UseStopLoss`. Turn that rule off in the MS popup and it is editable again.
-                    .child(sl_toggle(
-                        sl_on,
-                        sl_locked,
-                        backend.clone(),
-                        group.to_string(),
-                        design::theme_installs_roles(cx),
-                    ))
-                    .child(metric_button(
-                        TradeMetric::Sl,
-                        sl_value,
-                        if sl_present {
-                            sl_color
-                        } else {
-                            design::readout_color(p, false)
-                        },
-                        design::font_w(cx, SL_W),
-                        sl_popup.is_some(),
-                        false,
-                        sl_available,
-                        sl_unset_tip.map(SharedString::from),
-                        sl_popup,
-                        shell.clone(),
-                        p,
-                        cx,
-                    )),
-                cx,
-            ),
+            section()
+                // Disabled only where the stop is not this terminal's to move: with a manual
+                // strategy selected and Moonbot's own rule in force, this reports the strategy's
+                // `UseStopLoss`. Turn that rule off in the MS popup and it is editable again.
+                .child(sl_toggle(
+                    sl_on,
+                    sl_locked,
+                    backend.clone(),
+                    group.to_string(),
+                    design::theme_installs_roles(cx),
+                ))
+                .child(metric_button(
+                    TradeMetric::Sl,
+                    sl_value,
+                    if sl_present {
+                        sl_color
+                    } else {
+                        design::readout_color(p, false)
+                    },
+                    design::font_w(cx, SL_W),
+                    sl_popup.is_some(),
+                    false,
+                    sl_available,
+                    sl_unset_tip.map(SharedString::from),
+                    sl_popup,
+                    shell.clone(),
+                    p,
+                    cx,
+                )),
         )
         // §4 EXIT: TP and the S-slot strip are one and the same sell target, and exactly one of
         // them is lit. Hence ONE section: a rule between them would claim they are separate things.

@@ -1,4 +1,4 @@
-//! Lite mode in the main window: the control registry, what one frame shows, and the «Show» flash.
+//! Lite mode in the main window: the control registry, what one frame shows, and the flash.
 //!
 //! The persisted half lives in `moon_core::config::lite` (`WindowLayout::lite`, the one truth);
 //! this module is everything the UI needs on top of it.
@@ -7,12 +7,14 @@
 //!
 //! [`LiteControl`] is one table of every control Lite can hide or count, in the order the
 //! "Controls display" popup lists them. Each entry answers five questions — its screen strip
-//! ([`LiteSection`]), its label key, its newcomer default, whether it can be hidden at all
-//! ([`LiteKind`]), and how to draw its live preview ([`LiteControl::preview`]). The popup, the
-//! «Show» action and every renderer read the table; none of them keeps a list of its own.
+//! ([`LiteSection`]), its label key, its newcomer default, whether it is a whole control or a
+//! counted strip ([`LiteKind`]), and how to draw its live preview ([`LiteControl::preview`]). The
+//! popup, the click on a preview and every renderer read the table; none of them keeps a list of
+//! its own. A control Lite never hides is not in the table at all (see [`LiteControl::kind`]).
 //!
-//! ADDING A SECTION touches the registry and the strip's own renderer; the popup, «Show» and the
-//! flash need nothing new. The steps, none of which the compiler forces beyond the `match` arms:
+//! ADDING A SECTION touches the registry and the strip's own renderer; the popup, the preview
+//! click and the flash need nothing new. The steps, none of which the compiler forces beyond the
+//! `match` arms:
 //!
 //! 1. a [`LiteSection`] variant with its title key, listed in [`LiteSection::ALL`];
 //! 2. the controls as [`LiteControl`] variants, listed in [`LiteControl::ALL`], with an arm in each
@@ -25,8 +27,8 @@
 //!    flash ([`arm_reveal_repaint`]);
 //! 5. a control that owns a popup: close it when hidden, in `Shell::reconcile_lite_hidden_popups`
 //!    (or the owning view's twin), or the popup springs back open at the next flash;
-//! 6. a control the window WIDTH can drop: its predicate in `Shell::lite_presence`, so «Show» says
-//!    "too narrow" instead of flashing nothing;
+//! 6. a control the window WIDTH can drop: its predicate in `Shell::lite_fits`, so a click on its
+//!    preview says "too narrow" instead of flashing nothing;
 //! 7. the label and section keys in `locales/<lang>/lite.<lang>.yml`, all eight languages.
 //!
 //! Stable ids (`key`) are persisted: never rename one, only add.
@@ -37,13 +39,17 @@
 //! every renderer of that frame, so the header, the toolbar and the ticker popup's offset cannot
 //! disagree about what is on screen.
 //!
-//! # «Show» and the flash
+//! # The flash
 //!
-//! A reveal is GENERIC: [`LiteBus`] (a GPUI global) holds which control flashes in which window
-//! and since when. Any view can read it through [`LiteView`], observe it with
-//! `cx.observe_global::<LiteBus>()`, and drive its repaint for the flash with
-//! [`arm_reveal_repaint`] — the 10 Hz [`crate::pulse::PULSE_TICK`] chain, never a vblank
-//! animation. A control hidden in Lite is drawn while it flashes and hides again after.
+//! A reveal is GENERIC: [`LiteBus`] (a GPUI global) holds which controls flash, in which windows
+//! ([`RevealScope`]) and since when. Two things start one: a click on a control's picture in the
+//! popup — «Show», as the views' comments call it — flashes that control in the popup's window;
+//! the switch from Lite to Full ([`set_mode`]) flashes every control Lite kept off screen, in
+//! every window. Any view can read it through
+//! [`LiteView`], observe it with `cx.observe_global::<LiteBus>()`, and drive its repaint for the
+//! flash with [`arm_reveal_repaint`] — the 10 Hz [`crate::pulse::PULSE_TICK`] chain, never a vblank
+//! animation, and nothing at all once the flash is over. A control hidden in Lite is drawn while
+//! it flashes and hides again after.
 //!
 //! A Lite configuration change notifies the same global's observers, which is how a flipped flag
 //! reaches exactly the views that observe it and nothing else (no backend notify).
@@ -54,10 +60,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::config::LiteCfg;
 use moon_core::config::lite::{SELL_BUTTONS_MAX, SIZE_BUTTONS_MAX};
-use moon_ui::{
-    MoonInputState, MoonPalette, MoonPopoverPlacement, MoonTheme, MoonToggle, MoonToggleLabelSide,
-    MoonToggleSize, h_flex,
-};
+use moon_ui::{MoonInputState, MoonPalette, MoonPopoverPlacement, MoonToggle, MoonToggleLabelSide};
 use rust_i18n::t;
 
 use crate::shell::Shell;
@@ -99,8 +102,8 @@ impl LiteSection {
 /// How a control takes part in Lite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiteKind {
-    /// Shown or hidden as a whole. `hideable: false` is listed for «Show» but always drawn.
-    Toggle { hideable: bool },
+    /// Shown or hidden as a whole.
+    Toggle,
     /// A strip of numbered buttons of which Lite shows the first N, `min..=max`.
     Count { min: usize, max: usize },
 }
@@ -110,12 +113,8 @@ pub(crate) enum LiteKind {
 pub(crate) enum LiteControl {
     /// Header: the AUTO/MANUAL workspace picker.
     WorkspaceMode,
-    /// Header: the active-core selector. Never hidden.
-    CoreSelector,
     /// Header: the core's quote-currency / deployer badge.
     MarketBadge,
-    /// Header: the emulator / real trading tag. Never hidden.
-    TradeModeTag,
     /// Header: the core-settings gear.
     CoreGear,
     /// Header: the balance readout.
@@ -134,8 +133,6 @@ pub(crate) enum LiteControl {
     SizeButtons,
     /// Toolbar: leverage with the exchange MAX readout.
     Leverage,
-    /// Toolbar: the stop-loss toggle and value. Never hidden.
-    StopLoss,
     /// Toolbar: the take-profit button.
     TakeProfit,
     /// Toolbar: the sell presets S1-S6.
@@ -182,11 +179,9 @@ pub(crate) enum LiteControl {
 
 impl LiteControl {
     /// Every control, in the order the popup lists them (by section, then left to right).
-    pub(crate) const ALL: [LiteControl; 35] = [
+    pub(crate) const ALL: [LiteControl; 32] = [
         LiteControl::WorkspaceMode,
-        LiteControl::CoreSelector,
         LiteControl::MarketBadge,
-        LiteControl::TradeModeTag,
         LiteControl::CoreGear,
         LiteControl::Balance,
         LiteControl::ManualStrategy,
@@ -196,7 +191,6 @@ impl LiteControl {
         LiteControl::OwnTrade,
         LiteControl::SizeButtons,
         LiteControl::Leverage,
-        LiteControl::StopLoss,
         LiteControl::TakeProfit,
         LiteControl::SellButtons,
         LiteControl::Live,
@@ -250,9 +244,7 @@ impl LiteControl {
     pub(crate) fn key(self) -> &'static str {
         match self {
             LiteControl::WorkspaceMode => "header.workspace_mode",
-            LiteControl::CoreSelector => "header.core_selector",
             LiteControl::MarketBadge => "header.market_badge",
-            LiteControl::TradeModeTag => "header.trade_mode",
             LiteControl::CoreGear => "header.core_gear",
             LiteControl::Balance => "header.balance",
             LiteControl::ManualStrategy => "header.manual_strategy",
@@ -262,7 +254,6 @@ impl LiteControl {
             LiteControl::OwnTrade => "toolbar.own_trade",
             LiteControl::SizeButtons => "toolbar.size_buttons",
             LiteControl::Leverage => "toolbar.leverage",
-            LiteControl::StopLoss => "toolbar.stop_loss",
             LiteControl::TakeProfit => "toolbar.take_profit",
             LiteControl::SellButtons => "toolbar.sell_buttons",
             LiteControl::Live => "toolbar.live",
@@ -291,9 +282,7 @@ impl LiteControl {
     pub(crate) fn section(self) -> LiteSection {
         match self {
             LiteControl::WorkspaceMode
-            | LiteControl::CoreSelector
             | LiteControl::MarketBadge
-            | LiteControl::TradeModeTag
             | LiteControl::CoreGear
             | LiteControl::Balance
             | LiteControl::ManualStrategy
@@ -303,7 +292,6 @@ impl LiteControl {
             LiteControl::OwnTrade
             | LiteControl::SizeButtons
             | LiteControl::Leverage
-            | LiteControl::StopLoss
             | LiteControl::TakeProfit
             | LiteControl::SellButtons
             | LiteControl::Live
@@ -332,9 +320,7 @@ impl LiteControl {
     pub(crate) fn label_key(self) -> &'static str {
         match self {
             LiteControl::WorkspaceMode => "lite.control.workspace_mode",
-            LiteControl::CoreSelector => "lite.control.core_selector",
             LiteControl::MarketBadge => "lite.control.market_badge",
-            LiteControl::TradeModeTag => "lite.control.trade_mode",
             LiteControl::CoreGear => "lite.control.core_gear",
             LiteControl::Balance => "lite.control.balance",
             LiteControl::ManualStrategy => "lite.control.manual_strategy",
@@ -344,7 +330,6 @@ impl LiteControl {
             LiteControl::OwnTrade => "lite.control.own_trade",
             LiteControl::SizeButtons => "lite.control.size_buttons",
             LiteControl::Leverage => "lite.control.leverage",
-            LiteControl::StopLoss => "lite.control.stop_loss",
             LiteControl::TakeProfit => "lite.control.take_profit",
             LiteControl::SellButtons => "lite.control.sell_buttons",
             LiteControl::Live => "lite.control.live",
@@ -371,15 +356,13 @@ impl LiteControl {
 
     /// How the control takes part in Lite.
     ///
-    /// The never-hidden ones are the developer's list: the core a newcomer trades on, whether it
-    /// trades real money, and the stop loss — "the stop is always there". The logo, the Full/Lite
-    /// switch, the update button and the window buttons are not listed at all: there is nothing a
-    /// newcomer needs to find there.
+    /// What Lite never hides is not in the registry at all, so no stored choice can address it and
+    /// the popup has no row for it: the developer's list — the core selector a newcomer trades on,
+    /// the emulator/real tag that says whether it trades real money, and the stop loss ("the stop
+    /// is always there") — plus the logo, the Lite gear, the update button and the window buttons.
+    /// The order-size strip is listed, but as a count that never drops below one.
     pub(crate) fn kind(self) -> LiteKind {
         match self {
-            LiteControl::CoreSelector | LiteControl::TradeModeTag | LiteControl::StopLoss => {
-                LiteKind::Toggle { hideable: false }
-            }
             LiteControl::SizeButtons => LiteKind::Count {
                 min: moon_core::config::lite::SIZE_BUTTONS_MIN,
                 max: SIZE_BUTTONS_MAX,
@@ -388,20 +371,17 @@ impl LiteControl {
                 min: moon_core::config::lite::SELL_BUTTONS_MIN,
                 max: SELL_BUTTONS_MAX,
             },
-            _ => LiteKind::Toggle { hideable: true },
+            _ => LiteKind::Toggle,
         }
     }
 
     /// Whether the newcomer set shows the control. Counts have their defaults in `moon-core`.
     pub(crate) fn lite_default(self) -> bool {
         match self {
-            LiteControl::CoreSelector
-            | LiteControl::TradeModeTag
-            | LiteControl::Balance
+            LiteControl::Balance
             | LiteControl::Clock
             | LiteControl::SizeButtons
             | LiteControl::Leverage
-            | LiteControl::StopLoss
             | LiteControl::TakeProfit
             | LiteControl::Live
             | LiteControl::Strategies
@@ -473,13 +453,14 @@ pub(crate) struct LitePreviewCtx<'a> {
 }
 
 /// One render's answer to "what does the main window show": Full, or Lite with its choices, plus
-/// the control flashing in THIS window right now.
+/// the controls flashing in THIS window right now.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LiteView {
     /// The configuration while Lite is on; `None` is Full mode.
     cfg: Option<LiteCfg>,
-    /// The control flashing in this window and when its flash started.
-    reveal: Option<(LiteControl, Instant)>,
+    /// The controls flashing in this window ([`LiteControl::bit`] each) and when their flash
+    /// started.
+    reveal: Option<(u64, Instant)>,
     /// Controls drawn this frame because a popup of theirs is open ([`LiteControl::bit`] each):
     /// a popover is anchored to its trigger, so a popup opened from another entry point — a
     /// chart's filter line opening core settings, a click on a flashing control — keeps its
@@ -493,13 +474,13 @@ impl LiteView {
     ///
     /// Args:
     ///     backend: Owner of the persisted layout.
-    ///     window: The window being rendered; a reveal started in another window is ignored.
+    ///     window: The window being rendered; a reveal aimed at another window is ignored.
     ///     cx: Application context holding the reveal global.
     pub(crate) fn resolve(backend: &Backend, window: AnyWindowHandle, cx: &App) -> Self {
         Self {
             // Filtered before the clone: Full mode copies nothing.
             cfg: backend.layout.lite.as_ref().filter(|cfg| cfg.on).cloned(),
-            reveal: reveal_in(window, cx).map(|r| (r.control, r.at)),
+            reveal: reveal_in(window, cx).map(|r| (r.controls, r.at)),
             pinned: 0,
         }
     }
@@ -511,16 +492,15 @@ impl LiteView {
 
     /// Whether `control` is drawn in this frame.
     ///
-    /// Full mode draws everything. Lite draws a control it shows, a control that cannot be hidden,
-    /// the control currently flashing after «Show», and a control whose popup is open.
+    /// Full mode draws everything. Lite draws a control it shows, a control currently flashing
+    /// after a click on its picture in the popup, and a control whose popup is open.
     pub(crate) fn shows(&self, control: LiteControl) -> bool {
         match control.kind() {
-            LiteKind::Toggle { hideable: false } => true,
             LiteKind::Count { .. } => match control {
                 LiteControl::SellButtons => self.sell_buttons() > 0,
                 _ => true,
             },
-            LiteKind::Toggle { hideable: true } => match &self.cfg {
+            LiteKind::Toggle => match &self.cfg {
                 None => true,
                 Some(cfg) => {
                     cfg.shows(control.key(), control.lite_default())
@@ -549,8 +529,9 @@ impl LiteView {
 
     /// Whether `control` is flashing in this window now.
     pub(crate) fn flashing(&self, control: LiteControl) -> bool {
-        self.reveal
-            .is_some_and(|(c, at)| c == control && at.elapsed() < crate::pulse::FLASH)
+        self.reveal.is_some_and(|(controls, at)| {
+            controls & control.bit() != 0 && at.elapsed() < crate::pulse::FLASH
+        })
     }
 
     /// Wrap a drawn control in its flash ring while it flashes; otherwise hand it back untouched.
@@ -558,7 +539,7 @@ impl LiteView {
     /// The ring is an absolutely positioned layer over the control, so flashing moves nothing.
     pub(crate) fn mark(&self, control: LiteControl, el: impl IntoElement, cx: &App) -> AnyElement {
         match self.reveal {
-            Some((c, at)) if c == control => match flash_ring(at, cx) {
+            Some((controls, at)) if controls & control.bit() != 0 => match flash_ring(at, cx) {
                 Some(ring) => div()
                     .relative()
                     .flex()
@@ -574,52 +555,71 @@ impl LiteView {
     }
 }
 
-/// The toggle's fixed label, drawn in both states.
-fn toggle_label() -> String {
-    t!("lite.lite").to_string()
-}
-
-/// Rendered width of the header's Lite cluster: the toggle (label + gap + track), the chrome gap
-/// and the square gear.
+/// Rendered width of the header's Lite gear, for `shell::ticker`'s hand-summed popup offset.
 ///
-/// Fixed for the reason `chrome::quiet::header_quiet_width` gives: the label is the same word in
-/// both states and the state rides the colours, so a click never resizes the header row.
+/// `popup_gear_trigger` is icon-only at the control tier: square, its width IS its height — the
+/// same term `chrome::quiet::header_quiet_width` counts for the sleep gear.
 ///
 /// Args:
-///     cx: Application context used to measure the active typography and UI scale.
-pub(crate) fn header_lite_width(cx: &App) -> f32 {
-    let m = MoonToggleSize::density_default(&MoonTheme::active_tokens(cx)).reference_metrics();
-    design::ui_text_width_zoomed(cx, &toggle_label(), m.font_size, m.label_weight, false)
-        + design::ui_value(cx, m.gap)
-        + design::ui_value(cx, m.track_width)
-        + design::ui_value(cx, design::CHROME_GAP)
-        // `popup_gear_trigger` is icon-only at the control tier: square, its width IS its height.
-        + design::action_control_h_value(cx)
+///     cx: Application context used to read the active UI scale.
+pub(crate) fn header_lite_gear_width(cx: &App) -> f32 {
+    design::action_control_h_value(cx)
 }
 
-/// The header's «Lite» toggle and the ⚙ that opens the "Controls display" popup.
+/// The header's bare ⚙ that opens the "Controls display" popup, the rightmost readout.
 ///
-/// Built like the sleep cluster (`chrome::quiet`): a toggle with its fixed label on the left, the
-/// state carried by the label and track colours, a fixed width ([`header_lite_width`]); the gear's
-/// open state lives on Shell, the popover hangs from the gear, and the content is built only while
-/// it is open. On is Lite, off is Full.
+/// No label and no switch: the Full/Lite switch lives inside the popup ([`lite_mode_toggle`]). It
+/// is not a registry control and no window width drops it, because it is the one way back out of
+/// Lite. The popup hangs from the gear's right edge (`BottomEnd`), so at the right end of the
+/// header it opens leftward onto the window; the open state lives on Shell and the content is
+/// built only while it is open.
 ///
 /// Args:
-///     backend: Owner of the persisted Lite configuration.
 ///     shell: Shell holding the popup's open state.
 ///     open: Whether the popup is open.
 ///     content: Lazily built popup content, present only while `open`.
-///     cx: Application context.
 ///
 /// Returns:
-///     The toggle-plus-gear cluster.
-pub(crate) fn header_lite_cluster(
-    backend: &Entity<Backend>,
+///     The gear with its popover.
+pub(crate) fn header_lite_gear(
     shell: Entity<Shell>,
     open: bool,
     content: Option<AnyElement>,
-    cx: &App,
 ) -> AnyElement {
+    crate::chrome::terminal_chrome::header_gear_popover(
+        "header-lite-gear",
+        MoonPopoverPlacement::BottomEnd,
+        crate::shell::lite_popup::CONTENT_W,
+        open,
+        content,
+        crate::panels::common::popup_gear_trigger(
+            "header-lite-gear",
+            t!("lite.gear_tip").to_string(),
+            open,
+        ),
+        move |open, window, cx| {
+            shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx));
+        },
+    )
+    // The mode switch, checkboxes, steppers and pictures live inside; only a picture, ✕, the gear
+    // and an outside click close it.
+    .close_on_content_click(false)
+    .into_any_element()
+}
+
+/// The popup's «Lite» switch: on is Lite, off is Full.
+///
+/// Styled like the sleep toggle (`chrome::quiet`): its fixed label on the left, the state carried
+/// by the label and track colours. Switching goes through [`set_mode`], which flashes what Full
+/// brings back.
+///
+/// Args:
+///     backend: Owner of the persisted Lite configuration.
+///     cx: Application context.
+///
+/// Returns:
+///     The labelled switch with its explaining tooltip.
+pub(crate) fn lite_mode_toggle(backend: &Entity<Backend>, cx: &App) -> AnyElement {
     let lite = backend
         .read(cx)
         .layout
@@ -628,68 +628,88 @@ pub(crate) fn header_lite_cluster(
         .is_some_and(|cfg| cfg.on);
     let p = MoonPalette::active(cx);
     let switch_backend = backend.clone();
-    h_flex()
+    div()
+        .id("lite-mode-tip")
         .flex_none()
+        .flex()
         .items_center()
-        .w(px(header_lite_width(cx)))
-        .gap(design::ui_px(cx, design::CHROME_GAP))
+        .tooltip(crate::panels::common::text_tooltip(
+            t!("lite.switch_tip").to_string(),
+        ))
         .child(
-            div()
-                .id("header-lite-tip")
-                .flex()
-                .items_center()
-                .tooltip(crate::panels::common::text_tooltip(
-                    t!("lite.switch_tip").to_string(),
-                ))
-                .child(
-                    MoonToggle::new("header-lite-mode")
-                        .label(toggle_label())
-                        .label_side(MoonToggleLabelSide::Left)
-                        .mono(false)
-                        // Not a caution state (Lite hides controls, it withholds nothing), so not
-                        // the sleep toggle's amber: on, the label takes the blue the switch fills
-                        // with; off, the chrome's ordinary toggle label.
-                        .label_color(if lite {
-                            p.blue
-                        } else {
-                            design::chrome_toggle_label_color(p, false, false)
-                        })
-                        .checked(lite)
-                        .when_some(
-                            design::chrome_toggle_tone(
-                                lite,
-                                false,
-                                design::theme_installs_roles(cx),
-                            ),
-                            |t, tone| t.tone(tone),
-                        )
-                        .on_change(move |checked, _window, app| {
-                            let on = *checked;
-                            switch_backend.update(app, |b, cx| b.edit_lite(|cfg| cfg.on = on, cx));
-                        }),
-                ),
-        )
-        .child(
-            crate::chrome::terminal_chrome::header_gear_popover(
-                "header-lite-gear",
-                MoonPopoverPlacement::BottomStart,
-                crate::shell::lite_popup::CONTENT_W,
-                open,
-                content,
-                crate::panels::common::popup_gear_trigger(
-                    "header-lite-gear",
-                    t!("lite.gear_tip").to_string(),
-                    open,
-                ),
-                move |open, window, cx| {
-                    shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx));
-                },
-            )
-            // Toggles, steppers and «?» live inside; only «?», ✕, the gear and an outside click
-            // close it.
-            .close_on_content_click(false),
+            MoonToggle::new("lite-mode")
+                .label(t!("lite.lite").to_string())
+                .label_side(MoonToggleLabelSide::Left)
+                .mono(false)
+                // Not a caution state (Lite hides controls, it withholds nothing), so not the
+                // sleep toggle's amber: on, the label takes the blue the switch fills with; off,
+                // the chrome's ordinary toggle label.
+                .label_color(if lite {
+                    p.blue
+                } else {
+                    design::chrome_toggle_label_color(p, false, false)
+                })
+                .checked(lite)
+                .when_some(
+                    design::chrome_toggle_tone(lite, false, design::theme_installs_roles(cx)),
+                    |t, tone| t.tone(tone),
+                )
+                .on_change(move |checked, _window, app| set_mode(&switch_backend, *checked, app)),
         )
         .into_any_element()
+}
+
+/// Switch between Lite (`lite`) and Full, and flash every control the switch to Full brings back.
+///
+/// The flash is aimed at every window (the chart strip of a detached window and the Detects panel
+/// included) and fires only on the Lite → Full edge: switching on, a repeated value and Full at
+/// start flash nothing, because nothing appears.
+///
+/// Args:
+///     backend: Owner of the persisted Lite configuration.
+///     lite: The mode asked for.
+///     cx: Application context.
+pub(crate) fn set_mode(backend: &Entity<Backend>, lite: bool, cx: &mut App) {
+    let appearing = if lite {
+        0
+    } else {
+        hidden_mask(backend.read(cx).layout.lite.as_ref())
+    };
+    backend.update(cx, |b, cx| b.edit_lite(|cfg| cfg.on = lite, cx));
+    if appearing != 0 {
+        cx.default_global::<LiteBus>().reveal = Some(Reveal {
+            controls: appearing,
+            scope: RevealScope::Everywhere,
+            at: Instant::now(),
+        });
+    } else if lite
+        && cx
+            .try_global::<LiteBus>()
+            .and_then(|bus| bus.reveal)
+            .is_some_and(|r| r.scope == RevealScope::Everywhere)
+    {
+        // Back to Lite inside the Full flash: the controls it is hiding again must go now, not
+        // stay drawn, ringed, until the two seconds run out.
+        cx.default_global::<LiteBus>().reveal = None;
+    }
+}
+
+/// The registry controls the stored section keeps off screen, one [`LiteControl::bit`] each: a
+/// toggle it hides, and a count strip it cuts below its full length. `0` in Full mode.
+fn hidden_mask(stored: Option<&LiteCfg>) -> u64 {
+    let Some(cfg) = stored.filter(|cfg| cfg.on) else {
+        return 0;
+    };
+    LiteControl::ALL
+        .into_iter()
+        .filter(|&control| match control.kind() {
+            LiteKind::Toggle => stored_hides(stored, control),
+            LiteKind::Count { max, .. } => match control {
+                LiteControl::SellButtons => cfg.sell_buttons() < max,
+                _ => cfg.size_buttons() < max,
+            },
+        })
+        .fold(0, |mask, control| mask | control.bit())
 }
 
 /// Half-period of the flash blink. Five blinks over the 2 s flash read as "here it is" without
@@ -720,13 +740,22 @@ fn flash_ring(at: Instant, cx: &App) -> Option<Div> {
     )
 }
 
-/// One reveal: which control flashes, in which window, since when.
+/// Which windows a reveal flashes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RevealScope {
+    /// The window whose popup asked: a click on one control's picture.
+    Window(AnyWindowHandle),
+    /// Every window: the switch to Full, whose returning controls stand in several windows.
+    Everywhere,
+}
+
+/// One reveal: which controls flash, where, since when.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reveal {
-    /// The control being pointed at.
-    pub control: LiteControl,
-    /// The window whose popup asked for it.
-    pub window: AnyWindowHandle,
+    /// The controls being pointed at, one [`LiteControl::bit`] each.
+    pub controls: u64,
+    /// Which windows flash them.
+    pub scope: RevealScope,
     /// When the flash started.
     pub at: Instant,
 }
@@ -735,6 +764,14 @@ impl Reveal {
     /// Whether the flash is still running.
     pub(crate) fn live(&self) -> bool {
         self.at.elapsed() < crate::pulse::FLASH
+    }
+
+    /// Whether the flash shows in `window`.
+    fn aims_at(&self, window: AnyWindowHandle) -> bool {
+        match self.scope {
+            RevealScope::Window(target) => target == window,
+            RevealScope::Everywhere => true,
+        }
     }
 }
 
@@ -763,30 +800,30 @@ pub(crate) fn publish_change(cx: &mut App) {
 /// Start flashing `control` in `window`, replacing any reveal in flight.
 pub(crate) fn start_reveal(control: LiteControl, window: AnyWindowHandle, cx: &mut App) {
     cx.default_global::<LiteBus>().reveal = Some(Reveal {
-        control,
-        window,
+        controls: control.bit(),
+        scope: RevealScope::Window(window),
         at: Instant::now(),
     });
 }
 
-/// The live reveal aimed at `window`, if any.
+/// The live reveal that flashes in `window`, if any.
 pub(crate) fn reveal_in(window: AnyWindowHandle, cx: &App) -> Option<Reveal> {
     cx.try_global::<LiteBus>()?
         .reveal
-        .filter(|r| r.window == window && r.live())
+        .filter(|r| r.aims_at(window) && r.live())
 }
 
 /// Whether Lite is on and its configuration hides `control` — the rule a hotkey follows.
 ///
-/// A «Show» flash does not count: it draws the control for two seconds so the operator can find
-/// it, not so its keys come back. A control that cannot be hidden is never hidden here either.
+/// A flash does not count: it draws the control for two seconds so the operator can find it, not
+/// so its keys come back.
 pub(crate) fn config_hides(backend: &Backend, control: LiteControl) -> bool {
     stored_hides(backend.layout.lite.as_ref(), control)
 }
 
 /// [`config_hides`] on the stored section itself.
 fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
-    matches!(control.kind(), LiteKind::Toggle { hideable: true })
+    matches!(control.kind(), LiteKind::Toggle)
         && stored.is_some_and(|cfg| cfg.on && !cfg.shows(control.key(), control.lite_default()))
 }
 
@@ -807,7 +844,7 @@ fn settle_reveal(cx: &mut App) -> bool {
 /// Repaint `this` every [`crate::pulse::PULSE_TICK`] while a reveal runs, then once more to erase
 /// the ring, and clear the finished reveal.
 ///
-/// `armed` borrows the owner's "a chain is running" flag so a second «Show» during a flash cannot
+/// `armed` borrows the owner's "a chain is running" flag so a second reveal during a flash cannot
 /// stack a second chain. Call it where the flash STARTS (the observer of [`LiteBus`]), never from
 /// `render`.
 pub(crate) fn arm_reveal_repaint<T: 'static>(
@@ -833,7 +870,7 @@ pub(crate) fn arm_reveal_repaint<T: 'static>(
 ///
 /// Such a view observes [`LiteBus`] and hands each notification to [`LiteHost::on_bus`], which
 /// repaints it only when what IT draws changed — a header checkbox flipped in the popup does not
-/// re-render the chart strip — and drives its flash while «Show» points into it.
+/// re-render the chart strip — and drives its flash while a reveal points into it.
 #[derive(Debug, Default)]
 pub(crate) struct LiteHost {
     /// Whether a flash repaint chain is running (see [`arm_reveal_repaint`]).
@@ -867,9 +904,7 @@ impl LiteHost {
             .enumerate()
             .filter(|(_, c)| view.shows(**c))
             .fold(0u64, |mask, (bit, _)| mask | (1 << bit));
-        let flashing = view
-            .reveal
-            .is_some_and(|(control, _)| controls.contains(&control));
+        let flashing = controls.iter().any(|&control| view.flashing(control));
         if host(this).shown.replace(shown) != Some(shown) || flashing {
             cx.notify();
         }

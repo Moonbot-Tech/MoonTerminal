@@ -121,43 +121,6 @@ pub(crate) fn lite_preview(
                     .into_any_element(),
             )
         }
-        LiteControl::StopLoss => {
-            let available = TradeMetric::Sl.available_with(
-                has_core,
-                state.sl_on,
-                state.manual_on,
-                state.sl_locked,
-            );
-            Some(
-                design::chrome_section(cx)
-                    .child(sl_toggle(
-                        state.sl_on,
-                        state.sl_locked,
-                        backend.clone(),
-                        group.to_string(),
-                        roles,
-                    ))
-                    .child(metric_button(
-                        TradeMetric::Sl,
-                        state.sl_value,
-                        if state.sl_present {
-                            design::danger_color(p)
-                        } else {
-                            design::readout_color(p, false)
-                        },
-                        design::font_w(cx, SL_W),
-                        false,
-                        false,
-                        available,
-                        None,
-                        None,
-                        ctx.shell.clone(),
-                        p,
-                        cx,
-                    ))
-                    .into_any_element(),
-            )
-        }
         LiteControl::TakeProfit => {
             let available = TradeMetric::Tp.available_with(
                 has_core,

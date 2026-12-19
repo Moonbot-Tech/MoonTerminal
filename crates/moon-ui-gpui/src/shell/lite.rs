@@ -1,5 +1,6 @@
-//! Shell-side ownership of Lite mode: the "Controls display" popup's open state, the «Show»
-//! action, and closing a popup whose trigger Lite just took off the screen.
+//! Shell-side ownership of Lite mode: the "Controls display" popup's open state, the click on a
+//! control's picture that shows where it is, and closing a popup whose trigger Lite just took off
+//! the screen.
 //!
 //! [`super::lite_popup`] renders the popup; `chrome::lite` owns the registry, the per-frame view
 //! and the reveal channel; `backend::lite` owns the persisted configuration.
@@ -9,23 +10,11 @@ use moon_ui::MoonWindowExt as _;
 use rust_i18n::t;
 
 use super::Shell;
-use crate::chrome::lite::{self, LiteControl, LitePreviewCtx, LiteView};
+use crate::chrome::lite::{self, LiteControl, LiteView};
 use crate::controls;
 
-/// Whether «Show» can point at a control in this window right now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Presence {
-    /// On screen (or will be for the flash).
-    Drawable,
-    /// Dropped by the window's width — the ticker or the clock on a narrow window.
-    TooNarrow,
-    /// Nothing to draw right now: a per-core readout in the Auto Overview, no core, no manual
-    /// strategies.
-    Absent,
-}
-
 impl Shell {
-    /// Handle `MoonPopover::on_open_change` for the Lite gear.
+    /// Handle `MoonPopover::on_open_change` for the header's Lite gear.
     ///
     /// Args:
     ///     open: Requested open state.
@@ -54,11 +43,14 @@ impl Shell {
         (controls::MaxCeiling::of(limits), quote)
     }
 
-    /// «Show»: close the popup and flash the real control, or say why it cannot be shown.
+    /// A click on a control's picture in the popup: close the popup and flash the real control, or
+    /// say why it cannot be shown.
     ///
     /// A control Lite hides is drawn for the length of the flash and hidden again after. One the
     /// window's width has dropped cannot be drawn at all, and flashing nothing would leave the
-    /// newcomer staring at an empty header — so they are told instead.
+    /// newcomer staring at an empty header — so they are told instead. The popup offers the click
+    /// only on a picture it could draw, so a control with nothing to draw right now never gets
+    /// here.
     ///
     /// Args:
     ///     control: The control to point at.
@@ -71,8 +63,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.set_lite_settings_open(false, window, cx);
-        // The Detects gear is drawn by the Detects panel, which may sit behind another tab: «?»
-        // brings that panel to the front, the way the operator would before looking for the
+        // The Detects gear is drawn by the Detects panel, which may sit behind another tab: the
+        // click brings that panel to the front, the way the operator would before looking for the
         // gear. The same call answers whether this window's dock holds the panel at all — the
         // Auto workspace leaves panels out of the dock without detaching them.
         if control == LiteControl::DetectsGear
@@ -88,50 +80,24 @@ impl Shell {
             return;
         }
         let width = f32::from(window.viewport_size().width);
-        let note = match self.lite_presence(control, width, cx) {
-            Presence::Drawable => {
-                lite::start_reveal(control, window.window_handle(), cx);
-                return;
-            }
-            Presence::TooNarrow => t!("lite.show_narrow"),
-            Presence::Absent => t!("lite.show_absent"),
-        };
+        if Self::lite_fits(control, width, cx) {
+            lite::start_reveal(control, window.window_handle(), cx);
+            return;
+        }
         window.push_notification(
-            moon_ui::MoonNotification::warning(note.to_string())
+            moon_ui::MoonNotification::warning(t!("lite.show_narrow").to_string())
                 .title(t!(control.label_key()).to_string()),
             cx,
         );
     }
 
-    /// Whether `control` can be drawn in this window now.
-    fn lite_presence(&self, control: LiteControl, width: f32, cx: &mut Context<Self>) -> Presence {
-        // The width predicates the header itself applies (`design::window`).
-        let fits = match control {
+    /// Whether the window's width leaves room for `control` — the predicates the header itself
+    /// applies (`design::window`). Only the ticker and the clock yield to the width.
+    fn lite_fits(control: LiteControl, width: f32, cx: &App) -> bool {
+        match control {
             LiteControl::Ticker => crate::design::ticker_visible(cx, width),
             LiteControl::Clock => crate::design::header_clock_visible(cx, width),
             _ => true,
-        };
-        if !fits {
-            return Presence::TooNarrow;
-        }
-        // Everything else is drawable exactly when its builder has something to draw — the same
-        // builder the preview calls, so «Show» and the preview cannot disagree.
-        let (max_order, quote) = self.lite_max_order(cx);
-        let ctx = LitePreviewCtx {
-            group: &self.group,
-            backend: &self.backend,
-            shell: cx.entity(),
-            size_input: &self.size_input,
-            sell_input: &self.sell_input,
-            search_input: &self.lite_search_preview,
-            max_order,
-            quote: &quote,
-            p: moon_ui::MoonPalette::active(cx),
-        };
-        if control.preview(&ctx, cx).is_some() {
-            Presence::Drawable
-        } else {
-            Presence::Absent
         }
     }
 
@@ -167,10 +133,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let metric = self.open_metric_popup.as_ref().map(|open| open.metric);
-        let metric_control = metric.map(|metric| match metric {
-            controls::TradeMetric::Lev => LiteControl::Leverage,
-            controls::TradeMetric::Tp => LiteControl::TakeProfit,
-            controls::TradeMetric::Sl => LiteControl::StopLoss,
+        // The stop loss is never hidden, so its popup has nothing to reconcile.
+        let metric_control = metric.and_then(|metric| match metric {
+            controls::TradeMetric::Lev => Some(LiteControl::Leverage),
+            controls::TradeMetric::Tp => Some(LiteControl::TakeProfit),
+            controls::TradeMetric::Sl => None,
         });
         let open = [
             (LiteControl::Quiet, self.quiet_settings_open),

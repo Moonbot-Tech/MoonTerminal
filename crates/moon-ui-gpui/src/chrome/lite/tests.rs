@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use moon_core::config::LiteCfg;
 
-use super::{LiteControl, LiteKind, LiteSection, LiteView, stored_hides};
+use super::{LiteControl, LiteKind, LiteSection, LiteView, hidden_mask, stored_hides};
 
 /// Protects the persisted ids: two controls sharing a key would share one saved choice, so hiding
 /// one would silently hide the other on the next start.
@@ -30,10 +30,18 @@ fn every_control_has_its_own_stable_key_and_label() {
 }
 
 /// Protects the developer's never-hide list: the core selector, the emulator/real tag and the
-/// stop loss stay on screen in Lite whatever is stored, and the size strip can never drop below
-/// one button.
+/// stop loss are not Lite controls at all — no stored choice can address them and the popup has no
+/// row for them — and the size strip can never drop below one button.
 #[test]
 fn the_never_hidden_controls_survive_any_stored_choice() {
+    let keys: Vec<_> = LiteControl::ALL.iter().map(|c| c.key()).collect();
+    for never in [
+        "header.core_selector",
+        "header.trade_mode",
+        "toolbar.stop_loss",
+    ] {
+        assert!(!keys.contains(&never), "{never} must not be a Lite control");
+    }
     let mut cfg = LiteCfg {
         on: true,
         ..LiteCfg::default()
@@ -47,26 +55,15 @@ fn the_never_hidden_controls_survive_any_stored_choice() {
         reveal: None,
         ..LiteView::default()
     };
-    let never_hidden: Vec<_> = LiteControl::ALL
-        .into_iter()
-        .filter(|c| c.kind() == LiteKind::Toggle { hideable: false })
-        .collect();
     assert_eq!(
-        never_hidden,
-        vec![
-            LiteControl::CoreSelector,
-            LiteControl::TradeModeTag,
-            LiteControl::StopLoss
-        ]
+        LiteControl::SizeButtons.kind(),
+        LiteKind::Count { min: 1, max: 6 }
     );
-    for control in never_hidden {
-        assert!(view.shows(control), "{control:?} must stay on screen");
-    }
     assert!(view.shows(LiteControl::SizeButtons));
     assert_eq!(view.size_buttons(), 1);
     assert!(
         !view.shows(LiteControl::Clock),
-        "a hideable control obeys the stored choice"
+        "a toggle control obeys the stored choice"
     );
 }
 
@@ -88,13 +85,10 @@ fn the_newcomer_set_matches_the_specification() {
     assert_eq!(
         shown,
         vec![
-            LiteControl::CoreSelector,
-            LiteControl::TradeModeTag,
             LiteControl::Balance,
             LiteControl::Clock,
             LiteControl::SizeButtons,
             LiteControl::Leverage,
-            LiteControl::StopLoss,
             LiteControl::TakeProfit,
             LiteControl::Live,
             LiteControl::Strategies,
@@ -132,7 +126,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     });
     let flashing = LiteView {
         cfg: cfg.clone(),
-        reveal: Some((LiteControl::Ticker, Instant::now())),
+        reveal: Some((LiteControl::Ticker.bit(), Instant::now())),
         ..LiteView::default()
     };
     assert!(flashing.shows(LiteControl::Ticker));
@@ -144,7 +138,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     let over = LiteView {
         cfg: cfg.clone(),
         reveal: Some((
-            LiteControl::Ticker,
+            LiteControl::Ticker.bit(),
             Instant::now() - crate::pulse::FLASH - Duration::from_millis(1),
         )),
         ..LiteView::default()
@@ -153,7 +147,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
 
     let sells = LiteView {
         cfg,
-        reveal: Some((LiteControl::SellButtons, Instant::now())),
+        reveal: Some((LiteControl::SellButtons.bit(), Instant::now())),
         ..LiteView::default()
     };
     assert!(sells.shows(LiteControl::SellButtons));
@@ -173,7 +167,7 @@ fn the_chart_strip_list_is_exactly_the_chart_strip_section() {
 }
 
 /// Protects the manual-strategy hotkey rule: silent exactly while Lite is on and hides the
-/// cluster, and never for a control that cannot be hidden.
+/// cluster.
 #[test]
 fn a_hotkey_is_silenced_only_by_lite_hiding_its_control() {
     let mut cfg = LiteCfg {
@@ -187,8 +181,6 @@ fn a_hotkey_is_silenced_only_by_lite_hiding_its_control() {
     );
     cfg.set_shown(LiteControl::ManualStrategy.key(), false, true);
     assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
-    cfg.set_shown(LiteControl::StopLoss.key(), true, false);
-    assert!(!stored_hides(Some(&cfg), LiteControl::StopLoss));
     cfg.on = false;
     cfg.set_shown(LiteControl::ManualStrategy.key(), false, false);
     assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
@@ -212,4 +204,68 @@ fn a_hidden_control_is_drawn_while_its_popup_is_open() {
         !view.shows(LiteControl::Quiet),
         "only the pinned control is drawn"
     );
+}
+
+/// Protects the flash on the switch to Full: exactly what Lite kept off screen flashes — the
+/// toggles it hid and a count strip it cut short — and nothing when Lite was not on.
+#[test]
+fn switching_to_full_flashes_exactly_what_lite_hid() {
+    let mut cfg = LiteCfg {
+        on: true,
+        ..LiteCfg::default()
+    };
+    let flashing = |mask: u64| -> Vec<LiteControl> {
+        LiteControl::ALL
+            .into_iter()
+            .filter(|c| mask & c.bit() != 0)
+            .collect()
+    };
+    let newcomer = flashing(hidden_mask(Some(&cfg)));
+    assert!(newcomer.contains(&LiteControl::Ticker));
+    assert!(newcomer.contains(&LiteControl::DetectsGear));
+    assert!(newcomer.contains(&LiteControl::ChartVolumes));
+    assert!(
+        newcomer.contains(&LiteControl::SizeButtons),
+        "three of six size buttons: the strip grows"
+    );
+    assert!(
+        newcomer.contains(&LiteControl::SellButtons),
+        "zero S buttons: the strip appears"
+    );
+    assert!(
+        !newcomer.contains(&LiteControl::Clock),
+        "a control Lite already showed does not flash"
+    );
+    assert!(!newcomer.contains(&LiteControl::Balance));
+
+    cfg.set_size_buttons(6);
+    cfg.set_shown(LiteControl::Ticker.key(), false, true);
+    let tuned = flashing(hidden_mask(Some(&cfg)));
+    assert!(!tuned.contains(&LiteControl::SizeButtons));
+    assert!(!tuned.contains(&LiteControl::Ticker));
+
+    cfg.on = false;
+    assert_eq!(hidden_mask(Some(&cfg)), 0, "already Full: nothing appears");
+    assert_eq!(hidden_mask(None), 0, "no section is Full");
+}
+
+/// Protects the one flash of the switch to Full: several hidden controls flash at once from one
+/// reveal, each drawn for the flash, and a control outside the set stays as it was.
+#[test]
+fn one_reveal_flashes_several_controls_at_once() {
+    let view = LiteView {
+        cfg: Some(LiteCfg {
+            on: true,
+            ..LiteCfg::default()
+        }),
+        reveal: Some((
+            LiteControl::Ticker.bit() | LiteControl::Quiet.bit(),
+            Instant::now(),
+        )),
+        ..LiteView::default()
+    };
+    assert!(view.flashing(LiteControl::Ticker) && view.shows(LiteControl::Ticker));
+    assert!(view.flashing(LiteControl::Quiet) && view.shows(LiteControl::Quiet));
+    assert!(!view.flashing(LiteControl::CoreGear));
+    assert!(!view.shows(LiteControl::CoreGear));
 }

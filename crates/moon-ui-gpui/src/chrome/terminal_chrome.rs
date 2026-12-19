@@ -228,25 +228,17 @@ pub fn header(
             )))
             .child(design::chrome_divider(cx, p))
         })
-        // The Full/Lite switch and its ⚙, right after the workspace mode. Never hidden: it is the
-        // way back out of Lite.
-        .child(
-            design::chrome_section(cx).child(crate::chrome::lite::header_lite_cluster(
-                &backend,
-                shell.clone(),
-                lite_settings_open,
-                lite_settings_content,
-                cx,
-            )),
-        )
-        .child(design::chrome_divider(cx, p))
         // Active trade core leads the trading context after the workspace preset. Balance, manual
         // strategy, and ticker all read through it. Interactive widgets are never a drag zone.
         .child(
             design::chrome_section(cx)
-                .child(lite.mark(
-                    LiteControl::CoreSelector,
-                    core_selector(group, &backend, shell.clone(), core_selector_open, p, cx),
+                // Never hidden by Lite, so not a Lite control: it is the core a newcomer trades on.
+                .child(core_selector(
+                    group,
+                    &backend,
+                    shell.clone(),
+                    core_selector_open,
+                    p,
                     cx,
                 ))
                 // The core's book and settlement token, as MoonBot's button beside the exchange
@@ -268,10 +260,8 @@ pub fn header(
                         .flatten()
                         .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
                 )
-                .children(
-                    header_trade_mode_tag(trade_emu)
-                        .map(|tag| lite.mark(LiteControl::TradeModeTag, tag, cx)),
-                )
+                // Never hidden by Lite either: whether this core trades real money.
+                .children(header_trade_mode_tag(trade_emu))
                 // The gear edits ONE core's `CoreConfig`, so it goes with the rest of the
                 // per-core cluster in Overview. `Shell::reconcile_core_settings_popup` closes an
                 // already-open popup on the same predicate: without that, the state would stay
@@ -385,7 +375,8 @@ pub fn header(
         // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
         // strategy buttons measure (#1191).
         .children(update_button::update_cluster(&updater, p, cx))
-        // Ambient readouts are right-aligned: rate ticker, sleep, clock, then the window controls.
+        // Ambient readouts are right-aligned: rate ticker, sleep, clock, the Lite gear, then the
+        // window controls.
         .child(
             design::chrome_section(cx)
                 .children(ambient_readouts(
@@ -395,6 +386,8 @@ pub fn header(
                     shell,
                     quiet_settings_open,
                     quiet_settings_content,
+                    lite_settings_open,
+                    lite_settings_content,
                     lite,
                     chrome_width,
                     p,
@@ -442,7 +435,8 @@ fn scoped_readouts(
 ///
 /// ONE answer for the header that draws them and for `shell::ticker`, which positions the ticker
 /// popup by hand-summing everything that stands to the ticker's right: split, the popup would open
-/// under the wrong element the moment Lite hid the clock or the sleep cluster.
+/// under the wrong element the moment Lite hid the clock or the sleep cluster. The Lite gear after
+/// them is always drawn, so it needs no field here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AmbientShown {
     /// The rate ticker: fits the window AND Lite draws it.
@@ -469,13 +463,15 @@ impl AmbientShown {
     }
 }
 
-/// The header's right-hand readouts — rate ticker, sleep cluster, clock — with one rule between
-/// each pair that is drawn, and none before the first or after the last.
+/// The header's right-hand readouts — rate ticker, sleep cluster, clock, Lite gear — with one rule
+/// between each pair that is drawn, and none before the first or after the last.
 ///
 /// A divider belongs BETWEEN two drawn readouts rather than to either of them: with each readout
 /// carrying its own, hiding one in Lite left two rules side by side or one fencing off nothing.
-/// The arrangement in Full is unchanged — ticker, rule, sleep, rule, clock — and so is the one the
-/// width predicates leave on a narrow window.
+/// The arrangement in Full is ticker, rule, sleep, rule, clock, rule, gear. The gear is the one
+/// readout that is always there — neither Lite nor the width takes it, because it is the way back
+/// out of Lite — so it is always last, right before the window controls (on macOS, the rightmost
+/// item of the row).
 ///
 /// Args:
 ///     group: Group whose header is drawn.
@@ -484,6 +480,8 @@ impl AmbientShown {
 ///     shell: Shell owning the popups.
 ///     quiet_settings_open: Whether the sleep popover is open.
 ///     quiet_settings_content: Its lazily built content.
+///     lite_settings_open: Whether the Lite "Controls display" popover is open.
+///     lite_settings_content: Its lazily built content.
 ///     lite: This frame's Lite view.
 ///     chrome_width: Window width.
 ///     p: Active palette.
@@ -499,17 +497,19 @@ fn ambient_readouts(
     shell: Entity<Shell>,
     quiet_settings_open: bool,
     quiet_settings_content: Option<AnyElement>,
+    lite_settings_open: bool,
+    lite_settings_content: Option<AnyElement>,
     lite: &LiteView,
     chrome_width: f32,
     p: MoonPalette,
     cx: &App,
 ) -> Vec<AnyElement> {
     let shown = AmbientShown::of(lite, chrome_width, cx);
-    let mut readouts: Vec<AnyElement> = Vec::with_capacity(3);
+    let mut readouts: Vec<AnyElement> = Vec::with_capacity(4);
     // Rate ticker (configurable): "1 BTC = 61 333$ 1h +0.1% 24h +2.0%". Its popup is positioned
     // by hand in `shell::ticker` from the window's right edge inward, so it has to account for
-    // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock, the
-    // gaps, and the window controls. Move or resize anything in this cluster and that offset must
+    // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock, the Lite
+    // gear, the gaps, and the window controls. Move or resize anything in this cluster and that offset must
     // follow; both read `AmbientShown`.
     if shown.ticker {
         readouts.push(lite.mark(
@@ -534,7 +534,7 @@ fn ambient_readouts(
             LiteControl::Quiet,
             crate::chrome::quiet::header_quiet_cluster(
                 backend,
-                shell,
+                shell.clone(),
                 quiet_settings_open,
                 quiet_settings_content,
                 p,
@@ -546,9 +546,8 @@ fn ambient_readouts(
     // The selected zone's clock with a city code or system abbreviation; clicking opens the
     // picker. Its MoonPopover is anchored to this trigger, so unlike the ticker it needs no offset
     // arithmetic. Last of the ambient readouts to yield space — by the width it goes, the ticker
-    // whose popup offset counts it is already gone. On macOS, where the window controls are
-    // hidden, a trailing rule here would end the row; joining rules only BETWEEN readouts is what
-    // prevents it.
+    // whose popup offset counts it is already gone. Rules are joined only BETWEEN readouts, so
+    // none ever ends the row or fences off a hidden one.
     if shown.clock {
         readouts.push(lite.mark(
             LiteControl::Clock,
@@ -556,6 +555,13 @@ fn ambient_readouts(
             cx,
         ));
     }
+    // The Lite gear closes the row: always drawn, at a fixed square width that the ticker popup's
+    // offset counts (`chrome::lite::header_lite_gear_width`).
+    readouts.push(crate::chrome::lite::header_lite_gear(
+        shell,
+        lite_settings_open,
+        lite_settings_content,
+    ));
     let mut row: Vec<AnyElement> = Vec::with_capacity(readouts.len() * 2);
     for (index, readout) in readouts.into_iter().enumerate() {
         if index > 0 {

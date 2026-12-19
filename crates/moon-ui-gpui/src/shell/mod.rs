@@ -13,8 +13,8 @@
 //! - [`status_bar`] renders connection, license, and diagnostic status;
 //! - [`quiet`] owns the header quiet-mode ("sleep") popup state and its editors, with
 //!   [`quiet_popup`] rendering the content;
-//! - [`lite`] owns the Lite "Controls display" popup state and «Show», with [`lite_popup`]
-//!   rendering the content;
+//! - [`lite`] owns the Lite "Controls display" popup state and «Show» (a click on a control's
+//!   picture), with [`lite_popup`] rendering the content;
 //! - [`ticker`] owns the header ticker-source picker.
 //! - [`workspace`] owns independent mode layouts, the all-core rail, and chart reveal.
 
@@ -264,8 +264,9 @@ pub(crate) struct Shell {
     quiet_settings_open: bool,
     /// Whether the header's Lite "Controls display" popover is open.
     lite_settings_open: bool,
-    /// Whether this Shell already runs the repaint chain of a Lite «Show» flash
-    /// (`chrome::lite::arm_reveal_repaint`), so a second «Show» cannot stack a second chain.
+    /// Whether this Shell already runs the repaint chain of a Lite flash — «Show» from the popup
+    /// or the switch to Full (`chrome::lite::arm_reveal_repaint`), so a second reveal cannot stack
+    /// a second chain.
     lite_reveal_armed: bool,
     /// Which popup-owning header and toolbar controls Lite's configuration hid last frame
     /// ([`crate::chrome::lite::LiteControl::bit`] each), so a popup closes on the edge where its
