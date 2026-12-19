@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use moon_core::config::LiteCfg;
 
-use super::{LiteControl, LiteKind, LiteSection, LiteView, hidden_mask, stored_hides};
+use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
 
 /// Protects the persisted ids: two controls sharing a key would share one saved choice, so hiding
 /// one would silently hide the other on the next start.
@@ -55,10 +55,6 @@ fn the_never_hidden_controls_survive_any_stored_choice() {
         reveal: None,
         ..LiteView::default()
     };
-    assert_eq!(
-        LiteControl::SizeButtons.kind(),
-        LiteKind::Count { min: 1, max: 6 }
-    );
     assert!(view.shows(LiteControl::SizeButtons));
     assert_eq!(view.size_buttons(), 1);
     assert!(

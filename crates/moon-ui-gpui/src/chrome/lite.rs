@@ -682,15 +682,6 @@ pub(crate) fn set_mode(backend: &Entity<Backend>, lite: bool, cx: &mut App) {
             scope: RevealScope::Everywhere,
             at: Instant::now(),
         });
-    } else if lite
-        && cx
-            .try_global::<LiteBus>()
-            .and_then(|bus| bus.reveal)
-            .is_some_and(|r| r.scope == RevealScope::Everywhere)
-    {
-        // Back to Lite inside the Full flash: the controls it is hiding again must go now, not
-        // stay drawn, ringed, until the two seconds run out.
-        cx.default_global::<LiteBus>().reveal = None;
     }
 }
 

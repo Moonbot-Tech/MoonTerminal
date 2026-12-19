@@ -80,30 +80,24 @@ impl Shell {
             quote: &quote,
             p,
         };
-        // A section with no control to list draws no empty frame.
-        let sections: Vec<_> = LiteSection::ALL
-            .into_iter()
-            .filter_map(|section| {
-                let cells: Vec<_> = LiteControl::ALL
-                    .into_iter()
-                    .filter(|c| c.section() == section)
-                    .map(|control| self.lite_cell(control, &cfg, &ctx, p, cx))
-                    .collect();
-                (!cells.is_empty()).then(|| {
-                    popup_group(
-                        SharedString::from(format!("lite-section-{section:?}")),
-                        t!(section.title_key()).to_string(),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .gap(design::ui_px(cx, CELL_GAP))
-                            .children(cells),
-                    )
-                })
-            })
-            .collect();
+        let sections = LiteSection::ALL.map(|section| {
+            let cells: Vec<_> = LiteControl::ALL
+                .into_iter()
+                .filter(|c| c.section() == section)
+                .map(|control| self.lite_cell(control, &cfg, &ctx, p, cx))
+                .collect();
+            popup_group(
+                SharedString::from(format!("lite-section-{section:?}")),
+                t!(section.title_key()).to_string(),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(design::ui_px(cx, CELL_GAP))
+                    .children(cells),
+            )
+        });
         let reset_backend = self.backend.clone();
         v_flex()
             .id("lite-settings-popup")
