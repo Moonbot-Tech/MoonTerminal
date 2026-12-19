@@ -1,13 +1,17 @@
 //! Content of the header's Lite "Controls display" popover.
 //!
-//! The title row carries the Full/Lite switch (`chrome::lite::lite_mode_toggle`). Under it, a
-//! compact grid per screen strip (`chrome::lite::LiteSection`): one cell per registry entry
-//! (`chrome::lite::LiteControl`) holding a checkbox (or a stepper for a strip of numbered buttons)
-//! and a LIVE preview of the real control; a click on the preview closes the popup and flashes the
-//! real control where it stands. The control's name is the tooltip of each part of the cell.
-//! Editing works in both modes; it decides what Lite shows. A Shell method like the sleep popup's,
-//! because the previews call builders that take Shell's own entities.
+//! The title row carries the Full/Lite switch (`chrome::lite::lite_mode_toggle`). Under it, one
+//! table per screen strip (`chrome::lite::LiteSection`): two halves side by side, split by a
+//! vertical rule, each half three strict columns — checkbox, the control's name, a LIVE preview of
+//! the real control — and a thin line between rows (the group frame closes the last one). The
+//! column widths are the same constants in
+//! every section, so all of them line up. A strip of numbered buttons has no checkbox; its stepper
+//! takes the preview column. A click on the name or the preview closes the popup and flashes the
+//! real control where it stands; the checkbox only toggles. Editing works in both modes; it decides
+//! what Lite shows. A Shell method like the sleep popup's, because the previews call builders that
+//! take Shell's own entities.
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, MoonStepper, h_flex, v_flex,
@@ -19,42 +23,35 @@ use crate::chrome::lite::{LiteControl, LiteKind, LitePreviewCtx, LiteSection};
 use crate::design;
 use crate::panels::{popup_close_button, popup_group, popup_title};
 
-/// Width of one grid cell in font-scaled units: a checkbox and a preview wide enough for an icon
-/// button, a pill or a short readout.
-const CELL_W: f32 = 168.0;
+/// Checkbox column width, font-scaled units.
+const CHECK_W: f32 = 22.0;
 
-/// Gap between cells, both ways.
-const CELL_GAP: f32 = 6.0;
+/// Name column width, font-scaled units: a short control name; a longer one truncates.
+const NAME_W: f32 = 132.0;
 
-/// Cells per row the popup is sized for. A wide control takes two.
-const COLUMNS: f32 = 4.0;
+/// Preview column width, font-scaled units: an icon button, a pill, a short readout or a stepper.
+/// A wider control (the manual-strategy buttons) is clipped to it, never spilling into the next
+/// column.
+const PREVIEW_W: f32 = 176.0;
 
-/// Inner padding of a `popup_group` frame on each side, which the grid has to fit inside.
-const GROUP_PAD: f32 = 8.0;
+/// Gap between the columns of a half and the padding at its two ends, font-scaled units.
+const COL_GAP: f32 = 6.0;
 
-/// Popup content width in logical pixels: [`COLUMNS`] cells with their gaps inside a group frame.
-pub(crate) const CONTENT_W: f32 =
-    COLUMNS * CELL_W + (COLUMNS - 1.0) * CELL_GAP + 2.0 * GROUP_PAD + 2.0;
+/// One half of a table row: three columns, the gaps between them and the padding at both ends.
+const HALF_W: f32 = CHECK_W + NAME_W + PREVIEW_W + 4.0 * COL_GAP;
 
-/// Tallest the grid grows before it scrolls, so the popup stays inside a short window.
+/// Popup content width in logical pixels: two halves and the rule between them inside a group
+/// frame (`POPUP_GROUP_INSET`: its padding and border on both sides).
+pub(crate) const CONTENT_W: f32 = 2.0 * HALF_W + 1.0 + crate::panels::common::POPUP_GROUP_INSET;
+
+/// Tallest the table list grows before it scrolls, so the popup stays inside a short window.
 const LIST_MAX_H: f32 = 460.0;
 
-/// Whether a control's preview needs two cells: the numbered strips with their steppers and the
-/// controls that are a strip themselves. Everything else is one icon, pill or short readout.
-fn spans_two(control: LiteControl) -> bool {
-    matches!(
-        control,
-        LiteControl::SizeButtons
-            | LiteControl::SellButtons
-            | LiteControl::ManualStrategy
-            | LiteControl::Ticker
-            | LiteControl::Leverage
-            | LiteControl::ChartFigTools
-    )
-}
+/// Vertical padding of a row around its tallest cell, UI-scaled units.
+const ROW_PAD_Y: f32 = 3.0;
 
 impl Shell {
-    /// Build the Lite popup content for the header's ⚙ popover.
+    /// Build the Lite popup content for the header's Lite button.
     ///
     /// Args:
     ///     p: Active palette.
@@ -73,30 +70,44 @@ impl Shell {
             group: &self.group,
             backend: &self.backend,
             shell: cx.entity(),
-            size_input: &self.size_input,
-            sell_input: &self.sell_input,
             search_input: &self.lite_search_preview,
             max_order,
             quote: &quote,
             p,
         };
         let sections = LiteSection::ALL.map(|section| {
-            let cells: Vec<_> = LiteControl::ALL
+            let controls: Vec<_> = LiteControl::ALL
                 .into_iter()
                 .filter(|c| c.section() == section)
-                .map(|control| self.lite_cell(control, &cfg, &ctx, p, cx))
                 .collect();
+            let rows = controls.len().div_ceil(2);
+            // Row-major pairs, so the table reads left to right in the strip's own order.
+            let table = controls.chunks(2).enumerate().map(|(row, pair)| {
+                let left = self.lite_half(pair[0], &cfg, &ctx, p, cx);
+                let right = match pair.get(1) {
+                    Some(&control) => self.lite_half(control, &cfg, &ctx, p, cx),
+                    None => lite_empty_half(cx),
+                };
+                h_flex()
+                    .w_full()
+                    .items_stretch()
+                    .when(row + 1 < rows, |r| {
+                        r.border_b_1().border_color(rgb(p.border))
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .border_r_1()
+                            .border_color(rgb(p.border_hover))
+                            .child(left),
+                    )
+                    .child(right)
+            });
             popup_group(
                 SharedString::from(format!("lite-section-{section:?}")),
                 t!(section.title_key()).to_string(),
             )
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(design::ui_px(cx, CELL_GAP))
-                    .children(cells),
-            )
+            .child(v_flex().w_full().children(table))
         });
         let reset_backend = self.backend.clone();
         v_flex()
@@ -111,7 +122,7 @@ impl Shell {
                     .items_center()
                     .gap(design::ui_px(cx, 8.0))
                     .child(popup_title(t!("lite.title").to_string(), p, cx))
-                    // The mode itself, beside the title: the header keeps only the bare gear.
+                    // The mode itself, beside the title: the header keeps only its bare button.
                     .child(crate::chrome::lite::lite_mode_toggle(&self.backend, cx))
                     .child(popup_close_button(
                         "header-lite-close",
@@ -152,12 +163,14 @@ impl Shell {
             .into_any_element()
     }
 
-    /// One grid cell: selector and live preview. The control's name is the tooltip of both.
+    /// One half of a table row: checkbox, name, preview, each in its fixed column.
     ///
-    /// The preview is the way to find the control: a click on it, or Enter / Space while it holds
-    /// the focus, closes the popup and flashes the real control in place (`Shell::lite_show`). A
-    /// control with nothing to draw right now gets a muted placeholder and no click.
-    fn lite_cell(
+    /// The name and the preview are the way to find the control: a click on either, or Enter /
+    /// Space while it holds the focus, closes the popup and flashes the real control in place
+    /// (`Shell::lite_show`). A control with nothing to draw right now shows its name and a muted
+    /// placeholder, and neither is clickable. A numbered strip has an empty checkbox cell and its
+    /// stepper in the preview column; it is always on the toolbar, so its name always reveals.
+    fn lite_half(
         &self,
         control: LiteControl,
         cfg: &moon_core::config::LiteCfg,
@@ -167,111 +180,129 @@ impl Shell {
     ) -> AnyElement {
         let key = control.key();
         let name = t!(control.label_key()).to_string();
-        let selector = self.lite_selector(control, cfg);
-        let cell_w = if spans_two(control) {
-            2.0 * CELL_W + CELL_GAP
-        } else {
-            CELL_W
-        };
-        // The real control, drawn by its own builder. A shield over it eats every click and
-        // hover the control itself would take: a preview that toggled Sleep or opened a popup
-        // would be a second, hidden copy of the control rather than a picture of it. The shield's
-        // own click is "show me where it is". The wheel passes, to scroll the grid.
-        let picture = match control.preview(ctx, cx) {
-            Some(preview) => {
-                let show_view = cx.entity();
-                div()
-                    // Its own id: every element of the preview hangs under it, so the copy's state
-                    // (a popover's focus, a toggle's animation) is keyed apart from the real one.
-                    .id(SharedString::from(format!("lite-preview-{key}")))
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .child(preview)
-                    .child(
-                        div()
+        let (check, picture, present) = match control.kind() {
+            LiteKind::Toggle => {
+                let check = self.lite_check(control, cfg).into_any_element();
+                match control.preview(ctx, cx) {
+                    // The real control, drawn by its own builder. A shield over it eats every
+                    // click and hover the control itself would take: a preview that toggled Sleep
+                    // or opened a popup would be a second, hidden copy of the control rather than
+                    // a picture of it. The shield's own click is "show me where it is". The wheel
+                    // passes, to scroll the list.
+                    Some(preview) => {
+                        let shield = div()
                             .id(SharedString::from(format!("lite-shield-{key}")))
                             .absolute()
                             .inset_0()
                             .rounded(design::r_button(cx))
                             .cursor_pointer()
-                            // A tab stop that Enter and Space press, for the keyboard.
                             .tab_index(0)
                             .hover(move |s| s.bg(design::moon_alpha(p.accent, 0.10)))
                             .focus(move |s| s.border_1().border_color(rgb(p.accent)))
-                            .tooltip(crate::panels::common::text_tooltip(name.clone()))
-                            // Not `occlude`: that blocks the wheel too, and the grid could then be
+                            // Not `occlude`: that blocks the wheel too, and the list could then be
                             // scrolled only with the pointer off every preview.
-                            .block_mouse_except_scroll()
-                            .on_key_down({
-                                let show_view = show_view.clone();
-                                move |ev: &KeyDownEvent, window, app| {
-                                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                        app.stop_propagation();
-                                        show_view.update(app, |this, cx| {
-                                            this.lite_show(control, window, cx)
-                                        });
-                                    }
-                                }
-                            })
-                            .on_click(move |_, window, app| {
-                                show_view
-                                    .update(app, |this, cx| this.lite_show(control, window, cx));
-                            }),
-                    )
-                    .into_any_element()
+                            .block_mouse_except_scroll();
+                        let picture = div()
+                            // Its own id: every element of the preview hangs under it, so the
+                            // copy's state (a popover's focus, a toggle's animation) is keyed apart
+                            // from the real one.
+                            .id(SharedString::from(format!("lite-preview-{key}")))
+                            .relative()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .child(preview)
+                            .child(self.lite_reveal_on_activate(shield, control, cx))
+                            .into_any_element();
+                        (check, picture, true)
+                    }
+                    None => (
+                        check,
+                        div()
+                            .truncate()
+                            .text_size(design::t_caption(cx))
+                            .text_color(rgb(p.text_muted))
+                            .child(t!("lite.preview_absent").to_string())
+                            .into_any_element(),
+                        false,
+                    ),
+                }
             }
-            None => div()
-                .id(SharedString::from(format!("lite-preview-{key}")))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(design::t_caption(cx))
-                .text_color(rgb(p.text_muted))
-                .tooltip(crate::panels::common::text_tooltip(name.clone()))
-                .child(t!("lite.preview_absent").to_string())
-                .into_any_element(),
+            LiteKind::Count { .. } => (
+                div().into_any_element(),
+                self.lite_stepper(control, cfg),
+                true,
+            ),
         };
-        h_flex()
-            .id(SharedString::from(format!("lite-cell-{key}")))
-            .flex_none()
-            .w(design::font_w_px(cx, cell_w))
-            .items_center()
-            .gap(design::ui_px(cx, 4.0))
-            // The name rides each part rather than the cell: the preview's shield blocks the
-            // pointer for whatever lies under it, the cell included, so a tooltip on the cell
-            // would never open over the picture.
-            .child(
-                div()
-                    .id(SharedString::from(format!("lite-select-{key}")))
-                    .flex_none()
-                    .tooltip(crate::panels::common::text_tooltip(name))
-                    .child(selector),
+        let name_cell = div()
+            .id(SharedString::from(format!("lite-name-{key}")))
+            .w_full()
+            .truncate()
+            .text_size(design::t_body(cx))
+            .text_color(rgb(p.text));
+        // A truncated name keeps its full text on hover; a name that fits says it twice, which is
+        // harmless and cheaper than measuring every label to decide.
+        let name_cell = if present {
+            self.lite_reveal_on_activate(
+                name_cell
+                    .cursor_pointer()
+                    .tab_index(0)
+                    .hover(move |s| s.text_color(rgb(p.accent)))
+                    .focus(move |s| s.text_color(rgb(p.accent))),
+                control,
+                cx,
             )
-            .child(picture)
-            .into_any_element()
+        } else {
+            name_cell
+        }
+        .tooltip(crate::panels::common::text_tooltip(name.clone()))
+        .child(name);
+        lite_columns(check, name_cell.into_any_element(), picture, cx)
     }
 
-    /// The cell's selector: a checkbox for a control Lite shows or hides, a stepper for a count.
-    fn lite_selector(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
+    /// Make `el` reveal `control` on a click, or on Enter / Space while it holds the focus.
+    fn lite_reveal_on_activate(
+        &self,
+        el: Stateful<Div>,
+        control: LiteControl,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let key_view = cx.entity();
+        let click_view = cx.entity();
+        el.on_key_down(move |ev: &KeyDownEvent, window, app| {
+            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                app.stop_propagation();
+                key_view.update(app, |this, cx| this.lite_show(control, window, cx));
+            }
+        })
+        .on_click(move |_, window, app| {
+            click_view.update(app, |this, cx| this.lite_show(control, window, cx));
+        })
+    }
+
+    /// The checkbox of a control Lite shows or hides.
+    fn lite_check(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> MoonCheckbox {
+        let backend = self.backend.clone();
+        let key = control.key();
+        let default = control.lite_default();
+        MoonCheckbox::new(SharedString::from(format!("lite-check-{key}")))
+            .checked(cfg.shows(key, default))
+            .on_change(move |value, _window, app| {
+                let shown = *value;
+                backend.update(app, |b, cx| {
+                    b.edit_lite(|c| c.set_shown(key, default, shown), cx)
+                });
+            })
+    }
+
+    /// The stepper of a numbered strip: how many of its buttons Lite shows.
+    fn lite_stepper(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
         let backend = self.backend.clone();
         let key = control.key();
         match control.kind() {
-            LiteKind::Toggle => {
-                let default = control.lite_default();
-                MoonCheckbox::new(SharedString::from(format!("lite-check-{key}")))
-                    .checked(cfg.shows(key, default))
-                    .on_change(move |value, _window, app| {
-                        let shown = *value;
-                        backend.update(app, |b, cx| {
-                            b.edit_lite(|c| c.set_shown(key, default, shown), cx)
-                        });
-                    })
-                    .into_any_element()
-            }
+            // A toggle has no count; the caller only asks for a counted strip.
+            LiteKind::Toggle => div().into_any_element(),
             LiteKind::Count { min, max } => {
                 let value = match control {
                     LiteControl::SellButtons => cfg.sell_buttons(),
@@ -302,4 +333,53 @@ impl Shell {
             }
         }
     }
+}
+
+/// Lay one half of a row out in the three fixed columns, the same widths in every section.
+fn lite_columns(check: AnyElement, name: AnyElement, preview: AnyElement, cx: &App) -> AnyElement {
+    h_flex()
+        .flex_none()
+        .w(design::font_w_px(cx, HALF_W))
+        .min_h(px(
+            design::action_control_h_value(cx) + 2.0 * design::ui_value(cx, ROW_PAD_Y)
+        ))
+        .items_center()
+        .gap(design::font_w_px(cx, COL_GAP))
+        .px(design::font_w_px(cx, COL_GAP))
+        .child(
+            div()
+                .flex_none()
+                .w(design::font_w_px(cx, CHECK_W))
+                .flex()
+                .justify_center()
+                .child(check),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(design::font_w_px(cx, NAME_W))
+                .min_w_0()
+                .overflow_hidden()
+                .child(name),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(design::font_w_px(cx, PREVIEW_W))
+                .h(px(design::action_control_h_value(cx)))
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .child(preview),
+        )
+        .into_any_element()
+}
+
+/// The empty right half of a section's last row when the section lists an odd number of controls:
+/// the same width, so the vertical rule and the row line run the full table.
+fn lite_empty_half(cx: &App) -> AnyElement {
+    div()
+        .flex_none()
+        .w(design::font_w_px(cx, HALF_W))
+        .into_any_element()
 }

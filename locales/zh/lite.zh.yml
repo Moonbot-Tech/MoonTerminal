@@ -1,11 +1,12 @@
-# Lite mode: the header gear's Controls display popup and the Full/Lite switch inside it.
+# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 lite.lite: "精简"
 lite.switch_tip: "完整模式显示主窗口的所有控件。精简模式只显示下面勾选的控件，适合新手。"
-lite.gear_tip: "精简模式及其显示的控件"
+lite.button_tip_full: "完整：显示所有控件。设置精简模式"
+lite.button_tip_lite: "精简：部分控件已隐藏。选择要显示的内容"
 lite.title: "控件显示"
-lite.hint: "勾选精简模式要显示的内容；点击图片可查看控件位置。悬停可查看名称。完整模式显示全部。"
+lite.hint: "勾选精简模式要显示的内容；点击名称或图片可查看控件位置。完整模式显示全部。"
 lite.section.header: "标题栏"
 lite.section.toolbar: "交易栏"
 lite.section.chart_strip: "图表栏"

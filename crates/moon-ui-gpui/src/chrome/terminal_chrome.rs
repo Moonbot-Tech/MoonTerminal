@@ -375,7 +375,7 @@ pub fn header(
         // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
         // strategy buttons measure (#1191).
         .children(update_button::update_cluster(&updater, p, cx))
-        // Ambient readouts are right-aligned: rate ticker, sleep, clock, the Lite gear, then the
+        // Ambient readouts are right-aligned: rate ticker, sleep, clock, the Lite button, then the
         // window controls.
         .child(
             design::chrome_section(cx)
@@ -435,7 +435,7 @@ fn scoped_readouts(
 ///
 /// ONE answer for the header that draws them and for `shell::ticker`, which positions the ticker
 /// popup by hand-summing everything that stands to the ticker's right: split, the popup would open
-/// under the wrong element the moment Lite hid the clock or the sleep cluster. The Lite gear after
+/// under the wrong element the moment Lite hid the clock or the sleep cluster. The Lite button after
 /// them is always drawn, so it needs no field here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AmbientShown {
@@ -463,7 +463,7 @@ impl AmbientShown {
     }
 }
 
-/// The header's right-hand readouts — rate ticker, sleep cluster, clock, Lite gear — with one rule
+/// The header's right-hand readouts — rate ticker, sleep cluster, clock, Lite button — with one rule
 /// between each pair that is drawn, and none before the first or after the last.
 ///
 /// A divider belongs BETWEEN two drawn readouts rather than to either of them: with each readout
@@ -555,10 +555,11 @@ fn ambient_readouts(
             cx,
         ));
     }
-    // The Lite gear closes the row: always drawn, at a fixed square width that the ticker popup's
-    // offset counts (`chrome::lite::header_lite_gear_width`).
+    // The Lite button (an eye) closes the row: always drawn, at a fixed square width that the
+    // ticker popup's offset counts (`chrome::lite::header_lite_gear_width`).
     readouts.push(crate::chrome::lite::header_lite_gear(
         shell,
+        lite.is_lite(),
         lite_settings_open,
         lite_settings_content,
     ));

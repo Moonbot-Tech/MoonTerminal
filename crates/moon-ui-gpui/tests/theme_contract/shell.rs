@@ -243,10 +243,10 @@ fn header_ticker_popup_accounts_for_the_clock_beside_it() {
         "ticker.rs positions its popup from the window edge, so it must account for the clock's \
          measured width — see terminal_chrome's header cluster order"
     );
-    // The Lite gear closes the same cluster on every frame, so its width is in the sum too.
+    // The Lite button closes the same cluster on every frame, so its width is in the sum too.
     assert!(
         text.contains("header_lite_gear_width"),
-        "ticker.rs must account for the always-drawn Lite gear at the right end of the header"
+        "ticker.rs must account for the always-drawn Lite button at the right end of the header"
     );
 
     // And the measurement must still agree with what the FULL clock draws. Asserting on the call

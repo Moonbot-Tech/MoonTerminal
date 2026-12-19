@@ -1,11 +1,12 @@
-# Lite mode: the header gear's Controls display popup and the Full/Lite switch inside it.
+# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 lite.lite: "Sade"
 lite.switch_tip: "Tam, ana pencerenin tüm kontrollerini gösterir. Sade yalnızca aşağıda işaretlenenleri gösterir, yeni başlayanlar için."
-lite.gear_tip: "Sade mod ve gösterdiği kontroller"
+lite.button_tip_full: "Tam: tüm kontroller görünür. Sade modu ayarla"
+lite.button_tip_lite: "Sade: bazı kontroller gizli. Neyin görüneceğini seç"
 lite.title: "Kontrollerin görünümü"
-lite.hint: "Sade modun göstereceklerini işaretleyin; kontrolün yerini görmek için resmine tıklayın. Adı için üzerine gelin. Tam modda her şey görünür."
+lite.hint: "Sade modun göstereceklerini işaretleyin; kontrolün yerini görmek için adına ya da resmine tıklayın. Tam modda her şey görünür."
 lite.section.header: "Başlık"
 lite.section.toolbar: "İşlem çubuğu"
 lite.section.chart_strip: "Grafik şeridi"

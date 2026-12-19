@@ -1,11 +1,12 @@
-# Lite mode: the header gear's Controls display popup and the Full/Lite switch inside it.
+# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 lite.lite: "Lite"
 lite.switch_tip: "Full shows every control of the main window. Lite shows only the ones ticked below, for newcomers."
-lite.gear_tip: "Lite mode and which controls it shows"
+lite.button_tip_full: "Full: every control is shown. Set up Lite mode"
+lite.button_tip_lite: "Lite: some controls are hidden. Choose what to show"
 lite.title: "Controls display"
-lite.hint: "Tick what Lite mode shows; click a picture to see where the control is. Hover for its name. Full shows everything."
+lite.hint: "Tick what Lite mode shows; click a name or a picture to see where the control is. Full shows everything."
 lite.section.header: "Header"
 lite.section.toolbar: "Trading bar"
 lite.section.chart_strip: "Chart strip"

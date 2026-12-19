@@ -14,7 +14,7 @@ use crate::chrome::lite::{self, LiteControl, LiteView};
 use crate::controls;
 
 impl Shell {
-    /// Handle `MoonPopover::on_open_change` for the header's Lite gear.
+    /// Handle `MoonPopover::on_open_change` for the header's Lite button (the eye).
     ///
     /// Args:
     ///     open: Requested open state.

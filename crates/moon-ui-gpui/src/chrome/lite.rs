@@ -60,7 +60,10 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::config::LiteCfg;
 use moon_core::config::lite::{SELL_BUTTONS_MAX, SIZE_BUTTONS_MAX};
-use moon_ui::{MoonInputState, MoonPalette, MoonPopoverPlacement, MoonToggle, MoonToggleLabelSide};
+use moon_ui::{
+    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonInputState, MoonPalette,
+    MoonPopoverPlacement, MoonToggle, MoonToggleLabelSide,
+};
 use rust_i18n::t;
 
 use crate::shell::Shell;
@@ -359,7 +362,7 @@ impl LiteControl {
     /// What Lite never hides is not in the registry at all, so no stored choice can address it and
     /// the popup has no row for it: the developer's list — the core selector a newcomer trades on,
     /// the emulator/real tag that says whether it trades real money, and the stop loss ("the stop
-    /// is always there") — plus the logo, the Lite gear, the update button and the window buttons.
+    /// is always there") — plus the logo, the Lite button, the update button and the window buttons.
     /// The order-size strip is listed, but as a count that never drops below one.
     pub(crate) fn kind(self) -> LiteKind {
         match self {
@@ -438,10 +441,6 @@ pub(crate) struct LitePreviewCtx<'a> {
     pub backend: &'a Entity<Backend>,
     /// The popup's Shell, for builders whose real control takes one.
     pub shell: Entity<Shell>,
-    /// Shell's order-size editor state, which the strip builder takes but a preview never opens.
-    pub size_input: &'a Entity<MoonInputState>,
-    /// Shell's sell-preset editor state, likewise never opened by a preview.
-    pub sell_input: &'a Entity<MoonInputState>,
     /// A never-focused input state for the market-search picture.
     pub search_input: &'a Entity<MoonInputState>,
     /// The toolbar's exchange MAX readout for the current target.
@@ -483,6 +482,11 @@ impl LiteView {
             reveal: reveal_in(window, cx).map(|r| (r.controls, r.at)),
             pinned: 0,
         }
+    }
+
+    /// Whether Lite is on this frame (`false` is Full).
+    pub(crate) fn is_lite(&self) -> bool {
+        self.cfg.is_some()
     }
 
     /// Draw `control` this frame whatever Lite says, because a popup of its is open.
@@ -555,10 +559,12 @@ impl LiteView {
     }
 }
 
-/// Rendered width of the header's Lite gear, for `shell::ticker`'s hand-summed popup offset.
+/// Rendered width of the header's Lite button, for `shell::ticker`'s hand-summed popup offset.
 ///
-/// `popup_gear_trigger` is icon-only at the control tier: square, its width IS its height — the
-/// same term `chrome::quiet::header_quiet_width` counts for the sleep gear.
+/// The button is an icon-only MoonButton at the control tier ([`header_lite_gear`]): square, its
+/// width IS its height — the same term `chrome::quiet::header_quiet_width` counts for the sleep
+/// gear. The name keeps "gear" from the button's first face; `shell::ticker` and the theme contract
+/// call it by that name.
 ///
 /// Args:
 ///     cx: Application context used to read the active UI scale.
@@ -566,43 +572,60 @@ pub(crate) fn header_lite_gear_width(cx: &App) -> f32 {
     design::action_control_h_value(cx)
 }
 
-/// The header's bare ⚙ that opens the "Controls display" popup, the rightmost readout.
+/// The header's bare eye button that opens the "Controls display" popup, the rightmost readout.
 ///
-/// No label and no switch: the Full/Lite switch lives inside the popup ([`lite_mode_toggle`]). It
-/// is not a registry control and no window width drops it, because it is the one way back out of
-/// Lite. The popup hangs from the gear's right edge (`BottomEnd`), so at the right end of the
-/// header it opens leftward onto the window; the open state lives on Shell and the content is
-/// built only while it is open.
+/// The eye is open while Full shows everything and crossed out while Lite hides controls, and the
+/// tooltip names the mode; no label and no switch — the Full/Lite switch lives inside the popup
+/// ([`lite_mode_toggle`]). It is not a registry control and no window width drops it, because it is
+/// the one way back out of Lite. It is drawn by the header, which Shell repaints on every Lite
+/// change (`Shell::on_lite_bus`), so a mode switch redraws it and nothing else does. The popup hangs
+/// from the button's right edge (`BottomEnd`), so at the right end of the header it opens leftward
+/// onto the window; the open state lives on Shell and the content is built only while it is open.
 ///
 /// Args:
 ///     shell: Shell holding the popup's open state.
+///     lite: Whether Lite is on this frame ([`LiteView::is_lite`]).
 ///     open: Whether the popup is open.
 ///     content: Lazily built popup content, present only while `open`.
 ///
 /// Returns:
-///     The gear with its popover.
+///     The button with its popover.
 pub(crate) fn header_lite_gear(
     shell: Entity<Shell>,
+    lite: bool,
     open: bool,
     content: Option<AnyElement>,
 ) -> AnyElement {
+    let (icon, tip) = if lite {
+        ("icons/eye-off.svg", t!("lite.button_tip_lite"))
+    } else {
+        ("icons/eye.svg", t!("lite.button_tip_full"))
+    };
+    // Built like `panels::common::popup_gear_trigger` — Ghost at rest, Blue and selected while its
+    // popup is open — with the mode's eye in place of the gear.
+    let trigger = MoonButton::new("header-lite-gear")
+        .leading_icon(MoonButtonIconSlot::new(icon))
+        .tooltip(tip.to_string())
+        .variant(if open {
+            MoonButtonVariant::Blue
+        } else {
+            MoonButtonVariant::Ghost
+        })
+        .selected(open)
+        .render();
     crate::chrome::terminal_chrome::header_gear_popover(
         "header-lite-gear",
         MoonPopoverPlacement::BottomEnd,
         crate::shell::lite_popup::CONTENT_W,
         open,
         content,
-        crate::panels::common::popup_gear_trigger(
-            "header-lite-gear",
-            t!("lite.gear_tip").to_string(),
-            open,
-        ),
+        trigger,
         move |open, window, cx| {
             shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx));
         },
     )
-    // The mode switch, checkboxes, steppers and pictures live inside; only a picture, ✕, the gear
-    // and an outside click close it.
+    // The mode switch, checkboxes, steppers, names and pictures live inside; only a name or a
+    // picture, ✕, the button and an outside click close it.
     .close_on_content_click(false)
     .into_any_element()
 }

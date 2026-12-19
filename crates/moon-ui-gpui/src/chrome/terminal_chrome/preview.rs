@@ -58,7 +58,8 @@ pub(crate) fn lite_preview(
             ticker_readout(
                 group.to_string(),
                 backend.read(cx).header_ticker(),
-                true,
+                // The price alone: the popup's preview column has no room for the deltas.
+                false,
                 backend,
                 shell,
                 p,

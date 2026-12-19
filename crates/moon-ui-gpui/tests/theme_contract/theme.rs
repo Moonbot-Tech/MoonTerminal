@@ -365,7 +365,7 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "shell/quiet_popup.rs",
             r#".id("quiet-settings-popup")"#,
         ),
-        // The header's Lite gear: declared in `chrome/lite.rs` with the Full/Lite switch it holds,
+        // The header's Lite button: declared in `chrome/lite.rs` with the Full/Lite switch it holds,
         // built on Shell because its live previews call builders that take Shell's own entities.
         (
             "chrome/lite.rs",

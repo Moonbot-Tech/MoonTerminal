@@ -35,7 +35,6 @@ pub(crate) fn lite_preview(
             RowState::read(b, group, display_core, manual_core),
         )
     };
-    let lite_cfg = backend.read(cx).lite_cfg();
     let roles = design::theme_installs_roles(cx);
     match control {
         LiteControl::OwnTrade => own_trade_toggle(
@@ -44,48 +43,6 @@ pub(crate) fn lite_preview(
             backend,
             roles,
         ),
-        LiteControl::SizeButtons => {
-            // The count Lite WILL show, not the six Full shows: the stepper beside this preview
-            // edits exactly that number.
-            let cells = strips::FittedCells::fit(
-                cx,
-                strips::size_labels(state.size_values),
-                lite_cfg.size_buttons(),
-            );
-            Some(
-                size_strip(
-                    &cells,
-                    state.size_sel,
-                    None,
-                    ctx.size_input,
-                    backend.clone(),
-                    Some(group.to_string()),
-                    SIZE_UNIT,
-                )
-                .into_any_element(),
-            )
-        }
-        LiteControl::SellButtons => {
-            // Zero buttons draws nothing on the row; the preview still shows what the first one
-            // would look like, faded, so the stepper has something to grow.
-            let count = lite_cfg.sell_buttons();
-            let cells =
-                strips::FittedCells::fit(cx, strips::sell_labels(state.sell_pcts), count.max(1));
-            let strip = sell_strip(
-                &cells,
-                state.sell_slot.filter(|_| !state.manual_on),
-                None,
-                ctx.sell_input,
-                backend.clone(),
-                Some(group.to_string()),
-            );
-            Some(
-                div()
-                    .when(count == 0, |d| d.opacity(0.4))
-                    .child(strip)
-                    .into_any_element(),
-            )
-        }
         LiteControl::Leverage => {
             let lev_present = state.lev_value.is_some();
             let available = TradeMetric::Lev.available_with(
