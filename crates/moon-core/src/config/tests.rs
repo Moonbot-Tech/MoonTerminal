@@ -394,3 +394,128 @@ fn obsidian_chart_theme_reads_and_writes_its_own_table() {
         "the light table must stay untouched"
     );
 }
+
+/// A config with one core in the window group `default`, the group every core of a fresh profile
+/// joins, and no group row yet unless the caller keeps the one the builder materializes.
+fn one_core_in_the_default_group() -> AppConfig {
+    AppConfig::build_plaintext_config(
+        None,
+        ChartThemeSet::default(),
+        OrdersStyleSet::default(),
+        BadgesConfig::default(),
+        vec![(1, "first".to_string())],
+        "default".to_string(),
+        "BTCUSDT".to_string(),
+        "first".to_string(),
+        true,
+        super::schema::SettingsFile::default(),
+        false,
+    )
+}
+
+/// Protects established profiles: a `settings.toml` written before the newcomer exit existed
+/// omits the flag and must read as "not pending", so a later group row stays neutral — no stop
+/// switched on by an update.
+#[test]
+fn an_old_settings_file_never_gets_the_newcomer_exit() {
+    let old: super::schema::SettingsFile =
+        toml::from_str("version = 17\nnext_uid = 4\n").expect("an old settings file parses");
+    assert!(!old.newcomer_exit_pending);
+
+    let mut config = one_core_in_the_default_group();
+    assert!(!config.newcomer_exit_pending);
+    config.groups.clear();
+    config.prepare_save().expect("save prepares");
+    assert_eq!(
+        config.group("default").trade.exit,
+        super::GroupExitSettings::default()
+    );
+}
+
+/// Protects the newcomer seed across what a fresh profile does before its first core: a save with
+/// no core (the connect wizard's language or theme pick) prunes every group row, and a restart
+/// reads only `settings.toml` — the flag must survive both, and a group read meanwhile shows the
+/// newcomer exit.
+#[test]
+fn the_newcomer_exit_stays_pending_until_the_first_core() {
+    let mut config = AppConfig::blank(None);
+    config.newcomer_exit_pending = true;
+    config.prepare_save().expect("a coreless save prepares");
+    assert!(config.newcomer_exit_pending, "no core yet: still pending");
+    assert_eq!(
+        config.group("default").trade.exit,
+        super::GroupExitSettings::newcomer()
+    );
+
+    let (_, settings) = config.split_files();
+    let text = toml::to_string(&settings).expect("settings serialize");
+    let back: super::schema::SettingsFile = toml::from_str(&text).expect("settings parse back");
+    assert!(
+        back.newcomer_exit_pending,
+        "a restart still finds it pending"
+    );
+}
+
+/// Protects the hand-over: the first save with a core writes the newcomer exit into that core's
+/// group row — whether the row was made by this save or already made, neutral, by the Settings
+/// draft — and only then clears the flag, so a group added later is neutral. An exit the trader
+/// already set is left alone.
+#[test]
+fn the_first_core_gets_the_newcomer_exit_and_the_flag_clears() {
+    for keep_draft_row in [false, true] {
+        let mut config = one_core_in_the_default_group();
+        if !keep_draft_row {
+            config.groups.clear();
+        }
+        config.newcomer_exit_pending = true;
+        config.prepare_save().expect("save prepares");
+        let exit = config
+            .group_ref("default")
+            .expect("the core's group row is stored")
+            .trade
+            .exit;
+        assert!(exit.stop_loss_enabled);
+        assert_eq!(exit.stop_loss_pct, -2.0);
+        assert_eq!(exit.fixed_sell_pcts, [1.0, 3.0, 5.0, 10.0, 20.0, 30.0]);
+        assert!(!config.newcomer_exit_pending);
+        assert_eq!(
+            config.group("later").trade.exit,
+            super::GroupExitSettings::default()
+        );
+    }
+
+    let mut chosen = one_core_in_the_default_group();
+    chosen.groups[0].trade.exit.stop_loss_pct = -7.0;
+    let before = chosen.groups[0].trade.exit;
+    chosen.newcomer_exit_pending = true;
+    chosen.prepare_save().expect("save prepares");
+    assert_eq!(chosen.groups[0].trade.exit, before);
+    assert!(!chosen.newcomer_exit_pending);
+}
+
+/// Protects the "one group" rule: a first save that brings cores in two groups (an import) gives
+/// the newcomer exit only to the first core's group; the other group stays neutral.
+#[test]
+fn only_the_first_cores_group_gets_the_newcomer_exit() {
+    let mut config = one_core_in_the_default_group();
+    let mut second = config.servers[0].clone();
+    second.uid = 2;
+    second.id = 2;
+    second.name = "second".to_string();
+    second.group = "other".to_string();
+    second.key = super::Secret::default();
+    config.servers.push(second);
+    config.groups.clear();
+    config.newcomer_exit_pending = true;
+    config.prepare_save().expect("save prepares");
+
+    let exit_of = |name: &str| {
+        config
+            .group_ref(name)
+            .expect("every core's group row is stored")
+            .trade
+            .exit
+    };
+    assert_eq!(exit_of("default"), super::GroupExitSettings::newcomer());
+    assert_eq!(exit_of("other"), super::GroupExitSettings::default());
+}

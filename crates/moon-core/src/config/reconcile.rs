@@ -83,6 +83,8 @@ pub struct Merged {
     /// Telegram credentials and preferences from the encrypted aggregate.
     /// The token is not compared or copied here.
     pub telegram: TelegramConfig,
+    /// Whether the newcomer exit is still to be written (`SettingsFile::newcomer_exit_pending`).
+    pub newcomer_exit_pending: bool,
 }
 
 /// Merge server secrets and settings into runtime server records.
@@ -119,6 +121,11 @@ pub fn merge(sf: ServersFile, meta: SettingsFile, uid_floor: Option<u64>) -> Mer
     let confirm_quit = meta.confirm_quit;
     let ai_access = meta.ai_access;
     let hotkeys = meta.hotkeys;
+    // Pending only while no core exists: the in-app flow clears the flag on the first save that
+    // has a core, in the same pair write that stores the core. A settings.toml that says pending
+    // next to a servers.enc WITH cores is a mismatched pair (a copied or partly restored file) on a
+    // profile that is not new, and must never switch a stop on for it.
+    let newcomer_exit_pending = meta.newcomer_exit_pending && sf.servers.is_empty();
     let mut telegram = sf.telegram;
     dirty |= telegram.adopt_legacy_owner();
     let mut groups = meta.groups.clone();
@@ -168,6 +175,7 @@ pub fn merge(sf: ServersFile, meta: SettingsFile, uid_floor: Option<u64>) -> Mer
         dirty,
         chart_core_remap_needed,
         telegram,
+        newcomer_exit_pending,
     }
 }
 
@@ -338,6 +346,9 @@ pub fn split(
         number_notation,
         confirm_quit,
         ai_access: ai_access.clone(),
+        // Not a split argument: only `AppConfig::split_files` knows it, and sets it there; the
+        // structural signature compares settings without it, as it should.
+        newcomer_exit_pending: false,
         next_uid,
         servers: servers
             .iter()

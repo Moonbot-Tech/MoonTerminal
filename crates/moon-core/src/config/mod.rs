@@ -301,6 +301,11 @@ pub fn ensure_server_group_configs(
 pub struct AppConfig {
     pub servers: Vec<ServerConfig>,
     pub groups: Vec<GroupConfig>,
+    /// The newcomer exit is still to be written into the first core's group row
+    /// (`schema::SettingsFile::newcomer_exit_pending`). While set, a group row this config makes
+    /// up carries `GroupExitSettings::newcomer`; [`Self::prepare_save`] writes it and clears the
+    /// flag on the first save that has a core.
+    pub newcomer_exit_pending: bool,
     /// User-saved named sets of cores (settings.toml), applied from the shared core picker.
     ///
     /// Unrelated to [`Self::groups`], which is per-server-group trading state. These are a
@@ -410,6 +415,7 @@ impl AppConfig {
             next_uid: UidCounter::new(0, uid_floor),
             servers: Default::default(),
             groups: Default::default(),
+            newcomer_exit_pending: Default::default(),
             core_groups: Default::default(),
             language: Default::default(),
             market_mode: Default::default(),
@@ -532,6 +538,7 @@ impl AppConfig {
             let mut cfg = Self {
                 servers: merged.servers,
                 groups: merged.groups,
+                newcomer_exit_pending: merged.newcomer_exit_pending,
                 core_groups: merged.core_groups,
                 language: merged.language,
                 market_mode: merged.market_mode,
@@ -683,6 +690,11 @@ impl AppConfig {
             // Core files are absent, but settings.toml may still exist and be unreadable; this
             // branch must not overwrite it either.
             settings_unreadable,
+            // A brand-new profile starts with the newcomer exit still to be written, and a profile
+            // that has not reached its first core since keeps it pending: this branch is also the
+            // second launch of a newcomer who closed the terminal before adding a core, and
+            // `settings.toml` (written at first run or by a wizard look change) is what remembers.
+            newcomer_exit_pending: first_run || meta.newcomer_exit_pending,
             ..Self::blank(uid_floor)
         };
         if first_run {
@@ -884,6 +896,8 @@ impl AppConfig {
         let mut config = Self {
             servers,
             groups: Vec::new(),
+            // The plaintext environment (fixture, bench, FireTest) is not a newcomer's profile.
+            newcomer_exit_pending: false,
             core_groups: Vec::new(),
             language: settings.language,
             market_mode: settings.market_mode,
@@ -990,6 +1004,7 @@ impl AppConfig {
         }
         reconcile::ensure_uids(&mut self.servers, &mut self.next_uid);
         ensure_server_group_configs(&self.servers, &mut self.groups);
+        self.write_newcomer_exit();
         self.prune_orphan_groups();
         // Sanitize on the way OUT as well as on the way in: every settings persistence path
         // funnels through this write, so the file cannot retain a shape the loader would repair.
@@ -1034,7 +1049,7 @@ impl AppConfig {
     /// settings write, so the settings a first run leaves behind cannot drift from what a full
     /// save would have written for the same config.
     fn split_files(&self) -> (schema::ServersFile, schema::SettingsFile) {
-        reconcile::split(
+        let (servers, mut settings) = reconcile::split(
             &self.servers,
             &self.groups,
             &self.core_groups,
@@ -1059,7 +1074,9 @@ impl AppConfig {
             &self.ai_access,
             self.next_uid.get(),
             self.telegram.clone(),
-        )
+        );
+        settings.newcomer_exit_pending = self.newcomer_exit_pending;
+        (servers, settings)
     }
 
     /// The uid a first core is issued on a freshly loaded, never-used installation.
@@ -1208,7 +1225,58 @@ impl AppConfig {
     pub fn group(&self, name: &str) -> GroupConfig {
         self.group_ref(name)
             .cloned()
-            .unwrap_or_else(|| GroupConfig::new(name))
+            .unwrap_or_else(|| self.new_group_row(name))
+    }
+
+    /// The exit of a group this config does not store yet: the newcomer exit while
+    /// [`Self::newcomer_exit_pending`] is set, the neutral [`GroupExitSettings::default`] otherwise.
+    ///
+    /// The same rule [`Self::group`] applies to the whole row, for a reader that wants only the
+    /// exit without building a row — the toolbar of a fresh profile before its first core, which
+    /// then shows the exit that first core's group will be written with.
+    pub fn unstored_group_exit(&self) -> GroupExitSettings {
+        if self.newcomer_exit_pending {
+            GroupExitSettings::newcomer()
+        } else {
+            GroupExitSettings::default()
+        }
+    }
+
+    /// A group row this config makes up for a group it does not store: the newcomer exit while
+    /// [`Self::newcomer_exit_pending`] is set, the neutral [`GroupConfig::new`] otherwise.
+    fn new_group_row(&self, name: &str) -> GroupConfig {
+        if self.newcomer_exit_pending {
+            GroupConfig::newcomer(name)
+        } else {
+            GroupConfig::new(name)
+        }
+    }
+
+    /// Give the first core's group the newcomer exit, then stop: the step of [`Self::prepare_save`]
+    /// that consumes [`Self::newcomer_exit_pending`].
+    ///
+    /// Runs on the first save that has a core, after `ensure_server_group_configs` made a row for
+    /// every core's group and before the flag clears, so the row that survives the save is the
+    /// one with the newcomer exit. Only the group of the first core in the list gets it — one
+    /// group, whatever else the same save brings in (several cores of an import in other groups
+    /// stay neutral). The row is given it only while its exit is still untouched (equal to
+    /// [`GroupExitSettings::default`]): the Settings draft and the loader make rows with the
+    /// neutral exit, and anything else is a choice the trader already made.
+    fn write_newcomer_exit(&mut self) {
+        if !self.newcomer_exit_pending {
+            return;
+        }
+        let Some(first_group) = self.servers.first().map(|s| s.group.clone()) else {
+            return;
+        };
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|g| g.name == first_group && g.trade.exit == GroupExitSettings::default())
+        {
+            group.trade.exit = GroupExitSettings::newcomer();
+        }
+        self.newcomer_exit_pending = false;
     }
 
     /// Return mutable group properties, inserting safe defaults when the group is not persisted yet.
@@ -1216,7 +1284,8 @@ impl AppConfig {
         if let Some(index) = self.groups.iter().position(|group| group.name == name) {
             return &mut self.groups[index];
         }
-        self.groups.push(GroupConfig::new(name));
+        let row = self.new_group_row(name);
+        self.groups.push(row);
         self.groups
             .last_mut()
             .expect("a group was inserted immediately before lookup")

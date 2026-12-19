@@ -766,6 +766,7 @@ fn settings_dirty_signature_covers_or_explicitly_excludes_every_config_field() {
         "next_uid",
         "settings_unreadable",
         "chart_core_remap_needed",
+        "newcomer_exit_pending",
         "ai_access",
     ];
     let fields = blank

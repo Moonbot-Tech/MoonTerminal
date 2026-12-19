@@ -465,6 +465,18 @@ pub struct SettingsFile {
     /// this build cannot read is "off" too, never a guess at what it meant to grant.
     #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
     pub ai_access: AiAccessConfig,
+    /// A brand-new profile whose first window group has not been written with the newcomer exit
+    /// yet (`GroupExitSettings::newcomer`: the stop loss on at −2 %, S1-S6 at 1/3/5/10/20/30 %).
+    ///
+    /// Set only by the first-run load and cleared by the first save that has a core, after that
+    /// save gave the core's group row the newcomer exit (`AppConfig::prepare_save`). Persisted
+    /// because a group row cannot carry the seed by itself: a save with no core prunes every group
+    /// row, and a profile closed before its first core must still get it on the next launch.
+    ///
+    /// No schema bump: an older file omits it and reads `false` — an established profile never
+    /// receives the newcomer exit — and a value that is not a bool reads `false` too.
+    #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
+    pub newcomer_exit_pending: bool,
     /// Next uid to issue, persisted so deleted identities are not reused.
     ///
     /// Zero falls back to one past the highest surviving uid. This field is the only durable

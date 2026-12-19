@@ -180,3 +180,30 @@ fn a_wire_stop_loss_lands_on_the_cores_grid() {
         Some(-11.42)
     );
 }
+
+/// Protects the newcomer exit the developer specified (19.12): the stop loss ON at −2 % and S1-S6
+/// at 1/3/5/10/20/30 %, surviving the repair every loaded settings file goes through unchanged,
+/// and protects established profiles: `Default` (what a later group, an old settings file without
+/// an exit section and a repaired exit reach) stays without a stop and with zero presets.
+#[test]
+fn the_newcomer_exit_is_seeded_only_and_survives_repair() {
+    let mut trade = GroupConfig::newcomer("default").trade;
+    assert!(!trade.repair(), "the newcomer exit is already canonical");
+    assert!(trade.exit.stop_loss_enabled);
+    assert_eq!(trade.exit.stop_loss_pct, -2.0);
+    assert_eq!(
+        trade.exit.fixed_sell_pcts,
+        [1.0, 3.0, 5.0, 10.0, 20.0, 30.0]
+    );
+    assert_eq!(
+        GroupExitSettings::wire_stop_loss_pct(trade.exit.stop_loss_pct),
+        Some(-2.0),
+        "already on the core's 0.1 % grid"
+    );
+
+    let established = GroupConfig::new("default").trade.exit;
+    assert!(!established.stop_loss_enabled);
+    assert_eq!(established.stop_loss_pct, 0.0);
+    assert_eq!(established.fixed_sell_pcts, [0.0; 6]);
+    assert_eq!(GroupExitSettings::default(), established);
+}
