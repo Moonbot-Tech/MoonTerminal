@@ -491,6 +491,8 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "figstyle/mod.rs",
             "let mut rows = v_flex()",
         ),
+        // The newcomer tour's step popup, anchored in MoonUI Root's overlay slot.
+        ("tour/view.rs", "tour/view.rs", r#".id("tour-card")"#),
     ];
     // Every one of these is chrome `MoonPopover` already paints around the content. The `_`-suffixed
     // entries are the tailwind-style shorthands, which re-add the same padding by another spelling.

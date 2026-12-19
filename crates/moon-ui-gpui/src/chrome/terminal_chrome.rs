@@ -556,12 +556,17 @@ fn ambient_readouts(
         ));
     }
     // The Lite button (an eye) closes the row: always drawn, at a fixed square width that the
-    // ticker popup's offset counts (`chrome::lite::header_lite_gear_width`).
-    readouts.push(crate::chrome::lite::header_lite_gear(
-        shell,
-        lite.is_lite(),
-        lite_settings_open,
-        lite_settings_content,
+    // ticker popup's offset counts (`chrome::lite::header_lite_gear_width`). The tour's first step
+    // points at it; its frame is an overlay, so the width stays the same.
+    readouts.push(lite.mark_target(
+        crate::tour::TourTarget::Eye,
+        crate::chrome::lite::header_lite_gear(
+            shell,
+            lite.is_lite(),
+            lite_settings_open,
+            lite_settings_content,
+        ),
+        cx,
     ));
     let mut row: Vec<AnyElement> = Vec::with_capacity(readouts.len() * 2);
     for (index, readout) in readouts.into_iter().enumerate() {

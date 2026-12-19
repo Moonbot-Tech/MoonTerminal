@@ -1000,6 +1000,10 @@ pub struct WindowLayout {
     /// leniently: a malformed hand edit costs only this section, never the whole window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub lite: Option<crate::config::lite::LiteCfg>,
+    /// The newcomer tour's «Don't show again» (`tour::TourCfg`). `None` is a profile that never
+    /// ticked it, and the tour keeps starting by itself there. Read leniently, like `lite`.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub tour: Option<crate::config::tour::TourCfg>,
     /// Immediate Settings preferences for actual trade edges, keyed by platform and DEX.
     #[serde(default, deserialize_with = "de_lenient_map")]
     pub trade_sounds: HashMap<String, crate::config::trade_sounds::TradeSounds>,

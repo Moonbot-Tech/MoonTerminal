@@ -1,0 +1,37 @@
+use super::{Dir, STEPS, skip};
+
+/// Walking back past an absent first step turns forward instead of ending the tour: the operator
+/// came from a later step, which is still there.
+#[test]
+fn back_past_an_absent_first_step_turns_forward() {
+    assert_eq!(skip(0, Dir::Back, 10), Some((1, Dir::Forward)));
+    assert_eq!(skip(3, Dir::Back, 10), Some((2, Dir::Back)));
+}
+
+/// Skipping forward past the last step ends the tour rather than wrapping to the first.
+#[test]
+fn forward_past_the_last_step_ends_the_tour() {
+    assert_eq!(skip(9, Dir::Forward, 10), None);
+    assert_eq!(skip(0, Dir::Back, 1), None);
+}
+
+/// The step keys are data, not `t!` literals, so the locale contract cannot see them: a step that
+/// names a key missing from a language would draw the bare key there.
+#[test]
+fn every_step_key_is_in_every_language() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    for lang in ["ru", "en", "es", "uk", "tr", "pt", "vi", "zh"] {
+        let path = root.join(lang).join(format!("tour.{lang}.yml"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let keys: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.split_once(':').map(|(key, _)| key.trim()))
+            .collect();
+        for step in STEPS {
+            for key in [step.title, step.text] {
+                assert!(keys.contains(&key), "{lang}: missing {key}");
+            }
+        }
+    }
+}

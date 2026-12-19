@@ -742,11 +742,14 @@ pub(crate) fn open(
     let created = cx.open_window(opts, move |window, cx| {
         crate::window::windowing::configure_shell_clear_color(window, cx);
         let view = cx.new(|cx| ConnectWizardView::new(b.clone(), window, cx));
-        // The handle goes when the window does; an install it shows goes on in the backend.
+        // The handle goes when the window does; an install it shows goes on in the backend. The
+        // newcomer tour starts once the wizard is gone, whatever it ended with (`tour::auto_start`
+        // says when it does not).
         let release = b.clone();
         view.update(cx, |_, cx| {
             cx.on_release(move |_, app| {
                 release.update(app, |backend, _| backend.connect_wizard_window = None);
+                app.defer(move |cx| crate::tour::auto_start(release, owner, cx));
             })
             .detach();
         });

@@ -52,6 +52,7 @@ mod strategies;
 mod test_locale;
 #[cfg(test)]
 mod test_support;
+mod tour;
 mod trade_window;
 mod ui_session;
 // The UI scene capture, kept OUT of this repository: a tool that is not published, plus the

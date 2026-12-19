@@ -52,6 +52,7 @@ pub mod telegram_layout;
 pub mod telegram_menu;
 pub mod theme;
 pub mod theme_legacy;
+pub mod tour;
 pub mod trade_sounds;
 
 mod backup;

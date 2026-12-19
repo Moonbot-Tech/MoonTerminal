@@ -110,6 +110,8 @@ impl Shell {
             .child(v_flex().w_full().children(table))
         });
         let reset_backend = self.backend.clone();
+        let tour_backend = self.backend.clone();
+        let tour_shell = cx.entity();
         v_flex()
             .id("lite-settings-popup")
             // `w_full`: the popover owns the box width (`content_width_font(CONTENT_W)`), see the
@@ -147,18 +149,39 @@ impl Shell {
                     .children(sections),
             )
             .child(
-                h_flex().w_full().justify_end().child(
-                    MoonButton::new("lite-reset")
-                        .label(t!("lite.reset").to_string())
-                        .variant(MoonButtonVariant::Soft)
-                        .padding_x(12.0)
-                        .tooltip(t!("lite.reset_tip").to_string())
-                        .on_click(move |_, _window, app| {
-                            reset_backend
-                                .update(app, |b, cx| b.edit_lite(|c| c.reset_to_newcomer(), cx));
-                        })
-                        .render(),
-                ),
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(design::ui_px(cx, 6.0))
+                    // The newcomer tour again, from its first step, whatever its «Don't show
+                    // again» says: the popup closes so the tour's first step can point at the eye.
+                    .child(
+                        MoonButton::new("lite-tour")
+                            .label(t!("tour.start").to_string())
+                            .variant(MoonButtonVariant::Soft)
+                            .padding_x(12.0)
+                            .tooltip(t!("tour.start_tip").to_string())
+                            .on_click(move |_, window, app| {
+                                tour_shell.update(app, |shell, cx| {
+                                    shell.set_lite_settings_open(false, window, cx)
+                                });
+                                crate::tour::start(&tour_backend, window, app);
+                            })
+                            .render(),
+                    )
+                    .child(
+                        MoonButton::new("lite-reset")
+                            .label(t!("lite.reset").to_string())
+                            .variant(MoonButtonVariant::Soft)
+                            .padding_x(12.0)
+                            .tooltip(t!("lite.reset_tip").to_string())
+                            .on_click(move |_, _window, app| {
+                                reset_backend.update(app, |b, cx| {
+                                    b.edit_lite(|c| c.reset_to_newcomer(), cx)
+                                });
+                            })
+                            .render(),
+                    ),
             )
             .into_any_element()
     }

@@ -53,6 +53,14 @@
 //!
 //! A Lite configuration change notifies the same global's observers, which is how a flipped flag
 //! reaches exactly the views that observe it and nothing else (no backend notify).
+//!
+//! # The tour's hold
+//!
+//! The newcomer tour (`crate::tour`) points at one control per step for as long as the step is
+//! open. [`LiteView`] reads that hold ([`crate::tour::hold_in`]) with the reveal: a held control is
+//! drawn even when Lite hides it, and [`LiteView::mark_target`] frames it — the flash ring blinking
+//! for the flash, then lit steadily until the step moves on — and reports where it was painted. The
+//! tour publishes every step change on [`LiteBus`], so the same observers repaint.
 
 use std::time::{Duration, Instant};
 
@@ -67,6 +75,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use crate::shell::Shell;
+use crate::tour::{TourHold, TourTarget};
 use crate::{Backend, design};
 
 /// One screen strip of controls, a group in the popup.
@@ -468,6 +477,8 @@ pub(crate) struct LiteView {
     /// trigger on screen until it closes. Set by the owner before the frame is drawn
     /// ([`Self::pin`]).
     pinned: u64,
+    /// The control the newcomer tour points at in this window, if any (see "The tour's hold").
+    tour: Option<TourHold>,
 }
 
 impl LiteView {
@@ -483,6 +494,7 @@ impl LiteView {
             cfg: backend.layout.lite.as_ref().filter(|cfg| cfg.on).cloned(),
             reveal: reveal_in(window, cx).map(|r| (r.controls, r.at)),
             pinned: 0,
+            tour: crate::tour::hold_in(window, cx),
         }
     }
 
@@ -496,10 +508,18 @@ impl LiteView {
         self.pinned |= control.bit();
     }
 
+    /// Whether the newcomer tour's open step points at `control` in this window.
+    pub(crate) fn held(&self, control: LiteControl) -> bool {
+        self.tour
+            .as_ref()
+            .is_some_and(|hold| hold.target == TourTarget::Lite(control))
+    }
+
     /// Whether `control` is drawn in this frame.
     ///
     /// Full mode draws everything. Lite draws a control it shows, a control currently flashing
-    /// after a click on its picture in the popup, and a control whose popup is open.
+    /// after a click on its picture in the popup, a control whose popup is open, and the control
+    /// the tour's open step points at.
     pub(crate) fn shows(&self, control: LiteControl) -> bool {
         match control.kind() {
             LiteKind::Count { .. } => match control {
@@ -512,6 +532,7 @@ impl LiteView {
                     cfg.shows(control.key(), control.lite_default())
                         || self.flashing(control)
                         || self.pinned & control.bit() != 0
+                        || self.held(control)
                 }
             },
         }
@@ -526,9 +547,17 @@ impl LiteView {
     }
 
     /// Sell-preset buttons drawn this frame: all six in Full or while the strip flashes.
+    ///
+    /// A Lite set with no sell button at all also draws all six while the tour's step points at
+    /// the strip, so the step has something to point at; a set that shows some keeps its count.
     pub(crate) fn sell_buttons(&self) -> usize {
         match &self.cfg {
-            Some(cfg) if !self.flashing(LiteControl::SellButtons) => cfg.sell_buttons(),
+            Some(cfg)
+                if !self.flashing(LiteControl::SellButtons)
+                    && !(self.held(LiteControl::SellButtons) && cfg.sell_buttons() == 0) =>
+            {
+                cfg.sell_buttons()
+            }
             _ => SELL_BUTTONS_MAX,
         }
     }
@@ -540,10 +569,31 @@ impl LiteView {
         })
     }
 
-    /// Wrap a drawn control in its flash ring while it flashes; otherwise hand it back untouched.
+    /// Wrap a drawn control in its flash ring while it flashes, or in the tour's frame while the
+    /// tour's open step points at it ([`Self::mark_target`]); otherwise hand it back untouched.
     ///
     /// The ring is an absolutely positioned layer over the control, so flashing moves nothing.
     pub(crate) fn mark(&self, control: LiteControl, el: impl IntoElement, cx: &App) -> AnyElement {
+        self.mark_target(TourTarget::Lite(control), el, cx)
+    }
+
+    /// [`Self::mark`] for any control the tour can point at, a registry control or not.
+    ///
+    /// The control the tour's open step points at is framed by the tour ([`crate::tour::frame`]),
+    /// which also records where it was painted; otherwise a registry control flashes as
+    /// [`Self::mark`] describes, and anything else is handed back untouched.
+    pub(crate) fn mark_target(
+        &self,
+        target: TourTarget,
+        el: impl IntoElement,
+        cx: &App,
+    ) -> AnyElement {
+        if let Some(hold) = self.tour.as_ref().filter(|hold| hold.target == target) {
+            return crate::tour::frame(hold, el, cx);
+        }
+        let TourTarget::Lite(control) = target else {
+            return el.into_any_element();
+        };
         match self.reveal {
             Some((controls, at)) if controls & control.bit() != 0 => match flash_ring(at, cx) {
                 Some(ring) => div()
@@ -735,25 +785,29 @@ const BLINK: Duration = Duration::from_millis(200);
 /// The blinking ring drawn over a flashing control, or `None` once the flash is over.
 fn flash_ring(at: Instant, cx: &App) -> Option<Div> {
     let elapsed = at.elapsed();
-    if elapsed >= crate::pulse::FLASH {
-        return None;
-    }
-    let lit = (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2);
+    (elapsed < crate::pulse::FLASH).then(|| ring(blink_lit(elapsed), cx))
+}
+
+/// Whether the blink is in its lit phase `elapsed` after the flash started.
+pub(crate) fn blink_lit(elapsed: Duration) -> bool {
+    (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
+}
+
+/// The ring itself, lit or dimmed: an absolutely positioned layer the caller lays over a control.
+pub(crate) fn ring(lit: bool, cx: &App) -> Div {
     let p = MoonPalette::active(cx);
     let pad = design::ui_px(cx, 3.0);
-    Some(
-        div()
-            .absolute()
-            .top(-pad)
-            .left(-pad)
-            .right(-pad)
-            .bottom(-pad)
-            .rounded(design::r_button(cx))
-            .border_2()
-            .border_color(rgb(p.accent))
-            .bg(design::moon_alpha(p.accent, 0.18))
-            .when(!lit, |ring| ring.opacity(0.2)),
-    )
+    div()
+        .absolute()
+        .top(-pad)
+        .left(-pad)
+        .right(-pad)
+        .bottom(-pad)
+        .rounded(design::r_button(cx))
+        .border_2()
+        .border_color(rgb(p.accent))
+        .bg(design::moon_alpha(p.accent, 0.18))
+        .when(!lit, |ring| ring.opacity(0.2))
 }
 
 /// Which windows a reveal flashes in.
@@ -815,8 +869,18 @@ pub(crate) fn publish_change(cx: &mut App) {
 
 /// Start flashing `control` in `window`, replacing any reveal in flight.
 pub(crate) fn start_reveal(control: LiteControl, window: AnyWindowHandle, cx: &mut App) {
+    start_reveal_mask(control.bit(), window, cx);
+}
+
+/// Start a reveal of the `controls` mask ([`LiteControl::bit`] each) in `window`, replacing any in
+/// flight, and notify every observer.
+///
+/// An empty mask is a reveal that flashes no registry control but still drives the flash repaint
+/// of the window's Shell for its length: the tour pointing at a control outside the registry (the
+/// eye, the stop loss) blinks its own ring on those repaints.
+pub(crate) fn start_reveal_mask(controls: u64, window: AnyWindowHandle, cx: &mut App) {
     cx.default_global::<LiteBus>().reveal = Some(Reveal {
-        controls: control.bit(),
+        controls,
         scope: RevealScope::Window(window),
         at: Instant::now(),
     });
@@ -891,9 +955,9 @@ pub(crate) fn arm_reveal_repaint<T: 'static>(
 pub(crate) struct LiteHost {
     /// Whether a flash repaint chain is running (see [`arm_reveal_repaint`]).
     pub armed: bool,
-    /// Which of the view's controls the last notification found drawn, one bit each; `None`
-    /// until the first notification, which therefore always repaints.
-    shown: Option<u64>,
+    /// Which of the view's controls the last notification found drawn, and which of them the tour
+    /// held, one bit each; `None` until the first notification, which therefore always repaints.
+    shown: Option<(u64, u64)>,
 }
 
 impl LiteHost {
@@ -915,11 +979,16 @@ impl LiteHost {
         host: fn(&mut T) -> &mut LiteHost,
     ) {
         let view = LiteView::resolve(backend.read(cx), window, cx);
-        let shown = controls
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| view.shows(**c))
-            .fold(0u64, |mask, (bit, _)| mask | (1 << bit));
+        let mask_of = |pick: &dyn Fn(LiteControl) -> bool| {
+            controls
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| pick(**c))
+                .fold(0u64, |mask, (bit, _)| mask | (1 << bit))
+        };
+        // The hold counts apart from `shows`: a control the tour points at may be drawn already,
+        // and its frame still has to appear and go.
+        let shown = (mask_of(&|c| view.shows(c)), mask_of(&|c| view.held(c)));
         let flashing = controls.iter().any(|&control| view.flashing(control));
         if host(this).shown.replace(shown) != Some(shown) || flashing {
             cx.notify();
