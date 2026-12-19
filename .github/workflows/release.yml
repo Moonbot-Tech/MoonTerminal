@@ -1,7 +1,7 @@
 name: release
 
 # Publishes a GitHub Release with the terminal for Windows (.exe), macOS (.dmg) and x86_64 Linux
-# (one executable, MoonTerminal-linux-x86_64) — and the station's Linux binaries,
+# (one executable, MoonTerminal-linux-x86_64), MoonBotAI.exe for Classic and the station's Linux binaries,
 # moon-station-x86_64 and moon-station-aarch64 — from one exact canonical stable tag.
 # The build.yml workflow gates compilation and the test suite; THIS one ships the reviewed tagged
 # commit and verifies GitHub's published digests of the Windows, Linux and station binaries
@@ -121,11 +121,20 @@ jobs:
         run: bash .github/scripts/assert-only-moonui-moved.sh
       - name: Build release binary
         run: cargo build -p moon-ui-gpui --bin moonterminal --release --locked --target x86_64-pc-windows-msvc
+      - name: Build the Classic companion
+        run: cargo build -p moon-station --release --locked --target x86_64-pc-windows-msvc
       - name: Stage artifact
         shell: bash
         run: |
           mkdir -p dist
           cp target/x86_64-pc-windows-msvc/release/moonterminal.exe dist/MoonTerminal.exe
+          cp target/x86_64-pc-windows-msvc/release/moon-station.exe dist/MoonBotAI.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: station-windows
+          path: dist/MoonBotAI.exe
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -452,6 +461,7 @@ jobs:
             dist/windows/MoonTerminal.exe
             dist/macos/MoonTerminal.dmg
             dist/linux/MoonTerminal-linux-x86_64
+            dist/station/MoonBotAI.exe
             dist/station/moon-station-x86_64
             dist/station/moon-station-aarch64
       - name: Verify the draft Windows, Linux and station digests
