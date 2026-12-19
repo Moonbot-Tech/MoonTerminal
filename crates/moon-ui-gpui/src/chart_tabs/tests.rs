@@ -369,6 +369,13 @@ fn chart_settings_tooltips_reuse_popup_title_keys() {
             source.contains("strip_button_face(control) else"),
             "the {prefix} host must read its buttons' face from strip_button_face"
         );
+        // The loop's control list: a control dropped from it leaves its arm below as dead code and
+        // the button silently gone.
+        let looped = source
+            .split("for control in [")
+            .nth(1)
+            .and_then(|tail| tail.split("] {").next())
+            .unwrap_or_else(|| panic!("the {prefix} host has no popup button loop"));
         let closure = host_button_closure(source);
         assert!(
             closure.contains("t!(tip)") && !closure.contains("t!(\""),
@@ -377,6 +384,10 @@ fn chart_settings_tooltips_reuse_popup_title_keys() {
         for (control, id, popup) in routed {
             // The `match control` arm, up to the next arm: the button built there must be this
             // control's own, or its tooltip (from `control`) and open state (from `popup`) part ways.
+            assert!(
+                looped.contains(&format!("LiteControl::{control},")),
+                "the {prefix} host's button loop no longer lists {control}"
+            );
             let arm = source
                 .split(&format!("LiteControl::{control} =>"))
                 .nth(1)
