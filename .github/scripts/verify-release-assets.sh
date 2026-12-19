@@ -162,8 +162,8 @@ verify_release() {
     esac
 
     asset_names="$(jq -c '[.assets[].name] | sort' <<<"$release_json")"
-    if [[ "$asset_names" != '["MoonTerminal-linux-x86_64","MoonTerminal.dmg","MoonTerminal.exe","moon-station-aarch64","moon-station-x86_64"]' ]]; then
-        fail "release must contain exactly MoonTerminal-linux-x86_64, MoonTerminal.dmg, MoonTerminal.exe, moon-station-aarch64 and moon-station-x86_64"
+    if [[ "$asset_names" != '["MoonBotAI.exe","MoonTerminal-linux-x86_64","MoonTerminal.dmg","MoonTerminal.exe","moon-station-aarch64","moon-station-x86_64"]' ]]; then
+        fail "release must contain exactly MoonBotAI.exe, MoonTerminal-linux-x86_64, MoonTerminal.dmg, MoonTerminal.exe, moon-station-aarch64 and moon-station-x86_64"
     fi
     require_asset_matches "$release_json" "$asset_name" "$local_digest" "$local_size" "Windows asset"
     # The Linux terminal: what a Linux build's updater downloads and runs in place of itself.
@@ -171,7 +171,7 @@ verify_release() {
         "sha256:$(sha256_hex "$linux_asset_path")" \
         "$(wc -c < "$linux_asset_path" | tr -d '[:space:]')" \
         "Linux asset"
-    # The station's binaries: what its updater installs as root on the user's server.
+    # Linux Station and the Windows companion downloaded by Classic.
     for station_asset in $station_assets; do
         station_path="$station_asset_dir/$station_asset"
         require_asset_matches "$release_json" "$station_asset" \
@@ -196,8 +196,7 @@ verification_state="${3:-draft}"
 expected_release_id="${4:-}"
 asset_name="MoonTerminal.exe"
 repository_api="repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-# The station's Linux binaries, built beside the Windows one and verified the same way.
-station_assets="moon-station-x86_64 moon-station-aarch64"
+station_assets="moon-station-x86_64 moon-station-aarch64 MoonBotAI.exe"
 station_asset_dir="${STATION_ASSET_DIR:?STATION_ASSET_DIR is required: the directory holding the local station binaries}"
 # The Linux terminal, one executable built beside the Windows one and verified the same way.
 linux_asset="MoonTerminal-linux-x86_64"

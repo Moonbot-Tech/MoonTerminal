@@ -61,7 +61,7 @@ fn a_toml_file_gets_our_table_and_gets_back_to_what_it_was() {
     );
     assert_eq!(config, toml::from_str::<Value>(CODEX).unwrap());
 
-    file.remove().unwrap();
+    file.remove(SERVER_NAME).unwrap();
     assert_eq!(text(&file), CODEX);
 }
 
@@ -82,7 +82,7 @@ fn a_moved_entry_keeps_what_the_application_added_to_it() {
         Registration::Current
     );
     assert!(text(&file).contains(allowed), "{}", text(&file));
-    file.remove().unwrap();
+    file.remove(SERVER_NAME).unwrap();
     assert!(!text(&file).contains(SERVER_NAME), "{}", text(&file));
 }
 
@@ -114,7 +114,7 @@ fn a_json_file_keeps_everything_else() {
     assert_eq!(file.registration(&server).unwrap(), Registration::Current);
     let after: Value = serde_json::from_str(&text(&file)).unwrap();
     assert_eq!(after["mcpServers"]["z"], before["mcpServers"]["z"]);
-    file.remove().unwrap();
+    file.remove(SERVER_NAME).unwrap();
     let after: Value = serde_json::from_str(&text(&file)).unwrap();
     assert_eq!(after, before);
 }
@@ -135,7 +135,7 @@ fn a_file_with_comments_is_read_but_never_rewritten() {
         file.registration(&server("here")).unwrap(),
         Registration::Current
     );
-    assert!(file.remove().is_err());
+    assert!(file.remove(SERVER_NAME).is_err());
     assert_eq!(text(&file), commented);
 }
 
@@ -175,7 +175,7 @@ fn a_file_we_do_not_understand_is_refused_untouched_and_never_quoted() {
         let refusals = [
             file.registration(&server("here")).map(drop),
             file.insert(&server("here")),
-            file.remove(),
+            file.remove(SERVER_NAME),
         ];
         for refusal in refusals {
             let Err(Error::Local(why)) = refusal else {
@@ -224,4 +224,21 @@ fn a_private_file_behind_a_link_stays_private_and_linked() {
     assert!(text(&real).contains(SERVER_NAME));
     let mode = real.path.metadata().unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn classic_registers_beside_terminal_and_removes_only_itself() {
+    let (_dir, file) = file(Format::Toml, "");
+    let mt = server("terminal");
+    let bot = ServerCommand::classic(&PathBuf::from(terminal("classic"))).unwrap();
+    file.insert(&mt).unwrap();
+    assert_eq!(file.registration(&bot).unwrap(), Registration::Absent);
+    file.insert(&bot).unwrap();
+    assert_eq!(file.registration(&bot).unwrap(), Registration::Current);
+    assert_eq!(file.registration(&mt).unwrap(), Registration::Current);
+    let other = ServerCommand::classic(&PathBuf::from(terminal("other"))).unwrap();
+    assert_eq!(file.registration(&other).unwrap(), Registration::Foreign);
+    file.remove(bot.name).unwrap();
+    assert_eq!(file.registration(&mt).unwrap(), Registration::Current);
+    assert_eq!(file.registration(&bot).unwrap(), Registration::Absent);
 }

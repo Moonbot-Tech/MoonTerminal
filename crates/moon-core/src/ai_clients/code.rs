@@ -7,7 +7,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use super::{Error, Next, Registration, SERVER_NAME, ServerCommand, process, whose};
+use super::{Error, Next, Registration, ServerCommand, process, whose};
 
 /// Moves Claude Code's whole profile, its user configuration included.
 const CONFIG_DIR_VAR: &str = "CLAUDE_CONFIG_DIR";
@@ -46,7 +46,7 @@ impl ClaudeCode {
             Err(e) => return Err(local(&e)),
         };
         let config: Value = serde_json::from_slice(&bytes).map_err(|e| local(&e))?;
-        Ok(classify(&config["mcpServers"][SERVER_NAME], server))
+        Ok(classify(&config["mcpServers"][server.name], server))
     }
 
     /// Register `server`, moving a registration of ours that points at another copy. One that is
@@ -55,7 +55,7 @@ impl ClaudeCode {
         match self.registration(server)? {
             Registration::Current => return Ok(Next::Nothing),
             Registration::Foreign => return Err(Error::NameTaken),
-            Registration::Elsewhere(_) => self.run(remove_args())?,
+            Registration::Elsewhere(_) => self.run(remove_args(server))?,
             Registration::Absent | Registration::Unknown => {}
         }
         self.run(add_args(server))?;
@@ -75,7 +75,7 @@ impl ClaudeCode {
             Registration::Absent | Registration::Unknown => Ok(Next::Nothing),
             Registration::Foreign => Err(Error::NameTaken),
             Registration::Current | Registration::Elsewhere(_) => {
-                self.run(remove_args())?;
+                self.run(remove_args(server))?;
                 Ok(Next::Restart)
             }
         }
@@ -160,14 +160,14 @@ fn sh_quote(word: &str) -> String {
 /// The arguments that register `server`, run here and printed for the manual way alike.
 fn add_args(server: &ServerCommand) -> Vec<&str> {
     let mut args = vec!["mcp", "add", "--scope", "user", "--transport", "stdio"];
-    args.extend([SERVER_NAME, "--", &server.program]);
+    args.extend([server.name, "--", &server.program]);
     args.extend(server.args.iter().map(String::as_str));
     args
 }
 
 /// The arguments that remove the registration.
-fn remove_args() -> Vec<&'static str> {
-    vec!["mcp", "remove", "--scope", "user", SERVER_NAME]
+fn remove_args(server: &ServerCommand) -> Vec<&'static str> {
+    vec!["mcp", "remove", "--scope", "user", server.name]
 }
 
 /// Whose `entry` of the user configuration is. Ours holds nothing beyond what [`add_args`] makes

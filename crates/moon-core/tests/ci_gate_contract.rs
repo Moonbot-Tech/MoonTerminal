@@ -1815,7 +1815,7 @@ fn releases_verify_the_published_windows_digest() {
         "release list must contain exactly one release tagged $release_tag",
         "release_by_id",
         "release_json=\"$(release_by_id \"$listed_release_id\")\"",
-        "'[\"MoonTerminal-linux-x86_64\",\"MoonTerminal.dmg\",\"MoonTerminal.exe\",\"moon-station-aarch64\",\"moon-station-x86_64\"]'",
+        "'[\"MoonBotAI.exe\",\"MoonTerminal-linux-x86_64\",\"MoonTerminal.dmg\",\"MoonTerminal.exe\",\"moon-station-aarch64\",\"moon-station-x86_64\"]'",
         "STATION_ASSET_DIR",
         "LINUX_ASSET_PATH",
         "require_asset_matches \"$release_json\" \"$asset_name\"",
@@ -1903,6 +1903,17 @@ fn releases_ship_the_station_under_the_names_its_updater_reads() {
     let station = job_body(&text, "station").expect("release.yml must keep the station job");
     let publish = job_body(&text, "publish").expect("release.yml must keep the publish job");
     let has = |body: &[&str], want: &str| body.iter().any(|line| line.trim() == want);
+    let windows =
+        job_body(&text, "windows").expect("Windows must also build the Classic companion");
+    for step in [
+        "run: cargo build -p moon-station --release --locked --target x86_64-pc-windows-msvc",
+        "cp target/x86_64-pc-windows-msvc/release/moon-station.exe dist/MoonBotAI.exe",
+        "name: station-windows",
+        "path: dist/MoonBotAI.exe",
+    ] {
+        assert!(has(&windows, step), "missing Classic release step `{step}`");
+    }
+    assert!(has(&publish, "dist/station/MoonBotAI.exe"));
 
     assert!(
         !station.iter().any(|line| line.contains("ubuntu-latest")),
@@ -2363,7 +2374,8 @@ fn linux_asset_json(sha256: Option<&str>) -> String {
 }
 
 /// The station binaries the fixture writes beside the Windows one, by asset name.
-const STATION_ASSETS: [(&str, &[u8]); 2] = [
+const STATION_ASSETS: [(&str, &[u8]); 3] = [
+    ("MoonBotAI.exe", b"Windows Classic companion"),
     ("moon-station-x86_64", b"x86-64 station"),
     ("moon-station-aarch64", b"aarch64 station"),
 ];
@@ -2650,6 +2662,22 @@ fn release_verifier_rejects_a_bad_windows_digest() {
     std::fs::remove_dir_all(root).expect("remove bad-windows-digest fixture");
 }
 
+/// Classic must never be offered a companion that differs from the verified Windows build.
+#[test]
+fn release_verifier_rejects_a_replaced_classic_companion() {
+    if !script_fixtures_can_run() {
+        return;
+    }
+    let (root, commit) = create_release_script_fixture("bad-classic");
+    write_draft_fixture(&root, &release_fixture_json(&commit, true, false));
+    std::fs::write(root.join("station/MoonBotAI.exe"), b"changed").unwrap();
+    assert_verifier(
+        &root,
+        Err("published digest does not match the local station asset MoonBotAI.exe"),
+    );
+    std::fs::remove_dir_all(root).expect("remove bad-classic fixture");
+}
+
 /// Accepting a mismatched station digest would install unverified bytes as root.
 #[test]
 fn release_verifier_rejects_a_bad_station_digest() {
@@ -2707,7 +2735,7 @@ fn release_verifier_rejects_a_bad_or_missing_linux_asset() {
     );
     assert_verifier(
         &root,
-        Err("release must contain exactly MoonTerminal-linux-x86_64"),
+        Err("release must contain exactly MoonBotAI.exe, MoonTerminal-linux-x86_64"),
     );
     std::fs::remove_dir_all(root).expect("remove bad-linux-asset fixture");
 }
