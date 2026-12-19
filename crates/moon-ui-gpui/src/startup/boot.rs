@@ -252,7 +252,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         debug_main_chart_handles: HashMap::new(),
         layout: layout.clone(),
-        layout_dirty: false,
+        // A brand-new profile is written once at startup, so the seeds `WindowLayout::load` put in
+        // memory — the Auto workspace and Lite mode — are on disk before anything else is. Left
+        // unwritten, a first session that never dirtied the layout would come back as an
+        // ESTABLISHED profile with no Lite section, which resolves to Full.
+        layout_dirty: layout.is_first_run_profile(),
         coin_suggest: HashMap::new(),
         ui_session: UiSessionState::default(),
         detects_view: moon_core::config::DetectViewFile::load(),
@@ -874,6 +878,14 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     // Before the warning engine: a schedule boundary crossed on this very tick must
                     // already be in force for the alerts this tick opens.
                     b.tick_quiet(cx);
+                    // Lite: no order may go out at a size or sell preset that is not on screen.
+                    // Whole-config writers this module does not own (Settings apply, an import,
+                    // the station and Telegram paths) can land a selection past the visible
+                    // buttons; see `backend::lite`. Nothing in Full mode, a few integer compares in
+                    // Lite, and a repaint only when a selection actually moved.
+                    if b.bound_lite_selection() {
+                        b.mark_backend_dirty(cx);
+                    }
                     // Audio must finish its queue even when no more market events arrive.
                     b.pump_sounds(cx);
                     let now_ms_f = moon_chart::paint::now_unix_ms();
@@ -1234,7 +1246,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         let backend = backend.clone();
         cx.defer(move |cx| {
             let owner = cx.active_window();
-            crate::connect_wizard::open(backend, owner, None, cx);
+            crate::connect_wizard::open_at_startup(backend, owner, cx);
         });
     }
 }

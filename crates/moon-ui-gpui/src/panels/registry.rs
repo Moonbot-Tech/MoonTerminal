@@ -9,7 +9,8 @@
 //! label). All of those now derive from [`DOCK_PANELS`].
 //!
 //! ChartTabs and Detects are intentionally NOT here. They are docked-only, constructed
-//! differently (chart theme/epoch/focus, and Detects takes no `Window`), and never duplicated
+//! differently (chart theme/epoch/focus, and Detects takes only its window's handle, no
+//! `&mut Window`), and never duplicated
 //! across the detach machinery, so each appears once as an explicit `register_panel` call in
 //! `dock_persist` and once in the default layout. Folding them in would add a parallel pattern
 //! for no deduplication.

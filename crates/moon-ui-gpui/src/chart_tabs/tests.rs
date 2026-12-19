@@ -288,54 +288,136 @@ fn prune_coin_selection_drops_markets_outside_the_new_scope() {
     );
 }
 
-/// Every settings tooltip on both chart toolbars must reuse its popup's title key.
+/// The body of the `let button = |id, popup| { ... };` closure both chart hosts build their popup
+/// buttons through, so a host assertion reads only what the buttons are made of.
+fn host_button_closure(source: &str) -> &str {
+    source
+        .split("let button = |id, popup| {")
+        .nth(1)
+        .and_then(|tail| tail.split("};").next())
+        .expect("a chart host must build its popup buttons through the `button` closure")
+}
+
+/// Every chart settings button's tooltip, docked and detached, must reuse its popup's title key.
+/// (Auto figures and Volumes carry a dedicated `*.tip` wording by design and are only routing-checked.)
 ///
-/// Breakage: reintroducing a separate `*.tip` key lets the hover wording drift from the window
-/// title in one or more locales.
+/// The popup buttons share one table, `lite::strip_button_face`, and both hosts build them through
+/// a `button` closure that takes the tooltip from it. So the invariant is three links: the table's
+/// key equals the title its popup renders, each host's closure takes its tooltip from the table
+/// (never a literal), and each host still routes every popup through that closure. Layout is not in
+/// the table and keeps its key inline on both hosts.
+///
+/// Breakage: changing a `strip_button_face` key (or a popup's `popup_title` key) without the other,
+/// putting a `t!("...")` literal into a host's `button` closure, or building one button beside the
+/// closure with its own tooltip lets the hover wording drift from the window title in some locale.
 #[test]
 fn chart_settings_tooltips_reuse_popup_title_keys() {
-    let cases = [
+    use super::lite::strip_button_face;
+    use crate::chrome::lite::LiteControl;
+
+    let strip = include_str!("strip.rs");
+    let detached = include_str!("detached_host/render.rs");
+
+    // Table-driven buttons whose tooltip is the popup's own title: control, the popup source that
+    // renders the title, and the key it renders.
+    let titled = [
         (
-            "chart-layout-settings",
-            "detached-layout-settings",
-            "chart.layout.title",
-        ),
-        (
-            "chart-candle-settings",
-            "detached-candle-settings",
+            LiteControl::ChartCandles,
+            include_str!("candle_popup.rs"),
             "chart.candles.title",
         ),
         (
-            "chart-graphics-settings",
-            "detached-graphics-settings",
+            LiteControl::ChartGraphics,
+            include_str!("graphics_popup.rs"),
             "chart.graphics.title",
         ),
         (
-            "chart-history-settings",
-            "detached-history-settings",
+            LiteControl::ChartHistory,
+            include_str!("history_popup.rs"),
             "chart.history.title",
         ),
         (
-            "chart-labels-settings",
-            "detached-labels-settings",
+            LiteControl::ChartLabels,
+            include_str!("labels_popup/mod.rs"),
             "chart_labels.title",
         ),
     ];
-    for (docked_id, detached_id, title_key) in cases {
-        for (source, button_id) in [
-            (include_str!("strip.rs"), docked_id),
-            (include_str!("detached_host/render.rs"), detached_id),
-        ] {
-            let button = source
-                .split(button_id)
-                .nth(1)
-                .and_then(|tail| tail.split(".on_click").next())
-                .unwrap_or_else(|| panic!("missing chart toolbar button {button_id}"));
+    for (control, popup_source, title_key) in titled {
+        let (_, tip_key) = strip_button_face(control).expect("a popup button has a face");
+        assert_eq!(
+            tip_key, title_key,
+            "{control:?} must use {title_key} for its tooltip"
+        );
+        assert!(
+            popup_source.contains(&format!("popup_title(t!(\"{title_key}\")")),
+            "the popup of {control:?} no longer renders {title_key} as its title"
+        );
+    }
+
+    // Both hosts: the tooltip comes from the table through the closure, and every popup button is
+    // still built through that closure under its host's own element id.
+    let routed = [
+        ("ChartCandles", "candle-settings", "Candle"),
+        ("ChartGraphics", "graphics-settings", "Graphics"),
+        ("ChartHistory", "history-settings", "History"),
+        ("ChartLabels", "labels-settings", "Labels"),
+        ("ChartAutoFigures", "auto-figures-settings", "AutoFigures"),
+        ("ChartVolumes", "volumes-settings", "Volumes"),
+    ];
+    for (source, prefix) in [(strip, "chart"), (detached, "detached")] {
+        assert!(
+            source.contains("strip_button_face(control) else"),
+            "the {prefix} host must read its buttons' face from strip_button_face"
+        );
+        // The loop's control list: a control dropped from it leaves its arm below as dead code and
+        // the button silently gone.
+        let looped = source
+            .split("for control in [")
+            .nth(1)
+            .and_then(|tail| tail.split("] {").next())
+            .unwrap_or_else(|| panic!("the {prefix} host has no popup button loop"));
+        let closure = host_button_closure(source);
+        assert!(
+            closure.contains("t!(tip)") && !closure.contains("t!(\""),
+            "the {prefix} host's button closure must take its tooltip from the table's key"
+        );
+        for (control, id, popup) in routed {
+            // The `match control` arm, up to the next arm: the button built there must be this
+            // control's own, or its tooltip (from `control`) and open state (from `popup`) part ways.
             assert!(
-                button.contains(&format!("t!(\"{title_key}\")")),
-                "{button_id} must use {title_key} for its tooltip"
+                looped.contains(&format!("LiteControl::{control},")),
+                "the {prefix} host's button loop no longer lists {control}"
+            );
+            let arm = source
+                .split(&format!("LiteControl::{control} =>"))
+                .nth(1)
+                .and_then(|tail| tail.split("LiteControl::").next())
+                .unwrap_or_else(|| panic!("the {prefix} host has no match arm for {control}"));
+            assert!(
+                arm.contains(&format!("button(\"{prefix}-{id}\", ChartPopup::{popup})")),
+                "the {prefix} host's {control} arm must build {prefix}-{id} through the button closure"
             );
         }
+    }
+
+    // Layout is not table-driven: its inline key must equal its popup's title on both hosts.
+    assert!(
+        include_str!("layout_popup.rs").contains("popup_title(t!(\"chart.layout.title\")"),
+        "the layout popup no longer renders chart.layout.title as its title"
+    );
+    for (source, button_id) in [
+        (strip, "chart-layout-settings"),
+        (detached, "detached-layout-settings"),
+    ] {
+        let button = source
+            .split(button_id)
+            .nth(1)
+            .and_then(|tail| tail.split("self.popup_shows").next())
+            .unwrap_or_else(|| panic!("missing chart toolbar button {button_id}"));
+        assert!(
+            button.contains("t!(\"chart.layout.title\")"),
+            "{button_id} must use chart.layout.title for its tooltip"
+        );
     }
 }
 

@@ -156,7 +156,42 @@ impl From<StoredExitSettings> for GroupExitSettings {
     }
 }
 
+/// Fixed-sell presets S1-S6 a brand-new profile starts with, in percent (the developer's newcomer
+/// set of 19.12). The default TP mode (Scalp) and Normal keep them exactly
+/// ([`TakeProfitMode::canonical_fixed_sell_pct`] is an `f32` round trip and these are whole
+/// numbers); Extended stores tenths as `f32`, which turns 1 and 3 into 1.0000000149 and
+/// 3.0000001192 — a drift of about 1e-7 %, the same on the wire and in the echo.
+pub const NEWCOMER_FIXED_SELL_PCTS: [f64; 6] = [1.0, 3.0, 5.0, 10.0, 20.0, 30.0];
+
+/// Stop loss a brand-new profile starts with, switched ON: −2 %. Stored negative, as every stop in
+/// this struct is ([`GroupExitSettings::canonical_stop_loss_pct`] keeps `-20..=1`), and already on
+/// the core's 0.1 % grid, so [`GroupExitSettings::wire_stop_loss_pct`] sends it unchanged.
+pub const NEWCOMER_STOP_LOSS_PCT: f32 = -2.0;
+
 impl GroupExitSettings {
+    /// The exit generation of a brand-new profile: the stop loss on at
+    /// [`NEWCOMER_STOP_LOSS_PCT`], the S presets at [`NEWCOMER_FIXED_SELL_PCTS`] with S1 engaged,
+    /// everything else as [`Default`].
+    ///
+    /// S1 is engaged so the first order sells at a target the newcomer can see: the newcomer Lite
+    /// set shows three S buttons and hides the main take profit, whose `0 %` would otherwise be what
+    /// an order carries (`effective_take_profit_pct`, and the core's `fixed_sell_mode` on the wire).
+    ///
+    /// Deliberately NOT the `Default`: an established profile reaches `Default` too — a group it
+    /// creates later (`GroupConfig::new`), a settings file written before the exit section, a
+    /// repaired corrupt exit — and must never find an enabled stop on its next real order that it
+    /// did not set. Only the first-run seed uses it: the rows `AppConfig` makes up while its
+    /// `newcomer_exit_pending` is set, and the first core's group row its first save writes.
+    pub fn newcomer() -> Self {
+        Self {
+            fixed_sell_pcts: NEWCOMER_FIXED_SELL_PCTS,
+            fixed_sell_slot: Some(1),
+            stop_loss_pct: NEWCOMER_STOP_LOSS_PCT,
+            stop_loss_enabled: true,
+            ..Self::default()
+        }
+    }
+
     /// The take profit this generation actually asks for: the engaged S preset, or the main TP.
     ///
     /// One reading shared by everything that needs "what will this sell at" — the same rule

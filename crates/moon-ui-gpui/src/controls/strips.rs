@@ -95,36 +95,45 @@ fn wheel_step_dir(modifiers: Modifiers, delta: ScrollDelta) -> Option<bool> {
     Some(dy > 0.0)
 }
 
-/// Six preset items fitted by MoonUI before the toolbar computes its row budget.
+/// Preset items fitted by MoonUI before the toolbar computes its row budget.
 ///
 /// Rendering and budgeting consume the same resolved items, so Terminal does not mirror segment
-/// padding, gaps, selected text weight, truncation, or pixel rounding.
+/// padding, gaps, selected text weight, truncation, or pixel rounding. Only the first `count` are
+/// drawn and budgeted: Lite shows the first N buttons of a strip (`chrome::lite::LiteView`), Full
+/// shows all six.
 pub(super) struct FittedCells {
     items: [MoonSegmentItem; 6],
+    /// How many leading cells the strip draws, `0..=6`.
+    count: usize,
 }
 
 impl FittedCells {
-    /// Fit all preset labels through MoonUI at the current theme and font size.
+    /// Fit the preset labels through MoonUI at the current theme and font size.
     ///
     /// Args:
     ///     cx: Application context used by MoonUI for theme-aware measurement.
     ///     labels: The six complete preset values.
+    ///     count: How many leading cells the strip draws; clamped to six.
     ///
     /// Returns:
-    ///     Six fitted items with stable, pre-render resolved widths.
-    pub(super) fn fit(cx: &App, labels: [String; 6]) -> Self {
+    ///     Fitted items with stable, pre-render resolved widths.
+    pub(super) fn fit(cx: &App, labels: [String; 6], count: usize) -> Self {
         Self {
             items: labels
                 .map(|label| MoonSegmentItem::new("", label).fit_width(cx, MIN_CELL_W, MAX_CELL_W)),
+            count: count.min(6),
         }
     }
 
-    /// Return the exact total width consumed by all six rendered cells.
+    /// Return the exact total width consumed by the drawn cells.
     ///
     /// Returns:
     ///     Combined fitted width in rendered pixels.
     pub(super) fn total_width(&self) -> f32 {
-        self.items.iter().map(MoonSegmentItem::resolved_width).sum()
+        self.items[..self.count]
+            .iter()
+            .map(MoonSegmentItem::resolved_width)
+            .sum()
     }
 }
 
@@ -194,7 +203,7 @@ pub(super) fn size_strip(
 ) -> impl IntoElement {
     let interactive = group.is_some();
     let unit = unit.to_string();
-    let items = (0..6).map(|index| {
+    let items = (0..cells.count).map(|index| {
         cells.items[index]
             .clone()
             .selected(sel == index)
@@ -247,7 +256,7 @@ pub(super) fn size_strip(
             });
         });
 
-    if let Some(index) = edit_ix.filter(|index| *index < 6) {
+    if let Some(index) = edit_ix.filter(|index| *index < cells.count) {
         segment = segment.replace_item(
             index,
             MoonInput::new("toolbar-size-edit")
@@ -284,7 +293,7 @@ pub(super) fn sell_strip(
     group: Option<String>,
 ) -> impl IntoElement {
     let interactive = group.is_some();
-    let items = (0..6).map(|index| {
+    let items = (0..cells.count).map(|index| {
         let mut item = cells.items[index]
             .clone()
             .selected(sel_slot == Some(index + 1))
@@ -350,7 +359,7 @@ pub(super) fn sell_strip(
             });
         });
 
-    if let Some(index) = edit_ix.filter(|index| interactive && *index < 6) {
+    if let Some(index) = edit_ix.filter(|index| interactive && *index < cells.count) {
         segment = segment.replace_item(
             index,
             MoonInput::new("toolbar-sell-edit")

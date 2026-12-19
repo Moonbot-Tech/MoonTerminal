@@ -15,6 +15,7 @@ mod detect_sound;
 mod favorites;
 mod figures;
 pub(crate) mod key_change;
+mod lite;
 pub(crate) mod local_core;
 mod manual_trading;
 mod market_switch;

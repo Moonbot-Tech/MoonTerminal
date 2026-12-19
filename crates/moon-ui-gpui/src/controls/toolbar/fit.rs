@@ -101,22 +101,55 @@ pub(super) fn label_ladder(available: f32, widths: LabelWidths) -> LabelLadder {
 /// Returns:
 ///     The folded launcher count, the resulting budgeted row width and whether the overflow
 ///     button must pin itself to the right edge.
+///
+/// This is the Full-mode form, every launcher taking part, kept for the fold tests; the row calls
+/// [`launcher_fold_among`] with Lite's choice.
+#[cfg(test)]
 pub(super) fn launcher_fold(available: f32, widths: LauncherFoldWidths) -> LauncherFold {
+    launcher_fold_among(available, widths, [true; 5])
+}
+
+/// [`launcher_fold`] over only the launchers Lite draws; `widths.icon_only` must already budget
+/// exactly those.
+///
+/// A launcher Lite hides is neither on the row nor in the overflow menu, so it never takes a fold
+/// rung: the fold eats the VISIBLE launchers in [`LAUNCHER_FOLD_ORDER`].
+///
+/// Args:
+///     available: Toolbar width available to the complete row.
+///     widths: Icon-only row width and per-button launcher and overflow costs.
+///     visible: Which launchers take part, by fold rung.
+///
+/// Returns:
+///     The fold, carrying `visible` so [`LauncherFold::shows`] can answer for hidden ones too.
+pub(super) fn launcher_fold_among(
+    available: f32,
+    widths: LauncherFoldWidths,
+    visible: [bool; 5],
+) -> LauncherFold {
     if available >= widths.icon_only {
         return LauncherFold {
             folded: 0,
+            visible,
             width: widths.icon_only,
             pinned: false,
         };
     }
+    let candidates = visible.iter().filter(|&&v| v).count();
     let width_at =
         |folded: usize| widths.icon_only - widths.launcher * folded as f32 + widths.overflow;
-    let folded = (1..=LAUNCHER_FOLD_ORDER.len())
+    let folded = (1..=candidates)
         .find(|&folded| available >= width_at(folded))
-        .unwrap_or(LAUNCHER_FOLD_ORDER.len());
-    let width = width_at(folded);
+        .unwrap_or(candidates);
+    // Nothing to fold (Lite hides every launcher): no overflow button, so its cost is not taken.
+    let width = if folded == 0 {
+        widths.icon_only
+    } else {
+        width_at(folded)
+    };
     LauncherFold {
         folded,
+        visible,
         width,
         pinned: available < width,
     }
@@ -161,9 +194,11 @@ pub(super) fn launcher_fold(available: f32, widths: LauncherFoldWidths) -> Launc
 ///     launchers: Localized labels of the three trailing singleton-window launchers.
 ///     max_order_caption: Localized caption naming the exchange max-order readout.
 ///     max_order_value: The max-order figure as it will actually be rendered, measured verbatim.
+///     shape: Which controls the row draws this frame; a control Lite hides is not budgeted.
 ///
 /// Returns:
 ///     Optional captions and complete launcher widths for the current row.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn row_fit(
     cx: &App,
     chrome_width: f32,
@@ -172,33 +207,47 @@ pub(super) fn row_fit(
     launchers: LauncherLabels<'_>,
     max_order_caption: &str,
     max_order_value: &str,
+    shape: RowShape,
 ) -> RowFit {
     let gap = design::ui_value(cx, design::CHROME_GAP);
     let fw = |v: f32| design::font_w(cx, v);
     // Everything the row cannot shed, with the settings button at its icon-only width. The SL
     // toggle is the one entry the row does not render from a width — the widget sizes itself, so
     // the budget reads the live density-default metrics via [`sl_toggle_width`].
+    // A control Lite hides costs nothing: `when` keeps each term next to the control it budgets.
+    let when = |drawn: bool, width: f32| if drawn { width } else { 0.0 };
+    // Five launchers, less the ones Lite hides (a folded one is still budgeted: the fold below
+    // trades it for the overflow button).
+    let hidden_launchers = shape.launchers.iter().filter(|&&v| !v).count() as f32;
     let controls = size.total_width()
         + sell.total_width()
-        + fw(LEV_W)
+        + when(shape.leverage, fw(LEV_W))
         + fw(SL_W)
-        + fw(TP_W)
+        + when(shape.take_profit, fw(TP_W))
         + sl_toggle_width(cx)
         // Budgeted unconditionally even though it is drawn only for an addressed core: a budget
         // that shrank with the switch would let the row fit at a width it cannot hold the moment a
-        // chart is addressed, and re-widen only after the clipping had already happened.
-        + own_trade_toggle_width(cx)
-        + fw(LIVE_W)
+        // chart is addressed, and re-widen only after the clipping had already happened. Only Lite
+        // hiding it outright takes it out.
+        + when(shape.own_trade, own_trade_toggle_width(cx))
+        + when(shape.live, fw(LIVE_W))
         + design::glyph_btn_w(cx) * 5.0
+        - design::glyph_btn_w(cx) * hidden_launchers
         // The exchange max-order VALUE is permanent — outcome 4 asks for a readout that is always
         // on the row — so it belongs in the unsheddable budget rather than on the ladder. Measured
-        // from the REAL rendered string: a coin's cap runs from three digits to nine.
-        + design::ui_text_width_zoomed(cx, max_order_value, design::BODY_TEXT, 400.0, true);
+        // from the REAL rendered string: a coin's cap runs from three digits to nine. It stands in
+        // the leverage section and goes with it.
+        + when(
+            shape.leverage,
+            design::ui_text_width_zoomed(cx, max_order_value, design::BODY_TEXT, 400.0, true),
+        );
     // Seven 1px rules — the hairline is deliberately NOT font-scaled (see `design::vline`). Pinned
     // against the row itself by `toolbar_row_budget_counts_every_rule_it_draws` in
     // `tests/theme_contract/shell.rs`: adding a section here without updating this count is invisible
     // until the trailing cluster clips off the edge of some narrow window.
     let rules = 7.0;
+    // Lite takes a hidden section's rule out with it; see `RowShape::dropped_rules`.
+    let rules = rules - shape.dropped_rules();
     // Row gaps: 16 between the 17 root children (the leading per-core switch and both sides of the
     // zero-width spacer included) plus 5 inside sections — one in Leverage, one in Risk, one in
     // Exit, one between Profit Monitor and Screener, and one between Analytics and Strategies.
@@ -210,7 +259,7 @@ pub(super) fn row_fit(
     // button there. That gap is counted HERE rather than on the ladder because the value never
     // sheds; the max-order CAPTION does shed, and its own preceding gap travels inside its ladder
     // width (see `caption_w`), so counting it again here would double it.
-    let gaps = gap * 21.0;
+    let gaps = gap * (21.0 - shape.dropped_gaps());
     let base = design::ui_value(cx, design::HEADER_PAD_X) * 2.0 + controls + rules + gaps;
     // A caption costs its own width plus the gap separating it from its strip.
     let caption_w =
@@ -227,13 +276,24 @@ pub(super) fn row_fit(
             icon_only: base,
             size_unit: unit_caption_width,
             size_noun: (full_caption_width - unit_caption_width).max(0.0),
-            settings: settings_width - design::glyph_btn_w(cx),
-            strategies: strategies_width - design::glyph_btn_w(cx),
-            analytics: analytics_width - design::glyph_btn_w(cx),
-            sell: caption_w(SELL_CAPTION),
+            // A label Lite does not draw takes a zero-width rung: it can never be the one that
+            // makes the row overflow.
+            settings: when(
+                shape.shows(Launcher::Settings),
+                settings_width - design::glyph_btn_w(cx),
+            ),
+            strategies: when(
+                shape.shows(Launcher::Strategies),
+                strategies_width - design::glyph_btn_w(cx),
+            ),
+            analytics: when(
+                shape.shows(Launcher::Analytics),
+                analytics_width - design::glyph_btn_w(cx),
+            ),
+            sell: when(shape.sells, caption_w(SELL_CAPTION)),
             // Measured from the REAL rendered strings, not a constant: the digit count of a max
             // order differs by orders of magnitude between coins, and the caption is localized.
-            max_order_caption: caption_w(max_order_caption),
+            max_order_caption: when(shape.leverage, caption_w(max_order_caption)),
         },
     );
 
@@ -246,23 +306,23 @@ pub(super) fn row_fit(
     // costs its glyph and the gap in front of it; a section a fold empties also frees its rule and
     // root gap, which this deliberately does not credit — the budget errs wide, never short.
     let launcher_w = design::glyph_btn_w(cx) + gap;
-    let launchers = launcher_fold(
+    let launchers = launcher_fold_among(
         chrome_width,
         LauncherFoldWidths {
             icon_only: base,
             launcher: launcher_w,
             overflow: launcher_w,
         },
+        shape.launchers,
     );
     RowFit {
         launchers,
         size_caption,
-        sell_caption: ladder.sell.then(|| SharedString::from(SELL_CAPTION)),
+        sell_caption: (ladder.sell && shape.sells).then(|| SharedString::from(SELL_CAPTION)),
         analytics_width: ladder.analytics.then_some(analytics_width),
         strategies_width: ladder.strategies.then_some(strategies_width),
         settings_width: ladder.settings.then_some(settings_width),
-        max_order_caption: ladder
-            .max_order_caption
+        max_order_caption: (ladder.max_order_caption && shape.leverage)
             .then(|| SharedString::from(max_order_caption.to_string())),
     }
 }

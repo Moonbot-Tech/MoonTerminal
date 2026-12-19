@@ -90,7 +90,8 @@ impl Shell {
                     cx,
                 )
             });
-            let detects = cx.new(|cx| DetectsPanel::new(backend.clone(), group.clone(), cx));
+            let detects =
+                cx.new(|cx| DetectsPanel::new(backend.clone(), group.clone(), window_handle, cx));
 
             // Build bottom tabs while omitting detached panels, whose windows startup restores.
             // Detaching removes the panel from the dock, so persisted dock state excludes it.
@@ -206,6 +207,12 @@ impl Shell {
             }
         })
         .detach();
+
+        // Lite mode publishes on its own channel (`chrome::lite::LiteBus`): a flipped visibility
+        // flag or a «Show» flash repaints the chrome rows that draw it, without a backend notify
+        // waking every panel that observes the backend.
+        cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| this.on_lite_bus(cx))
+            .detach();
 
         // Update availability and progress are rare process-wide edges and must repaint every
         // group header immediately, without riding the backend's ordinary 4 Hz throttle.
@@ -373,6 +380,9 @@ impl Shell {
             }
         })
         .detach();
+
+        // Never focused: the state behind the Lite popup's picture of the strip's market search.
+        let lite_search_preview = cx.new(|cx| MoonInputState::new(window, cx));
 
         // Inline order-size editor opened by double-clicking an F1-F6 button. Every valid positive
         // Change updates the group's USD-equivalent preset immediately and schedules a
@@ -573,6 +583,7 @@ impl Shell {
             size_edit: None,
             sell_input,
             sell_edit: None,
+            lite_search_preview,
             pending_preset_selection: None,
             strat_slot_menu: None,
             strat_slots_open: false,
@@ -605,6 +616,10 @@ impl Shell {
             core_settings_bl_expanded: false,
             core_settings_bl_highlight: None,
             quiet_settings_open: false,
+            lite_settings_open: false,
+            lite_reveal_armed: false,
+            // All set: the first frame sees no edge, so a popup a request opened before it stays.
+            lite_hidden_popup_controls: u64::MAX,
             rail_settings_open: false,
             quiet_from_input,
             quiet_to_input,

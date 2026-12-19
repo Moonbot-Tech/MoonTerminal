@@ -18,6 +18,7 @@ use super::metric::{metric_button, sl_toggle};
 use super::strips::{self, sell_strip, size_strip};
 use super::{MaxCeiling, STRATEGIES_ICON, TradeMetric, fmt_field2, fmt_field2_signed};
 use crate::backend::{ManualSource, ManualStop};
+use crate::chrome::lite::{LiteControl, LiteView};
 use crate::panels::common::text_tooltip;
 use crate::shell::Shell;
 use crate::{Backend, design};
@@ -27,12 +28,14 @@ mod compose;
 mod cores;
 mod fit;
 mod launch;
+mod preview;
 mod strip;
 
 pub use compose::*;
 pub(crate) use cores::*;
 use fit::*;
 use launch::*;
+pub(crate) use preview::lite_preview;
 use strip::*;
 
 #[cfg(test)]
@@ -130,6 +133,27 @@ enum Launcher {
     ProfitMonitor,
 }
 
+impl Launcher {
+    /// The Lite registry entry for this launcher.
+    fn lite_control(self) -> LiteControl {
+        match self {
+            Launcher::Settings => LiteControl::Settings,
+            Launcher::Analytics => LiteControl::Analytics,
+            Launcher::Strategies => LiteControl::Strategies,
+            Launcher::Screener => LiteControl::Screener,
+            Launcher::ProfitMonitor => LiteControl::ProfitMonitor,
+        }
+    }
+
+    /// Its rung in [`LAUNCHER_FOLD_ORDER`].
+    fn rung(self) -> usize {
+        LAUNCHER_FOLD_ORDER
+            .iter()
+            .position(|&l| l == self)
+            .unwrap_or_default()
+    }
+}
+
 /// Fold order: the rightmost launcher goes first, because it is the one that clipped first
 /// before the overflow button existed. The index of a launcher here is its fold rung.
 const LAUNCHER_FOLD_ORDER: [Launcher; 5] = [
@@ -155,8 +179,12 @@ struct LauncherFoldWidths {
 /// How many trailing launchers the row folds into its overflow menu, and the row width it keeps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LauncherFold {
-    /// Count of launchers folded, taken from the head of [`LAUNCHER_FOLD_ORDER`].
+    /// Count of launchers folded, taken from the head of [`LAUNCHER_FOLD_ORDER`] among the
+    /// launchers Lite draws at all ([`Self::visible`]).
     folded: usize,
+    /// Which launchers take part, by [`LAUNCHER_FOLD_ORDER`] rung. A launcher Lite hides is not on
+    /// the row and not in the overflow menu: it is hidden, not folded.
+    visible: [bool; 5],
     /// Budgeted row width after the fold, overflow button included when `folded > 0`.
     width: f32,
     /// Even the fully folded row is wider than the window: the trading controls alone outgrow it.
@@ -166,12 +194,110 @@ struct LauncherFold {
 }
 
 impl LauncherFold {
-    /// Whether `launcher` is drawn on the row rather than listed in the overflow menu.
+    /// Whether `launcher` is drawn on the row rather than listed in the overflow menu or hidden.
     fn shows(self, launcher: Launcher) -> bool {
+        let rung = launcher.rung();
+        // Its place among the launchers that take part: the fold eats them from the head.
+        let rank = self.visible[..rung].iter().filter(|&&v| v).count();
+        self.visible[rung] && rank >= self.folded
+    }
+
+    /// The launchers in the overflow menu, in fold order.
+    fn folded_launchers(self) -> impl Iterator<Item = Launcher> {
         LAUNCHER_FOLD_ORDER
-            .iter()
-            .position(|&l| l == launcher)
-            .is_some_and(|rung| rung >= self.folded)
+            .into_iter()
+            .filter(move |l| self.visible[l.rung()])
+            .take(self.folded)
+    }
+}
+
+/// Which of the row's controls this frame draws — all of them in Full mode, Lite's choice in Lite.
+///
+/// ONE value read by both the row ([`toolbar`]) and its budget ([`row_fit`]), so a control Lite
+/// hides cannot be drawn by one and budgeted by the other: a hidden section takes its rule and its
+/// gaps out of the budget with it, and the labels it no longer crowds come back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RowShape {
+    /// The per-core own-sizes switch (still absent without an addressed core).
+    own_trade: bool,
+    /// Leverage with the exchange MAX readout.
+    leverage: bool,
+    /// The take-profit button.
+    take_profit: bool,
+    /// At least one sell-preset button.
+    sells: bool,
+    /// Live / Pause.
+    live: bool,
+    /// Each trailing launcher, by [`LAUNCHER_FOLD_ORDER`] rung.
+    launchers: [bool; 5],
+}
+
+impl RowShape {
+    /// Resolve the shape from one frame's Lite view.
+    fn of(lite: &LiteView) -> Self {
+        Self {
+            own_trade: lite.shows(LiteControl::OwnTrade),
+            leverage: lite.shows(LiteControl::Leverage),
+            take_profit: lite.shows(LiteControl::TakeProfit),
+            sells: lite.shows(LiteControl::SellButtons),
+            live: lite.shows(LiteControl::Live),
+            launchers: LAUNCHER_FOLD_ORDER.map(|l| lite.shows(l.lite_control())),
+        }
+    }
+
+    /// Whether Lite draws `launcher` at all (it may still fold into the overflow menu).
+    fn shows(self, launcher: Launcher) -> bool {
+        self.launchers[launcher.rung()]
+    }
+
+    /// Whether the exit section (TP and the S strip) is drawn at all.
+    fn exit_section(self) -> bool {
+        self.take_profit || self.sells
+    }
+
+    /// How many of `pair` Lite draws — a two-launcher section's population.
+    fn drawn(self, pair: [Launcher; 2]) -> usize {
+        pair.iter().filter(|&&l| self.shows(l)).count()
+    }
+
+    /// Section rules this shape does not draw, out of the seven [`row_fit`] budgets.
+    ///
+    /// The Settings section keeps its rule whatever Lite hides: the overflow button can take that
+    /// slot, so the budget errs wide by one hairline rather than short.
+    fn dropped_rules(self) -> f32 {
+        [
+            !self.leverage,
+            !self.exit_section(),
+            !self.live,
+            self.drawn([Launcher::ProfitMonitor, Launcher::Screener]) == 0,
+            self.drawn([Launcher::Strategies, Launcher::Analytics]) == 0,
+        ]
+        .into_iter()
+        .filter(|&dropped| dropped)
+        .count() as f32
+    }
+
+    /// Row gaps this shape does not draw, out of the twenty-one [`row_fit`] budgets.
+    ///
+    /// A dropped section takes the two root gaps around its rule and section plus its own inner
+    /// gap; a two-control section losing one control loses only the inner gap.
+    fn dropped_gaps(self) -> f32 {
+        let pair = |drawn: usize| match drawn {
+            0 => 3.0,
+            1 => 1.0,
+            _ => 0.0,
+        };
+        let exit = match (self.take_profit, self.sells) {
+            (false, false) => 3.0,
+            (true, true) => 0.0,
+            _ => 1.0,
+        };
+        f32::from(u8::from(!self.own_trade))
+            + if self.leverage { 0.0 } else { 3.0 }
+            + exit
+            + if self.live { 0.0 } else { 2.0 }
+            + pair(self.drawn([Launcher::ProfitMonitor, Launcher::Screener]))
+            + pair(self.drawn([Launcher::Strategies, Launcher::Analytics]))
     }
 }
 

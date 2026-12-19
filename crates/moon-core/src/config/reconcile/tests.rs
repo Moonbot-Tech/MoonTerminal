@@ -862,3 +862,29 @@ fn the_quit_question_defaults_off_and_survives_merge_and_split() {
     let text = toml::to_string(&meta).expect("settings must serialize");
     assert!(text.contains("confirm_quit = true"), "{text}");
 }
+
+/// Protects established profiles at the load: a pending newcomer exit is honoured only while
+/// `servers.enc` holds no core. The app clears the flag in the same pair write that stores the first
+/// core, so pending next to cores is a mismatched pair — a copied or partly restored
+/// `settings.toml` — and must never arm a −2 % stop on a profile that is not new.
+#[test]
+fn a_pending_newcomer_exit_is_ignored_once_cores_exist() {
+    let pending = || SettingsFile {
+        newcomer_exit_pending: true,
+        ..Default::default()
+    };
+    assert!(
+        merge(ServersFile::default(), pending(), None).newcomer_exit_pending,
+        "no core yet: still pending"
+    );
+
+    let servers: ServersFile = toml::from_str(
+        r#"
+        [[servers]]
+        uid = 1
+        name = "desk-core"
+        "#,
+    )
+    .expect("servers file must parse");
+    assert!(!merge(servers, pending(), None).newcomer_exit_pending);
+}

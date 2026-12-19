@@ -218,23 +218,28 @@ fn saved_window_is_assigned_to_the_display_it_covers_most() {
     );
 }
 
-/// `config/layout/first_run.rs:first_run_workspace_mode` must not collapse to
-/// `stored.or(Some(WorkspaceMode::AutoTrading))`; otherwise an established profile with no
-/// workspace entry is silently moved from Classic to Auto on its next launch.
+/// `config/layout/first_run.rs:first_run_workspace_mode` seeds MANUAL (Classic) for a brand-new
+/// profile only — the developer's decision of 19.12 — and must not collapse to `stored.or(..)`:
+/// a first run that already stored Auto keeps it, and an established profile is never rewritten.
 #[test]
-fn only_a_new_profile_without_a_workspace_mode_is_seeded_auto() {
+fn only_a_new_profile_without_a_workspace_mode_is_seeded_manual() {
     let cases = [
-        (ProfileAge::FirstRun, None, Some(WorkspaceMode::AutoTrading)),
+        (ProfileAge::FirstRun, None, Some(WorkspaceMode::Classic)),
+        (ProfileAge::FirstRun, Some(WorkspaceMode::AutoTrading), None),
         (ProfileAge::FirstRun, Some(WorkspaceMode::Classic), None),
         (ProfileAge::Established, None, None),
-        (ProfileAge::Established, Some(WorkspaceMode::Classic), None),
+        (
+            ProfileAge::Established,
+            Some(WorkspaceMode::AutoTrading),
+            None,
+        ),
     ];
 
     for (age, stored, expected) in cases {
         assert_eq!(
             first_run_workspace_mode(age, stored),
             expected,
-            "{age:?} with {stored:?} must not invent a workspace preference"
+            "{age:?} with {stored:?} must seed MANUAL only for a new profile with nothing stored"
         );
     }
 }

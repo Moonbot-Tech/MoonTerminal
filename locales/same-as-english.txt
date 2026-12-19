@@ -236,6 +236,9 @@ import.preview.caption.fixed_sell_slot: ru uk tr pt vi zh
 lines.name.stop: es tr pt
 lines.name.take_profit: es pt
 lines.name.trailing: es pt vi
+lite.control.chart_volumes: pt
+lite.control.screener: es pt
+lite.control.take_profit: es pt
 log.file: vi
 log.source.local: es pt
 news.lat.unit: es tr pt vi zh
@@ -373,6 +376,8 @@ toolbar.screener: es pt
 toolbar.sl_title: es pt
 toolbar.stop_market: es tr
 toolbar.tp_title: es pt
+tour.screener.title: es pt
+tour.stop_loss.title: es pt
 trade_sounds.col.exchange: es
 trade_sounds.ex.count_few: es
 trade_sounds.ex.count_many: es

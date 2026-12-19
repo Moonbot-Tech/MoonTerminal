@@ -1234,11 +1234,12 @@ fn canonical_groups(cfg: &AppConfig) -> Vec<GroupConfig> {
 /// transport mode "no changes". Distinct from `AppConfig::structural_sig`, which neutralizes
 /// exactly the presentation fields the Connections tab edits.
 ///
-/// Four `AppConfig` fields are deliberately EXCLUDED, named here so the `theme_contract`
+/// Five `AppConfig` fields are deliberately EXCLUDED, named here so the `theme_contract`
 /// exhaustiveness test can see them and so a reader knows the omission was a decision:
 /// `next_uid` moves only inside `save`, which then writes the same candidate into both the draft
 /// and the saved config; `settings_unreadable` and `chart_core_remap_needed` are runtime flags no
-/// tab edits; `ai_access` is never a draft, because its setter (`Backend::change_ai_access`) writes
+/// tab edits; `newcomer_exit_pending` is a first-run seed no tab edits, cleared by the first save
+/// that has a core; `ai_access` is never a draft, because its setter (`Backend::change_ai_access`) writes
 /// the saved config and the open draft together. Every other field is covered.
 ///
 /// Args:

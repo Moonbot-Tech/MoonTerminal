@@ -78,7 +78,8 @@ pub(crate) use core_status::{
 };
 pub use detects::DetectsPanel;
 pub(crate) use detects::{
-    feed_admits as detect_feed_admits, newest_per_market as detect_newest_per_market,
+    feed_admits as detect_feed_admits, lite_gear_preview as detects_lite_gear_preview,
+    newest_per_market as detect_newest_per_market,
 };
 pub use log::LogPanel;
 pub use news::NewsView;

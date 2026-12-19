@@ -65,9 +65,42 @@ pub(crate) enum Branch {
     Login,
 }
 
+/// Why the wizard window opened: what decides whether closing it starts the newcomer tour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WizardOrigin {
+    /// By itself at startup, for a profile that never had a core ([`Self::at_startup`]) — the
+    /// newcomer's first look at the terminal.
+    Startup,
+    /// Any other opening: by the user from an established terminal (Settings' «Connect a core», a
+    /// core card's move, a login for core server commands), or by itself at startup for a profile
+    /// that had cores and removed them all.
+    User,
+}
+
+impl WizardOrigin {
+    /// The origin of the wizard that opens by itself at startup, because the core list is empty.
+    ///
+    /// Only a profile that never had a core is a newcomer: `AppConfig::newcomer_exit_pending`,
+    /// set on a first-run profile and cleared by the first save that has a core. It is read when
+    /// the wizard OPENS, not when it closes: a newcomer who adds a core in this very wizard clears
+    /// it before the close (`AppConfig::persistence_snapshot`), and is the one the tour is for.
+    ///
+    /// Args:
+    ///     newcomer_exit_pending: The live config's flag at the moment the wizard opens.
+    pub(crate) fn at_startup(newcomer_exit_pending: bool) -> Self {
+        if newcomer_exit_pending {
+            WizardOrigin::Startup
+        } else {
+            WizardOrigin::User
+        }
+    }
+}
+
 /// The wizard's view.
 pub(crate) struct ConnectWizardView {
     backend: Entity<Backend>,
+    /// Why this window opened; read when it closes (`tour::auto_start`).
+    origin: WizardOrigin,
     /// The branch the user went into; `None` on the start screen.
     branch: Option<Branch>,
     /// The branch picked on the start screen.
@@ -189,6 +222,7 @@ impl ConnectWizardView {
             error: None,
             log_scroll: ScrollHandle::new(),
             backend,
+            origin: WizardOrigin::User,
             branch,
             choice,
             demo: false,
@@ -712,6 +746,29 @@ pub(crate) fn open(
     owner_display: Option<DisplayId>,
     cx: &mut App,
 ) {
+    open_from(backend, owner, owner_display, WizardOrigin::User, cx);
+}
+
+/// Open the wizard by itself at startup, for a profile with no core: for a profile that never had
+/// one, the one opening whose close starts the newcomer tour ([`WizardOrigin::at_startup`]).
+pub(crate) fn open_at_startup(
+    backend: Entity<Backend>,
+    owner: Option<AnyWindowHandle>,
+    cx: &mut App,
+) {
+    let origin = WizardOrigin::at_startup(backend.read(cx).config.newcomer_exit_pending);
+    open_from(backend, owner, None, origin, cx);
+}
+
+/// [`open`] for an opening of the given origin. A wizard already open is brought up and keeps the
+/// origin it opened with.
+fn open_from(
+    backend: Entity<Backend>,
+    owner: Option<AnyWindowHandle>,
+    owner_display: Option<DisplayId>,
+    origin: WizardOrigin,
+    cx: &mut App,
+) {
     if let Some(handle) = backend.read(cx).connect_wizard_window
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -742,11 +799,16 @@ pub(crate) fn open(
     let created = cx.open_window(opts, move |window, cx| {
         crate::window::windowing::configure_shell_clear_color(window, cx);
         let view = cx.new(|cx| ConnectWizardView::new(b.clone(), window, cx));
-        // The handle goes when the window does; an install it shows goes on in the backend.
+        // The handle goes when the window does; an install it shows goes on in the backend. The
+        // newcomer tour may start once the wizard is gone, whatever it ended with; its origin,
+        // read here at the close, is what `tour::auto_start` decides on.
         let release = b.clone();
-        view.update(cx, |_, cx| {
-            cx.on_release(move |_, app| {
+        view.update(cx, |view, cx| {
+            view.origin = origin;
+            cx.on_release(move |view: &mut ConnectWizardView, app| {
                 release.update(app, |backend, _| backend.connect_wizard_window = None);
+                let origin = view.origin;
+                app.defer(move |cx| crate::tour::auto_start(release, owner, origin, cx));
             })
             .detach();
         });

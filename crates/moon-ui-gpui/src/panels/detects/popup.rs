@@ -149,10 +149,24 @@ impl DetectsPanel {
     }
 }
 
+/// The gear as the toolbar draws it, closed, for the Lite "Controls display" popup's preview.
+pub(crate) fn lite_gear_preview() -> AnyElement {
+    crate::panels::popup_gear_trigger(
+        "detects-view-gear",
+        t!("detects.cfg.title").to_string(),
+        false,
+    )
+    .into_any_element()
+}
+
 /// Builds the panel toolbar whose gear button triggers the configurator's overlay popover.
+///
+/// The gear is wrapped in Lite's flash ring while «Show» points at it (`lite`); whether it is
+/// drawn at all is the caller's decision, since the band holds nothing else.
 pub(super) fn toolbar(
     this: &DetectsPanel,
     cfg: &DetectViewCfg,
+    lite: &crate::chrome::lite::LiteView,
     p: MoonPalette,
     cx: &mut Context<DetectsPanel>,
 ) -> Div {
@@ -192,7 +206,11 @@ pub(super) fn toolbar(
     if let Some(body) = body {
         popover = popover.content(body);
     }
-    crate::panels::panel_band(cx).child(popover)
+    crate::panels::panel_band(cx).child(lite.mark(
+        crate::chrome::lite::LiteControl::DetectsGear,
+        popover,
+        cx,
+    ))
 }
 
 /// Builds a slider row with a left caption and a right value label.

@@ -354,12 +354,14 @@ impl ManualEdit<'_> {
 }
 
 impl ManualView<'_> {
-    /// Return complete visible group exits, falling back to the neutral standard before repair.
+    /// Return complete visible group exits. A group with no stored row yet reads the exit the
+    /// config would make it with (`AppConfig::unstored_group_exit`): the neutral standard, or the
+    /// newcomer exit on a fresh profile that has not reached its first core.
     pub fn group_exit_settings(self, group: &str) -> GroupExitSettings {
         self.config
             .group_ref(group)
             .map(|group| group.trade.exit)
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.config.unstored_group_exit())
     }
 }
 

@@ -176,7 +176,12 @@ Schema v16 deliberately does not migrate old per-core sizes: those values were i
 USD presets `50, 100, 250, 500, 1000, 2500`, F3; the toolbar labels them `Size, USDT eq.`.
 Schema v17 immediately creates a neutral local exit generation for each group: TP `0%` in
 Scalp mode, S1-S6 `0%`, SL `0%` disabled, stop-market disabled. Core settings never
-seed these fields. An open Settings preview receives every toolbar edit at the same time as the live
+seed these fields. The one exception is a brand-new profile: its first core's group starts with
+the newcomer exit — SL `−2%` enabled, S1-S6 `1, 3, 5, 10, 20, 30%` with S1 engaged (so the first order takes a visible 1% take), the rest neutral
+(`GroupExitSettings::newcomer`). The first-run load sets `newcomer_exit_pending` in
+`settings.toml`; the first save that has a core writes that exit into the core's untouched group
+row and clears the flag. An established profile, a group added later and a repaired exit all get
+the neutral generation. An open Settings preview receives every toolbar edit at the same time as the live
 config, so a later Save does not roll the visible values back.
 
 ## Core order

@@ -365,6 +365,13 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "shell/quiet_popup.rs",
             r#".id("quiet-settings-popup")"#,
         ),
+        // The header's Lite button: declared in `chrome/lite.rs` with the Full/Lite switch it holds,
+        // built on Shell because its live previews call builders that take Shell's own entities.
+        (
+            "chrome/lite.rs",
+            "shell/lite_popup.rs",
+            r#".id("lite-settings-popup")"#,
+        ),
         (
             "panels/news/mod.rs",
             "panels/news/mod.rs",
@@ -484,6 +491,8 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "figstyle/mod.rs",
             "let mut rows = v_flex()",
         ),
+        // The newcomer tour's step popup, anchored in MoonUI Root's overlay slot.
+        ("tour/view.rs", "tour/view.rs", r#".id("tour-card")"#),
     ];
     // Every one of these is chrome `MoonPopover` already paints around the content. The `_`-suffixed
     // entries are the tailwind-style shorthands, which re-add the same padding by another spelling.
@@ -658,8 +667,8 @@ fn toolbar_unset_readouts_resolve_their_colour_through_readout_color() {
     );
 }
 
-/// The three chrome toggles — the header's Sleep toggle, the toolbar's own-trade toggle, and the
-/// SL toggle beside it — must resolve their tone through `design::chrome_toggle_tone` rather than
+/// The chrome toggles — the header's Sleep and Lite toggles, the toolbar's own-trade toggle, and
+/// the SL toggle beside it — must resolve their tone through `design::chrome_toggle_tone` rather than
 /// naming a `MoonTone` inline, so "amber" keeps meaning "this one is a caution state" everywhere
 /// it appears (the whole of acceptance item A3).
 ///
@@ -704,8 +713,9 @@ fn core_pill_height_and_radius_use_design_units_not_final_pixels() {
 
 #[test]
 fn chrome_toggles_resolve_their_tone_through_one_helper() {
-    const SITES: [(&str, &str); 3] = [
+    const SITES: [(&str, &str); 4] = [
         ("chrome/quiet.rs", "pub(crate) fn header_quiet_cluster("),
+        ("chrome/lite.rs", "pub(crate) fn lite_mode_toggle("),
         ("controls/toolbar.rs", "fn own_trade_toggle("),
         ("controls/metric.rs", "pub(super) fn sl_toggle("),
     ];
@@ -758,6 +768,7 @@ fn settings_dirty_signature_covers_or_explicitly_excludes_every_config_field() {
         "next_uid",
         "settings_unreadable",
         "chart_core_remap_needed",
+        "newcomer_exit_pending",
         "ai_access",
     ];
     let fields = blank

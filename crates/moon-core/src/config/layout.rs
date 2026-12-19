@@ -993,6 +993,17 @@ pub struct WindowLayout {
     /// the header toggle. Terminal-wide rather than per group — one operator, one pair of ears.
     #[serde(default)]
     pub quiet: crate::config::quiet::QuietCfg,
+    /// Lite mode: the Full/Lite switch and what Lite shows. Terminal-wide like `quiet`.
+    ///
+    /// `None` is a profile written before Lite existed and resolves to Full, so an upgrade hides
+    /// nothing; a brand-new profile is seeded with Lite on (`lite::first_run_lite`). Read
+    /// leniently: a malformed hand edit costs only this section, never the whole window layout.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub lite: Option<crate::config::lite::LiteCfg>,
+    /// The newcomer tour's «Don't show again» (`tour::TourCfg`). `None` is a profile that never
+    /// ticked it, and the tour keeps starting by itself there. Read leniently, like `lite`.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub tour: Option<crate::config::tour::TourCfg>,
     /// Immediate Settings preferences for actual trade edges, keyed by platform and DEX.
     #[serde(default, deserialize_with = "de_lenient_map")]
     pub trade_sounds: HashMap<String, crate::config::trade_sounds::TradeSounds>,
@@ -1039,7 +1050,7 @@ impl WindowLayout {
     }
 
     /// Seed a new profile without letting legacy startup passes replace its shipped defaults.
-    fn apply_profile_defaults(&mut self, age: ProfileAge) {
+    pub(crate) fn apply_profile_defaults(&mut self, age: ProfileAge) {
         self.first_run_profile = age == ProfileAge::FirstRun;
         if self.first_run_profile {
             // The old button positions have no predecessor on a fresh profile.
@@ -1047,6 +1058,9 @@ impl WindowLayout {
         }
         if let Some(mode) = first_run_workspace_mode(age, self.default_workspace_mode) {
             self.default_workspace_mode = Some(mode);
+        }
+        if let Some(lite) = crate::config::lite::first_run_lite(age, self.lite.as_ref()) {
+            self.lite = Some(lite);
         }
     }
 

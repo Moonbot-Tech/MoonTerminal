@@ -93,13 +93,15 @@ impl ManualEdit<'_> {
 }
 
 impl ManualView<'_> {
-    /// Return one group's complete manual-trading generation, or the neutral standard when the
-    /// group row does not exist yet.
+    /// Return one group's complete manual-trading generation. A group with no stored row yet reads
+    /// the generation the config would make it with (`AppConfig::unstored_group_trade`), the same
+    /// rule [`Self::group_exit_settings`] follows, so a core switching on its own sizes seeds from
+    /// what the toolbar showed.
     pub(super) fn group_trade_settings(self, group: &str) -> GroupTradeSettings {
         self.config
             .group_ref(group)
             .map(|group| group.trade.clone())
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.config.unstored_group_trade())
     }
 }
 

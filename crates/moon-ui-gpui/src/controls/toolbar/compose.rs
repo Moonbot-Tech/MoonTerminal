@@ -28,6 +28,7 @@ use super::*;
 ///         cap and the position cap at the applied leverage.
 ///     quote: Quote token displayed beside a present ceiling.
 ///     chrome_width: Available toolbar width in logical pixels.
+///     lite: This frame's Lite view: which controls are drawn and which one flashes.
 ///     cx: Application context used for state reads and rendering.
 ///
 /// Returns:
@@ -48,6 +49,7 @@ pub fn toolbar(
     max_order: MaxCeiling,
     quote: &str,
     chrome_width: f32,
+    lite: &LiteView,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let phase_us = crate::diag::timer();
@@ -67,10 +69,30 @@ pub fn toolbar(
     // addressed for the other, and neither gate may be built from the other's result — see
     // `chart_display_core`'s doc.
     let display_core = effective_chart_display_core(backend, group, cx);
-    let (
+    let (overview, focus_core, state) = {
+        let b = backend.read(cx);
+        // Whether the header scope names one account at all. Read ONCE here so the leverage
+        // button, the max-order readout and this row's own core cannot reach three different
+        // conclusions about the same scope; the leverage ADDRESS is gated one level down, in
+        // `TradeMetric`, so `Shell`'s open-popup guard shares the decision rather than copying it.
+        let overview = b.is_auto_overview_scope(group);
+        // Group-local size and exit controls do not move with this selection. Leverage reads a
+        // core only when the visible scope names one; manual strategy still uses the active trade
+        // core. In Overview, `active_trade_core` would answer with the group's first core and the
+        // row would present that server's leverage as the group's.
+        let focus_core = if overview {
+            None
+        } else {
+            b.active_trade_core(group)
+        };
+        (
+            overview,
+            focus_core,
+            RowState::read(b, group, display_core, manual_core),
+        )
+    };
+    let RowState {
         follow,
-        overview,
-        focus_core,
         write_matches_display,
         size_values,
         size_sel,
@@ -87,22 +109,647 @@ pub fn toolbar(
         manual_on,
         sl_locked,
         lev_unset_tip,
-    ) = {
-        let b = backend.read(cx);
-        // Whether the header scope names one account at all. Read ONCE here so the leverage
-        // button, the max-order readout and this row's own core cannot reach three different
-        // conclusions about the same scope; the leverage ADDRESS is gated one level down, in
-        // `TradeMetric`, so `Shell`'s open-popup guard shares the decision rather than copying it.
-        let overview = b.is_auto_overview_scope(group);
-        // Group-local size and exit controls do not move with this selection. Leverage reads a
-        // core only when the visible scope names one; manual strategy still uses the active trade
-        // core. In Overview, `active_trade_core` would answer with the group's first core and the
-        // row would present that server's leverage as the group's.
-        let focus_core = if overview {
-            None
+    } = state;
+    let p = MoonPalette::active(cx);
+    // `p.blue` in both themes, not the light theme's `p.accent`: the light Blue button uses
+    // `p.accent` as its opaque fill, so repeating that token for the TP segment would merge the
+    // percentage into its selected background.
+    let tp_color = p.blue;
+    let sl_color = design::danger_color(p);
+
+    // Whether each metric can be edited at all. Derived through `TradeMetric` from the state this
+    // block already read, so the row and the `Shell` state that outlives an open popup cannot come
+    // to different conclusions about the same metric.
+    //
+    // Leverage alone needs a live value. Group-owned TP and SL are complete even before a core
+    // connects, so their availability depends only on manual-strategy and SL-toggle state.
+    let has_core = focus_core.is_some();
+    let lev_available = TradeMetric::Lev.available_with(has_core, sl_on, manual_on, sl_locked)
+        && lev_value.is_some();
+    let tp_available = TradeMetric::Tp.available_with(has_core, sl_on, manual_on, sl_locked);
+    let sl_available = TradeMetric::Sl.available_with(has_core, sl_on, manual_on, sl_locked);
+    let lev_present = lev_value.is_some();
+    let lev_str = lev_value.unwrap_or_else(|| "—".to_string());
+    let tp_tip = (!manual_on).then(|| {
+        if tp_engaged {
+            t!("toolbar.tp_main_active_hint").to_string()
         } else {
-            b.active_trade_core(group)
+            t!(
+                "toolbar.tp_fixed_active_hint",
+                n = sell_slot.unwrap_or_default()
+            )
+            .to_string()
+        }
+    });
+    // Unlike Lev (`lev_unset_tip`) and MAX (`max_order_tip`), the SL dash used to carry no
+    // explanation at all — muting it without saying why still leaves the operator guessing.
+    let sl_unset_tip = (!sl_present).then(|| t!("toolbar.sl_unset_tip").to_string());
+
+    // Cells are fitted BEFORE rendering: both the strip itself and the row budget that decides the
+    // labels' fate read them. One computation, one source.
+    crate::diag::record_us(&crate::diag::TOOLBAR_DATA_US, phase_us);
+    let phase_us = crate::diag::timer();
+    // Lite draws the first N buttons of each strip; Full draws all six. The cells carry the count,
+    // so the strip and the budget below draw and measure the same buttons.
+    let shape = RowShape::of(lite);
+    let size_cells =
+        strips::FittedCells::fit(cx, strips::size_labels(size_values), lite.size_buttons());
+    let sell_cells =
+        strips::FittedCells::fit(cx, strips::sell_labels(sell_pcts), lite.sell_buttons());
+    // Two whole-block notices, in priority order. The strips going non-interactive comes first: it
+    // explains why nothing on this row can be clicked (goal A2 FIX-3). A core-config rejection is
+    // next — the numbers on the row are local config with nothing to be stale about, but the gear
+    // popup's write to this core can still have been refused, and this tooltip is where that fact
+    // surfaces.
+    let manual_block_tip = (!write_matches_display)
+        .then(|| SharedString::from(t!("toolbar.core_manual_mismatch").to_string()))
+        .or_else(|| {
+            core_config_rejection_caption(
+                core_config_edit
+                    .as_ref()
+                    .and_then(|row| row.mismatches.as_ref()),
+            )
+        });
+    // The exchange ceiling on an order, kept permanently on the row rather than only inside the
+    // leverage popover: it bounds every order the row above it composes, and a cap you have to open
+    // a popup to see is a cap you check after sizing rather than before. It is the LOWER of the
+    // per-order cap and the position cap at the applied leverage (#1067) — the one that actually
+    // stops a larger order — and the hover names which. Compact here, both figures exact in the
+    // popover, all from one read.
+    let max_order_caption = t!("toolbar.max_order_short").to_string();
+    // A cap is one exchange account's rule. `Shell` resolved this readout through
+    // `TradeMetric::Lev.target`, which already answers `None` in Overview — but `None` there means
+    // `NoData`, whose hover text says the limits have not loaded yet. That is a false explanation
+    // for a dash the scope caused, so the state is named explicitly instead: value and tooltip then
+    // come from ONE value and cannot disagree about why the figure is absent.
+    let max_order = if overview {
+        MaxCeiling::out_of_scope()
+    } else {
+        max_order
+    };
+    let max_order_value = max_order.format_compact(|v| fmt::short(v, fmt::Form::Label), quote);
+    let max_order_tip = max_order.tooltip(quote);
+    let analytics_label = t!("toolbar.analytics").to_string();
+    let strategies_label = t!("toolbar.strategies").to_string();
+    let settings_label = t!("shell.settings_btn").to_string();
+    let fit = row_fit(
+        cx,
+        chrome_width,
+        &size_cells,
+        &sell_cells,
+        LauncherLabels {
+            analytics: &analytics_label,
+            strategies: &strategies_label,
+            settings: &settings_label,
+        },
+        &max_order_caption,
+        &max_order_value,
+        shape,
+    );
+    crate::diag::record_us(&crate::diag::TOOLBAR_FIT_US, phase_us);
+    let phase_us = crate::diag::timer();
+
+    // A section carries the gap INSIDE it; the boundary between two sections is drawn by the RULE
+    // standing between them, not by a wider gap. Shared with the header — see
+    // `design::chrome_section`.
+    let section = || design::chrome_section(cx);
+
+    let mut row = h_flex()
+        .id("toolbar")
+        // Anchors the overflow section when it pins itself to the right edge (`LauncherFold`).
+        .relative()
+        .w_full()
+        .h(px(design::toolbar_height(cx)))
+        .flex_none()
+        .items_center()
+        .gap(design::ui_px(cx, design::CHROME_GAP))
+        .px(design::ui_px(cx, design::HEADER_PAD_X))
+        .bg(rgb(p.shell_high))
+        // The bottom border bounds the whole chrome block (header + toolbar share one background)
+        // against the transparent dock region below — it is not a seam between the two rows, which
+        // is why the header carries none.
+        .border_b_1()
+        .border_color(rgb(p.border));
+    // Facet skin: the row is the lower half of the top-lit band the header starts, and the rule
+    // that bounds the chrome block fades toward the window edges instead of running solid. The
+    // fill stays opaque — the group window's root paints nothing behind this row.
+    let facet = design::is_facet(cx);
+    if facet {
+        // The lower half of the band's ambient light goes in first, under the row's contents;
+        // the row is already `relative`.
+        row = design::facet_bottom_rule(
+            row.bg(design::facet_toolbar_fill(p))
+                .child(design::facet_band_lights(design::FacetBandRow::Toolbar, cx)),
+            design::facet_ink(p, design::FACET_CHROME_RULE),
+        );
+    }
+
+    row = row
+        // §0 SOURCE. Leftmost, before everything it governs: this switch decides WHICH generation
+        // of sizes and exits the rest of the row shows and edits, so it reads as the row's subject
+        // rather than as one more control inside the size group.
+        .children(
+            shape
+                .own_trade
+                .then(|| {
+                    own_trade_toggle(
+                        display_core,
+                        size_source == ManualSource::CoreOwn,
+                        backend,
+                        design::theme_installs_roles(cx),
+                    )
+                })
+                .flatten()
+                .map(|toggle| lite.mark(LiteControl::OwnTrade, toggle, cx)),
+        )
+        // §1 ORDER SIZE. Follows the switch: it is the quantity the other three sections modify —
+        // leverage scales it, the stop bounds it, and TP/S define its target exit.
+        .child(
+            section().child(
+                lite.mark(
+                    LiteControl::SizeButtons,
+                    captioned_strip(
+                        "toolbar-size-caption",
+                        fit.size_caption,
+                        p,
+                        size_strip(
+                            &size_cells,
+                            size_sel,
+                            // Show the editor only when the request belongs to this toolbar's group.
+                            size_edit
+                                .filter(|(edit_group, _)| edit_group == group)
+                                .map(|(_, i)| i),
+                            size_input,
+                            backend.clone(),
+                            // `None` disables the strip when the displayed core and the write target
+                            // disagree (goal A2 FIX-3) — a live control must not mutate a source other
+                            // than the one this row just showed.
+                            write_matches_display.then(|| group.to_string()),
+                            SIZE_UNIT,
+                        ),
+                        manual_block_tip.clone(),
+                        design::CHROME_GAP,
+                        cx,
+                    ),
+                    cx,
+                ),
+            ),
+        )
+        // §2 LEVERAGE — its own section rather than an appendix to size: a leverage edit goes TO
+        // THE EXCHANGE (`session.set_leverage`, behind an explicit Apply button in the popup),
+        // whereas an order size is a local preset in the config. Different blast radius, different
+        // group. Lite can hide the whole section, its rule with it (`RowShape`).
+        .when(shape.leverage, |row| {
+            row.child(design::chrome_divider(cx, p)).child(
+                lite.mark(
+                    LiteControl::Leverage,
+                    section()
+                        .child(metric_button(
+                            TradeMetric::Lev,
+                            lev_str,
+                            design::readout_color(p, lev_present),
+                            design::font_w(cx, LEV_W),
+                            lev_popup.is_some(),
+                            false,
+                            lev_available,
+                            lev_unset_tip.map(SharedString::from),
+                            lev_popup,
+                            shell.clone(),
+                            p,
+                            cx,
+                        ))
+                        // The exchange max order joins THIS section rather than opening one of its own: it
+                        // constrains the same "how large, at what leverage" decision the section already
+                        // owns, and a section of its own would need a rule plus a root gap — the rule is
+                        // pinned by `toolbar_row_budget_counts_every_rule_it_draws` and the gap count is
+                        // guarded by nothing at all.
+                        .children(fit.max_order_caption.map(|text| strip_caption(text, p, cx)))
+                        // The VALUE is unconditional: this readout exists so the exchange's cap is on
+                        // screen while an order is being sized, and a figure that disappears on a narrow
+                        // window is not that. Only its caption yields to width — the tooltip below still
+                        // names the figure once the word is gone.
+                        .child(
+                            div()
+                                .id("toolbar-max-order")
+                                .flex_none()
+                                .child(strip_text(
+                                    max_order_value,
+                                    design::readout_color(p, max_order.value().is_some()),
+                                    cx,
+                                ))
+                                .tooltip(crate::panels::common::text_tooltip(max_order_tip)),
+                        ),
+                    cx,
+                ),
+            )
+        })
+        // §3 RISK: the on/off toggle (`panic_if_price_drop`) plus the value button and its popup.
+        // Never hidden by Lite, so not a Lite control: the stop is always on screen. The newcomer
+        // tour points at it all the same (`tour::TourTarget::StopLoss`).
+        .child(design::chrome_divider(cx, p))
+        .child(
+            lite.mark_target(
+                crate::tour::TourTarget::StopLoss,
+                section()
+                    // Disabled only where the stop is not this terminal's to move: with a manual
+                    // strategy selected and Moonbot's own rule in force, this reports the strategy's
+                    // `UseStopLoss`. Turn that rule off in the MS popup and it is editable again.
+                    .child(sl_toggle(
+                        sl_on,
+                        sl_locked,
+                        backend.clone(),
+                        group.to_string(),
+                        design::theme_installs_roles(cx),
+                    ))
+                    .child(metric_button(
+                        TradeMetric::Sl,
+                        sl_value,
+                        if sl_present {
+                            sl_color
+                        } else {
+                            design::readout_color(p, false)
+                        },
+                        design::font_w(cx, SL_W),
+                        sl_popup.is_some(),
+                        false,
+                        sl_available,
+                        sl_unset_tip.map(SharedString::from),
+                        sl_popup,
+                        shell.clone(),
+                        p,
+                        cx,
+                    )),
+                cx,
+            ),
+        )
+        // §4 EXIT: TP and the S-slot strip are one and the same sell target, and exactly one of
+        // them is lit. Hence ONE section: a rule between them would claim they are separate things.
+        // Lite may hide TP, show zero S buttons, or both — the section, and its rule, go only when
+        // neither is left.
+        .when(shape.exit_section(), |row| {
+            let sell_block = shape.sells.then(|| {
+                let strip = sell_strip(
+                    &sell_cells,
+                    sell_slot.filter(|_| !manual_on),
+                    // Show the S editor only when the request belongs to this toolbar's group.
+                    sell_edit
+                        .filter(|(edit_group, _)| edit_group == group && !manual_on)
+                        .map(|(_, i)| i),
+                    sell_input,
+                    backend.clone(),
+                    // Disabled only where a click would reach nothing: a manual strategy owning
+                    // the sell price. A displayed core disagreeing with the write target disables
+                    // it too (goal A2 FIX-3).
+                    (!manual_on && write_matches_display).then(|| group.to_string()),
+                );
+                lite.mark(
+                    LiteControl::SellButtons,
+                    captioned_strip(
+                        "toolbar-sell-caption",
+                        fit.sell_caption,
+                        p,
+                        strip,
+                        manual_block_tip.clone(),
+                        SELL_CAPTION_GAP,
+                        cx,
+                    ),
+                    cx,
+                )
+            });
+            let tp_button = shape.take_profit.then(|| {
+                lite.mark(
+                    LiteControl::TakeProfit,
+                    metric_button(
+                        TradeMetric::Tp,
+                        tp_value,
+                        tp_color,
+                        design::font_w(cx, TP_W),
+                        tp_popup.is_some(),
+                        tp_engaged && !manual_on,
+                        tp_available,
+                        tp_tip.map(SharedString::from),
+                        tp_popup,
+                        shell.clone(),
+                        p,
+                        cx,
+                    ),
+                    cx,
+                )
+            });
+            row.child(design::chrome_divider(cx, p))
+                .child(section().children(tp_button).children(sell_block))
+        });
+    // Scale is configured per tab in the chart-tab strip beside the settings button; see
+    // controls::scale_dropdown_for_tabs / chart_tabs::ChartTabs::pick_active_scale.
+
+    // §5 SESSION — Live is fenced off from the trading parameters to its left: it governs whether
+    // the chart follows the market, not anything about an order.
+    row = row.when(shape.live, |row| {
+        row.child(design::chrome_divider(cx, p)).child(lite.mark(
+            LiteControl::Live,
+            section().child(live_button(backend, follow, p, cx)),
+            cx,
+        ))
+    });
+    crate::diag::record_us(&crate::diag::TOOLBAR_TRADE_US, phase_us);
+    let phase_us = crate::diag::timer();
+    // Trailing edge: Profit Monitor + Screener, then Strategies + Analytics, then Settings. A
+    // launcher the row cannot hold folds into the overflow button at the very end (`row_fit`), so
+    // none of them can be pushed past the window's edge.
+    let folds = fit.launchers;
+    let launch = |launcher: Launcher| {
+        let labeled_width = match launcher {
+            Launcher::Strategies => fit.strategies_width,
+            Launcher::Analytics => fit.analytics_width,
+            Launcher::Settings => fit.settings_width,
+            Launcher::ProfitMonitor | Launcher::Screener => None,
         };
+        launch_target(launcher, group, labeled_width)
+    };
+    let button = |launcher: Launcher| {
+        folds.shows(launcher).then(|| {
+            lite.mark(
+                launcher.lite_control(),
+                open_window_button(launch(launcher), backend.clone(), p, cx),
+                cx,
+            )
+        })
+    };
+    // A launcher Lite hides is in neither place; one it shows but the width folded is in the menu.
+    let folded_launchers: Vec<Launcher> = folds.folded_launchers().collect();
+    // «Show» on a folded launcher points at the overflow button that holds it, and so does the
+    // tour's step on it, for as long as the step is open.
+    let folded_flashing = folded_launchers
+        .iter()
+        .map(|l| l.lite_control())
+        .find(|&control| lite.flashing(control) || lite.held(control));
+    let folded: Vec<LaunchTarget> = folded_launchers
+        .iter()
+        .rev()
+        .map(|&launcher| launch(launcher))
+        .collect();
+    let shows_any = |set: &[Launcher]| set.iter().any(|&l| folds.shows(l));
+    let row = row
+        .child(div().flex_1())
+        .when(
+            shows_any(&[Launcher::ProfitMonitor, Launcher::Screener]),
+            |row| {
+                row.child(design::chrome_divider(cx, p)).child(
+                    section()
+                        .children(button(Launcher::ProfitMonitor))
+                        .children(button(Launcher::Screener)),
+                )
+            },
+        )
+        .when(
+            shows_any(&[Launcher::Strategies, Launcher::Analytics]),
+            |row| {
+                row.child(design::chrome_divider(cx, p)).child(
+                    section()
+                        // Launcher captions are control captions, so they read in the UI face. It
+                        // is set on the section rather than per button because `MoonButton` can
+                        // only force MONO on its own segments -- it has no proportional prop, and
+                        // inherits otherwise. Paired with `launcher_label_width`, which measures
+                        // the same family.
+                        .font_family(design::ui_font())
+                        .children(button(Launcher::Strategies))
+                        .children(button(Launcher::Analytics)),
+                )
+            },
+        )
+        // The Settings section holds the Settings button, the overflow button, or both — the
+        // overflow button takes the slot Settings vacates when it folds first. In Full it always
+        // exists; Lite can hide Settings, and then the section (and its rule) exists only while
+        // the overflow button has something to hold.
+        .when(
+            folds.shows(Launcher::Settings) || !folded.is_empty(),
+            |row| {
+                row.child(design::chrome_divider(cx, p)).child(
+                    section()
+                        // The trading controls alone outgrow the window, so the end of the flow is
+                        // past its edge: the section (by then the overflow button alone) is laid over
+                        // the row's right edge instead, on the row's own background with a rule
+                        // before it.
+                        .when(folds.pinned, |section| {
+                            section
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right(design::ui_px(cx, design::HEADER_PAD_X))
+                                .pl(design::ui_px(cx, design::CHROME_GAP))
+                                .bg(rgb(p.shell_high))
+                                .border_l_1()
+                                .border_color(rgb(p.border))
+                                // Facet skin: the row's own background is the band gradient, and this
+                                // section spans the same height, so it repeats that gradient; the rule
+                                // before it fades toward the row's top and bottom edges.
+                                .when(facet, |section| {
+                                    design::facet_left_rule(
+                                        section.bg(design::facet_toolbar_fill(p)),
+                                        design::facet_ink(p, design::FACET_CHROME_RULE),
+                                    )
+                                })
+                        })
+                        .children(button(Launcher::Settings).map(|settings| {
+                            div()
+                                // The UI face, as for the other labeled launchers above.
+                                .font_family(design::ui_font())
+                                .child(settings)
+                        }))
+                        .when(!folded.is_empty(), |section| {
+                            let overflow = overflow_button(folded, backend.clone(), p, cx);
+                            section.child(match folded_flashing {
+                                Some(control) => lite.mark(control, overflow, cx),
+                                None => overflow,
+                            })
+                        }),
+                )
+            },
+        );
+    crate::diag::record_us(&crate::diag::TOOLBAR_LAUNCH_US, phase_us);
+    row
+}
+
+/// The Live / Pause button.
+///
+/// One builder for the row and the Lite popup's preview, so the two cannot draw different buttons.
+///
+/// Args:
+///     backend: Shared terminal state; the click toggles Follow on it.
+///     follow: Whether the charts follow the market now.
+///     p: Active palette.
+///     cx: Application context for the scope read and scaled width.
+pub(super) fn live_button(
+    backend: &Entity<Backend>,
+    follow: bool,
+    p: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let live_tone = if follow {
+        design::positive_color(p)
+    } else {
+        p.text_muted
+    };
+    let live_label = if follow {
+        t!("toolbar.live").to_string()
+    } else {
+        t!("toolbar.pause").to_string()
+    };
+    // Under the per-chart Live scope the segment shows the clock alone, not any one chart's
+    // state, and its tooltip says so (#688).
+    let live_tip = {
+        let b = backend.read(cx);
+        if b.preview
+            .as_ref()
+            .unwrap_or(&b.config)
+            .live_scope
+            .per_chart()
+        {
+            t!("toolbar.live_tip_each").to_string()
+        } else {
+            t!("toolbar.live_tip").to_string()
+        }
+    };
+    let backend_live = backend.clone();
+    MoonButton::new("live")
+        .width(design::font_w(cx, LIVE_W))
+        .variant(MoonButtonVariant::Soft)
+        // Keep the localized interaction hint reachable without adding another row label.
+        .tooltip(live_tip)
+        .segment(
+            MoonButtonSegment::new("●")
+                .color(live_tone)
+                .font_size(9.0)
+                .weight(700.0),
+        )
+        .segment(
+            MoonButtonSegment::new(live_label)
+                .color(live_tone)
+                .weight(500.0),
+        )
+        .on_click(move |_, _, cx| {
+            backend_live.update(cx, |b, bcx| {
+                b.toggle_follow();
+                bcx.notify();
+            });
+        })
+        .render()
+        .into_any_element()
+}
+
+/// Describe one trailing launcher — the same description on the row, in the overflow menu and in
+/// the Lite popup's preview, so the three cannot open different things.
+///
+/// Args:
+///     launcher: Which launcher.
+///     group: Window group recorded as the owner of a workspace-scoped singleton.
+///     labeled_width: Its labeled width when the label fits, `None` for an icon-only button.
+pub(super) fn launch_target(
+    launcher: Launcher,
+    group: &str,
+    labeled_width: Option<f32>,
+) -> LaunchTarget {
+    match launcher {
+        Launcher::ProfitMonitor => LaunchTarget {
+            id: "toolbar-profit-monitor",
+            label: t!("toolbar.profit_monitor").to_string(),
+            icon: "icons/trending-up.svg",
+            labeled_width: None,
+            workspace_owner: None,
+            open: crate::analytics::profit_monitor::open,
+        },
+        Launcher::Screener => LaunchTarget {
+            id: "toolbar-screener",
+            label: t!("toolbar.screener").to_string(),
+            icon: "icons/chart-pie.svg",
+            labeled_width: None,
+            workspace_owner: None,
+            open: crate::screener::open,
+        },
+        Launcher::Strategies => LaunchTarget {
+            id: "toolbar-strategies",
+            label: t!("toolbar.strategies").to_string(),
+            icon: super::STRATEGIES_ICON,
+            labeled_width,
+            workspace_owner: Some(group.to_string()),
+            open: crate::strategies::open,
+        },
+        Launcher::Analytics => LaunchTarget {
+            id: "toolbar-analytics",
+            label: t!("toolbar.analytics").to_string(),
+            icon: "icons/layout-dashboard.svg",
+            labeled_width,
+            workspace_owner: Some(group.to_string()),
+            open: crate::analytics::open,
+        },
+        Launcher::Settings => LaunchTarget {
+            id: "toolbar-settings",
+            label: t!("shell.settings_btn").to_string(),
+            icon: "icons/settings.svg",
+            labeled_width,
+            workspace_owner: None,
+            open: crate::settings::open,
+        },
+    }
+}
+
+/// Everything the row reads from the backend about sizes, exits and leverage, resolved in one
+/// borrow.
+///
+/// Shared by the row and by the Lite popup's previews (`toolbar::lite_preview`), so a preview of
+/// the TP button prints the very value the button does — including the manual strategy's overlay
+/// and the locked stop — rather than a second, simpler reading of the same config.
+pub(super) struct RowState {
+    /// Whether the charts follow the market (Live) rather than being paused.
+    pub follow: bool,
+    /// Whether a strip write right now lands on the source this row displays (goal A2 FIX-3).
+    pub write_matches_display: bool,
+    /// The six effective order sizes.
+    pub size_values: [f64; 6],
+    /// The selected size slot, zero-based.
+    pub size_sel: usize,
+    /// Which generation the sizes come from.
+    pub size_source: ManualSource,
+    /// The display core's retained core-config write attempt.
+    pub core_config_edit: Option<moon_core_settings::CoreConfigEditRow>,
+    /// The TP button's readout.
+    pub tp_value: String,
+    /// Whether TP is the engaged exit (no S slot, no manual strategy).
+    pub tp_engaged: bool,
+    /// The SL button's readout.
+    pub sl_value: String,
+    /// Whether the stop's value is known.
+    pub sl_present: bool,
+    /// Whether the stop is switched on.
+    pub sl_on: bool,
+    /// The leverage readout, `None` when unset.
+    pub lev_value: Option<String>,
+    /// The six sell-preset percentages.
+    pub sell_pcts: [f64; 6],
+    /// The engaged sell-preset slot, one-based.
+    pub sell_slot: Option<usize>,
+    /// Whether a manual strategy owns the sell price.
+    pub manual_on: bool,
+    /// Whether the stop is the strategy's and not this terminal's to move.
+    pub sl_locked: bool,
+    /// Why the leverage readout is a dash, when it is.
+    pub lev_unset_tip: Option<String>,
+}
+
+impl RowState {
+    /// Read the row's state for one group.
+    ///
+    /// Args:
+    ///     b: Backend snapshot.
+    ///     group: Window group whose row is drawn.
+    ///     display_core: The hover-aware core whose manual config governs sizes and exits.
+    ///     manual_core: The core whose manual-strategy mode applies.
+    pub(super) fn read(
+        b: &Backend,
+        group: &str,
+        display_core: Option<CoreId>,
+        manual_core: Option<CoreId>,
+    ) -> Self {
         // Whether a click, double-click, or Ctrl+wheel on the size/sell strips right now would
         // write to the same source this row just displayed. `display_core` is hover-aware while
         // the write always targets `manual_write_core` (-> `active_trade_core`, never hover-aware),
@@ -191,8 +838,6 @@ pub fn toolbar(
                 )
             ),
         };
-        let sell_pcts = exit.fixed_sell_pcts;
-        let sell_slot = exit.fixed_sell_slot;
         // Leverage is the Main chart market's per-core, per-market value from assets.
         // `seed_value` rather than `current`: it carries the same "0 means not set" rule the
         // popup's own open guard uses, so the dash and the disabled button cannot disagree with it.
@@ -202,13 +847,8 @@ pub fn toolbar(
         let lev_unset_tip = TradeMetric::Lev
             .unset_tooltip_key(b, group)
             .map(|key| t!(key).to_string());
-        // The target chart wins over the header selection while it is hovered: mouse and market
-        // hotkeys address that chart's independent core, whose manual strategy can override the
-        // visible group exit values.
-        (
-            b.follow,
-            overview,
-            focus_core,
+        Self {
+            follow: b.follow,
             write_matches_display,
             size_values,
             size_sel,
@@ -220,483 +860,11 @@ pub fn toolbar(
             sl_present,
             sl_on,
             lev_value,
-            sell_pcts,
-            sell_slot,
+            sell_pcts: exit.fixed_sell_pcts,
+            sell_slot: exit.fixed_sell_slot,
             manual_on,
             sl_locked,
             lev_unset_tip,
-        )
-    };
-    let p = MoonPalette::active(cx);
-    // `p.blue` in both themes, not the light theme's `p.accent`: the light Blue button uses
-    // `p.accent` as its opaque fill, so repeating that token for the TP segment would merge the
-    // percentage into its selected background.
-    let tp_color = p.blue;
-    let sl_color = design::danger_color(p);
-
-    // Whether each metric can be edited at all. Derived through `TradeMetric` from the state this
-    // block already read, so the row and the `Shell` state that outlives an open popup cannot come
-    // to different conclusions about the same metric.
-    //
-    // Leverage alone needs a live value. Group-owned TP and SL are complete even before a core
-    // connects, so their availability depends only on manual-strategy and SL-toggle state.
-    let has_core = focus_core.is_some();
-    let lev_available = TradeMetric::Lev.available_with(has_core, sl_on, manual_on, sl_locked)
-        && lev_value.is_some();
-    let tp_available = TradeMetric::Tp.available_with(has_core, sl_on, manual_on, sl_locked);
-    let sl_available = TradeMetric::Sl.available_with(has_core, sl_on, manual_on, sl_locked);
-    let lev_present = lev_value.is_some();
-    let lev_str = lev_value.unwrap_or_else(|| "—".to_string());
-    let tp_tip = (!manual_on).then(|| {
-        if tp_engaged {
-            t!("toolbar.tp_main_active_hint").to_string()
-        } else {
-            t!(
-                "toolbar.tp_fixed_active_hint",
-                n = sell_slot.unwrap_or_default()
-            )
-            .to_string()
         }
-    });
-    // Unlike Lev (`lev_unset_tip`) and MAX (`max_order_tip`), the SL dash used to carry no
-    // explanation at all — muting it without saying why still leaves the operator guessing.
-    let sl_unset_tip = (!sl_present).then(|| t!("toolbar.sl_unset_tip").to_string());
-
-    // Cells are fitted BEFORE rendering: both the strip itself and the row budget that decides the
-    // labels' fate read them. One computation, one source.
-    crate::diag::record_us(&crate::diag::TOOLBAR_DATA_US, phase_us);
-    let phase_us = crate::diag::timer();
-    let size_cells = strips::FittedCells::fit(cx, strips::size_labels(size_values));
-    let sell_cells = strips::FittedCells::fit(cx, strips::sell_labels(sell_pcts));
-    // Two whole-block notices, in priority order. The strips going non-interactive comes first: it
-    // explains why nothing on this row can be clicked (goal A2 FIX-3). A core-config rejection is
-    // next — the numbers on the row are local config with nothing to be stale about, but the gear
-    // popup's write to this core can still have been refused, and this tooltip is where that fact
-    // surfaces.
-    let manual_block_tip = (!write_matches_display)
-        .then(|| SharedString::from(t!("toolbar.core_manual_mismatch").to_string()))
-        .or_else(|| {
-            core_config_rejection_caption(
-                core_config_edit
-                    .as_ref()
-                    .and_then(|row| row.mismatches.as_ref()),
-            )
-        });
-    // The exchange ceiling on an order, kept permanently on the row rather than only inside the
-    // leverage popover: it bounds every order the row above it composes, and a cap you have to open
-    // a popup to see is a cap you check after sizing rather than before. It is the LOWER of the
-    // per-order cap and the position cap at the applied leverage (#1067) — the one that actually
-    // stops a larger order — and the hover names which. Compact here, both figures exact in the
-    // popover, all from one read.
-    let max_order_caption = t!("toolbar.max_order_short").to_string();
-    // A cap is one exchange account's rule. `Shell` resolved this readout through
-    // `TradeMetric::Lev.target`, which already answers `None` in Overview — but `None` there means
-    // `NoData`, whose hover text says the limits have not loaded yet. That is a false explanation
-    // for a dash the scope caused, so the state is named explicitly instead: value and tooltip then
-    // come from ONE value and cannot disagree about why the figure is absent.
-    let max_order = if overview {
-        MaxCeiling::out_of_scope()
-    } else {
-        max_order
-    };
-    let max_order_value = max_order.format_compact(|v| fmt::short(v, fmt::Form::Label), quote);
-    let max_order_tip = max_order.tooltip(quote);
-    let analytics_label = t!("toolbar.analytics").to_string();
-    let strategies_label = t!("toolbar.strategies").to_string();
-    let settings_label = t!("shell.settings_btn").to_string();
-    let fit = row_fit(
-        cx,
-        chrome_width,
-        &size_cells,
-        &sell_cells,
-        LauncherLabels {
-            analytics: &analytics_label,
-            strategies: &strategies_label,
-            settings: &settings_label,
-        },
-        &max_order_caption,
-        &max_order_value,
-    );
-    crate::diag::record_us(&crate::diag::TOOLBAR_FIT_US, phase_us);
-    let phase_us = crate::diag::timer();
-
-    // A section carries the gap INSIDE it; the boundary between two sections is drawn by the RULE
-    // standing between them, not by a wider gap. Shared with the header — see
-    // `design::chrome_section`.
-    let section = || design::chrome_section(cx);
-
-    let mut row = h_flex()
-        .id("toolbar")
-        // Anchors the overflow section when it pins itself to the right edge (`LauncherFold`).
-        .relative()
-        .w_full()
-        .h(px(design::toolbar_height(cx)))
-        .flex_none()
-        .items_center()
-        .gap(design::ui_px(cx, design::CHROME_GAP))
-        .px(design::ui_px(cx, design::HEADER_PAD_X))
-        .bg(rgb(p.shell_high))
-        // The bottom border bounds the whole chrome block (header + toolbar share one background)
-        // against the transparent dock region below — it is not a seam between the two rows, which
-        // is why the header carries none.
-        .border_b_1()
-        .border_color(rgb(p.border));
-    // Facet skin: the row is the lower half of the top-lit band the header starts, and the rule
-    // that bounds the chrome block fades toward the window edges instead of running solid. The
-    // fill stays opaque — the group window's root paints nothing behind this row.
-    let facet = design::is_facet(cx);
-    if facet {
-        // The lower half of the band's ambient light goes in first, under the row's contents;
-        // the row is already `relative`.
-        row = design::facet_bottom_rule(
-            row.bg(design::facet_toolbar_fill(p))
-                .child(design::facet_band_lights(design::FacetBandRow::Toolbar, cx)),
-            design::facet_ink(p, design::FACET_CHROME_RULE),
-        );
     }
-
-    row = row
-        // §0 SOURCE. Leftmost, before everything it governs: this switch decides WHICH generation
-        // of sizes and exits the rest of the row shows and edits, so it reads as the row's subject
-        // rather than as one more control inside the size group.
-        .children(own_trade_toggle(
-            display_core,
-            size_source == ManualSource::CoreOwn,
-            backend,
-            design::theme_installs_roles(cx),
-        ))
-        // §1 ORDER SIZE. Follows the switch: it is the quantity the other three sections modify —
-        // leverage scales it, the stop bounds it, and TP/S define its target exit.
-        .child(
-            section().child(captioned_strip(
-                "toolbar-size-caption",
-                fit.size_caption,
-                p,
-                size_strip(
-                    &size_cells,
-                    size_sel,
-                    // Show the editor only when the request belongs to this toolbar's group.
-                    size_edit
-                        .filter(|(edit_group, _)| edit_group == group)
-                        .map(|(_, i)| i),
-                    size_input,
-                    backend.clone(),
-                    // `None` disables the strip when the displayed core and the write target
-                    // disagree (goal A2 FIX-3) — a live control must not mutate a source other
-                    // than the one this row just showed.
-                    write_matches_display.then(|| group.to_string()),
-                    SIZE_UNIT,
-                ),
-                manual_block_tip.clone(),
-                design::CHROME_GAP,
-                cx,
-            )),
-        )
-        // §2 LEVERAGE — its own section rather than an appendix to size: a leverage edit goes TO
-        // THE EXCHANGE (`session.set_leverage`, behind an explicit Apply button in the popup),
-        // whereas an order size is a local preset in the config. Different blast radius, different
-        // group.
-        .child(design::chrome_divider(cx, p))
-        .child(
-            section()
-                .child(metric_button(
-                    TradeMetric::Lev,
-                    lev_str,
-                    design::readout_color(p, lev_present),
-                    design::font_w(cx, LEV_W),
-                    lev_popup.is_some(),
-                    false,
-                    lev_available,
-                    lev_unset_tip.map(SharedString::from),
-                    lev_popup,
-                    shell.clone(),
-                    p,
-                    cx,
-                ))
-                // The exchange max order joins THIS section rather than opening one of its own: it
-                // constrains the same "how large, at what leverage" decision the section already
-                // owns, and a section of its own would need a rule plus a root gap — the rule is
-                // pinned by `toolbar_row_budget_counts_every_rule_it_draws` and the gap count is
-                // guarded by nothing at all.
-                .children(fit.max_order_caption.map(|text| strip_caption(text, p, cx)))
-                // The VALUE is unconditional: this readout exists so the exchange's cap is on
-                // screen while an order is being sized, and a figure that disappears on a narrow
-                // window is not that. Only its caption yields to width — the tooltip below still
-                // names the figure once the word is gone.
-                .child(
-                    div()
-                        .id("toolbar-max-order")
-                        .flex_none()
-                        .child(strip_text(
-                            max_order_value,
-                            design::readout_color(p, max_order.value().is_some()),
-                            cx,
-                        ))
-                        .tooltip(crate::panels::common::text_tooltip(max_order_tip)),
-                ),
-        )
-        // §3 RISK: the on/off toggle (`panic_if_price_drop`) plus the value button and its popup.
-        .child(design::chrome_divider(cx, p))
-        .child(
-            section()
-                // Disabled only where the stop is not this terminal's to move: with a manual
-                // strategy selected and Moonbot's own rule in force, this reports the strategy's
-                // `UseStopLoss`. Turn that rule off in the MS popup and it is editable again.
-                .child(sl_toggle(
-                    sl_on,
-                    sl_locked,
-                    backend.clone(),
-                    group.to_string(),
-                    design::theme_installs_roles(cx),
-                ))
-                .child(metric_button(
-                    TradeMetric::Sl,
-                    sl_value,
-                    if sl_present {
-                        sl_color
-                    } else {
-                        design::readout_color(p, false)
-                    },
-                    design::font_w(cx, SL_W),
-                    sl_popup.is_some(),
-                    false,
-                    sl_available,
-                    sl_unset_tip.map(SharedString::from),
-                    sl_popup,
-                    shell.clone(),
-                    p,
-                    cx,
-                )),
-        )
-        // §4 EXIT: TP and the S-slot strip are one and the same sell target, and exactly one of
-        // them is lit. Hence ONE section: a rule between them would claim they are separate things.
-        .child(design::chrome_divider(cx, p))
-        .child({
-            let strip = sell_strip(
-                &sell_cells,
-                sell_slot.filter(|_| !manual_on),
-                // Show the S editor only when the request belongs to this toolbar's group.
-                sell_edit
-                    .filter(|(edit_group, _)| edit_group == group && !manual_on)
-                    .map(|(_, i)| i),
-                sell_input,
-                backend.clone(),
-                // Disabled only where a click would reach nothing: a manual strategy owning the
-                // sell price. A displayed core disagreeing with the write target disables it too
-                // (goal A2 FIX-3).
-                (!manual_on && write_matches_display).then(|| group.to_string()),
-            );
-            let sell_block = captioned_strip(
-                "toolbar-sell-caption",
-                fit.sell_caption,
-                p,
-                strip,
-                manual_block_tip.clone(),
-                SELL_CAPTION_GAP,
-                cx,
-            );
-            section()
-                .child(metric_button(
-                    TradeMetric::Tp,
-                    tp_value,
-                    tp_color,
-                    design::font_w(cx, TP_W),
-                    tp_popup.is_some(),
-                    tp_engaged && !manual_on,
-                    tp_available,
-                    tp_tip.map(SharedString::from),
-                    tp_popup,
-                    shell.clone(),
-                    p,
-                    cx,
-                ))
-                .child(sell_block)
-        });
-    // Scale is configured per tab in the chart-tab strip beside the settings button; see
-    // controls::scale_dropdown_for_tabs / chart_tabs::ChartTabs::pick_active_scale.
-
-    let live_tone = if follow {
-        design::positive_color(p)
-    } else {
-        p.text_muted
-    };
-    let live_label = if follow {
-        t!("toolbar.live").to_string()
-    } else {
-        t!("toolbar.pause").to_string()
-    };
-    // Under the per-chart Live scope the segment shows the clock alone, not any one chart's
-    // state, and its tooltip says so (#688).
-    let live_tip = {
-        let b = backend.read(cx);
-        if b.preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .live_scope
-            .per_chart()
-        {
-            t!("toolbar.live_tip_each").to_string()
-        } else {
-            t!("toolbar.live_tip").to_string()
-        }
-    };
-    let backend_live = backend.clone();
-    // §5 SESSION — Live is fenced off from the trading parameters to its left: it governs whether
-    // the chart follows the market, not anything about an order.
-    row = row.child(design::chrome_divider(cx, p)).child(
-        section().child(
-            MoonButton::new("live")
-                .width(design::font_w(cx, LIVE_W))
-                .variant(MoonButtonVariant::Soft)
-                // Keep the localized interaction hint reachable without adding another row label.
-                .tooltip(live_tip)
-                .segment(
-                    MoonButtonSegment::new("●")
-                        .color(live_tone)
-                        .font_size(9.0)
-                        .weight(700.0),
-                )
-                .segment(
-                    MoonButtonSegment::new(live_label)
-                        .color(live_tone)
-                        .weight(500.0),
-                )
-                .on_click(move |_, _, cx| {
-                    backend_live.update(cx, |b, bcx| {
-                        b.toggle_follow();
-                        bcx.notify();
-                    });
-                })
-                .render(),
-        ),
-    );
-    crate::diag::record_us(&crate::diag::TOOLBAR_TRADE_US, phase_us);
-    let phase_us = crate::diag::timer();
-    // Trailing edge: Profit Monitor + Screener, then Strategies + Analytics, then Settings. A
-    // launcher the row cannot hold folds into the overflow button at the very end (`row_fit`), so
-    // none of them can be pushed past the window's edge.
-    let folds = fit.launchers;
-    let launch = |launcher: Launcher| -> LaunchTarget {
-        match launcher {
-            Launcher::ProfitMonitor => LaunchTarget {
-                id: "toolbar-profit-monitor",
-                label: t!("toolbar.profit_monitor").to_string(),
-                icon: "icons/trending-up.svg",
-                labeled_width: None,
-                workspace_owner: None,
-                open: crate::analytics::profit_monitor::open,
-            },
-            Launcher::Screener => LaunchTarget {
-                id: "toolbar-screener",
-                label: t!("toolbar.screener").to_string(),
-                icon: "icons/chart-pie.svg",
-                labeled_width: None,
-                workspace_owner: None,
-                open: crate::screener::open,
-            },
-            Launcher::Strategies => LaunchTarget {
-                id: "toolbar-strategies",
-                label: strategies_label.clone(),
-                icon: super::STRATEGIES_ICON,
-                labeled_width: fit.strategies_width,
-                workspace_owner: Some(group.to_string()),
-                open: crate::strategies::open,
-            },
-            Launcher::Analytics => LaunchTarget {
-                id: "toolbar-analytics",
-                label: analytics_label.clone(),
-                icon: "icons/layout-dashboard.svg",
-                labeled_width: fit.analytics_width,
-                workspace_owner: Some(group.to_string()),
-                open: crate::analytics::open,
-            },
-            Launcher::Settings => LaunchTarget {
-                id: "toolbar-settings",
-                label: settings_label.clone(),
-                icon: "icons/settings.svg",
-                labeled_width: fit.settings_width,
-                workspace_owner: None,
-                open: crate::settings::open,
-            },
-        }
-    };
-    let button = |launcher: Launcher| {
-        folds
-            .shows(launcher)
-            .then(|| open_window_button(launch(launcher), backend.clone(), p, cx))
-    };
-    let folded: Vec<LaunchTarget> = LAUNCHER_FOLD_ORDER[..folds.folded]
-        .iter()
-        .rev()
-        .map(|&launcher| launch(launcher))
-        .collect();
-    let shows_any = |set: &[Launcher]| set.iter().any(|&l| folds.shows(l));
-    let row = row
-        .child(div().flex_1())
-        .when(
-            shows_any(&[Launcher::ProfitMonitor, Launcher::Screener]),
-            |row| {
-                row.child(design::chrome_divider(cx, p)).child(
-                    section()
-                        .children(button(Launcher::ProfitMonitor))
-                        .children(button(Launcher::Screener)),
-                )
-            },
-        )
-        .when(
-            shows_any(&[Launcher::Strategies, Launcher::Analytics]),
-            |row| {
-                row.child(design::chrome_divider(cx, p)).child(
-                    section()
-                        // Launcher captions are control captions, so they read in the UI face. It
-                        // is set on the section rather than per button because `MoonButton` can
-                        // only force MONO on its own segments -- it has no proportional prop, and
-                        // inherits otherwise. Paired with `launcher_label_width`, which measures
-                        // the same family.
-                        .font_family(design::ui_font())
-                        .children(button(Launcher::Strategies))
-                        .children(button(Launcher::Analytics)),
-                )
-            },
-        )
-        // The Settings section always exists: it holds the Settings button, the overflow button,
-        // or both — the overflow button takes the slot Settings vacates when it folds first.
-        .child(design::chrome_divider(cx, p))
-        .child(
-            section()
-                // The trading controls alone outgrow the window, so the end of the flow is past
-                // its edge: the section (by then the overflow button alone) is laid over the
-                // row's right edge instead, on the row's own background with a rule before it.
-                .when(folds.pinned, |section| {
-                    section
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(design::ui_px(cx, design::HEADER_PAD_X))
-                        .pl(design::ui_px(cx, design::CHROME_GAP))
-                        .bg(rgb(p.shell_high))
-                        .border_l_1()
-                        .border_color(rgb(p.border))
-                        // Facet skin: the row's own background is the band gradient, and this
-                        // section spans the same height, so it repeats that gradient; the rule
-                        // before it fades toward the row's top and bottom edges.
-                        .when(facet, |section| {
-                            design::facet_left_rule(
-                                section.bg(design::facet_toolbar_fill(p)),
-                                design::facet_ink(p, design::FACET_CHROME_RULE),
-                            )
-                        })
-                })
-                .children(button(Launcher::Settings).map(|settings| {
-                    div()
-                        // The UI face, as for the other labeled launchers above.
-                        .font_family(design::ui_font())
-                        .child(settings)
-                }))
-                .when(!folded.is_empty(), |section| {
-                    section.child(overflow_button(folded, backend.clone(), p, cx))
-                }),
-        );
-    crate::diag::record_us(&crate::diag::TOOLBAR_LAUNCH_US, phase_us);
-    row
 }

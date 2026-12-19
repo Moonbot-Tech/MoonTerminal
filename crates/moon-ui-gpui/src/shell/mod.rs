@@ -13,6 +13,8 @@
 //! - [`status_bar`] renders connection, license, and diagnostic status;
 //! - [`quiet`] owns the header quiet-mode ("sleep") popup state and its editors, with
 //!   [`quiet_popup`] rendering the content;
+//! - [`lite`] owns the Lite "Controls display" popup state and «Show» (a click on a control's
+//!   picture), with [`lite_popup`] rendering the content;
 //! - [`ticker`] owns the header ticker-source picker.
 //! - [`workspace`] owns independent mode layouts, the all-core rail, and chart reveal.
 
@@ -37,6 +39,8 @@ mod docks;
 mod fleet_model;
 mod header;
 mod init;
+mod lite;
+pub(crate) mod lite_popup;
 mod metrics;
 mod quiet;
 pub(crate) mod quiet_popup;
@@ -137,6 +141,10 @@ pub(crate) struct Shell {
     /// its `(group, S1-S6 index)` target. Blur or Enter updates the local group.
     sell_input: Entity<MoonInputState>,
     sell_edit: Option<(String, usize)>,
+    /// Never-focused input state behind the Lite popup's picture of the chart strip's market
+    /// search. The strip's own field belongs to `ChartTabs`, out of the Shell's reach, and an input
+    /// drawn twice from one state would hand its caret bounds to whichever copy painted last.
+    lite_search_preview: Entity<MoonInputState>,
     /// One-shot selection of the preset field after the frame mounting its editor is rendered.
     pending_preset_selection: Option<Entity<MoonInputState>>,
     /// Which manual-strategy quick-select slot has its assign menu open, as `(core, slot)`.
@@ -254,6 +262,18 @@ pub(crate) struct Shell {
     core_settings_editors: core_settings::editors::EditorStore,
     /// Whether the header quiet-mode ("sleep") settings popover is open.
     quiet_settings_open: bool,
+    /// Whether the header's Lite "Controls display" popover is open.
+    lite_settings_open: bool,
+    /// Whether this Shell already runs the repaint chain of a Lite flash — «Show» from the popup
+    /// or the switch to Full (`chrome::lite::arm_reveal_repaint`), so a second reveal cannot stack
+    /// a second chain.
+    lite_reveal_armed: bool,
+    /// Which popup-owning header and toolbar controls Lite's configuration hid last frame
+    /// ([`crate::chrome::lite::LiteControl::bit`] each), so a popup closes on the edge where its
+    /// trigger becomes hidden and not because a popup was opened with it hidden
+    /// (`reconcile_lite_hidden_popups`). Starts with every bit set, so the first frame closes
+    /// nothing.
+    lite_hidden_popup_controls: u64,
     /// Whether the Auto rail's ⚙ run-control popup is showing.
     rail_settings_open: bool,
     /// `HH:MM` editor for the quiet-mode schedule start; seeded on open, committed on edit.
