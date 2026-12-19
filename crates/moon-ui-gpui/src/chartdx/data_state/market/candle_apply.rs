@@ -53,12 +53,15 @@ pub(crate) fn apply_candle_read(
 /// Returns the update to ship and, for an append, the mirror index the new points start at. A
 /// disabled line empties its mirror; a replacement, or points converted against another epoch,
 /// rebuild it; an append extends it, and a mirror grown past twice the capacity drops its oldest
-/// points and ships whole, since every slot then moves.
+/// points and ships whole, since every slot then moves. `break_holes` is true for a live chart,
+/// whose line is then broken across a stretch nothing arrived for ([`extend_price_upload`]).
+#[allow(clippy::too_many_arguments)] // one mirror, its epoch, one read and the line's two switches
 pub(crate) fn apply_price_line(
     mirror: &mut Vec<PriceLinePoint>,
     update: PriceLineUpdate,
     points: &[moon_core::feed::PricePoint],
     enabled: bool,
+    break_holes: bool,
     cap: usize,
     epoch_ms: f64,
     mirror_epoch: f64,
@@ -74,7 +77,7 @@ pub(crate) fn apply_price_line(
     match update {
         PriceLineUpdate::None => (PriceLineUpdate::None, 0),
         PriceLineUpdate::Replace => {
-            fill_price_upload(points, epoch_ms, mirror);
+            fill_price_upload(points, epoch_ms, break_holes, mirror);
             (PriceLineUpdate::Replace, 0)
         }
         // The batch holds only new rows, not the window: leave the mirror for the full re-read the
@@ -82,7 +85,7 @@ pub(crate) fn apply_price_line(
         PriceLineUpdate::Append if mirror_epoch != epoch_ms => (PriceLineUpdate::None, 0),
         PriceLineUpdate::Append => {
             let from = mirror.len();
-            extend_price_upload(points, epoch_ms, mirror);
+            extend_price_upload(points, epoch_ms, break_holes, mirror);
             if mirror.len() > 2 * cap {
                 let excess = mirror.len() - cap;
                 mirror.drain(..excess);

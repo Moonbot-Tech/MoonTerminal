@@ -718,9 +718,24 @@ impl MarketDataSource {
                     .and_then(|r| r.last())
                     .is_none_or(|r| (r.unix_millis() as f64) < cur_bucket_ms);
                 let kind_changed = cursor.last_deep_kind != Some(deep_kind);
-                let retry_delay =
-                    Duration::from_secs(cursor.deep_retry_delay_s.max(HISTORY_RETRY_MIN_S) as u64);
-                if deep_stale
+                // After a sleep the ring is asked again although its newest bar is there: the live
+                // tail filled that one, the bars the sleep missed are inside. A chart that never
+                // asked yet only adopts the epoch — its first request is due anyway.
+                let wake = crate::util::wake::epoch();
+                if cursor.seen_wake != wake {
+                    cursor.seen_wake = wake;
+                    if cursor.last_deep_request.is_some() {
+                        cursor.wake_asks = WAKE_DEEP_ASKS;
+                    }
+                }
+                let woke = cursor.wake_asks > 0;
+                let retry_delay = match woke {
+                    true => Duration::from_secs(HISTORY_RETRY_MIN_S as u64),
+                    false => Duration::from_secs(
+                        cursor.deep_retry_delay_s.max(HISTORY_RETRY_MIN_S) as u64,
+                    ),
+                };
+                if (deep_stale || woke)
                     && (kind_changed
                         || cursor
                             .last_deep_request
@@ -728,6 +743,7 @@ impl MarketDataSource {
                 {
                     cursor.last_deep_request = Some(Instant::now());
                     cursor.last_deep_kind = Some(deep_kind);
+                    cursor.wake_asks = cursor.wake_asks.saturating_sub(1);
                     // Add global deduplication above per-panel backoff. N panels for one coin share
                     // the retained response, so the application sends one `(coin, kind)` request
                     // every 30 seconds. A gated panel does not increase its backoff when another
@@ -740,9 +756,13 @@ impl MarketDataSource {
                         deep_request_open(&mut gate, key, now_i)
                     };
                     if gate_open {
-                        cursor.deep_retry_delay_s = history_retry_next_delay_s(
-                            (!kind_changed).then_some(cursor.deep_retry_delay_s),
-                        );
+                        // Backoff is for a ring that stays stale; an ask owed only to a wake
+                        // must not lengthen the next real retry.
+                        if deep_stale {
+                            cursor.deep_retry_delay_s = history_retry_next_delay_s(
+                                (!kind_changed).then_some(cursor.deep_retry_delay_s),
+                            );
+                        }
                         if let Err(e) = client.candles().request_coin_card(market, deep_kind) {
                             super::market_diag(format!(
                                 "coin-card request failed {market} kind={deep_kind:?}: {e}"

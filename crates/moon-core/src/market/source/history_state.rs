@@ -51,6 +51,11 @@ pub struct ChartHistoryCursor {
     /// backoff, a stalled core or exchange would receive a request storm from every open chart and
     /// trigger the core's API-limit auto-stop.
     pub(super) deep_retry_delay_s: u32,
+    /// The [`crate::util::wake::epoch`] this chart last saw; a newer one asks the CoinCard ring
+    /// again, which holds the bars the sleep missed.
+    pub(super) seen_wake: u64,
+    /// CoinCard asks still owed for the last wake ([`super::history`]'s `WAKE_DEEP_ASKS`).
+    pub(super) wake_asks: u8,
     /// Prefix loaded from the local kline cache using the panel's native kind.
     ///
     /// It is read from SQLite once per `(market, kind, left edge)` and survives series resets.

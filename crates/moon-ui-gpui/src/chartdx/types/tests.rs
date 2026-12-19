@@ -225,3 +225,76 @@ fn lod_rows_thin_a_dense_span_in_draw_order() {
         assert!(slots.contains(&slot));
     }
 }
+
+/// A price point `min` minutes after the epoch.
+fn price_at(min: f64, price: f32) -> PricePoint {
+    PricePoint {
+        time_ms: min * 60_000.0,
+        price,
+    }
+}
+
+/// Minutes and prices of a converted line, gaps as `None`.
+fn line_shape(out: &[PriceLinePoint]) -> Vec<(f32, Option<f32>)> {
+    out.iter()
+        .map(|p| (p.time_rel_ms / 60_000.0, (!p.is_gap()).then_some(p.price)))
+        .collect()
+}
+
+#[test]
+fn price_line_breaks_across_a_hole_instead_of_bridging_it() {
+    // Two minutes apart is the live cadence and stays one line; two hours apart is a sleep.
+    let points = [price_at(0.0, 1.0), price_at(2.0, 1.1), price_at(122.0, 2.0)];
+    let mut out = Vec::new();
+    fill_price_upload(&points, 0.0, true, &mut out);
+    assert_eq!(
+        line_shape(&out),
+        vec![
+            (0.0, Some(1.0)),
+            (2.0, Some(1.1)),
+            (62.0, None),
+            (122.0, Some(2.0))
+        ]
+    );
+}
+
+#[test]
+fn price_line_append_breaks_where_a_rebuild_does() {
+    let points = [
+        price_at(0.0, 1.0),
+        price_at(2.0, 1.1),
+        price_at(122.0, 2.0),
+        price_at(123.0, 2.1),
+    ];
+    let mut whole = Vec::new();
+    fill_price_upload(&points, 0.0, true, &mut whole);
+    let mut parts = Vec::new();
+    fill_price_upload(&points[..2], 0.0, true, &mut parts);
+    extend_price_upload(&points[2..], 0.0, true, &mut parts);
+    assert_eq!(line_shape(&parts), line_shape(&whole));
+}
+
+#[test]
+fn price_line_keeps_an_existing_gap_without_adding_another() {
+    let points = [
+        price_at(0.0, 1.0),
+        PricePoint::gap(60.0 * 60_000.0),
+        price_at(200.0, 2.0),
+    ];
+    let mut out = Vec::new();
+    fill_price_upload(&points, 0.0, true, &mut out);
+    assert_eq!(
+        line_shape(&out),
+        vec![(0.0, Some(1.0)), (60.0, None), (200.0, Some(2.0))]
+    );
+}
+
+#[test]
+fn replay_price_line_holds_a_price_across_a_long_step() {
+    // The trade window's lines keep a point per change: two hours between points is a price that
+    // held, and it must stay drawn.
+    let points = [price_at(0.0, 1.0), price_at(120.0, 1.0)];
+    let mut out = Vec::new();
+    fill_price_upload(&points, 0.0, false, &mut out);
+    assert_eq!(line_shape(&out), vec![(0.0, Some(1.0)), (120.0, Some(1.0))]);
+}
