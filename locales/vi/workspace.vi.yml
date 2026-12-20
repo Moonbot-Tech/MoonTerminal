@@ -69,3 +69,9 @@ workspace.fold.collapse_tip: "Nhấn để thu gọn"
 workspace.fold.expand_tip: "Đã thu gọn, số core bên trong: %{n}. Nhấn để mở rộng"
 workspace.fold.problem_tip: "Có core bên trong không khả dụng hoặc gặp sự cố"
 workspace.fold.selected_tip: "Core đang chọn nằm bên trong"
+# The question a save asks when it gives a group its second core (`workspace::second_core`).
+# AUTO and MANUAL stay the Latin names, as above.
+workspace.second_core.title: "Đã kết nối core thứ hai"
+workspace.second_core.body: "Chuyển sang AUTO? Các core sẽ hiện ở bảng bên trái."
+workspace.second_core.to_auto: "Chuyển sang AUTO"
+workspace.second_core.stay_manual: "Giữ MANUAL"

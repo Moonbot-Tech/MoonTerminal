@@ -69,3 +69,9 @@ workspace.fold.collapse_tip: "Click to collapse"
 workspace.fold.expand_tip: "Collapsed, cores inside: %{n}. Click to expand"
 workspace.fold.problem_tip: "A core inside is unavailable or has a problem"
 workspace.fold.selected_tip: "The selected core is inside"
+# The question a save asks when it gives a group its second core (`workspace::second_core`).
+# AUTO and MANUAL stay the Latin names, as above.
+workspace.second_core.title: "Second core connected"
+workspace.second_core.body: "Switch to AUTO? The cores will be listed in the panel on the left."
+workspace.second_core.to_auto: "Switch to AUTO"
+workspace.second_core.stay_manual: "Stay in MANUAL"

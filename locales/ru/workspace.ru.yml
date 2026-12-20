@@ -69,3 +69,9 @@ workspace.fold.collapse_tip: "Нажмите, чтобы свернуть"
 workspace.fold.expand_tip: "Свёрнуто, ядер внутри: %{n}. Нажмите, чтобы развернуть"
 workspace.fold.problem_tip: "Внутри есть недоступное или проблемное ядро"
 workspace.fold.selected_tip: "Внутри — выбранное ядро"
+# The question a save asks when it gives a group its second core (`workspace::second_core`).
+# AUTO and MANUAL stay the Latin names, as above.
+workspace.second_core.title: "Подключено второе ядро"
+workspace.second_core.body: "Перейти в AUTO? Ядра будут в панели слева."
+workspace.second_core.to_auto: "Перейти в AUTO"
+workspace.second_core.stay_manual: "Остаться в MANUAL"

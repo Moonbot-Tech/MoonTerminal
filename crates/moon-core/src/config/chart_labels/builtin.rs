@@ -2,23 +2,18 @@
 
 use super::*;
 
-/// The instrument block used by Comparison and Trade: the coin, optionally its core, the venue.
+/// The instrument block used by Comparison and Trade: the coin, its core, the venue.
 ///
 /// Both sets share the same stacking and alignment so venue identity reads the same way.
 ///
-/// Args:
-///     with_core: Whether to name the core between the coin and the venue.
-///
 /// Returns:
 ///     The row, ready to place.
-fn instrument_row(with_core: bool) -> ChartLabelRow {
+fn instrument_row() -> ChartLabelRow {
     let mut row = ChartLabelRow::new(LabelZone::ZoneTop, LabelAlign::Right);
     row.preset = Some(LabelPreset::Instrument);
     row.flow = LabelFlow::Column;
     row.push_part(ChartLabelField::Coin);
-    if with_core {
-        row.push_part(ChartLabelField::Core);
-    }
+    row.push_part(ChartLabelField::Core);
     row.push_part(ChartLabelField::Venue);
     row
 }
@@ -189,7 +184,7 @@ impl ChartLabelsCfg {
     /// open positions, current exposure and session counters describe a live market. A trade
     /// window describes the closed trade and the market it was on.
     ///
-    /// So this set states what the picture IS: which coin on which venue, and what the trade was —
+    /// So this set states what the picture IS: which coin on which core and venue, and what the trade was —
     /// the strategy that opened it, the line it fired on, and why it closed. Everything else the
     /// window has to say is already in its own figures rail beside the chart, which is where the
     /// prices, the size and the profit live.
@@ -207,14 +202,20 @@ impl ChartLabelsCfg {
         // by design: the step is then written on that control instead.
         cfg.push_preset(LabelPreset::Scale);
 
-        // The instrument block omits the core, which is already in the trade window's header.
+        // The instrument block names the core between the coin and the venue. The window header is
+        // only the coin and the close time, and two trade windows of different cores can be open
+        // side by side (one from each Report row), so without this line nothing on screen says
+        // which account a trade belongs to. The caption prints the connection name of the core that
+        // owns the trade, as the Report's «Core» column does while that core is configured. A
+        // core that is not connected has no replay to draw (the window shows its offline message
+        // instead of the chart), so the missing stored-name fallback has nothing to caption.
         //
         // Over the PLOT rather than in the control strip, which is the one thing this set changes
         // about it. Width is shared inside a ZONE: the strip and the plot are two of them, so a
         // block in the strip and the detect line over the plot cannot see each other and neither
         // yields — they simply overlap. In one zone the figures draw first and hand the prose what
         // is left (`chartdx::text::captions::widths`).
-        let mut instrument = instrument_row(false);
+        let mut instrument = instrument_row();
         instrument.zone = LabelZone::ChartTop;
         cfg.push_prepared(instrument);
 
@@ -265,7 +266,7 @@ impl ChartLabelsCfg {
         let mut cfg = Self::empty();
 
         // Every pane is the same coin, so the instrument block names each pane's venue.
-        cfg.push_prepared(instrument_row(true));
+        cfg.push_prepared(instrument_row());
 
         // The Y-scale badge, a step ABOVE the shared size: two panes are only comparable while
         // their scales are, and this is the caption that states one. Through the preset rather than

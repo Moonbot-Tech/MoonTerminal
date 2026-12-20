@@ -69,3 +69,9 @@ workspace.fold.collapse_tip: "点击折叠"
 workspace.fold.expand_tip: "已折叠，其中内核：%{n}。点击展开"
 workspace.fold.problem_tip: "其中有内核不可用或出现问题"
 workspace.fold.selected_tip: "所选内核在其中"
+# The question a save asks when it gives a group its second core (`workspace::second_core`).
+# AUTO and MANUAL stay the Latin names, as above.
+workspace.second_core.title: "已连接第二个内核"
+workspace.second_core.body: "切换到 AUTO？内核将列在左侧面板中。"
+workspace.second_core.to_auto: "切换到 AUTO"
+workspace.second_core.stay_manual: "保持 MANUAL"

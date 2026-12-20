@@ -464,6 +464,8 @@ impl SettingsView {
             // subscriptions, closed panels release theirs, and new panels register when opened.
             self.backend.update(cx, |b, bcx| {
                 b.sessions_reconcile(&before.servers, bcx);
+                // A saved row is a core the user asked for: a group it made two asks about AUTO.
+                b.offer_auto_for_second_core(&before.servers, bcx);
                 b.session.set_market_mode(b.config.market_mode);
                 b.market_catalog_revision.update(bcx, |_, cx| cx.notify());
                 if b.reconcile_open_main_request_group() {
