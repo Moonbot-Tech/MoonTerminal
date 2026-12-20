@@ -186,7 +186,11 @@ fn joined_starts_preserve_each_ends_live_state_and_other_roles() {
     use super::{EdgeRole, Line, Stroke, wires};
     let edge = |from, to, role, live| {
         (
-            wires::Channel::Between { block: 0, key: 5 },
+            wires::Channel::Between {
+                block: 0,
+                key: 5,
+                gap: Default::default(),
+            },
             Line {
                 from: (100.0, from),
                 to: (250.0, to),
@@ -783,5 +787,80 @@ fn bypass_keeps_the_same_track_as_its_listener_after_stretching() {
             "at {width}: {bypass:?} vs {muted:?}"
         );
         assert!((bypass.from.0 - entry(4).to.0).abs() < 0.01);
+    }
+}
+
+/// A wide diagram can feed a middle column and also bypass it with the
+/// same start keys. A muted branch must stay distinct from its neighbours.
+#[test]
+fn parallel_starts_above_a_middle_column_leave_clear_tracks() {
+    use super::Stroke;
+    for (count, width, middle) in [(8, 940., 1), (8, 940., 2), (12, 1004., 2), (12, 1180., 1)] {
+        let mut sample = rows(count + middle + 1);
+        let mut keys = Vec::new();
+        for r in &mut sample[..count as usize] {
+            r.fields = vec![("TriggerKey".into(), r.id.to_string())];
+            r.checked = r.id % 2 == 0;
+            keys.push(r.id.to_string());
+        }
+        let next = (count + 1).to_string();
+        for r in &mut sample[count as usize..(count + middle) as usize] {
+            r.fields = vec![
+                ("TriggerByKey".into(), keys.join(" ")),
+                ("TriggerKey".into(), next.clone()),
+            ];
+        }
+        keys.push(next);
+        sample[(count + middle) as usize].fields = vec![("TriggerByKey".into(), keys.join(" "))];
+        let model = build(SchemeInputs {
+            cores: &[(1, Rc::new(CoreKeys::build(&sample, None)), None)],
+            keyless: false,
+            open: None,
+            width,
+            row_h: 38.,
+            core_name: &|_| String::new(),
+            row: &|_, _| None,
+            fields: &|_, _| Vec::new(),
+        });
+        let mid = model
+            .plaques
+            .iter()
+            .find(|p| p.id == count + 1)
+            .unwrap()
+            .rect;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        let mut heights = Vec::new();
+        for l in model.lines.iter().filter(|l| l.stroke == Stroke::Bridge) {
+            assert!(l.from.0 < mid.x && l.to.0 > mid.x + mid.w && l.from.1 < mid.y);
+            left.push(l.from.0);
+            right.push(l.to.0);
+            heights.push(l.from.1);
+        }
+        for mut tracks in [left, right, heights] {
+            assert_eq!(tracks.len(), count as usize);
+            tracks.sort_by(f32::total_cmp);
+            assert!(
+                tracks.windows(2).all(|p| p[1] - p[0] >= 3.0),
+                "{count} keys at {width}: {tracks:?}"
+            );
+        }
+        // Two middle listeners also create shared vertical runs in the
+        // adjacent gaps. Those must fit between the bypasses and the cards.
+        if middle == 2 {
+            let mut vertical: Vec<_> = model
+                .lines
+                .iter()
+                .filter(|l| l.stroke == Stroke::Spine)
+                .map(|l| l.from.0)
+                .collect();
+            vertical.sort_by(f32::total_cmp);
+            vertical.dedup();
+            assert_eq!(vertical.len(), (3 * count + 1) as usize);
+            assert!(
+                vertical.windows(2).all(|pair| pair[1] - pair[0] >= 3.0),
+                "{vertical:?}"
+            );
+        }
     }
 }

@@ -17,6 +17,7 @@ pub(super) enum Channel {
     Between {
         block: usize,
         key: u16,
+        gap: layout::Gap,
     },
     Across {
         block: usize,
@@ -41,8 +42,8 @@ pub(super) fn channel(
         return Channel::Direct;
     }
     match (from, to) {
-        (Column(i), Column(j)) if j == i + 1 => Channel::Between { block, key },
-        (Column(i), Column(j)) if j > i + 1 => Channel::Across {
+        (Column(i, gap), Column(j, _)) if j == i + 1 => Channel::Between { block, key, gap },
+        (Column(i, _), Column(j, _)) if j > i + 1 => Channel::Across {
             block,
             key,
             from: 0.0,
@@ -105,8 +106,12 @@ pub(super) fn route(
         }
         match channel {
             Channel::Direct => lines.push(line),
-            Channel::Between { block, key } => gaps
-                .entry((block, line.from.0.to_bits(), line.to.0.to_bits()))
+            Channel::Between { block, key, gap } => gaps
+                .entry((
+                    block,
+                    (line.from.0 + gap.left).to_bits(),
+                    (line.to.0 - gap.right).to_bits(),
+                ))
                 .or_default()
                 .entry(key)
                 .or_default()
@@ -150,8 +155,14 @@ pub(super) fn route(
             }
         }
     }
-    for keys in gaps.into_values() {
+    for ((_, left, right), keys) in gaps {
         let count = keys.len();
+        let start = f32::from_bits(left);
+        let end = f32::from_bits(right);
+        // Use the usual inset when there is room. At high density yield
+        // empty space to the keys before compressing the tracks.
+        let padding = ((end - start - count as f32 * layout::TRACK_PITCH) * 0.5)
+            .clamp(0.0, layout::LAYER_GAP * 0.25);
         let mut sources: Vec<_> = keys.values().flatten().map(|line| line.from.1).collect();
         sources.sort_by(f32::total_cmp);
         sources.dedup();
@@ -160,10 +171,9 @@ pub(super) fn route(
                 lines.push(group[0]);
                 continue;
             }
-            let left = group[0].from.0;
-            let right = group[0].to.0;
-            let side = layout::LAYER_GAP * 0.25;
-            let x = left + side + (right - left - 2.0 * side) * (i + 1) as f32 / (count + 1) as f32;
+            let x = start
+                + padding
+                + (end - start - 2.0 * padding) * (i + 1) as f32 / (count + 1) as f32;
             let ports = group
                 .into_iter()
                 .flat_map(|l| [(l.from, l.live), (l.to, l.live)]);
