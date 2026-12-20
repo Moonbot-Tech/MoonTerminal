@@ -30,6 +30,7 @@ mod coins;
 pub(crate) mod common;
 mod core_status;
 mod detects;
+mod exchange_books;
 mod label_edit;
 pub(crate) mod line_list;
 mod log;
