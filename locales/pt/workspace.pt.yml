@@ -69,3 +69,9 @@ workspace.fold.collapse_tip: "Clique para recolher"
 workspace.fold.expand_tip: "Recolhido, núcleos dentro: %{n}. Clique para expandir"
 workspace.fold.problem_tip: "Há um núcleo dentro indisponível ou com problema"
 workspace.fold.selected_tip: "O núcleo selecionado está dentro"
+# The question a save asks when it gives a group its second core (`workspace::second_core`).
+# AUTO and MANUAL stay the Latin names, as above.
+workspace.second_core.title: "Segundo núcleo conectado"
+workspace.second_core.body: "Mudar para AUTO? Os núcleos aparecerão no painel à esquerda."
+workspace.second_core.to_auto: "Mudar para AUTO"
+workspace.second_core.stay_manual: "Ficar em MANUAL"

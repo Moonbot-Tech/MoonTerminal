@@ -708,6 +708,9 @@ impl Backend {
         }
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
         self.sessions_reconcile(&before.servers, cx);
+        // The row is saved before its core is reached, and dropped again if it never is: the
+        // second-core question waits for the connection (`workspace::second_core`).
+        self.second_core_waiting.push(row.uid);
         cx.notify();
         Ok(row.uid)
     }

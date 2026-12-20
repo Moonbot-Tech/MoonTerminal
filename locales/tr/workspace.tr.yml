@@ -69,3 +69,9 @@ workspace.fold.collapse_tip: "Daraltmak için tıklayın"
 workspace.fold.expand_tip: "Daraltıldı, içindeki çekirdek: %{n}. Genişletmek için tıklayın"
 workspace.fold.problem_tip: "İçindeki bir çekirdek kullanılamıyor veya sorunlu"
 workspace.fold.selected_tip: "Seçili çekirdek bunun içinde"
+# The question a save asks when it gives a group its second core (`workspace::second_core`).
+# AUTO and MANUAL stay the Latin names, as above.
+workspace.second_core.title: "İkinci çekirdek bağlandı"
+workspace.second_core.body: "AUTO'ya geçilsin mi? Çekirdekler soldaki panelde listelenecek."
+workspace.second_core.to_auto: "AUTO'ya geç"
+workspace.second_core.stay_manual: "MANUAL'da kal"

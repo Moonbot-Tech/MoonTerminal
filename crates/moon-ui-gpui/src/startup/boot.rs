@@ -187,6 +187,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         connect_ai: None,
         connect_wizard_window: None,
         servers_changed_outside: 0,
+        second_core_waiting: Vec::new(),
         updater: updater.clone(),
         session: SessionManager::start(
             &cfg,
@@ -886,6 +887,9 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     if b.bound_lite_selection() {
                         b.mark_backend_dirty(cx);
                     }
+                    // A wizard core that just connected may be its group's second: offer AUTO.
+                    // Nothing at all while no wizard row is waiting.
+                    b.tick_second_core(cx);
                     // Audio must finish its queue even when no more market events arrive.
                     b.pump_sounds(cx);
                     let now_ms_f = moon_chart::paint::now_unix_ms();

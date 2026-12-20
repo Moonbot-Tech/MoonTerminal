@@ -924,6 +924,7 @@ pub(crate) fn is_auto_overview_scope(
 
 pub(crate) mod roster;
 pub(crate) mod scope_marker;
+pub(crate) mod second_core;
 
 use roster::group_roster_rows;
 pub(crate) use roster::{

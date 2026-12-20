@@ -126,6 +126,9 @@ struct Backend {
     /// its new server, the connect wizard added or removed one; an open Settings window rebuilds
     /// its Connections fields when this moves.
     servers_changed_outside: u64,
+    /// Uids of the rows the connect wizard saved whose core has not reached Ready yet: the
+    /// second-core question waits for the connection (`workspace::second_core`).
+    second_core_waiting: Vec<u64>,
     /// Process-wide self-update state shared by every group window.
     updater: Entity<update::UpdateController>,
     session: SessionManager,
