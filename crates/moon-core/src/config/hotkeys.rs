@@ -58,7 +58,10 @@ pub const SHIFT_PERCENT: f64 = 1.0;
 pub const SPLIT_PARTS_MIN: u8 = 2;
 pub const SPLIT_PARTS_MAX: u8 = 20;
 
+/// The portable keyboard and mouse layout. Remote derive keeps one field list while allowing
+/// the reader to distinguish a missing Short gesture from one explicitly switched off.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct HotkeysConfig {
     /// File generation, for one-time fills of slots that shipped unbound.
     ///
@@ -266,12 +269,8 @@ pub struct HotkeysConfig {
         deserialize_with = "tolerant_left_double"
     )]
     pub buy_set_click: MouseGestureBinding,
-    /// Places a short from the order book. Only an absent field gets the factory gesture.
-    /// Keep unreadable stored values disabled so a downgrade cannot arm a live order.
-    #[serde(
-        default = "default_short_set_click",
-        deserialize_with = "crate::config::tolerant::or_default"
-    )]
+    /// Places a short from the order book. Unreadable stored values stay disabled.
+    #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
     pub short_set_click: MouseGestureBinding,
     /// Live Moonbot path: places a pending long.
     #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
@@ -348,6 +347,27 @@ pub struct HotkeysConfig {
         deserialize_with = "ruler::tolerant_ruler_drag"
     )]
     pub ruler_drag: RulerDrag,
+}
+
+impl Serialize for HotkeysConfig {
+    /// Write every stored gesture, including an explicit opt-out, using the derived layout.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for HotkeysConfig {
+    /// Only a missing Short field can inherit the default. Check the whole layout first because
+    /// placement takes precedence over a move on the same button in the order book.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = toml::Value::deserialize(d)?;
+        let missing_short = raw.get("short_set_click").is_none();
+        let mut cfg = Self::deserialize(raw).map_err(serde::de::Error::custom)?;
+        if missing_short && !cfg.bound_gestures().contains(&default_short_set_click()) {
+            cfg.short_set_click = default_short_set_click();
+        }
+        Ok(cfg)
+    }
 }
 
 impl Default for HotkeysConfig {

@@ -548,6 +548,20 @@ fn stored_short_gestures_survive_migration_and_reload() {
     }
 }
 
+/// A missing Short field must never turn a saved move into a live entry on the same press.
+#[test]
+fn only_an_implicit_short_gesture_yields_to_an_existing_binding() {
+    let layout = "buy_set_click = 'left-double'\nsell_move_click2 = 'middle-ctrl'";
+    let implicit = HotkeysConfig::parse_share(layout).expect("partial layout");
+    assert_eq!(implicit.short_set_click, MouseGestureBinding::None);
+    assert_eq!(implicit.sell_move_click2, MouseGestureBinding::MiddleCtrl);
+
+    let explicit = format!("{layout}\nshort_set_click = 'middle-ctrl'");
+    let chosen = HotkeysConfig::parse_share(&explicit).expect("custom layout");
+    assert_eq!(chosen.short_set_click, MouseGestureBinding::MiddleCtrl);
+    assert_eq!(chosen.sell_move_click2, MouseGestureBinding::MiddleCtrl);
+}
+
 /// A duplicate can turn a placement into a different order or fire on the first of two clicks.
 #[test]
 fn factory_gestures_do_not_share_order_book_presses() {
