@@ -50,6 +50,7 @@ pub(super) struct Rect {
 pub(super) struct Gap {
     pub(super) left: f32,
     pub(super) right: f32,
+    width: f32,
 }
 
 /// A horizontal layout routes between columns. Each folded band has a
@@ -65,7 +66,7 @@ pub(super) enum Layer {
 struct Placed {
     at: Vec<(u64, Rect)>,
     layers: Vec<(u64, Layer)>,
-    /// Additional space for the wiring at each side of a folded card.
+    /// Additional space for wiring above columns or beside folded cards.
     extra: f32,
     w: f32,
     h: f32,
@@ -77,9 +78,8 @@ pub(super) struct BlockInput {
     pub(super) nodes: Vec<Node>,
     /// Multiple links for one start key share a track.
     pub(super) start_keys: usize,
-    /// Links that set the columns, as `(setter, listener)`; self-links are ignored. Without one the
-    /// block is laid out as a grid.
-    pub(super) links: Vec<(u64, u64)>,
+    /// Start links as `(setter, listener, key)`. Self-links do not set columns.
+    pub(super) links: Vec<(u64, u64, u16)>,
 }
 
 /// One core's blocks, in the order they are drawn.
@@ -156,7 +156,7 @@ pub(super) fn layout<K: Clone>(lanes: &[LaneInput<K>], width: f32) -> Layout<K> 
         let (mut x, mut row_h) = (0.0f32, 0.0f32);
         for (bi, block) in lane.blocks.iter().enumerate() {
             let inner = (width - 2.0 * BLOCK_PAD).max(1.0);
-            let placed = match block.links.iter().any(|(a, b)| a != b) {
+            let placed = match block.links.iter().any(|(a, b, _)| a != b) {
                 true => place_bundle(block, inner),
                 false => place_grid(&block.nodes, inner),
             };
@@ -249,12 +249,12 @@ fn layers(nodes: &[Node], incoming: &HashMap<u64, Vec<u64>>) -> HashMap<u64, usi
 /// first is ordered by the topmost setter linking into each plaque, so the listeners of one setter
 /// sit beside it and each branch reads as its own band; plaques no earlier setter reaches keep
 /// their order, last.
-fn columns<'a>(nodes: &'a [Node], links: &[(u64, u64)]) -> Vec<Vec<&'a Node>> {
+fn columns<'a>(nodes: &'a [Node], links: &[(u64, u64, u16)]) -> Vec<Vec<&'a Node>> {
     // Reuse the parent index for sorting. A shared key can join every setter
     // to every listener, so scanning all links in each comparison is expensive.
     let ids: HashSet<u64> = nodes.iter().map(|n| n.id).collect();
     let mut parents: HashMap<u64, Vec<u64>> = HashMap::new();
-    for &(from, to) in links {
+    for &(from, to, _) in links {
         if from != to && ids.contains(&from) && ids.contains(&to) {
             parents.entry(to).or_default().push(from);
         }
@@ -285,6 +285,63 @@ fn columns<'a>(nodes: &'a [Node], links: &[(u64, u64)]) -> Vec<Vec<&'a Node>> {
     cols
 }
 
+/// For each gap, count adjacent keys locally and the bypasses once per
+/// block. The router gives a bypass the same offset at both of its ends.
+fn column_gaps(cols: &[Vec<&Node>], block: &BlockInput) -> (Vec<Gap>, f32) {
+    let count = cols.len().saturating_sub(1);
+    // The usual two-column layout cannot have a bypass. Avoid a second
+    // index of every setter and listener when the normal gap is sufficient.
+    if count <= 1 && (block.start_keys + 1) as f32 * TRACK_PITCH <= LAYER_GAP {
+        let gap = Gap {
+            width: LAYER_GAP,
+            ..Gap::default()
+        };
+        return (vec![gap; count], 0.0);
+    }
+
+    /// Bypasses use only the side where they enter or leave a column.
+    #[derive(Clone, Default)]
+    struct Usage {
+        left: bool,
+        right: bool,
+        adjacent: HashSet<u16>,
+    }
+    let column: HashMap<_, _> = cols
+        .iter()
+        .enumerate()
+        .flat_map(|(i, col)| col.iter().map(move |n| (n.id, i)))
+        .collect();
+    let mut usage = vec![Usage::default(); count];
+    let mut bypasses = HashSet::new();
+    for &(a, b, key) in &block.links {
+        let (Some(&from), Some(&to)) = (column.get(&a), column.get(&b)) else {
+            continue;
+        };
+        if to == from + 1 {
+            usage[from].adjacent.insert(key);
+        } else if to > from + 1 {
+            bypasses.insert(key);
+            usage[from].left = true;
+            usage[to - 1].right = true;
+        }
+    }
+    let gutter = BLOCK_PAD.max((bypasses.len() + 1) as f32 * TRACK_PITCH);
+    let gaps = usage
+        .into_iter()
+        .map(|gap| {
+            let left = if gap.left { gutter } else { 0.0 };
+            let right = if gap.right { gutter } else { 0.0 };
+            let middle = (gap.adjacent.len() + 1) as f32 * TRACK_PITCH;
+            Gap {
+                left,
+                right,
+                width: LAYER_GAP.max(left + middle + right),
+            }
+        })
+        .collect();
+    (gaps, gutter - BLOCK_PAD)
+}
+
 /// A bundle: layers left to right when they fit `width`, otherwise top to bottom.
 fn place_bundle(block: &BlockInput, width: f32) -> Placed {
     let cols = columns(&block.nodes, &block.links);
@@ -292,34 +349,12 @@ fn place_bundle(block: &BlockInput, width: f32) -> Placed {
         .iter()
         .map(|c| c.iter().map(|n| n.w).fold(0.0, f32::max))
         .collect();
-    // Leave the middle of a gap for adjacent starts. A route going above
-    // another column also needs a bank at each end of its horizontal run.
-    // In a three-column block only one such bank can enter each gap.
-    let tracks = block.start_keys as f32 * TRACK_PITCH;
-    let mut gaps = vec![Gap::default(); cols.len().saturating_sub(1)];
-    if cols.len() > 2 && tracks > BLOCK_PAD {
-        let column: HashMap<_, _> = cols
-            .iter()
-            .enumerate()
-            .flat_map(|(i, col)| col.iter().map(move |n| (n.id, i)))
-            .collect();
-        for (a, b) in &block.links {
-            if let (Some(&from), Some(&to)) = (column.get(a), column.get(b))
-                && to > from + 1
-            {
-                gaps[from].left = tracks;
-                gaps[to - 1].right = tracks;
-            }
-        }
-    }
-    let gap_width = |gap: &Gap| LAYER_GAP.max(gap.left + tracks + gap.right);
-    let across = col_w.iter().sum::<f32>() + gaps.iter().map(gap_width).sum::<f32>();
+    let (gaps, extra) = column_gaps(&cols, block);
+    let across = col_w.iter().sum::<f32>() + gaps.iter().map(|g| g.width).sum::<f32>();
     let mut out = Placed::default();
     if across <= width {
         let mut x = 0.0;
-        if gaps.iter().any(|g| g.left > 0.0) {
-            out.extra = tracks - BLOCK_PAD;
-        }
+        out.extra = extra;
         let top = if cols.len() > 2 {
             BRIDGE_SPACE + out.extra
         } else {
@@ -342,7 +377,7 @@ fn place_bundle(block: &BlockInput, width: f32) -> Placed {
                 y += n.h + ROW_GAP;
             }
             out.h = out.h.max(y - ROW_GAP);
-            x += cw + gap_width(&gap);
+            x += cw + gap.width;
         }
         out.w = across;
         return out;
