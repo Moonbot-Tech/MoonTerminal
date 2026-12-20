@@ -102,3 +102,112 @@ fn recorder_aggregation_matches_the_owned_copy_path() {
     }
     assert_eq!(actual, expected);
 }
+
+/// Seed one candle subscription, deep-request gate entry and deep-kind demand for each core.
+fn seed_slot_state(source: &crate::market::MarketDataSource, cores: &[crate::session::CoreId]) {
+    let now = std::time::Instant::now();
+    let inner = source.inner.read().expect("market source");
+    for &core in cores {
+        inner.candle_subs.lock().expect("candle subs").insert(
+            core,
+            std::collections::HashMap::from([(
+                "COIN_A".to_string(),
+                super::super::CandleSubState {
+                    kind_min: 1,
+                    last_want: now,
+                    subscribed: false,
+                },
+            )]),
+        );
+        inner
+            .deep_req_gate
+            .lock()
+            .expect("deep gate")
+            .insert((core, "COIN_A".to_string(), 1), now);
+        inner
+            .deep_kind_wants
+            .lock()
+            .expect("deep kind wants")
+            .insert(core, std::collections::HashMap::from([(1, now)]));
+    }
+}
+
+/// Assert which cores still hold slot state, and each core's provider generation.
+fn assert_slot_state(
+    source: &crate::market::MarketDataSource,
+    kept: &[crate::session::CoreId],
+    generations: &[(crate::session::CoreId, Option<u64>)],
+) {
+    let inner = source.inner.read().expect("market source");
+    let mut subs: Vec<_> = inner
+        .candle_subs
+        .lock()
+        .expect("candle subs")
+        .keys()
+        .copied()
+        .collect();
+    subs.sort_unstable();
+    let mut gate: Vec<_> = inner
+        .deep_req_gate
+        .lock()
+        .expect("deep gate")
+        .keys()
+        .map(|(core, _, _)| *core)
+        .collect();
+    gate.sort_unstable();
+    let mut wants: Vec<_> = inner
+        .deep_kind_wants
+        .lock()
+        .expect("deep kind wants")
+        .keys()
+        .copied()
+        .collect();
+    wants.sort_unstable();
+    assert_eq!(subs, kept, "candle subscriptions");
+    assert_eq!(gate, kept, "deep-request gate");
+    assert_eq!(wants, kept, "deep-kind demands");
+    for &(core, generation) in generations {
+        assert_eq!(
+            inner.provider_generations.get(&core).copied(),
+            generation,
+            "generation of core {core}"
+        );
+    }
+}
+
+/// A new client slot forgets only that core's per-slot state and moves its generation once.
+#[test]
+fn set_client_forgets_only_that_cores_slot_state() {
+    let source = crate::market::MarketDataSource::new(crate::market::MarketStore::shared(0.0));
+    seed_slot_state(&source, &[1, 2]);
+
+    source.set_client(1, crate::feed::SharedMoonClient::default());
+    assert_slot_state(&source, &[2], &[(1, Some(1)), (2, None)]);
+    assert!(
+        source
+            .inner
+            .read()
+            .expect("source")
+            .clients
+            .contains_key(&1)
+    );
+
+    seed_slot_state(&source, &[1]);
+    source.set_client(1, crate::feed::SharedMoonClient::default());
+    assert_slot_state(&source, &[2], &[(1, Some(2)), (2, None)]);
+}
+
+/// Removing a core's client forgets only that core's per-slot state and moves its generation once.
+#[test]
+fn remove_client_forgets_only_that_cores_slot_state() {
+    let source = crate::market::MarketDataSource::new(crate::market::MarketStore::shared(0.0));
+    source.set_client(1, crate::feed::SharedMoonClient::default());
+    source.set_client(2, crate::feed::SharedMoonClient::default());
+    seed_slot_state(&source, &[1, 2]);
+
+    source.remove_client(1);
+    assert_slot_state(&source, &[2], &[(1, Some(2)), (2, Some(1))]);
+    let inner = source.inner.read().expect("source");
+    assert!(!inner.clients.contains_key(&1));
+    assert!(inner.clients.contains_key(&2));
+}
