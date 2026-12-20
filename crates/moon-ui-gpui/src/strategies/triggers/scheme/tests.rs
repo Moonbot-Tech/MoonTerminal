@@ -790,6 +790,56 @@ fn bypass_keeps_the_same_track_as_its_listener_after_stretching() {
     }
 }
 
+/// Nine starts feed the middle card but only one skips it. Extra listeners
+/// on that same bypass must not force three columns into stacked bands.
+#[test]
+fn a_single_bypass_shares_its_track_at_the_three_column_boundary() {
+    use super::Stroke;
+    for listeners in [1, 16] {
+        let mut sample = rows(10 + listeners);
+        for r in &mut sample[..9] {
+            r.fields = vec![("TriggerKey".into(), r.id.to_string())];
+        }
+        sample[9].fields = vec![
+            ("TriggerByKey".into(), "1 2 3 4 5 6 7 8 9".into()),
+            ("TriggerKey".into(), "10".into()),
+        ];
+        for r in &mut sample[10..] {
+            r.fields = vec![("TriggerByKey".into(), "1 10".into())];
+        }
+        let keys = Rc::new(CoreKeys::build(&sample, None));
+        for width in [936., 940., 952.] {
+            let model = build(SchemeInputs {
+                cores: &[(1, keys.clone(), None)],
+                keyless: false,
+                open: None,
+                width,
+                row_h: 38.,
+                core_name: &|_| String::new(),
+                row: &|_, _| None,
+                fields: &|_, _| Vec::new(),
+            });
+            let card = |id| model.plaques.iter().find(|p| p.id == id).unwrap().rect;
+            let [first, mid, last] = [1, 10, 11].map(card);
+            assert!(last.x + last.w <= width);
+            if width < 940. {
+                assert!(mid.y > first.y && last.y > mid.y);
+            } else {
+                assert!(
+                    first.x + first.w < mid.x && mid.x + mid.w < last.x,
+                    "{listeners} listeners at {width}: {first:?}, {mid:?}, {last:?}"
+                );
+                let mut bridges = model.lines.iter().filter(|l| l.stroke == Stroke::Bridge);
+                let bypass = bridges
+                    .next()
+                    .expect("a single key crosses the middle card");
+                assert!(bypass.from.0 < mid.x && bypass.to.0 > mid.x + mid.w);
+                assert!(bridges.next().is_none());
+            }
+        }
+    }
+}
+
 /// A wide diagram can feed a middle column and also bypass it with the
 /// same start keys. A muted branch must stay distinct from its neighbours.
 #[test]

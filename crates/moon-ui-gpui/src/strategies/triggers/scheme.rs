@@ -490,10 +490,10 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
 }
 
 /// The links that set a bundle's columns: start links between its drawn `members`, as
-/// `(setter, listener)`. A blacklist or sell link is still drawn, but it does not move a plaque:
+/// `(setter, listener, key)`. A blacklist or sell link is still drawn, but it does not move a plaque:
 /// two masters that blacklist each other are peers, and laid out by that link one would sit a
 /// column after the other as if it fed it.
-pub(super) fn column_links(map: &CoreKeys, members: &HashSet<u64>) -> Vec<(u64, u64)> {
+pub(super) fn column_links(map: &CoreKeys, members: &HashSet<u64>) -> Vec<(u64, u64, u16)> {
     map.edges
         .iter()
         .filter(|e| {
@@ -502,7 +502,7 @@ pub(super) fn column_links(map: &CoreKeys, members: &HashSet<u64>) -> Vec<(u64, 
                 && members.contains(&e.from)
                 && members.contains(&e.to)
         })
-        .map(|e| (e.from, e.to))
+        .map(|e| (e.from, e.to, e.key))
         .collect()
 }
 

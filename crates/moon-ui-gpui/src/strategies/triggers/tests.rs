@@ -63,7 +63,7 @@ fn a_blacklist_ring_between_masters_does_not_set_the_columns() {
     assert_eq!(map.bundle_of(1).map(|b| b.ids.len()), Some(4));
     let mut links = super::scheme::column_links(&map, &members);
     links.sort_unstable();
-    assert_eq!(links, vec![(1, 3), (2, 4)]);
+    assert_eq!(links, vec![(1, 3, 99), (2, 4, 98)]);
 }
 
 fn narrow(keys: &[u16], ids: &[u64]) -> Narrow {
