@@ -1,7 +1,5 @@
 //! Workspace and raw instrument eligibility for the exchange book columns.
 
-#![cfg_attr(not(test), allow(dead_code))] // Consumed by the panel adapter in the next batch.
-
 use moon_core::session::CoreId;
 
 /// Spot and futures on the same exchange have independent order books.
@@ -12,7 +10,7 @@ pub(crate) struct VenueKey {
 }
 
 /// The chart supplies the reference instrument and already shows its own venue.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ChartMarket {
     pub(crate) core: CoreId,
     pub(crate) venue: VenueKey,
@@ -21,7 +19,7 @@ pub(crate) struct ChartMarket {
 }
 
 /// A candidate found by the caller, retaining the raw tokens for exact comparison.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Listing {
     Loading,
     Listed {
@@ -46,11 +44,12 @@ pub(crate) struct CoreFacts {
 }
 
 /// Why a candidate cannot share the chart's price grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Exclusion {
     Workspace,
     Quote,
     Scale,
+    Instrument,
 }
 
 /// The first eligible core is the default selection. An absent market keeps a placeholder.
@@ -64,12 +63,29 @@ pub(crate) struct ColumnSpec {
 }
 
 /// The single-core prompt depends on configuration, so outages do not hide existing columns.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum PanelState {
+    #[default]
+    NoChart,
+    Loading,
     Columns,
     OneCore,
     AllOnChartMarket,
-    NoneFit { excluded: Vec<(String, Exclusion)> },
+    NoneFit {
+        excluded: Vec<(String, Exclusion)>,
+    },
+}
+
+/// Only an extra numeric prefix denotes a scale difference, in either chart direction.
+pub(super) fn different_coin(coin: &str, chart: &str) -> Exclusion {
+    let prefix = coin
+        .strip_suffix(chart)
+        .or_else(|| chart.strip_suffix(coin));
+    if prefix.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
+        Exclusion::Scale
+    } else {
+        Exclusion::Instrument
+    }
 }
 
 /// Keep unresolved and unlisted venues, rejecting identity matches with different raw contracts.
@@ -82,7 +98,9 @@ fn eligible_market<'a>(
     }
     match &facts.listing {
         Listing::Loading | Listing::NotListed => Ok(None),
-        Listing::Listed { coin, .. } if coin != &chart.coin => Err(Exclusion::Scale),
+        Listing::Listed { coin, .. } if coin != &chart.coin => {
+            Err(different_coin(coin, &chart.coin))
+        }
         Listing::Listed { quote, .. } if quote != &chart.quote => Err(Exclusion::Quote),
         Listing::Listed { market, .. } => Ok(Some(market)),
     }

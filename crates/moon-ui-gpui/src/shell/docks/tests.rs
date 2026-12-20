@@ -16,6 +16,10 @@ use super::{
 fn only_registered_panels_without_a_home_open_beside_charts_and_close_for_good() {
     assert!(on_demand(None));
     assert!(!on_demand(Some(0)));
+    assert!(opens_beside_charts("ExchangeBooks"));
+    assert!(closes_for_good("ExchangeBooks"));
+    assert!(!opens_beside_charts("Orders"));
+    assert!(!closes_for_good("Orders"));
     for kind in crate::panels::registry::DOCK_PANELS {
         let expected = kind.home_order.is_none();
         assert_eq!(opens_beside_charts(kind.name), expected, "{}", kind.name);
@@ -23,6 +27,51 @@ fn only_registered_panels_without_a_home_open_beside_charts_and_close_for_good()
     }
     assert!(!opens_beside_charts("Unknown"));
     assert!(!closes_for_good("Unknown"));
+}
+
+/// Re-homing a closed book would recreate its subscriptions. Repinning must keep Main visible.
+#[test]
+fn on_demand_close_precedes_rehome_and_repin_uses_the_chart_split() {
+    let docks = include_str!("../docks.rs");
+    let workspace = include_str!("../workspace.rs");
+    let classic = docks
+        .split_once("fn defer_restore_closed_panel(")
+        .and_then(|(_, tail)| tail.split_once("\n    }"))
+        .expect("Classic close handler")
+        .0;
+    let auto = workspace
+        .split_once("fn rehome_auto_panel_from_user(")
+        .and_then(|(_, tail)| tail.split_once("\n    }"))
+        .expect("Auto close handler")
+        .0;
+    for (body, fallback, remove) in [
+        (
+            classic,
+            "restore_panel_in_workspace(",
+            "remove_panel_by_name(",
+        ),
+        (
+            auto,
+            "if self.applied_workspace_mode",
+            "defer_restore_closed_panel(",
+        ),
+    ] {
+        let before = body.split_once(fallback).expect("ordinary close path").0;
+        let guard = before
+            .split_once("closes_for_good(")
+            .expect("close guard")
+            .1;
+        let branch = guard.split_once("return;").expect("early return").0;
+        assert!(branch.contains(remove), "close must delegate or remove");
+    }
+    let repin = docks
+        .split_once("fn restore_panel_to_home_tabs(")
+        .and_then(|(_, tail)| tail.split_once("\n}"))
+        .and_then(|(body, _)| body.split_once("if opens_beside_charts("))
+        .and_then(|(_, tail)| tail.split_once("return true;"))
+        .expect("repin must handle on-demand panels separately")
+        .0;
+    assert!(repin.contains("insert_beside_charts("));
 }
 
 /// A pending open must neither survive Auto entry nor duplicate a detached window.
@@ -44,6 +93,24 @@ fn panel(name: &'static str) -> Rc<dyn PanelView> {
     Rc::new(MoonDockPanel::new(name, name, |_, _| {
         gpui::div().into_any_element()
     }))
+}
+
+/// Reopening a preset-hidden book must recover its original entity exactly once without
+/// stealing the other hidden panel from the same workspace.
+#[gpui::test]
+fn reopening_a_parked_book_preserves_the_view(cx: &mut gpui::TestAppContext) {
+    cx.update(moon_ui::init);
+    cx.update(|cx| {
+        let books = panel("ExchangeBooks");
+        let coins = panel("Coins");
+        let mut parked = vec![coins.clone(), books.clone()];
+        let resumed =
+            super::take_parked_panel(&mut parked, "ExchangeBooks", cx).expect("parked book");
+        assert!(Rc::ptr_eq(&resumed, &books));
+        assert!(super::take_parked_panel(&mut parked, "ExchangeBooks", cx).is_none());
+        assert_eq!(parked.len(), 1);
+        assert!(Rc::ptr_eq(&parked[0], &coins));
+    });
 }
 
 /// A tab insertion hides the chart, while an indexed insertion can move other splits.
@@ -68,7 +135,7 @@ fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppCont
             &dock,
             "Books",
             Classic,
-            false,
+            None,
             |_, _| panel("Books"),
             window,
             cx,
@@ -79,7 +146,7 @@ fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppCont
             &dock,
             "Books",
             Classic,
-            false,
+            None,
             |_, _| panic!("repeat open rebuilt the panel"),
             window,
             cx,

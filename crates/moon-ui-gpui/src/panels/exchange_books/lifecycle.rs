@@ -1,7 +1,5 @@
 //! Order feedback inferred from the selected core's orders for one market.
 
-#![cfg_attr(not(test), allow(dead_code))] // Consumed by the panel adapter in the next batch.
-
 use std::collections::HashSet;
 
 // feed/live/client_settings.rs can hold a send for two mutations, each with three 5 s waits.
@@ -22,6 +20,7 @@ pub(crate) struct SentOrder {
 pub(crate) struct Candidate {
     pub(crate) uid: u64,
     pub(crate) short: bool,
+    pub(crate) pending: bool,
     pub(crate) price: f64,
 }
 
@@ -30,6 +29,7 @@ impl SentOrder {
     fn matches(self, candidate: Candidate) -> bool {
         let tolerance = self.col_tick * 0.5 + f64::EPSILON * self.price.abs();
         candidate.short == self.side_short
+            && candidate.pending == self.pending
             && self.col_tick > 0.0
             && tolerance.is_finite()
             && (candidate.price - self.price).abs() <= tolerance

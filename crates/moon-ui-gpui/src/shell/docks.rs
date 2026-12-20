@@ -33,7 +33,7 @@ fn on_demand(home_order: Option<u8>) -> bool {
     home_order.is_none()
 }
 
-/// Find the factory only for panels absent from the default strip.
+/// One registry lookup governs opening beside charts and permanent removal on close.
 pub(super) fn on_demand_panel(name: &str) -> Option<&'static registry::DockPanelKind> {
     registry::find(name).filter(|kind| on_demand(kind.home_order))
 }
@@ -45,7 +45,7 @@ pub(crate) fn opens_beside_charts(name: &str) -> bool {
 
 /// Closing a panel with no home must release its resources instead of rebuilding it.
 pub(crate) fn closes_for_good(name: &str) -> bool {
-    opens_beside_charts(name)
+    on_demand_panel(name).is_some()
 }
 
 /// How a group should handle a request without duplicating an existing instance.
@@ -168,19 +168,38 @@ fn rebuild_classic_named_panel(
     }
 }
 
-/// Resolve one request against the live dock before building any new panel resources.
+/// A Classic preset parks omitted views outside the dock. Reuse the exact instance on
+/// explicit reopen so it keeps its selection and does not duplicate its subscriptions.
+pub(super) fn take_parked_panel(
+    parked: &mut Vec<Rc<dyn PanelView>>,
+    name: &str,
+    cx: &App,
+) -> Option<Rc<dyn PanelView>> {
+    let index = parked
+        .iter()
+        .position(|panel| panel.panel_name(cx).as_ref() == name)?;
+    Some(parked.swap_remove(index))
+}
+
+/// Reveal a docked or detached panel before considering building a new instance.
 pub(super) fn open_dock_panel(
     dock: &Entity<DockArea>,
     name: &str,
     mode: WorkspaceMode,
-    detached: bool,
+    detached: Option<(&Entity<Backend>, &str)>,
     build: impl FnOnce(&mut Window, &mut App) -> Rc<dyn PanelView>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let names = dock.read(cx).topology_by_name(cx).panel_names();
-    match open_action(mode, names.iter().any(|panel| panel == name), detached) {
-        OpenAction::Drop | OpenAction::Leave => {}
+    let docked = names.iter().any(|panel| panel == name);
+    match open_action(mode, docked, detached.is_some()) {
+        OpenAction::Drop => {}
+        OpenAction::Leave => {
+            if let Some((backend, group)) = detached {
+                detached::raise_existing(backend, group, name, cx);
+            }
+        }
         OpenAction::Activate => dock.update(cx, |area, cx| {
             area.activate_panel_by_name(name, window, cx);
         }),

@@ -79,6 +79,21 @@ fn dated_contract_is_a_distinct_instrument() {
     assert_eq!(
         build_columns(&chart("SOL"), &cores).1,
         PanelState::NoneFit {
+            excluded: vec![("CORE_2".into(), Exclusion::Instrument)],
+        }
+    );
+}
+
+/// Switching the chart to the multiplied market must keep the original scale warning.
+#[test]
+fn numeric_prefix_on_the_chart_is_also_a_scale_difference() {
+    let cores = [
+        core(1, "A", "1000PEPE", "USDT"),
+        core(2, "B", "PEPE", "USDT"),
+    ];
+    assert_eq!(
+        build_columns(&chart("1000PEPE"), &cores).1,
+        PanelState::NoneFit {
             excluded: vec![("CORE_2".into(), Exclusion::Scale)],
         }
     );

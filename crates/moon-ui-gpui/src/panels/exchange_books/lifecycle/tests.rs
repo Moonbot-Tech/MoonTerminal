@@ -15,6 +15,7 @@ fn candidate(uid: u64) -> Candidate {
     Candidate {
         uid,
         short: false,
+        pending: false,
         price: 1.23,
     }
 }
@@ -112,6 +113,40 @@ fn confirmation_requires_a_new_uid_and_matching_side_and_price() {
     assert_eq!(status, OrderStatus::Placed { at_ms: 4 });
 }
 
+/// A new order at an adjacent price or of the opposite kind must not unlock a column.
+#[test]
+fn rejects_the_other_order_kind_and_a_whole_tick_away() {
+    for pending in [false, true] {
+        let mut status = OrderStatus::Idle;
+        status.begin(123, SentOrder { pending, ..LIMIT }, 0, []);
+        status.observe(
+            1,
+            [Candidate {
+                pending: !pending,
+                ..candidate(1)
+            }],
+        );
+        assert_eq!(status.placing_price(), Some(123));
+        status.observe(
+            2,
+            [Candidate {
+                pending,
+                price: 1.24,
+                ..candidate(2)
+            }],
+        );
+        assert_eq!(status.placing_price(), Some(123));
+        status.observe(
+            3,
+            [Candidate {
+                pending,
+                ..candidate(3)
+            }],
+        );
+        assert_eq!(status, OrderStatus::Placed { at_ms: 3 });
+    }
+}
+
 /// Requiring a unique match would time out indistinguishable pending orders at the same trigger.
 #[test]
 fn multiple_matching_short_triggers_confirm_the_placement() {
@@ -126,6 +161,7 @@ fn multiple_matching_short_triggers_confirm_the_placement() {
     let trigger = |uid| Candidate {
         uid,
         short: true,
+        pending: true,
         price: 2.50,
     };
     status.observe(100, [trigger(1), trigger(2)]);

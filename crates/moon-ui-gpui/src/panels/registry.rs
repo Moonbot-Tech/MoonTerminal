@@ -23,8 +23,8 @@ use moon_ui::{MoonDataTableState, PanelInfo, PanelView};
 
 use crate::Backend;
 use crate::panels::{
-    AlertsPanel, AssetsView, BtcMiniPanel, CoinsPanel, CoreStatusView, LogPanel, NewsView,
-    OrdersPanel, ReportPanel,
+    AlertsPanel, AssetsView, BtcMiniPanel, CoinsPanel, CoreStatusView, ExchangeBooksPanel,
+    LogPanel, NewsView, OrdersPanel, ReportPanel,
 };
 
 /// A detached-window panel plus the optional auto-width reset binding its window header exposes.
@@ -267,6 +267,21 @@ pub(crate) const DOCK_PANELS: &[DockPanelKind] = &[
         mk_detached: |b, g, w, cx| DetachedContent {
             view: cx
                 .new(|cx| CoinsPanel::new(b.clone(), g.to_string(), w, cx))
+                .into(),
+            widths_reset: None,
+        },
+    },
+    DockPanelKind {
+        name: "ExchangeBooks",
+        home_order: None,
+        tab_counters: false,
+        tab_colour_split: false,
+        mk_docked: |b, g, _info, w, cx| {
+            Rc::new(cx.new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), w, cx)))
+        },
+        mk_detached: |b, g, w, cx| DetachedContent {
+            view: cx
+                .new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), w, cx))
                 .into(),
             widths_reset: None,
         },

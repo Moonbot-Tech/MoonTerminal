@@ -10,22 +10,44 @@
 /// (`manual_quote_guard_runs_before_any_terms_are_resolved`).
 #[test]
 fn manual_quote_guard_covers_every_order_opening_route() {
+    /// Stop at this function's closing brace so a later route cannot satisfy its checks.
+    fn body<'a>(source: &'a str, signature: &str) -> &'a str {
+        let (_, tail) = source.split_once(signature).expect("order route");
+        let (_, block) = tail.split_once('{').expect("route body");
+        let mut depth = 1;
+        for (index, ch) in block.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => continue,
+            }
+            if depth == 0 {
+                return &block[..index];
+            }
+        }
+        panic!("unterminated {signature}");
+    }
+
     let chart = include_str!("../../panels/chart/trade.rs");
-    let placement = &chart[chart.find("fn place_order_at_pos(").unwrap()..];
-    let terms = placement.find("b.manual_order_terms(").unwrap();
+    let placement = body(chart, "fn place_order_at_pos(");
+    let shared = body(chart, "fn send_book_order(");
+    let terms = shared.find("b.manual_order_terms(").unwrap();
     for send in [
         "crate::hotkeys::send_manual_limit(",
         "b.session.place_pending_order(",
     ] {
-        assert!(
-            terms < placement.find(send).unwrap(),
-            "{send} bypassed terms"
-        );
+        assert!(terms < shared.find(send).unwrap(), "{send} bypassed terms");
+    }
+    let books = include_str!("../../panels/exchange_books/panel.rs");
+    for route in [placement, books] {
+        assert!(route.contains("send_book_order("));
+        assert!(!route.contains("send_manual_limit("));
+        assert!(!route.contains("place_pending_order("));
+        assert!(route.contains("crate::hotkeys::warn_in_active_window(cx, reason)"));
     }
     assert!(chart.contains("self.place_order_at_pos(pos, intent, cx)"));
-    let cursor = &chart[chart.find("fn place_order_at_cursor(").unwrap()..];
+    let cursor = body(chart, "fn place_order_at_cursor(");
     assert!(cursor.contains("self.place_order_at_pos("));
-    assert!(placement.contains("crate::hotkeys::warn_in_active_window(cx, reason)"));
 
     for root in [
         include_str!("../../shell/actions.rs"),

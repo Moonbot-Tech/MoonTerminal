@@ -4,6 +4,7 @@ _version: 1
 
 # --- Bottom-dock tabs ---
 dock.tab.charts: "Чарты"
+dock.tab.exchange_books: "Стаканы бирж"
 dock.tab.orders: "Ордера"
 dock.tab.assets: "Активы"
 dock.tab.log: "Лог"

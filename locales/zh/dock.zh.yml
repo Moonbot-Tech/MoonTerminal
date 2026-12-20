@@ -4,6 +4,7 @@ _version: 1
 
 # --- Bottom-dock tabs ---
 dock.tab.charts: "图表"
+dock.tab.exchange_books: "交易所订单簿"
 dock.tab.orders: "订单"
 dock.tab.assets: "资产"
 dock.tab.log: "日志"

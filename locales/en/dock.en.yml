@@ -4,6 +4,7 @@ _version: 1
 
 # --- Bottom-dock tabs ---
 dock.tab.charts: "Charts"
+dock.tab.exchange_books: "Exchange books"
 dock.tab.orders: "Orders"
 dock.tab.assets: "Assets"
 dock.tab.log: "Log"

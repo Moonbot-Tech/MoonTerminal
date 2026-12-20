@@ -117,7 +117,7 @@ impl Shell {
         }
     }
 
-    /// Consume only this group's requests after applying mode changes and layout resets.
+    /// Resolve opens against this group's dock and detached windows after mode and layout changes.
     fn drain_dock_open_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.backend.read(cx).dock_open_requests.is_empty() {
             return;
@@ -141,8 +141,24 @@ impl Shell {
                 &self.dock,
                 name,
                 self.applied_workspace_mode,
-                self.backend.read(cx).is_detached(&self.group, name),
-                |window, cx| kind.build_docked(&self.backend, &self.group, None, window, cx),
+                self.backend
+                    .read(cx)
+                    .is_detached(&self.group, name)
+                    .then_some((&self.backend, self.group.as_str())),
+                |window, cx| {
+                    // Only insertion consumes the dormant payload. Activation, Auto and
+                    // detached windows leave both the live view and its saved state alone.
+                    let info = self.backend.update(cx, |b, _| {
+                        let state = b.dock_states.get_mut(&self.group)?.hidden.remove(name)?;
+                        b.dock_dirty = true;
+                        Some(state.info)
+                    });
+                    if let Some(panel) = docks::take_parked_panel(&mut self.preset_hidden, name, cx)
+                    {
+                        return panel;
+                    }
+                    kind.build_docked(&self.backend, &self.group, info.as_ref(), window, cx)
+                },
                 window,
                 cx,
             );

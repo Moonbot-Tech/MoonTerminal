@@ -1,7 +1,5 @@
 //! Price alignment and passive order prices for one exchange on the chart grid.
 
-#![cfg_attr(not(test), allow(dead_code))] // Consumed by the panel adapter in the next batch.
-
 use std::ops::RangeInclusive;
 
 use moon_chart::ladder::tick_decimals;
@@ -18,14 +16,15 @@ pub(crate) struct BookLevel {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GridRow {
     pub(crate) price_ticks: i64,
-    pub(crate) bid_usdt: f64,
-    pub(crate) ask_usdt: f64,
+    pub(crate) bid_value: f64,
+    pub(crate) ask_value: f64,
     pub(crate) in_usd: bool,
     pub(crate) buy: bool,
     pub(crate) sell: bool,
 }
 
-/// Tick sizes in a common decimal unit. Widen products before dividing back to i64 ticks.
+/// Exchange ticks are decimal, so each precision can be expressed in one common integer unit.
+/// Widen products before dividing back to i64 ticks.
 struct Ticks {
     col: i64,
     grid: i64,
@@ -119,8 +118,8 @@ pub(crate) fn align(
         .rev()
         .map(|price_ticks| GridRow {
             price_ticks,
-            bid_usdt: 0.0,
-            ask_usdt: 0.0,
+            bid_value: 0.0,
+            ask_value: 0.0,
             in_usd: usd_rate.is_some(),
             buy: can_place(price_ticks, false),
             sell: can_place(price_ticks, true),
@@ -131,7 +130,7 @@ pub(crate) fn align(
     };
     for level in levels {
         let index = (level.price * ticks.col_scale / ticks.exchange_units as f64).round();
-        if !(1.0..i64::MAX as f64).contains(&index) || !level.qty.is_finite() {
+        if !(1.0..i64::MAX as f64).contains(&index) || !level.qty.is_finite() || level.qty <= 0.0 {
             continue;
         }
         let index = index as i64;
@@ -145,9 +144,9 @@ pub(crate) fn align(
         if ticks.accepts_volume(row) {
             let volume = level.qty * ticks.price(index) * rate;
             if level.ask {
-                cell.ask_usdt += volume;
+                cell.ask_value += volume;
             } else {
-                cell.bid_usdt += volume;
+                cell.bid_value += volume;
             }
         }
     }

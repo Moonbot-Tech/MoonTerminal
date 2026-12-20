@@ -4,6 +4,7 @@ _version: 1
 
 # --- Bottom-dock tabs ---
 dock.tab.charts: "Biểu đồ"
+dock.tab.exchange_books: "Sổ lệnh các sàn"
 dock.tab.orders: "Lệnh"
 dock.tab.assets: "Tài sản"
 dock.tab.log: "Nhật ký"

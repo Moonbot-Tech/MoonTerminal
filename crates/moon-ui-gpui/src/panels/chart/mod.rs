@@ -15,7 +15,7 @@
 
 mod arb_open;
 mod auto_figures;
-mod click_series;
+pub(in crate::panels) mod click_series;
 mod core_lines;
 mod figures;
 mod filter_headers;
@@ -56,7 +56,6 @@ use moon_core::session::CoreId;
 use click_series::ClickSeries;
 use trade::{OrderDrag, OrderHoverKey, PendingOrderDrag};
 
-#[allow(unused_imports)] // consumed by the ExchangeBooks panel
 pub(crate) use trade::{BookOrderSent, TradeMouseButton, placement_intent, send_book_order};
 
 mod attach;

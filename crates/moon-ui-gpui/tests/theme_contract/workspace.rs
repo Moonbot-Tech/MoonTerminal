@@ -706,6 +706,10 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
         ("panels/detects/mod.rs", "detection_core_visible"),
         ("panels/chart/trade.rs", "workspace_action_allows_core"),
         (
+            "panels/exchange_books/adapter.rs",
+            "workspace_action_allows_core",
+        ),
+        (
             "panels/chart/market_actions.rs",
             "workspace_action_allows_core",
         ),

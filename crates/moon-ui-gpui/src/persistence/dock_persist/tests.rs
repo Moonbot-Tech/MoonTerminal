@@ -29,6 +29,46 @@ fn version_seven_layouts_are_rebuilt_for_log_last() {
     assert!(!is_compatible_version(Some(7)));
 }
 
+/// Adding an optional book must not reset v8 layouts or create a tab in an existing group.
+#[test]
+fn version_eight_without_exchange_books_still_restores() {
+    let old: DockMap = serde_json::from_str(
+        r#"{"GROUP_A":{"version":8,"center":{"panel_name":"ChartTabs",
+            "children":[],"info":{"panel":{"group":"GROUP_A"}}}}}"#,
+    )
+    .expect("saved v8 layout");
+    let panels = super::docked_panels(&old);
+    assert!(panels.contains(&("GROUP_A", "ChartTabs")));
+    assert!(!panels.contains(&("GROUP_A", "ExchangeBooks")));
+}
+
+/// A v8 dock must restore the book against its own Main chart while keeping a preset's
+/// omitted panel state out of the visible panel list.
+#[test]
+fn exchange_books_round_trip_their_group_in_version_eight() {
+    let state = moon_ui::DockAreaState {
+        version: Some(8),
+        center: crate::panels::ExchangeBooksPanel::saved_state("GROUP_B"),
+        ..Default::default()
+    };
+    let mut stored = super::StoredDock::from(state);
+    stored.hidden.insert(
+        "Coins".into(),
+        super::panel_state_with_group("Coins", "GROUP_B"),
+    );
+    let encoded = serde_json::to_string(&DockMap::from([("GROUP_B".into(), stored)]))
+        .expect("serialize books");
+    let decoded: DockMap = serde_json::from_str(&encoded).expect("restore books");
+    let docked = super::docked_panels(&decoded);
+    assert!(docked.contains(&("GROUP_B", "ExchangeBooks")));
+    assert!(!docked.contains(&("GROUP_B", "Coins")));
+    let stored = decoded.get("GROUP_B").expect("group layout");
+    assert_eq!(super::group_of(&stored.hidden["Coins"].info), "GROUP_B");
+    let panel = &stored.dock.center;
+    assert_eq!(super::group_of(&panel.info), "GROUP_B");
+    assert!(crate::panels::registry::supports(&panel.panel_name));
+}
+
 /// Changing `dock_persist.rs:save_all_to_path` to return success after an atomic-write error must
 /// fail: startup would clear `dock_dirty` and never retry the user's Classic layout.
 #[test]
