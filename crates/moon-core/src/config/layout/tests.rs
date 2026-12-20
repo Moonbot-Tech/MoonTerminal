@@ -2293,6 +2293,66 @@ fn the_trade_window_falls_back_to_its_own_captions() {
     }
 }
 
+/// The shipped trade set names the core between the coin and the venue, and a set the reader has
+/// STORED for the trade window is read back exactly as written through a save and a load.
+///
+/// Two trade windows of different cores sit side by side, and the header says only the coin and the
+/// close time, so the shipped caption is what tells them apart. The stored half is the contract of
+/// a new display feature: an absent setting takes the new default, a stored one is never rewritten
+/// — a reader who removed the core from their trade set keeps it removed, through a save and load.
+#[test]
+fn the_shipped_trade_set_names_the_core_and_a_stored_one_survives_a_save_and_load() {
+    use crate::config::chart_defaults::ChartTabKind;
+    use crate::config::chart_labels::{ChartLabelField, ChartLabelsCfg, LabelAlign, LabelZone};
+
+    let layout = WindowLayout::default();
+    let shipped = layout.chart_labels_for(ChartTabKind::Trade);
+    let block = shipped
+        .rows
+        .iter()
+        .find(|row| row.parts.iter().any(|p| p.field == ChartLabelField::Coin))
+        .expect("the instrument block");
+    let order: Vec<ChartLabelField> = block
+        .parts
+        .iter()
+        .map(|p| p.field)
+        .filter(|f| *f != ChartLabelField::None)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ChartLabelField::Coin,
+            ChartLabelField::Core,
+            ChartLabelField::Venue
+        ],
+        "the instrument block reads coin, core, venue"
+    );
+
+    // A reader's own trade set without the core, written and read back through the file format.
+    let mut own = ChartLabelsCfg::empty();
+    own.push_row(
+        ChartLabelField::Coin,
+        LabelZone::ChartTop,
+        LabelAlign::Right,
+    );
+    own.push_row(
+        ChartLabelField::Venue,
+        LabelZone::ChartTop,
+        LabelAlign::Right,
+    );
+    own.sanitize();
+    let mut stored = WindowLayout::default();
+    stored.store_chart_labels(ChartTabKind::Trade, own.clone());
+    let text = toml::to_string(&stored).expect("the layout serializes");
+    let loaded: WindowLayout = toml::from_str(&text).expect("the layout loads");
+    let kept = loaded.chart_labels_for(ChartTabKind::Trade);
+    assert_eq!(kept, &own, "a stored trade set is read back as written");
+    assert!(
+        !kept.any_drawn(|f| f == ChartLabelField::Core),
+        "the new default must not put the core back into a stored set"
+    );
+}
+
 /// Setting ANOTHER kind's default freezes the trade window at what IT was showing — its own set —
 /// and never at Main's.
 ///

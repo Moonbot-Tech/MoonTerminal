@@ -141,6 +141,46 @@ fn filter_core_name_follows_the_widened_owner_state() {
     assert!(!state.panes[0].labels.texts[0].text.contains("CORE_A"));
 }
 
+/// The shipped trade-window captions print the core between the coin and the venue, and a shared
+/// screenshot swaps the core name for the venue exactly as it does on any other chart.
+#[test]
+fn shipped_trade_captions_name_the_core_and_hide_it_in_a_shot() {
+    let _locale = crate::test_locale::force("en");
+    let engine = refresh_fixture();
+    let data = engine.data.borrow();
+    let mut state = data.render.borrow_mut();
+    state.chart_labels = Rc::new(ChartLabelsCfg::trade_default());
+    state.panes[0].ticker = "COIN_X".into();
+    state.panes[0].core_name = "CORE_X".into();
+    state.panes[0].venue = "VENUE_X".into();
+    let shown = |state: &crate::chartdx::RenderState| -> Vec<String> {
+        state.panes[0]
+            .labels
+            .texts
+            .iter()
+            .map(|t| t.text.clone())
+            .collect()
+    };
+
+    state.refresh_pane_labels(0);
+    let texts = shown(&state);
+    let at = |needle: &str| texts.iter().position(|t| t.contains(needle));
+    let (coin, core, venue) = (at("COIN_X"), at("CORE_X"), at("VENUE_X"));
+    assert!(
+        coin < core && core < venue && coin.is_some(),
+        "coin, core, venue in order: {texts:?}"
+    );
+
+    state.arm_shot_caption(Some(Instant::now() + std::time::Duration::from_secs(1)));
+    state.refresh_pane_labels(0);
+    let texts = shown(&state);
+    assert!(
+        !texts.iter().any(|t| t.contains("CORE_X")),
+        "a shared screenshot must not carry the connection name: {texts:?}"
+    );
+    state.arm_shot_caption(None);
+}
+
 /// Mutate each source independently so an omitted sync field leaves the generation unchanged.
 fn change_input(state: &mut crate::chartdx::RenderState, field: usize) {
     let pane = &mut state.panes[0];
