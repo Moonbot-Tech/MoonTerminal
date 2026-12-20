@@ -14,13 +14,15 @@ pub(crate) struct BookLevel {
     pub(crate) ask: bool,
 }
 
-/// Both sides of one chart tick, including empty spread and skipped exchange rows.
+/// Both sides of a chart tick. The volume fields hold quote units when conversion is unavailable.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GridRow {
     pub(crate) price_ticks: i64,
     pub(crate) bid_usdt: f64,
     pub(crate) ask_usdt: f64,
-    pub(crate) clickable: bool,
+    pub(crate) in_usd: bool,
+    pub(crate) buy: bool,
+    pub(crate) sell: bool,
 }
 
 /// Tick sizes in a common decimal unit. Widen products before dividing back to i64 ticks.
@@ -61,10 +63,23 @@ impl Ticks {
         (i128::from(index) * i128::from(self.exchange_units)) as f64 / self.col_scale
     }
 
-    /// Keep a coarse exchange's intervening rows blank even if a level rounds onto one.
-    fn clickable(&self, row: i64) -> bool {
+    /// Finer levels may aggregate onto an untradeable row, but coarse gaps must stay blank.
+    fn accepts_volume(&self, row: i64) -> bool {
         self.col <= self.grid
             || (i128::from(row) * i128::from(self.grid)) % i128::from(self.col) == 0
+    }
+
+    /// Use the same round trip for click hints and order dispatch, including spread rows.
+    fn passive_price(&self, row: i64, short: bool) -> Option<f64> {
+        if row <= 0 || !self.accepts_volume(row) {
+            return None;
+        }
+        let price = i128::from(row) * i128::from(self.grid);
+        let col = i128::from(self.col);
+        let index = ((price + if short { col - 1 } else { 0 }) / col)
+            .try_into()
+            .ok()?;
+        (self.row(index, short)? == row).then(|| self.price(index))
     }
 
     /// Map an exchange tick outward by side, or to the nearest coarse row.
@@ -82,14 +97,23 @@ impl Ticks {
     }
 }
 
-/// Build the inclusive descending window and sum each level at its own snapped price.
+/// Sum snapped level notionals in descending rows, preserving quote units without a USD rate.
 pub(crate) fn align(
     levels: &[BookLevel],
     col_tick: f64,
     grid_tick: f64,
     rows: RangeInclusive<i64>,
+    usd_rate: Option<f64>,
 ) -> Vec<GridRow> {
     let ticks = Ticks::new(col_tick, grid_tick);
+    let usd_rate = usd_rate.filter(|rate| rate.is_finite() && *rate > 0.0);
+    let rate = usd_rate.unwrap_or(1.0);
+    let can_place = |row, short| {
+        ticks
+            .as_ref()
+            .and_then(|t| t.passive_price(row, short))
+            .is_some()
+    };
     let mut result: Vec<_> = rows
         .clone()
         .rev()
@@ -97,7 +121,9 @@ pub(crate) fn align(
             price_ticks,
             bid_usdt: 0.0,
             ask_usdt: 0.0,
-            clickable: ticks.as_ref().is_some_and(|t| t.clickable(price_ticks)),
+            in_usd: usd_rate.is_some(),
+            buy: can_place(price_ticks, false),
+            sell: can_place(price_ticks, true),
         })
         .collect();
     let Some(ticks) = ticks else {
@@ -116,8 +142,8 @@ pub(crate) fn align(
             continue;
         }
         let cell = &mut result[(*rows.end() - row) as usize];
-        if cell.clickable {
-            let volume = level.qty * ticks.price(index);
+        if ticks.accepts_volume(row) {
+            let volume = level.qty * ticks.price(index) * rate;
             if level.ask {
                 cell.ask_usdt += volume;
             } else {
@@ -135,16 +161,7 @@ pub(crate) fn passive_price(
     col_tick: f64,
     short: bool,
 ) -> Option<f64> {
-    let ticks = Ticks::new(col_tick, grid_tick)?;
-    if row_ticks <= 0 || !ticks.clickable(row_ticks) {
-        return None;
-    }
-    let price = i128::from(row_ticks) * i128::from(ticks.grid);
-    let col = i128::from(ticks.col);
-    let index = ((price + if short { col - 1 } else { 0 }) / col)
-        .try_into()
-        .ok()?;
-    (ticks.row(index, short)? == row_ticks).then(|| ticks.price(index))
+    Ticks::new(col_tick, grid_tick)?.passive_price(row_ticks, short)
 }
 
 /// Keep the ladder still while the midpoint remains in the middle third of the window.

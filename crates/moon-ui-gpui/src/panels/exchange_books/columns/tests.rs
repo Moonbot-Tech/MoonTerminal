@@ -106,26 +106,36 @@ fn groups_by_exchange_and_kind_in_user_order() {
                 venue: venue("B", false),
                 cores: vec![8, 3],
                 market: Some("@3".into()),
+                loading: false,
             },
             ColumnSpec {
                 venue: venue("A", true),
                 cores: vec![2],
                 market: None,
+                loading: false,
             },
         ]
     );
 }
 
-/// Counting configured cores or venues would show the connect prompt in the wrong state.
+/// Counting connected cores would hide other configured venues during an outage.
 #[test]
-fn single_connected_chart_takes_precedence_over_offline_columns() {
+fn single_core_prompt_depends_on_configuration() {
     let mut cores = [core(1, "A", "PEPE", "USDT"), core(2, "B", "PEPE", "USDT")];
+    assert_eq!(
+        build_columns(&chart("PEPE"), &cores[..1]),
+        (vec![], PanelState::OneCore)
+    );
     cores[1].connected = false;
     let (columns, state) = build_columns(&chart("PEPE"), &cores);
-    assert_eq!(state, PanelState::OneCore);
+    assert_eq!(state, PanelState::Columns);
     assert_eq!(columns[0].cores, [2]);
     cores[1].connected = true;
     cores[0].connected = false;
+    assert_eq!(
+        build_columns(&chart("PEPE"), &cores[..1]).1,
+        PanelState::OneCore
+    );
     assert_eq!(build_columns(&chart("PEPE"), &cores).1, PanelState::Columns);
     cores[0].connected = true;
     cores[1].venue = venue("A", false);
@@ -133,4 +143,32 @@ fn single_connected_chart_takes_precedence_over_offline_columns() {
         build_columns(&chart("PEPE"), &cores),
         (vec![], PanelState::AllOnChartMarket)
     );
+}
+
+/// A delayed catalog must not announce an absent coin or overwrite a known venue listing.
+#[test]
+fn loading_is_distinct_from_unlisted_and_resolves_per_venue() {
+    let mut cores = [
+        core(1, "A", "PEPE", "USDT"),
+        core(2, "B", "PEPE", "USDT"),
+        core(3, "B", "PEPE", "USDT"),
+    ];
+    cores[1].listing = Listing::Loading;
+    let (columns, state) = build_columns(&chart("PEPE"), &cores[..2]);
+    assert_eq!(state, PanelState::Columns);
+    assert!(columns[0].loading);
+    assert_eq!(columns[0].market, None);
+    assert_eq!(columns[0].cores, [2]);
+
+    let (listed, _) = build_columns(&chart("PEPE"), &cores);
+    assert_eq!(listed[0].market.as_deref(), Some("@3"));
+    assert!(!listed[0].loading);
+    cores[2].listing = Listing::NotListed;
+    assert!(build_columns(&chart("PEPE"), &cores).0[0].loading);
+    cores[2].order = 1;
+    assert!(build_columns(&chart("PEPE"), &cores).0[0].loading);
+    cores[1].listing = Listing::NotListed;
+    let (absent, _) = build_columns(&chart("PEPE"), &cores);
+    assert!(!absent[0].loading);
+    assert_eq!(absent[0].market, None);
 }

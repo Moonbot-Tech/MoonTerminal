@@ -23,6 +23,7 @@ pub(crate) struct ChartMarket {
 /// A candidate found by the caller, retaining the raw tokens for exact comparison.
 #[derive(Clone, Debug)]
 pub(crate) enum Listing {
+    Loading,
     Listed {
         market: String,
         coin: String,
@@ -58,9 +59,11 @@ pub(crate) struct ColumnSpec {
     pub(crate) venue: VenueKey,
     pub(crate) cores: Vec<CoreId>,
     pub(crate) market: Option<String>,
+    /// No listing is known and at least one eligible catalog is still arriving.
+    pub(crate) loading: bool,
 }
 
-/// The single-core prompt takes precedence even while other columns are offline.
+/// The single-core prompt depends on configuration, so outages do not hide existing columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PanelState {
     Columns,
@@ -69,7 +72,7 @@ pub(crate) enum PanelState {
     NoneFit { excluded: Vec<(String, Exclusion)> },
 }
 
-/// Preserve unlisted venues, rejecting identity matches with different raw contracts.
+/// Keep unresolved and unlisted venues, rejecting identity matches with different raw contracts.
 fn eligible_market<'a>(
     chart: &ChartMarket,
     facts: &'a CoreFacts,
@@ -78,7 +81,7 @@ fn eligible_market<'a>(
         return Err(Exclusion::Workspace);
     }
     match &facts.listing {
-        Listing::NotListed => Ok(None),
+        Listing::Loading | Listing::NotListed => Ok(None),
         Listing::Listed { coin, .. } if coin != &chart.coin => Err(Exclusion::Scale),
         Listing::Listed { quote, .. } if quote != &chart.quote => Err(Exclusion::Quote),
         Listing::Listed { market, .. } => Ok(Some(market)),
@@ -90,9 +93,7 @@ pub(crate) fn build_columns(
     chart: &ChartMarket,
     cores: &[CoreFacts],
 ) -> (Vec<ColumnSpec>, PanelState) {
-    let mut connected = cores.iter().filter(|c| c.connected);
-    let chart_only =
-        connected.next().is_some_and(|c| c.core == chart.core) && connected.next().is_none();
+    let chart_only = matches!(cores, [only] if only.core == chart.core);
     let mut others: Vec<_> = cores
         .iter()
         .filter(|c| c.core != chart.core && c.venue != chart.venue)
@@ -109,16 +110,19 @@ pub(crate) fn build_columns(
                 continue;
             }
         };
+        let loading = matches!(facts.listing, Listing::Loading);
         if let Some(column) = columns.iter_mut().find(|c| c.venue == facts.venue) {
             column.cores.push(facts.core);
             if column.market.is_none() {
                 column.market = market.map(str::to_owned);
+                column.loading = column.market.is_none() && (column.loading || loading);
             }
         } else {
             columns.push(ColumnSpec {
                 venue: facts.venue.clone(),
                 cores: vec![facts.core],
                 market: market.map(str::to_owned),
+                loading,
             });
         }
     }

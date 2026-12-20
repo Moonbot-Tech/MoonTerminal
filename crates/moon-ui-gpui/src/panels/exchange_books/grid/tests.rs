@@ -15,7 +15,7 @@ fn bid(price: f64) -> BookLevel {
 #[test]
 fn equal_prices_share_a_descending_row() {
     for tick in [0.0001, 0.001] {
-        let rows = align(&[bid(0.122999999)], tick, 0.0001, 1229..=1232);
+        let rows = align(&[bid(0.122999999)], tick, 0.0001, 1229..=1232, Some(1.0));
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].price_ticks, 1232);
         assert_eq!(rows[2].price_ticks, 1230);
@@ -40,22 +40,22 @@ fn finer_levels_sum_outward_at_their_own_prices() {
         bid(0.1236),
         bid(0.1233),
     ];
-    let rows = align(&levels, 0.00001, 0.0001, 1234..=1235);
+    let rows = align(&levels, 0.00001, 0.0001, 1234..=1235, Some(1.0));
     assert_eq!(rows[0].ask_usdt, 0.12341);
     assert_eq!(rows[0].bid_usdt, 0.0);
     assert_eq!(rows[1].ask_usdt, 0.0);
     assert!((rows[1].bid_usdt - 0.37027).abs() < 1e-14);
-    assert!(rows.iter().all(|row| row.clickable));
+    assert!(rows.iter().all(|row| row.buy && row.sell));
 }
 
 /// A noisy tick must leave exactly nine disabled rows between adjacent exchange prices.
 #[test]
 fn coarse_ticks_preserve_blanks_and_clickable_spread() {
-    let rows = align(&[bid(0.123)], 0.0010000001, 0.0001, 1230..=1240);
-    assert!(rows[0].clickable && rows[10].clickable);
+    let rows = align(&[bid(0.123)], 0.0010000001, 0.0001, 1230..=1240, Some(1.0));
+    assert!(rows[0].buy && rows[0].sell && rows[10].buy && rows[10].sell);
     assert_eq!(rows[10].bid_usdt, 0.123);
     for row in &rows[1..10] {
-        assert!(!row.clickable);
+        assert!(!row.buy && !row.sell);
         assert_eq!((row.bid_usdt, row.ask_usdt), (0.0, 0.0));
     }
 }
@@ -75,20 +75,140 @@ fn passive_prices_must_round_trip_to_the_clicked_row() {
 /// Separate decimal rounding can break a near-integer ratio on a non-decimal step.
 #[test]
 fn noisy_three_to_one_ticks_still_share_a_row() {
-    let rows = align(&[bid(0.3703702)], 0.3703702, 0.1234567, 2..=4);
-    assert!(rows[1].clickable);
+    let rows = align(&[bid(0.3703702)], 0.3703702, 0.1234567, 2..=4, Some(1.0));
+    assert!(rows[1].buy && rows[1].sell);
     assert_eq!(rows[1].bid_usdt, 0.37037);
     assert_eq!(passive_price(3, 0.1234567, 0.3703702, false), Some(0.37037));
-    assert!(!rows[0].clickable && !rows[2].clickable);
+    assert!(!rows[0].buy && !rows[0].sell && !rows[2].buy && !rows[2].sell);
 }
 
 /// A non-integral coarse ratio must not enable an approximate match between ticks.
 #[test]
 fn incompatible_grids_only_share_exact_multiples() {
-    let rows = align(&[bid(0.15), bid(0.3)], 0.15, 0.1, 1..=3);
+    let rows = align(&[bid(0.15), bid(0.3)], 0.15, 0.1, 1..=3, Some(1.0));
     assert_eq!(rows[0].bid_usdt, 0.3);
-    assert!(rows[0].clickable);
-    assert!(rows[1..].iter().all(|r| !r.clickable && r.bid_usdt == 0.0));
+    assert!(rows[0].buy && rows[0].sell);
+    assert!(
+        rows[1..]
+            .iter()
+            .all(|r| !r.buy && !r.sell && r.bid_usdt == 0.0)
+    );
+}
+
+/// Finer ticks can contribute volume even when both passive prices leave the displayed row.
+#[test]
+fn non_divisible_ticks_offer_only_orders_that_stay_on_the_row() {
+    let fine = align(&[bid(1.06)], 0.02, 0.05, 20..=22, Some(1.0));
+    assert_eq!(fine[1].price_ticks, 21);
+    assert_eq!(fine[1].bid_usdt, 1.06);
+    assert!(!fine[1].buy && !fine[1].sell);
+    for short in [false, true] {
+        assert_eq!(passive_price(20, 0.05, 0.02, short), Some(1.0));
+        // A 1.04 bid maps to 1.00 and a 1.06 ask maps to 1.10.
+        assert_eq!(passive_price(21, 0.05, 0.02, short), None);
+    }
+
+    let coarse = align(&[], 0.05, 0.02, 50..=55, None);
+    assert!(coarse[0].buy && coarse[0].sell && coarse[5].buy && coarse[5].sell);
+    assert!(coarse[1..5].iter().all(|row| !row.buy && !row.sell));
+    for (rows, grid, col) in [(fine, 0.05, 0.02), (coarse, 0.02, 0.05)] {
+        for row in rows {
+            assert_eq!(
+                row.buy,
+                passive_price(row.price_ticks, grid, col, false).is_some()
+            );
+            assert_eq!(
+                row.sell,
+                passive_price(row.price_ticks, grid, col, true).is_some()
+            );
+        }
+    }
+}
+
+/// Taking the ceiling before snapping would move a noisy ask up to 1.10.
+#[test]
+fn noisy_ask_stays_on_its_exact_grid_boundary() {
+    let ask = BookLevel {
+        ask: true,
+        ..bid(1.0500000001)
+    };
+    let rows = align(&[ask], 0.01, 0.05, 21..=22, Some(1.0));
+    assert_eq!(rows[1].ask_usdt, 1.05);
+    assert_eq!(rows[0].ask_usdt, 0.0);
+}
+
+/// Integral steps must match the chart ladder even when several levels share each side.
+#[test]
+fn ten_tick_rows_agree_with_the_core_ladder() {
+    use moon_core::data::{LadderGrid, OrderBookModel};
+    use moon_core::feed::{Level, OrderBook};
+
+    let levels = [
+        bid(0.1234),
+        bid(0.1231),
+        BookLevel {
+            ask: true,
+            ..bid(0.1236)
+        },
+        BookLevel {
+            ask: true,
+            ..bid(0.1239)
+        },
+    ];
+    let side = |ask| {
+        levels
+            .iter()
+            .filter(|level| level.ask == ask)
+            .map(|level| Level {
+                price: level.price as f32,
+                qty: level.qty as f32,
+            })
+            .collect()
+    };
+    let mut model = OrderBookModel::default();
+    model.update(&OrderBook {
+        bids: side(false),
+        asks: side(true),
+    });
+    let grid = LadderGrid {
+        tick: 0.0001,
+        step: 10,
+    };
+    let mut ladder = Vec::new();
+    model.build_ladder(grid, 0.122, 0.125, &mut ladder);
+    assert_eq!(ladder.len(), 2);
+    let rows = align(&levels, 0.0001, 0.001, 123..=124, Some(1.0));
+    for (row, reference) in rows.iter().rev().zip(ladder) {
+        assert_eq!(row.price_ticks, (reference.price * 1000.0).round() as i64);
+        let (volume, opposite) = if reference.is_ask {
+            (row.ask_usdt, row.bid_usdt)
+        } else {
+            (row.bid_usdt, row.ask_usdt)
+        };
+        assert_eq!(opposite, 0.0);
+        assert!((volume - f64::from(reference.notional)).abs() < 1e-7);
+    }
+}
+
+/// An unknown BTC rate must not turn a BTC notional into a USD label or zero.
+#[test]
+fn quote_rate_converts_both_sides_or_preserves_quote_units() {
+    let levels = [
+        BookLevel {
+            qty: 2.0,
+            ..bid(0.001)
+        },
+        BookLevel {
+            ask: true,
+            ..bid(0.002)
+        },
+    ];
+    let usd = align(&levels, 0.001, 0.001, 1..=2, Some(50_000.0));
+    assert!(usd.iter().all(|row| row.in_usd));
+    assert_eq!((usd[1].bid_usdt, usd[0].ask_usdt), (100.0, 100.0));
+    let quote = align(&levels, 0.001, 0.001, 1..=2, None);
+    assert!(quote.iter().all(|row| !row.in_usd));
+    assert_eq!((quote[1].bid_usdt, quote[0].ask_usdt), (0.002, 0.002));
 }
 
 /// Recentering on every move would shift the price under the pointer.
