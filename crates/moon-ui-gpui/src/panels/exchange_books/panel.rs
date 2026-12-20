@@ -2,12 +2,17 @@
 
 use gpui::*;
 use moon_core::config::Placement;
-use moon_ui::{DockArea, Panel, PanelEvent, PanelState};
+use moon_core::session::CoreId;
+use moon_ui::{
+    DockArea, MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _, Panel, PanelEvent,
+    PanelState,
+};
 
 use super::ExchangeBooksPanel;
 use super::adapter::{Feedback, RowBinding, known_uids};
 use super::lifecycle::{OrderStatus, SentOrder};
 use super::view;
+use crate::display_text::flatten_lines;
 use crate::panels::chart::click_series::{ClickSeries, press_is_close_residue};
 use crate::panels::chart::{BookOrderSent, TradeMouseButton, placement_intent, send_book_order};
 use crate::persistence::{dock_persist, panel_meta};
@@ -61,6 +66,81 @@ impl ExchangeBooksPanel {
         });
         if notify {
             cx.notify();
+        }
+    }
+
+    /// Keep a picker bound to the displayed venue and coin while its menu is open.
+    fn open_picker(
+        &mut self,
+        selected: CoreId,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(column) = self
+            .model
+            .columns
+            .iter()
+            .find(|c| c.selected.core == selected)
+        else {
+            return;
+        };
+        if column.cores.len() < 2 || column.feedback != Feedback::Idle {
+            return;
+        }
+        let b = self.backend.read(cx);
+        let items: Vec<_> = column
+            .cores
+            .iter()
+            .filter_map(|&core| {
+                let server = b.config.servers.iter().find(|server| server.id == core)?;
+                if !b.workspace_action_allows_core(Some(&self.group), core) {
+                    return None;
+                }
+                let panel = cx.weak_entity();
+                let instrument = self.model.instrument.clone();
+                let venue = column.selected.venue.clone();
+                Some(
+                    MoonMenuItem::with_key(
+                        format!("book-core-{core}"),
+                        flatten_lines(&server.name),
+                    )
+                    .checked(core == selected)
+                    .on_click(move |_, window: &mut Window, app: &mut App| {
+                        window.close_context_menu(app);
+                        let _ = panel.update(app, |this, cx| {
+                            this.poll(cx);
+                            if core == selected
+                                || this.model.instrument != instrument
+                                || !this.model.columns.iter().any(|c| {
+                                    c.selected.venue == venue
+                                        && c.selected.core == selected
+                                        && c.feedback == Feedback::Idle
+                                        && c.cores.contains(&core)
+                                })
+                            {
+                                return;
+                            }
+                            this.picks.insert(venue.clone(), core);
+                            this.click.reset();
+                            this.last_press = None;
+                            this.market_dirty = true;
+                            this.poll(cx);
+                            cx.notify();
+                        });
+                    }),
+                )
+            })
+            .collect();
+        if !items.is_empty() {
+            window.open_fitted_moon_context_menu(
+                cx,
+                "exchange-books-cores",
+                event.position(),
+                items,
+                view::COLUMN_W,
+                360.0,
+            );
         }
     }
 
@@ -284,13 +364,18 @@ impl Panel for ExchangeBooksPanel {
 }
 
 impl Render for ExchangeBooksPanel {
-    /// Bind each live price to this panel weakly so an obsolete cell cannot keep it subscribed.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Bind prices and picker gestures weakly so obsolete cells cannot keep the panel subscribed.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.weak_entity();
+        let picker = panel.clone();
         view::books(
             &self.model,
+            &self.scroll,
             move |binding, event, window, cx| {
                 let _ = panel.update(cx, |this, cx| this.press(binding, event, window, cx));
+            },
+            move |selected, event, window, cx| {
+                let _ = picker.update(cx, |this, cx| this.open_picker(selected, event, window, cx));
             },
             cx.listener(|this, _, window, cx| {
                 crate::connect_wizard::open(
@@ -300,6 +385,7 @@ impl Render for ExchangeBooksPanel {
                     cx,
                 );
             }),
+            window,
             cx,
         )
         .track_focus(&self.focus)

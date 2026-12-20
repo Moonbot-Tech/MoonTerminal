@@ -75,11 +75,11 @@ impl Ledger {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Instrument {
     pub(super) chart: ChartMarket,
-    market: String,
+    pub(super) market: String,
 }
 
 /// Use the platform ordinal and DEX discriminator as identity, independent of the UI language.
-fn venue_key(venue: &CoreVenue) -> VenueKey {
+pub(super) fn venue_key(venue: &CoreVenue) -> VenueKey {
     VenueKey {
         exchange: format!("{}:{}", venue.id.code, venue.id.dex),
         spot: venue.resolved().is_some_and(|entry| entry.is_spot()),
@@ -323,7 +323,7 @@ fn listed(name: &str, label: &MarketLabel) -> Listing {
 }
 
 /// A missing or no-longer-eligible choice falls back to the first core in user order.
-fn select_columns(
+pub(super) fn select_columns(
     specs: &[ColumnSpec],
     facts: &[CoreFacts],
     picks: &HashMap<VenueKey, CoreId>,
@@ -346,6 +346,7 @@ fn select_columns(
                 revision: None,
                 book_rev: None,
                 feedback: Feedback::Idle,
+                confirmed_row: None,
             })
         })
         .collect()
@@ -363,7 +364,7 @@ pub(super) struct Grid {
 
 impl Grid {
     /// Carry a quiet chart's anchor only across reads of the same instrument and tick.
-    fn resolve(
+    pub(super) fn resolve(
         instrument: &Instrument,
         previous: Option<&(Instrument, Grid)>,
         tick: Option<f64>,
@@ -479,6 +480,8 @@ pub(super) struct BookColumn {
     pub(super) cores: Vec<CoreId>,
     pub(super) rows: Vec<GridRow>,
     pub(super) feedback: Feedback,
+    /// The highlighted entry is a price on this grid, never an index into a scrolling book.
+    pub(super) confirmed_row: Option<i64>,
     binding: Option<Rc<OrderTarget>>,
     revision: Option<MarketRevisions>,
     book_rev: Option<u64>,
@@ -698,6 +701,16 @@ impl BooksViewModel {
             let old = previous.columns.iter().find(|old| {
                 previous.instrument.as_ref() == Some(instrument) && column.same_book(old)
             });
+            if column.feedback == Feedback::Placed
+                && self.grid.map(|grid| grid.tick) == previous.grid.map(|grid| grid.tick)
+                && let Some(old) = old
+            {
+                column.confirmed_row = match old.feedback {
+                    Feedback::Placing(ticks) => Some(ticks),
+                    Feedback::Placed => old.confirmed_row,
+                    _ => None,
+                };
+            }
             if !column.selected.connected
                 && self.grid == previous.grid
                 && let Some(old) = old
@@ -788,6 +801,7 @@ impl BooksViewModel {
                 .hash(&mut sig);
             column.book_rev.hash(&mut sig);
             column.feedback.hash(&mut sig);
+            column.confirmed_row.hash(&mut sig);
             column
                 .binding
                 .as_ref()

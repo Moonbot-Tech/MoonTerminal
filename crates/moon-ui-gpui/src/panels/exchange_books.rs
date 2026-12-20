@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, FocusHandle, WeakEntity, Window};
+use gpui::{Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window};
 use moon_core::session::CoreId;
 use moon_ui::DockArea;
 
@@ -21,6 +21,9 @@ mod lifecycle;
 mod panel;
 mod view;
 
+#[cfg(test)]
+mod tests;
+
 /// One group-local reader. Closing or detaching it ends this instance's feedback and leases.
 pub struct ExchangeBooksPanel {
     backend: Entity<Backend>,
@@ -28,6 +31,7 @@ pub struct ExchangeBooksPanel {
     gate: RenderGate,
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
+    scroll: ScrollHandle,
     ledger: Ledger,
     catalog: Catalog,
     picks: HashMap<VenueKey, CoreId>,
@@ -54,6 +58,7 @@ impl ExchangeBooksPanel {
             gate: RenderGate::default(),
             focus: cx.focus_handle(),
             dock: None,
+            scroll: ScrollHandle::new(),
             ledger: Ledger::default(),
             catalog: Catalog::default(),
             picks: HashMap::new(),

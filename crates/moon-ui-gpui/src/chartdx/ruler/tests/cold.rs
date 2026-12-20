@@ -44,6 +44,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::detects::tests::strip_one_line_states_light_and_dark",
     "panels::btc_mini::tests::btc_mini_states_fit_at_240px_light_and_dark",
     "panels::btc_mini::tests::caption_shows_unmeasured_delta_as_dash",
+    "panels::exchange_books::tests::books_fit_two_columns_and_scroll_in_every_locale",
     "screener::table::tests::core_count_plural_forms_ru_en",
     "screener::table::tests::core_tooltip_caps_at_eight_plus_more",
     "screener::table::tests::default_view_cells_stay_inside_columns_at_min_width_ru_en",
