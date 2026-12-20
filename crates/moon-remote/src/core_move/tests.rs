@@ -36,6 +36,27 @@ fn the_install_reports_its_swap() {
     );
 }
 
+/// Each `KEEPIP_*` line of an install step reads as what it says; no line is nothing to do. The
+/// keys are the script's own (`ensure_keep_ip` in `moonbot-move.sh`): a rename on either side
+/// would leave the wizard silent about an address it did or did not keep.
+#[test]
+fn the_install_reports_whether_it_kept_the_address() {
+    let ok = "MOVE_DIRECTORY=/root/a\nMOVE_SERVICE=moonbot@root-a.service\n";
+    assert_eq!(KeepIp::parse(ok), KeepIp::NotNeeded);
+    assert_eq!(
+        KeepIp::parse(&format!("SWAP_MADE=1024\nKEEPIP_MADE=enp1s0\n{ok}")),
+        KeepIp::Made
+    );
+    assert_eq!(
+        KeepIp::parse(&format!("KEEPIP_UNMANAGED=enp1s0\n{ok}")),
+        KeepIp::Unmanaged
+    );
+    assert_eq!(
+        KeepIp::parse("KEEPIP_FAILED=Failed to reload network settings: Access denied\n"),
+        KeepIp::Failed("Failed to reload network settings: Access denied".into())
+    );
+}
+
 /// A number that does not parse is never taken for a made swap.
 #[test]
 fn a_garbled_swap_line_is_a_failure_not_a_made_swap() {

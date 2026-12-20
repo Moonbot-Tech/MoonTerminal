@@ -1119,7 +1119,8 @@ names. There is no core for macOS.
   its folder with `rd`. The only text of the terminal's in those command lines is the port. A Windows
   core's port is its service's name and cannot move.
 - **Linux: the server's install, run here.** The server's script (`moon-remote/remote/
-  moonbot-move.sh`, step `install-fresh` with `local`: no ufw opening, no swap) runs as root through
+  moonbot-move.sh`, step `install-fresh` with `local`: no ufw opening, no swap, no change to the
+  network setup) runs as root through
   one `pkexec` prompt, so the core has the server's `moonbot@<folder>.service`, `mb`, its updates and
   its MoonProto restart. The same run writes a polkit rule that lets the installing user start and
   stop that one unit without a password. A new key, the end of the start with the computer and the

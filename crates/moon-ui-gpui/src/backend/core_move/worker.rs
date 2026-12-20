@@ -18,7 +18,9 @@ use rust_i18n::t;
 
 use super::steps::{StepEvent, StepId, StepNote, StepState};
 use super::{Event, FailOutcome, text};
-use crate::backend::core_new::{close_password, login_failure_text, state_text, swap_line};
+use crate::backend::core_new::{
+    close_password, keep_ip_line, login_failure_text, state_text, swap_line,
+};
 
 /// How often a move that waits on its old core looks whether it went down.
 const WATCH: Duration = Duration::from_secs(30);
@@ -326,6 +328,9 @@ fn run_move(
         say,
     )?;
     if let Some(line) = swap_line(&installed.swap) {
+        send(Event::Line(line));
+    }
+    if let Some(line) = keep_ip_line(&installed.keep_ip) {
         send(Event::Line(line));
     }
     let dir = installed.dir;

@@ -38,7 +38,7 @@ use moon_ui::MoonPalette;
 use rust_i18n::t;
 use zeroize::Zeroizing;
 
-pub(crate) use worker::{NewCommand, NewForm, close_password, swap_line};
+pub(crate) use worker::{NewCommand, NewForm, close_password, keep_ip_line, swap_line};
 #[cfg(windows)]
 pub(super) use worker::{connect_on_settings_on, retry_on, set_keys_on};
 

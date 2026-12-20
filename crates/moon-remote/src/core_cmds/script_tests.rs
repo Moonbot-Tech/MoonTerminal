@@ -223,6 +223,31 @@ case "$*" in
 esac
 "#;
 
+/// `networkctl` reports the interface's .network file from the fixture (none by default: networkd
+/// does not manage it) and records every call in `systemctl_calls`, so the order against the core's
+/// start shows. `reconfigure` takes the address's lifetime away, as networkd does, once a drop-in
+/// with `KeepConfiguration=yes` is in place and the fixture says the setting takes.
+const NETWORKCTL_STUB: &str = r#"#!/bin/sh
+printf 'networkctl %s\n' "$*" >> "$MB_TEST_ROOT/systemctl_calls"
+case ${1:-} in
+status) cat "$MB_TEST_ROOT/networkctl_status" ;;
+reload)
+    if test -s "$MB_TEST_ROOT/networkctl_reload_fail"; then
+        echo 'Failed to reload network settings: Access denied' >&2
+        exit 1
+    fi
+    ;;
+reconfigure)
+    if test -s "$MB_TEST_ROOT/networkctl_takes" &&
+        grep -rqx 'KeepConfiguration=yes' "$MB_NETWORKD_DIR" 2>/dev/null; then
+        sed 's/ dynamic / /; s/valid_lft [0-9]*sec preferred_lft [0-9]*sec/valid_lft forever preferred_lft forever/' \
+            "$MB_TEST_ROOT/ip_addr" > "$MB_TEST_ROOT/ip_addr.kept"
+        mv "$MB_TEST_ROOT/ip_addr.kept" "$MB_TEST_ROOT/ip_addr"
+    fi
+    ;;
+esac
+"#;
+
 const SUDO_STUB: &str = r#"#!/bin/sh
 exit 0
 "#;
@@ -302,6 +327,7 @@ impl Sandbox {
             ("nft", NFT_STUB),
             ("iptables", IPTABLES_STUB),
             ("ip", IP_STUB),
+            ("networkctl", NETWORKCTL_STUB),
         ] {
             sandbox.executable(&sandbox.bin.join(name), body);
         }
@@ -337,6 +363,9 @@ impl Sandbox {
             "iptables_input",
             "fragment_path",
             "dropin_paths",
+            "networkctl_status",
+            "networkctl_reload_fail",
+            "networkctl_takes",
         ] {
             sandbox.answer(name, "");
         }
@@ -446,6 +475,8 @@ impl Sandbox {
                 "MB_EGRESS_LOCK",
                 self.posix(&self.root.join("moonbot-egress.lock")),
             )
+            .env("MB_NETWORKD_DIR", self.posix(&self.networkd_dir()))
+            .env("MB_KEEPIP_WAIT_S", "1")
             .output()
             .expect("run embedded core command script")
     }
@@ -453,6 +484,11 @@ impl Sandbox {
     /// Where the fixture's systemd unit files and drop-ins live.
     fn systemd_dir(&self) -> PathBuf {
         self.root.join("systemd")
+    }
+
+    /// Where the fixture's systemd-networkd drop-ins go (`/etc/systemd/network` on a server).
+    fn networkd_dir(&self) -> PathBuf {
+        self.root.join("networkd")
     }
 
     /// Read a fixture file as UTF-8.
@@ -1519,5 +1555,6 @@ fn retarget_skips_ipv6_when_ufw_disables_it() {
 }
 
 mod egress;
+mod keep_ip;
 mod open_udp;
 mod swap;

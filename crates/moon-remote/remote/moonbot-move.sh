@@ -52,10 +52,14 @@
 # install and install-fresh take `egress=<ipv4>` after their arguments: the core is bound before
 # its first start. check and info print the EGRESS_* lines the choice is made from.
 # install-fresh takes `local` for a core on the terminal's own computer, which the terminal reaches
-# at 127.0.0.1: no firewall opening and no swap, as that computer is the user's desktop.
+# at 127.0.0.1: no firewall opening, no swap and no network change, as that computer is the user's
+# desktop.
 # install and install-fresh give a server of 1 GiB or less without swap a 1 GiB swap file once
 # the package checked out, before the core's first start, and print one SWAP_* line about it
 # (ensure_swap); swap that could not be made never fails the install.
+# install and install-fresh (not `local`) keep the server's DHCP address through a lease the
+# provider's DHCP server stops renewing, and print one KEEPIP_* line about it (ensure_keep_ip);
+# like the swap, it never fails the install.
 #
 # A bound core: a drop-in of its unit records the address and names an nftables set through
 # systemd's NFTSet= (systemd 255+), which systemd fills with the unit's cgroup on every start —
@@ -83,6 +87,11 @@ SWAP_MAX_MEM_MB=1024
 SWAP_SIZE_MB=1024
 # ...only while the disk keeps this much free beside it (MiB), for the core's database and logs.
 SWAP_DISK_RESERVE_MB=2048
+# Where systemd-networkd takes drop-ins for the .network files a server already has.
+NETWORKD_DIR=${MB_NETWORKD_DIR:-/etc/systemd/network}
+KEEPIP_DROPIN=90-moonterminal-keep-ip.conf
+# How long systemd-networkd gets to apply the drop-in to the live address (seconds).
+KEEPIP_WAIT_S=${MB_KEEPIP_WAIT_S:-20}
 EGRESS_NFT=${MB_EGRESS_NFT:-/etc/moonbot-egress.nft}
 EGRESS_UNIT=moonbot-egress.service
 EGRESS_TABLE=moonbot_egress
@@ -382,6 +391,98 @@ swap_record() {
         fi
         printf '%s none swap sw,nofail 0 0\n' "$SWAP_FILE"
     } >> "$FSTAB"
+}
+
+# Keep the server's address when the provider's DHCP server stops answering. A cloud server
+# (Vultr, among others) gets its primary address and default route by DHCP; when the provider's
+# DHCP server stops renewing, the lease runs out and the system takes the address off the network
+# card: the server and its cores keep running without a network, exchanges and terminal alike.
+# systemd-networkd's KeepConfiguration=yes keeps a DHCP address and its routes past the lease's
+# end (the boolean: systemd 243-256 name the DHCP-only value `dhcp`, 257 and later `dynamic`, so
+# neither name is understood everywhere), so the drop-in below covers the .network file networkd already uses for the interface the
+# default route leaves through — whoever wrote that file (netplan, cloud-init, by hand).
+#
+# Never fails the install: it prints at most one line and returns 0. KEEPIP_MADE=<interface> —
+# the drop-in is in place and the address no longer expires; KEEPIP_UNMANAGED=<interface> — the
+# address comes by DHCP but systemd-networkd does not manage it (ifupdown, NetworkManager), so
+# nothing was changed; KEEPIP_FAILED=<reason> — the drop-in did not take, and it is removed again.
+# Nothing at all when the primary address does not expire: a static one, or one already kept.
+#
+# The drop-in stays when the core is removed: it belongs to the server, like the swap.
+ensure_keep_ip() {
+    keep_dev=$(default_route dev)
+    keep_src=$(default_route src)
+    test -n "$keep_dev" && test -n "$keep_src" || return 0
+    address_expires "$keep_dev" "$keep_src" || return 0
+    keep_network=$(networkd_file "$keep_dev")
+    if test -z "$keep_network"; then
+        echo "KEEPIP_UNMANAGED=$keep_dev"
+        return 0
+    fi
+    keep_dir="$NETWORKD_DIR/${keep_network##*/}.d"
+    # reload re-reads the files; reconfigure applies them to the interface, which a new drop-in
+    # alone is not documented to trigger (networkctl(1) names changed .network files only).
+    if keep_err=$(keep_ip_write "$keep_dir" 2>&1) &&
+        keep_err=$(networkctl reload 2>&1) &&
+        keep_err=$(networkctl reconfigure -- "$keep_dev" 2>&1) &&
+        keep_ip_applied "$keep_dev" "$keep_src"; then
+        echo "KEEPIP_MADE=$keep_dev"
+        return 0
+    fi
+    test -n "$keep_err" || keep_err='systemd-networkd did not take the setting'
+    rm -f -- "$keep_dir/$KEEPIP_DROPIN" || true
+    rmdir -- "$keep_dir" 2>/dev/null || true
+    networkctl reload >/dev/null 2>&1 && networkctl reconfigure -- "$keep_dev" >/dev/null 2>&1 || true
+    # One line for the reply: the tool's own words, line breaks folded into spaces.
+    echo "KEEPIP_FAILED=$(printf '%s' "$keep_err" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')"
+    return 0
+}
+
+# Whether address $2 of interface $1 carries a lease lifetime, which `ip` marks `dynamic`.
+address_expires() {
+    ip -4 -o addr show dev "$1" scope global 2>/dev/null | awk -v address="$2" '
+        { split($4, a, "/") }
+        a[1] == address && / dynamic / { found = 1 }
+        END { exit !found }
+    '
+}
+
+# The .network file systemd-networkd configures interface $1 from; empty when networkd is not
+# running or leaves the interface to something else.
+networkd_file() {
+    command -v networkctl >/dev/null 2>&1 || return 0
+    LC_ALL=C networkctl status --no-pager -- "$1" 2>/dev/null |
+        awk '$1 == "Network" && $2 == "File:" && $3 ~ /^\// { print $3; exit }'
+}
+
+# Write the drop-in into directory $1. Readable by all: systemd-networkd runs as its own account,
+# and the install's umask 077 would leave a file it silently cannot read.
+keep_ip_write() {
+    (
+        umask 022
+        mkdir -p -- "$1"
+        printf '%s\n' \
+            "# Written by MoonTerminal's core install: keep the DHCP address and routes when the" \
+            "# provider's DHCP server stops renewing the lease." \
+            '[Network]' \
+            'KeepConfiguration=yes' > "$1/$KEEPIP_DROPIN"
+    )
+}
+
+# Wait until address $2 is back on interface $1 without a lease lifetime: a reload reconfigures
+# the interface, which may take the address off for a moment. keep_err says why it did not.
+keep_ip_applied() {
+    keep_deadline=$(($(date +%s) + KEEPIP_WAIT_S))
+    while :; do
+        if dev_ipv4 "$1" | grep -qx -- "$2" && ! address_expires "$1" "$2"; then
+            return 0
+        fi
+        if test "$(date +%s)" -ge "$keep_deadline"; then
+            keep_err="the address still expires ${KEEPIP_WAIT_S} s after systemd-networkd took the setting"
+            return 1
+        fi
+        sleep 1
+    done
 }
 
 # Whether ufw is installed and active.
@@ -1102,6 +1203,7 @@ install)
     (cd "$dest" && sha256sum --quiet --check SHA256SUMS)
     # The package is whole: a small server gets its swap before the core's first start.
     ensure_swap
+    ensure_keep_ip
     unpack_settings "$work/state.zip" "$dest"
     install -m 600 "$work/key" "$dest/MoonProtoSetup.key"
     printf '%s\n' "$port" > "$dest/$marker"
@@ -1187,6 +1289,7 @@ install-fresh)
     test -f "$dest/mb" || { echo 'This MoonBot package has no command line (mb): a newer package is needed' >&2; exit 1; }
     # The package is whole: a small server gets its swap before the core's first start.
     test -n "$local" || ensure_swap
+    test -n "$local" || ensure_keep_ip
     # With settings the core starts on that configuration instead of writing its defaults.
     if test -n "$settings"; then
         unpack_settings "$work/state.zip" "$dest"

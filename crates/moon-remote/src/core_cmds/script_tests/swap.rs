@@ -63,7 +63,7 @@ fn df_with_free(free_mb: u64) -> String {
 /// A sandbox for `install-fresh` on a server of `mem_mb` MiB with `swap_mb` MiB of swap on and
 /// `free_mb` MiB free on the disk: a package that passes its checksum, and a core that answers
 /// `mb --status` at once.
-fn server(mem_mb: u64, swap_mb: u64, free_mb: u64) -> Option<Sandbox> {
+pub(super) fn server(mem_mb: u64, swap_mb: u64, free_mb: u64) -> Option<Sandbox> {
     let sandbox = Sandbox::new()?;
     sandbox.answer("bash_env", &format!("{BASH_ENV}{SWAP_ENV}"));
     sandbox.answer_at(
@@ -96,7 +96,7 @@ fn server(mem_mb: u64, swap_mb: u64, free_mb: u64) -> Option<Sandbox> {
 }
 
 /// Run a fresh install into the fixture's `/root/fresh`.
-fn install_fresh(sandbox: &Sandbox) -> Output {
+pub(super) fn install_fresh(sandbox: &Sandbox) -> Output {
     sandbox.run(&[
         "install-fresh",
         &sandbox.posix(&sandbox.root.join("root").join("fresh")),
@@ -106,7 +106,7 @@ fn install_fresh(sandbox: &Sandbox) -> Output {
 }
 
 /// The tool calls in the order they ran.
-fn calls(sandbox: &Sandbox) -> Vec<String> {
+pub(super) fn calls(sandbox: &Sandbox) -> Vec<String> {
     sandbox
         .read(&sandbox.root.join("systemctl_calls"))
         .lines()
@@ -115,7 +115,7 @@ fn calls(sandbox: &Sandbox) -> Vec<String> {
 }
 
 /// Where in `calls` the first call starting with `prefix` is.
-fn position(calls: &[String], prefix: &str) -> Option<usize> {
+pub(super) fn position(calls: &[String], prefix: &str) -> Option<usize> {
     calls.iter().position(|call| call.starts_with(prefix))
 }
 
