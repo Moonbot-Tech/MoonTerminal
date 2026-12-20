@@ -252,3 +252,79 @@ fn a_free_key_has_a_cell_and_stands_out_where_most_cores_use_it() {
     });
     assert!(!two.is_gap(10), "two cores are too few to call a majority");
 }
+
+/// Minimal tab body after the two switches and title bar have taken their space.
+struct MatrixHeightProbe;
+
+impl gpui::Render for MatrixHeightProbe {
+    /// Mount actual totals plus one free-key row per core, and mark the matrix viewport.
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+        use moon_ui::v_flex;
+        let compact = window.viewport_size().width < px(700.0);
+        let model = PaneModel::build(Scope::default(), |_| None);
+        let free = v_flex()
+            .flex_none()
+            .children((1..=26).map(|_| div().flex_none().h(px(32.0))))
+            .child(div().h(px(24.0)).debug_selector(|| "last-free-row".into()));
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .debug_selector(|| "matrix-body".into());
+        v_flex()
+            .size_full()
+            .font_family(crate::design::mono())
+            .line_height(crate::design::line_px(cx, 14.0))
+            .child(super::StrategiesView::stat_tiles(&model, compact, cx))
+            .child(super::matrix::matrix_sections(
+                free.into_any_element(),
+                div().child(rust_i18n::t!("strat.trig_legend").to_string()),
+                body.into_any_element(),
+            ))
+    }
+}
+
+/// A long list of free keys must scroll independently without pushing the matrix offscreen.
+#[gpui::test]
+fn free_keys_leave_a_scrollable_matrix_in_a_short_window(cx: &mut gpui::TestAppContext) {
+    use gpui::{VisualTestContext, px, size};
+    use moon_core::config::{Language, UiThemeMode};
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for (width, height) in [(460.0, 184.0), (1180.0, 760.0)] {
+            let window = cx.open_window(size(px(width), px(height)), |_, _| MatrixHeightProbe);
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let body = visual.debug_bounds("matrix-body").expect("matrix");
+            assert!(
+                body.size.height >= px(height * 0.35) && body.bottom() <= px(height),
+                "{} {width} x {height}: {body:?}",
+                language.code()
+            );
+            visual.simulate_event(gpui::ScrollWheelEvent {
+                position: gpui::point(px(50.0), body.top() - px(8.0)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-9999.0))),
+                ..Default::default()
+            });
+            visual.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let last = visual.debug_bounds("last-free-row").expect("last free row");
+            assert!(last.bottom() <= body.top(), "{last:?} below {body:?}");
+            visual.update(|window, _| window.remove_window());
+        }
+    }
+}

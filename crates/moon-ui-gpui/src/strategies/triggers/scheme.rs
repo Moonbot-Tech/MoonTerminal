@@ -21,24 +21,33 @@ use gpui::*;
 use moon_core::feed::SchemaField;
 use moon_core::feed::trigger_keys::{CoreKeys, EdgeRole, SetVia, StrategyKeys, TRIGGER_FIELDS};
 use moon_core::session::CoreId;
-use moon_ui::{MoonPalette, h_flex, v_flex};
+use moon_ui::{
+    MoonPalette, MoonScrollAxis, MoonScrollbarVisibility, h_flex,
+    moon_scrollbar_overlay_with_palette, v_flex,
+};
 use rust_i18n::t;
 
 use super::chips::{ChipRole, glyph, key_label, role_color};
 use super::layout::{self, BlockInput, LaneInput, Layout, Node, Rect};
-use super::{Narrow, Scope};
+use super::{Narrow, ScopedCore};
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use crate::strategies::{Key, StrategiesView};
 
-/// Width of a folded plaque.
-const PLAQUE_W: f32 = 184.0;
+#[cfg(test)]
+mod tests;
+mod wires;
+
+use wires::{Line, Stroke, lines_canvas};
+
+/// Minimum width for the name, strategy kind and both banks of ports before wrapping.
+const PLAQUE_W: f32 = 248.0;
 /// Width of the open plaque, wide enough for a field editor row.
 const PLAQUE_OPEN_W: f32 = 420.0;
 /// Height of a plaque's header.
-const HEAD_H: f32 = 28.0;
+const HEAD_H: f32 = 34.0;
 /// Height of one port row.
-const PORT_H: f32 = 18.0;
+const PORT_H: f32 = 22.0;
 /// Padding above and below the port rows.
 const PORTS_PAD: f32 = 6.0;
 /// Padding above and below the open plaque's fields.
@@ -46,7 +55,12 @@ const FORM_PAD: f32 = 6.0;
 /// Room for the "no fields" note of an open plaque whose kind the schema does not describe.
 const NOTE_H: f32 = 24.0;
 /// Room left of the scheme for the scroll bar and the frame.
-const SIDE_PAD: f32 = 24.0;
+const SIDE_PAD: f32 = 12.0;
+/// Vertical inset of the full scroll surface, included when culling the previous page.
+const VERTICAL_PAD: f32 = 8.0;
+/// Keep one editable column available even when a wide tree is restored on a small display.
+pub(in crate::strategies) const MIN_PANE_W: f32 =
+    PLAQUE_OPEN_W + 2.0 * (SIDE_PAD + layout::BLOCK_PAD);
 
 /// One row on a plaque's left (listens) or right (sets) side.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,14 +105,6 @@ pub(super) struct Plaque {
     pub(super) fields: Option<Vec<SchemaField>>,
 }
 
-/// One link to draw, in scheme coordinates.
-pub(super) struct Line {
-    pub(super) from: (f32, f32),
-    pub(super) to: (f32, f32),
-    pub(super) role: EdgeRole,
-    pub(super) live: bool,
-}
-
 /// What the scheme draws.
 pub(super) struct SchemeModel {
     pub(super) layout: Layout<CoreId>,
@@ -107,10 +113,94 @@ pub(super) struct SchemeModel {
     /// Each block's title: the setters at its head, or `None` for the loose block.
     pub(super) block_titles: Vec<Option<String>>,
     pub(super) plaques: Vec<Plaque>,
-    pub(super) lines: Vec<Line>,
+    lines: Vec<Line>,
 }
 
 impl SchemeModel {
+    /// Opening a plaque narrows the graph to its bundle. Keeping the old absolute
+    /// scroll offset can then leave the editor many pages above the visible area.
+    /// Return to the same strategy on collapse, without jumping on a map refresh.
+    fn reveal_after(&self, previous: Option<&Self>) -> Option<f32> {
+        let editor = |model: &Self| {
+            model
+                .plaques
+                .iter()
+                .find(|p| p.fields.is_some())
+                .map(|p| (p.core, p.id))
+        };
+        let was = previous.and_then(editor);
+        let now = editor(self);
+        if now == was {
+            return None;
+        }
+        let key = now.or(was)?;
+        let plaque = self.plaques.iter().find(|p| (p.core, p.id) == key)?;
+        Some((plaque.rect.y - layout::LANE_HEAD - layout::BLOCK_HEAD).max(0.0))
+    }
+
+    /// A new folder or core begins at its header. Expanding back to all cores
+    /// and reflowing columns on resize keep a visible card at the same screen y.
+    /// Prefer the open form only when it was actually on screen.
+    pub(super) fn scroll_after(
+        &self,
+        previous: Option<&Self>,
+        selection_changed: bool,
+        narrowed: bool,
+        top: f32,
+        height: f32,
+    ) -> Option<f32> {
+        // A parent folder can still contain the former editor. Only a new
+        // editor should take precedence over that folder's own heading.
+        if selection_changed && narrowed {
+            return Some(self.reveal_after(None).unwrap_or(0.0));
+        }
+        if let Some(y) = self.reveal_after(previous) {
+            return Some(y);
+        }
+        let old = previous?;
+        if !selection_changed && self.layout.w == old.layout.w {
+            return None;
+        }
+        let visible = Viewport {
+            top: top - VERTICAL_PAD,
+            bottom: top - VERTICAL_PAD + height,
+        };
+        let anchor = old
+            .plaques
+            .iter()
+            .filter(|p| visible.intersects(p.rect.y, p.rect.y + p.rect.h))
+            .min_by(|a, b| {
+                b.fields
+                    .is_some()
+                    .cmp(&a.fields.is_some())
+                    .then_with(|| a.rect.y.total_cmp(&b.rect.y))
+                    .then_with(|| a.rect.x.total_cmp(&b.rect.x))
+            });
+        let Some(anchor) = anchor else {
+            return selection_changed.then_some(0.0);
+        };
+        let dest = self
+            .plaques
+            .iter()
+            .find(|p| p.core == anchor.core && p.id == anchor.id)?;
+        Some((top + dest.rect.y - anchor.rect.y).max(0.0))
+    }
+
+    /// Keep a focused editor and a controlled key popup mounted across wheel and thumb jumps.
+    /// Ordinary cards outside the viewport never construct their controls.
+    fn visible_plaques(
+        &self,
+        viewport: Viewport,
+        popup: Option<Key>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.plaques.iter().enumerate().filter_map(move |(i, pl)| {
+            (pl.fields.is_some()
+                || popup == Some((pl.core, pl.id))
+                || viewport.intersects(pl.rect.y, pl.rect.y + pl.rect.h))
+            .then_some(i)
+        })
+    }
+
     /// Whether strategy `id`'s plaque on `core` still shows `key` at port `slot` (row × 2, plus 1
     /// on the setting side).
     pub(super) fn has_port(&self, core: CoreId, id: u64, slot: u16, key: u16) -> bool {
@@ -189,20 +279,21 @@ fn port_y(i: usize) -> f32 {
 ///     keyless: Whether a selected strategy with no keys is drawn (a strategy selection is; a
 ///         folder's key-less strategies are not).
 fn drawn(map: &CoreKeys, narrow: Option<&Narrow>, keyless: bool) -> Vec<u64> {
-    let tracked: HashSet<u64> = map.tracked().map(|s| s.id).collect();
-    let mut ids: HashSet<u64> = HashSet::new();
-    match narrow {
-        None => ids.extend(tracked.iter().copied()),
-        Some(n) => {
-            for id in &n.ids {
-                match map.bundle_of(*id) {
-                    Some(b) => ids.extend(b.ids.iter().copied()),
-                    None if keyless || tracked.contains(id) => {
-                        ids.insert(*id);
-                    }
-                    None => {}
-                }
-            }
+    let Some(narrow) = narrow else {
+        return map.tracked().map(|s| s.id).collect();
+    };
+    let mut ids: HashSet<_> = if keyless {
+        narrow.ids.clone()
+    } else {
+        map.tracked()
+            .map(|s| s.id)
+            .filter(|id| narrow.ids.contains(id))
+            .collect()
+    };
+    // A folder can contain every listener of one key. Expand its bundle just once.
+    for bundle in &map.bundles {
+        if bundle.ids.iter().any(|id| narrow.ids.contains(id)) {
+            ids.extend(&bundle.ids);
         }
     }
     map.order
@@ -214,7 +305,8 @@ fn drawn(map: &CoreKeys, narrow: Option<&Narrow>, keyless: bool) -> Vec<u64> {
 
 /// Inputs to [`build`] that come from the window rather than the maps.
 pub(super) struct SchemeInputs<'a> {
-    pub(super) scope: Scope,
+    /// Reuse the pane's exact scope and map revisions, even during a resize.
+    pub(super) cores: &'a [ScopedCore],
     pub(super) keyless: bool,
     /// The strategy whose plaque is open.
     pub(super) open: Option<Key>,
@@ -226,33 +318,23 @@ pub(super) struct SchemeInputs<'a> {
     pub(super) row: &'a dyn Fn(CoreId, u64) -> Option<(String, String, bool)>,
     /// The trigger fields of a strategy's kind, in schema order.
     pub(super) fields: &'a dyn Fn(CoreId, u64) -> Vec<SchemaField>,
-    pub(super) map: &'a dyn Fn(CoreId) -> Option<Rc<CoreKeys>>,
 }
 
 /// Derive the scheme.
 pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
-    struct Pending {
-        core: CoreId,
-        id: u64,
-        ins: Vec<Port>,
-        outs: Vec<Port>,
-        fields: Option<Vec<SchemaField>>,
-    }
     let mut lanes: Vec<LaneInput<CoreId>> = Vec::new();
     let mut titles_per_lane: Vec<Vec<Option<String>>> = Vec::new();
-    let mut pending: HashMap<(CoreId, u64), Pending> = HashMap::new();
-    let mut edges: Vec<(CoreId, moon_core::feed::trigger_keys::Edge)> = Vec::new();
-    for (core, narrow) in &input.scope.cores {
-        let Some(map) = (input.map)(*core) else {
-            continue;
-        };
-        let ids = drawn(&map, narrow.as_ref(), input.keyless);
+    let mut plaques = Vec::new();
+    let mut index = HashMap::new();
+    for (core, map, narrow) in input.cores {
+        let ids = drawn(map, narrow.as_ref(), input.keyless);
         if ids.is_empty() {
             continue;
         }
         let shown: HashSet<u64> = ids.iter().copied().collect();
         let mut node = |id: u64| {
-            let (ins, outs) = map.strategies.get(&id).map(ports).unwrap_or_default();
+            let strategy = map.strategies.get(&id);
+            let (ins, outs) = strategy.map(ports).unwrap_or_default();
             let fields = (input.open == Some((*core, id))).then(|| (input.fields)(*core, id));
             let w = match fields {
                 Some(_) => PLAQUE_OPEN_W,
@@ -264,16 +346,23 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
                 fields.as_ref().map(Vec::len),
                 input.row_h,
             );
-            pending.insert(
-                (*core, id),
-                Pending {
-                    core: *core,
-                    id,
-                    ins,
-                    outs,
-                    fields,
-                },
-            );
+            let (name, kind, short) = (input.row)(*core, id).unwrap_or_default();
+            index.insert((*core, id), plaques.len());
+            plaques.push(Plaque {
+                core: *core,
+                id,
+                rect: Rect::default(),
+                lane: lanes.len(),
+                name,
+                kind,
+                short,
+                on: strategy.is_none_or(|s| s.on),
+                idle: strategy.is_some_and(|s| s.idle.is_some()),
+                issues: map.issues_of(id).count(),
+                ins,
+                outs,
+                fields,
+            });
             Node { id, w, h }
         };
         let mut blocks = Vec::new();
@@ -290,18 +379,18 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
                 continue;
             }
             let set: HashSet<u64> = members.iter().copied().collect();
-            let links: Vec<(u64, u64)> = map
+            let fed: HashSet<u64> = map
                 .edges
                 .iter()
                 .filter(|e| e.from != e.to && set.contains(&e.from) && set.contains(&e.to))
-                .map(|e| (e.from, e.to))
+                .map(|e| e.to)
                 .collect();
             // The bundle's head: strategies no link inside it starts or blacklists. A ring has
             // none, and is named by its first members instead.
             let unfed: Vec<u64> = members
                 .iter()
                 .copied()
-                .filter(|id| !links.iter().any(|(_, to)| to == id))
+                .filter(|id| !fed.contains(id))
                 .collect();
             let heads: Vec<String> = match unfed.is_empty() {
                 true => &members,
@@ -315,7 +404,7 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
             placed.extend(members.iter().copied());
             blocks.push(BlockInput {
                 nodes: members.iter().map(|id| node(*id)).collect(),
-                links: column_links(&map, &set),
+                links: column_links(map, &set),
             });
         }
         let loose: Vec<u64> = ids
@@ -330,83 +419,56 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
                 links: Vec::new(),
             });
         }
-        edges.extend(
-            map.edges
-                .iter()
-                .filter(|e| e.from != e.to && shown.contains(&e.from) && shown.contains(&e.to))
-                .map(|e| (*core, *e)),
-        );
         lanes.push(LaneInput { key: *core, blocks });
         titles_per_lane.push(titles);
     }
-    let layout = layout::layout(&lanes, (input.width - SIDE_PAD).max(PLAQUE_W));
-    let lane_of: HashMap<CoreId, usize> = layout
-        .lanes
-        .iter()
-        .enumerate()
-        .map(|(i, (core, _))| (*core, i))
-        .collect();
-    let mut plaques = Vec::new();
+    let mut layout = layout::layout(&lanes, input.width - 2.0 * SIDE_PAD);
+    layout.fill_rows();
     for (lane, id, rect) in &layout.plaques {
         let core = layout.lanes[*lane].0;
-        let Some(p) = pending.remove(&(core, *id)) else {
-            continue;
-        };
-        let map = (input.map)(core);
-        let s = map.as_ref().and_then(|m| m.strategies.get(id));
-        let (name, kind, short) = (input.row)(core, *id).unwrap_or_default();
-        plaques.push(Plaque {
-            core: p.core,
-            id: p.id,
-            rect: *rect,
-            lane: *lane,
-            name,
-            kind,
-            short,
-            on: s.is_none_or(|s| s.on),
-            idle: s.is_some_and(|s| s.idle.is_some()),
-            issues: map.as_ref().map_or(0, |m| m.issues_of(*id).count()),
-            ins: p.ins,
-            outs: p.outs,
-            fields: p.fields,
-        });
+        plaques[index[&(core, *id)]].rect = *rect;
     }
-    let find = |core: CoreId, id: u64| plaques.iter().find(|p| p.core == core && p.id == id);
-    let lines = edges
-        .iter()
-        .filter_map(|(core, e)| {
-            let (a, b) = (find(*core, e.from)?, find(*core, e.to)?);
-            let out = a.outs.iter().position(|p| p.key() == Some(e.key))?;
-            let start = e.role == EdgeRole::Start;
-            let inp = b
-                .ins
-                .iter()
-                .position(|p| p.key() == Some(e.key) && matches!(p, Port::Start { .. }) == start)?;
-            Some(Line {
-                from: (a.rect.x + a.rect.w, a.rect.y + port_y(out)),
-                to: (b.rect.x, b.rect.y + port_y(inp)),
-                role: e.role,
-                live: e.live,
-            })
-        })
-        .collect();
+    let find = |core: CoreId, id: u64| index.get(&(core, id)).map(|&i| &plaques[i]);
+    // The layer index is only needed while routing, not on subsequent frames.
+    let layers = std::mem::take(&mut layout.layers);
+    let lines = wires::route(
+        &layout.blocks,
+        input
+            .cores
+            .iter()
+            .flat_map(|(core, map, _)| map.edges.iter().map(move |e| (core, e)))
+            .filter(|(_, e)| e.from != e.to)
+            .filter_map(|(core, e)| {
+                let (a, b) = (find(*core, e.from)?, find(*core, e.to)?);
+                let out = a.outs.iter().position(|p| p.key() == Some(e.key))?;
+                let start = e.role == EdgeRole::Start;
+                let inp = b.ins.iter().position(|p| {
+                    p.key() == Some(e.key) && matches!(p, Port::Start { .. }) == start
+                })?;
+                Some((
+                    wires::channel(
+                        e.key,
+                        layers.get(&(a.lane, a.id)),
+                        layers.get(&(b.lane, b.id)),
+                    ),
+                    Line {
+                        from: (a.rect.x + a.rect.w, a.rect.y + port_y(out)),
+                        to: (b.rect.x, b.rect.y + port_y(inp)),
+                        stroke: Stroke::Link(e.role),
+                        live: e.live,
+                    },
+                ))
+            }),
+    );
     let lane_names = layout
         .lanes
         .iter()
-        .map(|(core, _)| (input.core_name)(*core))
+        .map(|(core, _)| crate::display_text::flatten_lines(&(input.core_name)(*core)))
         .collect();
     let block_titles = layout
         .blocks
         .iter()
-        .map(|(lane, bi, _)| {
-            let core = layout.lanes[*lane].0;
-            lane_of
-                .get(&core)
-                .and_then(|l| titles_per_lane.get(*l))
-                .and_then(|t| t.get(*bi))
-                .cloned()
-                .flatten()
-        })
+        .map(|(lane, bi, _)| titles_per_lane[*lane][*bi].take())
         .collect();
     SchemeModel {
         layout,
@@ -434,13 +496,18 @@ pub(super) fn column_links(map: &CoreKeys, members: &HashSet<u64>) -> Vec<(u64, 
         .collect()
 }
 
+/// Keep resize work in small steps without losing the space reserved for an editor.
+pub(super) fn layout_width(width: f32) -> f32 {
+    let spare = (width - MIN_PANE_W).max(0.0);
+    width - spare % 4.0
+}
+
 /// Signature of the scheme's inputs beyond the pane's own.
 pub(super) fn scheme_sig(pane: u64, open: Option<Key>, width: f32, row_h: f32) -> u64 {
     let mut h = DefaultHasher::new();
     pane.hash(&mut h);
     open.hash(&mut h);
-    // Bucketed so a window being dragged does not rebuild on every pixel.
-    ((width / 16.0) as i64).hash(&mut h);
+    width.to_bits().hash(&mut h);
     row_h.to_bits().hash(&mut h);
     h.finish()
 }
@@ -478,6 +545,31 @@ pub(super) fn lane_color(lane: usize, p: &MoonPalette) -> u32 {
     [p.blue, p.accent, p.green, p.amber, p.red][lane % 5]
 }
 
+/// Vertical range in the same design units as the cached layout.
+#[derive(Clone, Copy)]
+struct Viewport {
+    top: f32,
+    bottom: f32,
+}
+
+impl Viewport {
+    /// The new scroll offset is available at render time, before GPUI clamps it to the
+    /// resized content. The whole window bounds both the visible area and that last-page
+    /// correction, including on the very first frame when the scroller has no bounds yet.
+    fn for_scroll(offset: f32, window_h: f32, content_h: f32) -> Self {
+        let start = (-offset).max(0.0);
+        Self {
+            top: start.min((content_h - window_h).max(0.0)) - VERTICAL_PAD,
+            bottom: start + window_h + VERTICAL_PAD,
+        }
+    }
+
+    /// A wire may span the whole screen with both ports offscreen.
+    fn intersects(self, a: f32, b: f32) -> bool {
+        a.min(b) <= self.bottom && a.max(b) >= self.top
+    }
+}
+
 impl StrategiesView {
     /// Draw the scheme.
     pub(super) fn scheme_body(
@@ -494,17 +586,41 @@ impl StrategiesView {
                 .child(t!("strat.trig_empty").to_string())
                 .into_any_element();
         }
+        let scroll = self.triggers.scheme_scroll.clone();
+        let scale = design::ui_value(cx, 1.0);
+        let viewport = Viewport::for_scroll(
+            f32::from(scroll.offset().y) / scale,
+            f32::from(window.viewport_size().height) / scale,
+            model.layout.h,
+        );
+        let popup = self
+            .triggers
+            .open_cell
+            .and_then(|(core, _, anchor)| anchor.map(|(id, _)| (core, id)));
         let view = cx.entity();
-        // Plaques first: their field editors need the context mutably.
-        let plaques: Vec<AnyElement> = (0..model.plaques.len())
+        let plaques: Vec<AnyElement> = model
+            .visible_plaques(viewport, popup)
             .map(|i| self.plaque(&view, model, i, window, cx))
             .collect();
+        let scrollbar = moon_scrollbar_overlay_with_palette(
+            "strat-trig-scrollbar",
+            &scroll,
+            MoonScrollAxis::Vertical,
+            MoonScrollbarVisibility::Hover,
+            p,
+            window,
+            cx,
+        );
         let px_ = |v: f32| design::ui_px(cx, v);
         let mut inner = div()
             .relative()
+            .flex_none()
             .w(px_(model.layout.w))
             .h(px_(model.layout.h));
         for (i, (_, lane)) in model.layout.lanes.iter().enumerate() {
+            if !viewport.intersects(lane.y, lane.y + layout::LANE_HEAD) {
+                continue;
+            }
             let color = lane_color(i, &p);
             inner = inner.child(
                 h_flex()
@@ -520,6 +636,8 @@ impl StrategiesView {
                     .child(div().w(px_(3.0)).h(px_(14.0)).bg(moon(color)))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .font_family(design::mono())
                             .text_color(moon(p.text))
                             .child(model.lane_names[i].clone()),
@@ -527,6 +645,9 @@ impl StrategiesView {
             );
         }
         for ((_, _, frame), title) in model.layout.blocks.iter().zip(&model.block_titles) {
+            if !viewport.intersects(frame.y, frame.y + frame.h) {
+                continue;
+            }
             let text = match title {
                 Some(heads) => t!("strat.trig_bundle", names = heads).to_string(),
                 None => t!("strat.trig_loose").to_string(),
@@ -544,7 +665,7 @@ impl StrategiesView {
                     .child(
                         div()
                             .px(px_(layout::BLOCK_PAD))
-                            .pt(px_(4.0))
+                            .pt(px_(6.0))
                             .truncate()
                             .text_size(design::t_caption(cx))
                             .text_color(moon(p.text_muted))
@@ -554,14 +675,21 @@ impl StrategiesView {
         }
         inner = inner.child(lines_canvas(model.clone(), p));
         inner = inner.children(plaques);
-        div()
+        let content = div()
             .id("strat-trig-scheme")
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
-            .px(px_(12.0))
-            .py(px_(8.0))
-            .child(inner)
+            .track_scroll(&scroll)
+            .px(px_(SIDE_PAD))
+            .py(px_(VERTICAL_PAD))
+            .child(inner);
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(content)
+            .children(scrollbar)
             .into_any_element()
     }
 
@@ -590,7 +718,7 @@ impl StrategiesView {
         let p = MoonPalette::active(cx);
         let px_ = |v: f32| design::ui_px(cx, v);
         let selected = self.sel.contains(&(core, id));
-        let core_name = model.lane_names.get(pl.lane).cloned().unwrap_or_default();
+        let core_name = &model.lane_names[pl.lane];
         let color = lane_color(pl.lane, &p);
         let flags = h_flex()
             .flex_none()
@@ -614,12 +742,14 @@ impl StrategiesView {
             h_flex()
                 .id(SharedString::from(format!("trig-plaque-head-{core}-{id}")))
                 .h(px_(HEAD_H))
-                .px(px_(8.0))
-                .gap(px_(6.0))
+                .flex_none()
+                .px(px_(12.0))
+                .gap(px_(8.0))
                 .items_center()
                 .border_b_1()
                 .border_color(moon(p.border))
                 .cursor_pointer()
+                .hover(move |style| style.bg(moon_alpha(p.accent, 0.08)))
                 // The name keeps its room; the kind gives way and truncates instead.
                 .child(
                     div()
@@ -644,8 +774,9 @@ impl StrategiesView {
                         .child(format!("{}{}", pl.kind, if pl.short { "·S" } else { "·L" })),
                 )
                 .child(flags)
-                .tooltip(crate::panels::common::text_tooltip(
+                .tooltip(crate::panels::common::text_tooltip_with_detail(
                     t!("strat.trig_plaque_tip").to_string(),
+                    format!("{} · {}", pl.name, pl.kind),
                 ))
                 .on_click(move |_, window, app| {
                     view.update(app, |this, cx| this.triggers_pick((core, id), window, cx));
@@ -656,18 +787,19 @@ impl StrategiesView {
             .map(|r| {
                 h_flex()
                     .h(px_(PORT_H))
+                    .items_center()
                     .justify_between()
                     .gap(px_(6.0))
                     .child(match pl.ins.get(r) {
                         Some(port) => {
-                            self.port(view, &core_name, (core, id), port, r as u16 * 2, window, cx)
+                            self.port(view, core_name, (core, id), port, r as u16 * 2, window, cx)
                         }
                         None => div().into_any_element(),
                     })
                     .child(match pl.outs.get(r) {
                         Some(port) => self.port(
                             view,
-                            &core_name,
+                            core_name,
                             (core, id),
                             port,
                             r as u16 * 2 + 1,
@@ -798,7 +930,12 @@ impl StrategiesView {
             ),
         };
         let note_el = div()
-            .flex_none()
+            .id(SharedString::from(format!("trig-note-{core}-{id}-{slot}")))
+            .min_w_0()
+            .truncate()
+            .when(!note.is_empty(), |n| {
+                n.tooltip(crate::panels::common::text_tooltip_value(note.clone()))
+            })
             .text_color(moon(match role {
                 None => p.blue,
                 Some(_) => p.text_muted,
@@ -834,12 +971,12 @@ impl StrategiesView {
             }
             _ => None,
         };
-        let mut row = h_flex().gap(px_(4.0)).items_center();
+        let mut row = h_flex().min_w_0().gap(px_(6.0)).items_center();
         row = match out {
             // Listens: key first, at the left edge where the link arrives.
-            false => row.pl(px_(8.0)).children(key_el).child(note_el),
+            false => row.pl(px_(12.0)).children(key_el).child(note_el),
             // Sets: key last, at the right edge where the link leaves.
-            true => row.pr(px_(8.0)).child(note_el).children(key_el),
+            true => row.pr(px_(12.0)).child(note_el).children(key_el),
         };
         row.into_any_element()
     }
@@ -903,50 +1040,4 @@ struct PlaqueContext {
     rows: Vec<(Key, std::sync::Arc<moon_core::feed::StrategyRow>)>,
     pending: HashMap<Key, moon_core::feed::StrategyEditRow>,
     values: crate::strategies::rules::Values,
-}
-
-/// The links, painted under the plaques.
-fn lines_canvas(model: Rc<SchemeModel>, p: MoonPalette) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let o = bounds.origin;
-            for line in &model.lines {
-                let color = match line.role {
-                    EdgeRole::Start => p.green,
-                    EdgeRole::Block | EdgeRole::Sell => p.red,
-                };
-                let alpha = if line.live { 0.9 } else { 0.3 };
-                let width = if line.role == EdgeRole::Sell {
-                    2.2
-                } else {
-                    1.5
-                };
-                let mut pb = PathBuilder::stroke(px(width));
-                if line.role == EdgeRole::Block {
-                    pb = pb.dash_array(&[px(5.0), px(4.0)]);
-                }
-                let (x1, y1) = line.from;
-                let (x2, y2) = line.to;
-                let a = point(o.x + px(x1), o.y + px(y1));
-                let b = point(o.x + px(x2), o.y + px(y2));
-                // Forward links bend over half their run; a link back to the left (stacked
-                // layers, a ring) leaves and enters with a short fixed bend instead of sweeping
-                // across the scheme.
-                let dx = match x2 >= x1 {
-                    true => ((x2 - x1) * 0.5).max(36.0),
-                    false => 40.0,
-                };
-                pb.move_to(a);
-                pb.cubic_bezier_to(b, point(a.x + px(dx), a.y), point(b.x - px(dx), b.y));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, moon_alpha(color, alpha));
-                }
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }

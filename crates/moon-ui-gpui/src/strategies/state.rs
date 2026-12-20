@@ -601,6 +601,7 @@ impl StrategiesView {
                 ..Default::default()
             },
             panels,
+            tree_layout: split::TreeLayout::default(),
             deleted: HashMap::new(),
             deleted_gen: u64::MAX,
             deleted_rev: 0,

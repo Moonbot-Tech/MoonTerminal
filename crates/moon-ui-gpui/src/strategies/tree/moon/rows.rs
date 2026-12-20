@@ -52,7 +52,7 @@ pub(super) fn render_row(
             // The preference is read live like `step` above; whether the core is Compact comes
             // from the cached build, which hashes it.
             let show_badge = *ram_saver && view.read(app).prefs.compact_badge;
-            let hidden_badge = show_badge && hide_compact_badge(view.read(app).panels.tree_w);
+            let hidden_badge = show_badge && hide_compact_badge(view.read(app).tree_width());
             let badge = (show_badge && !hidden_badge).then(|| {
                 crate::controls::compact_badge::compact_badge(
                     SharedString::from(format!("strat-core-compact-{core}")),
@@ -295,7 +295,7 @@ pub(super) fn stopped_section_row(
     let p = MoonPalette::active(app);
     let strategies = view.read(app);
     let step = strategies.prefs.tree_text_step;
-    let compact = compact_headings(strategies.panels.tree_w);
+    let compact = compact_headings(strategies.tree_width());
     let view = view.clone();
     let edge = design::ui_px(app, design::DISCLOSURE_BOX + step);
     heading_row(indent, compact, step, app)

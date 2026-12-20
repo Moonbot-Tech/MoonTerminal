@@ -163,6 +163,8 @@ impl StrategiesView {
         Some(
             h_flex()
                 .flex_none()
+                .max_w_full()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .when(sendable > 0, |row| {

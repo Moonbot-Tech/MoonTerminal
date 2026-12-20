@@ -160,3 +160,30 @@ fn a_self_link_alone_is_not_a_bundle() {
     );
     assert_eq!(l.plaques.len(), 1);
 }
+
+/// Pack independent bundles before distributing spare width. The second row
+/// starts afresh even though the previous row's columns have different heights.
+#[test]
+fn stretching_rows_preserves_side_by_side_bundles_and_wrapped_rows() {
+    let pair = |id| BlockInput {
+        nodes: vec![node(id), node(id + 1), node(id + 2)],
+        links: vec![(id, id + 1), (id, id + 2)],
+    };
+    let mut l = layout(
+        &[LaneInput {
+            key: (),
+            blocks: vec![pair(1), pair(4), pair(7)],
+        }],
+        1260.0,
+    );
+    l.fill_rows();
+    let [a, b, c] = [0, 1, 2].map(|i| l.blocks[i].2);
+    assert_eq!(a.y, b.y);
+    assert!(a.x + a.w < b.x && b.y + b.h < c.y);
+    assert!((b.x + b.w - 1260.0).abs() < 0.01);
+    for (_, id, card) in &l.plaques {
+        let frame = l.blocks[(*id as usize - 1) / 3].2;
+        assert!(card.x > frame.x && card.x + card.w < frame.x + frame.w);
+        assert!(card.y > frame.y && card.y + card.h < frame.y + frame.h);
+    }
+}

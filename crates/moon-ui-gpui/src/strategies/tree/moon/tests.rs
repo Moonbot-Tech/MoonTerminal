@@ -636,6 +636,87 @@ mod core_row_layout {
         left.right() <= right.origin.x + px(0.5)
     }
 
+    /// The trigger variant uses a summary instead of the normal count columns.
+    struct TriggerHeading(bool);
+
+    impl Render for TriggerHeading {
+        /// Reuse the tree's actual key summary and reserved run-control slot.
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use super::super::trigger_caption;
+            use crate::strategies::triggers::chips;
+            use moon_core::feed::trigger_keys::CoreKeys;
+            let width = f32::from(window.viewport_size().width);
+            let compact = compact_headings(width);
+            let columns = HeadingColumns::measure(
+                [(Some(1), 1, 0)].into_iter(),
+                std::iter::empty(),
+                0.0,
+                window,
+                cx,
+            );
+            let mut summary = CoreKeys::default().summary();
+            if self.0 {
+                summary.keys = 9;
+                summary.strategies = 20;
+            }
+            let caption = heading_caption("A long core name ".repeat(6), 0, 600.0, 0.0, cx);
+            div()
+                .size_full()
+                .border_r_1()
+                .px(tree_field_inline_padding(width))
+                .child(
+                    heading_row(design::ui_px(cx, tree_row_indent(1.0)), compact, 0.0, cx)
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(design::ui_px(cx, design::DISCLOSURE_BOX)),
+                        )
+                        .child(super::super::checks::bulk_check_slot(
+                            &"trigger-test".into(),
+                        ))
+                        .child(engine_pill(EnginePill::Running, &columns, compact, 0.0, cx))
+                        .child(
+                            trigger_caption(caption).debug_selector(|| "trigger-test-name".into()),
+                        )
+                        .child(chips::core_summary("trigger-test", summary, 0.0, cx))
+                        .child(
+                            div()
+                                .flex_none()
+                                .debug_selector(|| "trigger-test-run".into())
+                                .children(reserved_cell(HEADING_RUN_SLOTS, cx)),
+                        ),
+                )
+        }
+    }
+
+    /// Long trigger names used to push the run button outside the tree, including
+    /// when the summary was just a translated “no keys” caption.
+    #[gpui::test]
+    fn trigger_headings_keep_the_run_button_in_bounds(cx: &mut gpui::TestAppContext) {
+        let _locale = crate::test_locale::force("ru");
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+                app,
+            )
+        });
+        for width in [240.0, 443.0, 700.0] {
+            for keys in [false, true] {
+                let window =
+                    cx.open_window(gpui::size(px(width), px(60.0)), |_, _| TriggerHeading(keys));
+                let mut visual = VisualTestContext::from_window(window.into(), cx);
+                visual.update(|window, app| {
+                    let _ = window.draw(app);
+                });
+                let name = visual.debug_bounds("trigger-test-name").expect("caption");
+                let button = visual.debug_bounds("trigger-test-run").expect("run cell");
+                assert!(name.size.width >= px(40.0) && before(name, button));
+                assert!(button.right() <= px(width), "{keys}: {button:?} in {width}");
+                visual.update(|window, _| window.remove_window());
+            }
+        }
+    }
+
     /// A width regression moves the column edges or crushes one heading into its neighbours.
     #[gpui::test]
     fn counted_headings_align_in_every_locale(cx: &mut gpui::TestAppContext) {

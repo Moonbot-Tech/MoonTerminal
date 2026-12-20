@@ -108,7 +108,7 @@ impl StrategiesView {
     /// the height of the key popups of the narrow, core-by-core form.
     pub(super) fn matrix_pane(
         &mut self,
-        mut pane: Stateful<Div>,
+        pane: Stateful<Div>,
         model: &Rc<PaneModel>,
         names: &HashMap<CoreId, String>,
         width: f32,
@@ -136,9 +136,17 @@ impl StrategiesView {
                 )
                 .into_any_element();
         }
-        pane = pane.child(self.free_strip(model, &name, cx));
+        let free = self.free_strip(model, &name, cx);
         if model.keys.is_empty() {
             return pane
+                .child(
+                    div()
+                        .id("strat-trig-free-only")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(free),
+                )
                 .child(
                     div()
                         .p(design::ui_px(cx, 16.0))
@@ -147,38 +155,41 @@ impl StrategiesView {
                 )
                 .into_any_element();
         }
-        pane = pane.child(
-            div()
-                .px(design::ui_px(cx, 12.0))
-                .py(design::ui_px(cx, 4.0))
-                .text_size(design::t_caption(cx))
-                .text_color(moon(p.text_muted))
-                .child(t!("strat.trig_legend").to_string()),
-        );
+        let legend = div()
+            .px(design::ui_px(cx, 12.0))
+            .py(design::ui_px(cx, 4.0))
+            .text_size(design::t_caption(cx))
+            .text_color(moon(p.text_muted))
+            .child(t!("strat.trig_legend").to_string());
         let needed = KEY_COL_W + model.cores.len() as f32 * CORE_COL_MIN + 24.0;
         let body = match width >= needed {
             true => self.matrix_table(model, &name, cx),
             false => self.matrix_blocks(model, &name, window, cx),
         };
-        pane.child(body).into_any_element()
+        pane.child(matrix_sections(free, legend, body))
+            .into_any_element()
     }
 
     /// The totals over the scope as tiles: cores, keys in use, strategies with triggers, how many
     /// of them are on, remarks.
-    pub(super) fn stat_tiles(&self, model: &PaneModel, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn stat_tiles(model: &PaneModel, compact: bool, cx: &App) -> AnyElement {
         let p = MoonPalette::active(cx);
         let tile = |n: usize, label: &str, warn: bool| {
             v_flex()
-                .flex_none()
-                .min_w(design::ui_px(cx, 112.0))
-                .px(design::ui_px(cx, 12.0))
-                .py(design::ui_px(cx, 6.0))
+                .when(compact, |tile| tile.flex_1().min_w_0())
+                .when(!compact, |tile| {
+                    tile.flex_none().min_w(design::ui_px(cx, 112.0))
+                })
+                .px(design::ui_px(cx, if compact { 4.0 } else { 12.0 }))
+                .py(design::ui_px(cx, if compact { 2.0 } else { 6.0 }))
                 .rounded(design::ui_px(cx, 4.0))
                 .border_1()
                 .border_color(moon(p.border))
                 .bg(moon(p.surface))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .font_family(design::mono())
                         .text_size(design::t_title(cx))
                         .text_color(moon(if warn { p.amber } else { p.accent }))
@@ -186,6 +197,14 @@ impl StrategiesView {
                 )
                 .child(
                     div()
+                        .id(SharedString::from(format!("trig-stat-{label}")))
+                        .min_w_0()
+                        .truncate()
+                        .when(compact, |cell| {
+                            cell.tooltip(crate::panels::common::text_tooltip(format!(
+                                "{label} · {n}"
+                            )))
+                        })
                         .text_size(design::t_caption(cx))
                         .text_color(moon(p.text_soft))
                         .child(label.to_string()),
@@ -193,8 +212,8 @@ impl StrategiesView {
         };
         h_flex()
             .flex_none()
-            .flex_wrap()
-            .gap(design::ui_px(cx, 10.0))
+            .when(!compact, |row| row.flex_wrap())
+            .gap(design::ui_px(cx, if compact { 4.0 } else { 10.0 }))
             .px(design::ui_px(cx, 12.0))
             .pb(design::ui_px(cx, 10.0))
             .child(tile(model.cores.len(), &t!("strat.trig_tile_cores"), false))
@@ -494,7 +513,7 @@ impl StrategiesView {
         for scoped in &model.cores {
             let (core, map, _): &ScopedCore = scoped;
             let core_name = name(*core);
-            let mut block = v_flex().gap(design::ui_px(cx, 2.0)).child(
+            let mut block = v_flex().flex_none().gap(design::ui_px(cx, 2.0)).child(
                 div()
                     .pb(design::ui_px(cx, 2.0))
                     .border_b_1()
@@ -528,6 +547,24 @@ impl StrategiesView {
         }
         list.into_any_element()
     }
+}
+
+/// A long list of free keys gets its own scroll area. Its limit is relative
+/// to the height left after the view switch and totals, even at high zoom.
+pub(super) fn matrix_sections(free: AnyElement, legend: Div, body: AnyElement) -> Div {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(
+            div()
+                .id("strat-trig-free")
+                .max_h(relative(0.4))
+                .flex_none()
+                .overflow_y_scroll()
+                .child(legend)
+                .child(free),
+        )
+        .child(body)
 }
 
 /// The ✕ that clears every key of one core on every coin, once the dialog it opens is confirmed.

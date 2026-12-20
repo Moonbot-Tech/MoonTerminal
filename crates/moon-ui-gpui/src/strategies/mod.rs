@@ -141,6 +141,8 @@ pub struct StrategiesView {
     expanded_deleted: HashSet<CoreId>,
     /// Resizable tree, versions, and sections widths persisted in `layout.strategies_panels`.
     panels: moon_core::config::layout::StrategiesPanels,
+    /// Presentation for this viewport only, separate from the saved splitter.
+    tree_layout: split::TreeLayout,
     /// Anchor for Shift range selection.
     anchor: Option<Key>,
     /// Previous frame's flat visible-strategy order used for Shift ranges.
@@ -430,8 +432,13 @@ impl Render for StrategiesView {
                         st.set_expanded(build.expanded_ids, c);
                     });
                 }
-                let rows =
-                    std::rc::Rc::new(tree::moon::TreeRows::new(build.node_data, self, window, cx));
+                let rows = std::rc::Rc::new(tree::moon::TreeRows::new(
+                    build.node_data,
+                    self,
+                    &cores,
+                    window,
+                    cx,
+                ));
                 self.tree_cache = Some(tree::cache::TreeCache::store(sig, rows.clone()));
                 rows
             }
@@ -492,6 +499,14 @@ impl Render for StrategiesView {
             self.panels.tree_w = tree_w;
             self.panels.sections_w = sections_w;
         }
+        let min_pane = design::ui_value(cx, triggers::MIN_PANE_W);
+        self.tree_layout = split::TreeLayout::fit(self.right_tab, chrome_width, min_pane);
+        let right_w = self
+            .tree_layout
+            .right_width(chrome_width, self.panels.tree_w);
+        if !self.tree_layout.paged() {
+            self.triggers.tree_page = false;
+        }
 
         // Prepare the Versions panel and deleted-strategy cache before borrowing the store because
         // they can spawn background loads.
@@ -506,14 +521,15 @@ impl Render for StrategiesView {
         let versions =
             (self.right_tab == right_tab::RightTab::Params).then(|| self.versions_panel(cx));
         crate::diag::record_us(&crate::diag::STRAT_VERSIONS_US, t);
-        let tree = {
+        let mut tree = (!self.tree_layout.paged() || self.triggers.tree_page).then(|| {
             let store = self.backend.read(cx).session.store();
             let t = crate::diag::timer();
             let tree = self.tree_panel(store, &cores, tree_rows, &pane, cx);
             crate::diag::record_us(&crate::diag::STRAT_TREEPANE_US, t);
             tree
-        };
-        let split_tree = self.panel_splitter(PanelSplit::Tree, cx);
+        });
+        let split_tree =
+            (!self.tree_layout.paged()).then(|| self.panel_splitter(PanelSplit::Tree, cx));
         // The right side is one of three tabs, and only the open one is built: the parameter panes
         // cost their model and element trees on every hover repaint, and the other tabs their own.
         let right = if let Some(versions) = versions {
@@ -558,8 +574,11 @@ impl Render for StrategiesView {
                 .into_any_element()
         } else if self.right_tab == right_tab::RightTab::Triggers {
             let t = crate::diag::timer();
-            let right_w = chrome_width - self.panels.tree_w - split::PANEL_SPLIT_W;
-            let pane = self.triggers_pane(&cores, right_w, window, cx);
+            let pane = if let Some(tree) = tree.take_if(|_| self.tree_layout.paged()) {
+                self.triggers_tree_page(tree, cx)
+            } else {
+                self.triggers_pane(&cores, right_w, window, cx)
+            };
             crate::diag::record_us(&crate::diag::STRAT_TRIGGERS_US, t);
             pane
         } else {
@@ -568,6 +587,16 @@ impl Render for StrategiesView {
             crate::diag::record_us(&crate::diag::STRAT_DIST_US, t);
             pane
         };
+        let above = self
+            .tree_layout
+            .switch_above_tree(chrome_width, self.panels.tree_w, min_pane);
+        let trigger_pages =
+            split::TreeLayout::fit(right_tab::RightTab::Triggers, chrome_width, min_pane).paged();
+        let mut switch = Some(self.right_tab_switch(
+            if above { chrome_width } else { right_w },
+            trigger_pages,
+            cx,
+        ));
         // `h_full`: the row this sits in centres its children vertically, and the panes it replaced
         // each stretched themselves the same way.
         let right = v_flex()
@@ -575,7 +604,7 @@ impl Render for StrategiesView {
             .h_full()
             .min_w_0()
             .min_h_0()
-            .child(self.right_tab_switch(cx))
+            .children(switch.take_if(|_| !above))
             .child(right);
 
         let p = MoonPalette::active(cx);
@@ -592,7 +621,13 @@ impl Render for StrategiesView {
             .line_height(design::line_px(cx, 14.0))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                this.handle_tree_key(ev, window, cx);
+                // A hidden tree must never receive paste, delete or reorder shortcuts.
+                if !this.tree_layout.paged()
+                    || this.triggers.tree_page
+                    || ev.keystroke.key == "escape"
+                {
+                    this.handle_tree_key(ev, window, cx);
+                }
             }))
             // Resize panel splitters; resulting widths are persisted in layout.
             .on_drag_move(
@@ -603,13 +638,14 @@ impl Render for StrategiesView {
                 }),
             )
             .child(strategies_header(p, cx))
+            .children(switch)
             .child(
                 h_flex()
                     .flex_1()
                     .w_full()
                     .min_h_0()
-                    .child(tree)
-                    .child(split_tree)
+                    .children(tree)
+                    .children(split_tree)
                     .child(right),
             );
         root = root.child(

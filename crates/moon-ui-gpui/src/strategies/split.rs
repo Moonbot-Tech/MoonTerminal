@@ -26,6 +26,8 @@ impl Render for SplitGhost {
 
 /// Width of a panel splitter in logical pixels.
 pub(super) const PANEL_SPLIT_W: f32 = 5.0;
+/// Tree controls fit down to the icon-only footer at this width.
+const TREE_MIN_W: f32 = 240.0;
 /// Width of the collapsed Versions strip.
 const VERSIONS_COLLAPSED_W: f32 = 22.0;
 
@@ -42,12 +44,76 @@ pub(super) fn default_panel_widths(
     longest_section_label_width: f32,
 ) -> (f32, f32) {
     (
-        (viewport_width * 0.30).clamp(240.0, 900.0),
+        (viewport_width * 0.30).clamp(TREE_MIN_W, 900.0),
         (longest_section_label_width + 32.0).clamp(150.0, 320.0),
     )
 }
 
+/// At high content zoom the minimum window can be only 460 logical pixels wide.
+/// The tree then gets a page in the trigger switch instead of squeezing the editor out.
+#[derive(Clone, Copy, Default)]
+pub(super) enum TreeLayout {
+    #[default]
+    Normal,
+    Beside(f32),
+    Page(f32),
+}
+
+impl TreeLayout {
+    /// Reserve room for a trigger editor without rewriting the preferred splitter width.
+    pub(super) fn fit(tab: right_tab::RightTab, viewport: f32, pane: f32) -> Self {
+        let available = viewport - PANEL_SPLIT_W - pane;
+        if tab != right_tab::RightTab::Triggers {
+            Self::Normal
+        } else if available < TREE_MIN_W {
+            Self::Page(viewport)
+        } else {
+            Self::Beside(available)
+        }
+    }
+
+    /// Width shared by all controls in the tree, including deferred tree rows.
+    pub(super) fn width(self, preferred: f32) -> f32 {
+        match self {
+            Self::Normal => preferred,
+            Self::Beside(max) => preferred.min(max),
+            Self::Page(width) => width,
+        }
+    }
+
+    /// Only a separate tree page hides the splitter.
+    pub(super) fn paged(self) -> bool {
+        matches!(self, Self::Page(_))
+    }
+
+    /// The main tab switch must remain reachable after leaving the trigger page,
+    /// even if the preferred tree consumes the entire window on another tab.
+    pub(super) fn switch_above_tree(self, viewport: f32, preferred: f32, minimum: f32) -> bool {
+        !self.paged() && self.right_width(viewport, preferred) < minimum
+    }
+
+    /// Remaining content width to the right of a split tree, or the whole page.
+    pub(super) fn right_width(self, viewport: f32, preferred: f32) -> f32 {
+        if self.paged() {
+            viewport
+        } else {
+            viewport - self.width(preferred) - PANEL_SPLIT_W
+        }
+    }
+}
+
+/// `MoonSegmentItem::fit_width` takes font-relative bounds. Reserve the strip's
+/// padding and gaps before fitting three labels into a small content width.
+pub(super) fn segment_limit(width: f32, usual: f32, cx: &App) -> f32 {
+    usual.min((width - design::ui_value(cx, 32.0)) / (3.0 * design::font_scale(cx)))
+}
+
 impl StrategiesView {
+    /// Shared by the tree, the deferred row renderers and the opposite pane.
+    pub(super) fn tree_width(&self) -> f32 {
+        self.tree_layout.width(self.panels.tree_w)
+    }
+
     /// Persist panel widths and Versions collapse state in layout.
     /// The debounced save loop drains `layout_dirty`, as it does for window geometry.
     pub(super) fn save_panels(&mut self, cx: &mut Context<Self>) {
@@ -99,10 +165,14 @@ impl StrategiesView {
         which: PanelSplit,
         cx: &mut Context<Self>,
     ) {
+        if self.tree_layout.paged() {
+            return;
+        }
         self.panels.widths_user_set = true;
         match which {
             PanelSplit::Tree => {
-                self.panels.tree_w = (x - PANEL_SPLIT_W / 2.0).clamp(240.0, 900.0);
+                self.panels.tree_w =
+                    (x - PANEL_SPLIT_W / 2.0).clamp(TREE_MIN_W, self.tree_layout.width(900.0));
             }
             PanelSplit::Versions => {
                 self.panels.versions_w =

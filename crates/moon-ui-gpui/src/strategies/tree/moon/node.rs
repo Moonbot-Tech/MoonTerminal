@@ -98,6 +98,10 @@ pub(crate) struct MoonTreeBuild {
 pub(crate) struct TreeRows {
     pub(crate) nodes: HashMap<SharedString, NodeData>,
     pub(super) headings: HeadingColumns,
+    /// Same snapshot and expansion sets as the row cache. Resolving these on
+    /// every hover would decode every folder path in a fully expanded tree.
+    pub(in crate::strategies::tree) all_expanded: bool,
+    pub(in crate::strategies::tree) collapsed: bool,
 }
 
 impl TreeRows {
@@ -106,10 +110,11 @@ impl TreeRows {
     pub(in crate::strategies) fn new(
         nodes: HashMap<SharedString, NodeData>,
         view: &StrategiesView,
+        cores: &[(CoreId, String)],
         window: &Window,
         app: &App,
     ) -> Self {
-        let cores = nodes.values().filter_map(|row| match row {
+        let core_counts = nodes.values().filter_map(|row| match row {
             NodeData::Core {
                 active,
                 total,
@@ -126,8 +131,29 @@ impl TreeRows {
                     NodeData::StoppedSection { count } => Some(*count),
                     _ => None,
                 }));
-        let headings =
-            HeadingColumns::measure(cores, single_counts, view.prefs.tree_text_step, window, app);
-        Self { nodes, headings }
+        let headings = HeadingColumns::measure(
+            core_counts,
+            single_counts,
+            view.prefs.tree_text_step,
+            window,
+            app,
+        );
+        let collapsed = super::super::visible_tree_collapsed(
+            &view.expanded_cores,
+            &view.expanded_folders,
+            cores,
+        );
+        let all_expanded = super::super::visible_tree_expanded(
+            &view.expanded_cores,
+            &view.expanded_folders,
+            cores,
+            view.backend.read(app).session.store(),
+        );
+        Self {
+            nodes,
+            headings,
+            all_expanded,
+            collapsed,
+        }
     }
 }
