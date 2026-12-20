@@ -25,7 +25,7 @@ pub(super) const LANE_HEAD: f32 = 36.0;
 /// Padding inside a block's frame.
 pub(super) const BLOCK_PAD: f32 = 14.0;
 /// Two pixels of stroke and two pixels of separation for parallel start keys.
-const TRACK_PITCH: f32 = 4.0;
+pub(super) const TRACK_PITCH: f32 = 4.0;
 
 /// A plaque to place: its strategy and size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,11 +44,19 @@ pub(super) struct Rect {
     pub(super) h: f32,
 }
 
+/// Space beside each column edge for links that go above other cards.
+/// Adjacent connections share the remaining middle of the gap.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Gap {
+    pub(super) left: f32,
+    pub(super) right: f32,
+}
+
 /// A horizontal layout routes between columns. Each folded band has a
 /// clear channel above and below it, relative to the block's content area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Layer {
-    Column(usize),
+    Column(usize, Gap),
     Band { before: f32, after: f32 },
 }
 
@@ -284,15 +292,44 @@ fn place_bundle(block: &BlockInput, width: f32) -> Placed {
         .iter()
         .map(|c| c.iter().map(|n| n.w).fold(0.0, f32::max))
         .collect();
-    let across = col_w.iter().sum::<f32>() + LAYER_GAP * (cols.len().saturating_sub(1)) as f32;
+    // Leave the middle of a gap for adjacent starts. A route going above
+    // another column also needs a bank at each end of its horizontal run.
+    // In a three-column block only one such bank can enter each gap.
+    let tracks = block.start_keys as f32 * TRACK_PITCH;
+    let mut gaps = vec![Gap::default(); cols.len().saturating_sub(1)];
+    if cols.len() > 2 && tracks > BLOCK_PAD {
+        let column: HashMap<_, _> = cols
+            .iter()
+            .enumerate()
+            .flat_map(|(i, col)| col.iter().map(move |n| (n.id, i)))
+            .collect();
+        for (a, b) in &block.links {
+            if let (Some(&from), Some(&to)) = (column.get(a), column.get(b))
+                && to > from + 1
+            {
+                gaps[from].left = tracks;
+                gaps[to - 1].right = tracks;
+            }
+        }
+    }
+    let gap_width = |gap: &Gap| LAYER_GAP.max(gap.left + tracks + gap.right);
+    let across = col_w.iter().sum::<f32>() + gaps.iter().map(gap_width).sum::<f32>();
     let mut out = Placed::default();
     if across <= width {
         let mut x = 0.0;
-        let top = if cols.len() > 2 { BRIDGE_SPACE } else { 0.0 };
+        if gaps.iter().any(|g| g.left > 0.0) {
+            out.extra = tracks - BLOCK_PAD;
+        }
+        let top = if cols.len() > 2 {
+            BRIDGE_SPACE + out.extra
+        } else {
+            0.0
+        };
         for (column, (col, cw)) in cols.iter().zip(&col_w).enumerate() {
             let mut y = top;
+            let gap = gaps.get(column).copied().unwrap_or_default();
             for n in col {
-                out.layers.push((n.id, Layer::Column(column)));
+                out.layers.push((n.id, Layer::Column(column, gap)));
                 out.at.push((
                     n.id,
                     Rect {
@@ -305,7 +342,7 @@ fn place_bundle(block: &BlockInput, width: f32) -> Placed {
                 y += n.h + ROW_GAP;
             }
             out.h = out.h.max(y - ROW_GAP);
-            x += cw + LAYER_GAP;
+            x += cw + gap_width(&gap);
         }
         out.w = across;
         return out;
