@@ -177,6 +177,66 @@ fn rejects_aliases_that_would_deduplicate_each_others_quotes() {
     }
 }
 
+/// Flattening a permanent refusal into a log message leaves callers polling a removed market.
+#[test]
+fn removed_market_survives_the_trade_paginator() {
+    use crate::fetch::rest::FetchError;
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = config(root.path());
+    cfg.symbols[0].venue.brand = Brand::BitGet;
+    for error in [
+        FetchError::UnknownSymbol,
+        FetchError::RequestFault("bad bounds".into()),
+    ] {
+        let result = RestTradePoll::poll_with(
+            TradeRequest {
+                symbol: &cfg.symbols[0],
+                span: (NOW - 5000, NOW),
+                now_ms: NOW,
+                max_ticks: 1,
+            },
+            &gate::ReplayGate::new(),
+            |_, _, _, _, _| Err(error.clone()),
+        );
+        let failure = result.err().expect("unanswered poll");
+        assert_eq!(
+            failure.downcast_ref::<FetchError>() == Some(&FetchError::UnknownSymbol),
+            error == FetchError::UnknownSymbol
+        );
+    }
+}
+
+/// A caller can retire a missing market without losing rows from an earlier candle page.
+#[test]
+fn removed_market_survives_an_unanswered_bar_poll() {
+    use crate::fetch::kline_walk::{KlineWalk, WalkEnd};
+    use crate::fetch::rest::FetchError;
+    let empty = |end| {
+        RestKlinePoll::finish(KlineWalk {
+            rows: vec![],
+            answered: 0,
+            end,
+        })
+        .unwrap_err()
+    };
+    let error = empty(WalkEnd::UnknownSymbol);
+    assert_eq!(
+        error.downcast_ref::<FetchError>(),
+        Some(&FetchError::UnknownSymbol)
+    );
+    let failed = empty(WalkEnd::Failed("unknown symbol".into()));
+    assert_ne!(
+        failed.downcast_ref::<FetchError>(),
+        Some(&FetchError::UnknownSymbol)
+    );
+    let partial = RestKlinePoll::finish(KlineWalk {
+        rows: vec![ChartCandle::default()],
+        answered: 1,
+        end: WalkEnd::UnknownSymbol,
+    });
+    assert_eq!(partial.unwrap().len(), 1);
+}
+
 /// A paid focus page can exceed the remaining cap without invalidating the confirmed prefix.
 #[test]
 fn rest_poll_keeps_covered_ticks_and_stops_before_another_page() {

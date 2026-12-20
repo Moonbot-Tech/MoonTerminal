@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// A closed contract ends the poll, but a service outage cannot retire a market.
+#[test]
+fn removed_market_is_distinct_from_a_binance_outage() {
+    let closed = serde_json::json!({"code": -4141});
+    assert_eq!(classify(400, &closed), Err(FetchError::UnknownSymbol));
+    assert!(matches!(
+        classify(503, &closed),
+        Err(FetchError::Transient(_))
+    ));
+    assert!(matches!(
+        classify(400, &serde_json::json!({"code": -1122})),
+        Err(FetchError::RequestFault(_))
+    ));
+}
+
 /// Completing on equality drops later aggregate IDs at the exit millisecond. Only crossing
 /// the bound or exhausting a short page proves that all boundary siblings were fetched.
 #[test]

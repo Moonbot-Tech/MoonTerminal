@@ -91,11 +91,20 @@ pub(super) fn fetch(
     super::decode_and_classify(response, "bitget", classify)
 }
 
+/// Both history routes use string codes for absent and removed markets. A throttle or
+/// service failure takes precedence over any market code in its body.
+fn unknown_symbol(status: u16, code: &str) -> bool {
+    matches!(status, 200..=299 | 400..=499)
+        && !matches!(status, 418 | 429)
+        && matches!(
+            code,
+            "40034" | "400172" | "40102" | "40309" | "40845" | "50024" | "50028"
+        )
+}
+
 /// Classify a BitGet candle response.
 ///
-/// BitGet answers a real HTTP status, and names the fault in `code` — as a STRING, not a number.
-///
-/// The two unknown-symbol codes are asymmetric. Futures answers `40034` and echoes the offending
+/// Futures answers `40034` and echoes the offending
 /// symbol into `msg`, which is unambiguous. Spot answers `400172`, "Parameter verification
 /// failed", which is the SAME code it returns for a malformed `granularity`. Reading it as an
 /// unknown symbol is sound here and only here: `granularity` comes from [`bar_token`]'s fixed
@@ -110,12 +119,14 @@ pub(super) fn fetch(
 /// Returns:
 ///     `Ok(())` on success, or the classified failure.
 pub(super) fn classify(status: u16, body: &Value) -> Result<(), FetchError> {
+    let code = body.get("code").and_then(Value::as_str).unwrap_or_default();
+    if unknown_symbol(status, code) {
+        return Err(FetchError::UnknownSymbol);
+    }
     if (200..300).contains(&status) {
         return Ok(());
     }
-    let code = body.get("code").and_then(Value::as_str).unwrap_or_default();
     match code {
-        "40034" | "400172" => Err(FetchError::UnknownSymbol),
         "40010" | "40725" | "45001" => Err(FetchError::Transient(format!(
             "bitget HTTP {status} {code}"
         ))),
@@ -243,12 +254,7 @@ fn fills_request(
 
 /// Classify a BitGet fills-history response by status and envelope `code`.
 ///
-/// **Assumption, not settled by vendor docs read for this task**: `fills-history` shares its
-/// unknown-symbol codes (`40034` mix, `400172` spot) with `history-candles`. No vendor page for
-/// this specific endpoint documents its own unknown-symbol code the way the candle endpoint's
-/// pages do — see [`classify`] for the pair this borrows. If a later reader finds this endpoint
-/// answers a different code for an unknown symbol, its HTTP status decides whether the job
-/// settles as an invalid request or remains retryable; it is never reported as a quiet tape.
+/// As with candles, a refusal for an unlisted market cannot prove a quiet tape.
 ///
 /// Args:
 ///     status: HTTP status.
@@ -271,7 +277,7 @@ pub(super) fn classify_fills(status: u16, body: &Value) -> Result<(), FetchError
     }
     match code {
         "00000" if (200..300).contains(&status) => Ok(()),
-        "40034" | "400172" => Err(FetchError::UnknownSymbol),
+        _ if unknown_symbol(status, code) => Err(FetchError::UnknownSymbol),
         "40010" | "40725" | "45001" => Err(FetchError::Transient(diagnostic)),
         "40017" | "40019" => Err(FetchError::RequestFault(diagnostic)),
         _ => Err(super::request_error(status, diagnostic)),

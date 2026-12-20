@@ -187,8 +187,8 @@ pub struct JobOutcome {
     pub fault: Option<Fault>,
     /// Bytes returned by this archive fetch, including failed or partially completed bodies.
     pub archive_bytes: u64,
-    /// An expired REST range can move to the archive without imposing host backoff.
-    out_of_retention: bool,
+    /// Keep the pager's verdict for archive fallback and typed headless poll errors.
+    pub(crate) rest_stop: Option<TickAbandon>,
     /// A per-day unknown result becomes permanent only after every requested day agrees.
     archive_unknown: bool,
     /// Unpublished days and budget admission waits are not failed download attempts.
@@ -355,7 +355,6 @@ pub(crate) fn poll_rest(
                     .stop
                     .and_then(failure_from_stop)
                     .or_else(|| (!uncertain.is_empty()).then_some(Failure::Retry)),
-                out_of_retention: harvest.stop == Some(TickAbandon::OutOfRetention),
                 ..JobOutcome::default()
             }
         }
@@ -369,10 +368,10 @@ pub(crate) fn poll_rest(
         }
         TickVerdict::Abandoned(reason) => JobOutcome {
             failure: failure_from_stop(reason),
-            out_of_retention: reason == TickAbandon::OutOfRetention,
             ..JobOutcome::default()
         },
     };
+    outcome.rest_stop = stop;
     if throttled {
         outcome.failure = Some(Failure::Throttled);
         outcome.fault = Some(
@@ -637,7 +636,7 @@ pub fn run_pass_with_core(
                 if answer.failure == Some(Failure::Throttled) {
                     stopped_hosts.insert(route.host());
                 }
-                if answer.out_of_retention && archive.is_some() {
+                if answer.rest_stop == Some(TickAbandon::OutOfRetention) && archive.is_some() {
                     for &span in recent.minus(&answer.file).spans() {
                         old.add(span);
                     }
@@ -897,7 +896,7 @@ fn clipped_answer(answer: &JobOutcome, spans: &Coverage) -> JobOutcome {
         failure: answer.failure,
         fault: answer.fault.clone(),
         archive_bytes: answer.archive_bytes,
-        out_of_retention: answer.out_of_retention,
+        rest_stop: answer.rest_stop,
         archive_unknown: answer.archive_unknown,
         waiting: answer.waiting,
     }
