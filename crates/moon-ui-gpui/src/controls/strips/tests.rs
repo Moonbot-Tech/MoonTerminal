@@ -7,6 +7,8 @@ use super::{
     wheel_step_dir,
 };
 use gpui::{Modifiers, Point, ScrollDelta};
+use moon_app::manual_trading::apply_group_exit_edit;
+use moon_core::config::GroupExitSettings;
 
 /// Build a vertical line-based scroll delta for wheel-gate tests.
 ///
@@ -82,6 +84,27 @@ fn fixed_sell_clicks_preserve_slot_and_edit_semantics() {
         SellClickAction::EngageMain
     );
     assert_eq!(sell_click_action(3, Some(4), 2), SellClickAction::Edit(3));
+}
+
+/// A double click on an S button must leave that button engaged, whatever was engaged before it.
+///
+/// GPUI reports the gesture as two clicks, and the first one on the engaged slot hands the sell
+/// back to the main take profit. If the second click only opens the editor, editing the engaged S1
+/// of a new install leaves the next order selling at the main take profit: 0 %, hidden in Lite.
+#[test]
+fn double_click_leaves_the_edited_sell_slot_engaged() {
+    for before in [Some(1), Some(4), None] {
+        let mut exit = GroupExitSettings {
+            fixed_sell_slot: before,
+            ..GroupExitSettings::newcomer()
+        };
+        for click_count in 1..=2 {
+            let action = sell_click_action(0, exit.fixed_sell_slot, click_count);
+            assert!(apply_group_exit_edit(&mut exit, action.exit_edit()));
+        }
+        assert_eq!(exit.fixed_sell_slot, Some(1), "engaged before: {before:?}");
+        assert_eq!(exit.effective_take_profit_pct(), 1.0);
+    }
 }
 
 /// The production preset-label path must compact large values without mutating its inputs.

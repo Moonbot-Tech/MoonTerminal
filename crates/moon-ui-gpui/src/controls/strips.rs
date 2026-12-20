@@ -33,6 +33,24 @@ enum SellClickAction {
     Edit(usize),
 }
 
+impl SellClickAction {
+    /// The group-exit edit this click writes.
+    ///
+    /// Opening the editor engages the edited slot. The first click of a double click has already
+    /// run as a single one, and on the engaged slot it handed the sell back to the main take
+    /// profit; without this the percentage just edited would not be the one orders sell at.
+    ///
+    /// Returns:
+    ///     The slot selection or the main take-profit engagement.
+    fn exit_edit(self) -> ClientSettingsEdit {
+        match self {
+            Self::SelectFixed(slot) => ClientSettingsEdit::SelectFixedSellSlot(slot),
+            Self::EngageMain => ClientSettingsEdit::EngageMainTakeProfit,
+            Self::Edit(index) => ClientSettingsEdit::SelectFixedSellSlot(index + 1),
+        }
+    }
+}
+
 /// Resolve an order-size click without coupling click-count semantics to backend mutation.
 ///
 /// Args:
@@ -270,8 +288,8 @@ pub(super) fn size_strip(
 /// Build the fixed-sell preset strip beside the main take-profit button.
 ///
 /// Single click engages a slot (or restores main TP when clicking the active slot), double click
-/// requests inline editing, and Ctrl+wheel changes the group-owned percentage. Manual-strategy
-/// mode disables all cells because the toolbar passes `None`.
+/// engages the slot and requests inline editing, and Ctrl+wheel changes the group-owned
+/// percentage. Manual-strategy mode disables all cells because the toolbar passes `None`.
 ///
 /// Args:
 ///     cells: MoonUI-fitted preset cells used by both rendering and toolbar budgeting.
@@ -314,20 +332,12 @@ pub(super) fn sell_strip(
                 return;
             };
             click_backend.update(app, |backend, cx| {
-                match sell_click_action(index, sel_slot, event.click_count()) {
-                    SellClickAction::Edit(index) => {
-                        backend.sell_edit_req = Some((group.to_string(), index));
-                    }
-                    SellClickAction::EngageMain => {
-                        backend.edit_group_exit(group, ClientSettingsEdit::EngageMainTakeProfit);
-                        backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
-                    }
-                    SellClickAction::SelectFixed(slot) => {
-                        backend
-                            .edit_group_exit(group, ClientSettingsEdit::SelectFixedSellSlot(slot));
-                        backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
-                    }
+                let action = sell_click_action(index, sel_slot, event.click_count());
+                if let SellClickAction::Edit(index) = action {
+                    backend.sell_edit_req = Some((group.to_string(), index));
                 }
+                backend.edit_group_exit(group, action.exit_edit());
+                backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
                 cx.notify();
             });
         })
