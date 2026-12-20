@@ -659,3 +659,72 @@ fn folded_cross_layer_start_travels_around_the_middle_card() {
         3
     );
 }
+
+/// A single listener can receive many independent keys. Both banks and the
+/// crossing above the listener must leave space between live and muted strokes.
+#[test]
+fn many_keys_stay_distinct_when_the_listener_folds_below_its_setters() {
+    use super::Stroke;
+    for (count, width, editing) in [
+        (8, 472., false),
+        (10, 460., true),
+        (12, 619., false),
+        (8, 760., true),
+    ] {
+        let mut sample = rows(count + 1);
+        let mut keys = Vec::new();
+        for r in &mut sample[..count as usize] {
+            r.fields = vec![("TriggerKey".into(), r.id.to_string())];
+            r.checked = r.id % 2 == 0;
+            keys.push(r.id.to_string());
+        }
+        let listener = count + 1;
+        sample[count as usize].fields = vec![("TriggerByKey".into(), keys.join(" "))];
+        let model = build(SchemeInputs {
+            cores: &[(1, Rc::new(CoreKeys::build(&sample, None)), None)],
+            keyless: false,
+            open: editing.then_some((1, listener)),
+            width,
+            row_h: 38.,
+            core_name: &|_| String::new(),
+            row: &|_, _| None,
+            fields: &|_, _| Vec::new(),
+        });
+        let mut cross = Vec::new();
+        let card = model
+            .plaques
+            .iter()
+            .find(|p| p.id == listener)
+            .unwrap()
+            .rect;
+        assert!(card.w >= if editing { 340. } else { 248. });
+        for line in &model.lines {
+            assert!(line.from.0 >= 0. && line.to.0 <= width - 24.);
+            if line.stroke == Stroke::Bridge {
+                cross.push(line.from.1);
+            }
+        }
+        assert_eq!(cross.len(), count as usize);
+        cross.sort_by(f32::total_cmp);
+        let through = |y: f32| {
+            let mut tracks: Vec<_> = model
+                .lines
+                .iter()
+                .filter(|l| l.stroke == Stroke::Spine && l.from.1 < y && y < l.to.1)
+                .collect();
+            tracks.sort_by(|a, b| a.from.0.total_cmp(&b.from.0));
+            assert_eq!(tracks.len(), count as usize);
+            assert!(tracks.iter().any(|t| t.live) && tracks.iter().any(|t| !t.live));
+            for pair in tracks.windows(2) {
+                let spacing = pair[1].from.0 - pair[0].from.0;
+                assert!(
+                    spacing >= 3.0,
+                    "{count} keys at {width}, spacing {spacing} for 2px strokes"
+                );
+            }
+        };
+        through(cross[0] - 1.);
+        through(cross[cross.len() - 1] + 1.);
+        assert!(cross.windows(2).all(|pair| pair[1] - pair[0] >= 3.0));
+    }
+}

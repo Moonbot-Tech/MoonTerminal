@@ -92,7 +92,7 @@ type Bridges = BTreeMap<usize, BTreeMap<u16, BTreeMap<u32, Vec<Arm>>>>;
 /// link remains individually traceable. Column edges are exact copies
 /// of layout coordinates, so identical bit patterns identify the same gap.
 pub(super) fn route(
-    blocks: &[(usize, usize, layout::Rect)],
+    blocks: &[(usize, usize, layout::Rect, f32)],
     edges: impl Iterator<Item = (Channel, Line)>,
 ) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -129,15 +129,16 @@ pub(super) fn route(
         }
     }
     for (block, keys) in bridges {
-        let frame = blocks[block].2;
+        let (_, _, frame, extra) = blocks[block];
+        let gutter = layout::BLOCK_PAD + extra;
         let count = keys.len();
         for (i, runs) in keys.into_values().enumerate() {
             let fraction = (i + 1) as f32 / (count + 1) as f32;
-            let top = frame.y + layout::BLOCK_HEAD + layout::BRIDGE_SPACE * fraction;
-            let inset = layout::BLOCK_PAD * (1.0 - fraction);
+            let top = frame.y + layout::BLOCK_HEAD + (layout::BRIDGE_SPACE + extra) * fraction;
+            let inset = gutter * (1.0 - fraction);
             // A key spanning multiple folded bands bypasses the intermediate
             // cards in the frame's left padding, even when the rows wrap.
-            let side = (runs.len() > 1).then_some(frame.x + layout::BLOCK_PAD - inset);
+            let side = (runs.len() > 1).then_some(frame.x + gutter - inset);
             if let Some(x) = side {
                 let ports = runs
                     .iter()

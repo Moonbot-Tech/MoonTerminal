@@ -24,6 +24,8 @@ pub(super) const BRIDGE_SPACE: f32 = 24.0;
 pub(super) const LANE_HEAD: f32 = 36.0;
 /// Padding inside a block's frame.
 pub(super) const BLOCK_PAD: f32 = 14.0;
+/// Two pixels of stroke and two pixels of separation for parallel start keys.
+const TRACK_PITCH: f32 = 4.0;
 
 /// A plaque to place: its strategy and size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +57,8 @@ pub(super) enum Layer {
 struct Placed {
     at: Vec<(u64, Rect)>,
     layers: Vec<(u64, Layer)>,
+    /// Additional space for the wiring at each side of a folded card.
+    extra: f32,
     w: f32,
     h: f32,
 }
@@ -63,6 +67,8 @@ struct Placed {
 #[derive(Clone, Debug, Default)]
 pub(super) struct BlockInput {
     pub(super) nodes: Vec<Node>,
+    /// Multiple links for one start key share a track.
+    pub(super) start_keys: usize,
     /// Links that set the columns, as `(setter, listener)`; self-links are ignored. Without one the
     /// block is laid out as a grid.
     pub(super) links: Vec<(u64, u64)>,
@@ -80,8 +86,8 @@ pub(super) struct LaneInput<K> {
 pub(super) struct Layout<K> {
     /// Each lane's key and frame, top to bottom.
     pub(super) lanes: Vec<(K, Rect)>,
-    /// Each block's lane index, block index within the lane, and frame.
-    pub(super) blocks: Vec<(usize, usize, Rect)>,
+    /// Lane index, block index within the lane, frame and extra routing space.
+    pub(super) blocks: Vec<(usize, usize, Rect, f32)>,
     /// Each plaque's lane index, strategy and frame.
     pub(super) plaques: Vec<(usize, u64, Rect)>,
     /// Block and layer by lane and strategy, for grouping only related links.
@@ -100,7 +106,7 @@ impl<K> Layout<K> {
             let last = row[row.len() - 1].2;
             let stretch = (self.w / (last.x + last.w)).clamp(1.0, 2.0);
             let mut bottom = last.y;
-            for (_, _, block) in row {
+            for (_, _, block, _) in row {
                 block.x *= stretch;
                 block.w *= stretch;
                 bottom = bottom.max(block.y + block.h);
@@ -134,7 +140,7 @@ pub(super) fn layout<K: Clone>(lanes: &[LaneInput<K>], width: f32) -> Layout<K> 
         for (bi, block) in lane.blocks.iter().enumerate() {
             let inner = (width - 2.0 * BLOCK_PAD).max(1.0);
             let placed = match block.links.iter().any(|(a, b)| a != b) {
-                true => place_bundle(&block.nodes, &block.links, inner),
+                true => place_bundle(block, inner),
                 false => place_grid(&block.nodes, inner),
             };
             let bw = placed.w + 2.0 * BLOCK_PAD;
@@ -146,7 +152,7 @@ pub(super) fn layout<K: Clone>(lanes: &[LaneInput<K>], width: f32) -> Layout<K> 
             }
             let frame = Rect { x, y, w: bw, h: bh };
             let block_index = out.blocks.len();
-            out.blocks.push((li, bi, frame));
+            out.blocks.push((li, bi, frame, placed.extra));
             for (id, layer) in placed.layers {
                 out.layers.insert((li, id), (block_index, layer));
             }
@@ -259,8 +265,8 @@ fn columns<'a>(nodes: &'a [Node], links: &[(u64, u64)]) -> Vec<Vec<&'a Node>> {
 }
 
 /// A bundle: layers left to right when they fit `width`, otherwise top to bottom.
-fn place_bundle(nodes: &[Node], links: &[(u64, u64)], width: f32) -> Placed {
-    let cols = columns(nodes, links);
+fn place_bundle(block: &BlockInput, width: f32) -> Placed {
+    let cols = columns(&block.nodes, &block.links);
     let col_w: Vec<f32> = cols
         .iter()
         .map(|c| c.iter().map(|n| n.w).fold(0.0, f32::max))
@@ -291,21 +297,33 @@ fn place_bundle(nodes: &[Node], links: &[(u64, u64)], width: f32) -> Placed {
         out.w = across;
         return out;
     }
-    // Too wide: each layer is a wrapped row, the next layer below it.
+    // Keep distinct tracks along both edges and between bands. Even with an
+    // extreme number of keys reserve at least 70% of the inner width for cards.
+    let needed = (block.start_keys + 1) as f32 * TRACK_PITCH;
+    out.extra = (needed - BLOCK_PAD).clamp(0.0, width * 0.15);
+    let gutter = BLOCK_PAD + out.extra;
+    let band_gap = LAYER_GAP * 0.5 + out.extra;
     let mut y = 0.0;
     let mut before = 0.0;
     for col in &cols {
-        let placed = place_grid_owned(col, width, 2.0 * BLOCK_PAD);
+        let placed = place_grid_owned(col, width - 2.0 * out.extra, 2.0 * gutter);
         let after = y + placed.h + (LAYER_GAP * 0.5 - BRIDGE_SPACE) * 0.5;
         for (id, r) in placed.at {
             out.layers.push((id, Layer::Band { before, after }));
-            out.at.push((id, Rect { y: y + r.y, ..r }));
+            out.at.push((
+                id,
+                Rect {
+                    x: out.extra + r.x,
+                    y: y + r.y,
+                    ..r
+                },
+            ));
         }
         before = after;
-        out.w = out.w.max(placed.w);
-        y += placed.h + LAYER_GAP / 2.0;
+        out.w = out.w.max(placed.w + 2.0 * out.extra);
+        y += placed.h + band_gap;
     }
-    out.h = (y - LAYER_GAP / 2.0).max(0.0);
+    out.h = (y - band_gap).max(0.0);
     out
 }
 

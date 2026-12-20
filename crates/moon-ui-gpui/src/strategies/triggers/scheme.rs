@@ -404,6 +404,15 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
             placed.extend(members.iter().copied());
             blocks.push(BlockInput {
                 nodes: members.iter().map(|id| node(*id)).collect(),
+                start_keys: bundle
+                    .keys
+                    .iter()
+                    .filter(|key| {
+                        map.keys
+                            .get(key)
+                            .is_some_and(|usage| !usage.starters.is_empty())
+                    })
+                    .count(),
                 links: column_links(map, &set),
             });
         }
@@ -416,6 +425,7 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
             titles.push(None);
             blocks.push(BlockInput {
                 nodes: loose.iter().map(|id| node(*id)).collect(),
+                start_keys: 0,
                 links: Vec::new(),
             });
         }
@@ -468,7 +478,7 @@ pub(super) fn build(input: SchemeInputs<'_>) -> SchemeModel {
     let block_titles = layout
         .blocks
         .iter()
-        .map(|(lane, bi, _)| titles_per_lane[*lane][*bi].take())
+        .map(|(lane, bi, _, _)| titles_per_lane[*lane][*bi].take())
         .collect();
     SchemeModel {
         layout,
@@ -644,7 +654,7 @@ impl StrategiesView {
                     ),
             );
         }
-        for ((_, _, frame), title) in model.layout.blocks.iter().zip(&model.block_titles) {
+        for ((_, _, frame, _), title) in model.layout.blocks.iter().zip(&model.block_titles) {
             if !viewport.intersects(frame.y, frame.y + frame.h) {
                 continue;
             }
