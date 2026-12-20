@@ -3,7 +3,7 @@ _version: 1
 exchange_books.spot: "现货"
 exchange_books.futures: "合约"
 exchange_books.order: "订单 %{size}"
-exchange_books.volumes: "成交量以 USDT 计"
+exchange_books.volumes: "订单簿深度以 USDT 计"
 exchange_books.no_chart: "请在主图表中打开币种"
 exchange_books.loading: "正在加载…"
 exchange_books.one_core: "已连接一个内核"

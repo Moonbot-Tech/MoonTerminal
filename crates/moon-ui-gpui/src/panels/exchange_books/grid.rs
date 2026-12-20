@@ -62,13 +62,14 @@ impl Ticks {
         (i128::from(index) * i128::from(self.exchange_units)) as f64 / self.col_scale
     }
 
-    /// Finer levels may aggregate onto an untradeable row, but coarse gaps must stay blank.
+    /// Every finer book can quote a passive edge. Coarse gaps must stay blank.
     fn accepts_volume(&self, row: i64) -> bool {
         self.col <= self.grid
             || (i128::from(row) * i128::from(self.grid)) % i128::from(self.col) == 0
     }
 
-    /// Use the same round trip for click hints and order dispatch, including spread rows.
+    /// A price between finer ticks rounds outwards, even when depth at that price would be
+    /// displayed in the adjacent bucket. Coarse books still require an exact common price.
     fn passive_price(&self, row: i64, short: bool) -> Option<f64> {
         if row <= 0 || !self.accepts_volume(row) {
             return None;
@@ -78,7 +79,7 @@ impl Ticks {
         let index = ((price + if short { col - 1 } else { 0 }) / col)
             .try_into()
             .ok()?;
-        (self.row(index, short)? == row).then(|| self.price(index))
+        Some(self.price(index))
     }
 
     /// Map an exchange tick outward by side, or to the nearest coarse row.
@@ -153,7 +154,7 @@ pub(crate) fn align(
     result
 }
 
-/// Round a buy down or a sell up, rejecting prices that would appear on another row.
+/// Round a buy down or a sell up on a finer book and reject coarse gaps.
 pub(crate) fn passive_price(
     row_ticks: i64,
     grid_tick: f64,

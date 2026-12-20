@@ -4,22 +4,45 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent};
-use moon_core::config::{HotkeysConfig, MouseGestureBinding, Placement};
-use moon_core::feed::{ExchangeId, Level, OrderBook};
-use moon_core::market::{MarketDataSource, MarketStore};
+use moon_core::config::{GestureSlot, HotkeysConfig, KeySlot, MouseGestureBinding, Placement};
+use moon_core::feed::{ConnStatus, ExchangeId, Level, OrderBook};
+use moon_core::market::{MarketDataSource, MarketLabel, MarketStore};
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 
 use super::super::columns::{ChartMarket, CoreFacts, Listing, build_columns};
 use super::super::grid;
 use super::super::lifecycle::{OrderStatus, SentOrder};
-use super::super::panel::press_count;
+use super::super::panel::{book_placement, press_count};
 use super::{
-    BooksViewModel, Change, Grid, Instrument, Ledger, OrderTarget, RowBinding, read_levels,
-    select_columns, venue_key,
+    BookColumn, BooksViewModel, Catalog, Change, Feedback, Grid, Instrument, Ledger, OrderTarget,
+    RowBinding, fresh_midpoint, read_levels, select_columns, venue_key, venue_pending,
 };
+use crate::panels::chart::TradeMouseButton;
 use crate::panels::chart::click_series::ClickSeries;
-use crate::panels::chart::{TradeMouseButton, placement_intent};
+
+impl BookColumn {
+    /// Give a synthetic layout real mouse bindings without constructing a trading backend.
+    pub(in crate::panels::exchange_books) fn bind_fixture(
+        &mut self,
+        instrument: &Instrument,
+        grid: Grid,
+        col_tick: f64,
+    ) {
+        let core = self.selected.core;
+        self.binding = Some(Rc::new(OrderTarget {
+            instrument: instrument.clone(),
+            venue: self.selected.venue.clone(),
+            core,
+            market: self.market().expect("listed fixture").to_owned(),
+            incarnation: 1,
+            route: (core, 1),
+            size: self.selected.size_usdt,
+            grid_tick: grid.tick,
+            col_tick,
+        }));
+    }
+}
 
 /// Two venues with distinct canonical keys on each consumer expose accidental market reuse.
 fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
@@ -63,6 +86,78 @@ fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
         instrument: Some(instrument),
         state,
         ..Default::default()
+    }
+}
+
+/// A missing raw label must not force another catalog read on every account or workspace wake.
+#[test]
+fn empty_main_label_waits_for_a_new_provider_revision() {
+    let mut catalog = Catalog {
+        target: Some((1, "XALPHA-1".into())),
+        ..Default::default()
+    };
+    assert!(!catalog.target_changed(Some((1, "XALPHA-1"))));
+    assert!(catalog.target_changed(Some((1, "XBETA-1"))));
+    assert!(catalog.target_changed(Some((2, "XALPHA-1"))));
+    assert!(catalog.target_changed(None));
+    catalog.update_label((1, 7, 2), || Some(MarketLabel::default()));
+    catalog.invalidate();
+    catalog.update_label((1, 7, 2), || panic!("duplicate lookup for empty label"));
+    catalog.update_label((1, 7, 3), || {
+        Some(MarketLabel {
+            coin: "XALPHA".into(),
+            quote: "USDT".into(),
+            ..Default::default()
+        })
+    });
+    assert_eq!(catalog.label.pair(), "XALPHA-USDT");
+    catalog.update_label((1, 8, 3), || None);
+    assert_eq!(catalog.label.pair(), "XALPHA-USDT");
+}
+
+/// A failed or never-started extra core cannot provide its first venue until a new connection.
+#[test]
+fn unknown_offline_venue_does_not_hold_the_panel_in_loading() {
+    assert!(!venue_pending(None));
+    assert!(!venue_pending(Some(&ConnStatus::Disconnected)));
+    assert!(!venue_pending(Some(&ConnStatus::Failed("offline".into()))));
+    assert!(venue_pending(Some(&ConnStatus::Connecting)));
+    assert!(venue_pending(Some(&ConnStatus::Stage("sync".into()))));
+    assert!(venue_pending(Some(&ConnStatus::Ready)));
+}
+
+/// A shared venue must subscribe the first consumer that actually carries the coin. An
+/// explicit picker choice still takes precedence, and missing members remain in the menu.
+#[test]
+fn listed_core_wins_over_an_earlier_placeholder_unless_picked() {
+    let model = model(1, "X", None);
+    let chart = &model.instrument.as_ref().expect("chart").chart;
+    let first = &model.columns[0];
+    let mut other = first.selected.clone();
+    other.core = 3;
+    other.order = 3;
+    other.listing = Listing::Listed {
+        market: "X-3".into(),
+        coin: "X".into(),
+        quote: "USDT".into(),
+    };
+    let venues = HashMap::from([(2, first.venue.clone()), (3, first.venue.clone())]);
+    for missing in [Listing::Loading, Listing::NotListed] {
+        let facts = [
+            CoreFacts {
+                listing: missing,
+                ..first.selected.clone()
+            },
+            other.clone(),
+        ];
+        let (specs, _) = build_columns(chart, &facts);
+        let mut selected = select_columns(&specs, &facts, &HashMap::new(), &venues);
+        assert_eq!(selected[0].cores, [2, 3]);
+        assert_eq!(selected[0].market(), Some("X-3"));
+        let picks = HashMap::from([(first.selected.venue.clone(), 2)]);
+        selected = select_columns(&specs, &facts, &picks, &venues);
+        assert_eq!(selected[0].selected.core, 2);
+        assert_eq!(selected[0].market(), None);
     }
 }
 
@@ -150,6 +245,7 @@ fn offline_book_keeps_its_pair_and_pending_order_only_on_the_original_core() {
         SentOrder {
             price: 1.23,
             col_tick: 0.01,
+            grid_tick: 0.01,
             side_short: false,
             pending: false,
         },
@@ -173,6 +269,56 @@ fn offline_book_keeps_its_pair_and_pending_order_only_on_the_original_core() {
     }
 }
 
+/// A better fill received off screen must still mark the submitted row, even if no sampled
+/// book survived the hidden tick. A different price scale must not reuse that coordinate.
+#[test]
+fn confirmed_row_survives_visible_and_hidden_order_observations() {
+    let mut store = crate::test_support::fixtures::core_store(2, 0, 2, 0, 0);
+    let grid = Grid {
+        tick: 0.05,
+        center: 200,
+    };
+    for visible in [true, false] {
+        let mut books = model(1, "XALPHA", None);
+        books.grid = visible.then_some(grid);
+        let mut state = OrderStatus::Idle;
+        state.begin(
+            201,
+            SentOrder {
+                side_short: false,
+                pending: false,
+                price: 10.05,
+                col_tick: 0.01,
+                grid_tick: 0.05,
+            },
+            0,
+            [],
+        );
+        let mut states = HashMap::from([(books.columns[0].selected.venue.clone(), state)]);
+        let order = &mut store.core_mut(2).expect("consumer").orders[0];
+        order.market = "XALPHA-2".into();
+        order.fill_pct = 0.0;
+        books.observe(&store, &mut states, 10);
+        assert_eq!(books.columns[0].feedback, Feedback::Placing(201));
+        store.core_mut(2).expect("consumer").orders[0].fill_pct = 50.0;
+        books.observe(&store, &mut states, 20);
+        assert_eq!(books.columns[0].feedback, Feedback::Placed);
+        assert_eq!(books.columns[0].confirmed_row, Some(201));
+        let mut restored = model(1, "XALPHA", None);
+        restored.grid = Some(grid);
+        restored.observe(&store, &mut states, 30);
+        assert_eq!(restored.columns[0].confirmed_row, Some(201));
+        restored.grid = Some(Grid {
+            tick: 0.1,
+            center: 100,
+        });
+        restored.observe(&store, &mut states, 40);
+        assert_eq!(restored.columns[0].confirmed_row, None);
+        restored.observe(&store, &mut states, 30_020);
+        assert_eq!(restored.columns[0].feedback, Feedback::Idle);
+    }
+}
+
 /// A book-only subscription starts empty, may wake before its slot, and has no chart to retry it.
 #[test]
 fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
@@ -189,7 +335,7 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     assert!(column.needs_pull(None, false));
     assert!(read_levels(&source, 2, "X-2", grid, 0.01).is_none());
     store.write().expect("store").reset(8, "X-2");
-    assert!(column.needs_pull(Some(column), false));
+    assert!(column.needs_pull(column.revision, false));
     assert!(read_levels(&source, 2, "X-2", grid, 0.01).is_none());
     store.write().expect("store").apply_book(
         8,
@@ -205,7 +351,7 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
             }],
         },
     );
-    let (_, levels) = read_levels(&source, 2, "X-2", grid, 0.01).expect("retained book");
+    let (rev, at_ms, levels) = read_levels(&source, 2, "X-2", grid, 0.01).expect("retained book");
     column.rows = grid::align(&levels, 0.01, grid.tick, grid.rows(), Some(1.0));
     let row = |ticks| {
         column
@@ -217,8 +363,39 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     assert!((row(122).bid_value - 3.66).abs() < 1e-8);
     assert!((row(124).ask_value - 2.48).abs() < 1e-8);
     assert!(row(123).buy && row(123).sell);
-    assert!(!column.needs_pull(Some(column), false));
-    assert!(column.needs_pull(Some(column), true));
+    assert!(!column.needs_pull(column.revision, false));
+    assert!(column.needs_pull(column.revision, true));
+
+    // Both the Main anchor and the last-moment destination check use this routed timestamp.
+    let target = binding().target;
+    let rows = column.rows.clone();
+    for (age, ready) in [(10_000, true), (10_001, false), (0, true)] {
+        let now = at_ms + age;
+        assert_eq!(fresh_midpoint(&source, 2, "X-2", now).is_some(), ready);
+        column.install_depth(rows.clone(), rev, at_ms, now, Some((*target).clone()));
+        let bid = column
+            .rows
+            .iter()
+            .find(|r| r.price_ticks == 122)
+            .expect("retained bid");
+        assert!((bid.bid_value - 3.66).abs() < 1e-8);
+        assert_eq!(column.offline(), !ready);
+        assert_eq!(column.binding.is_some(), ready);
+        let spread = column
+            .rows
+            .iter()
+            .find(|r| r.price_ticks == 123)
+            .expect("spread");
+        assert_eq!(column.bind(spread).is_some(), ready);
+        assert_eq!(column.needs_pull(column.revision, false), !ready);
+    }
+    let mut restored = model(1, "X", None);
+    restored.take_depth(&mut snapshot);
+    assert!(!restored.columns[0].rows.is_empty());
+    assert!(restored.columns[0].binding.is_none());
+    let mut other = model(1, "X", Some(3));
+    other.take_depth(&mut restored);
+    assert!(other.columns[0].rows.is_empty());
 }
 
 /// No tick or center from one instrument may leak through a chart switch during a disconnect.
@@ -308,6 +485,30 @@ fn stale_binding_and_ineligible_side_do_not_produce_an_order_price() {
     );
 }
 
+/// A chart action bound to the same click as BuySet must never fall through to a long order.
+#[test]
+fn chart_actions_take_precedence_over_book_placement() {
+    let mut hotkeys = HotkeysConfig {
+        buy_set_click: MouseGestureBinding::LeftDouble,
+        ..Default::default()
+    };
+    let double = |keys: &HotkeysConfig| {
+        book_placement(keys, TradeMouseButton::Left, Modifiers::default(), 2)
+    };
+    let long = Some(Placement::AtPrice {
+        short: false,
+        pending: false,
+    });
+    assert_eq!(double(&hotkeys), long);
+    for action in [KeySlot::NewShort, KeySlot::CancelBuy] {
+        let slot = GestureSlot::ForKey(action);
+        hotkeys.set_gesture(slot, MouseGestureBinding::LeftDouble);
+        assert_eq!(double(&hotkeys), None);
+        hotkeys.set_gesture(slot, MouseGestureBinding::MiddleAlt);
+        assert_eq!(double(&hotkeys), long);
+    }
+}
+
 /// Two native clicks only place an order when this very cell saw both, outside the close mark.
 #[test]
 fn a_press_elsewhere_cannot_supply_the_first_half_of_a_trade() {
@@ -325,7 +526,7 @@ fn a_press_elsewhere_cannot_supply_the_first_half_of_a_trade() {
             ..Default::default()
         };
         let clicks = press_count(&mut series, &mut previous, row, &event, 50.0, spot, closed)?;
-        placement_intent(
+        book_placement(
             &hotkeys,
             TradeMouseButton::Left,
             Modifiers::default(),
@@ -359,7 +560,7 @@ fn book_market_clicks_reach_the_selected_column() {
         [(Left, 2, false, 100.3), (Middle, 1, true, 100.0 / 1.003)]
     {
         let Some(Placement::Market { short }) =
-            placement_intent(&hotkeys, button, Modifiers::alt(), clicks)
+            book_placement(&hotkeys, button, Modifiers::alt(), clicks)
         else {
             panic!("expected a market entry");
         };
@@ -384,11 +585,11 @@ fn book_market_clicks_reach_the_selected_column() {
         shift: true,
         ..Modifiers::alt()
     };
-    assert_eq!(placement_intent(&hotkeys, Middle, mixed, 1), None);
+    assert_eq!(book_placement(&hotkeys, Middle, mixed, 1), None);
 }
 
 /// A pending trigger tied with a market gesture still uses the clicked price. A coarse
-/// column without that tick must refuse both the limit and the trigger.
+/// column without that tick refuses both orders. A finer one rounds outwards by side.
 #[test]
 fn book_limit_and_pending_clicks_keep_the_column_tick() {
     let hotkeys = HotkeysConfig {
@@ -402,12 +603,16 @@ fn book_limit_and_pending_clicks_keep_the_column_tick() {
         (Modifiers::alt(), (true, true)),
     ] {
         let Some(Placement::AtPrice { short, pending }) =
-            placement_intent(&hotkeys, TradeMouseButton::Left, modifiers, 2)
+            book_placement(&hotkeys, TradeMouseButton::Left, modifiers, 2)
         else {
             panic!("expected the clicked price");
         };
         assert_eq!((short, pending), expected);
-        for (tick, price) in [(0.01, Some(1.23)), (0.02, None)] {
+        for (tick, price) in [
+            (0.01, Some(1.23)),
+            (0.02, None),
+            (0.004, Some(if short { 1.232 } else { 1.228 })),
+        ] {
             Rc::make_mut(&mut press.target).col_tick = tick;
             assert_eq!(press.price(Some(&press.target), short), price);
         }

@@ -54,8 +54,9 @@ fn order_size(size: Option<f64>) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-/// The volume strip retains whole columns. Only the price column depends on its labels.
+/// The normal book width expands only for an override that would obscure the core control.
 pub(super) const COLUMN_W: f32 = 132.0;
+const PICKER_MIN_W: f32 = 56.0;
 const HEADER_H: f32 = 36.0;
 const HEADER_PAD: f32 = 8.0;
 const ROW_H: f32 = 17.0;
@@ -101,7 +102,7 @@ fn detail(cx: &App) -> Div {
         .whitespace_nowrap()
         .text_size(design::t_body_step_px(cx, DETAIL_STEP))
         .line_height(design::ui_px(cx, 13.0))
-        .text_color(rgb(MoonPalette::active(cx).text_muted))
+        .text_color(rgb(design::chrome_label_color(MoonPalette::active(cx))))
 }
 
 /// The outside ticks may be clipped in a short dock. The central prices stay aligned.
@@ -166,7 +167,9 @@ fn prices(model: &BooksViewModel, cx: &App) -> Div {
     v_flex()
         .debug_selector(|| "books-prices".into())
         .h_full()
-        .flex_none()
+        .min_w_0()
+        .flex_shrink_1()
+        .overflow_hidden()
         .w(px(width.ceil() + 2.0))
         .bg(rgb(p.head_row))
         .border_r_1()
@@ -191,10 +194,31 @@ fn prices(model: &BooksViewModel, cx: &App) -> Div {
         .child(body)
 }
 
-/// A status temporarily replaces the control. Reserve the size before fitting a long core name.
+/// Reserve a usable core control beside the exact override. Measuring the amount even during
+/// feedback prevents adjacent order targets from moving when a result replaces the label.
+fn column_width(column: &BookColumn, size: Option<f64>, cx: &App) -> f32 {
+    let standard = design::ui_value(cx, COLUMN_W);
+    if column.selected.size_usdt == size {
+        return standard;
+    }
+    let suffix = format!("· {}", order_size(column.selected.size_usdt));
+    let amount =
+        design::ui_text_width_zoomed(cx, &suffix, design::BODY_TEXT + DETAIL_STEP, 400.0, false);
+    // Two 4px insets and a 4px gap. A shared book also needs the trigger border and caret.
+    let control = if column.cores.len() > 1 {
+        PICKER_MIN_W
+    } else {
+        32.0
+    };
+    standard.max(amount.ceil() + design::ui_value(cx, control + 12.0) + 2.0)
+}
+
+/// Keep feedback visible even when the pending tick leaves the viewport. A final result
+/// remains the trigger for a shared market, while only a pending order locks the picker.
 fn core_line(
     column: &BookColumn,
     size: Option<f64>,
+    width: f32,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
@@ -203,22 +227,17 @@ fn core_line(
     let core = selected.core;
     let line = detail(cx).debug_selector(|| format!("books-detail-{core}"));
     let status = match column.feedback {
+        Feedback::Placing(_) => Some((t!("exchange_books.placing"), p.text)),
         Feedback::Placed => Some((t!("exchange_books.placed"), design::positive_color(p))),
         Feedback::NotPlaced => Some((t!("exchange_books.not_placed"), design::danger_color(p))),
-        _ => None,
+        Feedback::Idle => None,
     };
-    if let Some((text, color)) = status {
-        return line.child(
-            div()
-                .flex_none()
-                .text_color(rgb(color))
-                .debug_selector(|| format!("books-status-{core}"))
-                .child(text.to_string()),
-        );
-    }
+    let has_status = status.is_some();
     let full = flatten_lines(&selected.name);
-    let picker = column.cores.len() > 1;
-    let suffix = if !selected.connected {
+    let picker = column.cores.len() > 1 && !column.feedback.locked();
+    let suffix = if has_status {
+        None
+    } else if column.offline() && !picker {
         Some(t!("exchange_books.offline").to_string())
     } else if selected.size_usdt != size {
         Some(format!("· {}", order_size(selected.size_usdt)))
@@ -238,30 +257,42 @@ fn core_line(
     } else {
         0.0
     };
-    let remaining = design::ui_value(cx, COLUMN_W) - 2.0 - tail - chrome;
+    let remaining = width - 2.0 - tail - chrome;
     // Reclaim the outer padding before shortening a name beside a long translated status.
     let pad = if suffix.is_some()
-        && measure(&full, true) > remaining - design::ui_value(cx, 2.0 * HEADER_PAD)
+        && (picker || measure(&full, true) > remaining - design::ui_value(cx, 2.0 * HEADER_PAD))
     {
         4.0
     } else {
         HEADER_PAD
     };
     let budget = remaining - design::ui_value(cx, 2.0 * pad);
-    let (name, _) = design::fit_text(&full, budget, |s| measure(s, true));
-    let identity = h_flex()
-        .min_w_0()
-        .overflow_hidden()
-        .debug_selector(|| format!("books-name-{core}"));
+    let (name, color) = if let Some((text, color)) = status {
+        (text.into_owned(), color)
+    } else {
+        let (name, _) = design::fit_text(&full, budget, |s| measure(s, true));
+        (name, design::chrome_label_color(p))
+    };
+    let identity = h_flex().min_w_0().overflow_hidden().debug_selector(|| {
+        if has_status {
+            format!("books-status-{core}")
+        } else {
+            format!("books-name-{core}")
+        }
+    });
     let identity = if picker {
+        let trigger =
+            (measure(&name, !has_status).ceil() + chrome).max(design::ui_value(cx, PICKER_MIN_W));
         identity.child(
             MoonButton::new(("exchange-books-pick", core))
                 .xsmall()
                 .variant(MoonButtonVariant::Panel)
+                .width(trigger)
                 .padding_x(4.0)
                 .segment(
                     MoonButtonSegment::new(name)
-                        .mono(true)
+                        .mono(!has_status)
+                        .color(if has_status { color } else { p.text })
                         .font_size(design::BODY_TEXT + DETAIL_STEP)
                         .line_height(13.0)
                         .weight(400.0),
@@ -270,12 +301,14 @@ fn core_line(
                     MoonButtonIconSlot::caret(MoonDisclosureDirection::DownUp, false).size(8.0),
                 )
                 .tooltip(full)
-                .disabled(matches!(column.feedback, Feedback::Placing(_)))
                 .on_click(move |event, window, cx| pick(core, event, window, cx))
                 .render(),
         )
     } else {
-        identity.font_family(design::mono()).child(name)
+        identity
+            .when(!has_status, |name| name.font_family(design::mono()))
+            .text_color(rgb(color))
+            .child(name)
     };
     line.px(design::ui_px(cx, pad))
         .gap(gap)
@@ -284,12 +317,12 @@ fn core_line(
             line.child(
                 div()
                     .flex_none()
-                    .when(!selected.connected, |status| status.ml_auto())
+                    .when(column.offline() && !picker, |status| status.ml_auto())
                     .debug_selector(|| format!("books-suffix-{core}"))
-                    .text_color(rgb(if selected.connected {
-                        p.text_muted
-                    } else {
+                    .text_color(rgb(if column.offline() && !picker {
                         design::danger_color(p)
+                    } else {
+                        design::chrome_label_color(p)
                     }))
                     .child(text),
             )
@@ -300,6 +333,7 @@ fn core_line(
 fn book_header(
     column: &BookColumn,
     size: Option<f64>,
+    width: f32,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
@@ -319,12 +353,27 @@ fn book_header(
         tip.push('\n');
         tip.push_str(&t!("exchange_books.volumes"));
     }
+    // Give the connection indicator its own slot when line two belongs to a result or picker.
+    let mut heading = title(caption, cx).debug_selector(|| format!("books-title-{core}"));
+    if column.offline() && (column.feedback != Feedback::Idle || column.cores.len() > 1) {
+        heading = h_flex().w_full().flex_none().child(heading.flex_1()).child(
+            div()
+                .debug_selector(|| format!("books-offline-{core}"))
+                .pr(design::ui_px(cx, HEADER_PAD))
+                .flex_none()
+                .whitespace_nowrap()
+                .line_height(design::ui_px(cx, 13.0))
+                .text_size(design::t_body_step_px(cx, DETAIL_STEP))
+                .text_color(rgb(design::danger_color(MoonPalette::active(cx))))
+                .child(t!("exchange_books.offline").to_string()),
+        );
+    }
     header(cx)
         .debug_selector(|| format!("books-head-{core}"))
         .id(("exchange-books-header", core))
         .tooltip(text_tooltip(tip))
-        .child(title(caption, cx).debug_selector(|| format!("books-title-{core}")))
-        .child(core_line(column, size, pick, cx))
+        .child(heading)
+        .child(core_line(column, size, width, pick, cx))
 }
 
 /// A quote notional retains its currency explicitly if it could not be converted to USDT.
@@ -410,7 +459,8 @@ fn depth_cell(
                 .flex_none()
                 .debug_selector(|| "books-placing".into())
                 .font_family(design::ui_font())
-                .text_color(rgb(p.accent))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if p.is_light() { p.text } else { p.accent }))
                 .child(t!("exchange_books.placing").to_string()),
         );
     }
@@ -438,8 +488,8 @@ fn depth_cell(
 /// Preserve the place of a missing venue, including the pair whose listing is absent.
 fn empty_book(column: &BookColumn, pair: &str, cx: &App) -> Div {
     let core = column.selected.core;
-    let absent = column.selected.connected && matches!(column.selected.listing, Listing::NotListed);
-    let label = if !column.selected.connected {
+    let absent = !column.offline() && matches!(column.selected.listing, Listing::NotListed);
+    let label = if column.offline() {
         t!("exchange_books.offline")
     } else if absent {
         t!("exchange_books.unlisted")
@@ -493,7 +543,7 @@ fn book(
             .fold(0.0_f64, |peak, r| peak.max(r.bid_value).max(r.ask_value));
         let mid = below_mid(&column.rows);
         rows()
-            .when(!column.selected.connected, |body| body.opacity(0.4))
+            .when(column.offline(), |body| body.opacity(0.4))
             .children(column.rows.iter().map(|row| {
                 depth_cell(
                     column,
@@ -508,16 +558,29 @@ fn book(
     } else {
         empty_book(column, &model.pair, cx)
     };
+    let width = column_width(column, model.size, cx);
     v_flex()
         .debug_selector(|| format!("books-col-{core}"))
         .flex_none()
         .h_full()
-        .w(design::ui_px(cx, COLUMN_W))
+        .w(px(width))
         .overflow_hidden()
         .border_r_1()
         .border_color(rgb(MoonPalette::active(cx).border))
-        .child(book_header(column, model.size, pick, cx))
+        .child(book_header(column, model.size, width, pick, cx))
         .child(body)
+}
+
+/// The tracked child bounds precede scrolling. Check the current offset at press time so
+/// a sliver of depth without its full identity and amount can never authorize an order.
+fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels) -> bool {
+    let viewport = scroll.bounds();
+    let Some(book) = scroll.bounds_for_item(index) else {
+        return false;
+    };
+    let left = book.origin.x + scroll.offset().x;
+    let right = left + book.size.width;
+    left >= viewport.origin.x && right <= viewport.right() && x >= left && x < right
 }
 
 /// The price rail is a sibling of the viewport. The scrollbar is a sibling of its moving content.
@@ -549,12 +612,21 @@ pub(super) fn books(
                 .size_full()
                 .overflow_x_scroll()
                 .track_scroll(scroll)
-                .children(
-                    model
-                        .columns
-                        .iter()
-                        .map(|column| book(column, model, press.clone(), pick.clone(), cx)),
-                );
+                .children(model.columns.iter().enumerate().map(|(index, column)| {
+                    let scroll = scroll.clone();
+                    let press = press.clone();
+                    book(
+                        column,
+                        model,
+                        move |binding, event, window, cx| {
+                            if visible_book(&scroll, index, event.position.x) {
+                                press(binding, event, window, cx);
+                            }
+                        },
+                        pick.clone(),
+                        cx,
+                    )
+                }));
             let bar = moon_scrollbar_overlay_with_palette(
                 "exchange-books-scrollbar",
                 scroll,
@@ -572,7 +644,9 @@ pub(super) fn books(
                 div()
                     .relative()
                     .flex_1()
-                    .min_w_0()
+                    // Even in a 112px split keep a visible part of the strip. A clipped
+                    // column stays painted, and the press guard requires its whole width.
+                    .min_w(design::micro_control_h(cx))
                     .h_full()
                     .overflow_hidden()
                     .child(strip.pb(track))

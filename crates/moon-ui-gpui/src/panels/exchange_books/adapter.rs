@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use moon_core::feed::ConnStatus;
 use moon_core::market::{MarketDataSource, MarketLabel, MarketRevisions};
-use moon_core::session::CoreId;
 use moon_core::session::core_order::CoreOrder;
 use moon_core::session::store::CoreData;
+use moon_core::session::{CoreId, CoreStore};
+use moon_core::util::now_unix_ms_i64;
 use moon_core::venue::CoreVenue;
 
 use super::columns::{
@@ -100,17 +101,36 @@ type Revision = (CoreId, u64, u64);
 /// Only a chart reassignment, routing or catalog change needs the source's label lookup.
 #[derive(Default)]
 pub(super) struct Catalog {
-    instrument: Option<Instrument>,
+    target: Option<Pair>,
+    venue: Option<VenueKey>,
     label: MarketLabel,
     revision: Option<Revision>,
     listings: HashMap<CoreId, (Revision, Listing)>,
 }
 
 impl Catalog {
-    /// Forget lookup results while retaining the last known Main identity during reconnect.
+    /// Recheck memberships and routes. A Main label, including an empty result, remains valid
+    /// until its own target, venue or provider revision changes.
     pub(super) fn invalidate(&mut self) {
-        self.revision = None;
         self.listings.clear();
+    }
+
+    /// Main can switch without publishing a backend notification. Compare only its address on
+    /// quiet ticks, including while its first usable label is still missing.
+    pub(super) fn target_changed(&self, target: Option<(CoreId, &str)>) -> bool {
+        self.target.as_ref().map(|(id, name)| (*id, name.as_str())) != target
+    }
+
+    /// Cache an empty answer from a ready catalog too. A missing provider during reconnect
+    /// leaves the previous label and its grid usable.
+    fn update_label(&mut self, revision: Revision, read: impl FnOnce() -> Option<MarketLabel>) {
+        if self.revision != Some(revision)
+            && let Some(label) = read()
+        {
+            self.invalidate();
+            self.revision = Some(revision);
+            self.label = label;
+        }
     }
 
     /// A disconnected Main may lose its provider. Never replace its raw token with a name guess.
@@ -120,48 +140,47 @@ impl Catalog {
         source: &MarketDataSource,
         group: &str,
     ) -> Result<Instrument, PanelState> {
-        let Some((core, market)) = b
-            .main_chart_target(group)
-            .filter(|(core, _)| b.workspace_action_allows_core(Some(group), *core))
+        let target = b.main_chart_target(group);
+        if self.target != target {
+            *self = Self {
+                target: target.clone(),
+                ..Default::default()
+            };
+        }
+        let Some((core, market)) =
+            target.filter(|(core, _)| b.workspace_action_allows_core(Some(group), *core))
         else {
-            *self = Self::default();
             return Err(PanelState::NoChart);
         };
-        let venue = b.session.core_venues().get(&core).map(venue_key);
-        if self.instrument.as_ref().is_some_and(|old| {
-            old.chart.core != core
-                || old.market != market
-                || venue.as_ref().is_some_and(|key| key != &old.chart.venue)
-        }) {
-            *self = Self::default();
-        }
-        let revision = source.catalog_revision(core);
-        if self.instrument.is_none() || self.revision != revision {
+        if let Some(venue) = b.session.core_venues().get(&core).map(venue_key)
+            && self.venue.as_ref() != Some(&venue)
+        {
+            self.venue = Some(venue);
+            self.revision = None;
+            self.label = MarketLabel::default();
             self.invalidate();
-            self.revision = revision;
-            if let Some(venue) = venue
-                && source
+        }
+        let venue = self.venue.clone().ok_or(PanelState::Loading)?;
+        if let Some(revision) = source.catalog_revision(core) {
+            self.update_label(revision, || {
+                source
                     .catalog_lookup(core)
                     .is_some_and(|lookup| lookup.markets_version() != 0)
-            {
-                let label = source.market_label(core, &market);
-                if label.coin.is_empty() || label.quote.is_empty() {
-                    self.instrument = None;
-                    return Err(PanelState::Loading);
-                }
-                self.instrument = Some(Instrument {
-                    chart: ChartMarket {
-                        core,
-                        venue,
-                        coin: label.coin.clone(),
-                        quote: label.quote.clone(),
-                    },
-                    market,
-                });
-                self.label = label;
-            }
+                    .then(|| source.market_label(core, &market))
+            });
         }
-        self.instrument.clone().ok_or(PanelState::Loading)
+        if self.label.coin.is_empty() || self.label.quote.is_empty() {
+            return Err(PanelState::Loading);
+        }
+        Ok(Instrument {
+            chart: ChartMarket {
+                core,
+                venue,
+                coin: self.label.coin.clone(),
+                quote: self.label.quote.clone(),
+            },
+            market,
+        })
     }
 
     /// Several consumers of a provider share one search. A missing catalog is never a delisting.
@@ -207,7 +226,7 @@ impl Catalog {
         CoreOrder::new(&b.config).sort_by(&mut ordered, |(core, _)| *core);
         let venues = b.session.core_venues();
         let mut facts = Vec::with_capacity(ordered.len());
-        let mut unknown = false;
+        let mut awaiting_venue = false;
         let mut outside = Vec::new();
         for (_, members) in core_menu_sections(&ordered, venues) {
             for (core, name) in members {
@@ -215,7 +234,9 @@ impl Catalog {
                 let Some(venue) = venues.get(&core).map(venue_key) else {
                     if core != chart.core {
                         if allowed {
-                            unknown = true;
+                            awaiting_venue |= venue_pending(
+                                b.session.store().core(core).map(|data| &data.status),
+                            );
                         } else {
                             outside.push((name.to_owned(), Exclusion::Workspace));
                         }
@@ -223,7 +244,30 @@ impl Catalog {
                     continue;
                 };
                 let listing = if allowed && core != chart.core && venue != chart.venue {
-                    self.listing(source, core)
+                    let listing = self.listing(source, core);
+                    // Catalogs may be shared by provider. A Compact core's own whitelist is
+                    // consumer-specific, just as it is for the manual-order guard.
+                    if let Listing::Listed {
+                        market,
+                        coin,
+                        quote,
+                    } = &listing
+                        && coin == &chart.coin
+                        && quote == &chart.quote
+                        && source
+                            .compact_catalog_with(
+                                core,
+                                b.session
+                                    .store()
+                                    .core(core)
+                                    .and_then(|data| data.sys.extreme_memory_mode),
+                            )
+                            .is_some_and(|own| !own.carries(market))
+                    {
+                        Listing::NotListed
+                    } else {
+                        listing
+                    }
                 } else {
                     Listing::Loading
                 };
@@ -245,7 +289,7 @@ impl Catalog {
         }
         let (specs, mut state) = columns::build_columns(chart, &facts);
         if specs.is_empty() {
-            if unknown {
+            if awaiting_venue {
                 state = PanelState::Loading;
             } else if !outside.is_empty() {
                 if let PanelState::NoneFit { excluded } = &mut state {
@@ -269,48 +313,46 @@ impl Catalog {
     }
 }
 
-/// Prefer the raw pair even if the core's preferred account quote picked a different twin.
-/// A folded identity can explain an exclusion, but cannot authorize a column.
+/// A never-identified offline core has no book to wait for. A reconnect with a known venue
+/// takes the normal retained-column path instead.
+fn venue_pending(status: Option<&ConnStatus>) -> bool {
+    matches!(
+        status,
+        Some(ConnStatus::Ready | ConnStatus::Stage(_) | ConnStatus::Connecting)
+    )
+}
+
+/// Only an exact raw pair from the complete catalog authorizes a column. Bounded suggestions
+/// can explain a different quote or scale but cannot decide whether the pair exists.
 fn resolve_listing(source: &MarketDataSource, core: CoreId, chart: &MarketLabel) -> Listing {
-    let resolved = source
-        .resolve_market(core, &chart.quote, &chart.coin)
-        .map(|name| {
-            let label = source.market_label(core, &name);
-            (name, label)
-        });
-    let exact = |label: &MarketLabel| label.coin == chart.coin && label.quote == chart.quote;
-    if let Some((name, label)) = resolved.as_ref()
-        && exact(label)
-    {
-        return listed(name, label);
+    let Some(lookup) = source
+        .catalog_lookup(core)
+        .filter(|lookup| lookup.markets_version() != 0)
+    else {
+        return Listing::Loading;
+    };
+    if let Some(name) = lookup.exact_pair(&chart.coin, &chart.quote) {
+        return listed(&name, chart);
     }
     let identity = chart.identity();
     let mut hits = source.labelled_search(core, &chart.coin, COIN_MATCH_LIMIT);
     if !identity.is_empty() && !identity.eq_ignore_ascii_case(&chart.coin) {
         hits.extend(source.labelled_search(core, &identity, COIN_MATCH_LIMIT));
     }
-    if let Some(hit) = resolved {
-        hits.push(hit);
-    }
     if let Some((name, label)) = hits
         .iter()
-        .find(|(_, label)| exact(label))
-        .or_else(|| hits.iter().find(|(_, label)| label.coin == chart.coin))
+        .find(|(_, label)| label.coin == chart.coin && label.quote != chart.quote)
         .or_else(|| {
             hits.iter().find(|(_, label)| {
-                label.identity() == identity
-                    || columns::different_coin(&label.coin, &chart.coin) == Exclusion::Scale
+                label.coin != chart.coin
+                    && (label.identity() == identity
+                        || columns::different_coin(&label.coin, &chart.coin) == Exclusion::Scale)
             })
         })
     {
         return listed(name, label);
     }
-    // A snapshot can precede its market list. This reader distinguishes the two on a miss.
-    if source.tradable_coins(core).is_none() {
-        Listing::Loading
-    } else {
-        Listing::NotListed
-    }
+    Listing::NotListed
 }
 
 /// Keep both raw tokens alongside the canonical key for the final eligibility check.
@@ -322,7 +364,8 @@ fn listed(name: &str, label: &MarketLabel) -> Listing {
     }
 }
 
-/// A missing or no-longer-eligible choice falls back to the first core in user order.
+/// Respect an explicit choice. Otherwise prefer the first listed consumer in core order,
+/// keeping a placeholder only if no member of this venue lists the instrument.
 pub(super) fn select_columns(
     specs: &[ColumnSpec],
     facts: &[CoreFacts],
@@ -335,6 +378,13 @@ pub(super) fn select_columns(
             let core = picks
                 .get(&spec.venue)
                 .filter(|id| spec.cores.contains(id))
+                .or_else(|| {
+                    spec.cores.iter().find(|&&id| {
+                        facts
+                            .iter()
+                            .any(|f| f.core == id && matches!(f.listing, Listing::Listed { .. }))
+                    })
+                })
                 .or_else(|| spec.cores.first())?;
             let selected = facts.iter().find(|facts| facts.core == *core)?;
             Some(BookColumn {
@@ -345,6 +395,7 @@ pub(super) fn select_columns(
                 binding: None,
                 revision: None,
                 book_rev: None,
+                stale: false,
                 feedback: Feedback::Idle,
                 confirmed_row: None,
             })
@@ -391,7 +442,27 @@ impl Grid {
     }
 }
 
-/// Prefer the chart's own spread and fall back to its last trade when its glass is hidden.
+/// Match the Mini App's 10 s book cutoff. The store timestamp is UTC, unlike the panel timer.
+fn book_fresh(at_ms: i64, now_ms: i64) -> bool {
+    at_ms > 0 && now_ms.saturating_sub(at_ms) <= 10_000
+}
+
+/// Both the Main anchor and the dispatch recheck need two current sides, read atomically
+/// with the time they were last updated.
+fn fresh_midpoint(
+    source: &MarketDataSource,
+    core: CoreId,
+    market: &str,
+    now_ms: i64,
+) -> Option<f64> {
+    source.with_timed_orderbook_view(core, market, |view| {
+        let (book, _, at_ms) = view?;
+        let (bid, ask) = book.best_bid_ask()?;
+        book_fresh(at_ms, now_ms).then(|| (f64::from(bid) + f64::from(ask)) * 0.5)
+    })
+}
+
+/// Prefer the chart's current spread and fall back to the last trade after its book expires.
 fn chart_grid(
     b: &Backend,
     source: &MarketDataSource,
@@ -404,11 +475,7 @@ fn chart_grid(
         return Grid::resolve(instrument, previous, None, None);
     }
     let tick = source.price_tick(core, market);
-    let mid = source
-        .with_orderbook_view(core, market, |view| {
-            let (bid, ask) = view?.0.best_bid_ask()?;
-            Some((f64::from(bid) + f64::from(ask)) * 0.5)
-        })
+    let mid = fresh_midpoint(source, core, market, now_unix_ms_i64())
         .or_else(|| source.latest_price(core, market).ok().map(f64::from));
     Grid::resolve(instrument, previous, tick, mid)
 }
@@ -423,7 +490,7 @@ pub(super) struct OrderTarget {
     incarnation: u64,
     route: (CoreId, u64),
     size: Option<f64>,
-    grid_tick: f64,
+    pub(super) grid_tick: f64,
     pub(super) col_tick: f64,
 }
 
@@ -473,6 +540,13 @@ pub(super) enum Feedback {
     NotPlaced,
 }
 
+impl Feedback {
+    /// Final outcomes are informational. Only the in-flight click locks the market.
+    pub(super) fn locked(self) -> bool {
+        matches!(self, Self::Placing(_))
+    }
+}
+
 /// A single market as displayed, with the selected consumer's own catalog and size.
 pub(super) struct BookColumn {
     pub(super) venue: CoreVenue,
@@ -485,9 +559,15 @@ pub(super) struct BookColumn {
     binding: Option<Rc<OrderTarget>>,
     revision: Option<MarketRevisions>,
     book_rev: Option<u64>,
+    stale: bool,
 }
 
 impl BookColumn {
+    /// A ready consumer can still be displaying a frozen provider book.
+    pub(super) fn offline(&self) -> bool {
+        !self.selected.connected || self.stale
+    }
+
     /// Never borrow another picker's market when the selected catalog is still unresolved.
     fn market(&self) -> Option<&str> {
         match &self.selected.listing {
@@ -505,7 +585,7 @@ impl BookColumn {
 
     /// A coarse gap, a locked column and an offline snapshot have no mouse handler.
     pub(super) fn bind(&self, row: &GridRow) -> Option<RowBinding> {
-        if matches!(self.feedback, Feedback::Placing(_)) || !(row.buy || row.sell) {
+        if self.offline() || self.feedback.locked() || !(row.buy || row.sell) {
             return None;
         }
         Some(RowBinding {
@@ -543,69 +623,87 @@ impl BookColumn {
         })
     }
 
-    /// Retry empty views even when the wake preceded installation of the store slot.
-    fn needs_pull(&self, previous: Option<&Self>, dirty: bool) -> bool {
+    /// Retry empty or expired views even when the wake preceded installation of the store slot.
+    fn needs_pull(&self, revision: Option<MarketRevisions>, dirty: bool) -> bool {
         self.selected.connected
-            && (dirty
-                || previous.is_none_or(|old| {
-                    old.revision != self.revision || old.rows.is_empty() || !old.selected.connected
-                }))
+            && (dirty || self.revision != revision || self.rows.is_empty() || self.stale)
     }
 
-    /// Pull a books-only market on its own revisions. Empty views retry even without a new wake.
+    /// Retain the depth of a stalled provider for context, but never its action target.
+    fn install_depth(
+        &mut self,
+        rows: Vec<GridRow>,
+        revision: u64,
+        at_ms: i64,
+        now_ms: i64,
+        target: Option<OrderTarget>,
+    ) {
+        self.rows = rows;
+        self.book_rev = Some(revision);
+        self.stale = !book_fresh(at_ms, now_ms);
+        self.binding = target.filter(|_| !self.offline()).map(Rc::new);
+    }
+
+    /// Pull on changes or missing depth. Always reevaluate age and drop the previous binding
+    /// before a missing view or a stalled provider can leave an old price clickable.
     fn sample(
         &mut self,
         b: &Backend,
         source: &MarketDataSource,
         instrument: &Instrument,
         grid: Option<Grid>,
-        previous: Option<&Self>,
         dirty: bool,
     ) {
+        self.binding = None;
+        self.book_rev = None;
         let Some(market) = self.market().map(str::to_owned) else {
             return;
         };
         let core = self.selected.core;
         let revision = source.market_revisions(core, &market);
-        self.revision = revision;
-        if self.needs_pull(previous, dirty) {
+        if self.needs_pull(revision, dirty) {
             source.refresh_market(core, &market);
         }
+        self.revision = revision;
+        self.rows.clear();
+        self.stale = false;
         let (Some(grid), Some(tick), Some(revision)) =
             (grid, source.price_tick(core, &market), revision)
         else {
             return;
         };
-        let Some((book_rev, levels)) = read_levels(source, core, &market, grid, tick) else {
+        let Some((book_rev, at_ms, levels)) = read_levels(source, core, &market, grid, tick) else {
             return;
         };
         let rate = source.quote_usd_rate(core, &market);
-        self.rows = grid::align(&levels, tick, grid.tick, grid.rows(), rate);
-        self.book_rev = Some(book_rev);
-        self.binding = self
-            .target(b, instrument, grid, tick, revision)
-            .map(Rc::new);
+        self.install_depth(
+            grid::align(&levels, tick, grid.tick, grid.rows(), rate),
+            book_rev,
+            at_ms,
+            now_unix_ms_i64(),
+            self.target(b, instrument, grid, tick, revision),
+        );
     }
 }
 
-/// Copy only levels overlapping the visible band plus the rounding margin under the store lock.
+/// Copy the revision, update time and visible levels together under the same store lock.
 fn read_levels(
     source: &MarketDataSource,
     core: CoreId,
     market: &str,
     grid: Grid,
     tick: f64,
-) -> Option<(u64, Vec<BookLevel>)> {
+) -> Option<(u64, i64, Vec<BookLevel>)> {
     let rows = grid.rows();
     let margin = tick.max(grid.tick);
     let lo = (*rows.start() as f64 * grid.tick - margin) as f32;
     let hi = (*rows.end() as f64 * grid.tick + margin) as f32;
-    let (rev, points) = source.with_orderbook_view(core, market, |view| {
-        let (book, rev) = view?;
+    let (rev, at_ms, points) = source.with_timed_orderbook_view(core, market, |view| {
+        let (book, rev, at_ms) = view?;
         book.best_bid_ask()?;
         let mut points = Vec::new();
         book.collect_visible_depth(lo, hi, &mut points);
-        Some((rev, points))
+        Some((rev, at_ms, points))
     })?;
     let levels = points
         .into_iter()
@@ -615,7 +713,7 @@ fn read_levels(
             ask: point.is_ask,
         })
         .collect();
-    Some((rev, levels))
+    Some((rev, at_ms, levels))
 }
 
 /// A render never reads the backend or takes the source lock.
@@ -649,6 +747,26 @@ impl BooksViewModel {
         }
     }
 
+    /// Carry depth only across identical market bindings on the same instrument. The next
+    /// visible sample always derives a fresh action target from the new consumer facts.
+    pub(super) fn take_depth(&mut self, previous: &mut Self) {
+        self.grid = previous.grid;
+        for column in &mut self.columns {
+            if let Some(old) = previous
+                .columns
+                .iter_mut()
+                .find(|old| column.same_book(old))
+            {
+                column.rows = std::mem::take(&mut old.rows);
+                column.book_rev = old.book_rev;
+                column.stale = old.stale;
+                if old.selected.connected {
+                    column.revision = old.revision;
+                }
+            }
+        }
+    }
+
     /// The registry of desired pairs is independent of whether the tab may repaint.
     pub(super) fn desired(&self) -> HashSet<Pair> {
         self.columns
@@ -678,7 +796,7 @@ impl BooksViewModel {
         }
         let tick = source.price_tick(core, market)?;
         let revision = source.market_revisions(core, market)?;
-        source.with_orderbook_view(core, market, |view| view?.0.best_bid_ask())?;
+        fresh_midpoint(source, core, market, now_unix_ms_i64())?;
         column.target(b, instrument, grid, tick, revision)
     }
 
@@ -687,7 +805,6 @@ impl BooksViewModel {
         &mut self,
         b: &Backend,
         source: &MarketDataSource,
-        previous: &Self,
         last_grid: &mut Option<(Instrument, Grid)>,
         dirty: bool,
     ) {
@@ -695,31 +812,15 @@ impl BooksViewModel {
             *last_grid = None;
             return;
         };
+        let previous = self.grid;
         self.grid = chart_grid(b, source, instrument, last_grid.as_ref());
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
-            let old = previous.columns.iter().find(|old| {
-                previous.instrument.as_ref() == Some(instrument) && column.same_book(old)
-            });
-            if column.feedback == Feedback::Placed
-                && self.grid.map(|grid| grid.tick) == previous.grid.map(|grid| grid.tick)
-                && let Some(old) = old
-            {
-                column.confirmed_row = match old.feedback {
-                    Feedback::Placing(ticks) => Some(ticks),
-                    Feedback::Placed => old.confirmed_row,
-                    _ => None,
-                };
-            }
-            if !column.selected.connected
-                && self.grid == previous.grid
-                && let Some(old) = old
-            {
-                column.rows.clone_from(&old.rows);
-                column.book_rev = old.book_rev;
+            if !column.selected.connected && self.grid == previous {
+                column.binding = None;
                 continue;
             }
-            column.sample(b, source, instrument, self.grid, old, dirty);
+            column.sample(b, source, instrument, self.grid, dirty);
         }
     }
 
@@ -745,10 +846,11 @@ impl BooksViewModel {
         });
     }
 
-    /// Confirm only a new order on the selected consumer, and age feedback even on a quiet feed.
+    /// Derive feedback from the selected consumer's orders even on a hidden tab. The submitted
+    /// row belongs to its original price scale, independent of the last painted frame.
     pub(super) fn observe(
         &mut self,
-        b: &Backend,
+        store: &CoreStore,
         status: &mut HashMap<VenueKey, OrderStatus>,
         now: u64,
     ) {
@@ -758,17 +860,27 @@ impl BooksViewModel {
             };
             if state.is_locked()
                 && let Some(market) = column.market()
-                && let Some(data) = b.session.store().core(column.selected.core)
+                && let Some(data) = store.core(column.selected.core)
             {
                 state.observe(now, candidates(data, market));
             }
             state.tick(now);
+            column.confirmed_row = None;
             column.feedback = match state {
                 OrderStatus::Idle => Feedback::Idle,
                 OrderStatus::Placing {
                     row_price_ticks, ..
                 } => Feedback::Placing(*row_price_ticks),
-                OrderStatus::Placed { .. } => Feedback::Placed,
+                OrderStatus::Placed {
+                    row_price_ticks,
+                    grid_tick,
+                    ..
+                } => {
+                    if self.grid.is_none_or(|grid| grid.tick == *grid_tick) {
+                        column.confirmed_row = Some(*row_price_ticks);
+                    }
+                    Feedback::Placed
+                }
                 OrderStatus::NotPlaced { .. } => Feedback::NotPlaced,
             };
             column.feedback != Feedback::Idle
@@ -800,6 +912,7 @@ impl BooksViewModel {
                 .map(|data| data.orders_table_rev)
                 .hash(&mut sig);
             column.book_rev.hash(&mut sig);
+            column.stale.hash(&mut sig);
             column.feedback.hash(&mut sig);
             column.confirmed_row.hash(&mut sig);
             column
@@ -827,7 +940,8 @@ pub(super) fn known_uids(data: &CoreData, market: &str) -> HashSet<u64> {
         .collect()
 }
 
-/// Only a pending trigger or the entry price can confirm the corresponding order kind.
+/// The entry leg is buy_order for either position side. SellSet alone can also mean a spot
+/// disposal without an entry, so use actual entry execution for the price-improvement rule.
 fn candidates<'a>(data: &'a CoreData, market: &'a str) -> impl Iterator<Item = Candidate> + 'a {
     data.orders
         .iter()
@@ -837,6 +951,7 @@ fn candidates<'a>(data: &'a CoreData, market: &'a str) -> impl Iterator<Item = C
                 uid: row.uid,
                 short: row.is_short,
                 pending: row.pending,
+                entry_filled: row.fill_pct > 0.0,
                 price: if row.pending {
                     row.pending_cond?
                 } else {

@@ -1750,6 +1750,10 @@ fn rehome_auto_panel_leaves_pinned_and_unknown_names_unchanged() {
 
     assert_eq!(rehome_auto_panel(topology.clone(), "ChartTabs"), topology);
     assert_eq!(rehome_auto_panel(topology.clone(), "News"), topology);
+    assert_eq!(
+        rehome_auto_panel(topology.clone(), "ExchangeBooks"),
+        topology
+    );
 }
 
 /// Catches the rail's ⚙ popup flag outliving the rail. The popup disappears without reporting a

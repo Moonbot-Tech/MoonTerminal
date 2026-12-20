@@ -1,7 +1,7 @@
 //! Dock integration, timer-driven sampling and guarded press dispatch for exchange books.
 
 use gpui::*;
-use moon_core::config::Placement;
+use moon_core::config::{HotkeysConfig, Placement};
 use moon_core::session::CoreId;
 use moon_ui::{
     DockArea, MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _, Panel, PanelEvent,
@@ -14,7 +14,9 @@ use super::lifecycle::{OrderStatus, SentOrder};
 use super::view;
 use crate::display_text::flatten_lines;
 use crate::panels::chart::click_series::{ClickSeries, press_is_close_residue};
-use crate::panels::chart::{BookOrderSent, TradeMouseButton, placement_intent, send_book_order};
+use crate::panels::chart::{
+    BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, send_book_order,
+};
 use crate::persistence::{dock_persist, panel_meta};
 
 impl ExchangeBooksPanel {
@@ -26,7 +28,8 @@ impl ExchangeBooksPanel {
         dock_persist::panel_state_with_group(Self::NAME, group)
     }
 
-    /// Reconcile while hidden too. Only depth collection and painting depend on visibility.
+    /// Reconcile subscriptions on catalog and membership wakes even while hidden. A quiet
+    /// timer tick only ages feedback and samples visible depth, including its freshness.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
         let now = self.started.elapsed().as_millis() as u64;
@@ -36,33 +39,41 @@ impl ExchangeBooksPanel {
                 self.ledger.sync(b, Default::default());
                 self.click.reset();
                 self.last_press = None;
+                self.catalog_dirty = true;
                 self.market_dirty = true;
-                self.model.observe(b, &mut self.status, now);
+                self.model.observe(b.session.store(), &mut self.status, now);
                 return false;
             }
-            let source = b.session.market_source();
-            let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
-            model.retain_offline(&self.model);
-            self.ledger.sync(b, model.desired());
-            model.reconcile_feedback(&self.model, &mut self.status);
-            model.observe(b, &mut self.status, now);
-            if model.instrument != self.model.instrument {
-                self.click.reset();
-                self.last_press = None;
-                self.last_grid = None;
+            if self.catalog_dirty
+                || self
+                    .catalog
+                    .target_changed(b.main_chart_target_ref(&self.group))
+            {
+                let source = b.session.market_source();
+                let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
+                model.retain_offline(&self.model);
+                self.ledger.sync(b, model.desired());
+                model.reconcile_feedback(&self.model, &mut self.status);
+                if model.instrument != self.model.instrument {
+                    self.click.reset();
+                    self.last_press = None;
+                    self.last_grid = None;
+                } else {
+                    model.take_depth(&mut self.model);
+                }
+                self.model = model;
+                self.catalog_dirty = false;
             }
             if visible {
-                model.sample(
+                self.model.sample(
                     b,
-                    &source,
-                    &self.model,
+                    &b.session.market_source(),
                     &mut self.last_grid,
                     std::mem::take(&mut self.market_dirty),
                 );
             }
-            let notify = visible && self.gate.should_notify(model.signature(b), now as f64);
-            self.model = model;
-            notify
+            self.model.observe(b.session.store(), &mut self.status, now);
+            visible && self.gate.should_notify(self.model.signature(b), now as f64)
         });
         if notify {
             cx.notify();
@@ -85,7 +96,7 @@ impl ExchangeBooksPanel {
         else {
             return;
         };
-        if column.cores.len() < 2 || column.feedback != Feedback::Idle {
+        if column.cores.len() < 2 || column.feedback.locked() {
             return;
         }
         let b = self.backend.read(cx);
@@ -109,13 +120,14 @@ impl ExchangeBooksPanel {
                     .on_click(move |_, window: &mut Window, app: &mut App| {
                         window.close_context_menu(app);
                         let _ = panel.update(app, |this, cx| {
+                            this.catalog_dirty = true;
                             this.poll(cx);
                             if core == selected
                                 || this.model.instrument != instrument
                                 || !this.model.columns.iter().any(|c| {
                                     c.selected.venue == venue
                                         && c.selected.core == selected
-                                        && c.feedback == Feedback::Idle
+                                        && !c.feedback.locked()
                                         && c.cores.contains(&core)
                                 })
                             {
@@ -124,6 +136,7 @@ impl ExchangeBooksPanel {
                             this.picks.insert(venue.clone(), core);
                             this.click.reset();
                             this.last_press = None;
+                            this.catalog_dirty = true;
                             this.market_dirty = true;
                             this.poll(cx);
                             cx.notify();
@@ -193,8 +206,11 @@ impl ExchangeBooksPanel {
                 &mut b.last_chart_close,
             )?;
             let cfg = b.preview.as_ref().unwrap_or(&b.config);
-            let intent = placement_intent(&cfg.hotkeys, button, event.modifiers, clicks)?;
+            let intent = book_placement(&cfg.hotkeys, button, event.modifiers, clicks)?;
             let source = b.session.market_source();
+            // Dispatch reads current facts even before their observer fires. Reconcile this
+            // uncached result on the next poll even if the previous binding is now invalid.
+            self.catalog_dirty = true;
             let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
             let current = live.current_target(b, &source, self.last_grid.as_ref(), binding);
             let core = target.core;
@@ -234,6 +250,7 @@ impl ExchangeBooksPanel {
                         pending,
                         price,
                         col_tick: target.col_tick,
+                        grid_tick: target.grid_tick,
                     },
                     self.started.elapsed().as_millis() as u64,
                     known,
@@ -261,6 +278,24 @@ impl ExchangeBooksPanel {
         }
         cx.stop_propagation();
     }
+}
+
+/// The chart's action layer owns a bound gesture even when there is no chart to act on here.
+pub(super) fn book_placement(
+    hotkeys: &HotkeysConfig,
+    button: TradeMouseButton,
+    modifiers: Modifiers,
+    clicks: usize,
+) -> Option<Placement> {
+    if hotkeys
+        .action_for_gesture(|binding| {
+            ChartPanel::gesture_matches(binding, button, modifiers, clicks)
+        })
+        .is_some()
+    {
+        return None;
+    }
+    placement_intent(hotkeys, button, modifiers, clicks)
 }
 
 /// A window-wide second click must not extend a press on a different market or row.
@@ -301,6 +336,7 @@ impl Panel for ExchangeBooksPanel {
     /// A hidden tab owes one fresh snapshot on return.
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         if self.gate.set_active(active) {
+            self.catalog_dirty = true;
             self.market_dirty = true;
             self.poll(cx);
             cx.notify();

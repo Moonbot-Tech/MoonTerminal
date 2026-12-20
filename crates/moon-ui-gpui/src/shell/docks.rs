@@ -28,24 +28,9 @@ pub(super) const CLASSIC_PANEL_EXTENT: f32 = 220.0;
 /// Stable dock name of the chart host that stays visible beside an on-demand panel.
 pub(crate) const CHART_SIBLING: &str = "ChartTabs";
 
-/// A registry entry without a default tab lives only until the user closes it.
-fn on_demand(home_order: Option<u8>) -> bool {
-    home_order.is_none()
-}
-
 /// One registry lookup governs opening beside charts and permanent removal on close.
 pub(super) fn on_demand_panel(name: &str) -> Option<&'static registry::DockPanelKind> {
-    registry::find(name).filter(|kind| on_demand(kind.home_order))
-}
-
-/// Only registered on-demand panels open and repin in the chart row.
-pub(crate) fn opens_beside_charts(name: &str) -> bool {
-    on_demand_panel(name).is_some()
-}
-
-/// Closing a panel with no home must release its resources instead of rebuilding it.
-pub(crate) fn closes_for_good(name: &str) -> bool {
-    on_demand_panel(name).is_some()
+    registry::find(name).filter(|kind| kind.home_order.is_none())
 }
 
 /// How a group should handle a request without duplicating an existing instance.
@@ -497,7 +482,7 @@ impl Shell {
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 let _ = shell.update(app, |this, cx| {
-                    if closes_for_good(&panel_name) {
+                    if on_demand_panel(&panel_name).is_some() {
                         this.dock.update(cx, |dock, cx| {
                             dock.remove_panel_by_name(&panel_name, window, cx);
                         });
@@ -812,7 +797,7 @@ fn restore_panel_to_home_tabs(
         dock_log(&format!("[dock] restore {key}: build_panel returned none"));
         return false;
     };
-    if opens_beside_charts(panel_name) {
+    if on_demand_panel(panel_name).is_some() {
         dock.update(app, |area, cx| {
             area.remove_panel_by_name(panel_name, window, cx);
         });

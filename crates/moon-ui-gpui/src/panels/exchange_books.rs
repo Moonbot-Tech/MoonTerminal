@@ -41,6 +41,7 @@ pub struct ExchangeBooksPanel {
     last_grid: Option<(Instrument, Grid)>,
     model: BooksViewModel,
     started: Instant,
+    catalog_dirty: bool,
     market_dirty: bool,
 }
 
@@ -68,11 +69,16 @@ impl ExchangeBooksPanel {
             last_grid: None,
             model: BooksViewModel::default(),
             started: Instant::now(),
+            catalog_dirty: true,
             market_dirty: true,
         };
+        // Account readiness, order sizes and core ordering can change independently of prices.
+        cx.observe(&backend, |this, _, _| this.catalog_dirty = true)
+            .detach();
         let workspace = backend.read(cx).workspace_revision();
         cx.observe(&workspace, |this, _, cx| {
             this.catalog.invalidate();
+            this.catalog_dirty = true;
             this.poll(cx);
         })
         .detach();
@@ -80,6 +86,7 @@ impl ExchangeBooksPanel {
         cx.observe(&catalog, |this, _, _| {
             // Routing may change even if the provider's catalog count stays still.
             this.catalog.invalidate();
+            this.catalog_dirty = true;
             this.market_dirty = true;
         })
         .detach();

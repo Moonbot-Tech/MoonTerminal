@@ -13,26 +13,45 @@ pub(crate) struct SentOrder {
     pub(crate) pending: bool,
     pub(crate) price: f64,
     pub(crate) col_tick: f64,
+    /// The chart tick identifies the row even if the chart changes precision before confirmation.
+    pub(crate) grid_tick: f64,
 }
 
-/// The caller supplies the limit price or pending trigger for the selected core and market.
+/// A working limit, observed entry fill or pending trigger on the selected core and market.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Candidate {
     pub(crate) uid: u64,
     pub(crate) short: bool,
     pub(crate) pending: bool,
+    pub(crate) entry_filled: bool,
     pub(crate) price: f64,
 }
 
 impl SentOrder {
-    /// Allow a half-tick discrepancy plus the floating-point error at the submitted price.
+    /// Working prices and triggers must match the submitted tick. A filled entry reports the
+    /// mean execution price, which can improve on the limit in the order's direction.
     fn matches(self, candidate: Candidate) -> bool {
-        let tolerance = self.col_tick * 0.5 + f64::EPSILON * self.price.abs();
-        candidate.short == self.side_short
-            && candidate.pending == self.pending
-            && self.col_tick > 0.0
-            && tolerance.is_finite()
-            && (candidate.price - self.price).abs() <= tolerance
+        if candidate.short != self.side_short
+            || candidate.pending != self.pending
+            || !self.col_tick.is_finite()
+            || self.col_tick <= 0.0
+            || !self.price.is_finite()
+            || self.price <= 0.0
+            || !candidate.price.is_finite()
+            || candidate.price <= 0.0
+        {
+            return false;
+        }
+        let roundoff = f64::EPSILON * self.price;
+        let delta = candidate.price - self.price;
+        if self.pending || !candidate.entry_filled {
+            return delta.abs() <= self.col_tick * 0.5 + roundoff;
+        }
+        if self.side_short {
+            delta >= -roundoff
+        } else {
+            delta <= roundoff
+        }
     }
 }
 
@@ -49,6 +68,8 @@ pub(crate) enum OrderStatus {
     },
     Placed {
         at_ms: u64,
+        row_price_ticks: i64,
+        grid_tick: f64,
     },
     NotPlaced {
         at_ms: u64,
@@ -77,28 +98,35 @@ impl OrderStatus {
         true
     }
 
-    /// Any new matching order confirms placement. Multiple matches are indistinguishable
-    /// because the core supplies no per-order reply.
+    /// Only one distinct matching new UID can confirm. Re-evaluate ambiguity on each snapshot
+    /// until it clears or the original deadline expires.
     pub(crate) fn observe(&mut self, now: u64, candidates: impl IntoIterator<Item = Candidate>) {
         match self {
             Self::Placing {
+                row_price_ticks,
                 since_ms,
                 known,
                 sent,
-                ..
             } => {
                 let elapsed = now.saturating_sub(*since_ms);
+                let mut matches = candidates
+                    .into_iter()
+                    .filter(|candidate| !known.contains(&candidate.uid) && sent.matches(*candidate))
+                    .map(|candidate| candidate.uid);
                 if elapsed <= PLACE_TIMEOUT_MS
-                    && candidates
-                        .into_iter()
-                        .any(|candidate| !known.contains(&candidate.uid) && sent.matches(candidate))
+                    && let Some(uid) = matches.next()
+                    && matches.all(|other| other == uid)
                 {
-                    *self = Self::Placed { at_ms: now };
+                    *self = Self::Placed {
+                        at_ms: now,
+                        row_price_ticks: *row_price_ticks,
+                        grid_tick: sent.grid_tick,
+                    };
                 } else if elapsed >= PLACE_TIMEOUT_MS {
                     *self = Self::NotPlaced { at_ms: now };
                 }
             }
-            Self::Placed { at_ms } | Self::NotPlaced { at_ms }
+            Self::Placed { at_ms, .. } | Self::NotPlaced { at_ms }
                 if now.saturating_sub(*at_ms) >= STATUS_TTL_MS =>
             {
                 self.reset();

@@ -7,26 +7,25 @@ use moon_core::config::WorkspaceMode::{AutoTrading, Classic};
 use moon_ui::{DockArea, DockItem, MoonDockPanel, PanelView};
 
 use super::{
-    OpenAction, Shell, closes_for_good, dock_placement_key_belongs_to, insert_beside_charts,
-    on_demand, open_action, open_dock_panel, opens_beside_charts, tree_outline,
+    OpenAction, Shell, dock_placement_key_belongs_to, insert_beside_charts, on_demand_panel,
+    open_action, open_dock_panel, tree_outline,
 };
 
 /// Home tabs must still re-home on close, and an unknown name must never create a panel.
 #[test]
 fn only_registered_panels_without_a_home_open_beside_charts_and_close_for_good() {
-    assert!(on_demand(None));
-    assert!(!on_demand(Some(0)));
-    assert!(opens_beside_charts("ExchangeBooks"));
-    assert!(closes_for_good("ExchangeBooks"));
-    assert!(!opens_beside_charts("Orders"));
-    assert!(!closes_for_good("Orders"));
+    assert!(on_demand_panel("ExchangeBooks").is_some());
+    assert!(on_demand_panel("Orders").is_none());
     for kind in crate::panels::registry::DOCK_PANELS {
         let expected = kind.home_order.is_none();
-        assert_eq!(opens_beside_charts(kind.name), expected, "{}", kind.name);
-        assert_eq!(closes_for_good(kind.name), expected, "{}", kind.name);
+        assert_eq!(
+            on_demand_panel(kind.name).is_some(),
+            expected,
+            "{}",
+            kind.name
+        );
     }
-    assert!(!opens_beside_charts("Unknown"));
-    assert!(!closes_for_good("Unknown"));
+    assert!(on_demand_panel("Unknown").is_none());
 }
 
 /// Re-homing a closed book would recreate its subscriptions. Repinning must keep Main visible.
@@ -44,30 +43,19 @@ fn on_demand_close_precedes_rehome_and_repin_uses_the_chart_split() {
         .and_then(|(_, tail)| tail.split_once("\n    }"))
         .expect("Auto close handler")
         .0;
-    for (body, fallback, remove) in [
-        (
-            classic,
-            "restore_panel_in_workspace(",
-            "remove_panel_by_name(",
-        ),
-        (
-            auto,
-            "if self.applied_workspace_mode",
-            "defer_restore_closed_panel(",
-        ),
-    ] {
-        let before = body.split_once(fallback).expect("ordinary close path").0;
-        let guard = before
-            .split_once("closes_for_good(")
-            .expect("close guard")
-            .1;
-        let branch = guard.split_once("return;").expect("early return").0;
-        assert!(branch.contains(remove), "close must delegate or remove");
-    }
+    let remove = classic
+        .split_once("restore_panel_in_workspace(")
+        .and_then(|(before, _)| before.split_once("on_demand_panel(&panel_name).is_some()"))
+        .and_then(|(_, branch)| branch.split_once("return;"))
+        .expect("on-demand close must return before ordinary re-home")
+        .0;
+    assert!(remove.contains("remove_panel_by_name("));
+    assert!(auto.contains("rehome_auto_panel("));
+    assert!(!auto.contains("defer_restore_closed_panel("));
     let repin = docks
         .split_once("fn restore_panel_to_home_tabs(")
         .and_then(|(_, tail)| tail.split_once("\n}"))
-        .and_then(|(body, _)| body.split_once("if opens_beside_charts("))
+        .and_then(|(body, _)| body.split_once("if on_demand_panel(panel_name).is_some()"))
         .and_then(|(_, tail)| tail.split_once("return true;"))
         .expect("repin must handle on-demand panels separately")
         .0;

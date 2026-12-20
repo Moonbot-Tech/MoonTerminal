@@ -10,22 +10,17 @@
 /// (`manual_quote_guard_runs_before_any_terms_are_resolved`).
 #[test]
 fn manual_quote_guard_covers_every_order_opening_route() {
-    /// Stop at this function's closing brace so a later route cannot satisfy its checks.
+    /// Only the closing line at the function's indentation ends this route. Braces inside
+    /// comments, formatting strings or nested blocks must not admit another route's guard.
     fn body<'a>(source: &'a str, signature: &str) -> &'a str {
-        let (_, tail) = source.split_once(signature).expect("order route");
-        let (_, block) = tail.split_once('{').expect("route body");
-        let mut depth = 1;
-        for (index, ch) in block.char_indices() {
-            match ch {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => continue,
-            }
-            if depth == 0 {
-                return &block[..index];
-            }
-        }
-        panic!("unterminated {signature}");
+        let (head, tail) = source.split_once(signature).expect("order route");
+        let line = head.rsplit('\n').next().unwrap_or_default();
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let end = format!("\n{indent}}}");
+        tail.split_once('{')
+            .and_then(|(_, block)| block.split_once(end.as_str()))
+            .unwrap_or_else(|| panic!("unterminated {signature}"))
+            .0
     }
 
     let chart = include_str!("../../panels/chart/trade.rs");

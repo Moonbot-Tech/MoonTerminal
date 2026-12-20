@@ -8,6 +8,7 @@ const LIMIT: SentOrder = SentOrder {
     pending: false,
     price: 1.23,
     col_tick: 0.01,
+    grid_tick: 0.01,
 };
 
 /// A matching limit with an independently assigned core UID.
@@ -16,7 +17,17 @@ fn candidate(uid: u64) -> Candidate {
         uid,
         short: false,
         pending: false,
+        entry_filled: false,
         price: 1.23,
+    }
+}
+
+/// A result for the 1.23 row must keep its original grid coordinate throughout the feedback TTL.
+fn placed(at_ms: u64) -> OrderStatus {
+    OrderStatus::Placed {
+        at_ms,
+        row_price_ticks: 123,
+        grid_tick: 0.01,
     }
 }
 
@@ -44,10 +55,10 @@ fn new_uid_unlocks_and_shows_the_result_for_thirty_seconds() {
     let mut status = OrderStatus::Idle;
     status.begin(123, LIMIT, 100, [7]);
     status.observe(200, [candidate((1_u64 << 32) + 7)]);
-    assert_eq!(status, OrderStatus::Placed { at_ms: 200 });
+    assert_eq!(status, placed(200));
     assert_eq!(status.placing_price(), None);
     status.tick(30_199);
-    assert_eq!(status, OrderStatus::Placed { at_ms: 200 });
+    assert_eq!(status, placed(200));
     status.tick(30_200);
     assert_eq!(status, OrderStatus::Idle);
 }
@@ -58,7 +69,7 @@ fn deadline_is_inclusive_for_new_orders() {
     let mut status = OrderStatus::Idle;
     status.begin(123, LIMIT, 0, []);
     status.observe(35_000, [candidate(1)]);
-    assert_eq!(status, OrderStatus::Placed { at_ms: 35_000 });
+    assert_eq!(status, placed(35_000));
     assert!(status.begin(456, LIMIT, 36_000, [1]));
     assert_eq!(status.placing_price(), Some(456));
     status.observe(71_001, [candidate(1), candidate(2)]);
@@ -110,7 +121,7 @@ fn confirmation_requires_a_new_uid_and_matching_side_and_price() {
             ..candidate(10)
         }],
     );
-    assert_eq!(status, OrderStatus::Placed { at_ms: 4 });
+    assert_eq!(status, placed(4));
 }
 
 /// A new order at an adjacent price or of the opposite kind must not unlock a column.
@@ -143,29 +154,100 @@ fn rejects_the_other_order_kind_and_a_whole_tick_away() {
                 ..candidate(3)
             }],
         );
-        assert_eq!(status, OrderStatus::Placed { at_ms: 3 });
+        assert_eq!(status, placed(3));
     }
 }
 
-/// Requiring a unique match would time out indistinguishable pending orders at the same trigger.
+/// A marketable limit can fill across several ticks, but a working order, worse fill or
+/// pending trigger at a different price cannot establish that this click succeeded.
 #[test]
-fn multiple_matching_short_triggers_confirm_the_placement() {
+fn only_actual_entry_fills_can_improve_on_the_limit() {
+    for (short, better, worse) in [(false, 100.0, 100.1), (true, 100.1, 100.0)] {
+        let sent = SentOrder {
+            side_short: short,
+            price: 100.05,
+            ..LIMIT
+        };
+        let mut status = OrderStatus::Idle;
+        status.begin(10_005, sent, 0, []);
+        let fill = |price| Candidate {
+            short,
+            entry_filled: true,
+            price,
+            ..candidate(1)
+        };
+        let worse_average = if short { 100.049 } else { 100.051 };
+        for price in [0.0, f64::NAN, f64::INFINITY, worse, worse_average] {
+            status.observe(1, [fill(price)]);
+            assert!(status.is_locked());
+        }
+        status.observe(
+            2,
+            [Candidate {
+                entry_filled: false,
+                ..fill(better)
+            }],
+        );
+        assert!(status.is_locked());
+        status.observe(3, [fill(better)]);
+        assert!(matches!(status, OrderStatus::Placed { at_ms: 3, .. }));
+        status.begin(
+            10_005,
+            SentOrder {
+                pending: true,
+                ..sent
+            },
+            4,
+            [],
+        );
+        status.observe(
+            5,
+            [Candidate {
+                pending: true,
+                ..fill(better)
+            }],
+        );
+        assert!(status.is_locked());
+    }
+}
+
+/// Two different new UIDs must keep the original deadline. Duplicate views of one UID
+/// and pre-existing orders must not count as competing confirmations.
+#[test]
+fn ambiguous_matches_lock_until_unique_or_timeout() {
     let sent = SentOrder {
         side_short: true,
         pending: true,
         price: 2.50,
         col_tick: 0.02,
+        grid_tick: 0.05,
     };
     let mut status = OrderStatus::Idle;
-    status.begin(50, sent, 0, []);
+    status.begin(50, sent, 0, [7]);
     let trigger = |uid| Candidate {
         uid,
         short: true,
         pending: true,
+        entry_filled: false,
         price: 2.50,
     };
     status.observe(100, [trigger(1), trigger(2)]);
-    assert_eq!(status, OrderStatus::Placed { at_ms: 100 });
+    assert!(status.is_locked());
+    assert!(!status.begin(51, sent, 200, []));
+    let mut stuck = status.clone();
+    stuck.observe(34_999, [trigger(1), trigger(2), trigger(3)]);
+    assert!(stuck.is_locked());
+    stuck.observe(35_000, [trigger(1), trigger(2)]);
+    assert_eq!(stuck, OrderStatus::NotPlaced { at_ms: 35_000 });
+    status.observe(300, [trigger(7), trigger(2), trigger(2)]);
+    assert_eq!(
+        status,
+        OrderStatus::Placed {
+            at_ms: 300,
+            row_price_ticks: 50,
+            grid_tick: 0.05,
+        }
+    );
 }
 
 /// Without timer-driven transitions a quiet book would leave a pending column locked forever.

@@ -168,6 +168,14 @@ fn model(case: Case) -> BooksViewModel {
     for (index, column) in columns.iter_mut().enumerate() {
         if matches!(column.selected.listing, Listing::Listed { .. }) {
             column.rows = levels(index, grid);
+            if case == Case::Many {
+                let tick = if index == 2 {
+                    2.0 * grid.tick
+                } else {
+                    grid.tick
+                };
+                column.bind_fixture(&instrument, grid, tick);
+            }
         }
     }
     let first = columns.first_mut().expect("fixture has another exchange");
@@ -194,6 +202,7 @@ fn model(case: Case) -> BooksViewModel {
 struct Probe {
     books: BooksViewModel,
     scroll: ScrollHandle,
+    pressed: Rc<Cell<Option<(CoreId, i64)>>>,
     picked: Rc<Cell<Option<CoreId>>>,
     connect: Rc<Cell<bool>>,
 }
@@ -204,6 +213,7 @@ impl Probe {
         Self {
             books: model(case),
             scroll: ScrollHandle::new(),
+            pressed: Rc::default(),
             picked: Rc::default(),
             connect: Rc::default(),
         }
@@ -213,12 +223,13 @@ impl Probe {
 impl Render for Probe {
     /// Keep synthetic input isolated from all live handlers.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pressed = self.pressed.clone();
         let picked = self.picked.clone();
         let connect = self.connect.clone();
         view::books(
             &self.books,
             &self.scroll,
-            |_, _, _, _| {},
+            move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
             move |core, _, _, _| picked.set(Some(core)),
             move |_, _, _| connect.set(true),
             window,
@@ -275,18 +286,32 @@ fn check_header(visual: &mut VisualTestContext, column: Bounds<Pixels>, ids: [&'
     assert!(title.bottom() <= detail.origin.y, "header lines overlap");
 }
 
-/// The outer dock can shrink to 112px. Its clip must cut off the strip instead of compressing
-/// the price rail or letting the first exchange cover it.
-fn check_short_host(visual: &mut VisualTestContext, rail: Bounds<Pixels>) {
+/// Below the rail plus two books, clip fixed-width books. At 112px even the longest rail
+/// must leave a visible strip, but that fraction of an exchange cannot accept an order.
+fn check_short_host(
+    visual: &mut VisualTestContext,
+    rail: Bounds<Pixels>,
+    pressed: &Cell<Option<(CoreId, i64)>>,
+) {
     visual.simulate_resize(size(px(112.0), px(220.0)));
     draw(visual);
     let root = bounds(visual, "books-root");
     let narrow = bounds(visual, "books-prices");
     let first = bounds(visual, "books-col-2");
     assert_eq!(root.size.width, px(112.0));
-    assert_eq!(narrow.size.width, rail.size.width);
-    assert!(first.origin.x >= narrow.right() && first.right() > root.right());
+    let strip = bounds(visual, "books-strip");
+    assert!(narrow.size.width <= rail.size.width);
+    assert_eq!(narrow.origin.x, rail.origin.x);
+    assert!(strip.size.width >= px(20.0));
+    assert_eq!(strip.right(), root.right());
+    assert_eq!(strip.origin.x, narrow.right());
+    assert_eq!(first.origin.x, narrow.right());
+    assert!(first.right() > root.right());
     assert_eq!(first.size.width, px(132.0));
+    let y = bounds(visual, "books-row-2-626").center().y;
+    assert!(y > bounds(visual, "books-head-2").bottom() && y < strip.bottom());
+    visual.simulate_click(point(strip.center().x, y), Modifiers::default());
+    assert_eq!(pressed.take(), None, "clipped book accepted an order");
 }
 
 /// Draw both the moving content and the overlay that consumes its measured scroll range.
@@ -424,11 +449,11 @@ fn check_rows(visual: &mut VisualTestContext, case: Case) {
 /// Confirm the actual second-line content and click the real picker, not its parent column.
 fn check_detail(visual: &mut VisualTestContext, case: Case, picked: &Cell<Option<CoreId>>) {
     let detail = bounds(visual, "books-detail-2");
-    if matches!(case, Case::Placed | Case::Timeout) {
-        let text = if case == Case::Placed {
-            t!("exchange_books.placed")
-        } else {
-            t!("exchange_books.not_placed")
+    if matches!(case, Case::Placing | Case::Placed | Case::Timeout) {
+        let text = match case {
+            Case::Placing => t!("exchange_books.placing"),
+            Case::Placed => t!("exchange_books.placed"),
+            _ => t!("exchange_books.not_placed"),
         };
         inside(detail, fits(visual, "books-status-2", &text, 10.0, false));
         assert!(visual.debug_bounds("books-name-2").is_none());
@@ -469,6 +494,7 @@ fn check_scroll(
     case: Case,
     scroll: &ScrollHandle,
     rail: Bounds<Pixels>,
+    pressed: &Cell<Option<(CoreId, i64)>>,
 ) {
     let strip = bounds(visual, "books-strip");
     let max = scroll.max_offset().x;
@@ -484,6 +510,23 @@ fn check_scroll(
     );
     if columns == 2 {
         return;
+    }
+    if case == Case::Many {
+        let row = bounds(visual, "books-row-2-626");
+        visual.simulate_click(row.center(), Modifiers::default());
+        assert_eq!(pressed.take(), Some((2, 626)));
+        scroll.set_offset(point(-px(66.0), px(0.0)));
+        draw(visual);
+        // The middle book is still wholly visible. Both flanking halves show depth at
+        // this same tradable tick, so rejecting every press would fail the middle case.
+        for (x, expected) in [
+            (strip.origin.x + px(20.0), None),
+            (strip.center().x, Some((3, 626))),
+            (strip.right() - px(20.0), None),
+        ] {
+            visual.simulate_click(point(x, row.center().y), Modifiers::default());
+            assert_eq!(pressed.take(), expected, "at {x:?}");
+        }
     }
     scroll.set_offset(point(-px(132.0), px(0.0)));
     draw(visual);
@@ -532,13 +575,14 @@ fn check_scroll(
         assert_eq!(last.right(), strip.right());
         inside(last, bounds(visual, "books-name-7"));
         scroll.set_offset(point(px(0.0), px(0.0)));
-        check_short_host(visual, rail);
+        check_short_host(visual, rail, pressed);
     }
 }
 
 /// A full frame at the measured lower bound must show the entire rail and two whole books.
 fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
     let probe = Probe::new(case);
+    let pressed = probe.pressed.clone();
     let picked = probe.picked.clone();
     let connect = probe.connect.clone();
     let scroll = probe.scroll.clone();
@@ -583,9 +627,93 @@ fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
         );
         check_rows(visual, case);
         check_detail(visual, case, &picked);
-        check_scroll(visual, case, &scroll, rail);
+        check_scroll(visual, case, &scroll, rail, &pressed);
     }
     visual.update(|window, _| window.remove_window());
+}
+
+/// A valid large preset must leave room for both the core chooser and the entire amount.
+fn check_long_override(cx: &mut TestAppContext) {
+    let mut probe = Probe::new(Case::Many);
+    probe.books.columns[0].selected.size_usdt = Some(88_888.888_888_88);
+    let picked = probe.picked.clone();
+    let window = cx.open_window(size(px(480.0), px(HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let first = bounds(visual, "books-col-2");
+    inside(bounds(visual, "books-strip"), first);
+    let name = bounds(visual, "books-name-2");
+    let amount = fits(
+        visual,
+        "books-suffix-2",
+        "· 88888.88888888 USDT",
+        10.0,
+        false,
+    );
+    inside(first, name);
+    inside(first, amount);
+    assert!(name.size.width >= px(56.0) && name.right() <= amount.origin.x);
+    assert_eq!(first.right(), bounds(visual, "books-col-3").origin.x);
+    visual.simulate_click(name.center(), Modifiers::default());
+    assert_eq!(picked.take(), Some(2));
+    visual.update(|window, _| window.remove_window());
+}
+
+/// Recenter past the pending tick in a short dock. The status survives alongside an
+/// independent connection warning and the menu becomes available on either final outcome.
+fn check_result_header(cx: &mut TestAppContext) {
+    for (feedback, message, picker) in [
+        (Feedback::Placing(616), t!("exchange_books.placing"), None),
+        (Feedback::Placed, t!("exchange_books.placed"), Some(2)),
+        (
+            Feedback::NotPlaced,
+            t!("exchange_books.not_placed"),
+            Some(2),
+        ),
+    ] {
+        let mut probe = Probe::new(Case::Many);
+        let instrument = probe.books.instrument.as_ref().expect("chart");
+        let old = probe.books.grid.expect("initial grid");
+        assert!(old.rows().contains(&616));
+        let grid = Grid::resolve(
+            instrument,
+            Some(&(instrument.clone(), old)),
+            None,
+            Some(0.0635),
+        )
+        .expect("recentered grid");
+        assert!(!grid.rows().contains(&616));
+        probe.books.grid = Some(grid);
+        for (index, column) in probe.books.columns.iter_mut().enumerate() {
+            column.rows = levels(index, grid);
+        }
+        let first = &mut probe.books.columns[0];
+        first.feedback = feedback;
+        first.selected.connected = false;
+        let picked = probe.picked.clone();
+        let window = cx.open_window(size(px(420.0), px(85.0)), |_, _| probe);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        draw(visual);
+        let header = bounds(visual, "books-head-2");
+        let title = bounds(visual, "books-title-2");
+        let offline = fits(
+            visual,
+            "books-offline-2",
+            &t!("exchange_books.offline"),
+            10.0,
+            false,
+        );
+        let status = fits(visual, "books-status-2", &message, 10.0, false);
+        inside(bounds(visual, "books-root"), header);
+        inside(header, title);
+        inside(header, offline);
+        inside(header, status);
+        assert!(title.right() <= offline.origin.x && offline.bottom() <= status.origin.y);
+        assert!(visual.debug_bounds("books-placing").is_none());
+        visual.simulate_click(status.center(), Modifiers::default());
+        assert_eq!(picked.take(), picker, "{feedback:?}");
+        visual.update(|window, _| window.remove_window());
+    }
 }
 
 /// A rail sized only from its titles would cut off the leading digits of a precise price.
@@ -646,6 +774,8 @@ fn run_layout() {
                 check_case(&mut cx, case, width, &order);
             }
             check_wide_price(&mut cx);
+            check_long_override(&mut cx);
+            check_result_header(&mut cx);
         }
     }
     cx.quit();

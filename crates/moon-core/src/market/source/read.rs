@@ -1627,6 +1627,19 @@ impl MarketDataSource {
         market: &str,
         f: impl FnOnce(Option<(&OrderBookModel, u64)>) -> R,
     ) -> R {
+        self.with_timed_orderbook_view(core, market, |view| {
+            f(view.map(|(book, revision, _)| (book, revision)))
+        })
+    }
+
+    /// Read the routed book, its revision and the UTC millisecond timestamp of its last update
+    /// under one store guard. Zero means no depth snapshot has arrived for this view.
+    pub fn with_timed_orderbook_view<R>(
+        &self,
+        core: CoreId,
+        market: &str,
+        f: impl FnOnce(Option<(&OrderBookModel, u64, i64)>) -> R,
+    ) -> R {
         let (provider, store) = {
             let inner = self.inner.read().expect("market source poisoned");
             (inner.market_provider(core, market), inner.store.clone())
@@ -1634,7 +1647,7 @@ impl MarketDataSource {
         let store = store.read().expect("market store poisoned");
         f(provider
             .and_then(|p| store.view(p, market))
-            .map(|view| (&view.book, view.book_rev)))
+            .map(|view| (&view.book, view.book_rev, view.book_at_ms)))
     }
 }
 

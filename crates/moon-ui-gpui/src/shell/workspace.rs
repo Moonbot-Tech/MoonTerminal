@@ -312,7 +312,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Remove on-demand panels or re-home ordinary Auto panels through the topology setter.
+    /// Re-home Auto panels through the topology setter. Classic-only panels have no Auto slot.
     ///
     /// `set_auto_dock_topology` unlocks an authority locked by an unreadable `auto_dock.json`
     /// as well as marking it dirty; a close click is a user edit, so it must not go through
@@ -325,10 +325,6 @@ impl Shell {
     /// Returns:
     ///     Nothing; Classic mode, ineligible names, and an already-home panel are no-ops.
     pub(super) fn rehome_auto_panel_from_user(&mut self, panel_name: &str, cx: &mut Context<Self>) {
-        if super::docks::closes_for_good(panel_name) {
-            self.defer_restore_closed_panel(panel_name.to_owned(), cx);
-            return;
-        }
         if self.applied_workspace_mode != WorkspaceMode::AutoTrading {
             return;
         }

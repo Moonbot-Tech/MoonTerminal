@@ -1063,7 +1063,7 @@ fn appearance_body(
                 ),
                 row(
                     "iface-open-books",
-                    t!("iface.grp.book").to_string(),
+                    t!("dock.tab.exchange_books").to_string(),
                     t!("iface.open_exchange_books_hint").to_string(),
                     None,
                     parts.open_books,

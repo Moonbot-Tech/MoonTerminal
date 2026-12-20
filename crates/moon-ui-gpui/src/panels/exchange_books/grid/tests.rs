@@ -60,15 +60,17 @@ fn coarse_ticks_preserve_blanks_and_clickable_spread() {
     }
 }
 
-/// A float floor or ceil at a decimal boundary can send a click to an adjacent price.
+/// A float floor or ceil at a decimal boundary can send a click past the closest passive tick.
 #[test]
-fn passive_prices_must_round_trip_to_the_clicked_row() {
+fn passive_prices_use_the_closest_valid_exchange_tick() {
     for short in [false, true] {
         assert_eq!(passive_price(1234, 0.0001, 0.00001, short), Some(0.1234));
         assert_eq!(passive_price(1230, 0.0001, 0.001, short), Some(0.123));
         assert_eq!(passive_price(1231, 0.0001, 0.001, short), None);
-        // 0.10 is between 0.09 and 0.12. Rounding either way leaves the clicked row.
-        assert_eq!(passive_price(1, 0.1, 0.03, short), None);
+        assert_eq!(
+            passive_price(1, 0.1, 0.03, short),
+            Some(if short { 0.12 } else { 0.09 })
+        );
     }
 }
 
@@ -95,17 +97,20 @@ fn incompatible_grids_only_share_exact_multiples() {
     );
 }
 
-/// Finer ticks can contribute volume even when both passive prices leave the displayed row.
+/// Bucketing the rounded order as depth would lock a summed row and an empty spread alike.
 #[test]
-fn non_divisible_ticks_offer_only_orders_that_stay_on_the_row() {
-    let fine = align(&[bid(1.06)], 0.02, 0.05, 20..=22, Some(1.0));
+fn non_divisible_finer_ticks_round_passively_on_volume_and_spread_rows() {
+    let fine = align(&[bid(1.06), bid(1.08)], 0.02, 0.05, 20..=22, Some(1.0));
     assert_eq!(fine[1].price_ticks, 21);
-    assert_eq!(fine[1].bid_value, 1.06);
-    assert!(!fine[1].buy && !fine[1].sell);
+    assert_eq!(fine[1].bid_value, 2.14);
+    assert!(fine[1].buy && fine[1].sell);
+    let spread = align(&[], 0.02, 0.05, 21..=21, Some(1.0));
+    assert!(spread[0].buy && spread[0].sell);
+    assert_eq!(passive_price(21, 0.05, 0.02, false), Some(1.04));
+    assert_eq!(passive_price(21, 0.05, 0.02, true), Some(1.06));
     for short in [false, true] {
         assert_eq!(passive_price(20, 0.05, 0.02, short), Some(1.0));
-        // A 1.04 bid maps to 1.00 and a 1.06 ask maps to 1.10.
-        assert_eq!(passive_price(21, 0.05, 0.02, short), None);
+        assert_eq!(passive_price(21, 0.02, 0.05, short), None);
     }
 
     let coarse = align(&[], 0.05, 0.02, 50..=55, None);
