@@ -178,7 +178,7 @@ const WEIGHT_WINDOW: Duration = Duration::from_secs(60);
 /// Documented `REQUEST_WEIGHT` per minute for the Binance hosts this replay calls.
 ///
 /// Read from each host's `exchangeInfo` on 2026-09-26: `fapi` and `dapi` both publish 2 400,
-/// and `data-api.binance.vision` publishes 6 000. Other venues are not weight-budgeted here.
+/// and `data-api.binance.vision` publishes 6 000. Only these hosts report Binance weight headers.
 ///
 /// Args:
 ///     host: Stable host key, from the route.
@@ -190,6 +190,16 @@ pub(crate) fn binance_weight_limit(host: &str) -> Option<u32> {
         "fapi.binance.com" | "dapi.binance.com" => Some(2_400),
         "data-api.binance.vision" => Some(6_000),
         _ => None,
+    }
+}
+
+/// Return the per-IP minute limit for booking requests. Hyperliquid shares one REST
+/// budget across spot and perpetual candles and has no Binance header stop.
+fn pacing_weight_limit(host: &str) -> Option<u32> {
+    if host == super::venue_caps::KlineRoute::Hyperliquid.host() {
+        Some(1_200)
+    } else {
+        binance_weight_limit(host)
     }
 }
 
@@ -598,7 +608,7 @@ impl ReplayGate {
 
     /// [`Self::pace_at`] that also spends `weight` against the host's 75% budget.
     ///
-    /// A host with no [`binance_weight_limit`], or a request of weight zero, keeps the time
+    /// A host with no weight limit, or a request of weight zero, keeps the time
     /// floor only. Binance futures and spot share one ledger per host, so an aggTrades page
     /// and a kline page on `fapi.binance.com` draw from the same 1 800 weight per minute.
     /// The sleep is the gap until the booked slot, on this host's lane; other hosts are other
@@ -612,7 +622,7 @@ impl ReplayGate {
     /// Returns:
     ///     The slot this call booked.
     pub fn pace_weighted(&self, host: &'static str, floor: Duration, weight: u32) -> Instant {
-        let budget = binance_weight_limit(host)
+        let budget = pacing_weight_limit(host)
             .filter(|_| weight > 0)
             .map(weight_budget)
             .unwrap_or(0);

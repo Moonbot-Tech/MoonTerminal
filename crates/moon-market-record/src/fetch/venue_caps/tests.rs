@@ -737,12 +737,17 @@ fn page_floors_keep_gate_futures_off_the_binance_pace() {
     }
 }
 
-/// Weight is a Binance ledger. Futures aggTrades cost 20 on both margins, spot aggTrades cost
-/// 4, a futures kline page of 1 500 rows costs 10 and a spot kline costs 2. Every other route
-/// weighs nothing; charging Gate or OKX the futures 20 would pause a host that has no such
-/// budget.
+/// Dropping the base charge or rounding down the last group of 20 candles would admit
+/// more full 500-row snapshots than the shared spot and perpetual budget allows.
 #[test]
-fn non_binance_pages_weigh_nothing() {
+fn hyperliquid_reserves_the_full_snapshot_weight() {
+    assert_eq!(KlineRoute::Hyperliquid.request_weight(), 20 + 9);
+}
+
+/// Keep Binance's page charges separate from venues that count requests directly.
+/// Charging Gate or OKX the futures weight would unnecessarily delay their pages.
+#[test]
+fn binance_weights_do_not_apply_to_request_count_limits() {
     assert_eq!(TradeRoute::BinanceUsdMAggTrades.request_weight(), 20);
     assert_eq!(TradeRoute::BinanceCoinMAggTrades.request_weight(), 20);
     assert_eq!(TradeRoute::BinanceSpotAggTrades.request_weight(), 4);
@@ -766,7 +771,6 @@ fn non_binance_pages_weigh_nothing() {
         KlineRoute::BitgetFutures,
         KlineRoute::OkxSpot,
         KlineRoute::OkxSwap,
-        KlineRoute::Hyperliquid,
     ] {
         assert_eq!(route.request_weight(), 0, "{route:?}");
     }

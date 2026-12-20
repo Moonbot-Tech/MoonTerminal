@@ -29,10 +29,10 @@ BitGet/Spot | archive | None
 BitGet/Futures | kline | BitgetFutures, host=api.bitget.com, rows=200, weight=0, depth_bars=None
 BitGet/Futures | trade | BitgetMixFills, host=api.bitget.com, rows=1000, weight=0, interval_ms=100, query_ms=Some(604800000), retention_ms=Some(7689600000)
 BitGet/Futures | archive | None
-Hyperliquid/Spot | kline | Hyperliquid, host=api.hyperliquid.xyz, rows=500, weight=0, depth_bars=Some(5000)
+Hyperliquid/Spot | kline | Hyperliquid, host=api.hyperliquid.xyz, rows=500, weight=29, depth_bars=Some(5000)
 Hyperliquid/Spot | trade | None
 Hyperliquid/Spot | archive | None
-Hyperliquid/Futures | kline | Hyperliquid, host=api.hyperliquid.xyz, rows=500, weight=0, depth_bars=Some(5000)
+Hyperliquid/Futures | kline | Hyperliquid, host=api.hyperliquid.xyz, rows=500, weight=29, depth_bars=Some(5000)
 Hyperliquid/Futures | trade | None
 Hyperliquid/Futures | archive | None
 Okx/Spot | kline | OkxSpot, host=www.okx.com, rows=300, weight=0, depth_bars=None

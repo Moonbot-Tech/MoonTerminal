@@ -279,24 +279,28 @@ impl KlineRoute {
             // MEASURED: 300 rows come back for any `limit` at or above 300, with no error. OKX
             // CLAMPS instead of refusing, so 300 is a ceiling that must not be guessed upward.
             Self::OkxSpot | Self::OkxSwap => 300,
-            // Documented cap on one `candleSnapshot` response.
+            // The pager bounds each candleSnapshot time range to 500 bars.
             Self::Hyperliquid => 500,
         }
     }
 
-    /// Documented request weight of one page this route sends at [`Self::max_rows`].
+    /// Weight to reserve before sending a page of up to [`Self::max_rows`] candles.
     ///
     /// Binance USD-M and COIN-M klines weigh by `limit`: 1 below 100, 2 below 500, 5 through
     /// 1 000, and 10 above that, so the 1 500-row page this route asks for weighs 10. Spot
-    /// klines weigh 2 flat (`binance-spot-api-docs` rest-api.md, read 2026-09-26). Every other
-    /// venue is not on the Binance weight ledger and weighs nothing here.
+    /// klines weigh 2 flat (`binance-spot-api-docs` rest-api.md, read 2026-09-26).
+    ///
+    /// Hyperliquid charges 20 for `candleSnapshot` plus one per 60 returned candles.
+    /// The count is unknown at admission, so reserve a full page and round up the last group.
+    /// <https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits>
     ///
     /// Returns:
-    ///     Weight charged against the host's IP budget, or 0 when the host has no such budget.
+    ///     Weight against the host's IP budget, or 0 for venues that count requests directly.
     pub const fn request_weight(self) -> u32 {
         match self {
             Self::BinanceUsdM | Self::BinanceCoinM => futures_kline_weight(self.max_rows()),
             Self::BinanceSpot => 2,
+            Self::Hyperliquid => 20 + self.max_rows().div_ceil(60) as u32,
             _ => 0,
         }
     }
