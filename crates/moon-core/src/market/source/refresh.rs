@@ -37,6 +37,52 @@ fn aggregate_recorder_trade(
     crate::market::candles::aggregate_trade(&tick, tf_ms, candles);
 }
 
+/// Forget everything the source keeps about `core`'s client slot, then move its generation.
+///
+/// Shared by [`MarketDataSource::set_client`] (a respawn hands over a new slot) and
+/// [`MarketDataSource::remove_client`] (the slot goes away). Runs under the source's write lock and
+/// locks each inner book one at a time after it — the source-then-book order `arb` documents.
+fn forget_client_slot(inner: &mut MarketDataSourceInner, core: CoreId) {
+    inner.archive.forget_provider(core);
+    inner.native_backfill.forget_provider(core);
+    inner
+        .candle_subs
+        .lock()
+        .expect("candle subs poisoned")
+        .remove(&core);
+    inner
+        .deep_req_gate
+        .lock()
+        .expect("deep req gate poisoned")
+        .retain(|(provider, _, _), _| *provider != core);
+    inner
+        .deep_kind_wants
+        .lock()
+        .expect("deep kind wants poisoned")
+        .remove(&core);
+    // A new client slot is a new market universe: its arbitrage quotes, and the answers about
+    // which market carries which coin on it, are about the slot that just went away.
+    inner
+        .arb_book
+        .lock()
+        .expect("arb book poisoned")
+        .forget_core(core);
+    // The listing book was read from those same slots, and a new client starts with none: its
+    // warm-up has to start over, and the kept book has to be rebuilt.
+    inner
+        .listing_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .forget_core(core);
+    // The traded amounts are about that same retained history, and it went away with the slot.
+    inner
+        .volume_book
+        .lock()
+        .expect("volume book poisoned")
+        .forget_core(core);
+    bump_generation(&mut inner.provider_generations, core);
+}
+
 impl MarketDataSource {
     /// Create an unrouted source; the coordinator publishes catalog and quote ownership together.
     pub fn new(store: SharedMarketStore) -> Self {
@@ -384,44 +430,7 @@ impl MarketDataSource {
         // archive state left by the old slot would collide with the new slot's first epoch and read
         // as "already asked" for a client that has never been asked. Epochs only order installs
         // WITHIN one slot; replacing the slot has to drop them.
-        inner.archive.forget_provider(core);
-        inner.native_backfill.forget_provider(core);
-        inner
-            .candle_subs
-            .lock()
-            .expect("candle subs poisoned")
-            .remove(&core);
-        inner
-            .deep_req_gate
-            .lock()
-            .expect("deep req gate poisoned")
-            .retain(|(provider, _, _), _| *provider != core);
-        inner
-            .deep_kind_wants
-            .lock()
-            .expect("deep kind wants poisoned")
-            .remove(&core);
-        // A new client slot is a new market universe: its arbitrage quotes, and the answers about
-        // which market carries which coin on it, are about the slot that just went away.
-        inner
-            .arb_book
-            .lock()
-            .expect("arb book poisoned")
-            .forget_core(core);
-        // The listing book was read from those same slots, and the new client starts with none:
-        // its warm-up has to start over, and the kept book has to be rebuilt.
-        inner
-            .listing_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .forget_core(core);
-        // The traded amounts are about that same retained history, and it went away with the slot.
-        inner
-            .volume_book
-            .lock()
-            .expect("volume book poisoned")
-            .forget_core(core);
-        bump_generation(&mut inner.provider_generations, core);
+        forget_client_slot(&mut inner, core);
     }
 
     /// Remove the client for a core whose server was removed from configuration.
@@ -451,40 +460,7 @@ impl MarketDataSource {
             }
         }
         inner.core_venue.remove(&core);
-        inner.archive.forget_provider(core);
-        inner.native_backfill.forget_provider(core);
-        inner
-            .candle_subs
-            .lock()
-            .expect("candle subs poisoned")
-            .remove(&core);
-        inner
-            .deep_req_gate
-            .lock()
-            .expect("deep req gate poisoned")
-            .retain(|(provider, _, _), _| *provider != core);
-        inner
-            .deep_kind_wants
-            .lock()
-            .expect("deep kind wants poisoned")
-            .remove(&core);
-        inner
-            .arb_book
-            .lock()
-            .expect("arb book poisoned")
-            .forget_core(core);
-        inner
-            .listing_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .forget_core(core);
-        // The traded amounts are about that same retained history, and it went away with the slot.
-        inner
-            .volume_book
-            .lock()
-            .expect("volume book poisoned")
-            .forget_core(core);
-        bump_generation(&mut inner.provider_generations, core);
+        forget_client_slot(&mut inner, core);
     }
 
     /// Publish what each core is connected to, for the reads that need a venue rather than a
