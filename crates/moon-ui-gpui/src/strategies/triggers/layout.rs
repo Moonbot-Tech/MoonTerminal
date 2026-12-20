@@ -81,13 +81,21 @@ pub(super) struct LaneInput<K> {
     pub(super) blocks: Vec<BlockInput>,
 }
 
+/// The first column moves with the plaques as a row expands. Track spacing
+/// stays in design units so the same key keeps the same offset from its port.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Wiring {
+    pub(super) first_x: f32,
+    pub(super) extra: f32,
+}
+
 /// The laid-out scheme.
 #[derive(Debug, PartialEq)]
 pub(super) struct Layout<K> {
     /// Each lane's key and frame, top to bottom.
     pub(super) lanes: Vec<(K, Rect)>,
-    /// Lane index, block index within the lane, frame and extra routing space.
-    pub(super) blocks: Vec<(usize, usize, Rect, f32)>,
+    /// Lane index, block index within the lane, frame and wiring geometry.
+    pub(super) blocks: Vec<(usize, usize, Rect, Wiring)>,
     /// Each plaque's lane index, strategy and frame.
     pub(super) plaques: Vec<(usize, u64, Rect)>,
     /// Block and layer by lane and strategy, for grouping only related links.
@@ -106,9 +114,10 @@ impl<K> Layout<K> {
             let last = row[row.len() - 1].2;
             let stretch = (self.w / (last.x + last.w)).clamp(1.0, 2.0);
             let mut bottom = last.y;
-            for (_, _, block, _) in row {
+            for (_, _, block, wiring) in row {
                 block.x *= stretch;
                 block.w *= stretch;
+                wiring.first_x *= stretch;
                 bottom = bottom.max(block.y + block.h);
             }
             // Blocks and their plaques are emitted together, in row order. Within a row
@@ -152,7 +161,11 @@ pub(super) fn layout<K: Clone>(lanes: &[LaneInput<K>], width: f32) -> Layout<K> 
             }
             let frame = Rect { x, y, w: bw, h: bh };
             let block_index = out.blocks.len();
-            out.blocks.push((li, bi, frame, placed.extra));
+            let wiring = Wiring {
+                first_x: x + BLOCK_PAD + placed.extra,
+                extra: placed.extra,
+            };
+            out.blocks.push((li, bi, frame, wiring));
             for (id, layer) in placed.layers {
                 out.layers.insert((li, id), (block_index, layer));
             }

@@ -728,3 +728,60 @@ fn many_keys_stay_distinct_when_the_listener_folds_below_its_setters() {
         assert!(cross.windows(2).all(|pair| pair[1] - pair[0] >= 3.0));
     }
 }
+
+/// A key that bypasses a folded layer must follow its own listener column
+/// after stretching. Otherwise a live bypass can paint over a muted key.
+#[test]
+fn bypass_keeps_the_same_track_as_its_listener_after_stretching() {
+    use super::Stroke;
+    let mut sample = rows(9);
+    for r in &mut sample[..7] {
+        r.fields = vec![("TriggerKey".into(), r.id.to_string())];
+    }
+    sample[0].checked = false;
+    sample[7].fields = vec![
+        ("TriggerByKey".into(), "1 2 3 4 5 6 7".into()),
+        ("TriggerKey".into(), "8".into()),
+    ];
+    sample[8].fields = vec![("TriggerByKey".into(), "5 8".into())];
+    let core = Rc::new(CoreKeys::build(&sample, None));
+    for width in [488., 460., 520., 592., 619., 740.] {
+        let model = build(SchemeInputs {
+            cores: &[(1, core.clone(), None)],
+            keyless: false,
+            open: None,
+            width,
+            row_h: 38.,
+            core_name: &|_| String::new(),
+            row: &|_, _| None,
+            fields: &|_, _| Vec::new(),
+        });
+        let mid = model.plaques.iter().find(|p| p.id == 8).unwrap().rect;
+        let bypass = model
+            .lines
+            .iter()
+            .find(|l| {
+                l.stroke == Stroke::Spine
+                    && l.from.0 < mid.x
+                    && l.from.1 < mid.y
+                    && l.to.1 > mid.y + mid.h
+            })
+            .expect("bypass");
+        let entry = |slot| {
+            model
+                .lines
+                .iter()
+                .find(|l| {
+                    l.stroke == Stroke::Branch && l.from == (mid.x, mid.y + super::port_y(slot))
+                })
+                .expect("listener branch")
+        };
+        let muted = entry(0);
+        assert!(bypass.live && !muted.live);
+        assert!(
+            (bypass.from.0 - muted.to.0).abs() >= 3.0,
+            "at {width}: {bypass:?} vs {muted:?}"
+        );
+        assert!((bypass.from.0 - entry(4).to.0).abs() < 0.01);
+    }
+}
