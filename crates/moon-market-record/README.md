@@ -79,7 +79,12 @@ The catalog assigns Binance futures `aggTrades` a weight of 20 against an IP bud
 2,400 per minute. The gate uses at most 1,800 weight per minute (75%) and spaces those trade
 requests at least 670 ms apart. A 1,500-row futures kline page costs 10 from the same budget.
 Spot `aggTrades` costs 4 per request, and the default pacing stays below 75% of the spot budget
-of 6,000 per minute. The default pacing also satisfies the other documented route limits.
+of 6,000 per minute.
+
+Hyperliquid spot and perpetual candles share a [1,200-weight IP limit per minute](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits).
+The gate budgets 900 units per minute. Each `candleSnapshot` reserves 29 units before the
+response arrives, covering the base charge of 20 and nine groups of up to 60 candles for a
+500-row page.
 
 ## Minimal headless example
 

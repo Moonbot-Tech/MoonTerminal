@@ -468,6 +468,19 @@ fn a_weight_stop_extends_a_shorter_wait_and_does_not_shorten_a_longer_one() {
     assert_eq!(ban.refused_for(host, t0), Some(7_200));
 }
 
+/// A Binance-only pacing table would discard the snapshot charge and let backfills
+/// exceed Hyperliquid's IP limit. Its responses do not use Binance's weight header.
+#[test]
+fn hyperliquid_books_snapshot_weight_without_binance_header_stops() {
+    let gate = ReplayGate::new();
+    let route = KlineRoute::Hyperliquid;
+    let host = route.host();
+    let slot = gate.pace_weighted(host, MIN_INTERVAL, route.request_weight());
+    assert_eq!(gate.paced.lock().unwrap()[host].weights, [(slot, 29)]);
+    assert_eq!(pacing_weight_limit(host).map(weight_budget), Some(900));
+    assert!(!gate.note_used_weight(host, 1_201, slot, 1_700_000_000));
+}
+
 /// Futures aggTrades at the 670 ms floor spend at most 1 800 weight a minute, and a 1 500-row
 /// kline on the same host cannot push any 60 s window over that budget.
 #[test]
