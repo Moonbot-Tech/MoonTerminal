@@ -127,7 +127,7 @@ pub(super) fn placement_intent(
     modifiers: Modifiers,
     click_count: usize,
 ) -> Option<Placement> {
-    crate::hotkeys::resolve_placement_gesture(hotkeys, modifiers, |binding| {
+    crate::hotkeys::book_placement(hotkeys, modifiers, |binding| {
         ChartPanel::gesture_matches(binding, button, modifiers, click_count)
     })
 }

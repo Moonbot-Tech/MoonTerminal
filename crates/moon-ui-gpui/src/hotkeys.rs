@@ -1464,7 +1464,7 @@ pub fn apply(
 
 /// Resolve book placements in page order, preserving limit and pending priority.
 /// A market entry requires an exact modifier so Alt+Shift cannot take a move or X-scale sync.
-pub(crate) fn resolve_placement_gesture(
+pub(crate) fn book_placement(
     hotkeys: &HotkeysConfig,
     modifiers: Modifiers,
     matches: impl Fn(MouseGestureBinding) -> bool,
