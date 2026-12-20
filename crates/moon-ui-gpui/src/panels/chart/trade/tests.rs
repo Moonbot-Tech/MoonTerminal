@@ -4,12 +4,87 @@ use gpui::Modifiers;
 use moon_core::config::{HotkeysConfig, MouseGestureBinding};
 use moon_core::session::order_lines::LineKind;
 
-use super::hover_probe_due;
-use super::{ChartPanel, TradeMouseButton};
-
-// `Modifiers::control`/`shift`/`alt` are gpui's own single-modifier constructors; the local
-// copies this file used to keep were character-identical to them.
+use super::{ChartPanel, TradeMouseButton, hover_probe_due, placement_intent};
 use Modifiers as M;
+use moon_core::config::Placement;
+
+/// A market click selects its side even in the spread. No price is passed to the resolver.
+#[test]
+fn factory_market_clicks_preserve_limits_and_scale_sync() {
+    use TradeMouseButton::{Left, Middle};
+    let mut hk = HotkeysConfig::default();
+    for (button, count, short) in [(Left, 2, false), (Middle, 1, true)] {
+        assert_eq!(
+            placement_intent(&hk, button, M::alt(), count),
+            Some(Placement::Market { short })
+        );
+        let limit = if short { M::control() } else { M::default() };
+        assert_eq!(
+            placement_intent(&hk, button, limit, count),
+            Some(Placement::AtPrice {
+                short,
+                pending: false
+            })
+        );
+    }
+    assert_eq!(placement_intent(&hk, Left, M::alt(), 1), None);
+    let mixed = M {
+        shift: true,
+        ..M::alt()
+    };
+    for mods in [M::default(), M::shift(), mixed] {
+        assert_eq!(placement_intent(&hk, Middle, mods, 1), None);
+    }
+    hk.market_short_click = MouseGestureBinding::None;
+    assert_eq!(placement_intent(&hk, Middle, M::alt(), 1), None);
+    hk.market_long_click = MouseGestureBinding::MiddleAlt;
+    assert_eq!(
+        placement_intent(&hk, Middle, M::alt(), 1),
+        Some(Placement::Market { short: false })
+    );
+}
+
+/// Keep both market gestures behind the book gate and on the toolbar-sized hotkey path.
+/// A price override or a direct session call would bypass the visible trading parameters.
+#[test]
+fn book_market_clicks_use_the_toolbar_sized_market_path() {
+    let chart = include_str!("../trade.rs");
+    let click = chart.split("fn try_place_order_click(").nth(1).unwrap();
+    let click = click.split("fn try_action_click(").next().unwrap();
+    assert!(click.contains("placement_intent(&cfg.hotkeys, button, modifiers, click_count)"));
+    assert!(click.contains("self.place_order_at_pos(pos, intent, cx)"));
+    let place = chart.split("fn place_order_at_pos(").nth(1).unwrap();
+    let send = place.find("crate::hotkeys::market_entry(").unwrap();
+    let gate = place.find("self.glass_pane_at(pos)").unwrap();
+    let target = place.find("self.chart.pane_target(pane)").unwrap();
+    let outside = &place[gate..target];
+    assert!(outside.contains("let Some(pane) = pane else"));
+    assert!(outside.contains("return false;"));
+    assert!(target < send);
+    let call = place[send..].split('}').next().unwrap();
+    let args = call.split_whitespace().collect::<String>();
+    assert!(args.contains("Some((core,market)),workspace_group.as_deref(),short,"));
+    assert!(send < place.find("self.price_at_pane_y(").unwrap());
+    let hotkeys = include_str!("../../../hotkeys.rs");
+    let entry = hotkeys.split("fn market_entry(").nth(1).unwrap();
+    let price = entry.find("market_entry_price(").unwrap();
+    let terms = entry
+        .find("b.manual_order_terms(core, &market, price, short, None)")
+        .unwrap();
+    let submit = entry
+        .find("send_manual_limit(b, core, &market, price, short, &terms)")
+        .unwrap();
+    assert!(price < terms && terms < submit);
+    let limit = hotkeys.split("fn send_manual_limit(").nth(1).unwrap();
+    let order = limit.split("b.session.place_order(").nth(1).unwrap();
+    assert!(
+        order
+            .split(");")
+            .next()
+            .unwrap()
+            .contains("terms.size_base,")
+    );
+}
 
 /// Pins which configured gesture pair may grab each order line.
 ///
@@ -306,7 +381,7 @@ fn only_the_modified_doubles_overlap_their_single_click_twins() {
     );
 }
 
-/// Pins which of the four placement gestures a press satisfies, and that a pending is a SEPARATE
+/// Pins which of the four price gestures a press satisfies, and that a pending is a SEPARATE
 /// intent from an immediate order rather than a variant of one.
 ///
 /// Plausible breakage: giving the pending rows the immediate branch — or the reverse — sends the
@@ -326,28 +401,28 @@ fn placement_gestures_split_side_and_pending() {
 
     assert_eq!(
         intent(TradeMouseButton::Left, Modifiers::default(), 2),
-        Some(moon_core::config::Placement {
+        Some(Placement::AtPrice {
             short: false,
             pending: false
         }),
     );
     assert_eq!(
         intent(TradeMouseButton::Middle, M::shift(), 1),
-        Some(moon_core::config::Placement {
+        Some(Placement::AtPrice {
             short: true,
             pending: false
         }),
     );
     assert_eq!(
         intent(TradeMouseButton::Left, M::alt(), 1),
-        Some(moon_core::config::Placement {
+        Some(Placement::AtPrice {
             short: false,
             pending: true
         }),
     );
     assert_eq!(
         intent(TradeMouseButton::Middle, M::alt(), 1),
-        Some(moon_core::config::Placement {
+        Some(Placement::AtPrice {
             short: true,
             pending: true
         }),
@@ -374,11 +449,11 @@ fn side_buttons_place_their_own_side_and_only_unmodified() {
     };
     let intent =
         |button, modifiers, clicks| super::placement_intent(&hk, button, modifiers, clicks);
-    let long = Some(moon_core::config::Placement {
+    let long = Some(Placement::AtPrice {
         short: false,
         pending: false,
     });
-    let short = Some(moon_core::config::Placement {
+    let short = Some(Placement::AtPrice {
         short: true,
         pending: false,
     });
@@ -416,14 +491,14 @@ fn a_shared_placement_gesture_goes_to_the_immediate_row() {
 
     assert_eq!(
         super::placement_intent(&hk, TradeMouseButton::Left, M::alt(), 1),
-        Some(moon_core::config::Placement {
+        Some(Placement::AtPrice {
             short: false,
             pending: false
         }),
     );
     assert_eq!(
         super::placement_intent(&hk, TradeMouseButton::Middle, M::alt(), 1),
-        Some(moon_core::config::Placement {
+        Some(Placement::AtPrice {
             short: true,
             pending: false
         }),

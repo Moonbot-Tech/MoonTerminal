@@ -109,6 +109,18 @@ impl HotkeysConfig {
         })
     }
 
+    /// Resolve a book placement in page order. Limits and pending orders keep priority over
+    /// market entries when a trader explicitly binds more than one row to the same press.
+    pub fn resolve_placement_gesture(
+        &self,
+        matches: impl Fn(MouseGestureBinding) -> bool,
+    ) -> Option<Placement> {
+        GestureSlot::OWN.into_iter().find_map(|slot| {
+            let placement = slot.placement()?;
+            matches(self.gesture(slot)).then_some(placement)
+        })
+    }
+
     /// The gesture stored for one slot — `None` for a key half with no entry.
     pub fn gesture(&self, slot: GestureSlot) -> MouseGestureBinding {
         match slot {
@@ -124,6 +136,8 @@ impl HotkeysConfig {
             GestureSlot::ShortSet => self.short_set_click,
             GestureSlot::PendingLong => self.pending_long_click,
             GestureSlot::PendingShort => self.pending_short_click,
+            GestureSlot::MarketLong => self.market_long_click,
+            GestureSlot::MarketShort => self.market_short_click,
             GestureSlot::BuyMove => self.buy_move_click,
             GestureSlot::SellMove => self.sell_move_click,
             GestureSlot::BuyMove2 => self.buy_move_click2,
@@ -168,6 +182,8 @@ impl HotkeysConfig {
             GestureSlot::ShortSet => &mut self.short_set_click,
             GestureSlot::PendingLong => &mut self.pending_long_click,
             GestureSlot::PendingShort => &mut self.pending_short_click,
+            GestureSlot::MarketLong => &mut self.market_long_click,
+            GestureSlot::MarketShort => &mut self.market_short_click,
             GestureSlot::BuyMove => &mut self.buy_move_click,
             GestureSlot::SellMove => &mut self.sell_move_click,
             GestureSlot::BuyMove2 => &mut self.buy_move_click2,

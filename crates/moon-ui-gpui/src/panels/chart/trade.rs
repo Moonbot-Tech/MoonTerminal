@@ -6,7 +6,7 @@
 use gpui::*;
 use std::time::{Duration, Instant};
 
-use moon_core::config::{GestureSlot, MouseGestureBinding, Placement};
+use moon_core::config::{MouseGestureBinding, Placement};
 use moon_core::feed::OrderLinePriceKind;
 use moon_core::session::CoreId;
 use moon_core::session::order_lines::LineKind;
@@ -120,24 +120,29 @@ struct OrderHit {
     on_start_cross: bool,
 }
 
-/// Resolve a press against the four configured placement gestures, or `None` for a press that is
-/// not order placement at all.
-///
-/// The four are tried in `GestureSlot::OWN`'s order — immediate long, immediate short, pending
-/// long, pending short — which is the order the settings page lists them in, and the first match is
-/// what fires. `settings::hotkeys::clash::same_layer_rank` reads the same list to caption which of
-/// two rows holding one gesture wins, so the two cannot disagree about it.
+/// Match book placements in the same order as the settings page and its clash captions.
+/// Require an exact modifier for market entry so Alt+Shift cannot take a move or X-scale sync.
 pub(super) fn placement_intent(
     hotkeys: &moon_core::config::HotkeysConfig,
     button: TradeMouseButton,
     modifiers: Modifiers,
     click_count: usize,
 ) -> Option<Placement> {
-    let matches = |binding| ChartPanel::gesture_matches(binding, button, modifiers, click_count);
-    GestureSlot::OWN.into_iter().find_map(|slot| {
-        let placement = slot.placement()?;
-        matches(hotkeys.gesture(slot)).then_some(placement)
-    })
+    let intent = hotkeys.resolve_placement_gesture(|binding| {
+        ChartPanel::gesture_matches(binding, button, modifiers, click_count)
+    })?;
+    if matches!(intent, Placement::Market { .. })
+        && ![
+            Modifiers::default(),
+            Modifiers::control(),
+            Modifiers::alt(),
+            Modifiers::shift(),
+        ]
+        .contains(&modifiers)
+    {
+        return None;
+    }
+    Some(intent)
 }
 
 impl ChartPanel {
@@ -196,8 +201,7 @@ impl ChartPanel {
         }
     }
 
-    /// Place an order when the press matches one of the four configured placement gestures: buy-set,
-    /// short-set, or either pending slot. [`placement_intent`] says which, and in what order.
+    /// Resolve the configured placement and pass the press through the common book gate.
     ///
     /// `click_count` must be the count from this panel's own [`super::ClickSeries`], never the
     /// window's native one: the native count pairs presses by time and distance across the whole
@@ -448,7 +452,7 @@ impl ChartPanel {
             // own, only the two gesture slots.
             Some(pos) => self.place_order_at_pos(
                 pos,
-                Placement {
+                Placement::AtPrice {
                     short,
                     pending: false,
                 },
@@ -466,10 +470,10 @@ impl ChartPanel {
 
     /// Place a manual order at slot-pixel position `pos`, as `intent` asks for it.
     ///
-    /// `intent.short` selects the position side. This shared mouse/hotkey path resolves pane, price,
-    /// and `(core, market)`, then converts the core group's visible USD-equivalent size.
+    /// Every placement uses the clicked pane and the toolbar size. Market entries take only
+    /// the binding's side and the pane target, so even a spread row works without a price.
     ///
-    /// `intent.pending` sends the price as a TRIGGER CONDITION instead of an entry: the core holds
+    /// A pending placement sends the price as a TRIGGER CONDITION instead of an entry: the core holds
     /// the order until the market reaches it and prices the order itself then, applying its own
     /// pending spread. Every absolute PRICE the terminal would derive from an entry is therefore
     /// withheld on that path — see the branch below — and the core supplies the exits from the
@@ -487,7 +491,6 @@ impl ChartPanel {
         intent: Placement,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Placement { short, pending } = intent;
         // Place only from the order-book zone; a click on the plot never sends an order.
         let pane = self.glass_pane_at(pos);
         let Some(pane) = pane else {
@@ -525,6 +528,27 @@ impl ChartPanel {
             );
             return false;
         };
+        let Some((core, market)) = self.chart.pane_target(pane) else {
+            log::debug!("manual order refused: pane {pane} carries no core and market");
+            return false;
+        };
+
+        let workspace_group = self.workspace_group.clone();
+        let (short, pending) = match intent {
+            Placement::Market { short } => {
+                self.backend.update(cx, |b, bcx| {
+                    crate::hotkeys::market_entry(
+                        b,
+                        bcx,
+                        Some((core, market)),
+                        workspace_group.as_deref(),
+                        short,
+                    )
+                });
+                return true;
+            }
+            Placement::AtPrice { short, pending } => (short, pending),
+        };
         let Some(price) = self.price_at_pane_y(pane, pos.1) else {
             log::debug!(
                 "manual order refused: pane {pane} maps y={:.1} to no finite positive price",
@@ -532,15 +556,6 @@ impl ChartPanel {
             );
             return false;
         };
-        let Some((core, market)) = self
-            .chart
-            .with_container(|container| container.target(pane))
-        else {
-            log::debug!("manual order refused: pane {pane} carries no core and market");
-            return false;
-        };
-
-        let workspace_group = self.workspace_group.clone();
         let mut quote_refusal = None;
         let placed = self.backend.update(cx, |b, _| {
             // Warn, not debug, and for the reason the identical guard on `move_orders_to_price`

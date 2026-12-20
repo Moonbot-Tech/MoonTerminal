@@ -1558,10 +1558,9 @@ pub(crate) fn send_manual_limit(
     sent
 }
 
-/// Place Moonbot's New Long / New Short on the caller's target market (#1398) — what [`new_long`]
-/// does when the pointer is not in an order book.
+/// Place Moonbot's New Long / New Short on the target of a market gesture or hotkey (#1398).
 ///
-/// The market is the one [`new_long`] aims at, and the price never comes from the pointer:
+/// The gesture supplies the clicked pane and the key uses [`new_long`]'s aim. Neither sets a price:
 /// [`market_entry_price`] reads the core's quote and the last trade. Size, strategy and exits come
 /// from `Backend::manual_order_terms`, the same resolution a chart click uses, and the send is
 /// [`send_manual_limit`], the same step. A core `workspace_group` may not trade is refused, as the
@@ -1570,7 +1569,7 @@ pub(crate) fn send_manual_limit(
 /// Every way this press can send nothing is put on screen as well as in the log. A key gives no
 /// visual feedback of its own, and a silent refusal is what the issue's traders read as "the
 /// hotkey does not work".
-fn market_entry(
+pub(crate) fn market_entry(
     b: &mut Backend,
     cx: &mut Context<Backend>,
     target: Option<(CoreId, String)>,

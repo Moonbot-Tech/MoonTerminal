@@ -59,7 +59,7 @@ pub const SPLIT_PARTS_MIN: u8 = 2;
 pub const SPLIT_PARTS_MAX: u8 = 20;
 
 /// The portable keyboard and mouse layout. Remote derive keeps one field list while allowing
-/// the reader to distinguish a missing Short gesture from one explicitly switched off.
+/// the reader to distinguish missing placement gestures from ones explicitly switched off.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct HotkeysConfig {
@@ -278,6 +278,11 @@ pub struct HotkeysConfig {
     /// Live Moonbot MultiOrders path: places a pending short.
     #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
     pub pending_short_click: MouseGestureBinding,
+    /// Terminal-only market entries. The binding selects the side anywhere in the book.
+    #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
+    pub market_long_click: MouseGestureBinding,
+    #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
+    pub market_short_click: MouseGestureBinding,
     /// Live Moonbot MultiOrders path: moves an open/buy long.
     #[serde(
         default = "default_left_shift",
@@ -357,14 +362,30 @@ impl Serialize for HotkeysConfig {
 }
 
 impl<'de> Deserialize<'de> for HotkeysConfig {
-    /// Only a missing Short field can inherit the default. Check the whole layout first because
+    /// Only missing fields can inherit new gestures. Check the whole layout first because
     /// placement takes precedence over a move on the same button in the order book.
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let raw = toml::Value::deserialize(d)?;
         let missing_short = raw.get("short_set_click").is_none();
+        let missing_long_market = raw.get("market_long_click").is_none();
+        let missing_short_market = raw.get("market_short_click").is_none();
         let mut cfg = Self::deserialize(raw).map_err(serde::de::Error::custom)?;
-        if missing_short && !cfg.bound_gestures().contains(&default_short_set_click()) {
-            cfg.short_set_click = default_short_set_click();
+        if missing_short || missing_long_market || missing_short_market {
+            let taken = cfg.bound_gestures();
+            // A saved single click also answers the first press of a modified double click.
+            let free = |gesture: MouseGestureBinding| {
+                !taken.contains(&gesture)
+                    && !gesture.single_twin().is_some_and(|g| taken.contains(&g))
+            };
+            if missing_short && free(default_short_set_click()) {
+                cfg.short_set_click = default_short_set_click();
+            }
+            if missing_long_market && free(default_market_long_click()) {
+                cfg.market_long_click = default_market_long_click();
+            }
+            if missing_short_market && free(default_market_short_click()) {
+                cfg.market_short_click = default_market_short_click();
+            }
         }
         Ok(cfg)
     }
@@ -421,6 +442,8 @@ impl Default for HotkeysConfig {
             short_set_click: default_short_set_click(),
             pending_long_click: MouseGestureBinding::None,
             pending_short_click: MouseGestureBinding::None,
+            market_long_click: default_market_long_click(),
+            market_short_click: default_market_short_click(),
             buy_move_click: default_left_shift(),
             sell_move_click: default_left_ctrl(),
             buy_move_click2: MouseGestureBinding::None,
@@ -618,6 +641,16 @@ fn default_left_double() -> MouseGestureBinding {
 /// Ctrl+Middle leaves right-click menus, plain Middle deletion and Shift+Middle sync available.
 fn default_short_set_click() -> MouseGestureBinding {
     MouseGestureBinding::MiddleCtrl
+}
+
+/// Keep Long on a left double click and reserve Alt for crossing the spread.
+fn default_market_long_click() -> MouseGestureBinding {
+    MouseGestureBinding::LeftAltDouble
+}
+
+/// Keep Short on Middle without taking Ctrl (limit) or Shift (chart scale sync).
+fn default_market_short_click() -> MouseGestureBinding {
+    MouseGestureBinding::MiddleAlt
 }
 
 fn default_left_shift() -> MouseGestureBinding {

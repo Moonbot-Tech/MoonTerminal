@@ -240,6 +240,7 @@ pub(super) fn rows() -> &'static [Row] {
     &ROWS
 }
 
+/// Keep order-book placements in dispatch order, before the move rows.
 fn build_rows() -> Vec<Row> {
     use HotkeyGroup as G;
     // A keyboard slot brings its mouse half along wherever it can carry one, so the page has no
@@ -315,6 +316,8 @@ fn build_rows() -> Vec<Row> {
         mouse(G::Mouse, GestureSlot::ShortSet),
         mouse(G::Mouse, GestureSlot::PendingLong),
         mouse(G::Mouse, GestureSlot::PendingShort),
+        mouse(G::Mouse, GestureSlot::MarketLong),
+        mouse(G::Mouse, GestureSlot::MarketShort),
         mouse(G::Mouse, GestureSlot::BuyMove),
         mouse(G::Mouse, GestureSlot::SellMove),
         mouse(G::Mouse, GestureSlot::BuyMove2),

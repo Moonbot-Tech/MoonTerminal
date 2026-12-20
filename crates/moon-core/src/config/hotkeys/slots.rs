@@ -250,6 +250,8 @@ pub enum GestureSlot {
     ShortSet,
     PendingLong,
     PendingShort,
+    MarketLong,
+    MarketShort,
     BuyMove,
     SellMove,
     BuyMove2,
@@ -268,11 +270,11 @@ pub enum GestureSlot {
 
 /// What one placement gesture places.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Placement {
-    /// Position side: `false` Long, `true` Short.
-    pub short: bool,
-    /// Whether the clicked price is a pending TRIGGER rather than an entry price.
-    pub pending: bool,
+pub enum Placement {
+    /// The clicked price is a limit or a pending trigger.
+    AtPrice { short: bool, pending: bool },
+    /// Only the market and side matter, even when the press lands in the spread.
+    Market { short: bool },
 }
 
 /// One half of a Moonbot move row: the row, and whether this is its short half.
@@ -285,15 +287,16 @@ pub struct MoveHalf {
 impl GestureSlot {
     /// Every gesture that has a FIELD of its own, in the order the settings page lists them.
     ///
-    /// The first four are the placement rows, and their order HERE is the order a press is tried
-    /// against them: `placement_intent` walks this list and the first match fires. The compiler
+    /// The four clicked-price rows precede market entry, so existing limits win a tie. The compiler
     /// cannot check the list against the enum; a test writes every slot a distinct gesture and
     /// looks for a stored field that kept its default. [`Self::all`] adds the key halves.
-    pub const OWN: [Self; 13] = [
+    pub const OWN: [Self; 15] = [
         Self::BuySet,
         Self::ShortSet,
         Self::PendingLong,
         Self::PendingShort,
+        Self::MarketLong,
+        Self::MarketShort,
         Self::BuyMove,
         Self::SellMove,
         Self::BuyMove2,
@@ -305,7 +308,7 @@ impl GestureSlot {
         Self::FigDelete,
     ];
 
-    /// Every gesture slot: the thirteen with a field of their own, then the mouse half of every
+    /// Every gesture slot: those with a field of their own, then the mouse half of every
     /// keyboard slot that can carry one, in `KeySlot::all` order.
     ///
     /// The order within the key halves is the order a press is tried against them by the chart's
@@ -330,6 +333,8 @@ impl GestureSlot {
             Self::ShortSet => "short_set",
             Self::PendingLong => "pending_long",
             Self::PendingShort => "pending_short",
+            Self::MarketLong => "market_long",
+            Self::MarketShort => "market_short",
             Self::BuyMove => "buy_move",
             Self::SellMove => "sell_move",
             Self::BuyMove2 => "buy_move2",
@@ -342,16 +347,18 @@ impl GestureSlot {
         }
     }
 
-    /// What a placement row places, or `None` for a move or figure row.
+    /// A book placement's side and price source are both fixed by its binding.
     pub fn placement(self) -> Option<Placement> {
         let (short, pending) = match self {
             Self::BuySet => (false, false),
             Self::ShortSet => (true, false),
             Self::PendingLong => (false, true),
             Self::PendingShort => (true, true),
+            Self::MarketLong => return Some(Placement::Market { short: false }),
+            Self::MarketShort => return Some(Placement::Market { short: true }),
             _ => return None,
         };
-        Some(Placement { short, pending })
+        Some(Placement::AtPrice { short, pending })
     }
 
     /// The move row this slot is one half of, or `None` for a placement or figure row.

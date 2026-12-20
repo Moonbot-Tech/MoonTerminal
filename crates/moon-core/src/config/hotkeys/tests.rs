@@ -562,6 +562,53 @@ fn only_an_implicit_short_gesture_yields_to_an_existing_binding() {
     assert_eq!(chosen.sell_move_click2, MouseGestureBinding::MiddleCtrl);
 }
 
+/// Existing layouts must not acquire a second action on either press of a double click.
+#[test]
+fn market_clicks_respect_existing_gestures_and_explicit_opt_out() {
+    let saved = |text: &str| HotkeysConfig::parse_share(text).expect("hotkey layout");
+    let bindings = |cfg: &HotkeysConfig| {
+        let text = cfg.to_share_string().expect("save");
+        let table: toml::Table = text.parse().expect("read saved gestures");
+        ["market_long_click", "market_short_click"]
+            .map(|key| table[key].as_str().unwrap().to_owned())
+    };
+    let defaults = ["left-alt-double", "middle-alt"];
+    assert_eq!(bindings(&HotkeysConfig::default()), defaults);
+    assert_eq!(bindings(&saved("buy_set_click = 'left-double'")), defaults);
+    for (existing, expected) in [
+        (
+            "sell_move_click2 = 'middle-alt'",
+            ["left-alt-double", "none"],
+        ),
+        (
+            "short_set_click = 'left-alt-double'",
+            ["none", "middle-alt"],
+        ),
+        (
+            "[action_clicks]\nnew_long = 'left-alt'",
+            ["none", "middle-alt"],
+        ),
+        ("market_long_click = 'middle-alt'", ["middle-alt", "none"]),
+        ("market_short_click = 'left-alt'", ["none", "left-alt"]),
+        (
+            "market_long_click = 'none'\nmarket_short_click = 'none'",
+            ["none", "none"],
+        ),
+        (
+            "market_long_click = 'mouse4'\nmarket_short_click = 'mouse5'",
+            ["mouse4", "mouse5"],
+        ),
+        (
+            "market_long_click = 'unknown'\nmarket_short_click = 'unknown'",
+            ["none", "none"],
+        ),
+    ] {
+        let cfg = saved(&format!("buy_set_click = 'left-double'\n{existing}"));
+        assert_eq!(bindings(&cfg), expected, "{existing}");
+        assert_eq!(bindings(&saved(&cfg.to_share_string().unwrap())), expected);
+    }
+}
+
 /// A duplicate can turn a placement into a different order or fire on the first of two clicks.
 #[test]
 fn factory_gestures_do_not_share_order_book_presses() {
@@ -608,7 +655,7 @@ fn the_shipped_figure_delete_gesture_is_the_middle_click() {
 /// looking — and because being explicit is the point: a new keystroke field has nowhere to hide.
 /// Adding a gesture without adding it here fails the test too, which is the right direction to
 /// fail in.
-const NOT_KEYSTROKES: [&str; 20] = [
+const NOT_KEYSTROKES: [&str; 22] = [
     // Not a binding at all: the tools excluded from the switch cycle.
     "switch_figure_skip",
     // A wheel modifier (`WheelModifier`), read at the chart's one wheel entry point.
@@ -620,6 +667,8 @@ const NOT_KEYSTROKES: [&str; 20] = [
     "short_set_click",
     "pending_long_click",
     "pending_short_click",
+    "market_long_click",
+    "market_short_click",
     "buy_move_click",
     "sell_move_click",
     "buy_move_click2",
@@ -730,7 +779,7 @@ fn a_slots_stem_is_its_key_in_the_file() {
 /// Every gesture the file stores is reachable through a [`GestureSlot`], and no two slots share one.
 ///
 /// The same shape as the keystroke check above, for the same reason: `GestureSlot::all()` cannot
-/// be verified by walking `GestureSlot::all()`. Every slot is written a gesture — the thirteen with
+/// be verified by walking `GestureSlot::all()`. Every slot is written a gesture — those with
 /// a field a DISTINCT one, the key halves a rotating one, since there are more of them than there
 /// are gestures — the file is read back, and the gesture-shaped values in it, top level and the
 /// `[action_clicks]` table together, have to be exactly what was written, as a multiset. A field no
@@ -871,7 +920,7 @@ fn a_key_half_is_stored_by_name_and_absent_when_unset() {
 }
 
 /// The two slots with no mouse half are exactly the two the design names, and every other key
-/// slot appears in `all()` once, after the thirteen with a field of their own.
+/// slot appears in `all()` once, after the slots with a field of their own.
 #[test]
 fn every_key_slot_but_two_has_a_mouse_half_once() {
     let all = GestureSlot::all();
