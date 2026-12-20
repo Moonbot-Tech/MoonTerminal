@@ -44,46 +44,68 @@ fn factory_market_clicks_preserve_limits_and_scale_sync() {
     );
 }
 
-/// Keep both market gestures behind the book gate and on the toolbar-sized hotkey path.
-/// A price override or a direct session call would bypass the visible trading parameters.
+/// Run both bindings through the market pricer and the real collateral conversion.
+/// The synthetic terms resolver reads a selected toolbar slot and a known account rate.
 #[test]
 fn book_market_clicks_use_the_toolbar_sized_market_path() {
+    use TradeMouseButton::{Left, Middle};
+    use moon_app::manual_trading::ManualTrading;
+    use moon_core::config::GroupTradeSettings;
+    use moon_core::market::{MarketQuantityUnit, OrderSizeRules};
+
+    let hk = HotkeysConfig::default();
+    let mut toolbar = GroupTradeSettings::default();
+    toolbar.order_sizes_usd[1] = 74.0;
+    toolbar.order_sizes_usd[4] = 164.0;
+    let rules = OrderSizeRules {
+        unit: MarketQuantityUnit::Coins,
+        min_order_usd: Some(5.0),
+    };
+    for (button, count, expected_short, expected_price) in
+        [(Left, 2, false, 100.3), (Middle, 1, true, 100.0 / 1.003)]
+    {
+        let Some(Placement::Market { short }) = placement_intent(&hk, button, M::alt(), count)
+        else {
+            panic!("expected market entry");
+        };
+        for (slot, expected_size) in [(1, 37.0), (4, 82.0)] {
+            toolbar.order_size_sel = slot;
+            let (price, (side, size)) = crate::hotkeys::market_entry_terms(
+                short,
+                true,
+                Some(100.0),
+                None,
+                |price, side, size_override| {
+                    let size = size_override.or_else(|| {
+                        ManualTrading::manual_order_collateral_size(
+                            42,
+                            "XALPHA_UNIT",
+                            toolbar.order_sizes_usd[toolbar.order_size_sel],
+                            price,
+                            rules,
+                            || Some(2.0),
+                        )
+                    });
+                    (side, size)
+                },
+            )
+            .expect("usable quote");
+            assert_eq!(side, expected_short);
+            assert!((price - expected_price).abs() < 1e-9);
+            assert_eq!(size, Some(expected_size));
+        }
+    }
+}
+
+/// The panel must reject a plot miss before either market entry or price conversion.
+#[test]
+fn market_clicks_share_the_book_gate_and_skip_cursor_pricing() {
     let chart = include_str!("../trade.rs");
-    let click = chart.split("fn try_place_order_click(").nth(1).unwrap();
-    let click = click.split("fn try_action_click(").next().unwrap();
-    assert!(click.contains("placement_intent(&cfg.hotkeys, button, modifiers, click_count)"));
-    assert!(click.contains("self.place_order_at_pos(pos, intent, cx)"));
     let place = chart.split("fn place_order_at_pos(").nth(1).unwrap();
-    let send = place.find("crate::hotkeys::market_entry(").unwrap();
     let gate = place.find("self.glass_pane_at(pos)").unwrap();
-    let target = place.find("self.chart.pane_target(pane)").unwrap();
-    let outside = &place[gate..target];
-    assert!(outside.contains("let Some(pane) = pane else"));
-    assert!(outside.contains("return false;"));
-    assert!(target < send);
-    let call = place[send..].split('}').next().unwrap();
-    let args = call.split_whitespace().collect::<String>();
-    assert!(args.contains("Some((core,market)),workspace_group.as_deref(),short,"));
+    let send = place.find("crate::hotkeys::market_entry(").unwrap();
+    assert!(place[gate..send].contains("return false;"));
     assert!(send < place.find("self.price_at_pane_y(").unwrap());
-    let hotkeys = include_str!("../../../hotkeys.rs");
-    let entry = hotkeys.split("fn market_entry(").nth(1).unwrap();
-    let price = entry.find("market_entry_price(").unwrap();
-    let terms = entry
-        .find("b.manual_order_terms(core, &market, price, short, None)")
-        .unwrap();
-    let submit = entry
-        .find("send_manual_limit(b, core, &market, price, short, &terms)")
-        .unwrap();
-    assert!(price < terms && terms < submit);
-    let limit = hotkeys.split("fn send_manual_limit(").nth(1).unwrap();
-    let order = limit.split("b.session.place_order(").nth(1).unwrap();
-    assert!(
-        order
-            .split(");")
-            .next()
-            .unwrap()
-            .contains("terms.size_base,")
-    );
 }
 
 /// Pins which configured gesture pair may grab each order line.

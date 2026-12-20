@@ -120,29 +120,16 @@ struct OrderHit {
     on_start_cross: bool,
 }
 
-/// Match book placements in the same order as the settings page and its clash captions.
-/// Require an exact modifier for market entry so Alt+Shift cannot take a move or X-scale sync.
+/// Offer this panel's own click sequence to the shared book placement resolver.
 pub(super) fn placement_intent(
     hotkeys: &moon_core::config::HotkeysConfig,
     button: TradeMouseButton,
     modifiers: Modifiers,
     click_count: usize,
 ) -> Option<Placement> {
-    let intent = hotkeys.resolve_placement_gesture(|binding| {
+    crate::hotkeys::resolve_placement_gesture(hotkeys, modifiers, |binding| {
         ChartPanel::gesture_matches(binding, button, modifiers, click_count)
-    })?;
-    if matches!(intent, Placement::Market { .. })
-        && ![
-            Modifiers::default(),
-            Modifiers::control(),
-            Modifiers::alt(),
-            Modifiers::shift(),
-        ]
-        .contains(&modifiers)
-    {
-        return None;
-    }
-    Some(intent)
+    })
 }
 
 impl ChartPanel {

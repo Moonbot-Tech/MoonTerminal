@@ -31,7 +31,10 @@ use gpui::{
     Modifiers, ModifiersChangedEvent, Window,
 };
 use moon_app::manual_trading::ManualOrderTerms;
-use moon_core::config::{HotkeysConfig, KeySlot, SHIFT_PERCENT, SPLIT_ORDER_PARTS};
+use moon_core::config::{
+    GestureSlot, HotkeysConfig, KeySlot, MouseGestureBinding, Placement, SHIFT_PERCENT,
+    SPLIT_ORDER_PARTS,
+};
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::figures::FigureTool;
 use moon_core::session::CoreId;
@@ -1459,6 +1462,31 @@ pub fn apply(
     }
 }
 
+/// Resolve book placements in page order, preserving limit and pending priority.
+/// A market entry requires an exact modifier so Alt+Shift cannot take a move or X-scale sync.
+pub(crate) fn resolve_placement_gesture(
+    hotkeys: &HotkeysConfig,
+    modifiers: Modifiers,
+    matches: impl Fn(MouseGestureBinding) -> bool,
+) -> Option<Placement> {
+    let intent = GestureSlot::OWN.into_iter().find_map(|slot| {
+        let placement = slot.placement()?;
+        matches(hotkeys.gesture(slot)).then_some(placement)
+    })?;
+    if matches!(intent, Placement::Market { .. })
+        && ![
+            Modifiers::default(),
+            Modifiers::control(),
+            Modifiers::alt(),
+            Modifiers::shift(),
+        ]
+        .contains(&modifiers)
+    {
+        return None;
+    }
+    Some(intent)
+}
+
 /// How far through the touch Moonbot's New Long prices its order on a futures market: 0.3%.
 ///
 /// Quoted from `TCryptoPumpTool.ActionNewLongExecute` in GitHub #1398, together with
@@ -1558,6 +1586,19 @@ pub(crate) fn send_manual_limit(
     sent
 }
 
+/// Resolve terms at the crossing price with no size override. Both market hotkeys and book
+/// gestures use the toolbar selection, including its conversion into the market's collateral.
+pub(crate) fn market_entry_terms<T>(
+    short: bool,
+    futures: bool,
+    touch: Option<f64>,
+    last: Option<f64>,
+    resolve: impl FnOnce(f64, bool, Option<f64>) -> T,
+) -> Option<(f64, T)> {
+    let price = market_entry_price(short, futures, touch, last)?;
+    Some((price, resolve(price, short, None)))
+}
+
 /// Place Moonbot's New Long / New Short on the target of a market gesture or hotkey (#1398).
 ///
 /// The gesture supplies the clicked pane and the key uses [`new_long`]'s aim. Neither sets a price:
@@ -1626,7 +1667,11 @@ pub(crate) fn market_entry(
     let source = b.session.market_source();
     let touch = source.touch_price(core, &market, !short);
     let last = source.latest_price(core, &market).ok().map(f64::from);
-    let Some(price) = market_entry_price(short, futures, touch, last) else {
+    let Some((price, terms)) =
+        market_entry_terms(short, futures, touch, last, |price, short, size| {
+            b.manual_order_terms(core, &market, price, short, size)
+        })
+    else {
         log::warn!(
             "market entry {side}: core={} market={market} has no {} in the core's quote, \
              nothing sent",
@@ -1639,7 +1684,7 @@ pub(crate) fn market_entry(
         );
         return;
     };
-    let terms = match b.manual_order_terms(core, &market, price, short, None) {
+    let terms = match terms {
         Ok(Some(terms)) => terms,
         // Already in the trader's words: the same refusal a chart click shows.
         Err(reason) => {

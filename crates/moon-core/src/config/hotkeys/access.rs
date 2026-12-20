@@ -109,18 +109,6 @@ impl HotkeysConfig {
         })
     }
 
-    /// Resolve a book placement in page order. Limits and pending orders keep priority over
-    /// market entries when a trader explicitly binds more than one row to the same press.
-    pub fn resolve_placement_gesture(
-        &self,
-        matches: impl Fn(MouseGestureBinding) -> bool,
-    ) -> Option<Placement> {
-        GestureSlot::OWN.into_iter().find_map(|slot| {
-            let placement = slot.placement()?;
-            matches(self.gesture(slot)).then_some(placement)
-        })
-    }
-
     /// The gesture stored for one slot — `None` for a key half with no entry.
     pub fn gesture(&self, slot: GestureSlot) -> MouseGestureBinding {
         match slot {
