@@ -2,8 +2,8 @@
 //! which UDP port, read from `/proc`.
 //!
 //! The core goes on exactly as on a server: the server's own install script
-//! (`moon-remote/remote/moonbot-move.sh`, step `install-fresh`, with `local` for no firewall opening
-//! and no swap) runs as root, behind one prompt for the administrator's password (`pkexec`). That
+//! (`moon-remote/remote/moonbot-move.sh`, step `install-fresh`, with `local` for no firewall
+//! opening, no swap and no change to the network setup) runs as root, behind one prompt for the administrator's password (`pkexec`). That
 //! gives the core its system service `moonbot@<folder>.service`, the `mb` command, the core's own
 //! updates and its MoonProto restart, as a server has them. The same run lets the installing user
 //! start and stop that one service, and nothing more, without a password from then on (a polkit

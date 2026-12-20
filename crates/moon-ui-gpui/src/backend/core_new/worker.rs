@@ -64,6 +64,21 @@ pub(crate) fn swap_line(swap: &core_move::Swap) -> Option<String> {
     Some(line.to_string())
 }
 
+/// The progress line about keeping the server's DHCP address, `None` when there was nothing to
+/// do. Shared by the new-core and the move runs like [`swap_line`]: the install never fails on it,
+/// so the line is how the user learns their server would lose its network in a DHCP outage.
+pub(crate) fn keep_ip_line(keep_ip: &core_move::KeepIp) -> Option<String> {
+    let line = match keep_ip {
+        core_move::KeepIp::NotNeeded => return None,
+        core_move::KeepIp::Made => t!("connect_wizard.line.keep_ip_made"),
+        core_move::KeepIp::Unmanaged => t!("connect_wizard.line.keep_ip_unmanaged"),
+        core_move::KeepIp::Failed(reason) => {
+            t!("connect_wizard.line.keep_ip_failed", reason = reason)
+        }
+    };
+    Some(line.to_string())
+}
+
 /// What closing the password logins left a wizard run with.
 pub(crate) struct PasswordClose {
     /// The outcome, worded as a progress line.
@@ -282,6 +297,9 @@ fn install(
     drop(archive);
     // Before the install line: the swap came first, before the core's first start.
     if let Some(line) = swap_line(&installed.swap) {
+        send(Event::Line(line));
+    }
+    if let Some(line) = keep_ip_line(&installed.keep_ip) {
         send(Event::Line(line));
     }
     let dir = installed.dir;

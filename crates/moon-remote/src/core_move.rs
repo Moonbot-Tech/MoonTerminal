@@ -132,6 +132,8 @@ pub struct Installed {
     pub unit: String,
     /// What the install did about swap before the core's first start.
     pub swap: Swap,
+    /// What the install did to keep the server's DHCP address through a DHCP outage.
+    pub keep_ip: KeepIp,
 }
 
 /// What an install step did about swap, from its `SWAP_*` line: a server with 1 GiB of memory or
@@ -168,6 +170,42 @@ impl Swap {
                 .unwrap_or_else(|_| Self::Failed(format!("SWAP_NO_ROOM={free}")));
         }
         match script::value(text, "SWAP_FAILED") {
+            Some(reason) => Self::Failed(reason.to_owned()),
+            None => Self::NotNeeded,
+        }
+    }
+}
+
+/// What an install step did to keep the server's address, from its `KEEPIP_*` line. A cloud
+/// server's primary address comes by DHCP: when the provider's DHCP server stops renewing, the
+/// lease runs out, the system takes the address off and every core on the server is cut off. The
+/// script keeps the address past the lease (systemd-networkd's `KeepConfiguration=`) where it can.
+/// Whatever the outcome, the install itself went on — the wizard only says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeepIp {
+    /// Nothing to do: the primary address does not expire (static, or already kept).
+    #[default]
+    NotNeeded,
+    /// The address is kept now: it no longer expires with its lease.
+    Made,
+    /// The address comes by DHCP but systemd-networkd does not manage it (ifupdown,
+    /// NetworkManager): left as it is, and still lost if the provider's DHCP server goes quiet.
+    Unmanaged,
+    /// The setting did not take, for this reason (the server tool's own words); it is removed.
+    Failed(String),
+}
+
+impl KeepIp {
+    /// Read the install step's output. No `KEEPIP_*` line is [`KeepIp::NotNeeded`], which is also
+    /// what the script prints nothing for.
+    pub fn parse(text: &str) -> Self {
+        if script::value(text, "KEEPIP_MADE").is_some() {
+            return Self::Made;
+        }
+        if script::value(text, "KEEPIP_UNMANAGED").is_some() {
+            return Self::Unmanaged;
+        }
+        match script::value(text, "KEEPIP_FAILED") {
             Some(reason) => Self::Failed(reason.to_owned()),
             None => Self::NotNeeded,
         }
@@ -250,11 +288,14 @@ pub fn check(
 
 /// Upload the settings and the connection packet and install the package and the service,
 /// without starting the core: [`start`] does that once the old core is down. A server of 1 GiB or
-/// less without swap gets a swap file first; [`Installed::swap`] says how that went.
+/// less without swap gets a swap file first; [`Installed::swap`] says how that went. A primary
+/// address that comes by DHCP is kept through a provider's DHCP outage where systemd-networkd
+/// manages it; [`Installed::keep_ip`] says how that went.
 ///
 /// A failure leaves no instance and no work directory behind, with three exceptions: the package's
-/// `moonbot@.service` template is shared by every instance and stays installed, so does a swap
-/// file made before the failure (it serves the server, not this core), and a connection
+/// `moonbot@.service` template is shared by every instance and stays installed, so do a swap
+/// file and the networkd drop-in that keeps the address, made before the failure (they serve the
+/// server, not this core), and a connection
 /// that drops or times out mid-install may leave the script to finish on its own. The script then
 /// removes its work directory itself, and [`remove`] takes out an instance it completed.
 pub fn install(
@@ -313,6 +354,7 @@ pub fn install(
         dir: dir.to_owned(),
         unit: unit.to_owned(),
         swap: Swap::parse(&text),
+        keep_ip: KeepIp::parse(&text),
     })
 }
 
