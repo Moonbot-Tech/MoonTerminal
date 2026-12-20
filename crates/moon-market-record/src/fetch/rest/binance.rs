@@ -88,7 +88,7 @@ pub(super) fn fetch(
     super::decode_and_classify(response, "binance", classify)
 }
 
-/// Classify a Binance kline response by status and error code.
+/// Classify Binance candles and trades by status and error code.
 ///
 /// Args:
 ///     status: HTTP status.
@@ -100,12 +100,13 @@ pub(super) fn classify(status: u16, body: &Value) -> Result<(), FetchError> {
     if (200..300).contains(&status) {
         return Ok(());
     }
+    let code = body.get("code").and_then(Value::as_i64);
     // Expired ranges must not impose host-wide backoff on still-reachable markets.
-    if body.get("code").and_then(Value::as_i64) == Some(-4166) {
+    if code == Some(-4166) {
         return Err(FetchError::OutOfRetention);
     }
-    // `-1121` is Binance's own "invalid symbol".
-    if body.get("code").and_then(Value::as_i64) == Some(-1121) {
+    // Both an invalid symbol and an already closed contract end the poll.
+    if (400..500).contains(&status) && matches!(code, Some(-1121 | -4141)) {
         return Err(FetchError::UnknownSymbol);
     }
     Err(super::request_error(

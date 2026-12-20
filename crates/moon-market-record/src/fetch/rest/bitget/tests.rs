@@ -2,6 +2,34 @@ use super::*;
 
 use serde_json::json;
 
+/// A removed market must stop candle polls even if the venue changes its message.
+#[test]
+fn removed_market_stops_candles_by_code() {
+    check_removed_market(classify);
+}
+
+/// Dropping the removal code on the fills route would leave the trade poll running.
+#[test]
+fn removed_market_stops_fills_by_code() {
+    check_removed_market(classify_fills);
+}
+
+/// Check the same refusal and status precedence on both public endpoints.
+fn check_removed_market(check: fn(u16, &Value) -> Result<(), FetchError>) {
+    for code in ["40309", "40845", "50028", "40102", "50024"] {
+        let body = json!({"code": code});
+        for status in [400, 200] {
+            assert_eq!(check(status, &body), Err(FetchError::UnknownSymbol));
+        }
+        assert!(matches!(check(503, &body), Err(FetchError::Transient(_))));
+    }
+    let maintenance = json!({"code": "50027", "msg": "The symbol has been removed"});
+    assert!(matches!(
+        check(400, &maintenance),
+        Err(FetchError::RequestFault(_))
+    ));
+}
+
 /// Equal entry/exit stamps must form a real HTTP window without losing the boundary print.
 #[test]
 fn collapsed_fill_slice_builds_outward_bounds_on_both_routes() {

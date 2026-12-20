@@ -9,7 +9,7 @@ use moon_tape_model::coverage::Coverage;
 use super::{
     ChartCandle, PriceSample, Span, Symbol, TradeBatch, TradeRequest, TradeSource, bar_ms,
 };
-use crate::fetch::kline_walk::{WalkEnd, walk_klines};
+use crate::fetch::kline_walk::{KlineWalk, WalkEnd, walk_klines};
 use crate::fetch::{gate, paging, rest, venue_caps};
 use crate::tape::catchup::executor::{RestPoll, poll_rest};
 
@@ -37,7 +37,7 @@ impl TradeSource for RestTradePoll {
 }
 
 impl RestTradePoll {
-    /// Run the same hard-capped polling path with a supplied transport.
+    /// Preserve the pager's unknown-symbol verdict when no confirmed trade span survived.
     pub(super) fn poll_with(
         request: TradeRequest<'_>,
         gate: &gate::ReplayGate,
@@ -65,7 +65,11 @@ impl RestTradePoll {
         );
         match outcome.fault {
             Some(fault) if outcome.file.is_empty() => {
-                anyhow::bail!("trade poll {:?}: {}", fault.reason, fault.detail)
+                let message = format!("trade poll {:?}: {}", fault.reason, fault.detail);
+                if outcome.rest_stop == Some(paging::TickAbandon::UnknownSymbol) {
+                    return Err(rest::FetchError::UnknownSymbol).context(message);
+                }
+                anyhow::bail!(message)
             }
             _ => Ok(TradeBatch {
                 covered: outcome.file,
@@ -191,11 +195,18 @@ impl RestKlinePoll {
             asked_at + Duration::from_secs(180),
             &AtomicBool::new(false),
         );
-        ensure!(
-            walk.end == WalkEnd::Done || !walk.rows.is_empty(),
-            "candle poll: {:?}",
-            walk.end
-        );
+        Self::finish(walk)
+    }
+
+    /// Keep partial rows and report a refusal only when the walk returned no candles.
+    pub(super) fn finish(walk: KlineWalk) -> Result<Vec<ChartCandle>> {
+        if walk.rows.is_empty() && walk.end != WalkEnd::Done {
+            let message = format!("candle poll: {:?}", walk.end);
+            if walk.end == WalkEnd::UnknownSymbol {
+                return Err(rest::FetchError::UnknownSymbol).context(message);
+            }
+            anyhow::bail!(message);
+        }
         Ok(walk.rows)
     }
 }

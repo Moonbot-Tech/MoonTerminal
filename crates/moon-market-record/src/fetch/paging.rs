@@ -300,6 +300,20 @@ pub enum FetchError {
     },
 }
 
+impl std::fmt::Display for FetchError {
+    /// Keep venue diagnostics readable when a poll propagates the typed error.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownSymbol => f.write_str("unknown symbol"),
+            Self::OutOfRetention => f.write_str("range out of retention"),
+            Self::Transient(text) | Self::RequestFault(text) => f.write_str(text),
+            Self::Throttled { diagnostic, .. } => f.write_str(diagnostic),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {}
+
 /// Continuation token for one public-trade page.
 ///
 /// SIX variants, because the venues genuinely paginate five ways and abusing one venue's
