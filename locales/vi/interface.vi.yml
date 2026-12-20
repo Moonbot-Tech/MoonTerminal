@@ -46,6 +46,8 @@ iface.book_level_is_auto: "tự động"
 iface.book_level_width: "Độ dày đường mức, px"
 
 
+iface.open_exchange_books: "Mở “Sổ lệnh các sàn”"
+iface.open_exchange_books_hint: "Ở chế độ MANUAL, bảng mở bên phải biểu đồ của nhóm này."
 # Settings redesign (phases 3-5)
 iface.theme.title: "Giao diện"
 iface.theme.light: "Sáng"

@@ -24,10 +24,16 @@ const AUTO_WORKSPACE_TAB_NAMES: &[&str] = &[
 ];
 
 /// Stable panel names retained exclusively for the Classic workspace.
-/// Coins, BtcMini and DetectsStrip are opened by hand (presets); Auto never adopts them, so no
-/// group repairs the shared Auto layout around them.
-const AUTO_CLASSIC_ONLY_PANEL_NAMES: &[&str] =
-    &["News", "Alerts", "Coins", "BtcMini", "DetectsStrip"];
+/// Panels opened from presets or settings stay out of Auto so no group repairs the shared
+/// Auto layout around them.
+const AUTO_CLASSIC_ONLY_PANEL_NAMES: &[&str] = &[
+    "News",
+    "Alerts",
+    "Coins",
+    "BtcMini",
+    "DetectsStrip",
+    "ExchangeBooks",
+];
 
 /// Return the complete stable-name policy for panels unavailable in Auto.
 ///
@@ -43,7 +49,7 @@ pub(super) fn auto_classic_only_panel_names() -> &'static [&'static str] {
 ///     panel_name: Stable dock panel name emitted by MoonUI.
 ///
 /// Returns:
-///     `true` for top operational surfaces; Orders and both Classic-only panels are excluded.
+///     `true` for top operational surfaces; Orders and Classic-only panels are excluded.
 pub(super) fn auto_workspace_tab_is_eligible(panel_name: &str) -> bool {
     AUTO_WORKSPACE_TAB_NAMES.contains(&panel_name)
 }

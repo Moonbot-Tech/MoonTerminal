@@ -336,6 +336,8 @@ struct Backend {
     dock_dirty: bool,
     /// Runtime generation for an in-app dock-layout reset. Not persisted: a restart must not replay it.
     dock_layout_reset_generation: u64,
+    /// One-shot Classic panel requests addressed by group and stable registry name.
+    dock_open_requests: Vec<(String, &'static str)>,
     /// Process-wide topology-only Auto dock authority loaded from `auto_dock.json`.
     auto_dock_topology: Option<DockTopologyByName>,
     /// Whether programmatic Auto seed and repair transitions may persist the current topology.

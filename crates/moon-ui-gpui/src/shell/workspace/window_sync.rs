@@ -1,6 +1,7 @@
 //! Deferred workspace window reconciliation and topology guard transitions.
 
 use super::*;
+use crate::shell::docks;
 
 impl Shell {
     /// Start the blocking exchange-logo cache prewarm off-thread exactly once for this Shell.
@@ -105,6 +106,7 @@ impl Shell {
         }
         self.defer_first_preset(window, cx);
         self.drain_dock_layout_reset(window, cx);
+        self.drain_dock_open_requests(window, cx);
         self.sync_auto_dock_topology(surface.map(|s| s.panel_name()), window, cx);
         self.sync_auto_rail_width(window, cx);
 
@@ -112,6 +114,38 @@ impl Shell {
             self.dock.update(cx, |dock, cx| {
                 dock.activate_panel_by_name(surface.panel_name(), window, cx);
             });
+        }
+    }
+
+    /// Consume only this group's requests after applying mode changes and layout resets.
+    fn drain_dock_open_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.backend.read(cx).dock_open_requests.is_empty() {
+            return;
+        }
+        let mut requests = Vec::new();
+        self.backend.update(cx, |backend, _| {
+            backend.dock_open_requests.retain(|(group, name)| {
+                if *group == self.group {
+                    requests.push(*name);
+                    false
+                } else {
+                    true
+                }
+            });
+        });
+        for name in requests {
+            let Some(kind) = docks::on_demand_panel(name) else {
+                continue;
+            };
+            docks::open_dock_panel(
+                &self.dock,
+                name,
+                self.applied_workspace_mode,
+                self.backend.read(cx).is_detached(&self.group, name),
+                |window, cx| kind.build_docked(&self.backend, &self.group, None, window, cx),
+                window,
+                cx,
+            );
         }
     }
 

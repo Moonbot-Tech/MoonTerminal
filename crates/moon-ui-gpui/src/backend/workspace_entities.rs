@@ -374,6 +374,20 @@ impl Backend {
         true
     }
 
+    /// Ask one Classic group to reveal an on-demand panel on its next window update.
+    pub(crate) fn request_open_dock_panel(
+        &mut self,
+        group: &str,
+        name: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace_mode(group) != WorkspaceMode::Classic {
+            return;
+        }
+        self.dock_open_requests.push((group.to_owned(), name));
+        self.publish_workspace_revision(cx);
+    }
+
     /// Ask every open group window to reset the current workspace mode's dock layout once.
     ///
     /// Settings has no handle on those windows, so the request rides the existing workspace

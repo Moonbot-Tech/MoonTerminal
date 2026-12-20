@@ -1140,7 +1140,7 @@ fn saved_auto_topology_and_tab_preference_are_applied_independently() {
     assert!(!auto_branch.contains("is_default_topology"));
 }
 
-/// Removing Alerts from the Classic-only helper or accepting any excluded surface in
+/// Removing a Classic-only panel from the helper or accepting any excluded surface in
 /// `auto_workspace_tab_is_eligible` must fail: restart would restore an unavailable Auto tab.
 #[test]
 fn only_auto_top_strip_surfaces_are_persistable() {
@@ -1150,7 +1150,14 @@ fn only_auto_top_strip_surfaces_are_persistable() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(
         classic_only,
-        std::collections::HashSet::from(["News", "Alerts", "Coins", "BtcMini", "DetectsStrip"])
+        std::collections::HashSet::from([
+            "News",
+            "Alerts",
+            "Coins",
+            "BtcMini",
+            "DetectsStrip",
+            "ExchangeBooks",
+        ])
     );
     for eligible in [
         "ChartTabs",
@@ -1775,11 +1782,10 @@ fn rail_settings_flag_is_cleared_wherever_the_popup_stops_being_drawn() {
     );
 }
 
-/// The hand-opened panels (Coins, BtcMini, DetectsStrip) are never adopted by Auto: they are
-/// Classic-only and never an Auto top tab, so no group repairs the shared Auto layout for them.
+/// Auto must neither adopt a manually opened panel nor reserve a top tab for it.
 #[test]
 fn auto_topology_excludes_manual_panels() {
-    for name in ["Coins", "BtcMini", "DetectsStrip"] {
+    for name in ["Coins", "BtcMini", "DetectsStrip", "ExchangeBooks"] {
         assert!(auto_classic_only_panel_names().contains(&name), "{name}");
         assert!(!super::topology::AUTO_PANEL_ORDER.contains(&name), "{name}");
     }
