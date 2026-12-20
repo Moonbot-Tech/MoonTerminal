@@ -134,6 +134,8 @@ impl StrategiesView {
 
         // MoonTree itself is headless and owns flattening, virtualization, and drag-and-drop.
         // The `CoreStore -> MoonTreeItem` adapter plus rows, DnD, and menus live in `moon`.
+        let collapsed = rows.collapsed;
+        let all_expanded = rows.all_expanded;
         let tree_el = self.moon_tree_el(rows, cx);
 
         // Search and the strategy-kind, direction, and exchange filters.
@@ -173,15 +175,12 @@ impl StrategiesView {
                 }),
         };
 
-        let collapsed = visible_tree_collapsed(&self.expanded_cores, &self.expanded_folders, cores);
-        let all_expanded =
-            visible_tree_expanded(&self.expanded_cores, &self.expanded_folders, cores, store);
         let settings =
             self.settings_popover(super::settings::settings_trigger(self.settings_open), p, cx);
 
         v_flex()
             // The splitter resizes this width, persisted in layout.strategies_panels.
-            .w(px(self.panels.tree_w))
+            .w(px(self.tree_width()))
             .flex_none()
             .h_full()
             // Facet skin: the pane is a rail on the window backdrop — no fill of its own, and
@@ -315,7 +314,7 @@ impl StrategiesView {
                     .w_full()
                     .min_h_0()
                     .py(px(8.0))
-                    .px(moon::tree_field_inline_padding(self.panels.tree_w))
+                    .px(moon::tree_field_inline_padding(self.tree_width()))
                     .relative()
                     .child({
                         let bounds_cell = self.tree_field_bounds.clone();
@@ -674,8 +673,12 @@ impl StrategiesView {
 
         // Measured behind the pane cache: one full set of labels is ~40 uncached per-glyph
         // advances, and this row is rebuilt on every hover repaint.
-        let density =
-            pane_cache::footer_density(self.panels.tree_w, &pane.footer_widths, targets, cx);
+        let density = pane_cache::footer_density(
+            self.tree_layout.width(self.panels.tree_w),
+            &pane.footer_widths,
+            targets,
+            cx,
+        );
         let show_labels = density.toolbar_labels();
 
         // Each callback owns the exact plan this rendered button described. A workspace change

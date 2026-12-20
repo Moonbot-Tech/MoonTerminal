@@ -624,9 +624,13 @@ impl StrategiesView {
                 v_flex()
                     .id(SharedString::from(format!("field-label-{row_id}")))
                     .w(design::font_w_px(cx, 180.0))
-                    // Reserve room for the input and both list actions at narrow widths and
-                    // larger densities. Wide rows retain the normal label-column width.
-                    .when(list_actions, |cell| cell.max_w(relative(0.4)))
+                    // A trigger card can have less space than the full parameters pane.
+                    // Keep the input reachable even with a pending-edit badge.
+                    .when(
+                        list_actions
+                            || self.right_tab == crate::strategies::right_tab::RightTab::Triggers,
+                        |cell| cell.max_w(relative(0.4)),
+                    )
                     .flex_none()
                     .min_w_0()
                     .pt(px(5.0))

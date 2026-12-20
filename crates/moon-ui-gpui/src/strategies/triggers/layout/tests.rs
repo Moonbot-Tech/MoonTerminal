@@ -19,6 +19,7 @@ fn node(id: u64) -> Node {
 fn chain() -> BlockInput {
     BlockInput {
         nodes: vec![node(3), node(1), node(2)],
+        start_keys: 2,
         links: vec![(1, 2), (2, 3)],
     }
 }
@@ -58,6 +59,7 @@ fn a_bundle_too_wide_for_the_pane_stacks_its_layers_and_never_overflows() {
 fn a_cycle_is_laid_out_without_looping() {
     let block = BlockInput {
         nodes: vec![node(1), node(2)],
+        start_keys: 2,
         links: vec![(1, 2), (2, 1)],
     };
     let l = layout(
@@ -74,6 +76,7 @@ fn a_cycle_is_laid_out_without_looping() {
 fn a_cycle_leaves_no_empty_first_column() {
     let block = BlockInput {
         nodes: vec![node(1), node(2), node(3)],
+        start_keys: 2,
         links: vec![(1, 2), (2, 1), (2, 3)],
     };
     let l = layout(
@@ -97,6 +100,7 @@ fn each_setters_listeners_sit_beside_it() {
     // Two branches given crossed: 1 feeds 4, 2 feeds 3, so 4 belongs on 1's row band.
     let block = BlockInput {
         nodes: vec![node(1), node(2), node(3), node(4)],
+        start_keys: 2,
         links: vec![(2, 3), (1, 4)],
     };
     let l = layout(
@@ -116,6 +120,7 @@ fn each_setters_listeners_sit_beside_it() {
 fn loose_strategies_wrap_as_a_grid_and_lanes_stack() {
     let loose = BlockInput {
         nodes: (1..=5).map(node).collect(),
+        start_keys: 0,
         links: Vec::new(),
     };
     let l = layout(
@@ -149,6 +154,7 @@ fn loose_strategies_wrap_as_a_grid_and_lanes_stack() {
 fn a_self_link_alone_is_not_a_bundle() {
     let block = BlockInput {
         nodes: vec![node(1)],
+        start_keys: 1,
         links: vec![(1, 1)],
     };
     let l = layout(
@@ -159,4 +165,32 @@ fn a_self_link_alone_is_not_a_bundle() {
         500.0,
     );
     assert_eq!(l.plaques.len(), 1);
+}
+
+/// Pack independent bundles before distributing spare width. The second row
+/// starts afresh even though the previous row's columns have different heights.
+#[test]
+fn stretching_rows_preserves_side_by_side_bundles_and_wrapped_rows() {
+    let pair = |id| BlockInput {
+        nodes: vec![node(id), node(id + 1), node(id + 2)],
+        start_keys: 1,
+        links: vec![(id, id + 1), (id, id + 2)],
+    };
+    let mut l = layout(
+        &[LaneInput {
+            key: (),
+            blocks: vec![pair(1), pair(4), pair(7)],
+        }],
+        1260.0,
+    );
+    l.fill_rows();
+    let [a, b, c] = [0, 1, 2].map(|i| l.blocks[i].2);
+    assert_eq!(a.y, b.y);
+    assert!(a.x + a.w < b.x && b.y + b.h < c.y);
+    assert!((b.x + b.w - 1260.0).abs() < 0.01);
+    for (_, id, card) in &l.plaques {
+        let frame = l.blocks[(*id as usize - 1) / 3].2;
+        assert!(card.x > frame.x && card.x + card.w < frame.x + frame.w);
+        assert!(card.y > frame.y && card.y + card.h < frame.y + frame.h);
+    }
 }

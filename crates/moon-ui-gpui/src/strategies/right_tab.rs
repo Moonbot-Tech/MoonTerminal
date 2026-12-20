@@ -30,9 +30,15 @@ impl RightTab {
 
 impl StrategiesView {
     /// The three-item switch between the right side's views, and the save controls.
-    pub(in crate::strategies) fn right_tab_switch(&self, cx: &Context<Self>) -> AnyElement {
+    pub(in crate::strategies) fn right_tab_switch(
+        &self,
+        width: f32,
+        trigger_pages: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let view = cx.entity();
         let open = self.right_tab;
+        let max = super::split::segment_limit(width, 140.0, cx);
         let items = RightTab::ALL.map(|tab| {
             let item = match tab {
                 RightTab::Params => MoonSegmentItem::new("", t!("strat.tab_params").to_string()),
@@ -41,11 +47,21 @@ impl StrategiesView {
                         .tooltip(t!("strat.tab_distribution_tip").to_string())
                 }
                 RightTab::Triggers => {
-                    MoonSegmentItem::new("", t!("strat.tab_triggers").to_string())
-                        .tooltip(t!("strat.tab_triggers_tip").to_string())
+                    // Describe the destination even when another tab is still selected.
+                    let tip = if trigger_pages {
+                        format!(
+                            "{} · {} · {}",
+                            t!("toolbar.strategies"),
+                            t!("strat.trig_view_scheme"),
+                            t!("strat.trig_view_matrix")
+                        )
+                    } else {
+                        t!("strat.tab_triggers_tip").to_string()
+                    };
+                    MoonSegmentItem::new("", t!("strat.tab_triggers").to_string()).tooltip(tip)
                 }
             };
-            item.fit_width(cx, 64.0, 140.0).selected(tab == open)
+            item.fit_width(cx, 64.0, max).selected(tab == open)
         });
         let switch = MoonSegmentedControl::new("strat-right-tab")
             .items(items)

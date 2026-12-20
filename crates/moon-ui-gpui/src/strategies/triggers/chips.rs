@@ -340,11 +340,16 @@ pub(crate) fn core_summary(row: &str, sum: CoreSummary, step: f32, app: &App) ->
     )
     .to_string();
     if sum.strategies == 0 {
+        let text = t!("strat.trig_core_none").to_string();
         return div()
-            .flex_none()
+            .id(SharedString::from(format!("{row}-trig-sum")))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .tooltip(crate::panels::common::text_tooltip(text.clone()))
             .text_size(size)
             .text_color(moon(p.text_muted))
-            .child(t!("strat.trig_core_none").to_string())
+            .child(text)
             .into_any_element();
     }
     let sep = || part("·".to_string(), p.text_faint);

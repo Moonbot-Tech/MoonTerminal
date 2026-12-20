@@ -425,29 +425,26 @@ pub(in crate::strategies) fn start_stop_labels(
     (start.to_string(), stop.to_string())
 }
 
-/// The footer's width that never collapses: icons, padding, gaps and the divider.
-///
-/// Five native leading icons remain in both densities. The full state additionally reserves
-/// their label gaps, six group gaps, outer padding, and the hairline divider. The two move buttons
-/// never take a label: they cost their own width and one group gap each in BOTH densities, and
-/// leaving them out of this sum would let the labelled state be chosen for a row that no longer
-/// fits it. Labeled footer buttons set `.padding_x(7.0)`, which replaces the tier's pad_x rather
-/// than adding to it — so the 7-unit inset is the pad they actually draw.
-///
-/// Args:
-///     cx: Application context providing the UI zoom and control metrics.
-///
-/// Returns:
-///     The width in pixels the labelled footer needs besides its measured labels.
+/// A labelled MoonButton reserves its tier's icon and gap, two explicit
+/// `padding_x(7.0)` insets and one logical border pixel on each side.
+fn labelled_button_chrome(cx: &App) -> f32 {
+    design::action_icon_reservation(cx) + 2.0 * design::ui_value(cx, 7.0) + 2.0
+}
+
+/// Eight gaps separate seven controls, the divider and the staged slot.
+/// The divider and the tree's right border each consume a logical pixel.
+fn footer_spacing(cx: &App, full: bool) -> f32 {
+    let (gap, padding) = if full {
+        (design::CHROME_GAP, 8.0)
+    } else {
+        (design::CHROME_GAP / 2.0, 4.0)
+    };
+    design::ui_value(cx, 8.0 * gap + 2.0 * padding) + 2.0
+}
+
+/// Space occupied by the full toolbar before adding the measured captions.
 pub(in crate::strategies) fn footer_fixed_width(cx: &App) -> f32 {
-    let action_icon_width = design::action_icon_px(cx);
-    let labeled_pad = design::ui_value(cx, 7.0) * 2.0 * 5.0;
-    5.0 * action_icon_width
-        + design::ui_value(cx, 5.0 * 6.0 + 6.0 * design::CHROME_GAP + 16.0)
-        + 1.0
-        + labeled_pad
-        + 2.0 * design::glyph_btn_w(cx)
-        + 2.0 * design::ui_value(cx, design::CHROME_GAP)
+    5.0 * labelled_button_chrome(cx) + 2.0 * design::glyph_btn_w(cx) + footer_spacing(cx, true)
 }
 
 /// Measured widths of the footer's captions at each density that draws any.
@@ -490,9 +487,7 @@ impl FooterDensity {
 /// Returns:
 ///     Pixels the icon density occupies; the staged slot shrinks to nothing.
 fn footer_icons_width(cx: &App) -> f32 {
-    let gap = design::ui_value(cx, design::CHROME_GAP / 2.0);
-    // Five toolbar buttons + Start + Stop; three row gaps, four toolbar gaps, one Start/Stop gap.
-    7.0 * design::glyph_btn_w(cx) + 8.0 * gap + design::ui_value(cx, 2.0 * 4.0) + 1.0
+    7.0 * design::glyph_btn_w(cx) + footer_spacing(cx, false)
 }
 
 /// Choose the widest footer density that fits the pane on one row.
@@ -522,9 +517,7 @@ pub(in crate::strategies) fn footer_density(
         return FooterDensity::Icons;
     }
     // A Start/Stop button gaining text trades its square width for pad + icon + gap + text.
-    let labelled = 2.0
-        * (design::ui_value(cx, 7.0 * 2.0 + 6.0) + design::action_icon_px(cx)
-            - design::glyph_btn_w(cx));
+    let labelled = 2.0 * (labelled_button_chrome(cx) - design::glyph_btn_w(cx));
     let icons = footer_icons_width(cx) + labelled;
     if available >= icons + widths.verbs {
         FooterDensity::Verbs
@@ -553,6 +546,8 @@ pub(in crate::strategies) fn footer_label_width(
     targets: usize,
     stop_cores: usize,
 ) -> FooterWidths {
+    // GPUI rounds each text box separately. Fractional advances from different
+    // buttons cannot share a pixel at the density boundary.
     let measure = |label: &str| {
         design::ui_text_width_zoomed(
             cx,
@@ -561,6 +556,7 @@ pub(in crate::strategies) fn footer_label_width(
             FOOTER_LABEL_WEIGHT,
             false,
         )
+        .ceil()
     };
     let (start, stop) = start_stop_labels(targets, stop_cores);
     let verbs = measure(&start) + measure(&stop);
@@ -585,7 +581,8 @@ pub(in crate::strategies) fn footer_label_width(
             design::CONTROL_TIER.control_metrics().font_size,
             FOOTER_LABEL_WEIGHT,
             true,
-        );
+        )
+        .ceil();
     }
     FooterWidths {
         full: width,

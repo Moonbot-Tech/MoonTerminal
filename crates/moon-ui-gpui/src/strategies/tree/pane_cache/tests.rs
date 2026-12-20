@@ -388,3 +388,103 @@ fn the_footer_keeps_one_row_and_its_count_in_every_locale(cx: &mut gpui::TestApp
         });
     }
 }
+
+/// Measure native button geometry without any account or action callbacks.
+struct FooterProbe;
+
+impl gpui::Render for FooterProbe {
+    /// Keep the same eight spaces between the two move buttons, five actions,
+    /// divider and empty staged slot that the tree actually renders.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use crate::design;
+        use gpui::{InteractiveElement, ParentElement, Styled, div, px};
+        use moon_ui::{MoonButton, MoonButtonIconSlot, h_flex};
+
+        let (start, stop) = super::start_stop_labels(1234, 56);
+        let mut row = h_flex()
+            .debug_selector(|| "strategy-footer-measured".into())
+            .flex_none()
+            .border_r_1()
+            .font_family(design::ui_font())
+            .px(design::ui_px(cx, 8.0))
+            .gap(design::ui_px(cx, design::CHROME_GAP));
+        for id in ["probe-up", "probe-down"] {
+            row = row.child(MoonButton::new(id).width(design::glyph_btn_w(cx)).render());
+        }
+        for (id, icon, label) in [
+            (
+                "probe-copy",
+                "icons/copy.svg",
+                rust_i18n::t!("strat.action_copy").to_string(),
+            ),
+            (
+                "probe-paste",
+                "icons/inbox.svg",
+                rust_i18n::t!("strat.action_paste").to_string(),
+            ),
+            (
+                "probe-delete",
+                "icons/delete.svg",
+                rust_i18n::t!("strat.action_delete").to_string(),
+            ),
+            ("probe-start", "icons/play.svg", start),
+            ("probe-stop", "icons/pause.svg", stop),
+        ] {
+            row = row.child(
+                MoonButton::new(id)
+                    .leading_icon(MoonButtonIconSlot::new(icon))
+                    .padding_x(7.0)
+                    .label(label)
+                    .render(),
+            );
+        }
+        h_flex()
+            .size_full()
+            .child(row.child(div().w(px(1.0))).child(div().w(px(0.0))))
+    }
+}
+
+/// A full row chosen a pixel before the native controls fit clips the Stop button.
+#[gpui::test]
+fn footer_folds_before_stop_is_clipped(cx: &mut gpui::TestAppContext) {
+    use super::{FooterDensity, footer_density, footer_label_width};
+    use gpui::{VisualTestContext, px, size};
+    use moon_core::config::{Language, UiThemeMode};
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        let window = cx.open_window(size(px(1600.0), px(60.0)), |_, _| FooterProbe);
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let width = f32::from(
+            visual
+                .debug_bounds("strategy-footer-measured")
+                .expect("footer")
+                .size
+                .width,
+        );
+        cx.update(|app| {
+            let widths = footer_label_width(app, 0, 1234, 56);
+            let budget = super::footer_fixed_width(app) + widths.full;
+            assert_ne!(
+                footer_density(width - 1.0, &widths, 1234, app),
+                FooterDensity::Full,
+                "{}: full buttons need {width} px but were enabled at {budget}",
+                language.code()
+            );
+        });
+        visual.update(|window, _| window.remove_window());
+    }
+}

@@ -18,6 +18,8 @@ mod matrix;
 mod popup;
 mod scheme;
 
+pub(super) use scheme::MIN_PANE_W;
+
 #[cfg(test)]
 mod tests;
 
@@ -78,6 +80,14 @@ struct MapEntry {
     map: Rc<CoreKeys>,
 }
 
+/// Keep navigation separate from geometry and data revisions. Only a new
+/// selection should reset scrolling to the beginning of a folder or core.
+struct CachedScheme {
+    sig: u64,
+    selection: u64,
+    model: Rc<scheme::SchemeModel>,
+}
+
 /// The tab's state on the Strategies view.
 pub(in crate::strategies) struct TriggersState {
     maps: HashMap<CoreId, MapEntry>,
@@ -86,9 +96,13 @@ pub(in crate::strategies) struct TriggersState {
     /// The pane's derived model and the signature of the inputs it was built from.
     pane: Option<(u64, Rc<PaneModel>)>,
     /// The scheme's derived model and its signature.
-    scheme: Option<(u64, Rc<scheme::SchemeModel>)>,
+    scheme: Option<CachedScheme>,
+    /// Full-size scrolling surface, even though only visible plaques are mounted.
+    scheme_scroll: ScrollHandle,
     /// Scheme or matrix.
     view: TriggerView,
+    /// Only used when there is too little space for a permanent left pane.
+    pub(super) tree_page: bool,
     /// "Consecutive numbers needed" in the free-number strip.
     need: u16,
     /// The key popup that is open: `(core, key, anchor)`.
@@ -100,13 +114,16 @@ pub(in crate::strategies) struct TriggersState {
 }
 
 impl Default for TriggersState {
+    /// Keep a private scroll handle for the scheme, independent of the matrix.
     fn default() -> Self {
         Self {
             maps: HashMap::new(),
             rev: 0,
             pane: None,
             scheme: None,
+            scheme_scroll: ScrollHandle::new(),
             view: TriggerView::default(),
+            tree_page: false,
             need: DEFAULT_NEED,
             open_cell: None,
             table: None,
@@ -420,16 +437,17 @@ impl StrategiesView {
                 .collect()
         };
         self.sync_arm(window, cx);
-        let model = self.pane_model(&shown, cx);
+        let (pane_sig, model) = self.pane_model(&shown, cx);
         let names: HashMap<CoreId, String> = cores
             .iter()
             .map(|(core, name)| (*core, name.clone()))
             .collect();
-        let pane = self.pane_head(&model, cx);
+        let short = f32::from(window.viewport_size().height) < crate::design::ui_value(cx, 480.0);
+        let pane = self.pane_head(&model, short || self.tree_layout.paged(), cx);
         match self.triggers.view {
             TriggerView::Matrix => self.matrix_pane(pane, &model, &names, width, window, cx),
             TriggerView::Scheme => {
-                let scheme = self.scheme_model(&shown, &names, width, cx);
+                let scheme = self.scheme_model(pane_sig, &model, &names, width, cx);
                 pane.child(self.scheme_body(&scheme, window, cx))
                     .into_any_element()
             }
@@ -438,7 +456,7 @@ impl StrategiesView {
 
     /// The pane with the top both views share — the view switch, then the totals — so switching
     /// between the scheme and the matrix moves nothing above the view itself.
-    fn pane_head(&self, model: &PaneModel, cx: &Context<Self>) -> Stateful<Div> {
+    fn pane_head(&self, model: &PaneModel, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
         let p = moon_ui::MoonPalette::active(cx);
         moon_ui::v_flex()
             .id("strat-trig-pane")
@@ -449,7 +467,7 @@ impl StrategiesView {
                 this.bg(crate::design::moon(p.panel))
             })
             .child(self.view_switch(cx))
-            .child(self.stat_tiles(model, cx))
+            .child(Self::stat_tiles(model, compact, cx))
     }
 
     /// Keep the arm / clear box in step with the open popup: a fresh one for a newly opened
@@ -664,18 +682,38 @@ impl StrategiesView {
         cx.notify();
     }
 
-    /// The switch between the scheme and the matrix.
+    /// Show the same live tree with its own scrolling and actions on narrow displays.
+    pub(super) fn triggers_tree_page(&self, tree: AnyElement, cx: &Context<Self>) -> AnyElement {
+        moon_ui::v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(self.view_switch(cx))
+            .child(div().flex_1().min_h_0().child(tree))
+            .into_any_element()
+    }
+
+    /// In a single pane, the same switch also brings back the strategy tree.
     fn view_switch(&self, cx: &Context<Self>) -> AnyElement {
         let view = cx.entity();
-        let open = self.triggers.view;
-        let all = [TriggerView::Scheme, TriggerView::Matrix];
-        let items = all.map(|v| {
+        let open = (!self.triggers.tree_page).then_some(self.triggers.view);
+        let all: &'static [_] = if self.tree_layout.paged() {
+            &[None, Some(TriggerView::Scheme), Some(TriggerView::Matrix)]
+        } else {
+            &[Some(TriggerView::Scheme), Some(TriggerView::Matrix)]
+        };
+        let max = match self.tree_layout {
+            super::split::TreeLayout::Page(width) => super::split::segment_limit(width, 200.0, cx),
+            _ => 200.0,
+        };
+        let items = all.iter().copied().map(|v| {
             let label = match v {
-                TriggerView::Scheme => rust_i18n::t!("strat.trig_view_scheme"),
-                TriggerView::Matrix => rust_i18n::t!("strat.trig_view_matrix"),
+                None => rust_i18n::t!("toolbar.strategies"),
+                Some(TriggerView::Scheme) => rust_i18n::t!("strat.trig_view_scheme"),
+                Some(TriggerView::Matrix) => rust_i18n::t!("strat.trig_view_matrix"),
             };
             moon_ui::MoonSegmentItem::new("", label.to_string())
-                .fit_width(cx, 64.0, 200.0)
+                .tooltip(label.to_string())
+                .fit_width(cx, 64.0, max)
                 .selected(v == open)
         });
         moon_ui::h_flex()
@@ -690,8 +728,11 @@ impl StrategiesView {
                             return;
                         };
                         view.update(app, |this, cx| {
-                            if this.triggers.view != v {
-                                this.triggers.view = v;
+                            if open != v {
+                                this.triggers.tree_page = v.is_none();
+                                if let Some(v) = v {
+                                    this.triggers.view = v;
+                                }
                                 this.triggers.close_popup();
                                 cx.notify();
                             }
@@ -707,51 +748,56 @@ impl StrategiesView {
     /// port it no longer draws with that key.
     fn scheme_model(
         &mut self,
-        shown: &[CoreId],
+        pane_revision: u64,
+        pane: &PaneModel,
         names: &HashMap<CoreId, String>,
         width: f32,
         cx: &App,
     ) -> Rc<scheme::SchemeModel> {
-        let row_h = super::full_params::full_row_h_value(cx, false);
+        let scale = crate::design::ui_value(cx, 1.0);
+        let row_h = super::full_params::full_row_h_value(cx, false) / scale;
+        // Use the lower edge for both the cache key and layout. Reusing the first
+        // wider width in a bucket used to crop the rightmost port while dragging.
+        let width = scheme::layout_width(width / scale);
         let open = self.selected.filter(|k| self.sel.contains(k));
-        let pane = pane_sig(self.triggers.rev(), shown, &self.sel, &self.folder_sel);
         let names_sig = {
             let mut h = DefaultHasher::new();
-            for core in shown {
+            for (core, _, _) in &pane.cores {
                 names.get(core).hash(&mut h);
             }
             h.finish()
         };
-        let sig = scheme::scheme_sig(pane ^ names_sig, open, width, row_h);
-        if let Some((cached, model)) = &self.triggers.scheme
-            && *cached == sig
+        let sig = scheme::scheme_sig(pane_revision ^ names_sig, open, width, row_h);
+        if let Some(cached) = &self.triggers.scheme
+            && cached.sig == sig
         {
-            return model.clone();
+            return cached.model.clone();
         }
         let store = self.backend.read(cx).session.store();
-        let scope = scope(
-            shown,
-            &self.sel,
-            &self.folder_sel,
-            |core| store.core(core).map(|cd| cd.strategies.as_slice()),
-            |core| self.triggers.map(core).map(Rc::as_ref),
-        );
         let core_name = |core: CoreId| {
             names
                 .get(&core)
                 .cloned()
                 .unwrap_or_else(|| core.to_string())
         };
+        let rows: HashMap<_, _> = pane
+            .cores
+            .iter()
+            .filter_map(|(core, _, _)| Some((*core, store.core(*core)?)))
+            .flat_map(|(core, cd)| cd.strategies.iter().map(move |row| ((core, row.id), row)))
+            .collect();
         let row = |core: CoreId, id: u64| {
-            store
-                .core(core)
-                .and_then(|cd| cd.strategies.iter().find(|r| r.id == id))
-                .map(|r| (r.name.clone(), r.kind.clone(), r.is_short))
+            rows.get(&(core, id)).map(|r| {
+                (
+                    crate::display_text::flatten_lines(&r.name),
+                    crate::display_text::flatten_lines(&r.kind),
+                    r.is_short,
+                )
+            })
         };
         let fields = |core: CoreId, id: u64| scheme::trigger_fields(store, core, id);
-        let map = |core: CoreId| self.triggers.map(core).cloned();
         let model = Rc::new(scheme::build(scheme::SchemeInputs {
-            scope,
+            cores: &pane.cores,
             keyless: !self.sel.is_empty() && self.folder_sel.is_empty(),
             open,
             width,
@@ -759,14 +805,29 @@ impl StrategiesView {
             core_name: &core_name,
             row: &row,
             fields: &fields,
-            map: &map,
         }));
         if let Some((core, key, Some((id, slot)))) = self.triggers.open_cell
             && !model.has_port(core, id, slot, key)
         {
             self.triggers.close_popup();
         }
-        self.triggers.scheme = Some((sig, model.clone()));
+        let previous = self.triggers.scheme.as_ref();
+        let selection = pane_sig(0, &[], &self.sel, &self.folder_sel);
+        let scroll = &self.triggers.scheme_scroll;
+        if let Some(y) = model.scroll_after(
+            previous.map(|cached| cached.model.as_ref()),
+            previous.is_some_and(|cached| cached.selection != selection),
+            pane.narrowed,
+            -f32::from(scroll.offset().y) / scale,
+            f32::from(scroll.bounds().size.height) / scale,
+        ) {
+            scroll.set_offset(point(px(0.0), px(-y * scale)));
+        }
+        self.triggers.scheme = Some(CachedScheme {
+            sig,
+            selection,
+            model: model.clone(),
+        });
         model
     }
 
@@ -788,12 +849,12 @@ impl StrategiesView {
 
     /// The pane model for the cores shown, rebuilt only when its signature moves; a rebuild closes
     /// a popup whose cell it no longer draws.
-    fn pane_model(&mut self, shown: &[CoreId], cx: &App) -> Rc<PaneModel> {
+    fn pane_model(&mut self, shown: &[CoreId], cx: &App) -> (u64, Rc<PaneModel>) {
         let sig = pane_sig(self.triggers.rev(), shown, &self.sel, &self.folder_sel);
         if let Some((cached, model)) = &self.triggers.pane
             && *cached == sig
         {
-            return model.clone();
+            return (sig, model.clone());
         }
         let scope = {
             let store = self.backend.read(cx).session.store();
@@ -814,7 +875,7 @@ impl StrategiesView {
             self.triggers.close_popup();
         }
         self.triggers.pane = Some((sig, model.clone()));
-        model
+        (sig, model)
     }
 
     /// On this tab a plain click on the only selected strategy, folder or core root clears the

@@ -53,7 +53,7 @@ pub(super) fn core_folder_row(
 ) -> AnyElement {
     let p = MoonPalette::active(app);
     // Every heading at once, so the counter column stays one column across cores and folders.
-    let compact = compact_headings(view.read(app).panels.tree_w);
+    let compact = compact_headings(view.read(app).tree_width());
     let tip = if hidden_badge {
         SharedString::from(format!(
             "{} · {}",
@@ -155,9 +155,9 @@ pub(super) fn core_folder_row(
         })
         .child(
             heading_caption(label.clone(), color, weight, step, app)
-                // On the Triggers tab the key summary stands beside the name; the name keeps its
-                // width and the summary gives way instead.
-                .when(keys.is_some(), |caption| caption.flex_none())
+                // Keep short names at their natural width. A long name must
+                // leave the run control on screen even in the smallest tree.
+                .when(keys.is_some(), trigger_caption)
                 .id(caption_id)
                 .tooltip(crate::panels::common::text_tooltip_value(label)),
         )
@@ -272,6 +272,11 @@ pub(super) fn heading_row(indent: Pixels, compact: bool, step: f32, app: &App) -
         .pr(design::ui_px(app, end_inset))
         .items_center()
         .gap(design::ui_px(app, HEADING_GAP))
+}
+
+/// Reserve space for the key count, letting the tooltip carry a long name.
+pub(super) fn trigger_caption(caption: Div) -> Div {
+    caption.flex_initial().max_w(relative(0.6))
 }
 
 /// The caption is the flexible cell that can give way to fixed controls and numbers.
