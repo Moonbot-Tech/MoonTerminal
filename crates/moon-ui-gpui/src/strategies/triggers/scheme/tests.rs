@@ -795,7 +795,13 @@ fn bypass_keeps_the_same_track_as_its_listener_after_stretching() {
 #[test]
 fn parallel_starts_above_a_middle_column_leave_clear_tracks() {
     use super::Stroke;
-    for (count, width, middle) in [(8, 940., 1), (8, 940., 2), (12, 1004., 2), (12, 1180., 1)] {
+    for (count, width, middle, middle_keys) in [
+        (6, 940., 2, 2),
+        (8, 940., 1, 8),
+        (8, 940., 2, 8),
+        (12, 1004., 2, 12),
+        (12, 1180., 1, 12),
+    ] {
         let mut sample = rows(count + middle + 1);
         let mut keys = Vec::new();
         for r in &mut sample[..count as usize] {
@@ -806,7 +812,7 @@ fn parallel_starts_above_a_middle_column_leave_clear_tracks() {
         let next = (count + 1).to_string();
         for r in &mut sample[count as usize..(count + middle) as usize] {
             r.fields = vec![
-                ("TriggerByKey".into(), keys.join(" ")),
+                ("TriggerByKey".into(), keys[..middle_keys].join(" ")),
                 ("TriggerKey".into(), next.clone()),
             ];
         }
@@ -856,7 +862,7 @@ fn parallel_starts_above_a_middle_column_leave_clear_tracks() {
                 .collect();
             vertical.sort_by(f32::total_cmp);
             vertical.dedup();
-            assert_eq!(vertical.len(), (3 * count + 1) as usize);
+            assert_eq!(vertical.len(), (2 * count + 1) as usize + middle_keys);
             assert!(
                 vertical.windows(2).all(|pair| pair[1] - pair[0] >= 3.0),
                 "{vertical:?}"

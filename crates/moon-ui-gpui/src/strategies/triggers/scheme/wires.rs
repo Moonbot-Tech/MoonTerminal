@@ -156,12 +156,12 @@ pub(super) fn route(
         }
     }
     for ((_, left, right), keys) in gaps {
-        let count = keys.len();
+        let intervals = (keys.len() + 1) as f32;
         let start = f32::from_bits(left);
         let end = f32::from_bits(right);
-        // Use the usual inset when there is room. At high density yield
-        // empty space to the keys before compressing the tracks.
-        let padding = ((end - start - count as f32 * layout::TRACK_PITCH) * 0.5)
+        // Include the intervals at both edges so the inset never squeezes
+        // adjacent junctions together when the gap can fit all the tracks.
+        let padding = ((end - start - intervals * layout::TRACK_PITCH) * 0.5)
             .clamp(0.0, layout::LAYER_GAP * 0.25);
         let mut sources: Vec<_> = keys.values().flatten().map(|line| line.from.1).collect();
         sources.sort_by(f32::total_cmp);
@@ -171,9 +171,7 @@ pub(super) fn route(
                 lines.push(group[0]);
                 continue;
             }
-            let x = start
-                + padding
-                + (end - start - 2.0 * padding) * (i + 1) as f32 / (count + 1) as f32;
+            let x = start + padding + (end - start - 2.0 * padding) * (i + 1) as f32 / intervals;
             let ports = group
                 .into_iter()
                 .flat_map(|l| [(l.from, l.live), (l.to, l.live)]);
