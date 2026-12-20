@@ -266,8 +266,12 @@ pub struct HotkeysConfig {
         deserialize_with = "tolerant_left_double"
     )]
     pub buy_set_click: MouseGestureBinding,
-    /// Live Moonbot MultiOrders path: places a short from the order book.
-    #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
+    /// Places a short from the order book. Only an absent field gets the factory gesture.
+    /// Keep unreadable stored values disabled so a downgrade cannot arm a live order.
+    #[serde(
+        default = "default_short_set_click",
+        deserialize_with = "crate::config::tolerant::or_default"
+    )]
     pub short_set_click: MouseGestureBinding,
     /// Live Moonbot path: places a pending long.
     #[serde(default, deserialize_with = "crate::config::tolerant::or_default")]
@@ -394,7 +398,7 @@ impl Default for HotkeysConfig {
             switch_figure_skip: Vec::new(),
             fig_delete_click: default_middle(),
             buy_set_click: default_left_double(),
-            short_set_click: MouseGestureBinding::None,
+            short_set_click: default_short_set_click(),
             pending_long_click: MouseGestureBinding::None,
             pending_short_click: MouseGestureBinding::None,
             buy_move_click: default_left_shift(),
@@ -589,6 +593,11 @@ fn default_middle() -> MouseGestureBinding {
 
 fn default_left_double() -> MouseGestureBinding {
     MouseGestureBinding::LeftDouble
+}
+
+/// Ctrl+Middle leaves right-click menus, plain Middle deletion and Shift+Middle sync available.
+fn default_short_set_click() -> MouseGestureBinding {
+    MouseGestureBinding::MiddleCtrl
 }
 
 fn default_left_shift() -> MouseGestureBinding {

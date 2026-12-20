@@ -519,6 +519,52 @@ fn wire_ordinals_are_the_positions_in_these_lists() {
     );
 }
 
+/// A missing serde default would leave Short unavailable on layouts predating the field.
+#[test]
+fn factory_short_placement_also_works_with_a_missing_field() {
+    let old = HotkeysConfig::parse_share("buy_set_click = 'left-double'").expect("old layout");
+    for cfg in [HotkeysConfig::default(), old] {
+        assert_eq!(
+            cfg.firing_gesture(GestureSlot::ShortSet),
+            Some(MouseGestureBinding::MiddleCtrl)
+        );
+    }
+}
+
+/// Backfilling disabled or unreadable gestures would arm a live order the trader did not choose.
+#[test]
+fn stored_short_gestures_survive_migration_and_reload() {
+    for (stored, expected) in [
+        ("none", MouseGestureBinding::None),
+        ("right-alt", MouseGestureBinding::RightAlt),
+        ("unknown-gesture", MouseGestureBinding::None),
+    ] {
+        let text = format!("buy_set_click = 'left-double'\nshort_set_click = '{stored}'");
+        let cfg = HotkeysConfig::parse_share(&text).expect("old layout");
+        assert_eq!(cfg.short_set_click, expected, "{stored}");
+        let saved = cfg.to_share_string().expect("save layout");
+        let restored = HotkeysConfig::parse_share(&saved).expect("reload layout");
+        assert_eq!(restored.short_set_click, expected, "{stored}");
+    }
+}
+
+/// A duplicate can turn a placement into a different order or fire on the first of two clicks.
+#[test]
+fn factory_gestures_do_not_share_order_book_presses() {
+    let cfg = HotkeysConfig::default();
+    let mut seen = std::collections::HashSet::new();
+    for slot in GestureSlot::all() {
+        // A mirrored move is one command addressing both sides.
+        if cfg.same_hotkeys_for_move && slot.is_short_move() {
+            continue;
+        }
+        if let Some(binding) = cfg.firing_gesture(slot) {
+            let press = binding.single_twin().unwrap_or(binding);
+            assert!(seen.insert(press), "{slot:?} shares {press:?}");
+        }
+    }
+}
+
 /// The figure-delete gesture is a SETTING with a shipped default, not a hardcoded button.
 ///
 /// Plausible breakage: a bare serde default lands `None` on every file written before the field
