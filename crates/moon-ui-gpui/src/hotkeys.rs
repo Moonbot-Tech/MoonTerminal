@@ -1599,13 +1599,15 @@ pub(crate) fn market_entry_terms<T>(
 /// Every way this press can send nothing is put on screen as well as in the log. A key gives no
 /// visual feedback of its own, and a silent refusal is what the issue's traders read as "the
 /// hotkey does not work".
+///
+/// Return the crossing price only after enqueue so a book can track the order it actually sent.
 pub(crate) fn market_entry(
     b: &mut Backend,
     cx: &mut Context<Backend>,
     target: Option<(CoreId, String)>,
     workspace_group: Option<&str>,
     short: bool,
-) {
+) -> Option<f64> {
     let side = if short { "short" } else { "long" };
     let Some((core, market)) = target else {
         log::warn!("market entry {side}: no active chart market, nothing sent");
@@ -1613,7 +1615,7 @@ pub(crate) fn market_entry(
             cx,
             rust_i18n::t!("hotkeys.market_entry.no_market").to_string(),
         );
-        return;
+        return None;
     };
     if !b.workspace_action_allows_core(workspace_group, core) {
         log::warn!(
@@ -1625,7 +1627,7 @@ pub(crate) fn market_entry(
             cx,
             rust_i18n::t!("hotkeys.market_entry.not_in_workspace", market = market).to_string(),
         );
-        return;
+        return None;
     }
     let kind = b
         .session
@@ -1650,7 +1652,7 @@ pub(crate) fn market_entry(
                 cx,
                 rust_i18n::t!("hotkeys.market_entry.no_venue", market = market).to_string(),
             );
-            return;
+            return None;
         }
     };
     let source = b.session.market_source();
@@ -1671,7 +1673,7 @@ pub(crate) fn market_entry(
             cx,
             rust_i18n::t!("hotkeys.market_entry.no_price", market = market).to_string(),
         );
-        return;
+        return None;
     };
     let terms = match terms {
         Ok(Some(terms)) => terms,
@@ -1679,7 +1681,7 @@ pub(crate) fn market_entry(
         Err(reason) => {
             log::warn!("market entry {side} refused: {reason}");
             warn_in_active_window(cx, reason);
-            return;
+            return None;
         }
         // The guard that refused logged its own reason on the line above.
         Ok(None) => {
@@ -1692,17 +1694,20 @@ pub(crate) fn market_entry(
                 cx,
                 rust_i18n::t!("hotkeys.market_entry.no_terms", market = market).to_string(),
             );
-            return;
+            return None;
         }
     };
     match send_manual_limit(b, core, &market, price, short, &terms) {
-        Ok(()) => log::info!(
-            "market entry: core={} market={market} side={side} price={price:.8} touch={touch:?} \
-             last={last:?} futures={futures} size={} usd={:?}",
-            moon_core::feed::core_label(core),
-            terms.size_base,
-            terms.size_usd,
-        ),
+        Ok(()) => {
+            log::info!(
+                "market entry: core={} market={market} side={side} price={price:.8} touch={touch:?} \
+                 last={last:?} futures={futures} size={} usd={:?}",
+                moon_core::feed::core_label(core),
+                terms.size_base,
+                terms.size_usd,
+            );
+            Some(price)
+        }
         Err(error) => {
             log::warn!(
                 "market entry failed: core={} market={market} price={price:.8}: {error:#}",
@@ -1712,6 +1717,7 @@ pub(crate) fn market_entry(
                 cx,
                 rust_i18n::t!("hotkeys.market_entry.failed", market = market).to_string(),
             );
+            None
         }
     }
 }

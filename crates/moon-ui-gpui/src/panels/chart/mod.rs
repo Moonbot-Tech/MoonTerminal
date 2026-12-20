@@ -56,6 +56,9 @@ use moon_core::session::CoreId;
 use click_series::ClickSeries;
 use trade::{OrderDrag, OrderHoverKey, PendingOrderDrag};
 
+#[allow(unused_imports)] // consumed by the ExchangeBooks panel
+pub(crate) use trade::{BookOrderSent, TradeMouseButton, placement_intent, send_book_order};
+
 mod attach;
 mod axes_controls;
 mod construct;
