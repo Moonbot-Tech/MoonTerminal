@@ -11,13 +11,12 @@ import { clear, el } from "../../core/dom.js";
 import { finiteNumber, shortNumber, signClass, signedPct } from "../../core/format.js";
 import { haptic, hapticImpact, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
-import { tradePanelBox } from "../../trade/bar.js";
-import { chartMarket, chartUnavailable, chartViewOnly } from "../../trade/market.js";
+import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName } from "../../trade/market.js";
 import { marketChecking, priceText, sendChartWrite, sendPanic, tradeBusy, tradeReady } from "../../trade/order.js";
 import { activeTab, chartLayers, chartSizeSel, chartSizes, chartStop, chartView } from "../../trade/prefs.js";
 import { orderTake } from "../../trade/presets.js";
 import { button, chartIcon } from "../../ui/button.js";
-import { setToastBox, tradeSay } from "../../ui/toast.js";
+import { setToastBox, setToastBusy, tradeSay } from "../../ui/toast.js";
 import { closeChartDrawer } from "./drawer.js";
 
 // Cancel Buy and Panic Sell fire only after this hold.
@@ -101,7 +100,7 @@ export function paintChartCore() {
     var core = d && d.chart_core && typeof d.chart_core === "object" ? d.chart_core : null;
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     // Never the bare id: until a read names the core the chip stays hidden.
-    var name = core && core.name ? core.name : m && m.core && !/^\d+$/.test(m.core) ? m.core : "";
+    var name = displayCoreName(core && core.name) || displayCoreName(m && m.core);
     var bal = core && core.balance && typeof core.balance === "object" ? core.balance : null;
     var free = bal && bal.free_text ? bal.free_text : "";
     var total = bal && bal.total_text ? bal.total_text : "";
@@ -127,8 +126,8 @@ export function paintChartCore() {
  * fill at once (a buy at or over the best ask, a short at or under the best bid; the last
  * price without a book), else how far above or below the market it stands.
  */
-export function previewLabel(price, side) {
-    var shown = priceText(price);
+export function previewLabel(price, side, exact) {
+    var shown = exact || priceText(price);
     var book = viewChart && viewChart.book && !viewChart.book.stale ? viewChart.book : null;
     var last = viewChart && finiteNumber(viewChart.mark) && viewChart.mark > 0 ? viewChart.mark : null;
     if (side !== "take") {
@@ -212,17 +211,18 @@ export function paintTradeBusy() {
     // it: it cannot place a second order.
     var panicOff = tradeBusy || chartViewOnly() || !(chartMarket && typeof chartMarket === "object");
     Object.keys(tradeButtons).forEach(function (k) {
-        if (tradeButtons[k]) tradeButtons[k].disabled = k === "panic" ? panicOff : off;
+        if (!tradeButtons[k]) return;
+        tradeButtons[k].disabled = k === "panic" ? panicOff : off;
+        tradeButtons[k].setAttribute("aria-disabled", String(tradeButtons[k].disabled));
     });
     if (off && tradeArm && !tradeBusy) {
         tradeArm = null;
         tradeArmSticky = false;
         paintArm();
     }
-    if (tradePanelBox) tradePanelBox.classList.toggle("busy", tradeBusy);
     if (tradeBusy) closeChartDrawer();
     if (sending) sending.hidden = !tradeBusy;
-    if (tradeBusy && tradeStage) tradeStage.querySelector(".trade-toast").hidden = true;
+    setToastBusy(tradeBusy);
 }
 
 /** Clear gestures without painting when a new market mounts its own buttons. */
@@ -450,10 +450,10 @@ export function mountTradeStage(view) {
     sending = notes.appendChild(el("div", "trade-note trade-sending", tr("mini_trade_sending")));
     sending.setAttribute("role", "status");
     var toast = notes.appendChild(el("div", "trade-toast"));
-    setToastBox(toast);
     toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
     toast.hidden = true;
+    setToastBox(toast);
     paintChartNotes();
     paintSideButtons();
     paintTradeBusy();

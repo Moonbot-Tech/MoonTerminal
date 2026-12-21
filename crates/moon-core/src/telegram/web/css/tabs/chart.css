@@ -325,8 +325,17 @@ section.chart-screen:not([hidden]) {
     min-width: 0;
 }
 
-.chart-screen:not(.rows-aside) .chart-core {
-    overflow: hidden;
+.chart-screen:not(.rows-aside) .chart-core-balance {
+    max-width: calc(100% - 38px);
+}
+
+.chart-core-balance {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: var(--sp-1);
+    line-height: 1.05;
+    white-space: nowrap;
 }
 
 .chart-core.stale, .trade-min, .coin-ping {
@@ -378,9 +387,6 @@ section.chart-screen:not([hidden]) {
     align-items: center;
     gap: 0 var(--sp-1);
     min-width: 0;
-}
-
-.coin-view .chart-quote {
     flex: 1;
     flex-wrap: wrap;
     container-type: inline-size;
@@ -388,8 +394,9 @@ section.chart-screen:not([hidden]) {
 
 .coin-view .chart-core {
     max-width: 100%;
+    flex-grow: 1;
     gap: var(--sp-1);
-    font-size: min(var(--fs-mini), 6cqw);
+    font-size: min(var(--fs-mini), 5.7cqw);
 }
 
 .coin-view .coin-modes {
@@ -400,11 +407,11 @@ section.chart-screen:not([hidden]) {
     min-width: var(--chart-target);
 }
 
-.coin-view .chart-quote:has(.stale.live-tag) .coin-price {
+.chart-quote:has(.stale.live-tag) .coin-price {
     font-size: min(var(--fs-label), 6cqw);
 }
 
-.coin-view .chart-quote .live-tag:is(.stale, .connecting) {
+.chart-quote .live-tag:is(.stale, .connecting) {
     font-size: min(var(--fs-micro), 5cqw);
 }
 
@@ -811,7 +818,8 @@ section.chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-side .chart-status {
-    height: calc(30 * var(--px));
+    height: auto;
+    min-height: calc(30 * var(--px));
     justify-content: space-between;
     font-size: var(--fs-micro);
     flex-wrap: wrap;
@@ -820,6 +828,7 @@ section.chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-side .chart-core {
+    max-width: 100%;
     font-size: inherit;
 }
 
@@ -888,8 +897,7 @@ section.chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-side .chart-core-balance {
-    white-space: normal;
-    overflow-wrap: anywhere;
+    max-width: 100%;
 }
 
 .chart-side :is(.trade-min, .coin-ping) {
@@ -942,6 +950,7 @@ section.chart-screen.rows-aside:not([hidden]) {
     }
 
     .rows-aside:not(.watch-only) .trade-actions {
+        --paired-holds: 1;
         display: grid;
         width: calc(2 * var(--chart-tap) + 32 * var(--rail-unit));
         padding-left: calc(14 * var(--rail-unit));

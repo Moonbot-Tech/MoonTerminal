@@ -15,6 +15,7 @@ import { payloads, setPayload } from "../../core/store.js";
 import { activeTab } from "../../trade/prefs.js";
 import { button } from "../../ui/button.js";
 import { chartCloseButton } from "../../ui/sheet.js";
+import { setToastCovered } from "../../ui/toast.js";
 import { openMarketTab } from "../market-link.js";
 import { syncBackButton } from "../shell.js";
 
@@ -37,6 +38,7 @@ let chartPositionsBox = null;
 /** Forget an open panel without painting: a new market view mounts its own (mountChartDrawer). */
 export function resetChartDrawer() {
     chartDrawerOpen = false;
+    setToastCovered(false);
 }
 
 /** Open the panel over the chart with `kind`, or close it when it already shows that. */
@@ -54,6 +56,7 @@ function openChartDrawer(kind) {
     chartDrawer.scrollTop = 0;
     chartDrawer.querySelector(".drawer-expand").setAttribute("aria-pressed", "false");
     chartDrawerOpen = true;
+    setToastCovered(true);
     chartDrawer.hidden = false;
     if (chartDrawerKind === "positions") {
         paintPositionsPanel();
@@ -127,6 +130,7 @@ export function closeChartDrawer() {
     if (!chartDrawerOpen) return;
     chartDrawerOpen = false;
     if (chartDrawer) chartDrawer.hidden = true;
+    setToastCovered(false);
     syncBackButton();
 }
 

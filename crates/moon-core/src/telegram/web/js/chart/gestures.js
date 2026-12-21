@@ -66,7 +66,7 @@ export const gesturesMethods = {
         // The price line of the finger picking an order, or none once it left the zone.
         function preview(point, side) {
             var pick = self.orderPrice(point.y);
-            self.preview = pick ? { x: point.x, y: point.y, price: pick.price, text: pick.text, side: side, label: self.opts.previewLabel ? self.opts.previewLabel(pick.price, side) : "" } : null;
+            self.preview = pick ? { x: point.x, y: point.y, price: pick.price, text: pick.text, side: side } : null;
             self.draw();
         }
         function dropPreview() {
@@ -79,7 +79,8 @@ export const gesturesMethods = {
             var c = self.cursor;
             if (!c || !self.orderZone(c.x, c.y) || !self.opts.cursorSide) return false;
             var side = self.opts.cursorSide(kind);
-            var pick = self.orderPrice(c.y);
+            // The tag owns the exact decimal string, including a snapped book quote.
+            var pick = c.pick;
             if (!side || !pick) return true;
             if (self.opts.onTradeTap) self.opts.onTradeTap(pick.price, side, pick.text);
             return true;

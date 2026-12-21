@@ -31,9 +31,9 @@ export function receivePage(live, mode, before, res) {
     var page = live.page;
     if (!res.ok || !res.data || res.data.tf_ms !== mode.tf) {
         page.failures += 1;
-        // A server or transport outage can recover on a later pan, without a mode switch.
+        // A loading catalog (404) or outage can recover on a later pan, without a mode switch.
         page.exhausted = res.status === 401 || res.status === 403 ||
-            (page.failures >= PAGE_FAILURE_LIMIT && res.status >= 400 && res.status < 500);
+            (page.failures >= PAGE_FAILURE_LIMIT && res.status !== 404 && res.status >= 400 && res.status < 500);
         page.due = Date.now() + HISTORY_RETRY_MS;
         return false;
     }

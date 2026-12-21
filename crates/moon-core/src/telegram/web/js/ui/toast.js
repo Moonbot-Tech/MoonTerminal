@@ -1,11 +1,12 @@
 // A trade's outcome where the trader looks: a toast over the chart, else the header line.
 //
 // Owns: the toast node of the mounted trade stage and its timer.
-// Exports: tradeSay, setToastBox.
+// Exports: tradeSay, setToastBox, setToastBusy, setToastCovered.
 // Must not: word an outcome: the caller passes the text and its tone.
 
 import { current } from "../core/nav.js";
 import { showCmdLine } from "./cmd-line.js";
+import { onSheetToggle, sheetOpen } from "./sheet.js";
 
 // The trade toast stays this long; a refusal a little longer.
 const TOAST_MS = 4000;
@@ -14,31 +15,79 @@ const TOAST_ERROR_MS = 6000;
 
 let tradeToastBox = null;
 
-let tradeToastTimer = null;
+let timer = null;
+let busy = false;
+let covered = false;
+const receipts = [];
 
-/** The toast node over the chart of the mounted trade stage. */
-export function setToastBox(box) {
-    tradeToastBox = box;
-}
-
-/**
- * Say a trade's outcome where the trader looks: a toast over the chart's top (green for a
- * write the host took, red for a refusal, amber while checking), or the header's command line
- * when the Chart tab is not shown.
- */
-export function tradeSay(text, tone) {
-    if (!text) return;
-    if (!tradeToastBox || !tradeToastBox.isConnected || current !== "chart") {
-        showCmdLine(text);
+/** A covered receipt gets its full reading time once the chart is visible again. */
+function present() {
+    if (busy || covered || sheetOpen || document.hidden || !tradeToastBox || !tradeToastBox.isConnected || current !== "chart") {
+        clearTimeout(timer);
+        timer = null;
+        if (tradeToastBox) tradeToastBox.hidden = true;
         return;
     }
-    tradeToastBox.textContent = text;
-    tradeToastBox.className = "trade-toast " + (tone || "");
-    tradeToastBox.setAttribute("data-tone", tone || "");
+    if (timer || !receipts.length) return;
+    var message = receipts[0];
+    tradeToastBox.textContent = message.line();
+    tradeToastBox.className = "trade-toast " + message.tone;
+    tradeToastBox.setAttribute("data-tone", message.tone);
     tradeToastBox.hidden = false;
-    if (tradeToastTimer) clearTimeout(tradeToastTimer);
-    tradeToastTimer = setTimeout(function () {
-        tradeToastTimer = null;
-        if (tradeToastBox) tradeToastBox.hidden = true;
-    }, tone === "neg" ? TOAST_ERROR_MS : TOAST_MS);
+    timer = setTimeout(function () {
+        timer = null;
+        tradeToastBox.hidden = true;
+        receipts.shift();
+        present();
+    }, message.tone === "neg" ? TOAST_ERROR_MS : TOAST_MS);
+}
+
+onSheetToggle(present);
+document.addEventListener("visibilitychange", present);
+
+/** Remount the receipt with the source appropriate to the new chart. */
+export function setToastBox(box) {
+    clearTimeout(timer);
+    timer = null;
+    tradeToastBox = box;
+    present();
+}
+
+/** A panel opened deliberately after a result can be read without losing that result. */
+export function setToastCovered(on) {
+    covered = on;
+    present();
+}
+
+/** The sending indicator owns the same space until the write finishes. */
+export function setToastBusy(on) {
+    // A fresh user command supersedes the already visible receipt, never one waiting behind it.
+    if (on && !busy && timer) receipts.shift();
+    busy = on;
+    present();
+}
+
+/** Final results queue in arrival order. Transient gesture hints can replace one another. */
+export function tradeSay(text, tone) {
+    if (!text) return;
+    var line = typeof text === "function" ? text : function () { return text; };
+    if (!tradeToastBox || !tradeToastBox.isConnected || current !== "chart") {
+        showCmdLine(line());
+        return;
+    }
+    var final = typeof text === "function" && tone !== "warn";
+    if (receipts.length && !receipts[0].final) {
+        clearTimeout(timer);
+        timer = null;
+        receipts.shift();
+    }
+    var message = { line: line, tone: tone || "", final: final };
+    if (final) receipts.push(message);
+    else {
+        // A gesture that did not send needs immediate feedback. Resume the receipt afterwards.
+        clearTimeout(timer);
+        timer = null;
+        receipts.unshift(message);
+    }
+    present();
 }

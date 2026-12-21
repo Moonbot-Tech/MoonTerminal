@@ -223,7 +223,7 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
         };
         proto.fillText = function (label, x, y, ...args) {
             const frame = this.canvas.previewFrame;
-            if (frame) frame.texts.push({ label: String(label), x, y, width: this.measureText(label).width, align: this.textAlign, font: this.font });
+            if (frame) frame.texts.push({ label: String(label), x, y, width: this.measureText(label).width, align: this.textAlign, font: this.font, ink: this.fillStyle });
             return text.call(this, label, x, y, ...args);
         };
         const noop = () => {};
@@ -2226,9 +2226,12 @@ async function chartGuards(p) {
     await choosePreset(p, "sizes", 1);
     await choosePreset(p, "takes", 5);
     await p.click('[data-trade="stop"]');
-    await p.click("#sheet .stop-line .mode-options button:last-child");
-    if (await p.evaluate(async () => (await import("/v/preview/js/trade/presets.js")).orderTake()) !== 5)
-        errors.push("plus reduced 5% take");
+    for (const step of await p.locator("#sheet .stop-line .mode-options button").all()) {
+        if (!await step.isDisabled() || await step.getAttribute("aria-disabled") !== "true") errors.push("active step beyond fine range");
+        await step.evaluate(b => b.click());
+        if (await p.evaluate(async () => (await import("/v/preview/js/trade/presets.js")).orderTake()) !== 5)
+            errors.push("step reduced 5% take");
+    }
     await p.keyboard.press("Escape");
     await checkActivePrice(p);
     await openCores(p);
@@ -2340,12 +2343,193 @@ const ROWS_SCREENS = [
         },
         viewports: [{ width: 390, height: 844 }, { width: 568, height: 320 }],
     })),
+    { name: "phone-rail", api: () => coinApi(coinFeed()), run: async p => {
+        await openChartTab(p);
+        await settle(p);
+        const bar = p.locator(".bar-scroll");
+        if (await bar.getAttribute("data-fit") === "1,1") throw new Error("rail fixture must start wide");
+        await p.locator(".coin-view").evaluate(v => v.style.height = "260px");
+        await settle(p);
+        if (await p.locator(".trade-actions").evaluate(b => getComputedStyle(b).display) !== "grid" ||
+            await bar.getAttribute("data-fit") !== "1,1") throw new Error("action-only resize did not refit toolbar");
+    }, viewports: [{ width: 844, height: 390 }] },
+    { name: "phone-spot-card", api: () => {
+        const feed = coinFeed();
+        return {
+            ...coinApi(raw => {
+                const reply = feed(raw);
+                reply.body.positions[0].pending = true;
+                reply.body.positions[0].is_short = false;
+                return reply;
+            }),
+            "/api/chart/market": raw => ({ body: { ...chartMarketReply(raw), futures: false } }),
+        };
+    }, run: async p => {
+        await openCoinFromOrder(p);
+        await p.waitForSelector('[data-trade="buy"]:enabled');
+        await openCores(p);
+        if (!/^BUY\b/.test(await p.innerText('.coin-core-row[data-core="2001"] .coin-core-pnl.wait')))
+            throw new Error("spot buy labelled as a futures position");
+    }, viewports: CHART_VIEWPORTS },
+    { name: "phone-annotations", api: () => coinApi(coinFeed()), run: async p => {
+        await openChartTab(p);
+        await choosePreset(p, "sizes", 1);
+        await p.click('[data-trade="join"]');
+        await p.waitForSelector(".trade-toast.pos:visible");
+        await settle(p);
+        await p.evaluate(async () => {
+            const { viewChart: c } = await import("/v/preview/js/chart/coin-view.js");
+            const cv = c.canvas;
+            const bottom = document.querySelector(".trade-toast").getBoundingClientRect().bottom - cv.getBoundingClientRect().top;
+            for (let y = 8; y < cv.clientHeight - c.volH - 20; y += 6) {
+                const price = c.priceAt(y);
+                c.preview = { price, x: 90, y, side: "long", label: c.opts.previewLabel(price, "long") };
+                c.draw();
+                const hint = cv.previewFrame.texts.find(t => t.label === c.preview.label || t.label === c.preview.label.split(" · ")[1]);
+                if (!hint || hint.y - 8 < bottom || cv.drawnBoxes.labels.some(l =>
+                    hint.x - 6 < l.x + l.w && hint.y + 8 > l.y && hint.y - 8 < l.y + l.h))
+                    throw new Error("hidden or obstructed hint at " + y);
+            }
+            c.preview = null;
+            c.draw();
+        });
+    }, viewports: [{ width: 568, height: 320 }] },
+    { name: "phone-contrast", api: () => coinApi(coinFeed()), run: async p => {
+        await openChartTab(p);
+        await choosePreset(p, "sizes", 1);
+        await openCores(p);
+        await settle(p);
+        await p.evaluate(async () => {
+            /** Relative luminance of the browser's resolved sRGB ink. */
+            function luminance(color) {
+                const rgb = color.startsWith("#") ? color.slice(1).match(/../g).map(v => parseInt(v, 16)) : color.match(/\d+/g).slice(0, 3).map(Number);
+                const [r, g, b] = rgb.map(n => n / 255).map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            }
+            const errors = [];
+            function check(label, fg, bg) {
+                const [lo, hi] = [luminance(fg), luminance(bg)].sort((a, b) => a - b);
+                const ratio = (hi + 0.05) / (lo + 0.05);
+                if (ratio < 4.5) errors.push(label + " " + fg + "/" + bg + " " + ratio.toFixed(2));
+            }
+            const style = selector => getComputedStyle(document.querySelector(selector));
+            const chip = style(".trade-panel .preset-chip.on");
+            check("selected", chip.color, chip.backgroundColor);
+            check("profit", style(".coin-core-pnl.pos").color, style(".coin-core-row.hl").backgroundColor);
+            const toast = document.querySelector(".trade-toast");
+            for (const tone of ["pos", "neg"]) {
+                toast.className = "trade-toast " + tone;
+                check(tone, getComputedStyle(toast).color, getComputedStyle(toast).backgroundColor);
+            }
+            toast.className = "trade-toast";
+            const note = style(".trade-stage .chart-provenance");
+            check("source", note.color, note.backgroundColor);
+            const { viewChart: c } = await import("/v/preview/js/chart/coin-view.js");
+            const stop = c.levels.find(l => l.kind === "stop");
+            const caption = c.canvas.previewFrame.texts.find(t => t.label === stop.label);
+            check("stop", caption.ink, getComputedStyle(c.host).getPropertyValue("--card").trim());
+            if (errors.length) throw new Error(errors.join(", "));
+        });
+    }, viewports: CHART_VIEWPORTS },
+    { name: "phone-prices", api: () => coinApi(coinFeed()), run: async (p, t) => {
+        await openChartTab(p);
+        await choosePreset(p, "sizes", 1);
+        await p.click(".chart-more");
+        await p.click('[data-mode="cursor"]');
+        const errors = await p.evaluate(async atMarket => {
+            const { viewChart: c } = await import("/v/preview/js/chart/coin-view.js");
+            const errors = [];
+            if (document.querySelector(".mode-chip").textContent !== "1×") errors.push("missing futures cursor count");
+            const cv = c.canvas;
+            const r = cv.getBoundingClientRect();
+            const h = r.height - c.volH - 18;
+            const y = 6 + (h - 6) / 2;
+            c.opts.dp = 2;
+            c.putY(99, 101, 0);
+            c.mark = 100.2;
+            c.book = { bids: [], asks: [{ price: 100.02, text: "100.020", qty: 1 }] };
+            let sent;
+            c.opts.onTradeTap = (price, side, exact) => { sent = exact; };
+            cv.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse",
+                clientX: r.right - 5, clientY: r.top + y, pointerId: 7 }));
+            if (sent !== "100.020" || c.host.dataset.cursor !== sent || !cv.previewFrame.texts.some(t => t.label === sent))
+                errors.push("cursor " + c.host.dataset.cursor + " submitted " + sent);
+            c.cursor = null;
+            c.book = null;
+            c.draw();
+            const rows = JSON.stringify(cv.drawnBoxes.tags);
+            for (const price of [98.9, 101.1]) {
+                c.preview = { price, x: 30, y, side: "long" };
+                c.draw();
+                if (JSON.stringify(cv.drawnBoxes.tags) !== rows) errors.push("hidden pick moved tags at " + price);
+            }
+            c.book = { bids: [], asks: [{ price: 100, text: "100", qty: 1 }] };
+            c.preview = { price: 100, x: 30, y, side: "long", label: c.opts.previewLabel(100, "long") };
+            c.draw();
+            if (!c.host.dataset.previewLabel.includes(atMarket)) errors.push("missing initial fill hint");
+            c.book.asks[0].price = 101;
+            c.draw();
+            if (c.host.dataset.previewLabel.includes(atMarket) || c.preview.price !== 100) errors.push("stale fill hint");
+            return errors;
+        }, t.mini_trade_at_market);
+        if (errors.length) throw new Error(errors.join(", "));
+    }, viewports: [{ width: 568, height: 320 }] },
+    { name: "phone-covered", api: () => ({ ...coinApi(coinFeed()), "/api/chart/join": () => ({ delay: 600, body: OK }) }),
+        run: async (p) => {
+            await openChartTab(p);
+            await choosePreset(p, "sizes", 1);
+            await p.click('[data-trade="join"]');
+            const dim = await p.locator(".preset-chip.on").first().evaluate(b => {
+                if (b.disabled) return b.getAttribute("aria-disabled") !== "true";
+                for (; b; b = b.parentElement) if (Number(getComputedStyle(b).opacity) < 1) return true;
+                return false;
+            });
+            await p.click(".chart-more");
+            await p.waitForSelector(".trade-sending", { state: "hidden" });
+            await p.waitForTimeout(4200);
+            await p.keyboard.press("Escape");
+            await settle(p);
+            if (dim || !await p.isVisible(".trade-toast.pos")) throw new Error("active chip dimmed=" + dim + ", visible receipt=" + await p.isVisible(".trade-toast.pos"));
+        }, viewports: [{ width: 568, height: 320 }] },
     { name: "phone-guards", before: p => p.addInitScript(() => {
         localStorage.setItem("mt_chart_tabs", JSON.stringify([{ c: 2001, m: "XALPHAUSDT", n: "XALPHA", f: true }]));
     }), api: () => ({
         ...coinApi(coinFeed()),
         "/api/chart/order": () => ({ delay: 600, body: fixture("chart_order_sent") }),
     }), run: chartGuards, viewports: [{ width: 568, height: 320 }] },
+    { name: "phone-two-results", api: () => {
+        const feed = coinFeed();
+        return {
+            ...coinApi(raw => {
+                const reply = feed(raw);
+                reply.body.chart_core.name = "2001";
+                reply.body.positions = [];
+                return reply;
+            }),
+            "/api/chart/join": () => ({ status: 504, body: {} }),
+            "/api/chart/intent": () => ({ delay: 1800, body: { state: "done", result: { ok: false, error: "refused", refusal: "not_ready" } } }),
+            "/api/panic": () => ({ delay: 400, body: OK }),
+        };
+    }, run: async p => {
+        await openChartTab(p);
+        const checking = p.waitForRequest("**/api/chart/intent");
+        await p.click('[data-trade="join"]');
+        await p.waitForSelector("[data-trade-checking]");
+        await p.evaluate(async () => {
+            const { openMarketTab } = await import("/v/preview/js/tabs/market-link.js");
+            openMarketTab({ core: 2002, market: "XBETAUSDT", coin: "XBETA", futures: false });
+        });
+        await p.waitForSelector('[data-trade="buy"]:enabled');
+        await checking;
+        await p.evaluate(async () => (await import("/v/preview/js/trade/order.js")).sendPanic({ core: 2002, market: "XBETAUSDT" }));
+        await p.waitForSelector(".trade-sending:visible");
+        if (await p.locator('.trade-btn:disabled:visible:not([aria-disabled="true"])').count())
+            throw new Error("sending lock was not announced");
+        await p.waitForSelector(".trade-toast.neg:visible", { timeout: 5000 });
+        const first = await toastText(p);
+        if (!first.includes("XALPHA/USDT") || first.includes("2001")) throw new Error("wrong receipt name " + first);
+        await p.waitForSelector(".trade-toast.pos:visible", { timeout: 8000 });
+    }, viewports: CHART_VIEWPORTS },
     { name: "phone-intent-source", api: () => ({
         ...coinApi(coinFeed()), "/api/chart/join": () => ({ status: 504, body: {} }),
         "/api/chart/intent": { state: "done", result: { ok: false, error: "refused", refusal: "not_ready" } },
@@ -2373,7 +2557,7 @@ const ROWS_SCREENS = [
             const reply = feed(raw);
             reply.body.price_decimals = 10;
             reply.body.chart_core = { name: "CORE_A with a long account name",
-                balance: { state: "live", free_text: "12.34$", total_text: "56.78$" } };
+                balance: { state: "live", free_text: "12 345 678.90$", total_text: "23 456 789.01$" } };
             return reply;
         });
     }, run: async (p) => {
@@ -2391,6 +2575,9 @@ const ROWS_SCREENS = [
         await settle(p);
         await p.evaluate(async () => {
             const scroll = document.querySelector(".chart-scroll");
+            const balance = document.querySelector(".chart-core-balance");
+            if (balance.getBoundingClientRect().right > document.querySelector(".chart-side").getBoundingClientRect().right ||
+                balance.scrollWidth > balance.clientWidth + 1) throw new Error("grouped balance escaped rail");
             const row = document.querySelector(".market-tab.on").getBoundingClientRect();
             if (row.bottom > scroll.getBoundingClientRect().bottom + 1 || row.top < scroll.getBoundingClientRect().top - 1)
                 throw new Error("selection outside landscape rail");
@@ -2506,7 +2693,7 @@ const ROWS_SCREENS = [
         const feed = coinFeed({ book: true, bookAge: 12000 });
         return coinApi((raw) => {
             const { body } = feed(raw);
-            return { body: { ...body, state: "stale", last_tick_ms: body.now_ms - 12000 } };
+            return { body: { ...body, price_decimals: 10, state: "stale", last_tick_ms: body.now_ms - 12000 } };
         });
     }, run: async (p) => {
         await openChartTab(p);
@@ -2526,6 +2713,15 @@ const ROWS_SCREENS = [
             throw new Error("stale portrait must drop the balance and keep the lag and last tick");
         await p.setViewportSize({ width: 844, height: 390 });
         await p.waitForSelector(".chart-side .chart-core-balance");
+        for (const width of [844, 568]) {
+            await p.setViewportSize({ width, height: width === 568 ? 320 : 390 });
+            await settle(p);
+            if (await p.evaluate(() => {
+                const rail = document.querySelector(".chart-side").getBoundingClientRect();
+                const badge = document.querySelector(".live-tag.stale").getBoundingClientRect();
+                return badge.right > rail.right || badge.bottom > document.querySelector(".chart-status").getBoundingClientRect().top;
+            })) throw new Error("lag badge escaped " + width + " rail");
+        }
         await p.setViewportSize({ width: 390, height: 844 });
         await settle(p);
     }, viewports: [{ width: 390, height: 844 }] },
@@ -2590,7 +2786,7 @@ const ROWS_SCREENS = [
         await p.click('[data-trade="sizes"] .preset-chip:first-child');
         await p.waitForSelector(".chart-status .trade-session.pos");
         await p.evaluate(() => { window.rotationCanvas = document.querySelector("#coin-view canvas"); });
-        for (const [width, height, top, side, bottom] of [[896, 405, 44, 47, 21], [568, 320, 44, 0, 0], [800, 340, 0, 0, 0], [390, 844, 91, 0, 34], [844, 390, 44, 47, 21], [568, 320, 0, 0, 0], [390, 844, 0, 0, 0]]) {
+        for (const [width, height, top, side, bottom] of [[896, 405, 44, 47, 21], [568, 320, 44, 0, 0], [800, 340, 0, 0, 0], [390, 844, 91, 0, 34], [844, 390, 44, 47, 21], [568, 320, 0, 0, 0], [390, 844, 0, 0, 0], [360, 780, 0, 0, 0]]) {
             await p.setViewportSize({ width, height });
             await p.evaluate(([top, side, bottom]) => {
                 for (const [key, px] of Object.entries({ top, left: side, right: side, bottom }))
@@ -2633,7 +2829,7 @@ const ROWS_SCREENS = [
                         (width === 568 ? panic.left - cancel.right !== 12 || cancel.top !== panic.top : cancel.top - panic.bottom !== 20))
                         throw new Error("wrong landscape rails or hold separation " + JSON.stringify({ cv, nav, panic, cancel }));
                 } else if (panic.left >= cancel.left || long.right < width - 10 || nav.top < long.bottom ||
-                    Math.abs(cv.top - top - 4 * Math.max(44, 44 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")))) > 0.1 ||
+                    Math.abs(cv.top - top - 4 * (height <= 800 ? 44 : Math.max(44, 44 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"))))) > 0.1 ||
                     cv.bottom > panic.top) throw new Error("wrong portrait action order or caption height");
                 for (const b of document.querySelectorAll(".chart-screen button, #app-nav button")) {
                     if (!b.getBoundingClientRect().width) continue;
@@ -4369,10 +4565,7 @@ async function tradeInteractions(browser, html, texts) {
     await tapWith(page, "long", x, y);
     await page.waitForTimeout(1500);
     expect(sent("/api/chart/order").length === 1, "a refused order is never resent");
-    const minimum = texts.mini_refusal_below_minimum_inline;
-    if (texts.locale === "ru" || texts.locale === "uk")
-        for (const [key, value] of Object.entries(texts).filter(([k]) => k.startsWith("mini_refusal_")))
-            expect(value[0] === value[0].toLowerCase(), key + " must continue the sentence after the colon");
+    const minimum = texts.mini_refusal_below_minimum;
     expect((await toastText(page)) === texts.mini_trade_refused.replace("{reason}", minimum + " (5$)"), "a refusal shows its own words");
     await context.close();
     // A late reply (504) cannot tell whether it landed: say so, never resend.
@@ -5526,7 +5719,7 @@ async function coinInteractions(browser, html) {
 async function chartLifecycle(browser, html) {
     const errors = [];
     const log = { errors: [], sent: [], assets: new Set() };
-    const feed = coinFeed({ stream: true });
+    const feed = coinFeed({ stream: true, session: 3.27 });
     let denied = false;
     const pages = [];
     const api = Object.assign(defaultApi(), coinApi((raw) => denied ? { status: 403, body: {} } : feed(raw)), {
@@ -5627,10 +5820,16 @@ async function chartLifecycle(browser, html) {
             return advanced ? d.state : "missed newer print";
         });
         if (state !== "live") errors.push("wrong socket freshness: " + state);
+        if (!await page.isVisible(".trade-position") || !await page.isVisible(".trade-session"))
+            errors.push("denial fixture needs a position and session before losing access");
         denied = true;
         await page.evaluate(() => window.coin.viewLive.poll());
         await page.waitForSelector("#coin-view .chart-state-title");
         const deniedText = await page.innerText("#coin-view .chart-state");
+        if (await page.locator(".trade-position, .trade-session").evaluateAll(nodes => nodes.some(n => n.textContent)) ||
+            await page.locator('.trade-btn:enabled:visible, .coin-modes button:disabled:not([aria-disabled="true"])').count() ||
+            await page.evaluate(async () => (await import("/v/preview/js/trade/order.js")).tradeReady()))
+            errors.push("denial retained account values or permission to trade");
         if (await page.isVisible(".coin-drawer") || await page.locator(".coin-drawer .coin-core-row").count() ||
             await page.locator(".app-header").evaluate(h => h.style.getPropertyValue("--chart-plot-width")))
             errors.push("denied chart retained account rows or the old plot width");
@@ -5660,6 +5859,20 @@ async function pureChecks() {
         load("chart/levels.js"), load("chart/marks.js"), load("chart/data.js"), load("chart/view.js"), load("chart/history.js"),
     ]);
     const fns = { liveScale, tickRadius, relaxLabels, mergeRing };
+    const { yaml } = loadDeps();
+    for (const locale of ["en", "es", "pt", "ru", "tr", "uk", "vi", "zh"]) {
+        for (const [key, value] of Object.entries(labels(yaml, locale)).filter(([k]) => k.startsWith("mini_refusal_")))
+            expect(value[0] === value[0].toLocaleLowerCase(locale), locale + " " + key + " must continue the refusal sentence");
+    }
+    const poll = { now_ms: 9900, last_tick_ms: 9800, mark_price: 100, state: "live" };
+    mergeSnapshot({ data: { now_ms: 10000, last_tick_ms: 1000, mark_price: 80, state: "stale" } }, poll, 10100);
+    expect(poll.mark_price === 100 && poll.now_ms === 10000 && poll.last_tick_ms === 9800 && poll.state === "live",
+        "late sample discarded a newer trade");
+    const crowded = Array.from({ length: 12 }, (_, i) => ({ want: 90 + i }));
+    const band = { top: 87, bottom: 103, movable: true };
+    relaxLabels(crowded, 16, 0, 214, band);
+    expect(crowded.every(({ y }, i) => y >= 8 && y <= 206 && (y + 8 <= band.top || y - 8 >= band.bottom) &&
+        (!i || y - crowded[i - 1].y >= 16)), "active price caused axis labels to overlap");
     const { candlePager, receivePage, wantPage, historyMethods } = await load("chart/history.js");
     for (const status of [401, 403, 404, 0, 503, 504]) {
         const live = { page: candlePager(), data: {}, candles: [] };
@@ -5678,7 +5891,7 @@ async function pureChecks() {
             live.page.due = 0;
         }
         expect(wantPage(live, chart, mode.tf, 600000) === null, "automatic paging must stop after " + status);
-        const recoverable = status === 0 || status >= 500;
+        const recoverable = status === 0 || status === 404 || status >= 500;
         expect(wantPage(live, chart, mode.tf, 600000, true) === (recoverable ? 300000 : null),
             "incorrect explicit history retry after " + status);
     }
@@ -5687,6 +5900,12 @@ async function pureChecks() {
         opts: { shortVolume: true, live: false, ticks: () => [], scale: () => 0, band: () => 100,
             candles: () => [[0, 80, 81, 79, 80, 1]] },
     });
+    detached.fitY();
+    expect(detached.watchScale === false, "detached candles must not advertise a fixed order range");
+    detached.opts.candles = () => [];
+    detached.fitY();
+    expect(detached.watchScale && detached.view.lo === 95 && detached.view.hi === 105, "missing order range for a chart without history");
+    detached.opts.candles = () => [[0, 80, 81, 79, 80, 1]];
     detached.fitY();
     expect(detached.view.lo <= 79 && detached.view.hi >= 81, "no-tape Auto hid the historical candle");
     // The tape merge counts like the live channel: two identical prints in one millisecond are

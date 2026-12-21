@@ -12,7 +12,7 @@ import { haptic } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { tradeSay } from "../ui/toast.js";
-import { chartMarket, chartUnavailable, chartViewOnly } from "./market.js";
+import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName } from "./market.js";
 import { activeTab, chartActive } from "./prefs.js";
 
 // A write whose outcome is unknown (its reply was lost) is checked by its intent this often,
@@ -33,7 +33,7 @@ const tradeChecks = {};
 
 // The host's refusal keys (`error: "refused"`, `refusal: <key>`), each with its own words.
 const REFUSAL_KEYS = {
-    below_minimum: "mini_refusal_below_minimum_inline",
+    below_minimum: "mini_refusal_below_minimum",
     short_on_spot: "mini_refusal_short_on_spot",
     quote_mismatch: "mini_refusal_quote_mismatch",
     compact_missing: "mini_refusal_compact_missing",
@@ -94,16 +94,18 @@ function writeSource(target) {
     var d = viewLive && viewLive.data;
     var own = key === chartActive;
     var position = d && Array.isArray(d.positions) && d.positions.find(function (p) { return Number(p.core) === target.core; });
-    var name = (own && d && d.chart_core && d.chart_core.name) || (position && position.core_name)
-        || (own && chartMarket && chartMarket.core) || target.core;
+    var name = displayCoreName(own && d && d.chart_core && d.chart_core.name) || displayCoreName(position && position.core_name)
+        || displayCoreName(own && chartMarket && chartMarket.core);
     var market = d && d.market_display || target.market;
-    return { key: key, label: market + " · " + name, minimum: own && chartMarket ? chartMarket.min_order_usd : null };
+    return { key: key, label: market + (name ? " · " + name : ""), minimum: own && chartMarket ? chartMarket.min_order_usd : null };
 }
 
 /** A receipt outside its chart must identify the original market and core. */
 function outcome(source, line, tone) {
     orderView.closeDrawer();
-    tradeSay(current === "chart" && chartActive === source.key ? line : source.label + " · " + line, tone);
+    tradeSay(function () {
+        return current === "chart" && chartActive === source.key ? line : source.label + " · " + line;
+    }, tone);
 }
 
 /** Show a write's outcome and read again without changing the host's receipt. */
@@ -247,7 +249,7 @@ export function tradeReady() {
 
 /** Arm Panic Sell only on the core and market captured by the completed hold. */
 export function sendPanic(target) {
-    if (tradeBusy) return;
+    if (tradeBusy || chartViewOnly() || !chartMarket || typeof chartMarket !== "object") return;
     tradeBusy = true;
     orderView.disarm();
     orderView.paintBusy();

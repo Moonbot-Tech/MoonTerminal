@@ -28,7 +28,7 @@ function chartText(color, plotH, count) {
         tiny: (parseFloat(color("--chart-fs-tiny")) + extra) + "px",
         micro: (base + extra) + "px",
         mini: (parseFloat(color("--chart-fs-mini")) + extra) + "px",
-        tagH: base + extra + 6
+        tagH: Math.min(base + extra + 6, plotH / Math.max(count, 1))
     };
 }
 
@@ -49,6 +49,7 @@ export const drawMethods = {
         var plotW;
         // An unwatched market has order prices but no sampled time or volume yet.
         var waiting = this.opts.shortVolume && !this.opts.live;
+        if (this.opts.onWatchScale) this.opts.onWatchScale(!waiting || !!this.watchScale);
         var volH = waiting ? 0 : chartVolH(H, this.opts.shortVolume);
         var plotH = H - volH - 18;
         // The band's height this frame, for the cursor's time tag.
@@ -93,7 +94,18 @@ export const drawMethods = {
         }
         // Measure at the drawing precision so small-price tags stay inside narrow canvases.
         var cursor = !this.preview && this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
+        if (this.cursor) this.cursor.pick = null;
+        if (cursor && (cursor.y < 0 || cursor.y > plotH)) cursor = null;
         var activeY = this.preview ? Y(this.preview.price) : cursor ? cursor.y : null;
+        if (cursor && this.opts.cursorSide && this.orderZone(cursor.x, cursor.y)) {
+            var pick = this.orderPrice(cursor.y);
+            if (pick) {
+                activeY = Y(pick.price);
+                if (activeY >= 0 && activeY <= plotH) cursor.pick = pick;
+                else cursor = null;
+            }
+        }
+        if (activeY < 0 || activeY > plotH) activeY = null;
         var font = chartText(color, plotH, levels.length + (nowPrice != null ? 1 : 0) + (activeY == null ? 0 : 1));
         var tagH = font.tagH;
         var axisW = CHART_AXIS_W;
@@ -102,6 +114,11 @@ export const drawMethods = {
         for (i = 0; i < levels.length; i++) labelPrices.push(levels[i].price);
         if (nowPrice != null) labelPrices.push(nowPrice);
         for (i = 0; i < labelPrices.length; i++) axisW = Math.max(axisW, Math.ceil(g.measureText(labelPrices[i].toFixed(dp)).width) + 12);
+        var active = this.preview || (cursor && cursor.pick);
+        if (active && activeY != null) {
+            if (!active.text) active.text = this.opts.priceText ? this.opts.priceText(active.price) : active.price.toFixed(dp);
+            axisW = Math.max(axisW, Math.ceil(g.measureText(active.text).width) + 10);
+        }
         this.axisWidth = axisW;
         var bookW = this.bookWidthFor(W);
         plotW = Math.max(1, W - axisW - bookW);
@@ -163,9 +180,10 @@ export const drawMethods = {
         var reserved = null;
         if (activeY != null) {
             var tagTop = Math.max(0, Math.min(activeY - tagH / 2, plotH - tagH));
-            reserved = { top: tagTop, bottom: tagTop + tagH };
+            reserved = { top: tagTop, bottom: tagTop + tagH, movable: true };
         }
         relaxLabels(axisTags, tagH, 0, plotH, reserved);
+        if (reserved) font.activeTagY = reserved.top + tagH / 2;
         var rows = gridRows(look, v.lo, v.hi, plotH, dp);
         var lastRowLabel = -Infinity;
         // Where the grid's lines are drawn, in CSS px, for the preview harness: a static grid's
@@ -576,6 +594,10 @@ export const drawMethods = {
             }
         }
         this.host.setAttribute("data-preview", this.preview ? (this.preview.text || this.preview.price.toFixed(dp)) : "");
+        if (this.preview) {
+            var heldPick = this.preview;
+            heldPick.label = this.opts.previewLabel ? this.opts.previewLabel(Number(heldPick.text || heldPick.price), heldPick.side, heldPick.text) : "";
+        }
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
         if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
@@ -739,7 +761,7 @@ export const drawMethods = {
         g.stroke();
         g.setLineDash([]);
         g.fillStyle = tone;
-        var tagY = Math.max(tagH / 2, Math.min(y, plotH - tagH / 2));
+        var tagY = font.activeTagY;
         g.fillRect(plotW, tagY - tagH / 2, axisW, tagH);
         g.fillStyle = color("--card");
         g.textAlign = "left";
@@ -754,11 +776,28 @@ export const drawMethods = {
         if (short) label = label.slice(label.indexOf(" · ") + 3);
         var tw = Math.min(Math.max(13, plotW - 8), g.measureText(label).width + 12);
         var lx = short ? 4 : Math.max(4, plotW - tw - 4);
-        var ly = y - tagH - 6 < 2 ? y + 6 : y - tagH - 6;
-        if (lx < p.x + 22 && lx + tw > p.x - 22) {
-            if (!short && p.x - 22 >= tw + 4) lx = p.x - 22 - tw;
-            else ly = p.y >= tagH + 24 ? p.y - tagH - 22 : p.y + 22;
+        if (!short && lx < p.x + 22 && p.x - 22 >= tw + 4) lx = p.x - 22 - tw;
+        // Search the free intervals between captions, the finger and the pinned notices.
+        var obstacles = this.canvas.drawnBoxes.labels.filter(function (box) {
+            return lx < box.x + box.w && lx + tw > box.x;
+        });
+        if (lx < p.x + 22 && lx + tw > p.x - 22) obstacles.push({ y: p.y - 22, h: 44 });
+        if (this.captionGap) obstacles.push({ y: this.captionGap.top, h: this.captionGap.bottom - this.captionGap.top });
+        obstacles.sort(function (a, b) { return a.y - b.y; });
+        var bottom = plotH - Math.max(0, (this.captionBottom || 0) - this.volH - 18);
+        obstacles.push({ y: bottom, h: 0 });
+        var top = (this.captionTop || 0) + 2;
+        var want = y - tagH - 6;
+        var ly = null;
+        for (var box of obstacles) {
+            var end = box.y - tagH - 2;
+            if (end >= top) {
+                var slot = Math.max(top, Math.min(end, want));
+                if (ly == null || Math.abs(slot - want) < Math.abs(ly - want)) ly = slot;
+            }
+            top = Math.max(top, box.y + box.h + 2);
         }
+        if (ly == null) return;
         g.fillStyle = color("--card");
         g.globalAlpha = 0.92;
         g.fillRect(lx, ly, tw, tagH);
@@ -777,9 +816,10 @@ export const drawMethods = {
         var tagH = font.tagH;
         var c = this.cursor;
         var v = this.view;
-        var y = Math.max(0, Math.min(plotH - 1, c.y));
         var x = Math.max(0, Math.min(W - 1, c.x));
-        var price = v.hi - (y - 6) / (plotH - 6) * (v.hi - v.lo);
+        var price = c.pick ? c.pick.price : v.hi - (c.y - 6) / (plotH - 6) * (v.hi - v.lo);
+        var text = c.pick ? c.pick.text : price.toFixed(this.opts.dp);
+        var y = c.pick ? 6 + (v.hi - price) / (v.hi - v.lo) * (plotH - 6) : c.y;
         var mono = color("--font-mono");
         var span = v.to - v.from || 1;
         g.fillStyle = color("--hint");
@@ -792,10 +832,10 @@ export const drawMethods = {
         g.textAlign = "left";
         g.textBaseline = "middle";
         g.fillStyle = color("--card-high");
-        var tagY = Math.max(tagH / 2, Math.min(y, plotH - tagH / 2));
+        var tagY = font.activeTagY;
         g.fillRect(plotW, tagY - tagH / 2, axisW, tagH);
         g.fillStyle = color("--ink");
-        g.fillText(price.toFixed(this.opts.dp), plotW + 4, tagY);
+        g.fillText(text, plotW + 4, tagY);
         var lines = [];
         if (this.book) {
             var depth = bookDepthAt(this.book, price);
@@ -817,7 +857,7 @@ export const drawMethods = {
             g.fillStyle = color(lines[i].tone);
             g.fillText(lines[i].text, bx + 4, top + tagH / 2);
         }
-        this.host.setAttribute("data-cursor", price.toFixed(this.opts.dp));
+        this.host.setAttribute("data-cursor", text);
         if (!stamp) return;
         var t = stamp.time;
         g.fillStyle = color("--card-high");

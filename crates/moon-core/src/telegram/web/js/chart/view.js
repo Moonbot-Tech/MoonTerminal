@@ -261,6 +261,7 @@ export const viewMethods = {
     // Set the price window to [lo, hi] moved by the finger's `moved`, and keep [lo, hi] as the
     // scale a window with nothing in it holds.
     putY: function (lo, hi, moved) {
+        this.watchScale = false;
         this.yHeld = { lo: lo, hi: hi };
         this.view.lo = lo + moved;
         this.view.hi = hi + moved;
@@ -308,6 +309,7 @@ export const viewMethods = {
                 top = Math.max(top, level.price);
             }
             this.putY(bottom, top, moved);
+            this.watchScale = !moved;
             return;
         }
         if (pct == null && finiteNumber(ref) && ref > 0) {

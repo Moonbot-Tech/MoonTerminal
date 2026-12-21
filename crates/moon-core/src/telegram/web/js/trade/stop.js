@@ -26,6 +26,7 @@ export function inlineStop(repaint) {
     var value = el("span", "bar-inline-value num", chartStop.on ? pctText(chartStop.pct) : "—");
     var slider = barSlider(STOP_MIN, STOP_MAX, 0.1, chartStop.pct, tr("mini_trade_stop"));
     slider.disabled = !chartStop.on;
+    slider.setAttribute("aria-disabled", String(slider.disabled));
     var pill = button("bar-chip bar-inline-switch" + (chartStop.on ? " on" : ""), "SL", function () {
         setChartStop(stopPref({ on: !chartStop.on, pct: chartStop.pct }));
         prefWrite(STOP_KEY, JSON.stringify(chartStop));
@@ -105,6 +106,7 @@ export function openStopEditor(repaint) {
                 option.setAttribute("aria-pressed", String(active));
             }
             slider.disabled = !chartStop.on;
+            slider.setAttribute("aria-disabled", String(slider.disabled));
             line.hidden = !chartStop.on;
             caption.hidden = chartStop.on;
         }
@@ -158,7 +160,7 @@ export function openStopEditor(repaint) {
         bindTakeFine(fine, fineValue, repaint);
         /** Reuse the range's decimal rounding, limits and preference handlers for each step. */
         function step(delta) {
-            return button("preset-chip", delta < 0 ? "−" : "+", function () {
+            var control = button("preset-chip", delta < 0 ? "−" : "+", function () {
                 var before = fine.value;
                 if (delta < 0) fine.stepDown();
                 else fine.stepUp();
@@ -167,6 +169,9 @@ export function openStopEditor(repaint) {
                 fine.dispatchEvent(new Event("input"));
                 fine.dispatchEvent(new Event("change"));
             });
+            control.disabled = take != null && take > TAKE_FINE_MAX;
+            control.setAttribute("aria-disabled", String(control.disabled));
+            return control;
         }
         var steps = el("div", "mode-options");
         steps.append(step(-1), step(1));

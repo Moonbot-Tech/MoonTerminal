@@ -17,7 +17,7 @@ import { uiPx } from "../../core/scale.js";
 import { pageVisible } from "../../core/telegram.js";
 import { paintScaleButton, paintTradePanel, setTradeBarHost, setTradePanelBox, tradePanelBox, watchTradeBar } from "../../trade/bar.js";
 import { chartMarket, chartUnavailable, chartViewOnly, setChartMarket, setChartUnavailable } from "../../trade/market.js";
-import { setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
+import { priceText, setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
 import { activeTab, chartActive, chartLayers, chartTabs, chartView, closeChartTab, openChartTab, saveTabs, scaleOf, sessionFromMs, setChartActive, setChartScale, setTabFutures, tabKey } from "../../trade/prefs.js";
 import { button, chartIcon } from "../../ui/button.js";
 import { header } from "../../ui/header.js";
@@ -86,7 +86,7 @@ function closeMarketTab(key) {
 /** Read the active tab's market: futures or spot, leverage, the position, the minimum. */
 function refreshChartMarket() {
     var t = activeTab();
-    if (!t) return;
+    if (!t || (viewLive && viewLive.stopped)) return;
     if (marketRetryTimer) clearTimeout(marketRetryTimer);
     marketRetryTimer = null;
     chartMarketGen += 1;
@@ -108,6 +108,7 @@ function refreshChartMarket() {
         }
         if (res.ok && res.data && typeof res.data.futures === "boolean") {
             setChartMarket(res.data);
+            if (viewLive) viewLive.refreshCards();
             setChartUnavailable(false);
             if (current === "chart") markUpdated("chart");
             if (t.f !== res.data.futures) {
@@ -155,7 +156,6 @@ export function paintChart() {
         more.setAttribute("aria-haspopup", "dialog");
         host.appendChild(more);
         setTradePanelBox(host.appendChild(el("div", "trade-panel")));
-        watchTradeBar(tradePanelBox);
         chartBody = host.appendChild(el("div", "chart-tab-body"));
         chartSideBox = host.appendChild(el("aside", "chart-side"));
         chartSideBox.setAttribute("data-no-gestures", "");
@@ -240,6 +240,10 @@ export function paintChart() {
                 return kind;
             },
             previewLabel: previewLabel,
+            priceText: priceText,
+            isSpot: function (core) {
+                return Number(core) === t.c && chartMarket && chartMarket.futures === false;
+            },
             scale: function () { return scaleOf(mounted); },
             // Pinch changes the chart immediately. Fit the toolbar only when fingers lift.
             onScale: function (pct, pinching) {
@@ -264,7 +268,15 @@ export function paintChart() {
                 else header.style.setProperty("--chart-plot-width", width + "px");
             },
             onDenied: function () {
+                chartMarketGen += 1;
+                clearTimeout(marketRetryTimer);
+                marketRetryTimer = null;
+                setChartMarket("forbidden");
+                setChartUnavailable(false);
+                disarmTrade();
                 denyChartDrawer();
+                paintTradePanel();
+                paintMarketTabs();
                 if (document.querySelector(".chart-more-grid")) closeSheet();
                 paintChartCore();
                 paintPosition();
@@ -286,6 +298,7 @@ export function paintChart() {
             }
         });
         mountTradeStage(view);
+        watchTradeBar(tradePanelBox);
         chartRows = {
             hero: view.root.querySelector(".coin-hero"), modes: view.root.querySelector(".coin-modes"),
             status: view.root.querySelector(".chart-status"), details: view.root.querySelector(".trade-details"),

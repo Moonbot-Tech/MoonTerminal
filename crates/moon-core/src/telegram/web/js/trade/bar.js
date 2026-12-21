@@ -96,13 +96,13 @@ function openPresets() {
     });
 }
 
-/** A spot mouse click in cursor mode uses the same tap count as the sensor shortcut. */
+/** Mouse clicks in cursor mode use the spot shortcut's tap count on either market. */
 function modeButton(m) {
     var chip = button("bar-chip mode-chip on", "", openModeMenu);
     chip.setAttribute("data-trade", "mode");
     chip.setAttribute("aria-label", tr("mini_chart_mode") + " · " + tr(chartView.cursor ? "mini_chart_mode_cursor" : "mini_chart_mode_sensor"));
     chip.appendChild(chartIcon(chartView.cursor ? "cursor" : "sensor"));
-    if (m && !m.futures) chip.appendChild(el("small", "", chartView.spotSingle ? "1×" : "2×"));
+    if (m && (!m.futures || chartView.cursor)) chip.appendChild(el("small", "", chartView.spotSingle ? "1×" : "2×"));
     return chip;
 }
 
@@ -126,6 +126,7 @@ export function paintTradePanel() {
     if (m ? m.futures : t.f) {
         var lev = button("bar-chip lev-chip", "x" + (m && finiteNumber(m.leverage) ? shortNumber(m.leverage) : "—"), openLeverage);
         lev.disabled = !m;
+        lev.setAttribute("aria-disabled", String(!m));
         lev.setAttribute("aria-label", tr("mini_trade_lev"));
         lev.setAttribute("data-trade", "leverage");
         bar.appendChild(barFrame("leverage")).appendChild(lev);
@@ -226,7 +227,7 @@ let tradeBarCompact = false;
 /** The paired hold buttons mark the short layout even when the toolbar is wide. */
 function compactRail() {
     var actions = tradePanelBox.parentNode.querySelector(".trade-actions");
-    return actions && getComputedStyle(actions).display === "grid";
+    return actions && getComputedStyle(actions).getPropertyValue("--paired-holds").trim() === "1";
 }
 
 let tradeBarWatch = null;
@@ -254,7 +255,10 @@ export function watchTradeBar(box) {
         tradeBarWatch = new ResizeObserver(refit);
         tradeBarWatch.observe(box);
         tradeBarWatch.observe(box.parentNode);
+        tradeBarWatch.observe(box.parentNode.querySelector(".trade-actions"));
     } else {
+        if (tradeBarWatch) return;
+        tradeBarWatch = true;
         window.addEventListener("resize", refit);
         if (webapp && webapp.onEvent) webapp.onEvent("viewportChanged", refit);
     }
@@ -329,6 +333,7 @@ function openLeverage() {
             b.setAttribute("aria-pressed", on ? "true" : "false");
             b.setAttribute("data-lev", String(v));
             b.disabled = !tradeReady();
+            b.setAttribute("aria-disabled", String(b.disabled));
             grid.appendChild(b);
         });
         body.appendChild(grid);

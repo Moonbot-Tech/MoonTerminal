@@ -49,6 +49,15 @@ export function relaxLabels(items, h, minY, maxY, reserved) {
         var above = Math.max(0, Math.floor((reserved.top - minY) / h));
         var below = Math.max(0, Math.floor((maxY - reserved.bottom) / h));
         var mid = (reserved.top + reserved.bottom) / 2;
+        if (reserved.movable && above + below < items.length) {
+            // Fragmentation can cost one row even when all tags fit in total. Move only
+            // the active tag to the nearest complete row, leaving its price line in place.
+            var height = reserved.bottom - reserved.top;
+            above = Math.min(items.length, Math.round((reserved.top - minY) / h));
+            reserved.top = Math.min(minY + above * h, maxY - height - (items.length - above) * h);
+            reserved.bottom = reserved.top + height;
+            below = items.length - above;
+        }
         var split = 0;
         while (split < items.length && items[split].want < mid) split++;
         split = Math.max(items.length - below, Math.min(above, split));

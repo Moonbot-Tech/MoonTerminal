@@ -232,6 +232,8 @@ export function mountCoinView(host, ref, hooks) {
         historyOkAt: 0,
         historyChased: false,
         poll: poll,
+        // The metadata and positions may arrive in either order.
+        refreshCards: function () { if (live.data) paintCards(live.data); },
         suspend: function () {
             resetRead();
             live.history = [];
@@ -417,10 +419,16 @@ export function mountCoinView(host, ref, hooks) {
                 resetRead();
                 clear(cards);
                 clear(legend);
+                paintSession(null);
+                ping.hidden = true;
+                ping.textContent = "";
                 hereCount.textContent = "";
                 if (hooks && hooks.onDenied) hooks.onDenied();
                 if (live.stream) live.stream.stop();
-                chips.querySelectorAll("button").forEach(function (chip) { chip.disabled = true; });
+                chips.querySelectorAll("button").forEach(function (chip) {
+                    chip.disabled = true;
+                    chip.setAttribute("aria-disabled", "true");
+                });
             }
             if (viewChart) {
                 if (hooks && hooks.onPlotWidth) hooks.onPlotWidth(null);
@@ -537,6 +545,8 @@ export function mountCoinView(host, ref, hooks) {
                 cursorMode: hooks && hooks.cursorMode,
                 cursorSide: hooks && hooks.cursorSide,
                 previewLabel: hooks && hooks.previewLabel,
+                priceText: hooks && hooks.priceText,
+                onWatchScale: function (shown) { source.hidden = !shown; },
                 scale: hooks && hooks.scale,
                 onScale: hooks && hooks.onScale,
                 onScaleEnd: hooks && hooks.onScaleEnd,
@@ -651,7 +661,8 @@ export function mountCoinView(host, ref, hooks) {
         var row = button("coin-core-row", "", toggle);
         row.setAttribute("data-core", String(p.core));
         var name = p.core_name || String(p.core);
-        var side = sideLabel(p.is_short ? "sell" : "buy");
+        var spotBuy = p.pending && !p.is_short && hooks && hooks.isSpot && hooks.isSpot(p.core);
+        var side = spotBuy ? "BUY" : sideLabel(p.is_short ? "sell" : "buy");
         // The host computes directional entry distance for pending orders too.
         var value = p.pnl_pct;
         var summary = side + (finiteNumber(value) ? " · " + signedPct(value) : "");
@@ -1041,7 +1052,10 @@ export function mountCoinView(host, ref, hooks) {
         if (finiteNumber(ms)) ping.textContent = trf("mini_coin_ping", { ms: Math.round(ms) });
         var usd = d && finiteNumber(d.session_usd) ? d.session_usd : null;
         session.hidden = usd == null;
-        if (usd == null) return;
+        if (usd == null) {
+            session.textContent = "";
+            return;
+        }
         session.className = "trade-session num " + signClass(usd);
         session.textContent = trf("mini_coin_session", { usd: signedDollars(usd) });
     }
