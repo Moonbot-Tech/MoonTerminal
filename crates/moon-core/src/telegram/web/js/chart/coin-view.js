@@ -13,7 +13,6 @@ import { current } from "../core/nav.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { chartChips, pressChip } from "../ui/chip.js";
-import { fullName } from "../ui/name.js";
 import { markUpdated } from "../ui/updated.js";
 import { BOOK_STALE_MS, CHART_LOAD_WAIT_MS, CHART_MIN_SPAN_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, HISTORY_MAX_SPAN_MS, HISTORY_PENDING_MS, HISTORY_REFRESH_MS, HISTORY_RETRY_MS, LIVE_MAX_SPAN_MS, STREAM_GLIDE_MIN_MS, STREAM_POLL_MS } from "./constants.js";
 import { mergeRing, mergeSnapshot } from "./data.js";
@@ -298,9 +297,7 @@ export function mountCoinView(host, ref, hooks) {
     var hereCount = el("span", "");
     hereTitle.appendChild(hereCount);
     root.appendChild(hereTitle);
-    var hereHint = el("div", "coin-here-hint", tr("mini_coin_here_hint"));
-    hereHint.hidden = true;
-    root.appendChild(hereHint);
+    hereTitle.title = tr("mini_coin_here_hint");
     var cards = el("div", "coin-cards");
     root.appendChild(cards);
 
@@ -405,6 +402,7 @@ export function mountCoinView(host, ref, hooks) {
             received(res.data);
         });
     }
+    /** Keep specific connection and access errors, replacing the generic read failure. */
     function failed(res) {
         if (!live.okAt && chartTransient(res) && live.transient < CHART_TRANSIENT_TRIES) {
             live.transient += 1;
@@ -428,7 +426,8 @@ export function mountCoinView(host, ref, hooks) {
             change.textContent = "";
             change.removeAttribute("title");
             tag.hidden = true;
-            chartState(area, tr("mini_chart_error"), res.error || tr("mini_chart_error_note"), live.stopped ? null : function () {
+            var message = res.error && res.error !== tr("mini_error_read") ? res.error : tr("mini_chart_error_note");
+            chartState(area, tr("mini_chart_error"), message, live.stopped ? null : function () {
                 live.transient = 0;
                 chartSkeleton(area);
                 poll();
@@ -505,7 +504,6 @@ export function mountCoinView(host, ref, hooks) {
                 history: live.mode === "ticks" ? function () { return live.history; } : null,
                 historyTf: function () { return live.historyTf; },
                 seriesBounds: function () { return seriesBounds(live, m.tf); },
-                reserveBook: true,
                 tf: m.tf,
                 dp: priceDecimals(d.price_decimals),
                 minSpan: m.minSpan,
@@ -534,11 +532,29 @@ export function mountCoinView(host, ref, hooks) {
                 grid: hooks && hooks.grid,
                 // The Chart tab's own chart: a short one gives its volume band to the price.
                 shortVolume: true,
-                // Keep the outcome toast clear of the book and price tags.
-                onLayout: function (right) {
-                    root.style.setProperty("--plot-right", right + "px");
+                // Keep feedback left of the price tags and above the volume and time strips.
+                onLayout: function (width, axis, depth, footer) {
+                    root.style.setProperty("--plot-right", axis + depth + "px");
+                    root.style.setProperty("--plot-axis", axis + "px");
+                    root.style.setProperty("--plot-footer", footer + "px");
+                    if (hooks && hooks.onPlotWidth) hooks.onPlotWidth(width);
                 }
             });
+            if (typeof ResizeObserver === "function") {
+                var chart = viewChart;
+                var notes = root.querySelector(".chart-notes");
+                // Only measure when the copy or its available space changes, never on a tick.
+                chart.captionObserver = new ResizeObserver(function () {
+                    if (chart !== viewChart) return;
+                    var box = wrap.getBoundingClientRect();
+                    var bottom = source.getBoundingClientRect();
+                    chart.captionTop = Math.max(note.getBoundingClientRect().bottom,
+                        notes.getBoundingClientRect().bottom) - box.top;
+                    chart.captionBottom = bottom.height ? box.bottom - bottom.top : 0;
+                    chart.draw();
+                });
+                [wrap, notes, note, source].forEach(function (node) { chart.captionObserver.observe(node); });
+            }
             // The tab's own core has its lines drawn from the start: they are what it trades.
             viewChart.highlight = String(ref.core);
             viewChart.follow = true;
@@ -616,47 +632,28 @@ export function mountCoinView(host, ref, hooks) {
         if (!watching && Array.isArray(d.deals) && d.deals.length) items.push({ key: "mini_coin_deals_hint" });
         chartLegend(legend, items);
     }
+    /** A core's single-row summary and the order details available from More. */
     function card(p, dp, mark) {
-        var row = el("div", "coin-core-row");
-        row.setAttribute("role", "button");
-        row.tabIndex = 0;
+        var row = button("coin-core-row", "", toggle);
         row.setAttribute("data-core", String(p.core));
-        var body = el("div", "grow");
-        fullName(body.appendChild(el("div", "coin-core-name")), p.core_name || String(p.core));
-        var line = el("div", "coin-order");
-        var side = p.pending ? "wait" : p.is_short ? "neg" : "pos";
-        line.appendChild(el("span", "badge order-side " + side, p.pending ? "BUY" : sideLabel(p.is_short ? "sell" : "buy")));
-        function bit(label, value) {
-            var b = el("span", "coin-bit");
-            if (label) b.appendChild(el("span", "k", label));
-            b.appendChild(el("span", "num", value));
-            line.appendChild(b);
-        }
-        if (p.pending) {
-            bit(tr("mini_coin_price"), finiteNumber(p.entry) ? p.entry.toFixed(dp) : "—");
-        } else {
-            bit(tr("mini_chart_entry"), finiteNumber(p.entry) ? p.entry.toFixed(dp) : "—");
-            if (finiteNumber(p.take)) bit(tr("mini_chart_take"), p.take.toFixed(dp));
-            if (finiteNumber(p.stop)) bit(tr("mini_chart_stop"), p.stop.toFixed(dp));
-        }
-        var extra = [];
-        if (p.strategy) extra.push(p.strategy);
-        if (finiteNumber(p.volume_usd)) extra.push((p.volume_usd >= 100 ? p.volume_usd.toFixed(0) : p.volume_usd.toFixed(2)) + "$");
-        if (extra.length) bit("", extra.join(" · "));
-        body.appendChild(line);
-        row.appendChild(body);
-        var pnl = el("div", "coin-core-pnl");
-        var value;
-        if (p.pending) {
-            value = finiteNumber(mark) && mark > 0 && finiteNumber(p.entry) ? (p.entry / mark - 1) * 100 : null;
-            pnl.appendChild(el("span", "num", value == null ? "—" : signedPct(value)));
-            pnl.appendChild(el("span", "fine", tr("mini_coin_to_price")));
-        } else {
-            value = finiteNumber(p.pnl_pct) ? p.pnl_pct : null;
-            pnl.appendChild(el("span", "num " + (value == null ? "" : signClass(value)), value == null ? "—" : signedPct(value)));
-            pnl.appendChild(el("span", "fine", tr("mini_coin_pnl")));
-        }
-        row.appendChild(pnl);
+        var name = p.core_name || String(p.core);
+        var side = p.pending ? "BUY" : sideLabel(p.is_short ? "sell" : "buy");
+        var value = p.pending
+            ? finiteNumber(mark) && mark > 0 && finiteNumber(p.entry) ? (p.entry / mark - 1) * 100 : null
+            : p.pnl_pct;
+        var summary = side + (finiteNumber(value) ? " · " + signedPct(value) : "");
+        var detail = [name, summary];
+        if (finiteNumber(value)) detail.push(tr(p.pending ? "mini_coin_to_price" : "mini_coin_pnl"));
+        if (finiteNumber(p.entry)) detail.push(tr(p.pending ? "mini_coin_price" : "mini_chart_entry") + " " + p.entry.toFixed(dp));
+        if (!p.pending && finiteNumber(p.take)) detail.push(tr("mini_chart_take") + " " + p.take.toFixed(dp));
+        if (!p.pending && finiteNumber(p.stop)) detail.push(tr("mini_chart_stop") + " " + p.stop.toFixed(dp));
+        if (p.strategy) detail.push(p.strategy);
+        if (finiteNumber(p.volume_usd)) detail.push(p.volume_usd.toFixed(p.volume_usd >= 100 ? 0 : 2) + "$");
+        row.appendChild(el("span", "coin-core-name", name));
+        row.appendChild(el("span", "coin-core-pnl num " + (p.pending ? "wait" : signClass(value)), summary));
+        row.appendChild(el("span", "drawer-detail", detail.join(" · ")));
+        row.title = detail.join(" · ");
+        /** Pick this core's levels, or clear them on a second activation. */
         function toggle() {
             if (!viewChart) return;
             var key = String(p.core);
@@ -667,12 +664,6 @@ export function mountCoinView(host, ref, hooks) {
             viewChart.fitY();
             viewChart.draw();
         }
-        row.addEventListener("click", toggle);
-        row.addEventListener("keydown", function (event) {
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            toggle();
-        });
         return row;
     }
     function paintHighlight() {
@@ -685,6 +676,7 @@ export function mountCoinView(host, ref, hooks) {
             rows[i].setAttribute("aria-pressed", hl ? "true" : "false");
         }
     }
+    /** Patch summaries in place so keyboard focus survives a poll. */
     function paintCards(d) {
         var list = Array.isArray(d.positions) ? d.positions : [];
         var dp = priceDecimals(d.price_decimals);
@@ -694,7 +686,6 @@ export function mountCoinView(host, ref, hooks) {
         for (i = 0; i < list.length; i++) seen[String(list[i].core)] = true;
         var n = Object.keys(seen).length;
         hereCount.textContent = n ? trf("mini_coin_cores_n", { n: n }) : "";
-        hereHint.hidden = !list.length;
         var box = cards.firstChild;
         if (!list.length || !box || box.querySelector(".coin-empty")) {
             clear(cards);
@@ -719,6 +710,7 @@ export function mountCoinView(host, ref, hooks) {
                 var row = old[key];
                 if (row) {
                     delete old[key];
+                    row.title = fresh.title;
                     clear(row);
                     while (fresh.firstChild) row.appendChild(fresh.firstChild);
                 } else {

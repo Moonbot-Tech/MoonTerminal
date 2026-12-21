@@ -64,9 +64,9 @@ export const gesturesMethods = {
             return !!(self.opts.cursorMode && self.opts.cursorMode());
         }
         // The price line of the finger picking an order, or none once it left the zone.
-        function preview(y, side) {
-            var pick = self.orderPrice(y);
-            self.preview = pick ? { price: pick.price, text: pick.text, side: side, label: self.opts.previewLabel ? self.opts.previewLabel(pick.price, side) : "" } : null;
+        function preview(point, side) {
+            var pick = self.orderPrice(point.y);
+            self.preview = pick ? { x: point.x, y: point.y, price: pick.price, text: pick.text, side: side, label: self.opts.previewLabel ? self.opts.previewLabel(pick.price, side) : "" } : null;
             self.draw();
         }
         function dropPreview() {
@@ -98,7 +98,7 @@ export const gesturesMethods = {
                     return;
                 }
                 tradeTap = { id: e.pointerId, side: side, direct: false, out: false };
-                preview(at.y, side);
+                preview(at, side);
                 return;
             }
             if (tradeTap && tradeTap.direct && !tradeTap.out) {
@@ -112,7 +112,7 @@ export const gesturesMethods = {
                 var direct = self.opts.bookTap ? self.opts.bookTap() : null;
                 if (direct) {
                     tradeTap = { id: e.pointerId, side: direct, direct: true, out: false, y: at.y };
-                    preview(at.y, direct);
+                    preview(at, direct);
                     return;
                 }
             }
@@ -195,7 +195,7 @@ export const gesturesMethods = {
                     hapticSelection();
                     return;
                 }
-                preview(p.y, tradeTap.side);
+                preview(p, tradeTap.side);
                 return;
             }
             if (rightDrag && rightDrag.id === e.pointerId) {

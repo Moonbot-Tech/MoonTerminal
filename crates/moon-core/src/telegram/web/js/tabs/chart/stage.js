@@ -16,7 +16,7 @@ import { chartMarket, chartUnavailable, chartViewOnly } from "../../trade/market
 import { marketChecking, priceText, sendChartWrite, sendPanic, tradeBusy, tradeReady } from "../../trade/order.js";
 import { activeTab, chartLayers, chartSizeSel, chartSizes, chartStop, chartView } from "../../trade/prefs.js";
 import { orderTake } from "../../trade/presets.js";
-import { button } from "../../ui/button.js";
+import { button, chartIcon } from "../../ui/button.js";
 import { setToastBox, tradeSay } from "../../ui/toast.js";
 
 // Cancel Buy and Panic Sell fire only after this hold.
@@ -101,8 +101,6 @@ export function paintChartCore() {
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     // Never the bare id: until a read names the core the chip stays hidden.
     var name = core && core.name ? core.name : m && m.core && !/^\d+$/.test(m.core) ? m.core : "";
-    var active = document.querySelector(".market-tab.on .market-tab-core");
-    if (active && core && core.name && active.textContent !== " · " + core.name) active.textContent = " · " + core.name;
     var bal = core && core.balance && typeof core.balance === "object" ? core.balance : null;
     var free = bal && bal.free_text ? bal.free_text : "";
     var total = bal && bal.total_text ? bal.total_text : "";
@@ -113,7 +111,7 @@ export function paintChartCore() {
     clear(box);
     box.hidden = !name;
     box.classList.toggle("stale", stale);
-    // Keep an unusually long balance and the account on the same caption band.
+    // Reserve the numeric pair first. Only the name can be shortened.
     box.classList.toggle("wide", !chartViewOnly() && free.length + total.length > 12);
     box.appendChild(el("span", "chart-core-name", name));
     if (chartViewOnly()) {
@@ -425,6 +423,7 @@ export function mountTradeStage(view) {
         hapticSelection();
         view.follow();
     });
+    chartLiveButton.appendChild(chartIcon("next"));
     chartLiveButton.hidden = true;
     tradeStage.appendChild(chartLiveButton);
     // The core it trades on, in the price row after the price.

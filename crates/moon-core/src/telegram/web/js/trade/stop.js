@@ -88,42 +88,44 @@ function bindTakeFine(slider, value, repaint) {
     });
 }
 
-/** The stop sheet: a switch for the chart's own stop and its percent slider, then the fine take. `repaint()` redraws the bar. */
+/** The stop sheet keeps the stop preference and the precise take independently editable. */
 export function openStopEditor(repaint) {
     chartSheet(tr("mini_trade_stop"), function (body) {
-        var row = el("div", "row spread settings-row");
-        var text = el("div", "grow");
-        text.appendChild(el("div", "settings-label", tr("mini_trade_stop_use")));
-        // Only an unchecked stop needs the note: then the core's own one applies.
-        var caption = text.appendChild(el("div", "settings-caption", tr("mini_trade_stop_core")));
-        caption.hidden = chartStop.on;
-        row.appendChild(text);
+        var row = body.appendChild(el("div", "row spread settings-row"));
+        row.appendChild(el("div", "settings-label grow", tr("mini_trade_stop_use")));
+        var options = row.appendChild(el("div", "mode-options"));
+        var caption = body.appendChild(el("div", "settings-caption", tr("mini_trade_stop_core")));
         var slider = document.createElement("input");
-        var pill = button("pill " + (chartStop.on ? "on" : "off"), chartStop.on ? "ON" : "OFF", function () {
-            setChartStop(stopPref({ on: !chartStop.on, pct: chartStop.pct }));
-            prefWrite(STOP_KEY, JSON.stringify(chartStop));
-            hapticSelection();
-            pill.className = "pill " + (chartStop.on ? "on" : "off");
-            pill.textContent = chartStop.on ? "ON" : "OFF";
-            pill.setAttribute("aria-pressed", chartStop.on ? "true" : "false");
+        var line = el("div", "stop-line");
+        /** Keep the selected segment, the core note and slider in sync without losing focus. */
+        function syncStop() {
+            for (var option of options.children) {
+                var active = option.hasAttribute("data-stop-on") === chartStop.on;
+                option.classList.toggle("on", active);
+                option.setAttribute("aria-pressed", String(active));
+            }
             slider.disabled = !chartStop.on;
             line.hidden = !chartStop.on;
             caption.hidden = chartStop.on;
-            repaint();
+        }
+        [true, false].forEach(function (on) {
+            var option = button("mode-option", tr(on ? "mini_settings_on" : "mini_settings_off"), function () {
+                if (on === chartStop.on) return;
+                setChartStop(stopPref({ on: on, pct: chartStop.pct }));
+                prefWrite(STOP_KEY, JSON.stringify(chartStop));
+                hapticSelection();
+                syncStop();
+                repaint();
+            });
+            option.setAttribute(on ? "data-stop-on" : "data-stop-off", "");
+            options.appendChild(option);
         });
-        pill.setAttribute("aria-pressed", chartStop.on ? "true" : "false");
-        pill.setAttribute("aria-label", tr("mini_trade_stop_use"));
-        pill.setAttribute("data-stop-on", "");
-        row.appendChild(pill);
-        body.appendChild(row);
-        var line = el("div", "stop-line");
-        line.hidden = !chartStop.on;
+        syncStop();
         slider.type = "range";
         slider.min = String(STOP_MIN);
         slider.max = String(STOP_MAX);
         slider.step = "0.1";
         slider.value = String(chartStop.pct);
-        slider.disabled = !chartStop.on;
         slider.className = "stop-slider";
         slider.setAttribute("aria-label", tr("mini_trade_stop"));
         slider.setAttribute("data-stop-pct", "");
@@ -140,9 +142,7 @@ export function openStopEditor(repaint) {
         line.appendChild(value);
         body.appendChild(line);
         // The fine take, for a bar too narrow to show it inline.
-        var fineHead = el("div", "settings-label", tr("mini_trade_take_fine"));
-        body.appendChild(fineHead);
-        body.appendChild(el("div", "settings-caption", tr("mini_trade_take_fine_note")));
+        var fineHead = el("div", "settings-label grow", tr("mini_trade_take_fine"));
         var fineLine = el("div", "stop-line");
         var take = orderTake();
         var fine = document.createElement("input");
@@ -151,12 +151,12 @@ export function openStopEditor(repaint) {
         fine.max = String(TAKE_FINE_MAX);
         fine.step = "0.01";
         fine.value = String(take != null ? Math.min(TAKE_FINE_MAX, take) : chartTakeFine.pct);
-        fine.className = "stop-slider";
+        fine.hidden = true;
         fine.setAttribute("aria-label", tr("mini_trade_take_fine"));
         fine.setAttribute("data-take-fine", "");
         var fineValue = el("span", "stop-value num", take != null ? pctText(take) : "—");
         bindTakeFine(fine, fineValue, repaint);
-        // The same input path handles dragging and single 0.01% adjustments.
+        /** Reuse the range's decimal rounding, limits and preference handlers for each step. */
         function step(delta) {
             return button("preset-chip", delta < 0 ? "−" : "+", function () {
                 if (delta < 0) fine.stepDown();
@@ -165,7 +165,10 @@ export function openStopEditor(repaint) {
                 fine.dispatchEvent(new Event("change"));
             });
         }
-        fineLine.append(fine, fineValue, step(-1), step(1));
+        var steps = el("div", "mode-options");
+        steps.append(step(-1), step(1));
+        fineLine.append(fineHead, fine, fineValue, steps);
         body.appendChild(fineLine);
+        body.appendChild(el("div", "settings-caption", tr("mini_trade_take_fine_note")));
     });
 }

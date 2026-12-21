@@ -714,7 +714,11 @@ const liveScaleProblems = (p, ref, lines, off = []) => p.evaluate(({ ref, lines,
     const span = band ? { lo: Math.min(band.lo, ref), hi: Math.max(band.hi, ref) } : { lo: ref, hi: ref };
     if (!sheet) {
         if (ref < lo || ref > hi) errors.push(`the price ${ref} is outside ${lo}..${hi}`);
-        if (wrap.getAttribute("data-follow") === "1" && band) {
+        if (document.querySelector("#coin-view .coin-watch-note:not([hidden])")) {
+            const expected = [Math.min(ref * 0.95, ...lines), Math.max(ref * 1.05, ...lines)];
+            if (Math.abs(lo - expected[0]) > 1e-9 || Math.abs(hi - expected[1]) > 1e-9)
+                errors.push(`no-tape Auto needs ${expected.join("..")}, got ${lo}..${hi}`);
+        } else if (wrap.getAttribute("data-follow") === "1" && band) {
             const cap = Math.max(ref - span.lo, span.hi - ref, ref * 0.0005) * 2 * 1.2 * 1.15;
             if (width > cap * 1.001) errors.push(`live "A" window ${width} is wider than the order-line cap ${cap}`);
         }
@@ -1195,6 +1199,8 @@ const CHART_SCREENS = [
             await p.evaluate(() => document.querySelector("#coin-view canvas").drawnBoxes.times.length || +document.querySelector("#coin-view .chart-wrap").dataset.vol))
             throw new Error("no tape has a watching note and price scale but no time or volume");
         await liveScaleProblems(p, await refOf(p), coinCoreLevelPrices(COIN.core));
+        await settle(p);
+        await assertNoOverlays(p);
     } },
     { name: "coin-empty", api: () => coinApi(coinFeed({ mode: "empty" })), run: async (p, t) => {
         await openCoinFromOrder(p); await coinDrawn(p);
@@ -1205,6 +1211,12 @@ const CHART_SCREENS = [
     { name: "coin-error", api: () => coinApi(() => ({ status: 404, body: {} })), run: async (p, t) => {
         await openCoinFromOrder(p); await chartBox(p, t.mini_chart_error);
         if (!await p.$("#coin-view .chart-retry")) throw new Error("a failed coin chart must offer retry");
+    } },
+    { name: "phone-server", api: () => coinApi(() => ({ status: 500, body: {} })), run: async (p, t) => {
+        await openCoinFromOrder(p);
+        await chartBox(p, t.mini_chart_error);
+        if (!await p.isVisible(".chart-retry") || !(await p.innerText(".chart-state")).includes(t.mini_chart_error_note))
+            throw new Error("server error must explain the chart retry");
     } },
 ].map((screen) => ({ ...screen, viewports: CHART_VIEWPORTS }));
 
@@ -1331,7 +1343,7 @@ async function assertNoOverlays(page) {
             ...(d.times || []).map((b) => ["time", onPage(b)])];
         const rect = (n) => { const r = n.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
         const shown = (n) => !n.hidden && !!n.offsetParent && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0;
-        const notes = [...document.querySelectorAll(".chart-notes > :not(.chart-notes-list), .chart-notes-list > *")].filter(shown).map((n) => [`note .${n.className.split(" ").join(".")}`, rect(n)]);
+        const notes = [...document.querySelectorAll(".chart-notes > :not(.chart-notes-list), .chart-notes-list > *, .trade-stage .coin-watch-note, .trade-stage .chart-provenance")].filter(shown).map((n) => [`note .${n.className.split(" ").join(".")}`, rect(n)]);
         const buttons = [...document.querySelectorAll("#coin-view .trade-btn, #coin-view .plot-live")].filter(shown).map((n) => [`button ${n.getAttribute("data-trade") || n.className}`, rect(n)]);
         const hit = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
         const out = [];
@@ -1339,6 +1351,8 @@ async function assertNoOverlays(page) {
         for (const [na, a] of notes) {
             if (!hit(a, plot) || a.x + a.w > c.left + Number(cv.parentNode.dataset.plotW)) out.push(`${na} leaves the plot`);
             for (const [nb, b] of buttons) if (hit(a, b)) out.push(`${na} over ${nb}`);
+            for (const [nb, b] of drawn) if (hit(a, b)) out.push(`${na} over ${nb}`);
+            for (const [nb, b] of notes) if (a !== b && hit(a, b)) out.push(`${na} over ${nb}`);
         }
         for (const [na, a] of drawn) for (const [nb, b] of buttons) if (hit(a, b)) out.push(`${na} under ${nb}`);
         return out;
@@ -1354,7 +1368,7 @@ async function assertChartTargets(page, selector) {
         for (const button of buttons) {
             const r = button.getBoundingClientRect();
             const live = button.classList.contains("plot-live");
-            const x = live ? r.right - 22 : r.left + r.width / 2;
+            const x = r.left + r.width / 2;
             const y = live ? r.bottom - 22 : r.top + r.height / 2;
             for (const dx of [-21.5, 0, 21.5]) for (const dy of [-21.5, 0, 21.5]) {
                 if (!button.contains(document.elementFromPoint(x + dx, y + dy)))
@@ -1461,8 +1475,11 @@ async function assertChartPans(page) {
         live: (() => {
             const c = document.querySelector("#coin-view canvas").getBoundingClientRect();
             const r = document.querySelector(".plot-live").getBoundingClientRect();
+            const wrap = document.querySelector("#coin-view .chart-wrap");
+            const axis = c.left + Number(wrap.dataset.plotW);
+            const end = wrap.dataset.bookX ? c.left + Number(wrap.dataset.bookX) : c.right;
             return r.width > 0 && r.height > 0 && r.top >= c.bottom - 18 && r.bottom <= c.bottom + 0.5
-                && r.right <= c.right && r.right >= c.right - 8;
+                && r.left >= axis - 1 && r.right <= end + 1 && Math.abs(r.left + r.right - axis - end) < 2;
         })(),
     }));
     if (state.follow !== "0" || !state.live) throw new Error(`a drag must pan the chart and bring up LIVE: ${JSON.stringify(state)}`);
@@ -1702,6 +1719,11 @@ const TRADE_SCREENS = [
         await pointerAt(p, "#coin-view canvas", "pointermove", 3, b.x + b.width * 0.55, b.y + b.height * 0.36);
         await pointerAt(p, "#coin-view canvas", "pointerup", 3, b.x + b.width * 0.55, b.y + b.height * 0.36);
         if (!(await p.getAttribute("#coin-view .chart-wrap", "data-cursor"))) throw new Error("cursor mode must draw the cursor");
+        await p.evaluate(() => {
+            const { times, cursorTime } = document.querySelector("#coin-view canvas").drawnBoxes;
+            if (!cursorTime || times.some((t) => t.x < cursorTime.x + cursorTime.w && t.x + t.w > cursorTime.x))
+                throw new Error("cursor timestamp collides with an axis label");
+        });
         await assertChartFits(p);
         await assertNoOverlays(p);
         await assertTopBar(p);
@@ -1836,6 +1858,14 @@ const TRADE_SCREENS = [
         await openChartTab(p);
         await p.click('[data-trade="stop"]');
         await p.click("[data-stop-on]");
+        await p.click("[data-stop-off]");
+        const fine = p.locator("[data-take-fine]");
+        const before = +await fine.inputValue();
+        await p.click(".stop-line .preset-chip:last-child");
+        if (Math.abs(+await fine.inputValue() - before - 0.01) > 1e-8 ||
+            await p.getAttribute("[data-stop-off]", "aria-pressed") !== "true" ||
+            await p.getAttribute('[data-trade="stop"]', "data-take-fine-on") !== "1")
+            throw new Error("a precise take must remain active with stop off");
         await settle(p);
     } },
     { name: "chart-checking", api: () => ({ ...coinApi(coinFeed()), "/api/chart/order": () => ({ status: 504, body: {} }) }), run: async (p) => {
@@ -1848,6 +1878,7 @@ const TRADE_SCREENS = [
         await pointerAt(p, '[data-trade="long"]', "pointerup", 1);
         await p.waitForSelector("[data-trade-checking]");
         await settle(p);
+        await assertNoOverlays(p);
         await assertChartFits(p);
     } },
     { name: "chart-viewer", api: () => ({ ...coinApi(coinFeed()), "/api/chart/market": () => ({ status: 403, body: {} }) }), run: async (p) => {
@@ -2146,6 +2177,85 @@ async function assertChartRows(page) {
 }
 
 const ROWS_SCREENS = [
+    { name: "phone-identity", before: (p) => p.addInitScript(() => {
+        localStorage.setItem("mt_chart_tabs", JSON.stringify([{ c: 2001, m: "UNIT0USDT", n: "UNIT0", f: true }]));
+    }), api: () => {
+        const feed = coinFeed({ book: true });
+        return coinApi((raw) => {
+            const reply = feed(raw);
+            reply.body.chart_core = { name: "CORE_A with a long account name",
+                balance: { state: "live", free_text: "228", total_text: "410$" } };
+            return reply;
+        });
+    }, run: async (p) => {
+        await openChartTab(p);
+        await settle(p);
+        await p.evaluate(() => {
+            const name = document.querySelector(".chart-core-name").getBoundingClientRect();
+            const balance = document.querySelector(".chart-core-balance").getBoundingClientRect();
+            if (name.bottom <= balance.top || name.right > balance.left || !name.width)
+                throw new Error("account must shorten beside the full balance");
+        });
+        await p.setViewportSize({ width: 568, height: 320 });
+        await settle(p);
+        await p.evaluate(async () => {
+            const scroll = document.querySelector(".chart-scroll");
+            const row = document.querySelector(".market-tab.on").getBoundingClientRect();
+            if (row.bottom > scroll.getBoundingClientRect().bottom + 1 || row.top < scroll.getBoundingClientRect().top - 1)
+                throw new Error("selection outside landscape rail");
+            scroll.scrollTop = 0;
+            const { paintChart } = await import("/v/preview/js/tabs/chart/tab.js");
+            paintChart();
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            const names = [...document.querySelectorAll(".market-tab-core")];
+            if (scroll.scrollTop || names.length !== 2 || names.some((n) => !n.textContent.includes("CORE_A")))
+                throw new Error("refresh lost account names or manual rail offset");
+        });
+    }, viewports: [{ width: 390, height: 844 }] },
+    { name: "phone-pick", api: () => coinApi(coinFeed()), run: async (p) => {
+        await openChartTab(p);
+        await choosePreset(p, "sizes", 1);
+        await p.click(".chart-more");
+        await p.click("#app-fullscreen");
+        await p.keyboard.press("Escape");
+        await p.evaluate(() => window.previewScreen.fail("FAILED"));
+        await p.waitForSelector("#fullscreen-status:visible");
+        const box = await p.locator("#coin-view canvas").boundingBox();
+        await pointerAt(p, '[data-trade="long"]', "pointerdown", 1);
+        await pointerAt(p, "#coin-view canvas", "pointerdown", 2, box.x + box.width * 0.62, box.y + box.height * 0.6);
+        await p.evaluate(async () => {
+            const { viewChart: chart } = await import("/v/preview/js/chart/coin-view.js");
+            if (document.getElementById("fullscreen-status").offsetHeight || chart.bookWidth ||
+                Math.abs(chart.plotWidth() + chart.axisWidth - chart.canvas.clientWidth) > 1)
+                throw new Error("window notification or empty depth obscures the pick");
+            const { x, y, label } = chart.preview;
+            const text = chart.canvas.previewFrame.texts.find((t) => t.label === label);
+            if (!text || (text.x - 6 < x + 20 && text.x + text.width + 6 > x - 20 && Math.abs(y - text.y) < 28))
+                throw new Error("preview under the finger " + JSON.stringify({ x, y, text }));
+        });
+    }, viewports: [{ width: 844, height: 390 }] },
+    { name: "phone-drawers", api: () => coinApi(coinFeed({ book: true })), run: async (p) => {
+        await openChartTab(p);
+        for (const kind of ["cores", "positions"]) {
+            await chartShortcut(p, kind);
+            await settle(p);
+            await p.evaluate(() => {
+                const panel = document.querySelector(".coin-drawer");
+                const plot = document.querySelector("#coin-view .chart-wrap");
+                if (panel.getBoundingClientRect().right > plot.getBoundingClientRect().left + Number(plot.dataset.plotW) + 1 ||
+                    panel.scrollWidth > panel.clientWidth || !panel.querySelector(".coin-core-row.hl"))
+                    throw new Error("drawer overlaps prices, overflows or lacks its selection");
+                for (const b of panel.querySelectorAll(".coin-core-row")) {
+                    if (b.offsetHeight && (b.offsetHeight !== 44 || b.scrollWidth > b.clientWidth))
+                        throw new Error("drawer row is clipped or too tall " + b.outerHTML);
+                }
+            });
+            await p.screenshot({ path: path.join(SHOTS_OUT, kind + "-" + p.viewportSize().width + "-" + await p.evaluate(() => window.Telegram.WebApp.colorScheme) + ".png") });
+            await p.click(".coin-drawer .drawer-expand");
+            await p.waitForSelector(".drawer-detail:visible");
+            await p.click(".coin-drawer .chart-close:visible");
+        }
+    }, viewports: [{ width: 568, height: 320 }, { width: 390, height: 844 }] },
     { name: "phone-long-only", api: () => ({
         ...coinApi(coinFeed({ book: true, session: 14.6 })),
         "/api/chart/market": { ...fixture("chart_market_futures"), short_allowed: false,
@@ -2189,6 +2299,11 @@ const ROWS_SCREENS = [
         });
     }, run: async (p) => {
         await openChartTab(p);
+        if (await p.evaluate(() => {
+            const wrap = document.querySelector("#coin-view .chart-wrap");
+            const bottom = document.querySelector(".trade-stage .chart-provenance").getBoundingClientRect().bottom;
+            return bottom > wrap.getBoundingClientRect().bottom - 18 - Number(wrap.dataset.vol);
+        })) throw new Error("stale note covers the volume or time strip");
         if (await p.isVisible(".chart-core-balance") || !await p.isVisible(".trade-stage .chart-provenance") ||
             !await p.isVisible(".coin-hero .live-tag.stale") || await p.locator(".coin-hero").evaluate((h) => h.offsetHeight !== 44))
             throw new Error("stale portrait must drop the balance and keep the lag and last tick");
@@ -2205,17 +2320,22 @@ const ROWS_SCREENS = [
     }, viewports: [{ width: 390, height: 844 }] },
     { name: "phone-sending", api: () => ({ ...coinApi(coinFeed()), "/api/chart/join": () => ({ delay: 1200, body: OK }) }), run: async (p, t) => {
         await openChartTab(p);
+        await p.click(".chart-more");
+        await p.click("#app-fullscreen");
+        await p.keyboard.press("Escape");
+        await p.evaluate(() => window.previewScreen.fail("FAILED"));
+        await p.waitForSelector("#fullscreen-status:visible");
         const canvas = p.locator("#coin-view canvas");
         await settle(p);
         const before = await canvas.boundingBox();
         await p.click('[data-trade="join"]');
         await p.waitForSelector(".trade-sending:visible");
-        if (await p.locator(".trade-btn:enabled:visible").count() || await p.innerText(".trade-sending") !== t.mini_trade_sending ||
+        if (await p.isVisible("#fullscreen-status") || await p.locator(".trade-btn:enabled:visible").count() || await p.innerText(".trade-sending") !== t.mini_trade_sending ||
             JSON.stringify(before) !== JSON.stringify(await canvas.boundingBox()))
             throw new Error("sending must lock all actions without moving the plot");
         await p.screenshot({ path: path.join(SHOTS_OUT, "sending-" + await p.evaluate(() => window.Telegram.WebApp.colorScheme) + ".png") });
         await p.waitForSelector(".trade-toast.pos");
-        if (await p.isVisible(".trade-sending") || JSON.stringify(before) !== JSON.stringify(await canvas.boundingBox()))
+        if (await p.isVisible("#fullscreen-status") || await p.isVisible(".trade-sending") || JSON.stringify(before) !== JSON.stringify(await canvas.boundingBox()))
             throw new Error("a receipt replaces the sending notice without changing geometry");
     }, viewports: [{ width: 390, height: 844 }] },
     { name: "phone-feedback", api: () => coinApi(coinFeed()), run: async (p, t) => {
@@ -2234,7 +2354,8 @@ const ROWS_SCREENS = [
                     const status = document.getElementById(id);
                     const r = status.getBoundingClientRect();
                     if (status.textContent !== message || !r.height || r.top < plot.top || r.left < plot.left ||
-                        r.right > plot.right || r.bottom > plot.bottom) throw new Error(id + " must stay over the plot");
+                        r.right > plot.left + Number(document.querySelector("#coin-view .chart-wrap").dataset.plotW) + 1 ||
+                        r.bottom > plot.bottom) throw new Error(id + " must stay over the plot");
                 }
             }, [t.mini_cmd_unknown, t.mini_fullscreen_failed]);
         }
@@ -2250,7 +2371,7 @@ const ROWS_SCREENS = [
         await p.click('[data-trade="sizes"] .preset-chip:first-child');
         await p.waitForSelector(".chart-status .trade-session.pos");
         await p.evaluate(() => { window.rotationCanvas = document.querySelector("#coin-view canvas"); });
-        for (const [width, height, top, side, bottom] of [[390, 844, 91, 0, 34], [844, 390, 44, 47, 21], [568, 320, 44, 0, 0], [568, 320, 0, 0, 0], [390, 844, 0, 0, 0]]) {
+        for (const [width, height, top, side, bottom] of [[568, 320, 44, 0, 0], [800, 340, 0, 0, 0], [390, 844, 91, 0, 34], [844, 390, 44, 47, 21], [568, 320, 0, 0, 0], [390, 844, 0, 0, 0]]) {
             await p.setViewportSize({ width, height });
             await p.evaluate(([top, side, bottom]) => {
                 for (const [key, px] of Object.entries({ top, left: side, right: side, bottom }))
@@ -2274,6 +2395,8 @@ const ROWS_SCREENS = [
                     const session = rect(".trade-session");
                     const take = rect('[data-trade="take"]');
                     const short = rect('[data-trade="short"]');
+                    if (panic.right > width - side || long.bottom > height - bottom)
+                        throw new Error("clipped action rail " + JSON.stringify({ panic, long }));
                     if ((session.left < balance.right && session.top < balance.bottom) ||
                         take.top < Math.max(cancel.bottom, panic.bottom) || short.top < take.bottom || long.top < short.bottom)
                         throw new Error("overlap in the pinned status or wrong side button order");
@@ -2282,14 +2405,37 @@ const ROWS_SCREENS = [
                         (width === 568 ? panic.left - cancel.right !== 12 || cancel.top !== panic.top : cancel.top - panic.bottom !== 20))
                         throw new Error("wrong landscape rails or hold separation " + JSON.stringify({ cv, nav, panic, cancel }));
                 } else if (panic.left >= cancel.left || long.right < width - 10 || nav.top < long.bottom ||
-                    cv.top !== top + 176 || cv.bottom > panic.top) throw new Error("wrong portrait action order or caption height");
+                    Math.abs(cv.top - top - 4 * Math.max(44, 44 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")))) > 0.1 ||
+                    cv.bottom > panic.top) throw new Error("wrong portrait action order or caption height");
                 for (const b of document.querySelectorAll(".chart-screen button, #app-nav button")) {
+                    if (!b.getBoundingClientRect().width) continue;
+                    const scroller = b.closest(".chart-scroll");
+                    if (scroller) b.scrollIntoView({ block: "center" });
+                    const area = scroller?.getBoundingClientRect();
                     const r = b.getBoundingClientRect();
-                    if (r.width && (r.width < 44 || r.height < 44)) throw new Error("small target " + b.outerHTML);
+                    const w = Math.min(r.right, width - side) - Math.max(r.left, side);
+                    const h = Math.min(r.bottom, area?.bottom ?? height - bottom) - Math.max(r.top, area?.top ?? top);
+                    if (w < 43.99 || h < 43.99 || b.scrollWidth > b.clientWidth + 1)
+                        throw new Error(`clipped target ${w}x${h} ${b.outerHTML}`);
                 }
+                document.querySelector(".chart-scroll").scrollTop = 0;
             }, [width, height, top, side, bottom]);
             await assertTopBar(p);
             await p.screenshot({ path: path.join(SHOTS_OUT, "phone-" + width + "-" + top + "-" + await p.evaluate(() => window.Telegram.WebApp.colorScheme) + ".png") });
+            await p.click(".chart-more");
+            await settle(p);
+            await p.evaluate(([top, bottom]) => {
+                for (const b of document.querySelectorAll("#sheet button, #sheet .chart-updated")) {
+                    const r = b.getBoundingClientRect();
+                    if (r.top < top || r.bottom > innerHeight - bottom + 0.5 || b.scrollWidth > b.clientWidth + 1 ||
+                        (b.matches("button") && Math.min(r.width, r.height) < 44))
+                        throw new Error("More clips " + b.outerHTML);
+                }
+            }, [top, bottom]);
+            if (await p.locator(".chart-more-grid .mode-choices").first().evaluate((row) => row.scrollWidth > row.clientWidth + 1))
+                throw new Error("mode segments overlap the next shortcut");
+            await p.screenshot({ path: path.join(SHOTS_OUT, "more-" + width + "-" + top + "-" + await p.evaluate(() => window.Telegram.WebApp.colorScheme) + ".png") });
+            await p.keyboard.press("Escape");
         }
     }, viewports: [{ width: 390, height: 844 }] },
     { name: "rows", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
@@ -3735,6 +3881,11 @@ async function checkMarketSwitch(open, log, sent, expect) {
     expect(await page.evaluate(selectedMarketVisible), "the active chip must fit at the manual offset");
     await resizeChart(780, 360, "aside");
     expect(await page.isVisible(".chart-side"), "rotation must exercise the side panel");
+    expect(await page.evaluate(() => {
+        const area = document.querySelector(".chart-scroll").getBoundingClientRect();
+        const row = document.querySelector(".market-tab.on").getBoundingClientRect();
+        return row.top >= area.top - 0.5 && row.bottom <= area.bottom + 0.5;
+    }), "rotation must reveal the active market vertically");
     await resizeChart(610, 780);
     expect(await page.evaluate(() => document.querySelector(".market-list").scrollLeft) === offset,
         "rotating back must preserve the horizontal market scroll");
@@ -3990,7 +4141,8 @@ async function tradeInteractions(browser, html, texts) {
     await tapWith(page, "long", x, y);
     await page.waitForTimeout(1500);
     expect(sent("/api/chart/order").length === 1, "a refused order is never resent");
-    expect((await toastText(page)) === texts.mini_trade_refused.replace("{reason}", texts.mini_refusal_below_minimum + " (5$)"), "a refusal shows its own words");
+    const minimum = texts.locale === "ru" ? "объём меньше минимального ордера рынка" : texts.mini_refusal_below_minimum;
+    expect((await toastText(page)) === texts.mini_trade_refused.replace("{reason}", minimum + " (5$)"), "a refusal shows its own words");
     await context.close();
     // A late reply (504) cannot tell whether it landed: say so, never resend.
     ({ page, context } = await open({ "/api/chart/order": () => ({ status: 504, body: {} }) }));

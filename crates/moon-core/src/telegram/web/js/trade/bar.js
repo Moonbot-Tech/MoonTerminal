@@ -96,13 +96,13 @@ function openPresets() {
     });
 }
 
-/** Use the same mode shortcut on both orientations, including the spot tap count. */
+/** Only spot sensor mode buys directly by the indicated number of taps. */
 function modeButton(m) {
-    var chip = button("bar-chip mode-chip" + (chartView.cursor ? " on" : ""), "", openModeMenu);
+    var chip = button("bar-chip mode-chip on", "", openModeMenu);
     chip.setAttribute("data-trade", "mode");
     chip.setAttribute("aria-label", tr("mini_chart_mode") + " · " + tr(chartView.cursor ? "mini_chart_mode_cursor" : "mini_chart_mode_sensor"));
     chip.appendChild(chartIcon(chartView.cursor ? "cursor" : "sensor"));
-    if (m && !m.futures) chip.appendChild(el("small", "", chartView.spotSingle ? "1×" : "2×"));
+    if (m && !m.futures && !chartView.cursor) chip.appendChild(el("small", "", chartView.spotSingle ? "1×" : "2×"));
     return chip;
 }
 
@@ -120,7 +120,6 @@ export function paintTradePanel() {
         return;
     }
     var bar = box.appendChild(el("div", "bar-scroll"));
-    var tools = box.appendChild(el("div", "bar-tools"));
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     var groups = presetGroups(paintTradePanel);
     bar.appendChild(barFrame("sizes")).appendChild(groups.sizes);
@@ -149,7 +148,8 @@ export function paintTradePanel() {
     var all = button("bar-chip", "…", openPresets);
     all.setAttribute("data-trade", "presets");
     all.setAttribute("aria-label", tr("mini_trade_presets"));
-    tools.append(stop, all, modeButton(m));
+    bar.append(stop, all);
+    box.appendChild(modeButton(m));
     fitTradeBar();
 }
 

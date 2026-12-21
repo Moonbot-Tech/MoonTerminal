@@ -59,13 +59,6 @@
     display: none;
 }
 
-.bar-tools {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1);
-}
-
 .bar-group {
     display: flex;
     flex: none;
@@ -75,7 +68,7 @@
 .trade-panel .preset-chip,
 .bar-chip {
     flex: none;
-    min-width: calc(var(--chart-tap) / max(1, var(--ui-scale)));
+    min-width: var(--chart-target);
     height: var(--chart-tap);
     padding: 0 var(--sp-1-25);
     border: 1px solid var(--line);
@@ -180,7 +173,7 @@ span.bar-market {
         padding-inline: var(--sp-0-5);
     }
 
-    .bar-scroll, .bar-tools {
+    .bar-scroll {
         gap: var(--sp-0-5);
     }
 }
@@ -223,8 +216,4 @@ span.bar-market {
 
 .tp-label {
     color: var(--sub);
-}
-
-.bar-tools {
-    margin-left: auto;
 }

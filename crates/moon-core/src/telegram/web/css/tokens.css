@@ -47,6 +47,7 @@
     --fs-hero: calc(32px * var(--ui-scale));
     /* A phone's rails need four full timeframe targets even at Small. */
     --chart-tap: var(--group-tap);
+    --chart-target: calc(var(--group-tap) / max(1, var(--ui-scale)));
     --chart-side: calc(4 * var(--chart-tap));
     /* Keep action labels on one row even at Large on a narrow phone. */
     --fs-trade-action: min(var(--fs-caption), 3.45vw);
@@ -380,6 +381,9 @@
 
 /* Chart controls use the approved phone palette without recolouring the other tabs. */
 :root[data-scheme="light"] body:has(.chart-screen:not([hidden])) {
+    --chart-selected: #1d5fd1;
+    --chart-selected-ink: #fff;
+    --tint: #e6efff;
     --accent: #1d5fd1;
     --link: #1d5fd1;
     --warn: #8a5a00;
@@ -390,6 +394,9 @@
 }
 
 :root[data-scheme="dark"] body:has(.chart-screen:not([hidden])) {
+    --chart-selected: #2868ce;
+    --chart-selected-ink: #fff;
+    --tint: #203453;
     --accent: #4a8cf7;
     --link: #4a8cf7;
     --warn: #e0a03a;

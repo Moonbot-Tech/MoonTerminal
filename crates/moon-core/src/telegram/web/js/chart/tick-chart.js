@@ -49,6 +49,7 @@ export function TickChart(host, opts) {
     this.size();
 }
 
+/** Release pending gestures, timers and layout listeners with the canvas. */
 TickChart.prototype.destroy = function () {
     if (this.stopHold) this.stopHold();
     if (this.recentre) clearTimeout(this.recentre);
@@ -58,6 +59,7 @@ TickChart.prototype.destroy = function () {
     if (this.flashTimer) clearTimeout(this.flashTimer);
     this.flashTimer = null;
     if (this.observer) this.observer.disconnect();
+    if (this.captionObserver) this.captionObserver.disconnect();
     this.observer = null;
 };
 
@@ -72,7 +74,7 @@ TickChart.prototype.size = function () {
     this.draw();
 };
 
-/** Use the same reserved depth column for gestures, anchoring and painting. */
+/** Use the current depth column for gestures, anchoring and painting. */
 TickChart.prototype.plotWidth = function () {
     var width = this.canvas.getBoundingClientRect().width;
     return Math.max(1, width - (this.axisWidth || CHART_AXIS_W) - this.bookWidthFor(width));

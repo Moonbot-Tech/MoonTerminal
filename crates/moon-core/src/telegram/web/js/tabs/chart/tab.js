@@ -20,6 +20,7 @@ import { chartMarket, chartUnavailable, chartViewOnly, setChartMarket, setChartU
 import { setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
 import { activeTab, chartActive, chartLayers, chartTabs, chartView, closeChartTab, openChartTab, saveTabs, scaleOf, sessionFromMs, setChartActive, setChartScale, setTabFutures, tabKey } from "../../trade/prefs.js";
 import { button, chartIcon } from "../../ui/button.js";
+import { header } from "../../ui/header.js";
 import { closeSheet } from "../../ui/sheet.js";
 import { emptyState } from "../../ui/state.js";
 import { tradeSay } from "../../ui/toast.js";
@@ -48,6 +49,8 @@ let marketTabsBox = null;
 
 // Keep the horizontal viewport while the side panel lays the same list out vertically.
 let marketStrip = null;
+const marketCoreNames = new Map();
+let revealSideMarket = false;
 
 let chartBody = null;
 
@@ -135,6 +138,7 @@ function refreshChartMarket() {
         }
         paintTradePanel();
         paintChartCore();
+        if (revealSideMarket) placeChartRows();
     });
 }
 
@@ -169,6 +173,7 @@ export function paintChart() {
     host.classList.toggle("no-market", !t);
     paintMarketTabs();
     if (!t) {
+        header.style.removeProperty("--chart-plot-width");
         releaseArm();
         unmountCoinView();
         chartMounted = "";
@@ -192,6 +197,8 @@ export function paintChart() {
     }
     if (chartMounted !== tabKey(t) || !viewLive) {
         chartMounted = tabKey(t);
+        revealSideMarket = true;
+        header.style.removeProperty("--chart-plot-width");
         setChartMarket(null);
         setChartUnavailable(false);
         releaseArm();
@@ -251,7 +258,17 @@ export function paintChart() {
                 for (i = 0; i < list.length; i++) if (list[i].id === t.c && finiteNumber(list[i].ping_ms)) return list[i].ping_ms;
                 return null;
             },
+            onPlotWidth: function (width) {
+                header.style.setProperty("--chart-plot-width", width + "px");
+            },
             onData: function () {
+                var core = viewLive.data.chart_core;
+                if (core && core.name && marketCoreNames.get(t.c) !== core.name) {
+                    marketCoreNames.set(t.c, core.name);
+                    marketTabsBox.querySelectorAll(".market-tab-core").forEach(function (label) {
+                        if (label.dataset.coreId === String(t.c)) label.textContent = " · " + core.name;
+                    });
+                }
                 paintPosition();
                 paintChartCore();
             },
@@ -365,6 +382,18 @@ function placeChartRows(rebuilt) {
         }
     }
     if (!aside) placeMarketStrip(rebuilt || moved);
+    else if (moved || (revealSideMarket && chartMarket)) {
+        revealSideMarket = false;
+        // Position and Join/Split arrive after the initial paint. Reveal once after layout.
+        requestAnimationFrame(function () {
+            var tab = chartScroll.querySelector(".market-tab.on");
+            if (!tab || !tab.offsetHeight) return;
+            var area = chartScroll.getBoundingClientRect();
+            var row = tab.getBoundingClientRect();
+            if (row.top < area.top) chartScroll.scrollTop -= Math.ceil(area.top - row.top);
+            else if (row.bottom > area.bottom) chartScroll.scrollTop += Math.ceil(row.bottom - area.bottom);
+        });
+    }
     if (moved) syncChartDetects();
 }
 
@@ -399,8 +428,10 @@ function placeMarketStrip(restore) {
     if (restore && marketStrip) list.scrollLeft = marketStrip.offset;
     // Auto can grow the tabs faster than the strip widens. Keep a visible selection
     // in view but leave a user who scrolled to other markets at their chosen offset.
-    var left = active.offsetLeft;
-    var right = left + active.offsetWidth;
+    var bounds = active.getBoundingClientRect();
+    var origin = list.getBoundingClientRect().left - list.scrollLeft;
+    var left = Math.floor(bounds.left - origin);
+    var right = Math.ceil(bounds.right - origin);
     if (!marketStrip || (marketStrip.left >= marketStrip.offset - 1 &&
         marketStrip.right <= marketStrip.offset + marketStrip.width + 1)) {
         if (left < list.scrollLeft) list.scrollLeft = left;
@@ -417,8 +448,10 @@ function paintMarketTabs() {
     if (!marketTabsBox) return;
     // A refresh rebuilds the strip even when the user is browsing other markets.
     var previous = marketTabsBox.querySelector(".market-tab.on");
-    if (!previous || previous.getAttribute("data-market-tab") !== chartActive) marketStrip = null;
-    else rememberMarketScroll(previous.parentNode);
+    if (!previous || previous.getAttribute("data-market-tab") !== chartActive) {
+        marketStrip = null;
+        revealSideMarket = true;
+    } else rememberMarketScroll(previous.parentNode);
     clear(marketTabsBox);
     var watch = chartViewOnly();
     marketTabsBox.hidden = !chartTabs.length;
@@ -443,7 +476,9 @@ function paintMarketTabs() {
         var kind = open.appendChild(el("span", "market-tab-kind", t.f === null ? "" : t.f ? "F" : "S"));
         var listCores = payloads.cores && payloads.cores.cores;
         var core = Array.isArray(listCores) && listCores.find(function (item) { return item.id === t.c; });
-        kind.appendChild(el("span", "market-tab-core", core && core.name ? " · " + core.name : ""));
+        var name = marketCoreNames.get(t.c) || (core && core.name);
+        var label = kind.appendChild(el("span", "market-tab-core", name ? " · " + name : ""));
+        label.dataset.coreId = String(t.c);
         tab.appendChild(open);
         var x = button("market-tab-close", "", function () { closeMarketTab(key); });
         x.appendChild(chartIcon("close"));

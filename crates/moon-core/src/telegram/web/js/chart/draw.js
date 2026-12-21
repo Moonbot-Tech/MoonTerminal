@@ -34,7 +34,7 @@ function chartText(color, plotH, count) {
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const drawMethods = {
-    /** Draw one chart frame, reporting the price axis and book width when it changes. */
+    /** Draw one frame and publish the plot bounds used by the tab's overlays. */
     draw: function () {
         var cv = this.canvas;
         var g = cv.getContext ? cv.getContext("2d") : null;
@@ -101,18 +101,20 @@ export const drawMethods = {
         if (nowPrice != null) labelPrices.push(nowPrice);
         for (i = 0; i < labelPrices.length; i++) axisW = Math.max(axisW, Math.ceil(g.measureText(labelPrices[i].toFixed(dp)).width) + 12);
         this.axisWidth = axisW;
-        var reserved = this.bookWidthFor(W);
-        plotW = Math.max(1, W - axisW - reserved);
-        // A reserved but empty column is not an active book hit target.
-        var bookW = this.book ? reserved : 0;
+        var bookW = this.bookWidthFor(W);
+        plotW = Math.max(1, W - axisW - bookW);
         this.bookWidth = bookW;
         this.bookX = plotW + axisW;
         this.host.setAttribute("data-plot-w", String(Math.round(plotW)));
         this.host.setAttribute("data-book-x", bookW ? String(Math.round(this.bookX)) : "");
         this.host.setAttribute("data-vol", String(volH));
-        if (W - plotW !== this.layoutRight) {
-            this.layoutRight = W - plotW;
-            if (this.opts.onLayout) this.opts.onLayout(this.layoutRight);
+        if (this.opts.onLayout && (this.layoutWidth !== plotW || this.layoutAxis !== axisW ||
+            this.layoutDepth !== bookW || this.layoutVolume !== volH)) {
+            this.layoutWidth = plotW;
+            this.layoutAxis = axisW;
+            this.layoutDepth = bookW;
+            this.layoutVolume = volH;
+            this.opts.onLayout(plotW, axisW, bookW, volH + 18);
         }
         var look = this.opts.grid ? this.opts.grid() : null;
         // A grid line in the text colour. Static: at the terminal's grid brightness times the
@@ -193,6 +195,17 @@ export const drawMethods = {
         // Centre the captions in the 18 px time strip. A bitmap may round up from
         // a fractional CSS height, so leave a pixel below even the largest font.
         var timeY = H - 9;
+        var cursor = this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
+        if (cursor && cursor.x < plotW) {
+            var x = Math.max(0, cursor.x);
+            var time = v.from + x / plotW * span;
+            var text = clockAt(time);
+            g.save();
+            g.font = "600 " + font.micro + " " + mono;
+            var width = g.measureText(text).width + 8;
+            g.restore();
+            drawn.cursorTime = { x: Math.max(0, Math.min(x - width / 2, plotW - width)), w: width, text: text, time: time };
+        }
         var lastRight = -Infinity;
         var columns = [];
         var tt;
@@ -228,6 +241,8 @@ export const drawMethods = {
             var lx = Math.max(halfTime, Math.min(plotW - halfTime, tx));
             // A label crowding the previous one is skipped; its grid line stays.
             if (lx - halfTime < lastRight + 8) continue;
+            if (drawn.cursorTime && lx + halfTime > drawn.cursorTime.x - 2 &&
+                lx - halfTime < drawn.cursorTime.x + drawn.cursorTime.w + 2) continue;
             lastRight = lx + halfTime;
             g.fillText(timeLabel, lx, timeY);
             drawn.times.push({ x: lx - halfTime, y: timeY - (tagH - 4) / 2, w: halfTime * 2, h: tagH - 4 });
@@ -557,8 +572,8 @@ export const drawMethods = {
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
         if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
-        if (this.cursor && this.opts.cursorMode && this.opts.cursorMode()) {
-            this.drawCursor(g, color, X, Y, W, plotW, plotH, axisW, nowPrice, vis, font);
+        if (cursor) {
+            this.drawCursor(g, color, W, plotW, plotH, axisW, nowPrice, vis, font, drawn.cursorTime);
             return;
         }
         // A tapped marker's own tip, else the crosshair on the print or candle nearest the tap.
@@ -696,7 +711,7 @@ export const drawMethods = {
     },
 
     // The price an order is being picked at: a line across the chart in the side's colour, the
-    // price on the axis and "price · how far from the market" above the line.
+    // price on the axis and distance clear of the finger's 40px contact area.
     drawPreview: function (g, color, Y, W, plotW, plotH, axisW, font) {
         var tagH = font.tagH;
         var p = this.preview;
@@ -726,10 +741,15 @@ export const drawMethods = {
         g.font = "600 " + font.mini + " " + mono;
         // The axis already carries the price. Keep the distance on the plot even on short phones.
         var label = p.label;
-        if (g.measureText(label).width + 20 > plotW && label.includes(" · ")) label = label.slice(label.indexOf(" · ") + 3);
+        var short = g.measureText(label).width + 20 > plotW && label.includes(" · ");
+        if (short) label = label.slice(label.indexOf(" · ") + 3);
         var tw = Math.min(Math.max(13, plotW - 8), g.measureText(label).width + 12);
-        var lx = Math.max(4, plotW - tw - 4);
+        var lx = short ? 4 : Math.max(4, plotW - tw - 4);
         var ly = y - tagH - 6 < 2 ? y + 6 : y - tagH - 6;
+        if (lx < p.x + 22 && lx + tw > p.x - 22) {
+            if (!short && p.x - 22 >= tw + 4) lx = p.x - 22 - tw;
+            else ly = p.y >= tagH + 24 ? p.y - tagH - 22 : p.y + 22;
+        }
         g.fillStyle = color("--card");
         g.globalAlpha = 0.92;
         g.fillRect(lx, ly, tw, tagH);
@@ -743,8 +763,8 @@ export const drawMethods = {
 
     // Cursor mode: thin lines from the cursor; the price on the axis, the book's size up to that
     // price and its distance from the last price beside the book, the time below, and what the
-    // tape bought and sold over the volume interval ending at the cursor (in the coin).
-    drawCursor: function (g, color, X, Y, W, plotW, plotH, axisW, last, vis, font) {
+    // tape bought and sold over the interval ending at the reserved time caption.
+    drawCursor: function (g, color, W, plotW, plotH, axisW, last, vis, font, stamp) {
         var tagH = font.tagH;
         var c = this.cursor;
         var v = this.view;
@@ -789,16 +809,13 @@ export const drawMethods = {
             g.fillText(lines[i].text, bx + 4, top + tagH / 2);
         }
         this.host.setAttribute("data-cursor", price.toFixed(this.opts.dp));
-        if (!inPlot) return;
-        var t = v.from + x / plotW * span;
-        var label = clockAt(t);
-        var lw = g.measureText(label).width + 8;
+        if (!stamp) return;
+        var t = stamp.time;
         g.fillStyle = color("--card-high");
-        var timeX = Math.max(lw / 2, Math.min(x, plotW - lw / 2));
-        g.fillRect(timeX - lw / 2, plotH + this.volH, lw, 18);
+        g.fillRect(stamp.x, plotH + this.volH, stamp.w, 18);
         g.fillStyle = color("--ink");
         g.textAlign = "center";
-        g.fillText(label, timeX, plotH + this.volH + 9);
+        g.fillText(stamp.text, stamp.x + stamp.w / 2, plotH + this.volH + 9);
         var interval = volumeIntervalMs(span);
         var buy = 0;
         var sell = 0;

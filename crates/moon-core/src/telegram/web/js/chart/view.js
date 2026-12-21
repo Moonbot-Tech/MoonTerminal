@@ -266,6 +266,7 @@ export const viewMethods = {
         this.view.hi = hi + moved;
     },
 
+    // Before the tape starts, Auto covers the advertised band and the picked core's lines.
     // The price window, as the terminal fits it (ChartView::update_y). On the live edge it is
     // about the newest print: the window stays centred on it (liveMid), and "A" sizes the window
     // to the farthest print in view from it, kept until that moves past LIVE_RANGE_HYST — so a
@@ -295,6 +296,17 @@ export const viewMethods = {
                 : held ? (held.lo + held.hi) / 2
                 : this.yHeld ? (this.yHeld.lo + this.yHeld.hi) / 2 : ref;
             this.putY(mid - width / 2, mid + width / 2, moved);
+            return;
+        }
+        if (pct === 0 && this.opts.shortVolume && !this.opts.live && !ts.length && finiteNumber(ref) && ref > 0) {
+            var radius = ref * LIVE_SCALE_SHARE / 2;
+            var bottom = ref - radius;
+            var top = ref + radius;
+            for (var level of this.levels) {
+                bottom = Math.min(bottom, level.price);
+                top = Math.max(top, level.price);
+            }
+            this.putY(bottom, top, moved);
             return;
         }
         if (pct == null && finiteNumber(ref) && ref > 0) {

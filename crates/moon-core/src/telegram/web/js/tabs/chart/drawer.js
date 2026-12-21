@@ -7,11 +7,12 @@
 
 import { api } from "../../core/api.js";
 import { clear, el } from "../../core/dom.js";
-import { sideLabel } from "../../core/format.js";
+import { sideLabel, signClass } from "../../core/format.js";
 import { hapticSelection } from "../../core/haptics.js";
 import { tr } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
 import { payloads, setPayload } from "../../core/store.js";
+import { activeTab } from "../../trade/prefs.js";
 import { button } from "../../ui/button.js";
 import { chartCloseButton } from "../../ui/sheet.js";
 import { openMarketTab } from "../market-link.js";
@@ -45,10 +46,13 @@ export function toggleChartDrawer(kind) {
     else openChartDrawer(want);
 }
 
+/** Always open at the concise summaries, even after inspecting a different list. */
 function openChartDrawer(kind) {
     if (!chartDrawer) return;
     chartDrawerKind = kind === "positions" ? "positions" : "cores";
     chartDrawer.setAttribute("data-kind", chartDrawerKind);
+    chartDrawer.scrollTop = 0;
+    chartDrawer.querySelector(".drawer-expand").setAttribute("aria-pressed", "false");
     chartDrawerOpen = true;
     chartDrawer.hidden = false;
     if (chartDrawerKind === "positions") {
@@ -94,15 +98,17 @@ export function paintPositionsPanel() {
             openMarketTab({ coin: o.coin || o.market, market: o.market, core: core });
         });
         row.setAttribute("data-position", core + "|" + o.market);
-        var body = row.appendChild(el("span", "grow"));
-        var top = body.appendChild(el("span", "coin-core-name"));
-        top.appendChild(el("b", "", o.coin || o.market));
-        top.appendChild(document.createTextNode(" · " + (o.core_name || String(core))));
-        var line = body.appendChild(el("span", "coin-order"));
-        line.appendChild(el("span", "badge order-side " + (o.side === "sell" ? "neg" : "pos"), sideLabel(o.side === "sell" ? "sell" : "buy")));
-        if (o.volume_text) line.appendChild(el("span", "num", o.volume_text));
-        if (o.entry_text) line.appendChild(el("span", "num", o.entry_text));
-        row.appendChild(el("span", "num " + (o.pnl_sign > 0 ? "pos" : o.pnl_sign < 0 ? "neg" : ""), o.pnl_text || "—"));
+        var active = activeTab();
+        if (active && active.c === core && active.m === o.market) {
+            row.classList.add("hl");
+            row.setAttribute("aria-current", "true");
+        }
+        var name = (o.coin || o.market) + " · " + (o.core_name || String(core));
+        var summary = [sideLabel(o.side), o.change_text].filter(Boolean).join(" · ");
+        row.appendChild(el("span", "coin-core-name", name));
+        row.appendChild(el("span", "coin-core-pnl num " + signClass(o.change_pct), summary));
+        row.title = [name, summary, o.volume_text, o.entry_text, o.pnl_text].filter(Boolean).join(" · ");
+        row.appendChild(el("span", "drawer-detail", row.title));
         card.appendChild(row);
     });
 }
@@ -126,7 +132,7 @@ export function mountChartDrawer(view) {
     chartPositionsBox = chartDrawer.appendChild(el("div", "drawer-positions"));
     var drawerHead = chartDrawer.appendChild(el("div", "coin-drawer-head"));
     var drawerClose = chartCloseButton(closeChartDrawer);
-    [".coin-here-title", ".coin-here-hint", ".coin-cards", ".chart-legend"].forEach(function (sel, n) {
+    [".coin-here-title", ".coin-cards", ".chart-legend"].forEach(function (sel, n) {
         var node = view.root.querySelector(sel);
         if (!node) return;
         if (n === 0) {
@@ -136,4 +142,8 @@ export function mountChartDrawer(view) {
             chartDrawer.appendChild(node);
         }
     });
+    var expand = button("drawer-expand", tr("mini_chart_more"), function () {
+        expand.setAttribute("aria-pressed", String(expand.getAttribute("aria-pressed") !== "true"));
+    });
+    chartDrawer.appendChild(expand);
 }
