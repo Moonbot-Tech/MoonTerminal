@@ -1,7 +1,7 @@
 //! Opt-in Windows PNG export of just the synthetic view. No desktop or account data is read.
 //!
 //! Run the exact layout test in its own process with MOON_EXCHANGE_BOOKS_SNAPSHOT set to
-//! light:Three, light:Depth or dark:Many and MOON_CHART_DUMP_FRAME naming the output PNG. The Windows
+//! light:112, light:220, light:420, light:Menu, light:Depth or dark:Many and MOON_CHART_DUMP_FRAME naming the output PNG. The Windows
 //! platform owns process shutdown, so normal test runs never start its native event loop.
 
 use gpui::{
@@ -34,16 +34,15 @@ impl GpuCanvasDriver for Readback {
 }
 
 /// A hidden host for the same view that the layout assertions measured.
-struct Snapshot(Entity<Probe>);
+struct Snapshot(Entity<Probe>, bool);
 
 impl Render for Snapshot {
     /// Keep the readback overlay entirely outside the measured panel.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .relative()
-            .size_full()
-            .child(self.0.clone())
-            .child(gpu_canvas(Readback).over().absolute().inset_0().size_full())
+        div().relative().size_full().child(self.0.clone()).children(
+            self.1
+                .then(|| gpu_canvas(Readback).over().absolute().inset_0().size_full()),
+        )
     }
 }
 
@@ -63,11 +62,19 @@ pub(super) fn capture_if_requested() {
         _ => panic!("expected light or dark"),
     };
     let depth = name == "Depth";
+    let menu = name == "Menu";
+    let controls = if menu {
+        Some(420.)
+    } else {
+        name.parse::<f32>().ok()
+    };
     let case = CASES
         .into_iter()
         .chain([Case::Routed])
         .find(|case| {
-            if depth {
+            if controls.is_some() {
+                *case == Case::Three
+            } else if depth {
                 *case == Case::Routed
             } else {
                 format!("{case:?}") == name
@@ -99,6 +106,7 @@ pub(super) fn capture_if_requested() {
                 | Case::WaitingForChart => 420.0,
                 _ => TWO_BOOKS + 132.0,
             };
+            let width = controls.unwrap_or(width);
             let height = if case == Case::Routed {
                 TALL_HEIGHT
             } else {
@@ -120,7 +128,9 @@ pub(super) fn capture_if_requested() {
                 // Hidden windows skip Win32's normal post-creation client-size correction.
                 window.resize(viewport);
                 let probe = app.new(|cx| {
-                    if depth {
+                    if controls.is_some() {
+                        Probe::with_controls(width, false, mode, cx)
+                    } else if depth {
                         let mut probe = Probe::routed(cx);
                         probe.selector = Some((
                             cx.new(|_| Some(moon_core::config::BookKind::Bars)),
@@ -134,11 +144,24 @@ pub(super) fn capture_if_requested() {
                         Probe::new(case)
                     }
                 });
-                window.on_next_frame(|window, _| {
+                let host = app.new(|_| Snapshot(probe.clone(), false));
+                let ready = host.clone();
+                window.on_next_frame(move |window, app| {
+                    if menu {
+                        let gear = probe.read(app).controls.as_ref().expect("menu").0.clone();
+                        gear.update(app, |gear, cx| gear.open(false, window, cx));
+                    }
                     window.refresh();
-                    window.on_next_frame(|_, app| app.quit());
+                    window.on_next_frame(move |window, app| {
+                        ready.update(app, |host, cx| {
+                            host.1 = true;
+                            cx.notify();
+                        });
+                        window.refresh();
+                        window.on_next_frame(|_, app| app.quit());
+                    });
                 });
-                app.new(|_| Snapshot(probe))
+                host
             })
             .expect("open hidden books fixture");
         });

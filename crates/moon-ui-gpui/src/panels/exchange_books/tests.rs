@@ -18,7 +18,7 @@ use rust_i18n::t;
 use super::adapter::{BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key};
 use super::columns::{ChartMarket, CoreFacts, Exclusion, Listing, PanelState, build_columns};
 use super::grid::{self, BookLevel};
-use super::{eligibility_fingerprint, observe_eligibility, view};
+use super::{eligibility_fingerprint, header, menu::Menu, observe_eligibility, venues, view};
 use crate::design;
 use crate::test_support::fixtures::PanelFixture;
 
@@ -302,6 +302,7 @@ fn model(case: Case) -> BooksViewModel {
     }
     let (specs, state) = build_columns(&chart, &facts);
     let mut columns = select_columns(&specs, &facts, &HashMap::new(), &venues);
+    let roster = venues::roster(Some(&chart), &facts, &specs, &venues, |_| false);
     let instrument = Instrument {
         chart,
         market: PAIR.into(),
@@ -331,6 +332,8 @@ fn model(case: Case) -> BooksViewModel {
         _ => Feedback::Idle,
     };
     BooksViewModel {
+        chooser: venues::Chooser::project(&roster, None),
+        venues: roster,
         pair: PAIR.into(),
         depth_theme: None,
         size: Some(250.0),
@@ -349,6 +352,7 @@ struct Probe {
         f32,
     )>,
     books: BooksViewModel,
+    controls: Option<(gpui::Entity<Menu>, bool)>,
     scroll: ScrollHandle,
     pressed: Rc<Cell<Option<(CoreId, i64)>>>,
     picked: Rc<Cell<Option<CoreId>>>,
@@ -369,9 +373,42 @@ impl Probe {
         )))
     }
 
+    /// Exercise the actual dock and detached control rows on a synthetic set of venues.
+    fn with_controls(
+        width: f32,
+        detached: bool,
+        mode: UiThemeMode,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        use gpui::AppContext;
+        let mut probe = Self::new(Case::Three);
+        for (code, availability) in [
+            (4, venues::Availability::Chart),
+            (15, venues::Availability::Unlisted),
+        ] {
+            let venue = CoreVenue::from_id(ExchangeId::new(code));
+            probe.books.venues.push(venues::VenueRow {
+                key: venue_key(&venue),
+                venue,
+                names: vec![],
+                availability,
+            });
+        }
+        probe.books.project(None);
+        probe.selector = Some((cx.new(|_| None), mode, width));
+        let menu = cx.new(|cx| {
+            let mut menu = Menu::new(cx);
+            menu.list = probe.books.chooser.clone();
+            menu
+        });
+        probe.controls = Some((menu, detached));
+        probe
+    }
+
     /// The mockup and the routed depth stand share one set of interaction probes.
     fn with_books(books: BooksViewModel) -> Self {
         Self {
+            controls: None,
             selector: None,
             books,
             scroll: ScrollHandle::new(),
@@ -394,9 +431,17 @@ impl Render for Probe {
                 moon_core::config::ChartThemeSet::default().for_mode(*mode),
             );
         }
+        let width = self
+            .selector
+            .as_ref()
+            .map_or_else(|| f32::from(window.viewport_size().width), |(_, _, w)| *w);
+        let detached = self
+            .controls
+            .as_ref()
+            .is_some_and(|(_, detached)| *detached);
         let body = view::books(
             &self.books,
-            &self.scroll,
+            (&self.scroll, width, detached),
             move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
             move |core, _, _, _| picked.set(Some(core)),
             move |_, _, _| connect.set(true),
@@ -404,17 +449,61 @@ impl Render for Probe {
             cx,
         );
         use gpui::{ParentElement, Styled};
-        let mut root = moon_ui::v_flex().size_full();
+        let mut root = moon_ui::v_flex().h_full().w(px(width));
         if let Some((kind, _, width)) = &self.selector {
-            root = root.child(view::switch(
-                kind,
-                kind.read(cx).unwrap_or(moon_core::config::BookKind::Ladder),
-                *width,
-                cx,
-            ));
+            let selected = kind.read(cx).unwrap_or(moon_core::config::BookKind::Ladder);
+            if let Some((menu, detached)) = &self.controls {
+                let plan = header::Header::measure(&self.books, *width, *detached, cx);
+                let switch = || header::switch(kind, selected, plan.switch_width, cx);
+                if *detached {
+                    root = root.child(plan.line(
+                        &self.books.pair,
+                        switch(),
+                        Some(menu.clone().into_any_element()),
+                        cx,
+                    ));
+                } else {
+                    use gpui::prelude::FluentBuilder;
+                    root = root.child(
+                        moon_ui::h_flex()
+                            .flex_none()
+                            .w_full()
+                            .h(px(30.))
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(design::ui_font())
+                                    .text_size(design::t_body_step_px(cx, -3.))
+                                    .px(px(6.))
+                                    .child(t!("dock.tab.exchange_books").to_string()),
+                            )
+                            .when(plan.pair, |row| {
+                                row.child(plan.facts(&self.books.pair, false, cx))
+                            })
+                            .when(!plan.below, |row| row.child(switch()))
+                            .child(menu.clone()),
+                    );
+                }
+                if plan.below {
+                    root = root.child(plan.line(&self.books.pair, switch(), None, cx));
+                }
+            } else {
+                root = root.child(header::switch(kind, selected, *width, cx));
+            }
         }
-        if !self.books.pair.is_empty() {
-            root = root.child(view::market_header(&self.books, cx));
+        if self.controls.is_none() && !self.books.pair.is_empty() {
+            let header = header::Header::measure(&self.books, 600., true, cx);
+            root = root.child(
+                header
+                    .facts(&self.books.pair, false, cx)
+                    .h(design::micro_control_h(cx))
+                    .flex_none()
+                    .w_full(),
+            );
         }
         root.child(gpui::div().w_full().flex_1().min_h_0().child(body))
     }
@@ -468,7 +557,7 @@ fn check_header(visual: &mut VisualTestContext, column: Bounds<Pixels>, ids: [&'
     assert!(title.bottom() <= detail.origin.y, "header lines overlap");
 }
 
-/// A partially visible venue must remain non-actionable even without a price rail.
+/// A split narrower than the normal minimum still shows one complete, actionable venue.
 fn check_short_host(visual: &mut VisualTestContext, pressed: &Cell<Option<(CoreId, i64)>>) {
     visual.simulate_resize(size(px(112.0), px(220.0)));
     draw(visual);
@@ -479,12 +568,12 @@ fn check_short_host(visual: &mut VisualTestContext, pressed: &Cell<Option<(CoreI
     let strip = bounds(visual, "books-strip");
     assert_eq!(strip.size.width, root.size.width);
     assert_eq!(first.origin.x, root.origin.x);
-    assert!(first.right() > root.right());
-    assert_eq!(first.size.width, px(132.0));
+    assert_eq!(first.right(), root.right());
+    assert_eq!(first.size.width, px(112.0));
     let y = bounds(visual, "books-row-2-626").center().y;
     assert!(y > bounds(visual, "books-head-2").bottom() && y < strip.bottom());
     visual.simulate_click(point(strip.center().x, y), Modifiers::default());
-    assert_eq!(pressed.take(), None, "clipped book accepted an order");
+    assert_eq!(pressed.take(), Some((2, 626)));
 }
 
 /// Draw both the moving content and the overlay that consumes its measured scroll range.
@@ -573,11 +662,9 @@ fn check_rows(visual: &mut VisualTestContext, case: Case) {
             12.0,
             false,
         );
-        let pair = fits(visual, "books-empty-pair-3", PAIR, 12.0, true);
         let second = bounds(visual, "books-col-3");
         inside(second, empty);
-        inside(second, pair);
-        assert!(empty.bottom() <= pair.origin.y);
+        assert!(visual.debug_bounds("books-empty-pair-3").is_none());
         assert!(visual.debug_bounds("books-row-3-626").is_none());
     } else {
         let second_mid = bounds(visual, "books-mid-3");
@@ -699,15 +786,11 @@ fn check_scroll(
         assert_eq!(pressed.take(), Some((2, 626)));
         scroll.set_offset(point(-px(66.0), px(0.0)));
         draw(visual);
-        // The middle book is still wholly visible. Both flanking halves show depth at
-        // this same tradable tick, so rejecting every press would fail the middle case.
-        for (x, expected) in [
-            (strip.origin.x + px(20.0), None),
-            (strip.center().x, Some((3, 626))),
-            (strip.right() - px(20.0), None),
-        ] {
+        // Halfway through a thumb movement the strip snaps forward to a whole pair.
+        assert_eq!(scroll.offset().x, -px(132.));
+        for (x, expected) in [(strip.left() + px(20.), 3), (strip.right() - px(20.), 4)] {
             visual.simulate_click(point(x, row.center().y), Modifiers::default());
-            assert_eq!(pressed.take(), expected, "at {x:?}");
+            assert_eq!(pressed.take(), Some((expected, 626)));
         }
     }
     scroll.set_offset(point(-px(132.0), px(0.0)));
@@ -791,8 +874,8 @@ fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
         inside(strip, first);
         inside(strip, second);
         assert_eq!(header.size.height, px(20.0));
-        let pair = fits(visual, "books-pair", PAIR, 12.0, true);
-        let size = fits(visual, "books-order-size", order, 10.0, false);
+        let pair = fits(visual, "books-pair", PAIR, 11.0, true);
+        let size = fits(visual, "books-order-size", order, 10.0, true);
         inside(header, pair);
         inside(header, size);
         assert!(pair.right() <= size.left());
@@ -817,6 +900,39 @@ fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
         check_scroll(visual, case, &scroll, &pressed);
     }
     visual.update(|window, _| window.remove_window());
+}
+
+/// A coin missing from the whole venue removes just its column, never the editable tick.
+#[test]
+fn absent_coin_keeps_the_row_and_can_leave_no_other_market() {
+    let mut books = model(Case::Unlisted);
+    books.project(None);
+    assert_eq!(
+        books.visible().map(|c| c.selected.core).collect::<Vec<_>>(),
+        [2, 4]
+    );
+    assert_eq!(books.chooser.rows.len(), 3);
+    assert_eq!(books.chooser.count(), Some((2, 2)));
+    for row in &mut books.venues {
+        row.availability = venues::Availability::Unlisted;
+    }
+    books.project(None);
+    assert_eq!(books.state, PanelState::Nowhere);
+    assert_eq!(books.chooser.count(), None);
+}
+
+/// Hiding every column releases the feeds while preserving selection and order feedback.
+#[test]
+fn all_off_keeps_the_books_for_feedback_but_no_subscriptions() {
+    let mut books = model(Case::Placing);
+    let mut prefs = books.chooser.prefs.clone();
+    prefs.off = prefs.order.clone();
+    assert_eq!(books.desired().len(), 3);
+    books.project(Some(&prefs));
+    assert_eq!(books.state, PanelState::AllOff);
+    assert!(books.desired().is_empty());
+    assert_eq!(books.columns[0].feedback, Feedback::Placing(626));
+    assert_eq!(books.chooser.count(), Some((0, 3)));
 }
 
 /// Price labels must not take horizontal space away from venue columns.
@@ -1241,6 +1357,54 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     visual.update(|window, _| window.remove_window());
 }
 
+/// A full switch and whole, equal-width venues must survive both dock minima and detaching.
+fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detached: bool) {
+    let win = cx.open_window(size(px(width), px(420.)), |_, cx| {
+        Probe::with_controls(width, detached, mode, cx)
+    });
+    let visual = &mut VisualTestContext::from_window(win.into(), cx);
+    draw(visual);
+    let strip = bounds(visual, "books-strip");
+    let left = bounds(visual, "moon-segment-cell:0");
+    let right = bounds(visual, "moon-segment-cell:1");
+    let gear = bounds(visual, "book-gear");
+    assert_eq!(left.top(), right.top());
+    assert!(
+        left.left() >= px(0.) && left.right() <= right.left() && right.right() <= px(width),
+        "{width} {detached} {mode:?} {left:?} {right:?} {gear:?}"
+    );
+    assert!(
+        gear.right() <= px(width) && (gear.left() >= right.right() || gear.bottom() <= left.top()),
+        "{width} {detached} {mode:?} {left:?} {right:?} {gear:?}"
+    );
+    assert!(strip.top() >= right.bottom() && strip.top() >= gear.bottom());
+    if detached {
+        assert_eq!(
+            bounds(visual, "books-row-2-644").top(),
+            bounds(visual, "books-head-2").bottom()
+        );
+    }
+    if let Some(pair) = visual.debug_bounds("books-pair") {
+        assert!(pair.left() >= px(0.) && pair.right() <= gear.left());
+        if let Some(order) = visual.debug_bounds("books-order-size") {
+            assert!(pair.right() <= order.left() || pair.bottom() <= order.top());
+            assert!(order.right() <= left.left() || order.bottom() <= left.top());
+        }
+    }
+    let columns = ["books-col-2", "books-col-3", "books-col-4"].map(|id| bounds(visual, id));
+    for col in columns {
+        assert_eq!(col.size.width, px(if width == 420. { 140. } else { width }));
+    }
+    assert_eq!(columns[0].left(), strip.left());
+    assert_eq!(columns[0].right(), columns[1].left());
+    assert_eq!(columns[1].right(), columns[2].left());
+    assert_eq!(
+        columns[if width == 420. { 2 } else { 0 }].right(),
+        strip.right()
+    );
+    visual.update(|window, _| window.remove_window());
+}
+
 /// The dictionary and both presentation themes must be installed before any localized frame.
 fn run_layout() {
     crate::test_locale::warm();
@@ -1264,6 +1428,10 @@ fn run_layout() {
             let _guard = crate::test_locale::force(language.code());
             let order = t!("exchange_books.order", size = "250 USDT").to_string();
             let width = TWO_BOOKS;
+            for width in [112., 220., 420.] {
+                check_controls(&mut cx, mode, width, false);
+            }
+            check_controls(&mut cx, mode, 420., true);
             check_switch(&mut cx, mode, 112.);
             check_switch(&mut cx, mode, width);
             check_wide_columns(&mut cx);

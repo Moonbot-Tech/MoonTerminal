@@ -720,6 +720,9 @@ pub struct WindowLayout {
     /// on the defaults. Read leniently: a malformed block costs only itself.
     #[serde(default, deserialize_with = "de_lenient")]
     pub analytics_coins: Option<CoinsAxisLayout>,
+    /// Application-wide, independent of dock dumps, presets and each panel's core selection.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub book_venues: Option<BookVenues>,
     /// Visible screener columns (keys in canonical order). None = all.
     #[serde(default)]
     pub screener_columns: Option<Vec<String>>,

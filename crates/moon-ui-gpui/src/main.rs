@@ -277,6 +277,8 @@ struct Backend {
     /// the debounced coordination loop. Ported from egui's `WindowLayout` and `layout.toml`.
     layout: WindowLayout,
     layout_dirty: bool,
+    /// Last layout write failed. Independent acknowledgements cannot clear the retry notice.
+    layout_save_failed: bool,
     /// Cached empty-field coin suggestions, one entry per search field's core scope.
     ///
     /// Building a suggestion list walks every market of every provider, so it runs when a popup

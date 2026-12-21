@@ -22,8 +22,13 @@ mod alignment;
 mod columns;
 mod depth;
 mod grid;
+mod header;
 mod lifecycle;
+mod menu;
 mod panel;
+mod picker;
+mod strip;
+mod venues;
 mod view;
 
 #[cfg(test)]
@@ -99,6 +104,7 @@ pub struct ExchangeBooksPanel {
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     scroll: ScrollHandle,
+    menu: Entity<menu::Menu>,
     kind: Entity<Option<BookKind>>,
     width: f32,
     band: Option<alignment::Band>,
@@ -141,6 +147,21 @@ impl ExchangeBooksPanel {
         cx.observe(&kind, |this, _, cx| this.style_changed(cx))
             .detach();
         let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
+        cx.subscribe(&panel.menu, |this, _, edit: &venues::Edit, cx| {
+            let _ = this.backend.update(cx, |b, _| {
+                let prefs = b.layout.book_venues.get_or_insert_default();
+                venues::edit(prefs, edit.clone(), &this.model.venues);
+                b.layout_dirty = true;
+            });
+            this.catalog_dirty = true;
+            this.poll(cx);
+            this.menu.update(cx, |menu, cx| {
+                menu.reveal();
+                cx.notify();
+            });
+            cx.notify();
+        })
+        .detach();
         let fingerprint = |b: &Backend, group: &str| {
             let source = b.session.market_source();
             eligibility_fingerprint(
@@ -217,6 +238,7 @@ impl ExchangeBooksPanel {
             focus: cx.focus_handle(),
             dock: None,
             scroll: ScrollHandle::new(),
+            menu: cx.new(|cx| menu::Menu::new(cx)),
             kind,
             width: 0.,
             band: None,
