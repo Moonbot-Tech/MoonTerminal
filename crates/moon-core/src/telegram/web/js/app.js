@@ -95,7 +95,7 @@ onSheetReset(stopSheetChart);
 onSheetToggle(syncBackButton);
 setRetry(refreshCurrent);
 
-bindChrome();
+bindChrome(settingsNavigate);
 mountReportChrome();
 mountDealsSwitch();
 bindPaneGestures();

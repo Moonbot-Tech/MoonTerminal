@@ -103,32 +103,17 @@ export function appendGroups(parent, pane, items, isProblem, renderRow, repaint,
     }
 }
 
-/** Return whether a Cores, Orders, or Strategies exchange/core group is expanded. */
-export function anyGroupOpen() {
-    var panes = ["cores", "orders", "strategies"];
-    var p;
-    var slot;
-    for (p = 0; p < panes.length; p++) {
-        var map = collapse[panes[p]];
-        for (slot in map) {
-            if (Object.prototype.hasOwnProperty.call(map, slot) && !map[slot]) return true;
-        }
-    }
-    return false;
+/** Back only belongs to groups still mounted in the visible pane. */
+export function anyGroupOpen(section) {
+    return !!section && !!section.querySelector('.group-head[aria-expanded="true"]');
 }
 
-/** Collapse open Cores, Orders, and Strategies groups and retain that popup-local choice. */
-export function collapseOpenGroups() {
-    var panes = ["cores", "orders", "strategies"];
-    var p;
-    var slot;
-    for (p = 0; p < panes.length; p++) {
-        var pane = panes[p];
-        var map = collapse[pane];
-        for (slot in map) {
-            if (!Object.prototype.hasOwnProperty.call(map, slot) || map[slot]) continue;
-            map[slot] = true;
-            collapseUser[pane][slot] = true;
-        }
+/** Leave other tabs' choices intact. */
+export function collapseOpenGroups(pane) {
+    var map = collapse[pane];
+    for (var slot of Object.keys(map || {})) {
+        if (map[slot]) continue;
+        map[slot] = true;
+        collapseUser[pane][slot] = true;
     }
 }

@@ -14,7 +14,7 @@ import { fullName } from "../ui/name.js";
 import { emptyState } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
 import { openTradeSheet } from "./sheets/trade-sheet.js";
-import { refreshAction, restoreScroll, sections } from "./shell.js";
+import { restoreScroll, sections } from "./shell.js";
 
 /** Keep the full core name separate from the trade's right-aligned figures. */
 function tradeRow(trade) {
@@ -57,12 +57,12 @@ function paintTrades() {
     var data = payloads.trades || {};
     var trades = Array.isArray(data.trades) ? data.trades : [];
     if (!trades.length) {
-        host.appendChild(emptyState(tr("mini_empty_trades"), refreshAction()));
+        host.appendChild(emptyState(tr("mini_empty_trades")));
         restoreScroll(y);
         return;
     }
     // The count shown, not the backend's cap.
-    host.appendChild(el("p", "list-caption", trf("mini_trades_shown_" + pluralForm(trades.length), { n: trades.length })));
+    host.appendChild(el("p", "list-caption pane-summary", trf("mini_trades_shown_" + pluralForm(trades.length), { n: trades.length })));
     var card = el("div", "card");
     var i;
     for (i = 0; i < trades.length; i++) card.appendChild(tradeRow(trades[i]));

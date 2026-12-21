@@ -40,7 +40,7 @@ export function bindFullscreen() {
         sync();
         if (changed) return;
         if (event && event.error === "UNSUPPORTED" && !webapp.isFullscreen) {
-            var settings = document.querySelector('[data-shortcut="settings"]') || document.querySelector('.app-header [data-tab="settings"]');
+            var settings = document.querySelector('[data-shortcut="settings"]');
             if (document.activeElement === button && settings) settings.focus();
             button.hidden = true;
         }

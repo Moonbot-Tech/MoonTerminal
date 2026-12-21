@@ -5,7 +5,7 @@
 .sheet-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 5;
+    z-index: 8;
     background: var(--scrim);
 }
 
@@ -14,22 +14,28 @@
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 6;
+    z-index: 9;
     max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.8 - var(--inset-top));
     overflow-y: auto;
-    background: var(--card);
+    background: var(--shell-panel);
     border-top: 1px solid var(--line);
     border-radius: var(--r-sheet) var(--r-sheet) 0 0;
     padding-left: var(--inset-left);
     padding-right: var(--inset-right);
-    padding-bottom: var(--inset-bottom);
+    padding-bottom: calc(var(--inset-bottom) + var(--sp-2));
 }
 
 .sheet-head {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4) var(--sp-1);
+    padding: 0 var(--sp-2) 0 var(--sp-4);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    background: var(--shell-panel);
+    z-index: 3;
 }
 
 .sheet-result {
@@ -90,3 +96,39 @@
     from { opacity: 0; }
     to { opacity: 1; }
 }
+
+.sheet.side-sheet {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.side-sheet::before, .side-sheet .sheet-head, .side-sheet .chart-actions { flex: none; }
+.sheet-scroll { overflow-y: auto; min-height: 0; scrollbar-width: none; }
+.sheet-scroll .chart-tf { flex-wrap: wrap; padding-inline: var(--sp-2); }
+.sheet-scroll .chart-chip {
+    min-height: var(--tap);
+    min-width: var(--tap);
+    padding-inline: var(--sp-1);
+}
+
+.sheet-outcomes { max-height: 30vh; overflow-y: auto; }
+.sheet-outcomes .cmd-status { flex: none; }
+
+.view-only { margin: var(--sp-2) var(--sp-4); }
+.sheet .chart-actions .cmd { white-space: normal; overflow-wrap: anywhere; min-width: var(--tap); }
+
+.side-nav .sheet.side-sheet {
+    left: auto;
+    top: var(--inset-top);
+    width: min(100%, max(52%, calc(300 * var(--px) + var(--inset-right))));
+    max-height: none;
+    padding-left: 0;
+    border-radius: 0;
+    border-left: 1px solid var(--shell-line);
+    overscroll-behavior: contain;
+}
+
+.side-nav .side-sheet::before { display: none; }
+.side-nav .side-sheet .sheet-head { border-bottom: 1px solid var(--shell-line); }
+.side-nav .side-sheet .chart-actions { border-top: 1px solid var(--shell-line); }

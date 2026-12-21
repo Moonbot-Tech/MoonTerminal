@@ -52,7 +52,7 @@
 
 .sheet.chart-sheet {
     max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.92 - var(--inset-top));
-    padding-bottom: calc(var(--inset-bottom) + var(--sp-4));
+    padding-bottom: calc(var(--inset-bottom) + var(--sp-2));
 }
 
 /* Neutral mark beside a row's coin: the row opens a chart. Decoration only, never a target. */

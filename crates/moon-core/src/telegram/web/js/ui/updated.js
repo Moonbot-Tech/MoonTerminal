@@ -1,69 +1,77 @@
-// The header's age line: how long ago the shown tab last read well.
-//
-// Owns: the last good read time per tab and the ticking timer.
-// Exports: markUpdated, paintUpdated, startUpdatedTimer, stopUpdatedTimer.
-// Must not: read anything: the tabs report a good read through markUpdated.
+// The age and More clock share one successful read per pane, including each report period.
+// Exports the pane selection, read lifecycle and visibility timer. Never initiates reads.
 
-import { POLL_MS, REPORT_POLL_MS } from "../core/api.js";
-import { twoDigits } from "../core/format.js";
-import { tr } from "../core/i18n.js";
+import { el } from "../core/dom.js";
+import { clockAt } from "../core/format.js";
+import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { pageVisible } from "../core/telegram.js";
-import { headerIsNarrow } from "./header.js";
 
 const updated = document.getElementById("app-updated");
-
-const lastOk = {};
-
+const lastOk = new Map();
+let pane = "";
+let caption = "";
+let reading = false;
+let failed = false;
 let updatedTimer = null;
 
-let lastClock = "";
-
-// Fixed clock is 24-hour HH:MM:SS. The word stays when the header is wider than 300px of the
-// Medium page and is dropped at that width and under (header.js headerIsNarrow, which follows
-// Settings → Scale), so the title row never wraps.
-function clockNow() {
-    var now = new Date();
-    return twoDigits(now.getHours()) + ":" + twoDigits(now.getMinutes()) + ":" + twoDigits(now.getSeconds());
+/** Called on selection and on a change of period, before any response arrives. */
+export function selectClock(key, name) {
+    pane = key;
+    caption = name;
+    reading = false;
+    failed = false;
+    paintUpdated();
 }
 
-function staleAfter(name) {
-    return name === "report" || name === "trades" ? REPORT_POLL_MS * 2 : Math.max(POLL_MS * 5, 15000);
+/** A temporary refresh does not reset or recolour an overdue number. */
+export function readState(busy, error) {
+    reading = busy;
+    failed = !!error && error.retry;
+    if (error && (error.status === 401 || error.status === 403)) lastOk.delete(pane);
+    paintUpdated();
 }
 
-// Relative age of the current tab's last good read; the fixed clock rides the tooltip.
+/** Keep elapsed time compact and independent of the longer Detects captions. */
+function elapsed(ms) {
+    if (ms < 5000) return tr("mini_age_now");
+    if (ms < 60000) return trf("mini_age_secs", { n: Math.floor(ms / 1000) });
+    return trf("mini_age_mins", { n: Math.floor(ms / 60000) });
+}
+
+/** Refresh the open sheet too, including a first successful read or loss of access. */
 export function paintUpdated() {
-    if (!current || !lastOk[current]) {
-        updated.hidden = true;
-        return;
+    var stamp = lastOk.get(pane);
+    var age = Date.now() - stamp;
+    var manual = current === "settings";
+    var limit = ["report", "trades", "orders"].includes(current) ? 30000 : 15000;
+    var overdue = !manual && age > limit;
+    var word = !stamp ? (reading ? "loading" : failed && !manual ? "failed" : "none")
+        : reading ? "refreshing" : manual ? "read" : "fresh";
+    updated.className = "updated " + word + (overdue ? " overdue" : "") + (manual ? " manual" : "");
+    updated.replaceChildren(el("span", "age-label", tr(word === "fresh" ? "mini_age_updated" : "mini_age_" + word)));
+    if (stamp) updated.appendChild(el("b", "num", elapsed(age)));
+    updated.title = stamp ? clockAt(stamp) : "";
+    var clock = document.querySelector("#sheet .chart-updated");
+    if (clock) {
+        var text = stamp ? trf("mini_more_clock", { time: updated.title, tab: caption }) : tr("mini_more_no_read");
+        if (clock.textContent !== text) clock.textContent = text;
     }
-    var age = Date.now() - lastOk[current];
-    var secs = Math.max(0, Math.floor(age / 1000));
-    var rel;
-    if (secs < 5) rel = tr("mini_updated_now");
-    else if (secs < 60) rel = tr("mini_updated_secs").replace("{n}", String(secs));
-    else rel = tr("mini_updated_mins").replace("{n}", String(Math.floor(secs / 60)));
-    var word = tr("mini_updated");
-    var bare = secs < 5 || headerIsNarrow() || !word;
-    updated.textContent = bare ? rel : word + " " + rel;
-    updated.title = lastClock;
-    updated.className = age > staleAfter(current) ? "updated updated-stale" : "updated";
-    updated.hidden = false;
 }
 
+/** Update only while the host considers the page visible. */
 export function startUpdatedTimer() {
-    if (updatedTimer || !pageVisible()) return;
-    updatedTimer = setInterval(paintUpdated, 1000);
+    if (!updatedTimer && pageVisible()) updatedTimer = setInterval(paintUpdated, 1000);
 }
 
+/** Release the ticker while hidden. */
 export function stopUpdatedTimer() {
-    if (!updatedTimer) return;
     clearInterval(updatedTimer);
     updatedTimer = null;
 }
 
+/** A save can finish after leaving Settings. Never stamp the tab that replaced it. */
 export function markUpdated(name) {
-    lastClock = clockNow();
-    lastOk[name] = Date.now();
-    paintUpdated();
+    lastOk.set(name === current ? pane : name, Date.now());
+    if (name === current) readState(false);
 }

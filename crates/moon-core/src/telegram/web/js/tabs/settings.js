@@ -23,7 +23,7 @@ import { markUpdated } from "../ui/updated.js";
 import { paintSideButtons } from "./chart/stage.js";
 import { paintChart } from "./chart/tab.js";
 import { DETECTS_PREF_KEY, detectsAddToChart, setDetectsAddToChart } from "./detects.js";
-import { reloadPane, restoreScroll, sections } from "./shell.js";
+import { reloadPane, restoreScroll, sections, syncStale } from "./shell.js";
 
 // True while the Settings draft differs from the last loaded or saved settings,
 // or a save is still in flight. A reload must not replace that draft.
@@ -354,6 +354,7 @@ function settingsArmSaved() {
 
 /** Refresh even a hidden Settings pane without moving the active tab's scroll position. */
 function settingsRender() {
+    syncStale("settings");
     var host = sections.settings;
     if (!host || !settingsForm) return;
     var y = window.pageYOffset || 0;
@@ -494,6 +495,7 @@ function settingsMarkField(node, invalid) {
 
 /** Refresh field errors, Save availability, and feedback while retaining input focus. */
 function settingsSyncChrome() {
+    syncStale("settings");
     var host = sections.settings;
     if (!host || !settingsForm) return;
     var form = settingsForm;
@@ -794,7 +796,7 @@ function settingsSaved(res) {
         settingsPhase = "error";
         settingsError = res.ok && res.data && res.data.error != null
             ? String(res.data.error)
-            : tr("mini_settings_err_save");
+            : (!res.ok && res.error) || tr("mini_settings_err_save");
         haptic("error");
     } else {
         storeRead("settings", res.data, res.raw || null);
@@ -802,6 +804,7 @@ function settingsSaved(res) {
         settingsError = "";
         haptic("success");
         markUpdated("settings");
+        syncStale("settings", null);
     }
     settingsRender();
     if (current === "settings") settingsShown();
@@ -833,8 +836,15 @@ function paintSettings() {
     settingsRender();
 }
 
+/** Back or a device-scale callback must not restore a form removed by an access failure. */
+function dropSettings() {
+    settingsForm = null;
+    settingsBaseSnap = "";
+    settingsCategoryId = null;
+}
+
 // The Settings tab: never polled, and no read replaces a draft or a save in flight.
-export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy, shown: settingsShown };
+export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy, shown: settingsShown, denied: dropSettings };
 
 /** True while Settings shows a category: Back returns to the category list. */
 export function settingsCategoryOpen() {

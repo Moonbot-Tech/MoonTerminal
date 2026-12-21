@@ -90,15 +90,64 @@
     opacity: .5;
 }
 
-/* Empty live regions stay mounted without adding height to the chart header. */
-.cmd-status:empty {
-    margin: 0;
+/* Keep the live regions mounted without pushing content when a result arrives. */
+.cstack {
+    position: fixed;
+    bottom: calc(var(--nav-h, 58px) + var(--sp-3));
+    left: calc(var(--inset-left) + var(--sp-3));
+    right: calc(var(--inset-right) + var(--sp-3));
+    z-index: 10;
+    pointer-events: none;
 }
 
+.cstack, #cmd-status, .sheet-outcomes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1-5);
+}
+
+.side-nav .cstack {
+    left: calc(var(--rail) + var(--sp-3));
+    bottom: calc(var(--inset-bottom) + var(--sp-3));
+}
+
+body:has(#sheet:not([hidden])) .cstack {
+    bottom: auto;
+    top: calc(var(--inset-top) + var(--sp-2));
+}
+
+.cmd-status:empty, #cmd-status:empty, .sheet-outcomes:empty { display: none; }
 .cmd-status {
-    margin: var(--sp-1) 0 0;
-    color: var(--hint);
+    --tone: var(--pill-on);
+    min-height: var(--tap);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: var(--sp-2) var(--sp-3-5);
+    color: var(--shell-text);
+    background: var(--card);
+    border: 1px solid var(--shell-line);
+    border-left: 4px solid var(--tone);
+    border-radius: var(--r-card);
+    box-shadow: 0 4px 14px var(--shadow-soft);
     font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
+.cmd-status.warn { --tone: var(--shell-warn); }
+.cmd-status.neg { --tone: var(--shell-danger); }
+.cmd-status.pending { --tone: var(--shell-link); }
+.cmd-status small, .view-only {
+    color: var(--shell-muted);
+    font-size: var(--fs-small);
+}
+
+.sheet .cmd-status {
+    margin: var(--sp-2) var(--sp-4) 0;
+    min-height: calc(36 * var(--px));
+    background: color-mix(in srgb, var(--tone) 12%, var(--shell-panel));
+    box-shadow: none;
+    padding: var(--sp-1-75) var(--sp-2-5);
 }
 
 .k {

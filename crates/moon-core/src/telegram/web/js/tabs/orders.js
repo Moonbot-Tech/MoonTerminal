@@ -13,7 +13,7 @@ import { applyMoney } from "../ui/money.js";
 import { emptyState } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
 import { openOrderSheet } from "./sheets/order-sheet.js";
-import { refreshAction, restoreScroll, sections } from "./shell.js";
+import { restoreScroll, sections } from "./shell.js";
 
 // Dollar PnL of a set of orders: the sum of the server's dollar figures (order.pnl_usd) of
 // REAL orders, how many there were, and how many real orders with a PnL had no dollar value.
@@ -150,7 +150,7 @@ function orderRow(order, data) {
 
 // Order count plus the dollar sum of real orders (knownPnl), same rounding as the group heads.
 function ordersSummary(orders) {
-    var line = el("p", "summary spread");
+    var line = el("p", "summary spread pane-summary");
     line.appendChild(el("span", "", tr("mini_orders_summary").replace("{n}", String(orders.length))));
     var pnl = knownPnl(orders);
     if (pnl.known || pnl.unvalued) {
@@ -168,7 +168,7 @@ function paintOrders() {
     var data = payloads.orders || {};
     var orders = Array.isArray(data.orders) ? data.orders : [];
     if (!orders.length) {
-        host.appendChild(emptyState(tr("mini_empty_orders"), refreshAction()));
+        host.appendChild(emptyState(tr("mini_empty_orders")));
         restoreScroll(y);
         return;
     }

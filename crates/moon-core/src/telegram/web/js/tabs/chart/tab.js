@@ -20,7 +20,8 @@ import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName, setChart
 import { priceText, setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
 import { activeTab, chartActive, chartLayers, chartTabs, chartView, closeChartTab, openChartTab, saveTabs, scaleOf, sessionFromMs, setChartActive, setChartScale, setTabFutures, tabKey } from "../../trade/prefs.js";
 import { button, chartIcon } from "../../ui/button.js";
-import { header } from "../../ui/header.js";
+import { reportRead } from "../../ui/cmd-line.js";
+import { landscape } from "../../ui/header.js";
 import { closeSheet } from "../../ui/sheet.js";
 import { emptyState } from "../../ui/state.js";
 import { tradeSay } from "../../ui/toast.js";
@@ -49,6 +50,7 @@ let marketTabsBox = null;
 
 // Keep the horizontal viewport while the side panel lays the same list out vertically.
 let marketStrip = null;
+const feedback = document.querySelector(".cstack");
 const marketCoreNames = new Map();
 let revealSideMarket = false;
 
@@ -109,6 +111,7 @@ function refreshChartMarket() {
         if (res.ok && res.data && typeof res.data.futures === "boolean") {
             setChartMarket(res.data);
             if (viewLive) viewLive.refreshCards();
+            reportRead("market", { core: t.c, market: t.m });
             setChartUnavailable(false);
             if (current === "chart") markUpdated("chart");
             if (t.f !== res.data.futures) {
@@ -173,7 +176,7 @@ export function paintChart() {
     host.classList.toggle("no-market", !t);
     paintMarketTabs();
     if (!t) {
-        header.style.removeProperty("--chart-plot-width");
+        feedback.style.removeProperty("--chart-plot-width");
         releaseArm();
         unmountCoinView();
         chartMounted = "";
@@ -198,7 +201,7 @@ export function paintChart() {
     if (chartMounted !== tabKey(t) || !viewLive) {
         chartMounted = tabKey(t);
         revealSideMarket = true;
-        header.style.removeProperty("--chart-plot-width");
+        feedback.style.removeProperty("--chart-plot-width");
         setChartMarket(null);
         setChartUnavailable(false);
         releaseArm();
@@ -262,10 +265,10 @@ export function paintChart() {
                 for (i = 0; i < list.length; i++) if (list[i].id === t.c && finiteNumber(list[i].ping_ms)) return list[i].ping_ms;
                 return null;
             },
-            feedback: header,
+            feedback,
             onPlotWidth: function (width) {
-                if (width == null) header.style.removeProperty("--chart-plot-width");
-                else header.style.setProperty("--chart-plot-width", width + "px");
+                if (width == null) feedback.style.removeProperty("--chart-plot-width");
+                else feedback.style.setProperty("--chart-plot-width", width + "px");
             },
             onDenied: function () {
                 chartMarketGen += 1;
@@ -383,7 +386,7 @@ function watchChartRoom(host) {
 function placeChartRows(rebuilt) {
     var host = sections.chart;
     if (!host || !chartSideBox || !host.clientHeight) return;
-    var aside = window.matchMedia("(orientation: landscape) and (min-width: 500px) and (max-height: 540px)").matches;
+    var aside = landscape.matches;
     if (!rebuilt && marketStrip) rememberMarketScroll(marketTabsBox.querySelector(".market-list"));
     host.classList.toggle("rows-aside", aside);
     host.setAttribute("data-rows", aside ? "aside" : "top");

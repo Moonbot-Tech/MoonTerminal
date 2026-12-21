@@ -30,8 +30,7 @@ function liveDetail(host, label, value, tone) {
     host.appendChild(line);
 }
 
-// Open position: live PnL, a tick chart fed every 500 ms and the order's own actions. The
-// first read takes the last 15 minutes; later reads only prints after the newest one held.
+/** Live PnL, a tick chart and the order's own actions or the read-only chat notice. */
 export function openOrderSheet(order, data) {
     if (!sheet) return;
     hapticSelection();
@@ -98,6 +97,7 @@ export function openOrderSheet(order, data) {
     sheet.appendChild(details);
     var actions = el("div", "chart-actions");
     if (data && data.can_control) orderActions(actions, order);
+    else actions.appendChild(el("p", "view-only", tr("mini_view_only")));
     sheet.appendChild(actions);
 
     function now() {
@@ -358,7 +358,8 @@ export function openOrderSheet(order, data) {
         banner.textContent = closeMs != null ? trf("mini_chart_closed", { time: clockAt(closeMs) }) : tr("mini_chart_closing_late");
         applyMoney(pnl, "hero-value num", trade.profit_text, trade.profit);
         hero.appendChild(tradePct(trade, "num"));
-        clear(actions);
+        // A position can close before the command reply. Keep its outcome slot mounted.
+        actions.querySelector(".order-actions")?.remove();
         // The live reply knows when the position opened; the trade knows when it closed.
         var times = finiteNumber(d.entry_ms) && d.entry_ms > 0 && closeMs != null ? { open_ms: d.entry_ms, close_ms: closeMs } : null;
         tradeDetails(details, trade, times);

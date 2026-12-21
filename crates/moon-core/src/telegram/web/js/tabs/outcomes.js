@@ -1,0 +1,129 @@
+// List command outcomes. Translate host facts and follow subsequent reads, never send a command.
+// Exports commandTarget, commandResult and orderNotice for the tabs that own the actions.
+
+import { commandUnresolved } from "../core/api.js";
+import { clockAt } from "../core/format.js";
+import { tr, trf } from "../core/i18n.js";
+import { payloads } from "../core/store.js";
+import { showCmdLine } from "../ui/cmd-line.js";
+import { sheetToken } from "../ui/sheet.js";
+
+/** Freeze identity before confirmation. The visible sheet can change while Telegram is asking. */
+export function commandTarget(path, body, order) {
+    if (order) {
+        var panic = body.on ? "mini_panic_sell" : "mini_panic_off";
+        return {
+            token: sheetToken,
+            kind: path === "/api/panic" ? "market" : "order",
+            identity: JSON.stringify([body.core, path === "/api/panic" ? body.market : body.uid]),
+            action: tr(path === "/api/panic" ? panic : "mini_cmd_cancel_order"),
+            target: [order.coin, order.core_name].filter(Boolean).join(" · ")
+        };
+    }
+    var core = payloads.cores?.cores?.find(c => c.id === body.core);
+    var strategyCore = payloads.strategies?.cores?.find(c => c.core === body.core);
+    var target = core?.name || strategyCore?.core_name || "";
+    var action = tr("mini_cancel_all");
+    if (path === "/api/core/reconnect") action = tr("mini_reconnect");
+    else if (body.switch) {
+        var setting = body.switch === "trading" ? tr("mini_core_trading") : tr("mini_autodetect");
+        action = trf(body.on ? "mini_core_enable" : "mini_core_disable", { setting });
+    } else if (path === "/api/strategy/toggle") action = tr("mini_tab_strategies");
+    return { action, target: body.cores ? tr("mini_all_cores") : target };
+}
+
+/** Tabs report an existing decision here. These notices never perform a check or a write. */
+export function orderNotice(reason, context, age) {
+    var notice = {
+        partial: ["mini_cancel_partial", "neg"],
+        gone: ["mini_order_gone", "neg"],
+        denied: ["mini_no_rights", "neg"],
+        changed: ["mini_panic_changed", "warn"],
+        old: ["mini_orders_old", "warn"]
+    }[reason];
+    showCmdLine(trf(notice[0], { age }), notice[1], context);
+}
+
+/** Wait for the specified cores, including across tab changes. */
+function coresRead(ids) {
+    return (pane, data) => pane === "cores" && ids.every(id => data.cores?.some(c => c.id === id));
+}
+
+/** A success acknowledges dispatch. Only a later observation can confirm the requested state. */
+function followSwitch(body, context) {
+    var start = Date.now();
+    var { action, target: core } = context;
+    var detail = core + ": " + action + " · " + tr("mini_cmd_wait_cores");
+    var waiting = false;
+    /** Ignore unrelated or indeterminate reads, including a core temporarily offline. */
+    function observe(pane, data) {
+        if (pane !== "cores") return false;
+        var value = data.cores?.find(c => c.id === body.core)?.[body.switch];
+        if (typeof value !== "boolean") return false;
+        var state = tr(value ? "mini_settings_on" : "mini_settings_off");
+        if (value === body.on) {
+            showCmdLine(trf("mini_core_read", { core, state, time: clockAt(Date.now()) }), "pos");
+        } else if (Date.now() - start >= 10000) {
+            showCmdLine(core + ": " + trf("mini_core_timeout", { state }), "warn");
+        } else if (!waiting) {
+            waiting = true;
+            showCmdLine(trf("mini_core_still", { core, state }), "warn", { until: observe });
+        } else return false;
+        return true;
+    }
+    showCmdLine(tr("mini_cmd_sent"), "pos", { detail, until: observe });
+}
+
+/** The host drops unknown ids before counting requested cores, and counts already separately. */
+function scopeResult(body, data, context) {
+    var { sent, already, requested: n, offline = 0 } = data;
+    var selected = new Set(body.cores).size;
+    var k = selected - n;
+    if (k > 0) showCmdLine(trf(k === 1 ? "mini_cmd_vanished" : "mini_cmd_vanished_many", { k, n: selected }), "warn");
+    if (!n) {
+        if (!k) showCmdLine(tr("mini_cmd_core_not_found"), "neg", context);
+        return false;
+    }
+    var done = sent + (already || 0);
+    var failed = n - done;
+    if (offline) {
+        showCmdLine(trf("mini_cmd_partial_offline", { sent: done, n, offline }), "warn", context);
+    } else if (already == null && failed) {
+        showCmdLine(trf("mini_cmd_partial", { sent, n }), "warn", context);
+    } else {
+        var key = failed ? "mini_cmd_partial_split" : "mini_cmd_split";
+        showCmdLine(trf(key, { sent, already: already || 0, failed, n }), failed ? "warn" : "pos", context);
+    }
+    return data.ok && !failed && !k;
+}
+
+/** Render a reply once and return whether the caller can apply its existing success callback. */
+export function commandResult(path, body, res, context) {
+    var core = path.startsWith("/api/core") || path === "/api/strategy/toggle";
+    if (commandUnresolved(res) && res.status !== 504) {
+        var until = core ? coresRead(body.cores || [body.core]) : (pane, data) => pane === "orders" && Array.isArray(data.orders);
+        var detail = core ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
+        showCmdLine(tr(core ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
+        return false;
+    }
+    if (!res.ok) {
+        var rejected = res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 403;
+        showCmdLine(rejected ? tr("mini_cmd_failed") : res.error, "neg", context);
+        return false;
+    }
+    var data = res.data || {};
+    if (body.cores && typeof data.sent === "number" && typeof data.requested === "number") return scopeResult(body, data, context);
+    if (!data.ok) {
+        var key = "mini_cmd_failed";
+        if (data.error === "offline") key = "mini_cmd_offline";
+        if (data.error === "not_found") key = core ? "mini_cmd_core_not_found" : "mini_cmd_not_found";
+        showCmdLine(tr(key), "neg", context);
+        return false;
+    }
+    if (path === "/api/core/switch") followSwitch(body, context);
+    else if (path === "/api/core/reconnect") {
+        var detail = context.action + " " + context.target + " · " + tr("mini_cmd_wait_core");
+        showCmdLine(tr("mini_cmd_sent"), "pos", { detail, until: coresRead([body.core]) });
+    } else showCmdLine(tr("mini_cmd_sent"), "pos", context);
+    return true;
+}
