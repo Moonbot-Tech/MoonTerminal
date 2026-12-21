@@ -26,6 +26,7 @@ import { addBackStop, bindChrome, defineTab, onPageVisibility, onTabChange, onVi
 import { STRATEGIES_TAB } from "./tabs/strategies.js";
 import { TRADES_TAB } from "./tabs/trades.js";
 import { stampLegacyLayers } from "./trade/prefs.js";
+import { syncInlineFeedback } from "./ui/cmd-line.js";
 import { syncHeaderHeight } from "./ui/header.js";
 import { bindSheetDrag, closeSheet, onSheetReset, onSheetToggle, sheetOpen } from "./ui/sheet.js";
 import { setRetry } from "./ui/state.js";
@@ -81,6 +82,7 @@ onTabChange(dropCoreDetail);
 onTabChange(syncDetectsTicker);
 onTabChange(syncCoinView);
 onTabChange(syncDealsSwitch);
+onTabChange(syncInlineFeedback);
 // The page shown or hidden: every poll of a hidden page stops, and resumes when it shows.
 onPageVisibility(syncLiveSheet);
 onPageVisibility(syncCoinView);

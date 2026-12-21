@@ -339,6 +339,7 @@ export function initChartTab(settings) {
         paintBusy: paintTradeBusy,
         disarm: disarmTrade,
         paintPanel: paintTradePanel,
+        checkingShown: () => !!sections.chart.querySelector("[data-trade-checking]")?.getClientRects().length,
         reread: refreshChartMarket
     });
     setTradeBarHost({

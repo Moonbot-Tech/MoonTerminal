@@ -13,6 +13,7 @@ import { haptic, hapticImpact, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
 import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName } from "../../trade/market.js";
 import { marketChecking, priceText, sendChartWrite, sendPanic, tradeBusy, tradeReady } from "../../trade/order.js";
+import { syncInlineFeedback } from "../../ui/cmd-line.js";
 import { activeTab, chartLayers, chartSizeSel, chartSizes, chartStop, chartView } from "../../trade/prefs.js";
 import { orderTake } from "../../trade/presets.js";
 import { button, chartIcon } from "../../ui/button.js";
@@ -198,6 +199,8 @@ export function paintPosition() {
 }
 
 let chartNotesList = null;
+// A transient toast can hide or uncover the chart notice independently of navigation.
+const notesSize = typeof ResizeObserver === "function" ? new ResizeObserver(syncInlineFeedback) : null;
 let chartPositionBox = null;
 let chartMinBox = null;
 let sending = null;
@@ -223,6 +226,7 @@ export function paintTradeBusy() {
     if (tradeBusy) closeChartDrawer();
     if (sending) sending.hidden = !tradeBusy;
     setToastBusy(tradeBusy);
+    syncInlineFeedback();
 }
 
 /** Clear gestures without painting when a new market mounts its own buttons. */
@@ -447,6 +451,8 @@ export function mountTradeStage(view) {
     tradeStage.append(view.root.querySelector(".coin-watch-note"), view.root.querySelector(".chart-provenance"));
     var notes = tradeStage.appendChild(el("div", "chart-notes"));
     chartNotesList = notes.appendChild(el("div", "chart-notes-list"));
+    notesSize?.disconnect();
+    notesSize?.observe(chartNotesList);
     sending = notes.appendChild(el("div", "trade-note trade-sending", tr("mini_trade_sending")));
     sending.setAttribute("role", "status");
     var toast = notes.appendChild(el("div", "trade-toast"));

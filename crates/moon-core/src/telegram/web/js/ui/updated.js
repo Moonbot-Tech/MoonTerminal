@@ -16,7 +16,7 @@ let reading = false;
 let failed = false;
 let updatedTimer = null;
 
-/** Discard a period's stamp when the pane no longer holds the matching snapshot. */
+/** Discard a pane's stamp when it no longer holds the matching snapshot. */
 export function selectClock(key, name, hasSnapshot = true) {
     if (!hasSnapshot) lastOk.delete(key);
     pane = key;

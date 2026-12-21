@@ -142,7 +142,8 @@ function selectPaneClock(name) {
         selectClock(name + ":" + key, caption + " · " + label, !!hasData[name]);
     } else {
         if (name === "orders" || name === "trades") caption += " · " + tr(name === "orders" ? "mini_deals_open" : "mini_deals_closed");
-        selectClock(name, caption);
+        // Chart owns its market and tick reads. Other panes can only date a held snapshot.
+        selectClock(name, caption, !!tabSpecs[name].load || !!hasData[name]);
     }
 }
 

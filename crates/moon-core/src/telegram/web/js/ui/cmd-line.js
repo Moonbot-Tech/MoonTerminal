@@ -5,6 +5,7 @@
 // Pass its context to commandResult or orderNotice(partial/gone/denied/changed/old, context, age).
 // For custom lines pass {detail, action, target, token, identity, kind}, and optionally
 // {until(pane, data)} to keep a line until a matching fresh read. A true result removes it.
+// An inline() predicate parks the same pending line while its original notice is visible.
 // reportRead is for successful snapshots only. showScreenStatus has its own four-second timer.
 
 import { el } from "../core/dom.js";
@@ -50,13 +51,26 @@ if (typeof ResizeObserver === "function") {
 /** Never put a delayed answer into a replacement sheet, even for the same market. */
 function place(line) {
     var { node, text, context } = line;
+    if (!sheetOpen && context.inline?.()) {
+        node.remove();
+        return;
+    }
     var slot = sheetOpen && context.token === sheetToken && sheet.querySelector(".sheet-outcomes");
     if (slot && slot.dataset[context.kind] !== context.identity) slot = null;
-    var late = !slot && context.action && context.target && (sheetOpen || context.token != null);
+    var late = !slot && context.action && context.target && (sheetOpen || context.token != null || context.inline);
     node.textContent = late ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
     (slot || stack).appendChild(node);
     reveal(slot || stack, true);
+}
+
+/** Only reparent on a visibility change, preserving scroll when a panel repaints. */
+export function syncInlineFeedback() {
+    for (var line of lines) {
+        if (!line.context.inline || sheetOpen) continue;
+        var needsStack = !line.context.inline();
+        if (line.node.isConnected !== needsStack) place(line);
+    }
 }
 
 onSheetToggle(function () {
