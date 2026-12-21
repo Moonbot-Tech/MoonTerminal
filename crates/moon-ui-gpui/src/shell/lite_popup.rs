@@ -47,7 +47,11 @@ pub(crate) fn popup_width(viewport: f32, cx: &App) -> f32 {
 
 /// Stack the preview when preserving its width would leave no room for a readable label.
 fn stack_preview(inner: f32, cx: &App) -> bool {
-    inner < design::font_w(cx, HALF_W)
+    inner
+        < f32::from(design::font_w_px(
+            cx,
+            CHECK_W + PREVIEW_W + 4. * COL_GAP + 44.,
+        ))
 }
 
 /// In Full, start editing from every visible control and the complete button strips.

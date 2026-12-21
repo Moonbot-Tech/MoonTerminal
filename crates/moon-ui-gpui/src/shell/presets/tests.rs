@@ -131,6 +131,20 @@ fn picker_upgrade_preserves_unmoved_splits() {
 /// Returning from two built-ins must restore both inheritance and explicit Full overrides.
 #[test]
 fn picker_upgrade_lite_round_trip() {
+    // The full Shell needs a live backend. Pin the two handoffs into the tested layout writer.
+    let apply = include_str!("../presets.rs")
+        .split_once("fn apply(")
+        .expect("preset application")
+        .1
+        .split_once("for glue in GLUES")
+        .expect("section dispatch")
+        .0;
+    assert!(apply.contains("self.inherit_lite =") && apply.contains("sections::lite::inherits("));
+    let glue = include_str!("sections/lite.rs")
+        .split_once("fn apply(")
+        .expect("Lite adapter")
+        .1;
+    assert!(glue.contains("restore(&mut b.layout, &cx.group, lite, cx.inherit_lite)"));
     let group = "GROUP_A";
     let mode = PresetMode::Manual;
     for (explicit, legacy) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -1053,8 +1067,8 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
 /// First-run selection and remembered edits live in presets, never an old layout-wide Lite seed.
 #[test]
 fn first_run_round_trip_preserves_moonbot_edits_and_full_auto_trade_row() {
-    use moon_core::config::presets::sections::lite::LiteSectionPayload;
     use moon_core::config::presets::BUILTIN_FULL_AUTO;
+    use moon_core::config::presets::sections::lite::LiteSectionPayload;
     let group = "GROUP_A";
     let (mut state, _, _) = boot_state(
         LoadResult::Absent,
