@@ -76,6 +76,7 @@ function tradeSentLine(data) {
 // `paintBusy()` the buttons' busy state, `disarm()` an armed side button, `paintPanel()` the
 // bar, `reread()` the market. This module never imports that view.
 let orderView = {
+    closeDrawer: function () {},
     paintBusy: function () {},
     disarm: function () {},
     paintPanel: function () {},
@@ -87,16 +88,34 @@ export function setOrderView(view) {
     orderView = view;
 }
 
-/** Show a write's outcome: a haptic and the host's report, or the refusal; then read again. */
-function tradeDone(res, minimum) {
+/** Freeze the displayed source before another market can replace the mounted view. */
+function writeSource(target) {
+    var key = target.core + "|" + target.market;
+    var d = viewLive && viewLive.data;
+    var own = key === chartActive;
+    var position = d && Array.isArray(d.positions) && d.positions.find(function (p) { return Number(p.core) === target.core; });
+    var name = (own && d && d.chart_core && d.chart_core.name) || (position && position.core_name)
+        || (own && chartMarket && chartMarket.core) || target.core;
+    var market = d && d.market_display || target.market;
+    return { key: key, label: market + " · " + name, minimum: own && chartMarket ? chartMarket.min_order_usd : null };
+}
+
+/** A receipt outside its chart must identify the original market and core. */
+function outcome(source, line, tone) {
+    orderView.closeDrawer();
+    tradeSay(current === "chart" && chartActive === source.key ? line : source.label + " · " + line, tone);
+}
+
+/** Show a write's outcome and read again without changing the host's receipt. */
+function tradeDone(res, source) {
     tradeBusy = false;
     orderView.paintBusy();
     if (res.ok && res.data && res.data.ok === true) {
         haptic("success");
-        tradeSay(tradeSentLine(res.data), "pos");
+        outcome(source, tradeSentLine(res.data), "pos");
     } else {
         haptic("error");
-        tradeSay(tradeRefusal(res, minimum), "neg");
+        outcome(source, tradeRefusal(res, source.minimum), "neg");
     }
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -115,9 +134,7 @@ export function sendChartWrite(path, body) {
         tradeSay(tr("mini_trade_not_sent"), "neg");
         return;
     }
-    var key = body.core + "|" + body.market;
-    // Keep the displayed minimum with the request even if another tab opens before the reply.
-    var minimum = key === chartActive ? chartMarket.min_order_usd : null;
+    var source = writeSource(body);
     tradeBusy = true;
     // Every order needs its own hold: a button disabled under the finger may never see the
     // finger lift, and must not stay armed for the next tap.
@@ -131,8 +148,8 @@ export function sendChartWrite(path, body) {
     // A write must not wait behind a background read.
     cancelPending();
     api(path, wire, true).then(function (res) {
-        if (commandUnresolved(res)) startIntentCheck(key, body.intent, minimum);
-        else tradeDone(res, minimum);
+        if (commandUnresolved(res)) startIntentCheck(source, body.intent);
+        else tradeDone(res, source);
     });
 }
 
@@ -153,16 +170,16 @@ export function marketChecking() {
     });
 }
 
-/** Lock `key`'s trading and ask the host about `intent` until it answers or time runs out. */
-function startIntentCheck(key, intent, minimum) {
-    var check = { minimum: minimum, key: key, intent: intent, started: Date.now(), timer: null, deadline: null };
-    tradeChecks[key] = check;
+/** Keep the same source through every check of the write's intent. */
+function startIntentCheck(source, intent) {
+    var check = { source: source, key: source.key, intent: intent, started: Date.now(), timer: null, deadline: null };
+    tradeChecks[check.key] = check;
     tradeBusy = false;
     check.timer = setTimeout(function () { pollIntent(check); }, INTENT_POLL_MS);
     // The last word even if the checks themselves never come back.
     check.deadline = setTimeout(function () { endIntentCheck(check, tr("mini_trade_unknown_check"), false); }, INTENT_WAIT_MS);
     // The active chart already displays a persistent checking status.
-    if (current !== "chart" || !marketChecking()) tradeSay(tr("mini_trade_checking"), "warn");
+    if (current !== "chart" || !marketChecking()) outcome(source, tr("mini_trade_checking"), "warn");
     orderView.paintPanel();
 }
 
@@ -176,7 +193,7 @@ function pollIntent(check) {
         var age = Date.now() - check.started;
         if (d && d.state === "done" && d.result && typeof d.result === "object") {
             var ok = d.result.ok === true;
-            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.minimum), ok);
+            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.source.minimum), ok);
             return;
         }
         if (d && d.state === "absent" && age >= INTENT_ABSENT_AFTER_MS) {
@@ -199,7 +216,7 @@ function endIntentCheck(check, line, ok) {
     delete tradeChecks[check.key];
     if (ok) haptic("success");
     else haptic("error");
-    tradeSay(line, ok ? "pos" : "neg");
+    outcome(check.source, line, ok ? "pos" : "neg");
     orderView.paintPanel();
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -235,5 +252,8 @@ export function sendPanic(target) {
     orderView.disarm();
     orderView.paintBusy();
     cancelPending();
-    api("/api/panic", { core: target.core, market: target.market, on: true }, true).then(tradeDone);
+    var source = writeSource(target);
+    api("/api/panic", { core: target.core, market: target.market, on: true }, true).then(function (res) {
+        tradeDone(res, source);
+    });
 }

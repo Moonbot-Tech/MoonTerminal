@@ -121,7 +121,7 @@ export const bookMethods = {
         var space = labs.length * (labelH + 1);
         var bottom = Math.max(1 + space, plotH - 1 - Math.max(0, (this.captionBottom || 0) - this.volH - 18));
         var start = Math.min(bottom - space, Math.max(1, (this.captionTop || 0) + 1));
-        relaxLabels(labs, labelH + 1, start, bottom);
+        relaxLabels(labs, labelH + 1, start, bottom, this.captionGap);
         g.textAlign = "left";
         g.textBaseline = "middle";
         for (i = 0; i < labs.length; i++) {

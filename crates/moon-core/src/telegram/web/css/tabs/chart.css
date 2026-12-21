@@ -45,8 +45,10 @@ body:has(.chart-screen:not([hidden])) #fullscreen-status:not(:empty) {
 
 /* A delayed window reply must yield to the price under the finger and the entire receipt. */
 body:has(.chart-screen:not([hidden]) :is(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking,
-    .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))) .app-header,
+    .trade-unavailable, .trade-note.neg, .coin-watch-note:not([hidden]), .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))) .app-header,
+body:has(.chart-screen:not([hidden])):has(#sheet:not([hidden]) .chart-more-grid) .app-header,
 body:has(.chart-screen:not([hidden])):has(.cmd-status:not(:empty)) .chart-notes .trade-note[title],
+.trade-stage:has(.chart-wrap[data-preview]:not([data-preview=""]), .trade-sending:not([hidden]), .trade-toast:not([hidden])) .coin-drawer,
 body:has(.chart-screen:not([hidden])) .app-header-row,
 body:has(.chart-screen:not([hidden])) .nav-label,
 .chart-screen .coin-view > .sheet-head,
@@ -277,7 +279,17 @@ section.chart-screen:not([hidden]) {
     margin-right: 0;
 }
 
+.chart-screen .live-tag:is(.stale, .connecting) {
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: var(--sp-1-5);
+    padding: 0 var(--sp-1);
+    color: var(--sub);
+    font-size: var(--fs-micro);
+}
+
 .chart-screen .live-tag.stale {
+    border-color: currentColor;
     color: var(--warn);
 }
 
@@ -341,50 +353,43 @@ section.chart-screen:not([hidden]) {
     display: none;
 }
 
-/* A long balance with a precise price may use both halves of the same 44px band. */
+/* Wrap the account only when its measured content cannot share the price line. */
+.chart-quote {
+    display: flex;
+    align-items: center;
+    gap: 0 var(--sp-1);
+    min-width: 0;
+}
+
+.coin-view .chart-quote {
+    flex: 1;
+    flex-wrap: wrap;
+    container-type: inline-size;
+}
+
+.coin-view .chart-core {
+    max-width: 100%;
+    gap: var(--sp-1);
+    font-size: min(var(--fs-mini), 6cqw);
+}
+
+.coin-view .coin-modes {
+    grid-template-columns: repeat(4, var(--chart-target));
+}
+
+.coin-view .coin-modes .chart-chip {
+    min-width: var(--chart-target);
+}
+
+.coin-view .chart-quote:has(.stale.live-tag) .coin-price {
+    font-size: min(var(--fs-label), 6cqw);
+}
+
+.coin-view .chart-quote .live-tag:is(.stale, .connecting) {
+    font-size: min(var(--fs-micro), 5cqw);
+}
+
 @container (max-width: 440px) {
-    .coin-view .coin-hero {
-        display: grid;
-        grid-template-columns: auto auto minmax(0, 1fr) auto;
-        grid-template-rows: repeat(2, 1fr);
-        row-gap: 0;
-        column-gap: var(--sp-1);
-    }
-
-    .coin-view .coin-price, .coin-view .live-tag {
-        grid-row: 1 / 3;
-    }
-
-    .coin-view .coin-modes {
-        grid-area: 1 / 4 / 3 / 5;
-    }
-
-    .coin-view .chart-core {
-        grid-area: 1 / 3 / 3 / 4;
-        gap: var(--sp-1);
-    }
-
-    .coin-view .coin-hero:has(.connecting) :is(.chart-core, .live-tag) {
-        font-size: min(var(--fs-mini), 2.45vw);
-    }
-
-    .coin-view .coin-hero:has(.chart-core.wide) .chart-core {
-        grid-area: 2 / 1 / 3 / 4;
-        justify-content: flex-start;
-    }
-
-    .coin-view .coin-hero:has(.chart-core.wide) :is(.live-tag, .coin-price) {
-        grid-row: 1;
-    }
-
-    .coin-view .coin-hero:has(.live-tag.stale) .chart-core {
-        grid-area: 1 / 3 / 3 / 4;
-    }
-
-    .coin-view .coin-hero:has(.live-tag.stale) :is(.live-tag, .coin-price) {
-        grid-row: 1 / 3;
-    }
-
     .chart-status .trade-position {
         font-size: min(var(--fs-mini), 2.85vw);
     }
@@ -440,14 +445,21 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
     max-width: 100%;
 }
 
-.chart-notes .trade-note[title] {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+@container (height < 320px) {
+    .chart-notes .trade-note[title] {
+        font-size: var(--fs-micro);
+        line-height: 1.15;
+        padding: var(--sp-1);
+    }
+
+    /* Large still needs five complete targets just above the paired layout. */
+    .rows-aside .trade-actions {
+        --chart-tap: var(--chart-target);
+    }
 }
 
 .trade-stage:has(.chart-state) .chart-notes .trade-note[title],
-.trade-stage:has(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking) .coin-watch-note,
+.trade-stage:has(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking, .trade-unavailable, .trade-note.neg) .coin-watch-note,
 .trade-stage:has(.chart-wrap[data-preview]:not([data-preview=""])) :is(.coin-watch-note, .trade-note[title]),
 .trade-stage:has(.coin-watch-note:not([hidden])) .chart-notes .trade-note[title],
 .chart-notes:has(.trade-sending:not([hidden])) :is(.trade-toast, .chart-notes-list),
@@ -477,12 +489,12 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
     padding: 0;
     text-align: center;
     font-size: var(--fs-small);
-    background: transparent;
+    background: var(--page);
     border: 0;
 }
 
 .trade-stage .chart-provenance {
-    background: color-mix(in srgb, var(--page) 90%, transparent);
+    background: var(--page);
     bottom: calc(var(--plot-footer, 18px) + var(--sp-1));
     font-size: var(--fs-micro);
     padding: 0;
@@ -670,6 +682,17 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
     overflow: hidden;
 }
 
+.positions-row .coin-core-name {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+}
+
+.positions-row .coin-core-name span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .coin-drawer .coin-core-pnl {
     flex: none;
     white-space: nowrap;
@@ -723,7 +746,7 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
 
 @container (max-width: 230px) {
     .coin-drawer :is(.coin-core-name, .coin-core-pnl, .coin-here-title h2, .coin-drawer-head h2.grow) {
-        font-size: min(var(--fs-mini), 7cqw);
+        font-size: min(var(--fs-mini), 6.6cqw);
     }
 
     .coin-drawer :is(.coin-here-title, .coin-core-row, .coin-drawer-head h2.grow) {

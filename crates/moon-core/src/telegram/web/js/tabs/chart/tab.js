@@ -28,7 +28,7 @@ import { markUpdated } from "../../ui/updated.js";
 import { setMarketOpener } from "../market-link.js";
 import { sections, selectTab, syncBackButton } from "../shell.js";
 import { dropChartDetects, mountChartDetects, syncChartDetects } from "./detects.js";
-import { closeChartDrawer, mountChartDrawer, paintPositionsPanel, resetChartDrawer } from "./drawer.js";
+import { closeChartDrawer, denyChartDrawer, mountChartDrawer, paintPositionsPanel, resetChartDrawer } from "./drawer.js";
 import { openChartMore } from "./more.js";
 import { openMarketPicker } from "./picker.js";
 import { chartLiveButton, disarmTrade, mountTradeStage, onLineMove, onTradeTap, paintChartCore, paintChartNotes, paintPosition, paintSideButtons, paintTradeBusy, previewLabel, releaseArm, tradeArm } from "./stage.js";
@@ -258,11 +258,19 @@ export function paintChart() {
                 for (i = 0; i < list.length; i++) if (list[i].id === t.c && finiteNumber(list[i].ping_ms)) return list[i].ping_ms;
                 return null;
             },
+            feedback: header,
             onPlotWidth: function (width) {
-                header.style.setProperty("--chart-plot-width", width + "px");
+                if (width == null) header.style.removeProperty("--chart-plot-width");
+                else header.style.setProperty("--chart-plot-width", width + "px");
             },
-            onData: function () {
-                var core = viewLive.data.chart_core;
+            onDenied: function () {
+                denyChartDrawer();
+                if (document.querySelector(".chart-more-grid")) closeSheet();
+                paintChartCore();
+                paintPosition();
+            },
+            onData: function (d) {
+                var core = d.chart_core;
                 if (core && core.name && marketCoreNames.get(t.c) !== core.name) {
                     marketCoreNames.set(t.c, core.name);
                     marketTabsBox.querySelectorAll(".market-tab-core").forEach(function (label) {
@@ -312,6 +320,7 @@ export function initChartTab(settings) {
     window.addEventListener("resize", function () { placeChartRows(); });
     setMarketOpener(openChartMarket);
     setOrderView({
+        closeDrawer: closeChartDrawer,
         paintBusy: paintTradeBusy,
         disarm: disarmTrade,
         paintPanel: paintTradePanel,
@@ -378,12 +387,15 @@ function placeChartRows(rebuilt) {
             marketTabsBox.after(r.min, r.ping);
         } else {
             r.stage.before(r.hero, r.status);
-            r.hero.append(r.ping, r.core, r.modes);
+            r.hero.querySelector(".chart-quote").appendChild(r.core);
+            r.hero.append(r.ping, r.modes);
             r.status.append(r.details, r.min);
         }
     }
-    if (!aside) placeMarketStrip(rebuilt || moved);
-    else if (moved || (revealSideMarket && chartMarket)) {
+    if (!aside) {
+        revealSideMarket = false;
+        placeMarketStrip(rebuilt || moved);
+    } else if (moved || (revealSideMarket && chartMarket)) {
         revealSideMarket = false;
         // Position and Join/Split arrive after the initial paint. Reveal once after layout.
         requestAnimationFrame(function () {

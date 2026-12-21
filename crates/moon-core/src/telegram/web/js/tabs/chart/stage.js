@@ -18,6 +18,7 @@ import { activeTab, chartLayers, chartSizeSel, chartSizes, chartStop, chartView 
 import { orderTake } from "../../trade/presets.js";
 import { button, chartIcon } from "../../ui/button.js";
 import { setToastBox, tradeSay } from "../../ui/toast.js";
+import { closeChartDrawer } from "./drawer.js";
 
 // Cancel Buy and Panic Sell fire only after this hold.
 const DANGER_HOLD_MS = 600;
@@ -111,8 +112,6 @@ export function paintChartCore() {
     clear(box);
     box.hidden = !name;
     box.classList.toggle("stale", stale);
-    // Reserve the numeric pair first. Only the name can be shortened.
-    box.classList.toggle("wide", !chartViewOnly() && free.length + total.length > 12);
     box.appendChild(el("span", "chart-core-name", name));
     if (chartViewOnly()) {
         box.title = name;
@@ -221,6 +220,7 @@ export function paintTradeBusy() {
         paintArm();
     }
     if (tradePanelBox) tradePanelBox.classList.toggle("busy", tradeBusy);
+    if (tradeBusy) closeChartDrawer();
     if (sending) sending.hidden = !tradeBusy;
     if (tradeBusy && tradeStage) tradeStage.querySelector(".trade-toast").hidden = true;
 }
@@ -243,6 +243,7 @@ export function disarmTrade() {
 
 /** Light the armed side button and tell assistive tech which one is armed. */
 function paintArm() {
+    if (tradeArm) closeChartDrawer();
     Object.keys(tradeButtons).forEach(function (k) {
         if (!tradeButtons[k]) return;
         tradeButtons[k].classList.toggle("armed", tradeArm === k);
@@ -259,11 +260,12 @@ function paintArm() {
 export function paintSideButtons() {
     if (!tradeButtons.long) return;
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
-    var fut = !!(m && m.futures);
+    var tab = activeTab();
+    var fut = m ? m.futures : !!(tab && tab.f);
     var watch = chartViewOnly();
     var held = !!(m && m.position && m.position.qty);
     tradeButtons.long.hidden = watch || !fut;
-    tradeButtons.short.hidden = watch || !(fut && m.short_allowed !== false);
+    tradeButtons.short.hidden = watch || !(fut && (!m || m.short_allowed !== false));
     tradeButtons.buy.hidden = watch || fut;
     tradeButtons.take.hidden = watch;
     tradeButtons.join.hidden = watch || !held || !chartLayers.joinSplit;
@@ -430,7 +432,10 @@ export function mountTradeStage(view) {
     chartCoreBox = el("span", "chart-core");
     chartCoreBox.hidden = true;
     var hero = view.root.querySelector(".coin-hero");
-    hero.appendChild(chartCoreBox);
+    // The browser wraps the account as a unit using the actual price, badge and balance widths.
+    var quote = el("div", "chart-quote");
+    hero.prepend(quote);
+    quote.append(hero.querySelector(".coin-price"), hero.querySelector(".live-tag"), chartCoreBox);
     // The session remains pinned when the position and its actions move into the scroll area.
     var status = el("div", "chart-status");
     status.appendChild(hero.querySelector(".trade-session"));

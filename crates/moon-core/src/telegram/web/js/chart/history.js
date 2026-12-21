@@ -9,14 +9,15 @@ import { HISTORY_PENDING_MS, HISTORY_RETRY_MS } from "./constants.js";
 
 /** A new timeframe starts without a cursor, an outstanding fill or a known cache floor. */
 export function candlePager() {
-    return { before: null, due: 0, empty: false, exhausted: false };
+    return { before: null, due: 0, failures: 0, empty: false, exhausted: false };
 }
 
-/** Retry the same pending window. Cross a completed empty day only on another explicit pan. */
+/** Keep pending fills, suspending failed ones while following Live. Pan to cross an empty day. */
 export function wantPage(live, chart, width, now, moved) {
     var page = live.page;
     if (!width || !chart || !live.data || live.historyBusy || live.stopped || page.exhausted || Date.now() < page.due) return null;
     var oldest = live.candles.length ? live.candles[0][0] : Math.floor(now / width) * width;
+    if (page.failures && chart.follow) return null;
     if (page.empty && (!moved || chart.follow || chart.view.from >= oldest)) return null;
     if (chart.view.from >= oldest && page.before == null) return null;
     return page.before == null ? oldest : page.before;
@@ -26,9 +27,12 @@ export function wantPage(live, chart, width, now, moved) {
 export function receivePage(live, mode, before, res) {
     var page = live.page;
     if (!res.ok || !res.data || res.data.tf_ms !== mode.tf) {
+        page.failures += 1;
+        page.exhausted = res.status === 401 || res.status === 403 || page.failures >= 3;
         page.due = Date.now() + HISTORY_RETRY_MS;
         return false;
     }
+    page.failures = 0;
     var bars = candleList(res.data.candles).filter(function (bar) { return bar[0] < before; });
     page.empty = !res.data.pending && !bars.length;
     page.before = res.data.pending ? before : page.empty ? before - mode.maxSpan : null;

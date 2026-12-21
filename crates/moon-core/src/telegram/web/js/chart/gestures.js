@@ -332,7 +332,7 @@ export const gesturesMethods = {
                 tradeTap = null;
                 dropPreview();
                 var p = rel(e);
-                if (!tapped || picked.out || !shown || !self.orderZone(p.x, p.y)) return;
+                if (!tapped || picked.out || !shown || !shown.visible || !self.orderZone(p.x, p.y)) return;
                 if (picked.direct && self.opts.spotSingle && !self.opts.spotSingle()) {
                     // A spot order wants a double tap: the first one only remembers the row.
                     if (!(bookTap && Date.now() - bookTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(p.y - bookTap.y) <= CHART_DOUBLE_TAP_PX)) {

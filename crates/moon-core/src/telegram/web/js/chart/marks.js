@@ -41,9 +41,21 @@ export function tickRadius(q) {
 
 // Spread labels apart on one axis: each item wants its centre at `want`, `h` tall. Overlapping
 // neighbours merge into a block centred on their wanted positions; a block stays inside
-// [minY, maxY]. Sets `y` (the centre) on every item, keeps their order, returns them sorted.
-export function relaxLabels(items, h, minY, maxY) {
+// [minY, maxY], clear of an optional reserved band. Sets the centres and returns sorted items.
+export function relaxLabels(items, h, minY, maxY, reserved) {
     items.sort(function (a, b) { return a.want - b.want; });
+    if (reserved && reserved.bottom > minY && reserved.top < maxY) {
+        // Keep order, moving only as many labels across the occupied band as capacity requires.
+        var above = Math.max(0, Math.floor((reserved.top - minY) / h));
+        var below = Math.max(0, Math.floor((maxY - reserved.bottom) / h));
+        var mid = (reserved.top + reserved.bottom) / 2;
+        var split = 0;
+        while (split < items.length && items[split].want < mid) split++;
+        split = Math.max(items.length - below, Math.min(above, split));
+        relaxLabels(items.slice(0, split), h, minY, reserved.top);
+        relaxLabels(items.slice(split), h, reserved.bottom, maxY);
+        return items;
+    }
     var blocks = [];
     var i;
     for (i = 0; i < items.length; i++) {

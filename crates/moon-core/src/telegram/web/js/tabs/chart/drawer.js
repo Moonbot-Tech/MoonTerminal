@@ -2,7 +2,7 @@
 //
 // Owns: whether it is open, what it shows, and its nodes.
 // Exports: mountChartDrawer, toggleChartDrawer, closeChartDrawer, resetChartDrawer,
-//   paintPositionsPanel, chartDrawerShown.
+//   paintPositionsPanel, chartDrawerShown, denyChartDrawer.
 // Must not: open a market itself: market-link.js does.
 
 import { api } from "../../core/api.js";
@@ -105,7 +105,8 @@ export function paintPositionsPanel() {
         }
         var name = (o.coin || o.market) + " · " + (o.core_name || String(core));
         var summary = [sideLabel(o.side), o.change_text].filter(Boolean).join(" · ");
-        row.appendChild(el("span", "coin-core-name", name));
+        var identity = row.appendChild(el("span", "coin-core-name"));
+        identity.append(el("span", "", o.coin || o.market), el("span", "", o.core_name || String(core)));
         row.appendChild(el("span", "coin-core-pnl num " + signClass(o.change_pct), summary));
         row.title = [name, summary, o.volume_text, o.entry_text, o.pnl_text].filter(Boolean).join(" · ");
         row.appendChild(el("span", "drawer-detail", row.title));
@@ -113,6 +114,15 @@ export function paintPositionsPanel() {
     });
 }
 
+/** Drop the account rows and invalidate outstanding reads when access is revoked. */
+export function denyChartDrawer() {
+    positionsSeq += 1;
+    closeChartDrawer();
+    if (chartPositionsBox) clear(chartPositionsBox);
+    chartDrawer = null;
+}
+
+/** Release the panel and return Back to the chart. */
 export function closeChartDrawer() {
     if (!chartDrawerOpen) return;
     chartDrawerOpen = false;

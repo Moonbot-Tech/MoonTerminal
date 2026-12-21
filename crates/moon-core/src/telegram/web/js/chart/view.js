@@ -298,7 +298,8 @@ export const viewMethods = {
             this.putY(mid - width / 2, mid + width / 2, moved);
             return;
         }
-        if (pct === 0 && this.opts.shortVolume && !this.opts.live && !ts.length && finiteNumber(ref) && ref > 0) {
+        if (pct === 0 && this.opts.shortVolume && !this.opts.live && !ts.length && finiteNumber(ref) && ref > 0
+            && !this.visibleCandles().length && !this.shownHistory().bars.length) {
             var radius = ref * LIVE_SCALE_SHARE / 2;
             var bottom = ref - radius;
             var top = ref + radius;

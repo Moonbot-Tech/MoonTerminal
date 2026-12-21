@@ -92,7 +92,9 @@ export const drawMethods = {
             else if (ts.length) nowPrice = ts[ts.length - 1][1];
         }
         // Measure at the drawing precision so small-price tags stay inside narrow canvases.
-        var font = chartText(color, plotH, levels.length + (nowPrice != null ? 1 : 0));
+        var cursor = !this.preview && this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
+        var activeY = this.preview ? Y(this.preview.price) : cursor ? cursor.y : null;
+        var font = chartText(color, plotH, levels.length + (nowPrice != null ? 1 : 0) + (activeY == null ? 0 : 1));
         var tagH = font.tagH;
         var axisW = CHART_AXIS_W;
         g.font = "600 " + font.micro + " " + mono;
@@ -158,7 +160,12 @@ export const drawMethods = {
         }
         for (i = 0; i < levels.length; i++) addTag(levels[i].price, levels[i]);
         if (nowPrice != null) addTag(nowPrice, null);
-        relaxLabels(axisTags, tagH, 0, plotH);
+        var reserved = null;
+        if (activeY != null) {
+            var tagTop = Math.max(0, Math.min(activeY - tagH / 2, plotH - tagH));
+            reserved = { top: tagTop, bottom: tagTop + tagH };
+        }
+        relaxLabels(axisTags, tagH, 0, plotH, reserved);
         var rows = gridRows(look, v.lo, v.hi, plotH, dp);
         var lastRowLabel = -Infinity;
         // Where the grid's lines are drawn, in CSS px, for the preview harness: a static grid's
@@ -174,7 +181,8 @@ export const drawMethods = {
             g.lineTo(plotW, gridAt(gy));
             g.stroke();
             g.globalAlpha = 1;
-            var busyRow = Math.abs(gy - lastRowLabel) < tagH - 4;
+            var busyRow = Math.abs(gy - lastRowLabel) < tagH - 4 ||
+                (reserved && gy + tagH / 2 > reserved.top && gy - tagH / 2 < reserved.bottom);
             var k;
             for (k = 0; k < axisTags.length; k++) if (Math.abs(axisTags[k].y - gy) < tagH - 2) busyRow = true;
             if (busyRow) continue;
@@ -195,7 +203,6 @@ export const drawMethods = {
         // Centre the captions in the 18 px time strip. A bitmap may round up from
         // a fractional CSS height, so leave a pixel below even the largest font.
         var timeY = H - 9;
-        var cursor = this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
         if (cursor && cursor.x < plotW) {
             var x = Math.max(0, cursor.x);
             var time = v.from + x / plotW * span;
@@ -716,7 +723,9 @@ export const drawMethods = {
         var tagH = font.tagH;
         var p = this.preview;
         var y = Y(p.price);
-        if (y < 0 || y > plotH) return;
+        // Release may use only a price actually painted in this frame.
+        p.visible = y >= 0 && y <= plotH;
+        if (!p.visible) return;
         // In the colour of the line the order becomes: a placed entry of that side (a plain
         // limit, no buy condition), or the exit.
         var tone = color(p.side === "short" ? "--short-placed" : p.side === "take" ? "--take" : "--entry-placed");

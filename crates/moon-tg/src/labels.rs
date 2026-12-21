@@ -590,7 +590,6 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_trade_unknown_check",
     "mini_trade_market_unavailable",
     "mini_trade_sent",
-    "mini_refusal_below_minimum",
     "mini_refusal_below_minimum_inline",
     "mini_refusal_short_on_spot",
     "mini_refusal_quote_mismatch",
