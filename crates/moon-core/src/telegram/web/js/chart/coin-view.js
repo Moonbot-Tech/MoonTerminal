@@ -77,6 +77,7 @@ function coinLevels(levels, ownCore) {
             core: String(l.core),
             // The order a line belongs to, when the chat may move it; null otherwise.
             uid: typeof l.uid === "string" && /^[0-9]+$/.test(l.uid) ? l.uid : null,
+            coreName: l.core_name,
             // The host offers this line for dragging (an unfilled entry, a take or a stop it can
             // move).
             // A trailing target is the core's own: it is never dragged.

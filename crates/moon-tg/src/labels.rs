@@ -322,6 +322,8 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_panic_changed",
     "mini_orders_old",
     "mini_cmd_cancel_order",
+    "mini_cmd_move_order",
+    "mini_cmd_below_minimum",
     "mini_tab_cores",
     "mini_tab_settings",
     "mini_settings_err_cores",

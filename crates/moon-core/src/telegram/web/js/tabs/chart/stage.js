@@ -85,7 +85,7 @@ export function onLineMove(level, price) {
     var t = activeTab();
     if (!t) return;
     // `market` keys the lock to that core's own market; it is not sent.
-    sendChartWrite("/api/chart/move", { core: core, uid: level.uid, line: level.kind, price: text, market: t.m });
+    sendChartWrite("/api/chart/move", { core: core, uid: level.uid, line: level.kind, price: text, market: t.m }, level.coreName);
 }
 
 /**
