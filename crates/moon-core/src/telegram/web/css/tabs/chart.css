@@ -19,7 +19,7 @@ body:has(.chart-screen:not([hidden])) {
     }
 }
 
-body:has(.chart-screen:not([hidden])) .cstack {
+body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     position: fixed;
     inset: calc(var(--inset-top) + 4 * var(--chart-tap)) auto auto var(--inset-left);
     width: var(--chart-plot-width, calc(100% - var(--inset-left) - var(--inset-right)));
@@ -29,22 +29,22 @@ body:has(.chart-screen:not([hidden])) .cstack {
     z-index: 3;
 }
 
-body:has(.chart-screen.watch-only:not(.rows-aside, [hidden])) .cstack {
+body:has(.chart-screen.watch-only:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     top: calc(var(--inset-top) + 2 * var(--chart-tap));
 }
 
-body:has(.chart-screen.rows-aside:not([hidden])) .cstack {
+body:has(.chart-screen.rows-aside:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     top: calc(var(--inset-top) + var(--chart-tap));
     left: calc(var(--inset-left) + var(--chart-side));
 }
 
-body:has(.chart-screen:not([hidden])) .cstack .cmd-status:not(:empty) {
+body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty) {
     width: fit-content;
     color: var(--ink);
     overflow-wrap: anywhere;
 }
 
-body:has(.chart-screen:not([hidden])) .cstack #fullscreen-status:not(:empty) {
+body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack #fullscreen-status:not(:empty) {
     color: var(--neg);
     border-color: currentColor;
 }

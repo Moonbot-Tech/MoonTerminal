@@ -3231,7 +3231,66 @@ async function shellTrade(p, t) {
         throw new Error("Denied Chart kept its last clock");
 }
 
+/** Two uncertain writes must remain readable across an order sheet, a short rail and both More sheets. */
+async function shellStack(p) {
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    await openFirstGroup(p, "orders");
+    await p.click(".order-row .chev");
+    await p.route("**/api/orders", r => r.fulfill({ status: 500, json: {} }));
+    for (const [action, endpoint] of [["cancel", "order/cancel"], ["danger", "panic"]]) {
+        await p.route("**/api/" + endpoint, r => r.abort());
+        await p.click(".order-actions .cmd-" + action);
+        await p.waitForSelector(".sheet-outcomes .neg" + (action === "danger" ? ":nth-child(2)" : ""), { timeout: 3000 });
+    }
+    await settle(p);
+    await shellShot(p, "order-both");
+    const clipped = await p.evaluate(() => {
+        const slot = document.querySelector(".sheet-outcomes");
+        const box = slot.getBoundingClientRect();
+        const latest = slot.lastElementChild.getBoundingClientRect();
+        const actions = document.querySelector(".order-actions").getBoundingClientRect();
+        if (latest.top < box.top - 1 || latest.bottom > box.bottom + 1 || box.bottom > actions.top + 1 || actions.bottom > innerHeight + 1) return true;
+        slot.scrollTop = 0;
+        return slot.firstElementChild.getBoundingClientRect().top < box.top - 1;
+    });
+    if (clipped) throw new Error("Unreachable write or controls in the order sheet");
+    await p.keyboard.press("Escape");
+    await nav(p, "cores");
+    await openFirstGroup(p, "cores");
+    await shellShot(p, "closed-both");
+    const overlap = await p.evaluate(() => {
+        if (!document.body.classList.contains("side-nav")) return false;
+        const stack = document.querySelector(".cstack").getBoundingClientRect();
+        return Array.from(document.querySelectorAll("button")).filter(b => {
+            const r = b.getBoundingClientRect();
+            return r.width && r.left < stack.right && r.right > stack.left && r.top < stack.bottom && r.bottom > stack.top;
+        }).map(b => b.outerHTML.slice(0, 100)).join();
+    });
+    if (overlap) throw new Error("Closed-sheet feedback covers an active command " + overlap);
+    for (const chart of [false, true]) {
+        if (chart) await nav(p, "chart");
+        await p.click(chart ? ".chart-more" : "#app-more");
+        if (!chart) {
+            await p.click("#app-fullscreen");
+            await p.evaluate(() => window.previewScreen.fail("FAILED"));
+        }
+        await settle(p);
+        await shellShot(p, chart ? "chart-both" : "more-both");
+        const bad = await p.evaluate(() => {
+            const list = document.getElementById("cmd-status");
+            const box = list.getBoundingClientRect();
+            const top = document.getElementById("sheet").getBoundingClientRect().top;
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return list.childElementCount !== 2 || !list.contains(hit) || box.bottom > top + 1 || box.height < 40;
+        });
+        if (bad) throw new Error("Late outcomes obscured or cover More on " + (chart ? "Chart" : "Cores"));
+        await p.keyboard.press("Escape");
+    }
+}
+
 const SCREENS = [
+    { name: "shell-stack", run: shellStack },
     { name: "shell-trade", api: () => coinApi(coinFeed()), run: shellTrade },
     { name: "shell", clock: true, run: shellFrames },
     { name: "shell-start", ready: "#startup .skeleton", api: { "/api/session": () => ({ delay: 5000, body: { ok: true } }) }, run: async () => {} },
@@ -3977,6 +4036,14 @@ async function shoot(browser, html, opts, texts) {
             }
             await page.screenshot({ path: file });
             if (screen.name === "shell") await shellOutcomes(page);
+            if (screen.name === "shell-stack") {
+                const actual = log.errors.splice(errorsFrom);
+                for (let n = 0; n < 2; n++) {
+                    const lost = actual.findIndex(e => e.includes("net::ERR_FAILED"));
+                    if (lost !== -1) actual.splice(lost, 1);
+                }
+                log.errors.push(...actual);
+            }
             if (screen.name === "shell" || screen.name === "shell-trade" || screen.name === "session-expired") {
                 const actual = log.errors.splice(errorsFrom).filter(e => !/status of 401|net::ERR_FAILED/.test(e));
                 if (screen.name === "shell" || screen.name === "shell-trade") {

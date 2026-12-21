@@ -168,7 +168,7 @@ export function bindSheetDrag() {
         d = null;
         var right = landscape.matches && sheet.classList.contains("side-sheet");
         if (e.touches.length !== 1 || (!right && sheet.scrollTop > 0)) return;
-        if (e.target.closest && e.target.closest(".chart-wrap")) return;
+        if (e.target.closest && e.target.closest(".chart-wrap, .sheet-outcomes")) return;
         var scroll = e.target.closest(".sheet-scroll");
         if (!right && scroll && scroll.scrollTop > 0) return;
         if (ownsHorizontalTouch(e.target, sheet)) return;
