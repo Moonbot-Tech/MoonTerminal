@@ -136,13 +136,16 @@ fn picker_source() -> &'static str {
     include_str!("presets.rs")
 }
 
-/// The visible row must still accept a click between a dock change and the next frame.
+/// The real Shell must schedule a repaint when a layout event drops the cache.
 #[test]
-fn picker_regression_layout_repaints_without_losing_clicks() {
+fn picker_regression_layout_repaints_visible_rows() {
     let init = include_str!("../init.rs");
-    let layout = init.split_once("DockEvent::LayoutChanged =>").unwrap().1;
-    let arm = layout.split_once("if auto").unwrap().0;
-    assert!(arm.contains("cx.notify()"));
+    let layout = init
+        .split_once("DockEvent::LayoutChanged =>")
+        .expect("layout event")
+        .1;
+    let arm = layout.split_once("if auto").expect("dock persistence").0;
+    assert!(arm.contains("picker.invalidate()") && arm.contains("cx.notify()"));
     let select = picker_source()
         .split_once("Action::Select(id) =>")
         .unwrap()
@@ -151,7 +154,7 @@ fn picker_regression_layout_repaints_without_losing_clicks() {
         .unwrap()
         .0;
     assert!(!select.contains(".cached"));
-    assert!(select.contains("b.presets.revision"));
+    assert!(picker_source().contains("key.accepts("));
 }
 
 /// A chrome repaint alone reuses the old edited marker and Reset action.
@@ -175,32 +178,27 @@ fn picker_regression_order_and_lite_notifications_refresh_rows() {
     assert!(order.contains("if size_changed") && order.contains("picker.invalidate()"));
 }
 
-/// The undo notice must use the name committed by restore, including a collision suffix.
+/// The real dispatch must forward the results to the tested message builders.
 #[test]
-fn picker_regression_undo_reports_the_restored_name() {
-    let undo = picker_source()
-        .split_once("fn undo_picker(")
-        .unwrap()
-        .1
-        .split_once("fn preset_toast(")
-        .unwrap()
-        .0;
-    assert!(undo.contains("presets.restored_as"));
-    assert!(!undo.contains("label(&removed.preset.name)"));
-}
-
-/// A saved copy can fail to activate even without an order editor.
-#[test]
-fn picker_regression_adoption_propagates_the_refusal() {
-    let register = picker_source()
+fn picker_regression_dispatch_forwards_restore_and_activation_results() {
+    let source = picker_source();
+    let register = source
         .split_once("fn register_preset(")
-        .unwrap()
+        .expect("register")
         .1
         .split_once("fn import_preset(")
-        .unwrap()
+        .expect("import")
         .0;
-    assert!(register.contains("Err(reason) = self.adopt_copy"));
-    assert!(!register.contains("Problem::Blocked"));
+    assert!(register.contains("Problem::Unavailable(reason)"));
+    let undo = source
+        .split_once("fn undo_picker(")
+        .expect("undo")
+        .1
+        .split_once("fn preset_toast(")
+        .expect("toast")
+        .0;
+    assert!(undo.contains("restore_notice("));
+    assert!(!undo.contains("label(&removed.preset.name)"));
 }
 
 /// No view change, including the Lite slot clamp, can precede a successful file operation.

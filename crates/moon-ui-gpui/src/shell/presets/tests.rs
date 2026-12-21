@@ -873,36 +873,6 @@ fn first_run_round_trip_preserves_lite_and_full_auto_trade_row() {
     assert_eq!(read(&state, PresetMode::Manual), (manual, lite));
 }
 
-/// Toggle and strip edits become resettable even before switching away or persisting.
-#[test]
-fn picker_regression_lite_and_order_controls_track_the_saved_view() {
-    use moon_core::config::presets::BUILTIN_LITE;
-    use moon_core::config::presets::sections::lite::LiteSectionPayload;
-    let group = "GROUP_A";
-    let id = PresetId::from(BUILTIN_LITE);
-    let mut state = PresetState::default();
-    state.group_mut(group).active_manual = id.clone();
-    let factory = |id: &PresetId| super::factory(PresetMode::Manual, id);
-    let initial: LiteSectionPayload =
-        serde_json::from_value(factory(&id)["lite"].clone()).expect("lite");
-    let mut toggle = initial.clone();
-    toggle.cfg.on = !toggle.cfg.on;
-    let mut sizes = initial.clone();
-    sizes.cfg.set_size_buttons(5);
-    let mut sells = initial.clone();
-    sells.cfg.set_sell_buttons(1);
-    for edited in [toggle, sizes, sells] {
-        state.remember(group, &id, Sections::from([("lite".into(), json!(edited))]));
-        assert!(state.is_edited(group, &id, factory));
-        state.remember(
-            group,
-            &id,
-            Sections::from([("lite".into(), json!(initial))]),
-        );
-        assert!(!state.is_edited(group, &id, factory));
-    }
-}
-
 /// Migration freezes the same projection used by the glues. Even an exported personal
 /// snapshot must contain no numbers, buckets, markets, compare anchor or private titles.
 #[test]

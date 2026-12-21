@@ -39,6 +39,58 @@ pub(super) enum Problem {
     Name,
 }
 
+impl Problem {
+    /// Keep a one-line reason below the same short title used for other picker errors.
+    fn message(self) -> (String, String) {
+        let (title, details) = match self {
+            Problem::Unavailable(reason) => {
+                let details = match reason {
+                    PresetRefusal::ReadOnly => t!("presets.read_only"),
+                    PresetRefusal::MissingGroup => t!("presets.missing_group"),
+                    PresetRefusal::ModeChanged => t!("presets.mode_changed"),
+                    PresetRefusal::OrderEdit => t!("presets.finish_edit"),
+                };
+                (t!("presets.blocked"), details)
+            }
+            Problem::Version => (t!("presets.future"), t!("presets.update")),
+            Problem::File => (t!("presets.corrupt"), t!("presets.damaged")),
+            Problem::Write => (t!("presets.write_error"), t!("presets.retry")),
+            Problem::Name => (t!("presets.invalid_name"), t!("presets.name_rule")),
+        };
+        (title.to_string(), details.to_string())
+    }
+}
+
+/// Keep ordinary undo silent and report the exact name when a collision changed it.
+fn restore_notice(
+    original: &PresetName,
+    restored: &PresetName,
+    switch_failed: bool,
+) -> Option<String> {
+    if switch_failed {
+        Some(t!("presets.restored_only", name = label(restored)).to_string())
+    } else if original != restored {
+        Some(t!("presets.restored_as", name = label(restored)).to_string())
+    } else {
+        None
+    }
+}
+
+/// A rendered row keeps its catalogue identity even if a layout event drops its cached label.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RowKey {
+    revision: u64,
+    mode: PresetMode,
+    blocked: bool,
+}
+
+impl RowKey {
+    /// Only selections rely on a catalogue entry. Editor actions survive a sibling's changes.
+    fn accepts(self, action: &Action, mode: PresetMode, revision: u64) -> bool {
+        self.mode == mode && (!matches!(action, Action::Select(_)) || self.revision == revision)
+    }
+}
+
 /// Editing and notification state is local even when the Auto selection is shared.
 #[derive(Default)]
 pub(in crate::shell) struct Picker {
@@ -49,10 +101,18 @@ pub(in crate::shell) struct Picker {
     timer: Option<Task<()>>,
     info: Option<String>,
     info_timer: Option<Task<()>>,
-    cached: Option<(u64, PresetMode, bool, Vec<Row>)>,
+    cached: Option<(RowKey, Vec<Row>)>,
 }
 
 impl Picker {
+    /// A miss requires a new live snapshot before exposing the edited marker and Reset.
+    fn rows_for(&self, key: RowKey) -> Option<&[Row]> {
+        self.cached
+            .as_ref()
+            .filter(|(old, _)| *old == key)
+            .map(|(_, rows)| rows.as_slice())
+    }
+
     /// Return whether visible rows need repainting before the next persisted revision.
     pub(in crate::shell) fn invalidate(&mut self) -> bool {
         self.cached.take().is_some()
@@ -442,21 +502,7 @@ pub(super) fn catalogue(
         .text_color(rgb(p.text))
         .child(group)
         .when_some(error, |el, error| {
-            let (title, details) = match error {
-                Problem::Unavailable(reason) => {
-                    let details = match reason {
-                        PresetRefusal::ReadOnly => t!("presets.read_only"),
-                        PresetRefusal::MissingGroup => t!("presets.missing_group"),
-                        PresetRefusal::ModeChanged => t!("presets.mode_changed"),
-                        PresetRefusal::OrderEdit => t!("presets.finish_edit"),
-                    };
-                    (t!("presets.blocked"), details)
-                }
-                Problem::Version => (t!("presets.future"), t!("presets.update")),
-                Problem::File => (t!("presets.corrupt"), t!("presets.damaged")),
-                Problem::Write => (t!("presets.write_error"), t!("presets.retry")),
-                Problem::Name => (t!("presets.invalid_name"), t!("presets.name_rule")),
-            };
+            let (title, details) = error.message();
             el.child(
                 h_flex()
                     .items_start()
@@ -483,9 +529,9 @@ pub(super) fn catalogue(
                                 div()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(p.red))
-                                    .child(title.to_string()),
+                                    .child(title),
                             )
-                            .child(div().truncate().child(details.to_string())),
+                            .child(div().truncate().child(details)),
                     ),
             )
         })
@@ -523,12 +569,12 @@ impl Shell {
         let mode = self.applied_workspace_mode.into();
         let revision = self.backend.read(cx).presets.revision;
         let blocked = self.preset_blocked(mode, cx);
-        if self
-            .picker
-            .cached
-            .as_ref()
-            .is_none_or(|(r, m, guarded, _)| *r != revision || *m != mode || *guarded != blocked)
-        {
+        let key = RowKey {
+            revision,
+            mode,
+            blocked,
+        };
+        if self.picker.rows_for(key).is_none() {
             let mut state = self.backend.read(cx).presets.clone();
             let active = state.active(&self.group, mode);
             if let Some(snapshot) = self.preset_snapshot(window, cx) {
@@ -553,20 +599,21 @@ impl Shell {
                 [size.width.into(), size.height.into()],
                 &detached,
             );
-            self.picker.cached = Some((revision, mode, blocked, list));
+            self.picker.cached = Some((key, list));
         }
-        let list = self
-            .picker
-            .cached
-            .as_ref()
-            .map(|(_, _, _, list)| list.as_slice())
-            .unwrap_or_default();
+        let list = self.picker.rows_for(key).unwrap_or_default();
         let name = active_name(self.backend.read(cx), &self.group);
         let shell = cx.entity().downgrade();
         let send = Rc::new(move |action, w: &mut Window, c: &mut App| {
             let _ = shell.update(c, |this, cx| {
-                if PresetMode::from(this.applied_workspace_mode) == mode {
-                    this.preset_action(action, revision, w, cx);
+                if key.accepts(
+                    &action,
+                    this.applied_workspace_mode.into(),
+                    this.backend.read(cx).presets.revision,
+                ) {
+                    this.preset_action(action, w, cx);
+                } else {
+                    cx.notify();
                 }
             });
         });
@@ -590,14 +637,8 @@ impl Shell {
         )
     }
 
-    /// Validate the revision that produced the click even when a layout change evicted the rows.
-    fn preset_action(
-        &mut self,
-        action: Action,
-        revision: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Recheck live ownership and order guards before dispatching a validated action.
+    fn preset_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let b = self.backend.read(cx);
         if !b.presets_writable
             || !b.persist_allowed
@@ -619,7 +660,7 @@ impl Shell {
         }
         match action {
             Action::Select(id) => {
-                if revision == b.presets.revision && self.switch_preset(mode, &id, window, cx) {
+                if self.switch_preset(mode, &id, window, cx) {
                     self.picker.close_editor();
                 }
             }
@@ -906,16 +947,10 @@ impl Shell {
                     Some(name)
                 });
                 if let Some(name) = &restored {
-                    if switch && !self.switch_preset(mode, &removed.preset.id, window, cx) {
-                        self.picker_notice(
-                            t!("presets.restored_only", name = label(name)).to_string(),
-                            cx,
-                        );
-                    } else if *name != removed.preset.name {
-                        self.picker_notice(
-                            t!("presets.restored_as", name = label(name)).to_string(),
-                            cx,
-                        );
+                    let failed =
+                        switch && !self.switch_preset(mode, &removed.preset.id, window, cx);
+                    if let Some(text) = restore_notice(&removed.preset.name, name, failed) {
+                        self.picker_notice(text, cx);
                     }
                 }
                 restored.is_some()
@@ -1009,3 +1044,6 @@ pub(super) fn notices(
         })
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;
