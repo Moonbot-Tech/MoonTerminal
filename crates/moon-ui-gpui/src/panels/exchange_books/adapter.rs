@@ -846,16 +846,7 @@ impl BookColumn {
             return;
         };
         let rate = source.quote_usd_rate(core, &market);
-        let mut rows = grid::align(&levels, tick, grid.unit(), grid.rows(), rate);
-        for row in &mut rows {
-            row.price_ticks *= grid.step;
-            if grid.step != 1 {
-                // Aggregation may span a coarse venue's tick. Only a price that
-                // is valid on the original exchange grid can authorize a click.
-                row.buy = grid::passive_price(row.price_ticks, grid.tick, tick, false).is_some();
-                row.sell = grid::passive_price(row.price_ticks, grid.tick, tick, true).is_some();
-            }
-        }
+        let rows = grid::align(&levels, tick, grid.tick, grid.step, grid.rows(), rate);
         self.install_depth(
             rows,
             book_rev,

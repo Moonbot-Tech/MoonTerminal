@@ -202,7 +202,7 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// A switched book survives Save As and decoding for a different group regardless of its slot.
+/// A switched book survives Save As, including a return to a pre-style definition.
 #[gpui::test]
 fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext;
@@ -253,6 +253,32 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     });
     super::manual_dock::available(&mut tree, &["ExchangeBooks".into()], false);
     assert_eq!(tree.exchange_books, None);
+
+    // The user's old file has no style. Capturing the initial ladder must leave Reset hidden.
+    let mut legacy = restored;
+    legacy.sections.get_mut("manual_dock").expect("dock")
+        .as_object_mut().expect("topology").remove("exchange_books");
+    let id = legacy.id.clone();
+    state.users.push(legacy);
+    state.group_mut("GROUP_A").active_manual = id.clone();
+    state.remember("GROUP_A", &id, capture_dock(&dump, &state));
+    let row = rows(&state, "GROUP_A", PresetMode::Manual, [1280., 720.], &[])
+        .into_iter().find(|row| row.active).expect("user preset");
+    assert!(!row.edited);
+
+    // A retained ladder must switch to the shipped bars even with pre-upgrade memory.
+    let moonbot = PresetId::builtin("style_moonbot");
+    let factory = |id: &PresetId| super::factory(PresetMode::Manual, id);
+    let mut remembered = factory(&moonbot);
+    remembered.get_mut("manual_dock").expect("dock")
+        .as_object_mut().expect("topology").remove("exchange_books");
+    state.remember("GROUP_A", &moonbot, remembered);
+    let plan = state.switch_plan("GROUP_A", PresetMode::Manual, &moonbot, Sections::new(), factory);
+    let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("destination");
+    cx.update(|app| {
+        super::manual_dock::apply_book(&tree, &other, app);
+        assert_eq!(*other.read(app), BookKind::Bars);
+    });
 }
 
 /// The saved definition and subsequent captures from it retain the strip's presentation.

@@ -104,6 +104,11 @@ const ROW_PAD: f32 = 6.0;
 const VALUE_STEP: f32 = -3.0;
 const DETAIL_STEP: f32 = -4.0;
 
+/// GPUI snaps adjacent rows to logical pixels. Share the snapped pitch with the canvas.
+fn row_height(cx: &App) -> f32 {
+    design::ui_value(cx, ROW_H).round().max(1.)
+}
+
 /// Poll the tracked strip, which shares the price rail's height even in a split dock.
 pub(super) fn half_rows(scroll: &ScrollHandle, cx: &App) -> i64 {
     half_rows_for_height(scroll.bounds().size.height, cx)
@@ -118,7 +123,7 @@ pub(super) fn half_rows_for_height(height: Pixels, cx: &App) -> i64 {
         return 14;
     }
     let body = height - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
-    let rows = body / design::ui_value(cx, ROW_H);
+    let rows = body / row_height(cx);
     ((rows - 1.0) * 0.5).ceil().max(1.0) as i64
 }
 
@@ -201,8 +206,8 @@ fn cell(cx: &App) -> Div {
         .flex_none()
         .w_full()
         .min_w_0()
-        .h(design::ui_px(cx, ROW_H))
-        .line_height(design::ui_px(cx, ROW_H))
+        .h(px(row_height(cx)))
+        .line_height(px(row_height(cx)))
         .px(design::ui_px(cx, ROW_PAD))
         .text_size(design::t_body_step_px(cx, VALUE_STEP))
         .font_family(design::mono())
@@ -630,7 +635,7 @@ fn book(
         if let Some(theme) = &model.depth_theme {
             let body = body
                 .debug_selector(|| format!("books-depth-{core}"))
-                .child(column.depth.canvas(grid, theme));
+                .child(column.depth.canvas(grid, theme, row_height(cx)));
             if let Some(band) = grid.band {
                 body.when_some(column.depth_binding(), |body, binding| {
                     body.cursor_pointer()

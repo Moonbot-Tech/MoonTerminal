@@ -172,6 +172,110 @@ impl BooksViewModel {
     }
 }
 
+/// Zoom must preserve native notionals without making rounded bucket labels actionable.
+#[test]
+fn exchange_books_zoom_keeps_coarse_venue_levels() {
+    let mut books = model(1, "XALPHA", None);
+    let store = MarketStore::shared(0.);
+    let source = MarketDataSource::new(store.clone());
+    source.set_provider_map(&HashMap::from([(2, 8)]));
+    let market = books.columns[0].market().expect("listed");
+    {
+        let mut store = store.write().expect("market store");
+        store.reset(8, market);
+        store.apply_book(
+            8,
+            market,
+            &OrderBook {
+                bids: vec![Level {
+                    price: 100.10,
+                    qty: 2.,
+                }],
+                asks: vec![
+                    Level {
+                        price: 100.20,
+                        qty: 1.,
+                    },
+                    Level {
+                        price: 100.30,
+                        qty: 3.,
+                    },
+                ],
+            },
+        );
+    }
+    let cores = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
+    let feed = super::BookFeed {
+        store: &cores,
+        source: &source,
+        price_tick: |_, core, _| Some(if core == 1 { 0.01 } else { 0.10 }),
+        now: super::now_unix_ms_i64(),
+    };
+    for (zoom, step) in [(1000., 2), (500., 4), (90., 20)] {
+        let band = super::Band {
+            axis: moon_chart::price_level::PriceRows {
+                top: 0.,
+                bottom: 400.,
+                view_price0: 100.,
+                price_to_px: zoom,
+            },
+            scale: 1.,
+            min_row_px: 17.,
+            top: 0.,
+            bottom: 0.,
+        };
+        books.sample(&feed, &mut None, 14, true, Some(band));
+        assert_eq!(books.grid.expect("grid").step, step);
+        let rows = &books.columns[0].rows;
+        let bids = rows.iter().map(|r| r.bid_value).sum::<f64>();
+        let asks = rows.iter().map(|r| r.ask_value).sum::<f64>();
+        assert!((bids - 200.20).abs() < 1e-8, "step {step}: {bids}");
+        assert!((asks - 401.10).abs() < 1e-8, "step {step}: {asks}");
+        if step == 4 {
+            let bid = rows.iter().find(|r| r.bid_value > 0.).expect("bid");
+            assert!(!bid.buy && !bid.sell);
+            assert!(books.columns[0].bind(bid).is_none());
+            assert!(
+                rows.iter()
+                    .any(|r| r.price_ticks == 10020 && r.buy && r.sell)
+            );
+        }
+    }
+}
+
+/// A broad chart range must expose all available price buckets, with no synthetic
+/// liquidity in the outer rows when the provider supplies a shorter book.
+#[test]
+fn exchange_books_full_plot_depends_on_provider_depth() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    for (bottom, px_per_price, expected) in [(586., 10., 40), (540., 5., 22)] {
+        let band = super::Band {
+            axis: moon_chart::price_level::PriceRows {
+                top: 0.,
+                bottom: 880.,
+                view_price0: bottom,
+                price_to_px: px_per_price,
+            },
+            scale: 1.,
+            min_row_px: 17.,
+            top: 0.,
+            bottom: 0.,
+        };
+        books.sample_band(&source, 4, super::now_unix_ms_i64(), Some(band));
+        let rows = &books.columns[0].rows;
+        let filled = rows
+            .iter()
+            .filter(|r| r.bid_value + r.ask_value > 0.)
+            .count();
+        assert_eq!(filled, expected);
+        let total: f64 = (1..=40).map(|i| f64::from((i % 7 + 1) * 1260)).sum();
+        assert_eq!(
+            rows.iter().map(|r| r.bid_value + r.ask_value).sum::<f64>(),
+            total
+        );
+    }
+}
+
 /// Removing the neighbouring chart must discard its offset and restore the local spread.
 #[test]
 fn panned_plot_does_not_move_the_fallback_anchor() {
@@ -558,7 +662,7 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     );
     let (rev, at_ms, levels) =
         read_levels(&source, 2, "X-2", grid, 0.01, &mut depth).expect("retained book");
-    column.rows = grid::align(&levels, 0.01, grid.tick, grid.rows(), Some(1.0));
+    column.rows = grid::align(&levels, 0.01, grid.tick, grid.step, grid.rows(), Some(1.0));
     let row = |ticks| {
         column
             .rows

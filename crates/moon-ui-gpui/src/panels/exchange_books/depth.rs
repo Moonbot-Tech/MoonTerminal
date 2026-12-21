@@ -8,13 +8,15 @@ use moon_core::config::ChartTheme;
 use moon_core::data::{LevelInstance, OrderBookModel};
 
 use super::adapter::Grid;
-use super::view::ROW_H;
 
 /// One coherent sample of both the spread and all cumulative walls and level strokes.
 #[derive(Default)]
 pub(super) struct Depth {
     edges: (f32, f32),
     levels: Rc<Vec<LevelInstance>>,
+    /// Expose the actual paint transform to the headless layout probe.
+    #[cfg(test)]
+    pub(super) painted_axis: Rc<std::cell::Cell<Option<PriceRows>>>,
 }
 
 impl Depth {
@@ -31,9 +33,11 @@ impl Depth {
         book.build_instances(lo as f32, hi as f32, Rc::make_mut(&mut self.levels));
     }
 
-    /// The canvas is one clipped layer, irrespective of how many levels the venue streams.
-    pub(super) fn canvas(&self, grid: Grid, theme: &ChartTheme) -> impl IntoElement + use<> {
+    /// Without a chart the canvas shares the rail's scaled row height and centered origin.
+    pub(super) fn canvas(&self, grid: Grid, theme: &ChartTheme, row_h: f32) -> impl IntoElement + use<> {
         let levels = self.levels.clone();
+        #[cfg(test)]
+        let painted_axis = self.painted_axis.clone();
         let (bid, ask) = self.edges;
         let color = |[r, g, b]: [u8; 3]| rgb(u32::from_be_bytes([0, r, g, b]));
         let fills = [color(theme.book_bid), color(theme.book_ask)];
@@ -63,11 +67,13 @@ impl Depth {
                     PriceRows {
                         top: 0.,
                         bottom: height,
-                        view_price0: ((center - f64::from(height / (2. * ROW_H))) * grid.tick)
+                        view_price0: ((center - f64::from(height / (2. * row_h))) * grid.tick)
                             as f32,
-                        price_to_px: ROW_H / grid.tick as f32,
+                        price_to_px: row_h / grid.tick as f32,
                     }
                 });
+                #[cfg(test)]
+                painted_axis.set(Some(axis));
                 let y = |price| (axis.row(price, stroke) - axis.top) / scale;
                 let mut paint = |top: f32, bottom: f32, fraction: f32, tint: Rgba| {
                     let top = top.max(0.);

@@ -10,7 +10,26 @@ use super::{
     MINE_AUTO, MINE_MANUAL, PRESET_FORMAT_VERSION, PresetId, PresetMode, SectionScope, Sections,
     codec,
 };
-use crate::config::{paths, toml_io};
+use crate::config::{BookKind, paths, toml_io};
+
+/// Fill only the working copy. A legacy dock inherits the destination's style, or
+/// the panel's original ladder when the definition itself predates the option.
+fn resolve_book_style(sections: &mut Sections, defaults: Option<&Sections>) {
+    let key = MANUAL_DOCK.key();
+    let Some(dock) = sections.get_mut(key) else {
+        return;
+    };
+    if dock["exchange_books"].is_null()
+        && super::PresetTopology::deserialize(&*dock)
+            .is_ok_and(|tree| tree.panel_names().iter().any(|name| name == "ExchangeBooks"))
+    {
+        dock["exchange_books"] = defaults
+            .and_then(|base| base.get(key))
+            .and_then(|dock| dock.get("exchange_books"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!(BookKind::Ladder));
+    }
+}
 
 /// Migration runs before the first dock host is measured. Older journals omitted the basis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,7 +233,7 @@ impl PresetState {
         self.groups.entry(group.to_owned()).or_default()
     }
 
-    /// Personal layouts reset to their migration snapshot, even after switching away.
+    /// Resolve legacy display defaults without modifying the original migration snapshot.
     fn defaults(
         &self,
         group: &str,
@@ -249,10 +268,11 @@ impl PresetState {
             }
         }
         defaults.retain(|key, _| codec(key).is_some());
+        resolve_book_style(&mut defaults, None);
         defaults
     }
 
-    /// Reassemble the local column order and shared visibility before applying a preset.
+    /// Merge shared visibility and inherited display settings before comparison or application.
     fn remembered(&self, group: &str, id: &PresetId, defaults: &Sections) -> Sections {
         let mut sections = self
             .groups
@@ -278,6 +298,7 @@ impl PresetState {
                 section.merge_shared(local, shared);
             }
         }
+        resolve_book_style(&mut sections, Some(defaults));
         sections
     }
 

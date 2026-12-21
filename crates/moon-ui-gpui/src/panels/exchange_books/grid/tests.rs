@@ -15,7 +15,7 @@ fn bid(price: f64) -> BookLevel {
 #[test]
 fn equal_prices_share_a_descending_row() {
     for tick in [0.0001, 0.001] {
-        let rows = align(&[bid(0.122999999)], tick, 0.0001, 1229..=1232, Some(1.0));
+        let rows = align(&[bid(0.122999999)], tick, 0.0001, 1, 1229..=1232, Some(1.0));
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].price_ticks, 1232);
         assert_eq!(rows[2].price_ticks, 1230);
@@ -40,7 +40,7 @@ fn finer_levels_sum_outward_at_their_own_prices() {
         bid(0.1236),
         bid(0.1233),
     ];
-    let rows = align(&levels, 0.00001, 0.0001, 1234..=1235, Some(1.0));
+    let rows = align(&levels, 0.00001, 0.0001, 1, 1234..=1235, Some(1.0));
     assert_eq!(rows[0].ask_value, 0.12341);
     assert_eq!(rows[0].bid_value, 0.0);
     assert_eq!(rows[1].ask_value, 0.0);
@@ -51,7 +51,14 @@ fn finer_levels_sum_outward_at_their_own_prices() {
 /// Decimal normalization alone handles this noise. Nine rows between prices must stay disabled.
 #[test]
 fn coarse_ticks_preserve_blanks_and_clickable_spread() {
-    let rows = align(&[bid(0.123)], 0.0010000001, 0.0001, 1230..=1240, Some(1.0));
+    let rows = align(
+        &[bid(0.123)],
+        0.0010000001,
+        0.0001,
+        1,
+        1230..=1240,
+        Some(1.0),
+    );
     assert!(rows[0].buy && rows[0].sell && rows[10].buy && rows[10].sell);
     assert_eq!(rows[10].bid_value, 0.123);
     for row in &rows[1..10] {
@@ -77,7 +84,7 @@ fn passive_prices_use_the_closest_valid_exchange_tick() {
 /// Separate decimal rounding would lose the shared row despite the near-integer ratio.
 #[test]
 fn noisy_three_to_one_ticks_still_share_a_row() {
-    let rows = align(&[bid(0.3703702)], 0.3703702, 0.1234567, 2..=4, Some(1.0));
+    let rows = align(&[bid(0.3703702)], 0.3703702, 0.1234567, 1, 2..=4, Some(1.0));
     assert!(rows[1].buy && rows[1].sell);
     assert_eq!(rows[1].bid_value, 0.37037);
     assert_eq!(passive_price(3, 0.1234567, 0.3703702, false), Some(0.37037));
@@ -87,7 +94,7 @@ fn noisy_three_to_one_ticks_still_share_a_row() {
 /// A non-integral coarse ratio must not enable an approximate match between ticks.
 #[test]
 fn incompatible_grids_only_share_exact_multiples() {
-    let rows = align(&[bid(0.15), bid(0.3)], 0.15, 0.1, 1..=3, Some(1.0));
+    let rows = align(&[bid(0.15), bid(0.3)], 0.15, 0.1, 1, 1..=3, Some(1.0));
     assert_eq!(rows[0].bid_value, 0.3);
     assert!(rows[0].buy && rows[0].sell);
     assert!(
@@ -100,11 +107,11 @@ fn incompatible_grids_only_share_exact_multiples() {
 /// Bucketing the rounded order as depth would lock a summed row and an empty spread alike.
 #[test]
 fn non_divisible_finer_ticks_round_passively_on_volume_and_spread_rows() {
-    let fine = align(&[bid(1.06), bid(1.08)], 0.02, 0.05, 20..=22, Some(1.0));
+    let fine = align(&[bid(1.06), bid(1.08)], 0.02, 0.05, 1, 20..=22, Some(1.0));
     assert_eq!(fine[1].price_ticks, 21);
     assert_eq!(fine[1].bid_value, 2.14);
     assert!(fine[1].buy && fine[1].sell);
-    let spread = align(&[], 0.02, 0.05, 21..=21, Some(1.0));
+    let spread = align(&[], 0.02, 0.05, 1, 21..=21, Some(1.0));
     assert!(spread[0].buy && spread[0].sell);
     assert_eq!(passive_price(21, 0.05, 0.02, false), Some(1.04));
     assert_eq!(passive_price(21, 0.05, 0.02, true), Some(1.06));
@@ -113,7 +120,7 @@ fn non_divisible_finer_ticks_round_passively_on_volume_and_spread_rows() {
         assert_eq!(passive_price(21, 0.02, 0.05, short), None);
     }
 
-    let coarse = align(&[], 0.05, 0.02, 50..=55, None);
+    let coarse = align(&[], 0.05, 0.02, 1, 50..=55, None);
     assert!(coarse[0].buy && coarse[0].sell && coarse[5].buy && coarse[5].sell);
     assert!(coarse[1..5].iter().all(|row| !row.buy && !row.sell));
     for (rows, grid, col) in [(fine, 0.05, 0.02), (coarse, 0.02, 0.05)] {
@@ -137,7 +144,7 @@ fn noisy_ask_stays_on_its_exact_grid_boundary() {
         ask: true,
         ..bid(1.0500000001)
     };
-    let rows = align(&[ask], 0.01, 0.05, 21..=22, Some(1.0));
+    let rows = align(&[ask], 0.01, 0.05, 1, 21..=22, Some(1.0));
     assert_eq!(rows[1].ask_value, 1.05);
     assert_eq!(rows[0].ask_value, 0.0);
 }
@@ -182,7 +189,7 @@ fn ten_tick_rows_agree_with_the_core_ladder() {
     let mut ladder = Vec::new();
     model.build_ladder(grid, 0.122, 0.125, &mut ladder);
     assert_eq!(ladder.len(), 2);
-    let rows = align(&levels, 0.0001, 0.001, 123..=124, Some(1.0));
+    let rows = align(&levels, 0.0001, 0.001, 1, 123..=124, Some(1.0));
     for (row, reference) in rows.iter().rev().zip(ladder) {
         assert_eq!(row.price_ticks, (reference.price * 1000.0).round() as i64);
         let (volume, opposite) = if reference.is_ask {
@@ -208,10 +215,10 @@ fn quote_rate_converts_both_sides_or_preserves_quote_units() {
             ..bid(0.002)
         },
     ];
-    let usd = align(&levels, 0.001, 0.001, 1..=2, Some(50_000.0));
+    let usd = align(&levels, 0.001, 0.001, 1, 1..=2, Some(50_000.0));
     assert!(usd.iter().all(|row| row.in_usd));
     assert_eq!((usd[1].bid_value, usd[0].ask_value), (100.0, 100.0));
-    let quote = align(&levels, 0.001, 0.001, 1..=2, None);
+    let quote = align(&levels, 0.001, 0.001, 1, 1..=2, None);
     assert!(quote.iter().all(|row| !row.in_usd));
     assert_eq!((quote[1].bid_value, quote[0].ask_value), (0.002, 0.002));
 }
@@ -236,8 +243,22 @@ fn non_positive_quantities_do_not_change_either_side() {
             ..bid(1.0)
         },
     ];
-    let rows = align(&levels, 0.01, 0.01, 100..=100, Some(1.0));
+    let rows = align(&levels, 0.01, 0.01, 1, 100..=100, Some(1.0));
     assert_eq!((rows[0].bid_value, rows[0].ask_value), (1.0, 0.0));
+}
+
+/// A wide row must not admit incompatible native levels when it spans more than one venue tick.
+#[test]
+fn zoom_rejects_non_native_levels_before_summing() {
+    let rows = align(
+        &[bid(0.45), bid(0.60), bid(0.75), bid(0.90)],
+        0.15,
+        0.1,
+        4,
+        1..=2,
+        None,
+    );
+    assert!((rows.iter().map(|row| row.bid_value).sum::<f64>() - 1.5).abs() < 1e-12);
 }
 
 /// Recentering on every move would shift the price under the pointer.

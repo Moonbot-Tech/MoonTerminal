@@ -200,6 +200,7 @@ impl ExchangeBooksPanel {
         cx.observe(&data, |this, _, _| this.market_dirty = true)
             .detach();
         cx.on_release(|this, cx| {
+            this.stop_tracking(cx);
             this.backend
                 .update(cx, |b, _| this.ledger.sync(b, Default::default()));
         })
