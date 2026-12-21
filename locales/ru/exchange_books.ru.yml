@@ -12,6 +12,7 @@ exchange_books.same_market: "Другие ядра — на рынке граф�
 exchange_books.same_market_help: "Их стакан уже у графика"
 exchange_books.none_fit: "Других рынков этой монеты нет"
 exchange_books.none_fit_help: "Ядра есть, но их рынки не подходят"
+exchange_books.hidden_by_mode: "Другие ядра скрыты активным режимом рабочего пространства"
 exchange_books.workspace: "не в этом рабочем пространстве"
 exchange_books.quote: "другая валюта котировки"
 exchange_books.scale: "другой масштаб цены"

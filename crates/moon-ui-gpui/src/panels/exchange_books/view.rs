@@ -64,6 +64,19 @@ const ROW_PAD: f32 = 6.0;
 const VALUE_STEP: f32 = -3.0;
 const DETAIL_STEP: f32 = -4.0;
 
+/// Fit an odd number of rows around the anchor. Round up so partial edge rows reach
+/// both ends of the viewport, including after a dock resize or a UI scale change.
+pub(super) fn half_rows(height: Pixels, cx: &App) -> i64 {
+    let height = f32::from(height);
+    if height <= 0.0 {
+        // The first sample precedes layout. Start with the mockup's full ladder.
+        return 14;
+    }
+    let body = height - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
+    let rows = body / design::ui_value(cx, ROW_H);
+    ((rows - 1.0) * 0.5).ceil().max(1.0) as i64
+}
+
 /// The price rail and every book have identical two-line header and row geometry.
 fn header(cx: &App) -> Div {
     v_flex()
@@ -583,6 +596,18 @@ fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels) -> bool {
     left >= viewport.origin.x && right <= viewport.right() && x >= left && x < right
 }
 
+/// Use the actual Settings captions so the path follows renamed controls in every locale.
+pub(super) fn visibility_path() -> String {
+    [
+        t!("settings.title"),
+        t!("settings.nav.group.connections"),
+        t!("settings.page.cores.title"),
+        t!("conn.card.advanced"),
+        t!("conn.card.preset"),
+    ]
+    .join(" → ")
+}
+
 /// The price rail is a sibling of the viewport. The scrollbar is a sibling of its moving content.
 pub(super) fn books(
     model: &BooksViewModel,
@@ -656,6 +681,10 @@ pub(super) fn books(
         PanelState::NoChart => (t!("exchange_books.no_chart"), None),
         PanelState::Loading => (t!("exchange_books.loading"), None),
         PanelState::OneCore => (t!("exchange_books.one_core"), None),
+        PanelState::HiddenByMode => (
+            t!("exchange_books.hidden_by_mode"),
+            Some(Cow::Owned(visibility_path())),
+        ),
         PanelState::AllOnChartMarket => (
             t!("exchange_books.same_market"),
             Some(t!("exchange_books.same_market_help")),

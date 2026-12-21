@@ -89,6 +89,90 @@ fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
     }
 }
 
+impl BooksViewModel {
+    /// The chart is sixteen ticks above the only displayed venue. Read both through their
+    /// provider routes so a chart-only window loses all the bids despite a two-sided feed.
+    pub(in crate::panels::exchange_books) fn routed_fixture(half_rows: i64) -> Self {
+        let store = MarketStore::shared(0.0);
+        let source = MarketDataSource::new(store.clone());
+        source.set_provider_map(&HashMap::from([(1, 7), (2, 8)]));
+        let mut books = model(1, "XALPHA", None);
+        books.pair = "XALPHA-USDT".into();
+        let instrument = books.instrument.as_ref().expect("chart");
+        let column = &books.columns[0];
+        let market = column.market().expect("listed");
+        for (provider, key, mid) in [(7, instrument.market.as_str(), 646), (8, market, 630)] {
+            let side = |sign: i32| {
+                (1..=40)
+                    .map(|i| Level {
+                        price: (mid + sign * i) as f32,
+                        qty: (i % 7 + 1) as f32,
+                    })
+                    .collect()
+            };
+            let mut store = store.write().expect("market store");
+            store.reset(provider, key);
+            store.apply_book(
+                provider,
+                key,
+                &OrderBook {
+                    bids: side(-1),
+                    asks: side(1),
+                },
+            );
+        }
+        let mid = super::ladder_midpoint(&source, instrument, &books.columns);
+        let grid = Grid::resolve(instrument, None, Some(1.0), mid, half_rows).expect("chart grid");
+        let (_, _, levels) = read_levels(&source, 2, market, grid, 1.0).expect("routed book");
+        books.grid = Some(grid);
+        books.columns[0].rows = grid::align(&levels, 1.0, grid.tick, grid.rows(), Some(1.0));
+        books
+    }
+}
+
+/// A hidden connected venue in this group needs a visibility hint. A disconnected
+/// session, the chart venue and a core in another group cannot be restored that way.
+#[test]
+fn hidden_book_requires_a_connected_other_venue_in_the_group() {
+    use crate::test_support::fixtures::PanelFixture;
+    use moon_core::config::{WorkspaceMembership, WorkspaceMode};
+
+    let mut fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    fleet.config.servers[1].workspace_membership = WorkspaceMembership::AutoOnly;
+    let chart = model(1, "XALPHA", None)
+        .instrument
+        .expect("instrument")
+        .chart;
+    let hidden = |fleet: &PanelFixture, code, mode| {
+        let group = &fleet.sessions[0].group;
+        super::has_hidden_book(
+            &chart,
+            &HashMap::from([(2, CoreVenue::from_id(ExchangeId::new(code)))]),
+            &fleet.store,
+            group,
+            fleet.sessions.iter().map(|s| (s.id, s.group.as_str())),
+            |id| {
+                fleet
+                    .config
+                    .servers
+                    .iter()
+                    .find(|s| s.id == id)
+                    .expect("configured")
+                    .workspace_membership
+                    .displays_in(mode)
+            },
+        )
+    };
+    assert!(hidden(&fleet, 2, WorkspaceMode::Classic));
+    assert!(!hidden(&fleet, 1, WorkspaceMode::Classic));
+    assert!(!hidden(&fleet, 2, WorkspaceMode::AutoTrading));
+    fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Disconnected;
+    assert!(!hidden(&fleet, 2, WorkspaceMode::Classic));
+    fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Ready;
+    fleet.sessions[1].group = "OTHER".into();
+    assert!(!hidden(&fleet, 2, WorkspaceMode::Classic));
+}
+
 /// A missing raw label must not force another catalog read on every account or workspace wake.
 #[test]
 fn empty_main_label_waits_for_a_new_provider_revision() {
@@ -277,6 +361,7 @@ fn confirmed_row_survives_visible_and_hidden_order_observations() {
     let grid = Grid {
         tick: 0.05,
         center: 200,
+        half_rows: 14,
     };
     for visible in [true, false] {
         let mut books = model(1, "XALPHA", None);
@@ -311,6 +396,7 @@ fn confirmed_row_survives_visible_and_hidden_order_observations() {
         restored.grid = Some(Grid {
             tick: 0.1,
             center: 100,
+            half_rows: 14,
         });
         restored.observe(&store, &mut states, 40);
         assert_eq!(restored.columns[0].confirmed_row, None);
@@ -328,6 +414,7 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     let grid = Grid {
         tick: 0.01,
         center: 123,
+        half_rows: 14,
     };
     let mut snapshot = model(1, "X", None);
     let column = snapshot.columns.first_mut().expect("second venue");
@@ -402,18 +489,21 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
 #[test]
 fn disconnected_chart_keeps_only_its_own_grid() {
     let chart = model(1, "X", None).instrument.expect("instrument");
-    let grid = Grid::resolve(&chart, None, Some(0.01), Some(1.23)).expect("grid");
+    let grid = Grid::resolve(&chart, None, Some(0.01), Some(1.23), 14).expect("grid");
     let previous = (chart.clone(), grid);
     assert_eq!(
-        Grid::resolve(&chart, Some(&previous), None, None),
+        Grid::resolve(&chart, Some(&previous), None, None, 14),
         Some(grid)
     );
     for next in [model(1, "Y", None), model(2, "X", None)] {
         let changed = next.instrument.expect("changed instrument");
-        assert_eq!(Grid::resolve(&changed, Some(&previous), None, None), None);
+        assert_eq!(
+            Grid::resolve(&changed, Some(&previous), None, None, 14),
+            None
+        );
     }
     assert_eq!(
-        Grid::resolve(&chart, Some(&previous), Some(0.02), None),
+        Grid::resolve(&chart, Some(&previous), Some(0.02), None, 14),
         None
     );
 }

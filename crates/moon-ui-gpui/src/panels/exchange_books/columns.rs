@@ -71,6 +71,7 @@ pub(crate) enum PanelState {
     Columns,
     OneCore,
     AllOnChartMarket,
+    HiddenByMode,
     NoneFit {
         excluded: Vec<(String, Exclusion)>,
     },

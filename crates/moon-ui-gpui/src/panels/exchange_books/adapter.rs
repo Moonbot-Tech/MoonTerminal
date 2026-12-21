@@ -291,6 +291,18 @@ impl Catalog {
         if specs.is_empty() {
             if awaiting_venue {
                 state = PanelState::Loading;
+            } else if has_hidden_book(
+                chart,
+                venues,
+                b.session.store(),
+                group,
+                b.session
+                    .sessions()
+                    .iter()
+                    .map(|s| (s.id, s.group.as_str())),
+                |core| b.core_displayed_in_group(group, core),
+            ) {
+                state = PanelState::HiddenByMode;
             } else if !outside.is_empty() {
                 if let PanelState::NoneFit { excluded } = &mut state {
                     excluded.append(&mut outside);
@@ -311,6 +323,29 @@ impl Catalog {
             columns,
         }
     }
+}
+
+/// Only a connected core in this group can be restored by changing visibility.
+/// The chart's own venue would still be excluded even if every core were visible.
+fn has_hidden_book<'a>(
+    chart: &ChartMarket,
+    venues: &HashMap<CoreId, CoreVenue>,
+    store: &CoreStore,
+    group: &str,
+    mut sessions: impl Iterator<Item = (CoreId, &'a str)>,
+    displayed: impl Fn(CoreId) -> bool,
+) -> bool {
+    sessions.any(|(core, owner)| {
+        owner == group
+            && core != chart.core
+            && store
+                .core(core)
+                .is_some_and(|data| data.status == ConnStatus::Ready)
+            && !displayed(core)
+            && venues
+                .get(&core)
+                .is_none_or(|venue| venue_key(venue) != chart.venue)
+    })
 }
 
 /// A never-identified offline core has no book to wait for. A reconnect with a known venue
@@ -403,14 +438,12 @@ pub(super) fn select_columns(
         .collect()
 }
 
-/// The mockup shows fourteen ticks on each side of the midpoint.
-const HALF_ROWS: i64 = 14;
-
 /// Stable price window shared by every column in one sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Grid {
     pub(super) tick: f64,
     center: i64,
+    half_rows: i64,
 }
 
 impl Grid {
@@ -420,6 +453,7 @@ impl Grid {
         previous: Option<&(Instrument, Grid)>,
         tick: Option<f64>,
         mid: Option<f64>,
+        half_rows: i64,
     ) -> Option<Self> {
         let old = previous
             .filter(|(key, _)| key == instrument)
@@ -432,13 +466,15 @@ impl Grid {
             .map(|value| value as i64);
         Some(Self {
             tick,
-            center: grid::anchor(now.or(center)?, HALF_ROWS * 2 + 1, center).max(HALF_ROWS + 1),
+            center: grid::anchor(now.or(center)?, half_rows * 2 + 1, center),
+            half_rows,
         })
     }
 
     /// Keep a full window even for instruments only a few ticks above zero.
     pub(super) fn rows(self) -> RangeInclusive<i64> {
-        self.center - HALF_ROWS..=self.center.saturating_add(HALF_ROWS)
+        let first = (self.center - self.half_rows).max(1);
+        first..=first.saturating_add(self.half_rows * 2)
     }
 }
 
@@ -462,22 +498,41 @@ fn fresh_midpoint(
     })
 }
 
-/// Prefer the chart's current spread and fall back to the last trade after its book expires.
+/// Main supplies the tick, but its own book is excluded from the panel. Centre on the
+/// first fresh displayed spread in core order, falling back to Main while books load.
+fn ladder_midpoint(
+    source: &MarketDataSource,
+    instrument: &Instrument,
+    columns: &[BookColumn],
+) -> Option<f64> {
+    let now = now_unix_ms_i64();
+    let core = instrument.chart.core;
+    let market = &instrument.market;
+    columns
+        .iter()
+        .filter(|column| column.selected.connected)
+        .find_map(|column| fresh_midpoint(source, column.selected.core, column.market()?, now))
+        .or_else(|| fresh_midpoint(source, core, market, now))
+        .or_else(|| source.latest_price(core, market).ok().map(f64::from))
+}
+
+/// Sampling and press validation must use the same price window and chart precision.
 fn chart_grid(
     b: &Backend,
     source: &MarketDataSource,
     instrument: &Instrument,
+    columns: &[BookColumn],
     previous: Option<&(Instrument, Grid)>,
+    half_rows: i64,
 ) -> Option<Grid> {
     let core = instrument.chart.core;
     let market = &instrument.market;
     if !connected(b, core) {
-        return Grid::resolve(instrument, previous, None, None);
+        return Grid::resolve(instrument, previous, None, None, half_rows);
     }
     let tick = source.price_tick(core, market);
-    let mid = fresh_midpoint(source, core, market, now_unix_ms_i64())
-        .or_else(|| source.latest_price(core, market).ok().map(f64::from));
-    Grid::resolve(instrument, previous, tick, mid)
+    let mid = ladder_midpoint(source, instrument, columns);
+    Grid::resolve(instrument, previous, tick, mid, half_rows)
 }
 
 /// What the trader saw for this market. Volume changes alone do not invalidate a price.
@@ -790,7 +845,14 @@ impl BooksViewModel {
             .find(|c| c.selected.venue == press.target.venue)?;
         let core = column.selected.core;
         let market = column.market()?;
-        let grid = chart_grid(b, source, instrument, previous)?;
+        let grid = chart_grid(
+            b,
+            source,
+            instrument,
+            &self.columns,
+            previous,
+            previous?.1.half_rows,
+        )?;
         if !grid.rows().contains(&press.price_ticks) {
             return None;
         }
@@ -806,6 +868,7 @@ impl BooksViewModel {
         b: &Backend,
         source: &MarketDataSource,
         last_grid: &mut Option<(Instrument, Grid)>,
+        half_rows: i64,
         dirty: bool,
     ) {
         let Some(instrument) = self.instrument.as_ref() else {
@@ -813,7 +876,14 @@ impl BooksViewModel {
             return;
         };
         let previous = self.grid;
-        self.grid = chart_grid(b, source, instrument, last_grid.as_ref());
+        self.grid = chart_grid(
+            b,
+            source,
+            instrument,
+            &self.columns,
+            last_grid.as_ref(),
+            half_rows,
+        );
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
             if !column.selected.connected && self.grid == previous {
@@ -895,7 +965,7 @@ impl BooksViewModel {
         self.pair.hash(&mut sig);
         self.size.map(f64::to_bits).hash(&mut sig);
         self.grid
-            .map(|g| (g.tick.to_bits(), g.center))
+            .map(|g| (g.tick.to_bits(), g.center, g.half_rows))
             .hash(&mut sig);
         for column in &self.columns {
             let selected = &column.selected;

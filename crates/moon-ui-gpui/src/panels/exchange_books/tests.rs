@@ -140,6 +140,8 @@ fn eligibility_tracks_venue_identity_independently_of_captions() {
 /// Independent mockup states. The seventh other core shares the first book in Many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
+    #[cfg(windows)]
+    Routed,
     Two,
     Three,
     Unlisted,
@@ -152,12 +154,13 @@ enum Case {
     Many,
     OneCore,
     SameMarket,
+    HiddenByMode,
     NoneFit,
     NoChart,
     WaitingForChart,
 }
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 16] = [
     Case::Two,
     Case::Three,
     Case::Unlisted,
@@ -170,11 +173,13 @@ const CASES: [Case; 15] = [
     Case::Many,
     Case::OneCore,
     Case::SameMarket,
+    Case::HiddenByMode,
     Case::NoneFit,
     Case::NoChart,
     Case::WaitingForChart,
 ];
 const HEIGHT: f32 = 537.0;
+const TALL_HEIGHT: f32 = 979.0;
 const PAIR: &str = "XALPHA-USDT";
 
 /// A one-tick spread, a shifted spread, then a coarse book with blank odd ticks.
@@ -205,6 +210,7 @@ fn model(case: Case) -> BooksViewModel {
         Case::WaitingForChart => PanelState::Loading,
         Case::OneCore => PanelState::OneCore,
         Case::SameMarket => PanelState::AllOnChartMarket,
+        Case::HiddenByMode => PanelState::HiddenByMode,
         Case::NoneFit => PanelState::NoneFit {
             excluded: vec![
                 ("CORE_B".into(), Exclusion::Scale),
@@ -277,7 +283,7 @@ fn model(case: Case) -> BooksViewModel {
         chart,
         market: PAIR.into(),
     };
-    let grid = Grid::resolve(&instrument, None, Some(0.0001), Some(0.063)).expect("price grid");
+    let grid = Grid::resolve(&instrument, None, Some(0.0001), Some(0.063), 14).expect("price grid");
     for (index, column) in columns.iter_mut().enumerate() {
         if matches!(column.selected.listing, Listing::Listed { .. }) {
             column.rows = levels(index, grid);
@@ -323,8 +329,21 @@ struct Probe {
 impl Probe {
     /// Each state starts with its first exchange beside the stationary rail.
     fn new(case: Case) -> Self {
+        Self::with_books(model(case))
+    }
+
+    /// Use the same price window as the live timer after layout.
+    fn routed(cx: &App) -> Self {
+        Self::with_books(BooksViewModel::routed_fixture(view::half_rows(
+            px(TALL_HEIGHT),
+            cx,
+        )))
+    }
+
+    /// The mockup and the routed depth stand share one set of interaction probes.
+    fn with_books(books: BooksViewModel) -> Self {
         Self {
-            books: model(case),
+            books,
             scroll: ScrollHandle::new(),
             pressed: Rc::default(),
             picked: Rc::default(),
@@ -446,6 +465,27 @@ fn minimum(cx: &App, order: &str) -> f32 {
 
 /// Empty states must show their own text and expose the connect button only for one core.
 fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>) {
+    let root = bounds(visual, "books-root");
+    if case == Case::HiddenByMode {
+        let title = t!("exchange_books.hidden_by_mode");
+        let path = view::visibility_path();
+        assert_ne!(title, "exchange_books.hidden_by_mode");
+        assert_ne!(title, t!("exchange_books.none_fit"));
+        // The sentence inflects "Settings" in Russian. The standalone path must use
+        // the actual window title, followed by the same four steps as the scope hint.
+        let steps = path
+            .strip_prefix(t!("settings.title").as_ref())
+            .expect("Settings");
+        assert_eq!(steps.matches(" → ").count(), 4);
+        assert!(t!("workspace.scope.all_hidden_hint").contains(steps));
+        let line = bounds(visual, "books-state-title");
+        let hint = bounds(visual, "books-state-hint");
+        inside(root, line);
+        inside(root, hint);
+        assert!(line.bottom() <= hint.origin.y);
+        assert!(visual.debug_bounds("books-connect").is_none());
+        return;
+    }
     let (title, hint) = match case {
         Case::OneCore => (t!("exchange_books.one_core"), None),
         Case::NoneFit => (
@@ -460,7 +500,6 @@ fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>)
         Case::WaitingForChart => (t!("exchange_books.loading"), None),
         _ => panic!("missing book columns for {case:?}"),
     };
-    let root = bounds(visual, "books-root");
     let line = fits(visual, "books-state-title", &title, 12.0, false);
     inside(root, line);
     if let Some(hint) = hint {
@@ -793,6 +832,7 @@ fn check_result_header(cx: &mut TestAppContext) {
             Some(&(instrument.clone(), old)),
             None,
             Some(0.0635),
+            14,
         )
         .expect("recentered grid");
         assert!(!grid.rows().contains(&616));
@@ -838,6 +878,7 @@ fn check_wide_price(cx: &mut TestAppContext) {
         None,
         Some(0.000001),
         Some(1_234_567_890.123_456),
+        14,
     )
     .expect("fine price grid");
     probe.books.grid = Some(grid);
@@ -859,6 +900,66 @@ fn check_wide_price(cx: &mut TestAppContext) {
     assert!(rail.size.width >= value.size.width + px(12.0));
     assert_eq!(rail.right(), bounds(visual, "books-col-2").origin.x);
     visual.update(|window, _| window.remove_window());
+}
+
+/// A tall dock should show depth on both sides all the way from header to scrollbar.
+#[test]
+fn routed_book_fills_a_tall_dock_on_both_sides() {
+    crate::test_support::fixtures::on_visual_stack(check_routed_book);
+}
+
+/// Exercise the native view with enough stack for a cold dictionary on Windows.
+fn check_routed_book() {
+    let _guard = crate::test_locale::force("en");
+    let mut cx = TestAppContext::single();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    let probe = cx.update(|app| Probe::routed(app));
+    let scroll = probe.scroll.clone();
+    let window = cx.open_window(size(px(420.0), px(TALL_HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), &cx);
+    draw(visual);
+    let top = bounds(visual, "books-head-2").bottom();
+    let bottom = bounds(visual, "books-col-2").bottom();
+    assert_eq!(scroll.bounds().size.height, px(TALL_HEIGHT));
+    assert_eq!(bottom, px(TALL_HEIGHT - 8.0));
+    let ask = visual.debug_bounds("books-value-2-633");
+    let bid = visual.debug_bounds("books-value-2-629");
+    assert!(ask.is_some() && bid.is_some(), "ask {ask:?}, bid {bid:?}");
+    assert_eq!(
+        bounds(visual, "books-mid-2").origin.y,
+        bounds(visual, "books-price-629").origin.y
+    );
+    for (price, row, value, edge) in [
+        (
+            "books-price-657",
+            "books-row-2-657",
+            "books-value-2-657",
+            top,
+        ),
+        (
+            "books-price-603",
+            "books-row-2-603",
+            "books-value-2-603",
+            bottom - px(17.0),
+        ),
+    ] {
+        assert_eq!(bounds(visual, price).origin.y, edge);
+        assert_eq!(bounds(visual, row).origin.y, edge);
+        inside(bounds(visual, row), bounds(visual, value));
+    }
+    visual.simulate_resize(size(px(420.0), px(220.0)));
+    draw(visual);
+    let half_rows = visual.update(|_, cx| view::half_rows(scroll.bounds().size.height, cx));
+    let resized = BooksViewModel::routed_fixture(half_rows);
+    assert_eq!(resized.grid.expect("short ladder").rows(), 625..=635);
+    visual.update(|window, _| window.remove_window());
+    cx.quit();
 }
 
 /// The dictionary and both presentation themes must be installed before any localized frame.

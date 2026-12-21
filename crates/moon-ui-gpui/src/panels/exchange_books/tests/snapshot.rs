@@ -13,7 +13,7 @@ use moon_core::config::UiThemeMode;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
 
-use super::{CASES, Case, HEIGHT, Probe, minimum};
+use super::{CASES, Case, HEIGHT, Probe, TALL_HEIGHT, minimum};
 
 /// The pinned Windows platform cannot render_to_image. Copy the completed GPUI target instead.
 struct Readback;
@@ -64,6 +64,7 @@ pub(super) fn capture_if_requested() {
     };
     let case = CASES
         .into_iter()
+        .chain([Case::Routed])
         .find(|case| format!("{case:?}") == name)
         .expect("fixture name");
     let output = std::path::PathBuf::from(
@@ -83,14 +84,21 @@ pub(super) fn capture_if_requested() {
             let width = match case {
                 Case::Many => 560.0,
                 Case::Two => minimum(app, &order),
+                Case::Routed => minimum(app, &order) - 132.0,
                 Case::OneCore
                 | Case::SameMarket
+                | Case::HiddenByMode
                 | Case::NoneFit
                 | Case::NoChart
                 | Case::WaitingForChart => 420.0,
                 _ => minimum(app, &order) + 132.0,
             };
-            let viewport = size(px(width), px(HEIGHT));
+            let height = if case == Case::Routed {
+                TALL_HEIGHT
+            } else {
+                HEIGHT
+            };
+            let viewport = size(px(width), px(height));
             let mut options = crate::window::windowing::detached_panel_window_options(
                 t!("dock.tab.exchange_books").to_string(),
                 WindowBounds::Windowed(Bounds {
@@ -105,7 +113,13 @@ pub(super) fn capture_if_requested() {
             app.open_window(options, move |window, app| {
                 // Hidden windows skip Win32's normal post-creation client-size correction.
                 window.resize(viewport);
-                let probe = app.new(|_| Probe::new(case));
+                let probe = app.new(|cx| {
+                    if case == Case::Routed {
+                        Probe::routed(cx)
+                    } else {
+                        Probe::new(case)
+                    }
+                });
                 window.on_next_frame(|window, _| {
                     window.refresh();
                     window.on_next_frame(|_, app| app.quit());

@@ -32,6 +32,7 @@ impl ExchangeBooksPanel {
     /// timer tick only ages feedback and samples visible depth, including its freshness.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
+        let half_rows = view::half_rows(self.scroll.bounds().size.height, cx);
         let now = self.started.elapsed().as_millis() as u64;
         let backend = self.backend.clone();
         let notify = backend.update(cx, |b, _| {
@@ -69,6 +70,7 @@ impl ExchangeBooksPanel {
                     b,
                     &b.session.market_source(),
                     &mut self.last_grid,
+                    half_rows,
                     std::mem::take(&mut self.market_dirty),
                 );
             }

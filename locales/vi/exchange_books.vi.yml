@@ -12,6 +12,7 @@ exchange_books.same_market: "Các lõi khác dùng cùng thị trường với b
 exchange_books.same_market_help: "Biểu đồ đã hiển thị sổ lệnh này"
 exchange_books.none_fit: "Không có thị trường khác cho đồng tiền này"
 exchange_books.none_fit_help: "Các lõi khác không có thị trường phù hợp"
+exchange_books.hidden_by_mode: "Chế độ không gian làm việc hiện tại đang ẩn các lõi khác"
 exchange_books.workspace: "ngoài không gian làm việc này"
 exchange_books.quote: "khác đồng tiền định giá"
 exchange_books.scale: "khác thang giá"
