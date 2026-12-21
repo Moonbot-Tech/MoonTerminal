@@ -43,6 +43,11 @@
 
 /* The rail and safe insets can leave phone-sized space in a landscape window. */
 #report-period { container-type: inline-size; }
+#report-period .segments {
+    --hint: var(--shell-muted);
+    --accent: var(--shell-selected);
+    --tint: color-mix(in srgb, var(--shell-link) 10%, transparent);
+}
 @container (max-width: 399px) {
     #report-period .segments button { font-size: var(--fs-small); }
 }
