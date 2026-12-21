@@ -27,7 +27,7 @@
 //!    flash ([`arm_reveal_repaint`]);
 //! 5. a control that owns a popup: close it when hidden, in `Shell::reconcile_lite_hidden_popups`
 //!    (or the owning view's twin), or the popup springs back open at the next flash;
-//! 6. a control the window WIDTH can drop: its predicate in `Shell::lite_fits`, so a click on its
+//! 6. a control the window WIDTH can drop: its predicate in `LiteControl::fits`, so a click on its
 //!    preview says "too narrow" instead of flashing nothing;
 //! 7. the label and section keys in `locales/<lang>/lite.<lang>.yml`, all eight languages.
 //!
@@ -187,6 +187,17 @@ pub(crate) enum LiteControl {
 }
 
 impl LiteControl {
+    /// Share responsive visibility with the popup that reveals a chosen control.
+    pub(crate) fn fits(self, width: f32, cx: &App) -> bool {
+        match self {
+            Self::Ticker => design::ticker_visible(cx, width),
+            Self::Clock => design::header_clock_visible(cx, width),
+            Self::Quiet | Self::MarketBadge => width >= design::font_w(cx, 640.),
+            Self::Balance => width >= design::font_w(cx, 760.),
+            _ => true,
+        }
+    }
+
     /// Every control, in the order the popup lists them (by section, then left to right).
     pub(crate) const ALL: [LiteControl; 32] = [
         LiteControl::WorkspaceMode,

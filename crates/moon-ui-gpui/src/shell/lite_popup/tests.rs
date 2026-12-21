@@ -600,6 +600,29 @@ fn p3_fix_delete_undo_is_single_use() {
     assert!(!picker_source().contains("restored && (!switch || self.switch_preset"));
 }
 
+/// A preview must report a narrow window instead of starting an invisible flash.
+#[gpui::test]
+fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.,
+            ),
+            app,
+        );
+        for control in [
+            LiteControl::MarketBadge,
+            LiteControl::Quiet,
+            LiteControl::Balance,
+        ] {
+            assert!(!control.fits(GROUP_WINDOW_MIN_W, app), "{control:?}");
+            assert!(control.fits(2090., app));
+        }
+        assert!(LiteControl::CoreGear.fits(GROUP_WINDOW_MIN_W, app));
+    });
+}
+
 /// A consumed or superseded reset may not leave its old button actionable.
 #[test]
 fn p3_fix_toast_checks_reset_generation() {

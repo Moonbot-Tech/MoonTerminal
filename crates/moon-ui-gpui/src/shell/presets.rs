@@ -164,14 +164,14 @@ impl PresetCx<'_, '_> {
         } else {
             Vec::new()
         };
-        let install = with_dock
-            && automatic_dock_allowed(mode, backend.auto_dock_automatic_persistence_allowed);
-        self.apply(
+        let sections = restored_sections(
+            state,
+            &self.group,
             mode,
-            &id,
-            &state.resolved(&self.group, &id, |id| factory(mode, id)),
-            install,
+            with_dock,
+            backend.auto_dock_automatic_persistence_allowed,
         );
+        self.apply(mode, &id, &sections, true);
         self.apply_auto_groups(state, &id, others);
     }
 
@@ -291,9 +291,20 @@ fn other_auto_groups(
         .collect()
 }
 
-/// Manual docks do not share the Auto journal's read protection.
-fn automatic_dock_allowed(mode: PresetMode, auto_writable: bool) -> bool {
-    mode == PresetMode::Manual || auto_writable
+/// Resolve only the sections an automatic visit owns. Keep protected shared
+/// geometry away from the user-edit setter even while applying local chart options.
+fn restored_sections(
+    state: &PresetState,
+    group: &str,
+    mode: PresetMode,
+    with_dock: bool,
+    auto_writable: bool,
+) -> Sections {
+    let id = state.active(group, mode);
+    let mut sections = state.resolved(group, &id, |id| factory(mode, id));
+    sections
+        .retain(|key, _| included(key, mode, with_dock) && (key != "auto_dock" || auto_writable));
+    sections
 }
 
 /// Include pending and suspended windows, but let a live Classic dock defeat a stale spec.
