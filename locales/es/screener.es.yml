@@ -74,3 +74,16 @@ screener.copy_coins_on_screen: "Copiar monedas en pantalla"
 screener.copy_coins_through_row: "Copiar monedas hasta esta fila"
 screener.coins_copied: "Monedas copiadas: %{n}"
 screener.d72h_compact_tip: "Datos de un núcleo Compact: guarda unas 25 h de velas, así que aquí es el movimiento de unas 25 h, no de 72"
+# The window's tabs. Their names are the same in every language, like the column headers.
+screener.tab.coin: "Coin"
+screener.tab.level: "Level"
+screener.level.empty: "Aquí estarán los gráficos de las monedas cerca de sus niveles"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Ajustes del Screener"
+screener.open.title: "Un clic en una moneda abre"
+screener.open.coin: "Solo esa moneda"
+screener.open.pair: "Sus futuros y su spot en el mismo exchange"
+screener.open.all: "La moneda en todos los exchanges conectados"
+screener.open.ticked: "La moneda en los exchanges marcados"
+screener.open.no_exchanges: "Aún no hay ningún exchange conectado"

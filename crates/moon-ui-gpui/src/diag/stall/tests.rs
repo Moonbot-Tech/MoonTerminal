@@ -327,7 +327,8 @@ fn ui_stall_spans_cover_instrumented_sources() {
     assert_covered!("panels/orders/render.rs", 2);
     assert_covered!("panels/report/render.rs", 1);
     assert_covered!("panels/report/window.rs", 1);
-    assert_covered!("screener/view.rs", 3);
+    assert_covered!("screener/view.rs", 2);
+    assert_covered!("screener/window.rs", 1);
     assert_covered!("settings/apply.rs", 1);
     assert_covered!("settings/mod.rs", 3);
     assert_covered!("settings/render.rs", 2);

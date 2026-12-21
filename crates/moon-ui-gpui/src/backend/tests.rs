@@ -1,12 +1,13 @@
 //! Backend transition regressions for atomic Main requests and Auto workspace routing.
 
 use moon_core::config::WorkspaceMode;
+use moon_core::feed::ExchangeId;
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::warn_slices::finalize_recent_warning_episodes;
-use super::{ChartHistoryScope, OpenCompareRequest, OpenMainRequest};
+use super::{ChartHistoryScope, CompareWith, OpenCompareRequest, OpenMainRequest};
 use crate::Backend;
 use crate::backend::core_warn::{WarnAxis, WarnEnabled, WarnEpisode, WarnSnapshot};
 
@@ -246,9 +247,17 @@ fn a_paired_compare_request_keeps_the_chart_it_started_from() {
     assert!(request.allows_group("alpha", Some("alpha"), true));
     assert!(!request.allows_group("beta", Some("beta"), true));
 
+    // A Screener click carries its exchanges in the request itself and names no second chart.
+    let wanted = HashSet::from([ExchangeId::new(4)]);
+    let narrowed = OpenCompareRequest::on_exchanges((22, "ENAUSDT".to_string()), wanted.clone());
+    assert_eq!(narrowed.with, CompareWith::Exchanges(wanted));
+    assert_eq!(narrowed.anchor_for_test(), None);
+    assert!(narrowed.allows_group("beta", Some("beta"), false));
+
     // The other producers state one coin and let the tab gather the rest.
     let plain = OpenCompareRequest::new((22, "ENAUSDT".to_string()), None);
     assert_eq!(plain.anchor_for_test(), None);
+    assert_eq!(plain.with, CompareWith::EveryExchange);
 }
 
 /// Protects pending chart-open cancellation when settings remove its target core.

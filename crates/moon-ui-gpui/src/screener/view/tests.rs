@@ -123,6 +123,52 @@ fn controls_resample_market_data_after_immediate_cached_selection() {
     assert!(rebuild.find("self.filter_cached(cx);").unwrap() < rebuild.find("cx.spawn(").unwrap());
 }
 
+/// While another tab covers the table, no publisher of the feed may reach a rebuild: each of them
+/// must pass the shown check, and hiding must drop what is already on its way.
+///
+/// Breakage this pins: a new observer calling `rebuild` straight, or `set_shown(false)` leaving
+/// the one-second refresh armed, after which the hidden table walks every market once a second.
+/// A source contract, like the one above: the view needs a live `Backend` and a native window.
+#[test]
+fn a_hidden_table_starts_no_rebuild() {
+    let source = include_str!("../view.rs");
+    let body = |from: &str, to: &str| {
+        source
+            .split_once(from)
+            .unwrap_or_else(|| panic!("{from} is gone"))
+            .1
+            .split_once(to)
+            .unwrap()
+            .0
+    };
+    assert!(
+        body("fn request_refresh(", "cx.spawn(").contains("!self.shown_on_screen"),
+        "a feed event must arm no refresh of a hidden table"
+    );
+    let hide = body("fn set_shown(", "\n    }\n}");
+    let (show, hide) = hide.split_once("} else {").unwrap();
+    assert!(show.contains("self.rebuild(cx);") && show.contains("cx.notify();"));
+    for task in ["refresh_task", "prepare_task", "scope_prime"] {
+        assert!(hide.contains(&format!("self.{task} = None;")), "{task}");
+    }
+    // Every entity observer of the constructor either asks for a gated refresh or checks itself.
+    let observers = body("pub(crate) fn new(", "\n    }\n\n    /// Publish");
+    for observer in observers.split("cx.observe(&").skip(1) {
+        let callback = observer.split_once(".detach();").unwrap().0;
+        if callback.contains("this.rebuild(") {
+            assert!(callback.contains("if this.shown_on_screen {"), "{callback}");
+        }
+    }
+    let scan = include_str!("scan.rs")
+        .split_once("fn after_scan_change(")
+        .unwrap()
+        .1;
+    assert!(
+        scan.find("if !self.shown_on_screen {").unwrap()
+            < scan.find("self.filter_cached(cx);").unwrap()
+    );
+}
+
 /// The view constructor saves the result of the one-time layout migration.
 #[test]
 fn the_column_migration_records_its_completion() {

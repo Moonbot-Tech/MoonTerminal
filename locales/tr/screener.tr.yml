@@ -74,3 +74,16 @@ screener.copy_coins_on_screen: "Ekrandaki coinleri kopyala"
 screener.copy_coins_through_row: "Bu satıra kadar coinleri kopyala"
 screener.coins_copied: "Kopyalanan coin: %{n}"
 screener.d72h_compact_tip: "Compact çekirdekten gelen veri: yaklaşık 25 saatlik mum tutar, bu yüzden bu değer 72 değil yaklaşık 25 saatlik harekettir"
+# The window's tabs. Their names are the same in every language, like the column headers.
+screener.tab.coin: "Coin"
+screener.tab.level: "Level"
+screener.level.empty: "Seviyelerine yakın coinlerin grafikleri burada olacak"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Tarayıcı ayarları"
+screener.open.title: "Bir coine tıklamak şunu açar"
+screener.open.coin: "Yalnızca bu coini"
+screener.open.pair: "Aynı borsadaki vadelisini ve spotunu"
+screener.open.all: "Coini bağlı tüm borsalarda"
+screener.open.ticked: "Coini işaretli borsalarda"
+screener.open.no_exchanges: "Henüz bağlı borsa yok"

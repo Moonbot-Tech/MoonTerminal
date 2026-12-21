@@ -1,7 +1,11 @@
-//! Screener window: a Moonbot-style coin table.
+//! Screener window: tabs over every market on the connected exchanges.
 //!
-//! A separate singleton OS window, following the Strategies-window pattern, hosts a `MoonDataTable`
-//! for every market on connected exchanges. Headers control sorting, while Market and Vol. filters
+//! [`window`] is a separate singleton OS window, following the Strategies-window pattern: the frame,
+//! the tab strip and the entry point the toolbar opens. [`tabs`] lists the tabs and keeps their
+//! pages, [`settings`] is the popup of the gear beside them, and `open` opens a clicked coin as
+//! those settings say. [`level`] is the Level tab; the rest of this folder is the Coin tab.
+//!
+//! The Coin tab hosts a Moonbot-style `MoonDataTable` of every market. Headers control sorting, while Market and Vol. filters
 //! sit in the footer. Multi-core data is grouped by the market-data provider returned by
 //! `MarketDataSource::provider_of`: cores on one exchange share a provider in deduplicated mode,
 //! while per-core mode keeps separate providers. Market columns are read once per provider group;
@@ -13,7 +17,7 @@
 //! the run through [`ScreenerSelection`], kept in memory on `Backend`. Rows come from moon-core's
 //! `MarketDataSource::screener_rows`.
 //!
-//! [`view`] owns state, window rendering, and [`open`]; [`table`] owns the column schema, formatting,
+//! [`view`] owns the table's state and rendering; [`table`] owns the column schema, formatting,
 //! sorting, and row rendering. [`prepared`] holds coherent market publications and applies the
 //! current controls through compact row indices without rebuilding market data on the UI thread.
 //! [`auto_figures`] is the auto-figures column: the all-markets scan its Calculate button runs over
@@ -25,9 +29,14 @@ mod auto_figures;
 mod coin_copy;
 mod grouped;
 mod keys;
+mod level;
+mod open;
 mod prepared;
+mod settings;
 mod table;
+mod tabs;
 mod view;
+mod window;
 
-pub use view::open;
 pub(crate) use view::{ScreenerSelection, ScreenerView};
+pub use window::open;

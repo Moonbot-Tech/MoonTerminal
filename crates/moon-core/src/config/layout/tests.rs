@@ -1612,6 +1612,53 @@ fn screener_remember_selection_round_trips_and_defaults_off() {
     assert_eq!(malformed.screener_remember_selection, None);
 }
 
+/// `layout.rs:WindowLayout::{screener_tab, screener_open_mode, screener_open_exchanges}` must
+/// survive a restart, be absent from an older file, and never let a wrong type take the
+/// neighbouring Screener settings down with it.
+///
+/// Breakage this pins: dropping `de_lenient` from any of the three, after which one hand edit
+/// (`screener_tab = 1`, the strip index someone might expect) resets every window position.
+#[test]
+fn screener_tab_and_open_settings_round_trip_without_endangering_layout() {
+    let saved = WindowLayout {
+        screener_tab: Some("level".into()),
+        screener_open_mode: Some("ticked".into()),
+        screener_open_exchanges: Some(vec!["4:0".into(), "13:77".into()]),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_tab, saved.screener_tab);
+    assert_eq!(decoded.screener_open_mode, saved.screener_open_mode);
+    assert_eq!(
+        decoded.screener_open_exchanges,
+        saved.screener_open_exchanges
+    );
+
+    let older: WindowLayout = toml::from_str("screener_rows_per_core = true\n")
+        .expect("a layout written before the tabs must remain readable");
+    assert_eq!(older.screener_rows_per_core, Some(true));
+    assert_eq!(older.screener_tab, None);
+    assert_eq!(older.screener_open_mode, None);
+    assert_eq!(older.screener_open_exchanges, None);
+
+    for key in [
+        "screener_tab",
+        "screener_open_mode",
+        "screener_open_exchanges",
+    ] {
+        for written in ["1", "[3]", "{ a = 1 }"] {
+            let doc = format!("screener_rows_per_core = true\n{key} = {written}\n");
+            let decoded: WindowLayout = toml::from_str(&doc)
+                .unwrap_or_else(|error| panic!("{key} = {written} rejected the layout: {error}"));
+            assert_eq!(decoded.screener_rows_per_core, Some(true), "{key}");
+            assert_eq!(decoded.screener_tab, None);
+            assert_eq!(decoded.screener_open_mode, None);
+            assert_eq!(decoded.screener_open_exchanges, None);
+        }
+    }
+}
+
 /// The header clock's compatibility offset must survive as the seed city migration reads.
 ///
 /// Breakage this pins: deleting `layout.rs:header_clock_offset_min` as dead code once

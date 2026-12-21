@@ -1,5 +1,8 @@
 //! Atomic chart-open requests and their exact durable-history scope.
 
+use std::collections::HashSet;
+
+use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
 /// Atomic identity of the most recent request to open a market on a group's Main chart.
@@ -208,17 +211,28 @@ impl OpenMainRequest {
     }
 }
 
+/// What a comparison tab holds beside its target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CompareWith {
+    /// The coin on every other exchange of the group. A detect card and a coin menu name a coin,
+    /// not a comparison, and let the tab gather the rest.
+    EveryExchange,
+    /// The one chart the comparison was started FROM.
+    ///
+    /// A comparison of one chart is not a comparison: an arbitrage click means "this coin here
+    /// versus this coin there", and without this chart the tab would open holding only the
+    /// destination.
+    Chart((CoreId, String)),
+    /// The coin on these exchanges and no others: a Screener click, under the setting that names
+    /// them. It travels with the request, so no later comparison can pick it up.
+    Exchanges(HashSet<ExchangeId>),
+}
+
 /// One comparison-tab navigation plus the immutable group authority of its producer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OpenCompareRequest {
     pub(super) target: (CoreId, String),
-    /// The chart the comparison was started FROM, when the producer had one.
-    ///
-    /// A comparison of one chart is not a comparison: an arbitrage click means "this coin here
-    /// versus this coin there", and without the anchor the tab would open holding only the
-    /// destination. Absent for producers that have no chart of their own — a detect card names a
-    /// coin, not a comparison.
-    pub(super) anchor: Option<(CoreId, String)>,
+    pub(super) with: CompareWith,
     pub(super) authority_group: Option<String>,
 }
 
@@ -234,7 +248,7 @@ impl OpenCompareRequest {
     pub(super) fn new(target: (CoreId, String), authority_group: Option<String>) -> Self {
         Self {
             target,
-            anchor: None,
+            with: CompareWith::EveryExchange,
             authority_group,
         }
     }
@@ -242,7 +256,10 @@ impl OpenCompareRequest {
     /// The chart this comparison started from, for the test that pins it.
     #[cfg(test)]
     pub(super) fn anchor_for_test(&self) -> Option<&(CoreId, String)> {
-        self.anchor.as_ref()
+        match &self.with {
+            CompareWith::Chart(anchor) => Some(anchor),
+            CompareWith::EveryExchange | CompareWith::Exchanges(_) => None,
+        }
     }
 
     /// The same request, stated as a comparison BETWEEN two charts.
@@ -253,8 +270,18 @@ impl OpenCompareRequest {
     ) -> Self {
         Self {
             target,
-            anchor: Some(anchor),
+            with: CompareWith::Chart(anchor),
             authority_group,
+        }
+    }
+
+    /// The target's coin beside itself on the named exchanges only, from a producer that belongs to
+    /// no group.
+    pub(super) fn on_exchanges(target: (CoreId, String), exchanges: HashSet<ExchangeId>) -> Self {
+        Self {
+            target,
+            with: CompareWith::Exchanges(exchanges),
+            authority_group: None,
         }
     }
 

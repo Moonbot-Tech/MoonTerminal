@@ -74,3 +74,16 @@ screener.copy_coins_on_screen: "复制屏幕上的币种"
 screener.copy_coins_through_row: "复制到此行为止的币种"
 screener.coins_copied: "已复制 %{n} 个币种"
 screener.d72h_compact_tip: "数据来自 Compact 内核：它只保留约 25 小时的K线，因此这里是约 25 小时而非 72 小时的波动"
+# The window's tabs. Their names are the same in every language, like the column headers.
+screener.tab.coin: "Coin"
+screener.tab.level: "Level"
+screener.level.empty: "这里将显示接近关键价位的币种图表"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "筛选器设置"
+screener.open.title: "点击币种时打开"
+screener.open.coin: "仅该币种"
+screener.open.pair: "该币种在同一交易所的合约和现货"
+screener.open.all: "该币种在所有已连接的交易所"
+screener.open.ticked: "该币种在已勾选的交易所"
+screener.open.no_exchanges: "尚未连接交易所"

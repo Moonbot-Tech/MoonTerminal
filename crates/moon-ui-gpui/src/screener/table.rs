@@ -1019,7 +1019,7 @@ fn market_cell(
             .on_click(move |_, _window, app| {
                 let chart = &row.chart_entry(&prepared.entries).row;
                 let _ = view.update(app, |this, cx| {
-                    this.open_on_main(chart.core, chart.market.clone(), cx);
+                    this.open_coin(chart.core, chart.market.clone(), cx);
                 });
             })
             .on_mouse_down(
