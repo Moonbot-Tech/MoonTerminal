@@ -142,7 +142,7 @@ fn label(name: &PresetName) -> String {
     }
 }
 
-/// Resolve the eye tooltip without capturing any live section on a closed popup.
+/// Resolve the header label without capturing any live section on a closed popup.
 pub(crate) fn active_name(b: &Backend, group: &str) -> String {
     let mode = b.workspace_mode(group).into();
     let id = b.presets.active(group, mode);

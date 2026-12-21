@@ -8,7 +8,7 @@
 //! ([`auto_start`], called from `connect_wizard`), unless the operator ticked «Don't show again» —
 //! the one persisted fact, `WindowLayout::tour` (`moon_core::config::tour`). The wizard an
 //! established trader opens to add or move a core never starts it, nor does the startup wizard of
-//! a profile that removed all its cores. By hand from the «Tour» button of the eye popup
+//! a profile that removed all its cores. By hand from the «Tour» button of the preset popup
 //! (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
 //!
 //! # What a step does
@@ -66,9 +66,8 @@ use crate::connect_wizard::WizardOrigin;
 pub(crate) enum TourTarget {
     /// A control of the Lite registry, framed through `LiteView::mark`.
     Lite(LiteControl),
-    /// The header's eye button, which opens the Lite popup. Not in the registry: Lite never hides
-    /// the way back out of Lite.
-    Eye,
+    /// The preset selector stays available even when Lite hides the mode selector.
+    Presets,
     /// The toolbar's stop loss: its switch and its value. Not in the registry: Lite never hides it.
     StopLoss,
 }
@@ -87,7 +86,7 @@ impl TourTarget {
                 LiteKind::Toggle => control.bit(),
                 LiteKind::Count { .. } => 0,
             },
-            TourTarget::Eye | TourTarget::StopLoss => 0,
+            TourTarget::Presets | TourTarget::StopLoss => 0,
         }
     }
 }

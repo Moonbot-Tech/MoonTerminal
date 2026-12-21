@@ -60,8 +60,8 @@ fn gear_trigger() -> MoonButton {
 ///     core_settings_content: Lazily built content for the open core-settings popover.
 ///     quiet_settings_open: Whether the quiet-mode ("sleep") settings popover is open.
 ///     quiet_settings_content: Lazily built content for the open quiet-mode popover.
-///     lite_settings_open: Whether the Lite "Controls display" popover is open.
-///     lite_settings_content: Lazily built content for the open Lite popover.
+///     lite_settings_open: Whether the window preset popover is open.
+///     lite_settings_content: Lazily built content for the open preset popover.
 ///     lite: This frame's Lite view: which controls are drawn and which one flashes.
 ///     strat_room: Width the previous frame laid the manual-strategy stretch out at
 ///         ([`strat_room_row`]), `None` before the first layout.
@@ -219,15 +219,38 @@ pub fn header(
         // Workspace mode is fixed chrome rather than dock content, so it remains reachable while
         // Auto independently controls which dock operations are allowed.
         //
-        // Lite can hide it; its divider goes with it (no rule fencing off nothing).
-        .when(lite.shows(LiteControl::WorkspaceMode), |row| {
-            row.child(design::chrome_section(cx).child(lite.mark(
-                LiteControl::WorkspaceMode,
-                workspace_mode_selector(group, &backend, shell.clone(), workspace_mode_open, p, cx),
-                cx,
-            )))
-            .child(design::chrome_divider(cx, p))
-        })
+        // The preset selector remains reachable even with the mode selector hidden.
+        .child(
+            design::chrome_section(cx)
+                .when(lite.shows(LiteControl::WorkspaceMode), |row| {
+                    row.child(lite.mark(
+                        LiteControl::WorkspaceMode,
+                        workspace_mode_selector(
+                            group,
+                            &backend,
+                            shell.clone(),
+                            workspace_mode_open,
+                            p,
+                            cx,
+                        ),
+                        cx,
+                    ))
+                })
+                .child(lite.mark_target(
+                    crate::tour::TourTarget::Presets,
+                    crate::chrome::lite::header_preset_picker(
+                        shell.clone(),
+                        crate::shell::lite_popup::active_name(backend.read(cx), group),
+                        backend.read(cx).presets.highlight_picker,
+                        lite_settings_open,
+                        lite_settings_content,
+                        chrome_width,
+                        cx,
+                    ),
+                    cx,
+                )),
+        )
+        .child(design::chrome_divider(cx, p))
         // Active trade core leads the trading context after the workspace preset. Balance, manual
         // strategy, and ticker all read through it. Interactive widgets are never a drag zone.
         .child(
@@ -375,8 +398,7 @@ pub fn header(
         // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
         // strategy buttons measure (#1191).
         .children(update_button::update_cluster(&updater, p, cx))
-        // Ambient readouts are right-aligned: rate ticker, sleep, clock, the Lite button, then the
-        // window controls.
+        // The right edge holds the rate ticker, sleep, clock and window controls.
         .child(
             design::chrome_section(cx)
                 .children(ambient_readouts(
@@ -386,8 +408,6 @@ pub fn header(
                     shell,
                     quiet_settings_open,
                     quiet_settings_content,
-                    lite_settings_open,
-                    lite_settings_content,
                     lite,
                     chrome_width,
                     p,
@@ -435,8 +455,7 @@ fn scoped_readouts(
 ///
 /// ONE answer for the header that draws them and for `shell::ticker`, which positions the ticker
 /// popup by hand-summing everything that stands to the ticker's right: split, the popup would open
-/// under the wrong element the moment Lite hid the clock or the sleep cluster. The Lite button after
-/// them is always drawn, so it needs no field here.
+/// under the wrong element the moment Lite hid the clock or the sleep cluster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AmbientShown {
     /// The rate ticker: fits the window AND Lite draws it.
@@ -463,15 +482,7 @@ impl AmbientShown {
     }
 }
 
-/// The header's right-hand readouts — rate ticker, sleep cluster, clock, Lite button — with one rule
-/// between each pair that is drawn, and none before the first or after the last.
-///
-/// A divider belongs BETWEEN two drawn readouts rather than to either of them: with each readout
-/// carrying its own, hiding one in Lite left two rules side by side or one fencing off nothing.
-/// The arrangement in Full is ticker, rule, sleep, rule, clock, rule, gear. The gear is the one
-/// readout that is always there — neither Lite nor the width takes it, because it is the way back
-/// out of Lite — so it is always last, right before the window controls (on macOS, the rightmost
-/// item of the row).
+/// Join the visible ticker, sleep cluster and clock with one rule between neighbours.
 ///
 /// Args:
 ///     group: Group whose header is drawn.
@@ -480,8 +491,6 @@ impl AmbientShown {
 ///     shell: Shell owning the popups.
 ///     quiet_settings_open: Whether the sleep popover is open.
 ///     quiet_settings_content: Its lazily built content.
-///     lite_settings_open: Whether the Lite "Controls display" popover is open.
-///     lite_settings_content: Its lazily built content.
 ///     lite: This frame's Lite view.
 ///     chrome_width: Window width.
 ///     p: Active palette.
@@ -497,19 +506,17 @@ fn ambient_readouts(
     shell: Entity<Shell>,
     quiet_settings_open: bool,
     quiet_settings_content: Option<AnyElement>,
-    lite_settings_open: bool,
-    lite_settings_content: Option<AnyElement>,
     lite: &LiteView,
     chrome_width: f32,
     p: MoonPalette,
     cx: &App,
 ) -> Vec<AnyElement> {
     let shown = AmbientShown::of(lite, chrome_width, cx);
-    let mut readouts: Vec<AnyElement> = Vec::with_capacity(4);
+    let mut readouts: Vec<AnyElement> = Vec::with_capacity(3);
     // Rate ticker (configurable): "1 BTC = 61 333$ 1h +0.1% 24h +2.0%". Its popup is positioned
     // by hand in `shell::ticker` from the window's right edge inward, so it has to account for
-    // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock, the Lite
-    // gear, the gaps, and the window controls. Move or resize anything in this cluster and that offset must
+    // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock,
+    // the gaps, and the window controls. Move or resize anything in this cluster and that offset must
     // follow; both read `AmbientShown`.
     if shown.ticker {
         readouts.push(lite.mark(
@@ -555,22 +562,6 @@ fn ambient_readouts(
             cx,
         ));
     }
-    // The Lite button (an eye) closes the row: always drawn, at a fixed width that the
-    // ticker popup's offset counts (`chrome::lite::header_lite_gear_width`). The tour's first step
-    // points at it; its frame is an overlay, so the width stays the same.
-    readouts.push(lite.mark_target(
-        crate::tour::TourTarget::Eye,
-        crate::chrome::lite::header_lite_gear(
-            shell,
-            crate::shell::lite_popup::active_name(backend.read(cx), group),
-            backend.read(cx).presets.highlight_picker,
-            lite_settings_open,
-            lite_settings_content,
-            chrome_width,
-            cx,
-        ),
-        cx,
-    ));
     let mut row: Vec<AnyElement> = Vec::with_capacity(readouts.len() * 2);
     for (index, readout) in readouts.into_iter().enumerate() {
         if index > 0 {
@@ -662,6 +653,40 @@ fn header_trade_mode_tag(emu_mode: Option<bool>) -> Option<AnyElement> {
     )
 }
 
+/// Share the selector shape, typography and caret between the two workspace pickers.
+pub(super) fn workspace_pill(
+    id: &'static str,
+    label: String,
+    trigger_w: f32,
+    p: MoonPalette,
+    cx: &App,
+) -> Div {
+    // Same geometry rules as the core pill: `bounds` takes final pixels, while `height` and
+    // `radius` take design units that the pill scales itself.
+    let trigger_h = design::action_control_h_value(cx);
+    let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
+    div()
+        .debug_selector(move || id.into())
+        .relative()
+        .flex_none()
+        .w(px(trigger_w))
+        .h(px(trigger_h))
+        .child(
+            MoonSelectorPill::new(id)
+                .bounds(MoonRect::new(0.0, 0.0, trigger_w, trigger_h))
+                .height(trigger_h_units)
+                .radius(trigger_h_units / 2.0)
+                .caret(true)
+                .segment(
+                    MoonSelectorSegment::new(label)
+                        .color(p.text)
+                        .weight(500.0)
+                        .font_size(design::body_font_base(cx, 0.0)),
+                )
+                .render(),
+        )
+}
+
 /// Build the persisted workspace-mode control as a compact two-item picker.
 ///
 /// AUTO and MANUAL are two full modes rather than the two positions of one switch, so the header
@@ -747,30 +772,13 @@ fn workspace_mode_selector(
         },
     );
 
-    // Same geometry rules as the core pill: `bounds` takes final pixels, while `height` and
-    // `radius` take design units that the pill scales itself.
-    let trigger_w = design::ui_value(cx, MODE_TRIGGER_W);
-    let trigger_h = design::action_control_h_value(cx);
-    let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
-    let pill = div()
-        .relative()
-        .flex_none()
-        .w(px(trigger_w))
-        .h(px(trigger_h))
-        .child(
-            MoonSelectorPill::new("header-workspace-mode-pill")
-                .bounds(MoonRect::new(0.0, 0.0, trigger_w, trigger_h))
-                .height(trigger_h_units)
-                .radius(trigger_h_units / 2.0)
-                .caret(true)
-                .segment(
-                    MoonSelectorSegment::new(label)
-                        .color(p.text)
-                        .weight(500.0)
-                        .font_size(design::body_font_base(cx, 0.0)),
-                )
-                .render(),
-        );
+    let pill = workspace_pill(
+        "header-workspace-mode-pill",
+        label,
+        design::ui_value(cx, MODE_TRIGGER_W),
+        p,
+        cx,
+    );
 
     div()
         .id("header-workspace-mode-tip")

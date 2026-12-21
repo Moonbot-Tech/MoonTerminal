@@ -68,10 +68,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::config::lite::{SELL_BUTTONS_MAX, SIZE_BUTTONS_MAX};
 use moon_core::config::{LiteCfg, WindowLayout};
-use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonInputState, MoonPalette,
-    MoonPopoverChrome, MoonPopoverPlacement, rgba_from,
-};
+use moon_ui::{MoonInputState, MoonPalette, MoonPopoverChrome, MoonPopoverPlacement};
 use rust_i18n::t;
 
 use crate::shell::Shell;
@@ -371,7 +368,7 @@ impl LiteControl {
     /// What Lite never hides is not in the registry at all, so no stored choice can address it and
     /// the popup has no row for it: the developer's list — the core selector a newcomer trades on,
     /// the emulator/real tag that says whether it trades real money, and the stop loss ("the stop
-    /// is always there") — plus the logo, the Lite button, the update button and the window buttons.
+    /// is always there") — plus the logo, the preset selector, the update button and the window buttons.
     /// The order-size strip is listed, but as a count that never drops below one.
     pub(crate) fn kind(self) -> LiteKind {
         match self {
@@ -616,50 +613,18 @@ impl LiteView {
     }
 }
 
-/// The ticker offsets its popup by the exact scaled eye width.
-pub(crate) fn header_lite_gear_width(cx: &App) -> f32 {
-    design::ui_value(cx, 26.)
-}
-
-/// Keep the eye available even when a preset hides the rest of the header.
-pub(crate) fn header_lite_gear(
-    shell: Entity<Shell>,
-    name: String,
-    highlight: bool,
-    open: bool,
-    content: Option<AnyElement>,
-    width: f32,
-    cx: &App,
-) -> AnyElement {
+/// Leave the full label budget available for long names, with separate room for padding and caret.
+fn preset_trigger(name: String, highlight: bool, open: bool, cx: &App) -> impl IntoElement {
     let p = MoonPalette::active(cx);
-    let trigger = div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .w(px(header_lite_gear_width(cx)))
-        .h(design::ui_px(cx, 24.))
-        .border_1()
-        .border_color(rgb(if open { p.accent } else { p.border }))
-        .rounded(design::ui_px(cx, 6.))
-        .bg(if open {
-            rgba_from(p.accent, 0.13)
-        } else {
-            rgba_from(p.panel, 1.)
-        })
-        .child(
-            MoonButton::new("header-lite-gear")
-                .leading_icon(MoonButtonIconSlot::new("icons/eye.svg").color(if open {
-                    p.accent
-                } else {
-                    p.text_muted
-                }))
-                .tooltip(t!("presets.tooltip", name = name).to_string())
-                .variant(MoonButtonVariant::Ghost)
-                .small()
-                .render(),
-        )
+    let (label, width) = design::fit_text(&name, design::font_w(cx, 120.).max(120.), |text| {
+        design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., true)
+    });
+    let pill_width = (width + design::ui_value(cx, 36.)).ceil();
+    crate::chrome::terminal_chrome::workspace_pill("header-preset-pill", label, pill_width, p, cx)
+        .id("header-preset-tip")
+        .tooltip(crate::panels::common::text_tooltip(
+            t!("presets.tooltip", name = name).to_string(),
+        ))
         .when(highlight && !open, |el| {
             let pad = design::ui_px(cx, 3.);
             el.child(
@@ -673,14 +638,26 @@ pub(crate) fn header_lite_gear(
                     .border(pad)
                     .border_color(rgb(p.accent)),
             )
-        });
+        })
+}
+
+/// Anchor the existing picker to the active preset, including when Lite hides the mode.
+pub(crate) fn header_preset_picker(
+    shell: Entity<Shell>,
+    name: String,
+    highlight: bool,
+    open: bool,
+    content: Option<AnyElement>,
+    width: f32,
+    cx: &App,
+) -> AnyElement {
     crate::chrome::terminal_chrome::header_gear_popover(
-        "header-lite-gear",
-        MoonPopoverPlacement::BottomEnd,
+        "header-presets",
+        MoonPopoverPlacement::BottomStart,
         crate::shell::lite_popup::CONTENT_W,
         open,
         content,
-        trigger,
+        preset_trigger(name, highlight, open, cx),
         move |open, window, cx| {
             shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx))
         },
@@ -805,7 +782,7 @@ pub(crate) fn start_reveal(control: LiteControl, window: AnyWindowHandle, cx: &m
 ///
 /// An empty mask is a reveal that flashes no registry control but still drives the flash repaint
 /// of the window's Shell for its length: the tour pointing at a control outside the registry (the
-/// eye, the stop loss) blinks its own ring on those repaints.
+/// preset selector, the stop loss) blinks its own ring on those repaints.
 pub(crate) fn start_reveal_mask(controls: u64, window: AnyWindowHandle, cx: &mut App) {
     cx.default_global::<LiteBus>().reveal = Some(Reveal {
         controls,

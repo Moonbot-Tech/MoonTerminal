@@ -70,7 +70,7 @@ fn editable(mut cfg: moon_core::config::LiteCfg) -> moon_core::config::LiteCfg {
 const ROW_PAD_Y: f32 = 3.0;
 
 impl Shell {
-    /// Build the Lite popup content for the header's Lite button.
+    /// Build the settings popup for the header's preset selector.
     ///
     /// Args:
     ///     p: Active palette.
@@ -196,7 +196,7 @@ impl Shell {
                     .justify_end()
                     .gap(design::ui_px(cx, 6.0))
                     // The newcomer tour again, from its first step, whatever its «Don't show
-                    // again» says: the popup closes so the tour's first step can point at the eye.
+                    // again» says. Close first so the tour can point at the preset selector.
                     .child(
                         MoonButton::new("lite-tour")
                             .label(t!("presets.tour").to_string())

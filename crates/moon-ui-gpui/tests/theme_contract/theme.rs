@@ -365,7 +365,7 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "shell/quiet_popup.rs",
             r#".id("quiet-settings-popup")"#,
         ),
-        // The header's Lite button: declared in `chrome/lite.rs` with the preset picker it holds,
+        // The header's preset selector is declared in `chrome/lite.rs` and
         // built on Shell because its live previews call builders that take Shell's own entities.
         (
             "chrome/lite.rs",
