@@ -1007,8 +1007,8 @@ fn exchange_books_release_clears_the_chart_reservation(cx: &mut TestAppContext) 
     let retained = panel.clone();
     drop(panel);
     assert_eq!(cx.update(|app| *chart.read(app)), [32., 8.]);
-    drop(retained);
-    cx.run_until_parked();
+    // GPUI drains the dropped entities at the end of the outermost app update.
+    cx.update(|_| drop(retained));
     assert_eq!(cx.update(|app| *chart.read(app)), [0.; 2]);
     // The test double handles the chart update. Pin both ends of the live binding too.
     assert!(include_str!("../exchange_books.rs").contains("alignment::watch_release("));
