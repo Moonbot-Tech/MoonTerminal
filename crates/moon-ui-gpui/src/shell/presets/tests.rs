@@ -19,6 +19,161 @@ use super::sections::{columns, manual_dock};
 use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
+/// Migration sees a window rectangle, but both live hosts exclude the chrome.
+#[test]
+fn picker_upgrade_preserves_unmoved_splits() {
+    let group = "GROUP_A";
+    let mut layout = WindowLayout::default();
+    layout.groups.insert(
+        group.into(),
+        serde_json::from_value(json!({"x":0,"y":0,"w":1800,"h":1200})).expect("window"),
+    );
+    let mut changed = Vec::new();
+    for (mode, key, height) in [
+        (PresetMode::Manual, "manual_dock", 300.),
+        (PresetMode::Auto, "auto_dock", 240.),
+    ] {
+        let dump = |h| DockAreaState {
+            version: Some(DOCK_VERSION),
+            center: PanelState::new("stack")
+                .info(PanelInfo::Stack {
+                    axis: 1,
+                    sizes: vec![0., h],
+                })
+                .child(
+                    PanelState::new("tabs")
+                        .info(PanelInfo::tabs(1))
+                        .child(PanelState::new("ChartTabs"))
+                        .child(PanelState::new("Report")),
+                )
+                .child(PanelState::new("Orders")),
+            ..Default::default()
+        };
+        let docks =
+            crate::persistence::dock_persist::DockMap::from([(group.into(), dump(height).into())]);
+        let auto = DockTopologyByName {
+            center: DockTopologyNode::Split {
+                horizontal: false,
+                items: vec![
+                    DockTopologyNode::Tabs {
+                        names: vec!["ChartTabs".into(), "Report".into()],
+                    },
+                    DockTopologyNode::Panel {
+                        name: "Orders".into(),
+                    },
+                ],
+                sizes: vec![None, Some(height)],
+            },
+            left: None,
+            right: None,
+            bottom: None,
+        };
+        let (state, _, _) = boot_state(
+            LoadResult::Absent,
+            ProfileAge::Established,
+            &[group.into()],
+            &layout,
+            &docks,
+            Some(&auto),
+            &DetectViewFile::default(),
+        );
+        // Reload the pre-upgrade journal, which stored fractions without their coordinate basis.
+        let mut journal = json!(state);
+        journal
+            .as_object_mut()
+            .expect("profile")
+            .remove("auto_basis");
+        journal["groups"][group]
+            .as_object_mut()
+            .expect("group")
+            .remove("manual_basis");
+        let (mut state, dirty, _) = boot_state(
+            LoadResult::Loaded(serde_json::from_value(journal).expect("old profile")),
+            ProfileAge::Established,
+            &[group.into()],
+            &layout,
+            &docks,
+            Some(&auto),
+            &DetectViewFile::default(),
+        );
+        assert!(dirty);
+        let id = state.active(group, mode);
+        let extent = [1500., 1080.];
+        assert!(super::migration::measure_personal(
+            &mut state, group, mode, extent
+        ));
+        assert!(!super::migration::measure_personal(
+            &mut state, group, mode, extent
+        ));
+        for h in [height, height + 5.] {
+            let live = topology::snapshot(&dump(h), extent, &state, group, mode, &[]);
+            state.remember(group, &id, Sections::from([(key.into(), json!(live))]));
+            let edited = state.edited_with(
+                group,
+                &id,
+                |_| Sections::new(),
+                |section, value| {
+                    if section == key {
+                        topology::effective(value, extent, &[], mode == PresetMode::Auto);
+                    }
+                },
+            );
+            if h == height && edited {
+                changed.push(key);
+            } else if h != height {
+                assert!(edited, "missed a real resize in {mode:?}");
+            }
+        }
+    }
+    assert!(changed.is_empty(), "false edits in {changed:?}");
+}
+
+/// Returning from two built-ins must restore both inheritance and explicit Full overrides.
+#[test]
+fn picker_upgrade_lite_round_trip() {
+    let group = "GROUP_A";
+    let mode = PresetMode::Manual;
+    for (explicit, legacy) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut layout = WindowLayout::default();
+        if legacy {
+            layout.lite = Some(LiteCfg {
+                on: true,
+                ..Default::default()
+            });
+        }
+        if explicit {
+            layout
+                .lite_by_group
+                .insert(group.into(), LiteCfg::default());
+        }
+        let before = layout.lite_by_group.clone();
+        let (mut state, _, _) = boot_state(
+            LoadResult::Absent,
+            ProfileAge::Established,
+            &[group.into()],
+            &layout,
+            &Default::default(),
+            None,
+            &DetectViewFile::default(),
+        );
+        let mine = state.active(group, mode);
+        let mut fields = state.resolved(group, &mine, |_| Sections::new());
+        for id in [
+            PresetId::builtin("scalping"),
+            PresetId::builtin("style_moonbot"),
+            mine,
+        ] {
+            fields = state
+                .switch_plan(group, mode, &id, fields, |id| super::factory(mode, id))
+                .apply;
+            let lite = serde_json::from_value(fields["lite"].clone()).expect("lite");
+            let inherited = super::sections::lite::inherits(&state, group, &id);
+            super::sections::lite::restore(&mut layout, group, lite, inherited);
+        }
+        assert_eq!(layout.lite_by_group, before);
+    }
+}
+
 /// A panel slot without a fixed-height or header override.
 fn panel(name: &str) -> PresetNode {
     PresetNode::Panel {

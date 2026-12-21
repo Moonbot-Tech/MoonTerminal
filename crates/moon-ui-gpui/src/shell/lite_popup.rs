@@ -22,7 +22,7 @@ use crate::panels::{popup_close_button, popup_group, popup_title};
 /// Checkbox column width, font-scaled units.
 const CHECK_W: f32 = 22.0;
 
-/// Name column width, font-scaled units: a short control name; a longer one truncates.
+/// Name column width in font-scaled units. Longer labels grow the row vertically.
 const NAME_W: f32 = 132.0;
 
 /// Preview column width, font-scaled units: an icon button, a pill, a short readout or a stepper.
@@ -47,11 +47,7 @@ pub(crate) fn popup_width(viewport: f32, cx: &App) -> f32 {
 
 /// Stack the preview when preserving its width would leave no room for a readable label.
 fn stack_preview(inner: f32, cx: &App) -> bool {
-    inner
-        < f32::from(design::font_w_px(
-            cx,
-            CHECK_W + PREVIEW_W + 4. * COL_GAP + 44.,
-        ))
+    inner < design::font_w(cx, HALF_W)
 }
 
 /// In Full, start editing from every visible control and the complete button strips.
@@ -186,7 +182,7 @@ impl Shell {
                     .gap(design::ui_px(cx, 6.))
                     .child(
                         div()
-                            .truncate()
+                            .whitespace_normal()
                             .text_size(design::t_body(cx))
                             .text_color(rgb(p.text_muted))
                             .child(t!("presets.controls", name = name).to_string()),
@@ -292,14 +288,7 @@ impl Shell {
                 true,
             ),
         };
-        let name_cell = div()
-            .id(SharedString::from(format!("lite-name-{key}")))
-            .w_full()
-            .truncate()
-            .text_size(design::t_body(cx))
-            .text_color(rgb(p.text));
-        // A truncated name keeps its full text on hover; a name that fits says it twice, which is
-        // harmless and cheaper than measuring every label to decide.
+        let name_cell = control_name(key, p, cx);
         let name_cell = if present {
             self.lite_reveal_on_activate(
                 name_cell
@@ -313,7 +302,6 @@ impl Shell {
         } else {
             name_cell
         }
-        .tooltip(crate::panels::common::text_tooltip(name.clone()))
         .child(name);
         lite_columns(check, name_cell.into_any_element(), picture, stack, cx)
     }
@@ -405,6 +393,17 @@ impl Shell {
     }
 }
 
+/// Share the label geometry with the layout probe without constructing live trading controls.
+fn control_name(key: &'static str, p: MoonPalette, cx: &App) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("lite-name-{key}")))
+        .debug_selector(move || format!("lite-name-{key}"))
+        .w_full()
+        .whitespace_normal()
+        .text_size(design::t_body(cx))
+        .text_color(rgb(p.text))
+}
+
 /// Lay one half of a row out in the three fixed columns, the same widths in every section.
 fn lite_columns(
     check: AnyElement,
@@ -453,13 +452,7 @@ fn lite_columns(
                 .justify_center()
                 .child(check),
         )
-        .child(
-            div()
-                .w(design::font_w_px(cx, NAME_W))
-                .min_w_0()
-                .overflow_hidden()
-                .child(name),
-        )
+        .child(div().w(design::font_w_px(cx, NAME_W)).min_w_0().child(name))
         .child(
             div()
                 .flex_none()

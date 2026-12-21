@@ -9,6 +9,141 @@ use gpui::{
 use moon_core::config::presets::PresetId;
 use std::rc::Rc;
 
+/// Real picker cells with inert preview slots, at the same width as the popup content.
+struct LabelProbe(f32);
+
+impl Render for LabelProbe {
+    /// Keep the group insets and preview breakpoint identical to the settings popup.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = popup_width(self.0, cx) - 26.;
+        let inner = width
+            - f32::from(crate::design::font_w_px(
+                cx,
+                crate::panels::common::POPUP_GROUP_INSET,
+            ));
+        let palette = MoonPalette::active(cx);
+        let row = presets::Row {
+            id: PresetId::builtin("detects"),
+            name: rust_i18n::t!("presets.name.detects").to_string(),
+            description: rust_i18n::t!("presets.description.detects").to_string(),
+            active: false,
+            edited: true,
+            own: false,
+        };
+        let mut body = moon_ui::v_flex()
+            .w(px(width))
+            .font_family(crate::design::ui_font())
+            .child(presets::catalogue(
+                &[row],
+                None,
+                None,
+                Rc::new(|_, _, _| {}),
+                width,
+                palette,
+                cx,
+            ));
+        for control in [LiteControl::SizeButtons, LiteControl::ChartLayout] {
+            body = body.child(
+                div().w(px(inner)).child(super::lite_columns(
+                    div().w(px(22.)).into_any_element(),
+                    super::control_name(control.key(), palette, cx)
+                        .child(rust_i18n::t!(control.label_key()).to_string())
+                        .into_any_element(),
+                    div().into_any_element(),
+                    super::stack_preview(inner, cx),
+                    cx,
+                )),
+            );
+        }
+        body
+    }
+}
+
+/// Shape the full strings independently of any ellipsis or line limit used by their cells.
+#[gpui::test]
+fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
+    use crate::design;
+    use gpui::{Font, FontWeight, TextRun, font};
+    use moon_core::config::{Language, UiThemeMode};
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for viewport in [GROUP_WINDOW_MIN_W / 2., GROUP_WINDOW_MIN_W, 2090.] {
+            let window = cx.add_window(move |_, _| LabelProbe(viewport));
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            visual.update(|w, c| {
+                let _ = w.draw(c);
+            });
+            let name = visual.debug_bounds("preset-name-0").expect("name");
+            let desc = visual
+                .debug_bounds("preset-description-0")
+                .expect("description");
+            assert!(name.right() <= desc.left() || name.bottom() <= desc.top());
+            for (id, key) in [
+                ("preset-name-0", "presets.name.detects"),
+                ("preset-description-0", "presets.description.detects"),
+                (
+                    "lite-name-toolbar.size_buttons",
+                    LiteControl::SizeButtons.label_key(),
+                ),
+                (
+                    "lite-name-chart.layout",
+                    LiteControl::ChartLayout.label_key(),
+                ),
+            ] {
+                let cell = visual.debug_bounds(id).expect("label");
+                let text = rust_i18n::t!(key).to_string();
+                let (width, height) = visual.update(|window, app| {
+                    let size = if id.starts_with("preset") {
+                        design::t_body_lg(app)
+                    } else {
+                        design::t_body(app)
+                    };
+                    let runs = [TextRun {
+                        len: text.len(),
+                        font: Font {
+                            weight: if id == "preset-name-0" {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            },
+                            ..font(design::ui_font())
+                        },
+                        ..TextRun::default()
+                    }];
+                    let lines = window
+                        .text_system()
+                        .shape_text(
+                            text.clone().into(),
+                            size,
+                            &runs,
+                            Some(cell.size.width),
+                            None,
+                        )
+                        .expect("shape label");
+                    let height = lines
+                        .iter()
+                        .map(|line| f32::from(line.size(design::line_px(app, 14.)).height))
+                        .sum::<f32>();
+                    (popup_width(viewport, app) - 26., height)
+                });
+                assert!(
+                    cell.left() >= px(0.)
+                        && cell.right() <= px(width + 0.5)
+                        && cell.size.width > px(0.)
+                        && cell.size.height >= px(height - 0.5),
+                    "{language:?} at {viewport}: {text} needs {height}, got {cell:?}"
+                );
+            }
+        }
+    }
+}
+
 /// A real catalogue with a long user name and every action available.
 struct Probe(Entity<moon_ui::MoonInputState>, f32);
 
@@ -57,9 +192,9 @@ impl Render for Probe {
     }
 }
 
-/// A long name must not create another line or push action hitboxes beyond the window.
+/// Long names grow the scrollable list without overlapping rows or displacing actions sideways.
 #[gpui::test]
-fn narrow_picker_has_single_line_rows_and_disjoint_actions(cx: &mut gpui::TestAppContext) {
+fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppContext) {
     crate::test_locale::warm();
     let _locale = crate::test_locale::force("ru");
     cx.update(|app| {
@@ -85,7 +220,7 @@ fn narrow_picker_has_single_line_rows_and_disjoint_actions(cx: &mut gpui::TestAp
         let a = visual.debug_bounds("preset-row-0").expect("first row");
         let b = visual.debug_bounds("preset-row-1").expect("long row");
         assert!(
-            b.size.height <= a.size.height + px(2.) && b.size.height <= px(38.),
+            b.top() >= a.bottom() && b.size.height > a.size.height,
             "{a:?} {b:?}"
         );
         let actions = [

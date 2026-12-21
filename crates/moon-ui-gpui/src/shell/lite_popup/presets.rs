@@ -280,6 +280,7 @@ pub(super) fn catalogue(
     cx: &App,
 ) -> AnyElement {
     let blocked = matches!(error, Some(Problem::Unavailable(PresetRefusal::OrderEdit)));
+    let stacked = width < design::font_w(cx, 360.);
     let mut group = v_flex()
         .when(blocked, |g| g.opacity(0.55))
         .flex_none()
@@ -348,28 +349,42 @@ pub(super) fn catalogue(
                     })
                     .child(dot)
                     .child(
-                        div()
-                            .w(relative(0.28))
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(row.name.clone()),
-                    )
-                    .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_color(rgb(p.text_muted))
-                            .child(row.description.clone()),
-                    )
-                    .child(
-                        div()
-                            .w(design::font_w_px(cx, 78.))
-                            .truncate()
-                            .text_right()
-                            .text_color(rgb(p.text_muted))
-                            .when(row.edited, |el| el.child(t!("presets.edited").to_string())),
+                            .whitespace_normal()
+                            .when(stacked, |el| el.flex_col().items_start())
+                            .when(!stacked, |el| el.items_center().gap(design::ui_px(cx, 10.)))
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("preset-name-{index}"))
+                                    .when(stacked, |el| el.w_full())
+                                    .when(!stacked, |el| el.w(relative(0.28)))
+                                    .min_w_0()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(row.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("preset-description-{index}"))
+                                    .when(stacked, |el| el.w_full())
+                                    .when(!stacked, |el| el.flex_1())
+                                    .min_w_0()
+                                    .text_color(rgb(p.text_muted))
+                                    .child(row.description.clone()),
+                            )
+                            .when(!stacked || row.edited, |el| {
+                                el.child(
+                                    div()
+                                        .when(!stacked, |el| {
+                                            el.w(design::font_w_px(cx, 78.)).text_right()
+                                        })
+                                        .text_color(rgb(p.text_muted))
+                                        .when(row.edited, |el| {
+                                            el.child(t!("presets.edited").to_string())
+                                        }),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -569,9 +584,11 @@ impl Shell {
             blocked,
         };
         if self.picker.rows_for(key).is_none() {
+            // The first measured snapshot also finalizes the personal dock's coordinates.
+            let snapshot = self.preset_snapshot(window, cx);
             let mut state = self.backend.read(cx).presets.clone();
             let active = state.active(&self.group, mode);
-            if let Some(snapshot) = self.preset_snapshot(window, cx) {
+            if let Some(snapshot) = snapshot {
                 state.remember(&self.group, &active, snapshot);
             }
             let mut size = self.dock_extent.get();

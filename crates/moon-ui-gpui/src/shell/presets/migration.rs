@@ -2,7 +2,9 @@
 
 use crate::shell::workspace::topology::default_auto_workspace_topology;
 use moon_core::config::presets::sections::lite::LiteSectionPayload;
+use moon_core::config::presets::state::DockBasis;
 use moon_core::config::presets::{LoadResult, PresetMode, PresetState, Sections, init_state};
+use moon_core::config::presets::{MINE_AUTO, MINE_MANUAL};
 use moon_core::config::{DetectViewFile, ProfileAge, WindowLayout, lite};
 use moon_ui::{DockTopologyByName, DockTopologyNode};
 use serde_json::json;
@@ -38,20 +40,14 @@ pub(crate) fn boot_state(
                 }
             }
             if groups.iter().all(|g| state.groups.contains_key(g)) {
-                return (*state, false, true);
+                let changed = seed_origins(&mut state, groups, layout);
+                return (*state, changed, true);
             }
             Some(*state)
         }
         LoadResult::Absent => None,
     };
-    let extent = |group: &str| {
-        layout
-            .groups
-            .get(group)
-            .filter(|g| g.w > 0 && g.h > 0)
-            .map(|g| [g.w as f32, g.h as f32])
-            .unwrap_or([1280., 720.])
-    };
+    let extent = |group: &str| window_size(layout, group).map(|px| px as f32);
     let shared = std::cell::OnceCell::new();
     let mut personal_tabs = Vec::new();
     let mut state = init_state(existing, age, groups, |group, mode| {
@@ -105,7 +101,89 @@ pub(crate) fn boot_state(
     for (group, name) in personal_tabs {
         state.group_mut(&group).personal_auto_tab = Some(name);
     }
+    seed_origins(&mut state, groups, layout);
     (state, true, true)
+}
+
+/// Keep the migration rectangle even if the user resizes before opening the picker.
+fn window_size(layout: &WindowLayout, group: &str) -> [u32; 2] {
+    layout
+        .groups
+        .get(group)
+        .filter(|g| g.w > 0 && g.h > 0)
+        .map(|g| [g.w, g.h])
+        .unwrap_or([1280, 720])
+}
+
+/// Older journals used the first migrating window for the shared Auto dock.
+fn seed_origins(state: &mut PresetState, groups: &[String], layout: &WindowLayout) -> bool {
+    let mut changed = false;
+    for group in groups {
+        if !state.baselines.contains_key(group) {
+            continue;
+        }
+        let basis = DockBasis::Window(window_size(layout, group));
+        if state.auto_basis == DockBasis::Legacy {
+            state.auto_basis = basis;
+            changed = true;
+        }
+        let entry = state.group_mut(group);
+        if entry.manual_basis == DockBasis::Legacy {
+            entry.manual_basis = basis;
+            changed = true;
+        }
+        if entry.inherited_lite.is_none() {
+            entry.inherited_lite = Some(!layout.lite_by_group.contains_key(group));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Re-express only migration data in host coordinates, never a later drag or tab change.
+pub(super) fn measure_personal(
+    state: &mut PresetState,
+    group: &str,
+    mode: PresetMode,
+    extent: topology::Extent,
+) -> bool {
+    let Some(entry) = state.groups.get_mut(group) else {
+        return false;
+    };
+    let (basis, baseline, memory, key) = match mode {
+        PresetMode::Manual => (
+            &mut entry.manual_basis,
+            state
+                .baselines
+                .get_mut(group)
+                .and_then(|b| b.get_mut(&MINE_MANUAL.into())),
+            entry.memory.get_mut(&MINE_MANUAL.into()),
+            "manual_dock",
+        ),
+        PresetMode::Auto => (
+            &mut state.auto_basis,
+            state.auto_baselines.get_mut(&MINE_AUTO.into()),
+            state.auto_memory.get_mut(&MINE_AUTO.into()),
+            "auto_dock",
+        ),
+    };
+    let DockBasis::Window(window) = *basis else {
+        return false;
+    };
+    let Some(value) = baseline.and_then(|sections| sections.get_mut(key)) else {
+        return false;
+    };
+    let Some(measured) = topology::remeasure(value, window.map(|px| px as f32), extent) else {
+        return false;
+    };
+    if let Some(copy) = memory.and_then(|sections| sections.get_mut(key))
+        && copy == value
+    {
+        *copy = measured.clone();
+    }
+    *value = measured;
+    *basis = DockBasis::Host;
+    true
 }
 
 /// Mirror the Shell's initial split and derive home tabs from the same registry.

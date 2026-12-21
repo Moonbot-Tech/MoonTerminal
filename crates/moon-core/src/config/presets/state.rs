@@ -12,6 +12,15 @@ use super::{
 };
 use crate::config::{paths, toml_io};
 
+/// Migration runs before the first dock host is measured. Older journals omitted the basis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockBasis {
+    #[default]
+    Legacy,
+    Window([u32; 2]),
+    Host,
+}
+
 /// Each window owns its manual selection and local edits in either mode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -27,6 +36,10 @@ pub struct GroupPresets {
     pub deleted_manual: Option<(PresetId, Option<Sections>)>,
     /// The Auto tree is shared but the upgrade-time top tab belongs to this window.
     pub personal_auto_tab: Option<String>,
+    /// Only personal layouts were captured before the dock host existed.
+    pub manual_basis: DockBasis,
+    /// Preserve the absence of a local Lite override across both personal selections.
+    pub inherited_lite: Option<bool>,
     #[serde(skip)]
     pub skip_manual_capture: bool,
     pub memory: HashMap<PresetId, Sections>,
@@ -42,6 +55,8 @@ impl Default for GroupPresets {
             pending_manual_apply: false,
             deleted_manual: None,
             personal_auto_tab: None,
+            manual_basis: DockBasis::Legacy,
+            inherited_lite: None,
             skip_manual_capture: false,
             memory: HashMap::new(),
         }
@@ -88,6 +103,8 @@ pub struct PresetState {
     #[serde(skip)]
     pub skip_auto_capture: bool,
     pub auto_baselines: HashMap<PresetId, Sections>,
+    /// The Auto layout shares one migration rectangle across all windows.
+    pub auto_basis: DockBasis,
     #[serde(skip)]
     pub reset_generation: u64,
     pub auto_memory: HashMap<PresetId, Sections>,
@@ -114,6 +131,7 @@ impl Default for PresetState {
             skip_auto_capture: false,
             auto_memory: HashMap::new(),
             auto_baselines: HashMap::new(),
+            auto_basis: DockBasis::Legacy,
             reset_generation: 0,
             profile_memory: HashMap::new(),
             baselines: HashMap::new(),

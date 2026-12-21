@@ -216,6 +216,18 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
     tree
 }
 
+/// Undo the migration's window-size division before applying the measured dock denominator.
+pub(super) fn remeasure(
+    value: &serde_json::Value,
+    window: Extent,
+    host: Extent,
+) -> Option<serde_json::Value> {
+    let mut tree: PresetTopology = serde_json::from_value(value.clone()).ok()?;
+    scale(&mut tree, window, false);
+    scale(&mut tree, host, true);
+    serde_json::to_value(tree).ok()
+}
+
 /// Compare the layout the window can install, preserving tab choices through the size round trip.
 pub(in crate::shell) fn effective(
     value: &mut serde_json::Value,

@@ -61,6 +61,8 @@ pub(crate) struct PresetCx<'a, 'app> {
     /// Capture the final dock synchronously only when a Classic topology was installed.
     manual_applied: bool,
     auto_applied: bool,
+    /// Only a personal preset may restore its group's original Lite inheritance.
+    inherit_lite: bool,
     skipped: Vec<String>,
 }
 
@@ -138,7 +140,9 @@ impl PresetCx<'_, '_> {
     }
 
     /// Apply known sections in registry order and aggregate unavailable names.
-    fn apply(&mut self, mode: PresetMode, sections: &Sections, with_dock: bool) {
+    fn apply(&mut self, mode: PresetMode, id: &PresetId, sections: &Sections, with_dock: bool) {
+        self.inherit_lite =
+            sections::lite::inherits(&self.shell.backend.read(self.app).presets, &self.group, id);
         for glue in GLUES {
             let key = glue.key();
             if included(key, mode, with_dock)
@@ -178,7 +182,7 @@ impl PresetCx<'_, '_> {
             .collect::<Vec<_>>();
         for other in others {
             self.group = other;
-            self.apply(mode, &shared, false);
+            self.apply(mode, id, &shared, false);
         }
         self.group = group;
     }
@@ -285,6 +289,17 @@ impl Shell {
         if self.preset_blocked(mode, cx) {
             return Err(PresetRefusal::OrderEdit);
         }
+        let host = self.dock_extent.get();
+        if host.width > gpui::px(0.) && host.height > gpui::px(0.) {
+            self.backend.update(cx, |b, _| {
+                b.presets_dirty |= migration::measure_personal(
+                    &mut b.presets,
+                    &self.group,
+                    mode,
+                    [host.width.into(), host.height.into()],
+                );
+            });
+        }
         Ok(PresetCx {
             group: self.group.clone(),
             shell: self,
@@ -292,6 +307,7 @@ impl Shell {
             app: cx,
             manual_applied: false,
             auto_applied: false,
+            inherit_lite: false,
             skipped: Vec::new(),
         })
     }
@@ -395,7 +411,7 @@ impl Shell {
         let appearing = crate::chrome::lite::hidden_mask(
             ctx.shell.backend.read(ctx.app).layout.lite_for(&group),
         );
-        ctx.apply(mode, &plan.apply, true);
+        ctx.apply(mode, id, &plan.apply, true);
         if appearing != 0 && !ctx.shell.backend.read(ctx.app).lite_cfg(&group).on {
             crate::chrome::lite::start_reveal_mask(appearing, ctx.window.window_handle(), ctx.app);
         }
@@ -408,7 +424,7 @@ impl Shell {
             state.group_mut(&other).pending_auto_add =
                 sections::chart_tabs::strip(&ctx.shell.backend, &other, ctx.app).is_none()
                     && sections::chart_tabs::requests_add(&destination);
-            ctx.apply(mode, &destination, false);
+            ctx.apply(mode, id, &destination, false);
         }
         ctx.publish(state);
         Ok(removed)
@@ -432,7 +448,7 @@ impl Shell {
         let captured = ctx.capture(mode, true);
         state.remember(&ctx.group, id, captured);
         let sections = state.reset(&ctx.group, id, |id| factory(mode, id));
-        ctx.apply(mode, &sections, true);
+        ctx.apply(mode, id, &sections, true);
         ctx.refresh_shared(mode, id, &state, &sections);
         ctx.publish(state);
         true
@@ -457,7 +473,7 @@ impl Shell {
             return false;
         }
         let sections = state.resolved(&group, &id, |id| factory(mode, id));
-        ctx.apply(mode, &sections, true);
+        ctx.apply(mode, &id, &sections, true);
         ctx.refresh_shared(mode, &id, &state, &sections);
         ctx.publish(state);
         true
@@ -490,6 +506,7 @@ impl Shell {
             app: cx,
             manual_applied: false,
             auto_applied: false,
+            inherit_lite: false,
             skipped: Vec::new(),
         };
         if state.undo.as_ref().is_some_and(|u| u.group == group) {
@@ -528,6 +545,7 @@ impl Shell {
         ctx.shell.apply_workspace_mode(next, ctx.window, ctx.app);
         ctx.apply(
             mode,
+            &id,
             &state.resolved(&group, &id, |id| factory(mode, id)),
             with_dock,
         );
@@ -573,6 +591,7 @@ impl Shell {
                     let id = state.active(&ctx.group, mode);
                     ctx.apply(
                         mode,
+                        &id,
                         &state.resolved(&ctx.group, &id, |id| factory(mode, id)),
                         true,
                     );
