@@ -14,6 +14,7 @@ pub mod golden;
 pub mod kline_cache;
 pub mod kline_fill;
 pub mod listing;
+pub mod mini_bars;
 pub mod price_recorder;
 mod screener;
 mod source;
