@@ -1,57 +1,220 @@
-/* The Report tab: the day table and the money list's «show more».
-   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
-   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+/* Keep the period strip in place. The report and closed trades each own
+   their scrolling content, leaving the shared status line above it. */
+main:has(section:is([data-tab="report"], [data-tab="trades"]):not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    height: calc(var(--tg-viewport-stable-height, 100dvh) - var(--header-h, 44px));
+    padding-bottom: var(--nav-h, 58px);
+    background: var(--shell-bg);
+    color: var(--shell-text);
+    --hint: var(--shell-muted);
+    --line: var(--shell-line);
+    --neg: var(--shell-danger);
+}
 
-.day-window {
-    margin: var(--sp-0-5) var(--sp-4) var(--sp-2-5);
-    color: var(--hint);
+:root[data-scheme="dark"] :is(#report-body, .trade-row, .closed-detail) {
+    --pos: color-mix(in srgb, var(--pill-on) 75%, var(--shell-text));
+}
+
+section[data-tab="report"], section[data-tab="trades"] {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+#report-period {
+    flex: none;
+    padding-block: var(--sp-2);
+}
+
+#report-period .segments { margin-block: 0; background-color: var(--shell-panel); }
+#report-period .segments button { white-space: normal; overflow-wrap: anywhere; }
+#report-period .segments button.active { font-weight: 600; }
+:root[data-ui-scale="large"] #report-period .segments {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#report-body {
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+:is(#report-body, section[data-tab="trades"]) > :is(.empty, .error) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-height: 100%;
+    padding: var(--sp-4);
+    margin: 0;
+}
+
+#report-body .hero {
+    padding: var(--sp-2-5) var(--sp-4) var(--sp-3-5);
+    border-bottom: 1px solid var(--shell-line);
+}
+
+.report-label, .report-facts {
+    font-size: var(--fs-small);
+    color: var(--shell-muted);
+}
+
+#report-body .hero-value {
+    margin: var(--sp-0-5) 0 var(--sp-1);
+    font-size: var(--fs-hero);
+    font-weight: 600;
+}
+
+#report-body .hero-value.hint { font: 600 var(--fs-price) var(--font-ui); }
+.report-facts { font-size: var(--fs-caption); line-height: 1.45; }
+.report-facts b { font-weight: 500; color: var(--shell-text); }
+.report-section { padding-inline: var(--sp-4); }
+.report-section h2 {
+    margin: 0;
+    padding-block: var(--sp-3-5) var(--sp-0-5);
     font-size: var(--fs-caption);
 }
-
-.day-table {
+.report-section table {
+    border-spacing: 0;
     width: 100%;
-    border-collapse: collapse;
     font-size: var(--fs-label);
+    line-height: var(--fs-chevron);
 }
-
+.report-section :is(th, td) {
+    height: var(--tap);
+    text-align: left;
+    vertical-align: top;
+    padding: var(--sp-3) 0 var(--sp-2-5);
+    border-bottom: 1px solid var(--shell-line);
+}
+.report-section :is(th, td):not(:first-child) {
+    width: 1%;
+    padding-left: var(--sp-3-5);
+    white-space: nowrap;
+    text-align: right;
+}
+.report-section .report-name { overflow-wrap: anywhere; }
+/* Keep the outside inset on the edge cells, with one smaller gap between figures. */
+.report-section:has(.day-table) { padding-inline: 0; }
+.report-section:has(.day-table) h2 { padding-inline: var(--sp-4); }
 .day-table th,
 .day-table td {
     padding: var(--sp-1-75) var(--sp-4);
-    text-align: left;
-    white-space: nowrap;
 }
-
-/* Sticks under the app header while its table is on screen; the rule is a shadow because a
-   collapsed border scrolls away from a sticky cell. */
-.day-table th {
-    position: sticky;
-    top: var(--sticky-top);
-    z-index: 2;
-    background: var(--card);
-    box-shadow: inset 0 -1px 0 var(--line);
-    color: var(--hint);
-    font-size: var(--fs-caption);
-    font-weight: 500;
+.day-table :is(th, td):not(:last-child) { padding-right: 0; }
+.report-section .day-table td {
+    height: calc(36 * var(--px));
+    padding-block: var(--sp-2) var(--sp-1-5);
 }
-
-.day-table .right {
-    text-align: right;
+.day-table .report-name { white-space: nowrap; color: var(--shell-muted); }
+.report-section th, .report-section .report-exchange {
+    height: calc(32 * var(--px));
+    font-size: var(--fs-mini);
+    font-weight: 600;
+    color: var(--shell-muted);
+    padding-block: var(--sp-2) var(--sp-1);
+    line-height: 1.5;
 }
-
-.day-table td.num {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-}
-
-.day-table tbody tr:nth-child(even) {
-    background: color-mix(in srgb, var(--hint) 8%, transparent);
-}
+.report-section .report-exchange { font-size: var(--fs-small); font-weight: 400; overflow-wrap: anywhere; }
+.day-table th { position: sticky; top: 0; background: var(--shell-bg); }
 
 .show-more {
     display: block;
     width: 100%;
     min-height: var(--tap);
     padding: 0 var(--sp-4);
+    font-size: var(--fs-label);
     text-align: left;
-    color: var(--link);
+    color: var(--shell-selected);
+}
+
+/* Both split views use a hairline with a single target over its centre. */
+.report-grip { display: none; }
+.side-nav .report-split:not(.folded) {
+    display: grid;
+    grid-template-columns: var(--split-width, 45%) 1px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+.side-nav .report-split:not(.folded) > :last-child { grid-column: 3; }
+.side-nav .report-split:not(.folded) .report-grip {
+    display: block;
+    width: var(--tap);
+    height: var(--tap);
+    align-self: center;
+    justify-self: center;
+    cursor: col-resize;
+    touch-action: none;
+    position: relative;
+    z-index: 1;
+}
+.report-grip::after {
+    content: "";
+    position: absolute;
+    inset: 18% 44%;
+    background: var(--shell-muted);
+    border-radius: var(--r-ctl);
+}
+.report-grip:active::after, .report-grip:focus-visible::after { background: var(--shell-selected); }
+.side-nav .report-split:not(.folded) > :first-child { box-shadow: 1px 0 var(--shell-line); }
+
+.side-nav main:has(section:is([data-tab="report"], [data-tab="trades"]):not([hidden])) {
+    height: var(--tg-viewport-stable-height, 100dvh);
+    padding-bottom: var(--inset-bottom);
+}
+.side-nav section[data-tab="report"], .side-nav section[data-tab="trades"] { animation: none; }
+.side-nav #report-period, .side-nav #deals-switch {
+    position: fixed;
+    left: var(--inset-left);
+    width: calc(var(--shell-side) - 1px);
+    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)));
+    z-index: 5;
+    padding: var(--sp-1-5) var(--sp-2);
+    border-bottom: 1px solid var(--shell-line);
+    max-height: calc(100dvh - var(--inset-top) - var(--rail-head-h, var(--tap)) - var(--nav-h, 88px));
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+.side-nav #report-period .segments {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    border: 0;
+    gap: var(--sp-1);
+}
+.side-nav #report-period .segments button {
+    background-color: var(--card);
+    box-shadow: inset 0 0 0 1px var(--shell-line);
+    padding: var(--sp-0-5);
+}
+.side-nav #report-period .segments button.active {
+    background-color: var(--tint);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+.side-nav #report-body .hero {
+    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--period-h, 100px));
+    padding: var(--sp-1) var(--sp-2-5);
+    border-bottom: 0;
+}
+.side-nav #report-body .hero-value { font-size: var(--fs-chevron); }
+.side-nav #report-body .hero-value.hint { font-size: var(--fs-lead); }
+.side-nav .report-facts { font-size: var(--fs-small); }
+.side-nav .report-lists:not(.folded), .side-nav .report-lists:not(.folded) .report-list {
+    height: 100%;
+    min-width: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+.side-nav .report-section { padding-inline: var(--sp-2-5); }
+.side-nav .report-section:has(.day-table) h2,
+.side-nav .day-table :is(th, td) { padding-inline: 0; }
+.side-nav .report-section:has(.day-table) { padding-inline: var(--sp-2-5); }
+.side-nav .report-section :is(th, td):not(:first-child) { padding-left: var(--sp-2-5); }
+.side-nav .report-section:not(:has(.day-table)) .report-name { min-width: calc(96 * var(--px) / var(--ui-scale)); }
+@media (max-width: 390px) {
+    .report-section { padding-inline: var(--sp-3); }
+    .report-section :is(th, td):not(:first-child) { padding-left: var(--sp-2); }
 }

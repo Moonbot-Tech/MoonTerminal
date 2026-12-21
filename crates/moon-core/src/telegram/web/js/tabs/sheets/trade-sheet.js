@@ -1,6 +1,6 @@
 // The closed trade sheet: the trade's tape chart and its details.
 //
-// Owns: nothing beyond the sheet's own read, held in chart-slot.js.
+// Owns: one tape read per portrait sheet or selected landscape row.
 // Exports: openTradeSheet, tradeDetails.
 // Must not: outlive its sheet: the sheet token and the teardown stop it.
 
@@ -10,15 +10,16 @@ import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient } fro
 import { dealMarks } from "../../chart/marks.js";
 import { TickChart } from "../../chart/tick-chart.js";
 import { api } from "../../core/api.js";
-import { clear, el } from "../../core/dom.js";
-import { clockAt, finiteNumber, fmtDuration, priceDecimals, whenText } from "../../core/format.js";
+import { clear, el, svgEl } from "../../core/dom.js";
+import { clockAt, finiteNumber, fmtDuration, priceDecimals, sideClass, sideLabel, whenText } from "../../core/format.js";
 import { hapticSelection } from "../../core/haptics.js";
 import { pluralForm, tr, trf } from "../../core/i18n.js";
+import { coinTarget } from "../market-link.js";
 import { chartChips, pressChip } from "../../ui/chip.js";
 import { detailLine } from "../../ui/detail-line.js";
 import { applyMoney, tradePct } from "../../ui/money.js";
-import { resetSheet, sheet, sheetHead, sheetToken, showSheet, whereOf } from "../../ui/sheet.js";
-import { setSheetChart, setSheetTimer, sheetChart, sheetTimer } from "./chart-slot.js";
+import { chartCloseButton, resetSheet, sheet, sheetHead, sheetToken, showSheet, whereOf } from "../../ui/sheet.js";
+import { setSheetChart, setSheetTimer } from "./chart-slot.js";
 
 // Closed-trade rows: entry and exit with their times once the tape answered, the hold, entry
 // volume when the DTO has it, quantity, strategy, and the exit reason when the report has one.
@@ -54,53 +55,76 @@ function tradeView(range, data) {
     return [open - pad, close + pad];
 }
 
-function sourceText(data) {
+function sourceText(data, trade) {
     var bits = [];
     var name = tr("mini_chart_source_" + String(data.source || ""));
     if (name) bits.push(name);
-    if (data.exchange) bits.push(data.exchange);
+    if (data.exchange && data.exchange !== trade.exchange) bits.push(data.exchange);
     return bits;
 }
 
-// Closed trade: the result, the tick chart of the deal and the trade's details. The range
-// chips only move the view: the tape is fetched once for open-5 min .. close+5 min.
-export function openTradeSheet(trade) {
-    if (!sheet) return;
+/** Only the modal and the one-pane fallback need an explicit close target. */
+export function openTradeSheet(trade, inline, deny, deselect) {
     hapticSelection();
-    var token = resetSheet();
-    sheet.classList.add("chart-sheet");
-    var closeBtn = sheetHead(trade.coin, trade.side, whereOf(trade));
-    var result = el("div", "row spread sheet-result");
-    var profit = el("span", "");
-    applyMoney(profit, "hero-value num", trade.profit_text, trade.profit);
-    result.appendChild(profit);
-    result.appendChild(tradePct(trade, "num"));
-    sheet.appendChild(result);
-    var state = { range: "deal", data: null, tries: 0, transient: 0 };
-    var chips = chartChips(sheet, TRADE_RANGES, "deal", function (key) {
+    const token = inline ? null : resetSheet();
+    const host = inline || sheet;
+    let closeBtn;
+    if (inline) {
+        const head = host.appendChild(el("div", "sheet-head"));
+        const top = head.appendChild(el("div", "order-top grow"));
+        top.appendChild(el("span", "order-coin", trade.coin));
+        top.appendChild(el("span", "badge order-side " + sideClass(trade.side), sideLabel(trade.side)));
+        closeBtn = head.appendChild(chartCloseButton(deselect));
+    } else {
+        sheet.classList.add("chart-sheet");
+        closeBtn = sheetHead(trade.coin, trade.side, whereOf(trade));
+    }
+    const head = host.querySelector(".sheet-head");
+    head.classList.add("closed-detail");
+    const body = host.appendChild(el("div", "closed-detail sheet-scroll"));
+    const meta = inline ? el("div", "trade-meta") : head.querySelector(".trade-meta");
+    const result = el("div", "sheet-result");
+    const state = { range: "deal", data: null, tries: 0, transient: 0 };
+
+    /** A refreshed row may now have a market or a valuation that was previously missing. */
+    function renderSummary() {
+        head.querySelector(".coin-btn")?.remove();
+        if (trade.coin && trade.market && trade.core != null) {
+            const link = coinTarget(head, trade.coin, trade.market, trade.core, tr("mini_tab_chart"));
+            head.insertBefore(link, closeBtn);
+        }
+        if (inline) meta.textContent = whereOf(trade).join(" · ");
+        const profit = el("span");
+        applyMoney(profit, "hero-value num", trade.profit_text, trade.profit);
+        result.replaceChildren(profit, tradePct(trade, "num"));
+    }
+    renderSummary();
+    if (!inline) body.appendChild(result);
+    var chips = chartChips(body, TRADE_RANGES, "deal", function (key) {
         state.range = key;
         pressChip(chips, key);
-        if (sheetChart && state.data) {
+        if (state.chart && state.data) {
             var span = tradeView(key, state.data);
-            sheetChart.setView(span[0], span[1]);
+            state.chart.setView(span[0], span[1]);
             provenance();
         }
     });
-    var area = chartArea(sheet);
+    var area = chartArea(body);
     var legend = el("div", "chart-legend");
     legend.hidden = true;
-    sheet.appendChild(legend);
+    body.appendChild(legend);
     var source = el("div", "chart-provenance");
-    sheet.appendChild(source);
+    body.appendChild(source);
+    if (inline) body.append(result, meta);
     var details = el("div", "chart-details");
-    sheet.appendChild(details);
+    body.appendChild(details);
     tradeDetails(details, trade, null);
 
     function provenance() {
         var data = state.data;
-        if (!data || !sheetChart) return;
-        var bits = sourceText(data);
-        bits.push(trf("mini_chart_in_frame_" + pluralForm(sheetChart.shown), { n: sheetChart.shown }));
+        if (!data || !state.chart) return;
+        var bits = sourceText(data, trade);
+        bits.push(trf("mini_chart_in_frame_" + pluralForm(state.chart.shown), { n: state.chart.shown }));
         bits.push(tr("mini_chart_dot_size"));
         if (finiteNumber(data.thinned_ms) && data.thinned_ms > 0) bits.push(tr("mini_chart_thinned"));
         source.textContent = bits.join(" · ");
@@ -118,16 +142,24 @@ export function openTradeSheet(trade) {
     function catchingUp() {
         legend.hidden = true;
         source.textContent = "";
-        chartState(area, tr("mini_chart_catchup"), tr("mini_chart_catchup_note"), null);
+        chartState(area, tr("mini_chart_pending"), tr("mini_chart_pending_note"), null);
     }
-    // One pending read per sheet; a newer sheet's token cancels it.
+    /** A detached selection and an old modal token both retire their pending reads. */
+    function active() {
+        return inline ? !state.stopped : token === sheetToken;
+    }
+
+    /** At most one timer belongs to each visible trade. */
     function later(ms) {
-        if (sheetTimer) clearTimeout(sheetTimer);
-        setSheetTimer(setTimeout(function () {
-            setSheetTimer(null);
-            if (token === sheetToken) fetchTicks();
-        }, ms));
+        state.timer = setTimeout(() => {
+            if (!active()) return;
+            if (!inline) setSheetTimer(null);
+            fetchTicks();
+        }, ms);
+        if (!inline) setSheetTimer(state.timer);
     }
+
+    /** Share the existing TickChart and its views without reloading on a range change. */
     function draw(data) {
         state.data = data;
         clear(area);
@@ -138,7 +170,7 @@ export function openTradeSheet(trade) {
         var volume = Array.isArray(data.volume) && finiteNumber(data.volume_bucket_ms) && data.volume_bucket_ms > 0
             ? { width: data.volume_bucket_ms, rows: data.volume }
             : null;
-        setSheetChart(new TickChart(wrap, {
+        state.chart = new TickChart(wrap, {
             ticks: function () { return ticks; },
             dp: priceDecimals(data.price_decimals),
             maxSpan: Math.max(600000, (data.to_ms - data.from_ms) || 0),
@@ -147,26 +179,41 @@ export function openTradeSheet(trade) {
             // Thinned prints would undercount the histogram, so without buckets it stays empty.
             noVolume: !volume && finiteNumber(data.thinned_ms) && data.thinned_ms > 0,
             live: false,
+            tickTip: values => trf("mini_chart_tip", values),
             onView: provenance
-        }));
+        });
+        if (!inline) setSheetChart(state.chart);
+        if (state.chart.opts.noVolume) wrap.appendChild(el("div", "no-buckets", tr("mini_chart_no_buckets")));
         // No order levels across a closed deal: only its two arrows and their connector, as
         // in the terminal; the prices stay in the details under the chart.
-        sheetChart.marks = dealMarks(long,
+        state.chart.marks = dealMarks(long,
             finiteNumber(data.entry_price) ? { t: data.open_ms, price: data.entry_price } : null,
             finiteNumber(data.exit_price) ? { t: data.close_ms, price: data.exit_price } : null,
             { deal: "trade" });
         var span = tradeView(state.range, data);
-        sheetChart.setView(span[0], span[1]);
+        state.chart.setView(span[0], span[1]);
         chartLegend(legend, [
             { dot: true, color: "--tick-buy", key: "mini_chart_tick_buy" },
             { dot: true, color: "--tick-sell", key: "mini_chart_tick_sell" },
             { key: "mini_chart_deal_marks" }
         ]);
+        const mark = svgEl("svg");
+        mark.setAttribute("class", "deal-mark " + sideClass(trade.side));
+        mark.setAttribute("viewBox", "0 0 28 12");
+        mark.setAttribute("aria-hidden", "true");
+        mark.appendChild(svgEl("path")).setAttribute("d", long
+            ? "M0 10L4 2L8 10ZM20 2L24 10L28 2Z" : "M0 2L4 10L8 2ZM20 10L24 2L28 10Z");
+        mark.appendChild(svgEl("path")).setAttribute("d", "M9 6H19");
+        legend.lastChild.prepend(mark);
         provenance();
     }
     function fetchTicks() {
         api("/api/trade/ticks", { core: trade.core, rec_id: trade.rec_id || 0, new_rec_id: trade.new_rec_id || 0, range: state.range }).then(function (res) {
-            if (token !== sheetToken) return;
+            if (!active()) return;
+            if (res.status === 401 || res.status === 403) {
+                deny(res);
+                return;
+            }
             // A command or tab reload dropped the queued read; the sheet still wants it.
             // Nothing reached the server, so it is never counted as a failure.
             if (res.cancelled) {
@@ -199,11 +246,13 @@ export function openTradeSheet(trade) {
                 return;
             }
             if (data.state === "catching_up") {
+                state.times = data;
                 tradeDetails(details, trade, data);
                 catchingUp();
                 later(Math.max(wait, CHART_CATCHUP_MS));
                 return;
             }
+            state.times = data;
             tradeDetails(details, trade, data);
             if (data.state === "ok") {
                 draw(data);
@@ -226,6 +275,19 @@ export function openTradeSheet(trade) {
         source.textContent = tr("mini_chart_loading");
         fetchTicks();
     }
-    showSheet(closeBtn);
+    if (!inline) showSheet(closeBtn);
     load();
+    return {
+        stop() {
+            state.stopped = true;
+            clearTimeout(state.timer);
+            state.chart?.destroy();
+        },
+        update(next) {
+            trade = next;
+            renderSummary();
+            tradeDetails(details, trade, state.times);
+            provenance();
+        }
+    };
 }

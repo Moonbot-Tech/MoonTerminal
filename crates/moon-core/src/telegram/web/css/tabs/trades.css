@@ -1,47 +1,272 @@
-/* The closed trades pane, names that wrap by part, and list captions.
-   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
-   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
-
-/* Closed trades: tap a row for the detail sheet. */
-.trade-row {
-    display: flex;
-    /* A wrapped core name grows downward; the profit stays level with the coin line. */
-    align-items: flex-start;
-    gap: var(--sp-2);
-    cursor: pointer;
+/* Closed | Open stays above the list and moves into the shell rail on short screens. */
+#deals-switch .segments {
+    margin: var(--sp-2) var(--sp-3);
+    background: var(--shell-bg);
+    border-color: var(--shell-line);
+    border-radius: var(--r-ctl);
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
 }
-
-.trade-result {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: flex-end;
-    max-width: 46%;
-    text-align: right;
+#deals-switch .segments button {
+    flex: 1;
+    color: var(--shell-muted);
+    font-size: var(--fs-caption);
+    border-radius: 0;
+    white-space: normal;
     overflow-wrap: anywhere;
+    outline-offset: -2px;
+}
+#deals-switch .segments button.active, .closed-detail .chart-retry {
+    background-color: var(--shell-button);
+    color: var(--shell-inverse);
+    font-weight: 600;
+    box-shadow: none;
+}
+.side-nav #deals-switch .segments { margin: 0; }
+.side-nav #deals-switch .segments button { padding: 0; font-size: min(var(--fs-small), 7cqi); }
+.side-nav #deals-switch { container-type: inline-size; }
+.side-nav:has(section[data-tab="orders"]:not([hidden])) #deals-switch {
+    position: static;
+    width: auto;
+    border: 0;
+    padding-inline: var(--sp-3);
 }
 
-/* Coin, chart glyph and side badge sit together at the left of a trade row's first line. */
-.trade-row .order-top {
+.trade-panes { flex: 1; min-height: 0; display: flex; }
+.trade-list { min-width: 0; flex: 1; overflow-y: auto; scrollbar-width: none; }
+.trade-detail { display: none; min-width: 0; }
+.trade-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, max-content);
+}
+.trade-day {
+    grid-column: 1 / -1;
+    padding: var(--sp-1-5) var(--sp-4);
+    min-height: calc(30 * var(--px));
+    background: var(--shell-panel);
+    border-bottom: 1px solid var(--shell-line);
+    font-size: var(--fs-small);
+    color: var(--shell-muted);
+    font-weight: 600;
+}
+.trade-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: start;
+    padding: 0 var(--sp-4) var(--sp-2);
+    border-bottom: 1px solid var(--shell-line);
+    font-size: var(--fs-label);
+    cursor: pointer;
+    --accent: var(--shell-selected);
+    outline-offset: -2px;
+}
+.trade-row.selected {
+    background-color: color-mix(in srgb, var(--shell-link) 10%, transparent);
+    box-shadow: inset 3px 0 var(--shell-link);
+}
+.trade-row:active {
+    background-image: linear-gradient(var(--row-press), var(--row-press));
+    --row-press: color-mix(in srgb, var(--shell-text) 12%, transparent);
+}
+.trade-name { min-width: 0; grid-row: 1 / 3; }
+.trade-row .order-top, .closed-detail .order-top {
     flex-wrap: wrap;
-    gap: var(--sp-1-5);
     justify-content: flex-start;
+    gap: 0 var(--sp-1-5);
+    font-weight: 600;
 }
-
-.trade-row .order-top .name {
+.trade-row .order-coin, .closed-detail .order-coin {
+    min-width: 0;
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
+    text-overflow: clip;
+    overflow: visible;
+}
+.trade-row .order-coin {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    min-width: var(--tap);
+    min-height: var(--tap);
+    padding-right: var(--sp-1);
+}
+:is(.trade-row, .closed-detail) .order-side {
+    flex: none;
+    padding: var(--sp-0-25) var(--sp-1-5);
+    border-radius: var(--sp-1);
+    font-family: var(--font-ui);
+    background: color-mix(in srgb, currentColor 9%, transparent);
+}
+:is(.trade-row, .closed-detail) .order-side.pos { color: color-mix(in srgb, var(--pos) 73%, var(--shell-text)); }
+:is(.trade-row, .closed-detail) .order-side.neg { color: color-mix(in srgb, var(--shell-danger) 73%, var(--shell-text)); }
+.trade-row > .num {
+    text-align: right;
+    padding-left: var(--sp-3);
+    line-height: var(--tap);
+    white-space: nowrap;
+}
+.trade-time { color: var(--shell-muted); }
+.trade-row-meta { overflow-wrap: anywhere; color: var(--shell-muted); }
+section[data-tab="trades"] .list-caption {
+    margin: 0;
+    padding: var(--sp-2-5) var(--sp-4) var(--sp-1-5);
+    font-size: var(--fs-small);
+}
+.side-nav section[data-tab="trades"] .list-caption {
+    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--tap) + var(--sp-3) + 3 * var(--px));
+    padding-inline: var(--sp-3);
+}
+.side-nav .trade-detail {
+    display: flex;
+    flex-direction: column;
+    background: var(--shell-panel);
+    overflow: hidden;
+}
+.trade-detail .empty {
+    margin: auto;
+    padding: var(--sp-3);
+    color: var(--shell-text);
+}
+.trade-detail .empty p { margin: var(--sp-1); font-weight: 600; }
+.trade-detail .empty small { color: var(--shell-muted); }
+.side-nav .trade-panes.folded:not(.has-selection) .trade-detail,
+.side-nav .trade-panes.folded.has-selection .trade-list { display: none; }
+.side-nav .trade-panes.folded .trade-detail { flex: 1; }
+.side-nav .trade-grid { grid-template-columns: minmax(0, 1fr) repeat(2, max-content); }
+.side-nav .trade-row { padding-inline: var(--sp-2-5); grid-template-rows: var(--tap) auto; }
+.side-nav .trade-row > .num { padding-left: var(--sp-2-5); }
+.side-nav .trade-percent {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: calc(-1 * var(--sp-1));
+    font-size: var(--fs-caption);
+    line-height: 1.3;
+}
+.side-nav .trade-time { grid-column: 3; grid-row: 1; }
+
+/* Reserve space for a ticker beside three aligned figures on a phone. */
+@media (max-width: 399px) {
+    .trade-row { padding-inline: var(--sp-2-5); }
+    .trade-row > .num { padding-left: var(--sp-1-5); }
 }
 
-/* A dated close can move below the percentage without squeezing the ticker. */
-.trade-result .fine {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 100%;
-    white-space: pre-wrap;
+/* One tape view, either inside the modal or in the persistent landscape panel. */
+.closed-detail {
+    --hint: var(--shell-muted);
+    --accent: var(--shell-selected);
+    --neg: var(--shell-danger);
+    color: var(--shell-text);
 }
+.closed-detail.sheet-head, .trade-detail .sheet-head {
+    min-height: calc(52 * var(--px));
+    gap: var(--sp-1);
+    font-size: var(--fs-title);
+    border-bottom: 1px solid var(--shell-line);
+    padding-block: var(--sp-1);
+}
+.closed-detail .trade-meta {
+    color: var(--shell-muted);
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+.closed-detail .trade-when { white-space: normal; }
+.closed-detail .coin-btn {
+    flex: none;
+    font: 600 var(--fs-label) var(--font-ui);
+    min-width: var(--tap);
+    margin: 0;
+    padding-inline: var(--sp-2-5);
+    color: var(--shell-selected);
+}
+.closed-detail .coin-btn .chart-glyph { order: -1; width: var(--sp-4); height: var(--sp-4); }
+.closed-detail .sheet-result {
+    display: flex;
+    gap: var(--sp-2-5);
+    align-items: baseline;
+    padding: var(--sp-2) var(--sp-4);
+}
+.closed-detail .sheet-result .hero-value { margin: 0; font-size: calc(28 * var(--px)); }
+.closed-detail.sheet-scroll { flex: 1; min-height: 0; }
+.sheet.chart-sheet:has(.closed-detail) { height: calc(var(--tg-viewport-stable-height, 100dvh) * 0.92 - var(--inset-top)); }
+.closed-detail.sheet-scroll .chart-tf { padding-inline: var(--sp-4); }
+.closed-detail.sheet-scroll .chart-chip {
+    flex: 1;
+    padding: 0;
+    background-color: transparent;
+    color: var(--shell-text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.closed-detail.sheet-scroll .chart-chip.on { color: var(--shell-selected); font-weight: 600; }
+.closed-detail .chart-area {
+    margin-inline: var(--sp-4);
+    border: 1px solid var(--shell-line);
+    border-radius: var(--r-ctl);
+    background: var(--shell-bg);
+    overflow: hidden;
+}
+.closed-detail .chart-tip {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: var(--sp-0-5) var(--sp-1);
+    font: var(--fs-micro) var(--font-mono);
+    border-color: var(--shell-selected);
+}
+.closed-detail :is(.chart-state, .chart-wrap) {
+    margin: 0;
+    border: 0;
+    height: calc(250 * var(--px));
+}
+.closed-detail .chart-state {
+    color: var(--shell-muted);
+    padding: var(--sp-2);
+    font-size: var(--fs-small);
+    gap: var(--sp-1);
+}
+.closed-detail .chart-retry {
+    min-width: var(--tap);
+    min-height: var(--tap);
+    border: 0;
+}
+.closed-detail .chart-legend, .closed-detail .chart-provenance {
+    color: var(--shell-muted);
+    font-size: var(--fs-small);
+    overflow-wrap: anywhere;
+}
+.deal-mark { width: calc(28 * var(--px)); height: var(--sp-3); margin-right: var(--sp-1); fill: currentColor; }
+.deal-mark path + path { stroke: currentColor; stroke-dasharray: 3 2; }
+.no-buckets {
+    position: absolute;
+    bottom: calc(20 * var(--px));
+    left: var(--sp-2);
+    color: var(--shell-muted);
+    font-size: var(--fs-mini);
+    pointer-events: none;
+}
+.closed-detail .chart-details .row {
+    min-height: calc(36 * var(--px));
+    font-size: var(--fs-caption);
+    padding-block: var(--sp-2);
+    align-items: flex-start;
+}
+.closed-detail .chart-details .num {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: right;
+}
+.trade-detail .sheet-head { flex: none; font-size: var(--fs-body); padding-left: var(--sp-3); }
+.trade-panes:not(.folded) .sheet-close { display: none; }
+.trade-detail .sheet-scroll .chart-tf { padding-inline: var(--sp-2); }
+.trade-detail .chart-area { margin-inline: var(--sp-2); }
+.trade-detail :is(.chart-state, .chart-wrap) { height: min(56dvh, calc(180 * var(--px))); }
+.trade-detail .sheet-result { padding: var(--sp-1) var(--sp-3); border-top: 1px solid var(--shell-line); }
+.trade-detail .sheet-result .hero-value { font-size: calc(18 * var(--px)); }
+.trade-detail .trade-meta { padding: 0 var(--sp-3) var(--sp-2); }
 
 /* The sheet and the list show the core name in full. */
 .trade-meta,

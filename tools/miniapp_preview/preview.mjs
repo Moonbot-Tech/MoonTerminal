@@ -754,7 +754,8 @@ const farTakeFeed = (opts) => {
 };
 // A very long synthetic core name: shown whole from its start, on as many lines as it needs.
 const LONG_CORE = "FUND_ALPHA ~ EX-XX / SUBACCOUNT UNIT_01 LONG NAME";
-const LONG_TRADES = { "/api/trades": { trades: [{ ...CHART_TRADE, core_name: LONG_CORE }, CHART_TRADE], limit: 50 } };
+const LONG_TRADES = { "/api/trades": { trades: [{ ...CHART_TRADE, market: "XALPHAUSD", core_name: LONG_CORE },
+    { ...CHART_TRADE, rec_id: 990002, market: "XALPHAUSD" }], limit: 50 } };
 const longOrders = (feed) => ({
     "/api/orders": { orders: [{ ...CHART_ORDER, core_name: LONG_CORE }], can_control: true },
     "/api/order/ticks": feed,
@@ -964,7 +965,7 @@ const CHART_SCREENS = [
         await openChartTrade(p); await chartBox(p, t.mini_chart_archive);
     } },
     { name: "chart-trade-catchup", api: { ...CHART_TRADES, "/api/trade/ticks": () => ({ body: tradeTicks("catching_up") }) }, run: async (p, t) => {
-        await openChartTrade(p); await chartBox(p, t.mini_chart_catchup);
+        await openChartTrade(p); await chartBox(p, t.mini_chart_pending);
         if (await p.$("#sheet .chart-retry")) throw new Error("a catching-up tape retries on its own, without a retry button");
     } },
     { name: "chart-live-waiting", api: () => chartOrders(liveFeed({ mode: "quiet" })), run: async (p, t) => {
@@ -3311,7 +3312,7 @@ async function shellTrade(p, t) {
 async function shellStack(p) {
     const issues = [];
     if (await p.evaluate(() => document.body.classList.contains("side-nav"))) {
-        const row = p.locator("#report-body .card:not(.hero)").first();
+        const row = p.locator("#report-body .report-section").first();
         const before = await row.boundingBox();
         await p.evaluate(async base => {
             const { showCmdLine } = await import(base + "/js/ui/cmd-line.js");
@@ -3977,6 +3978,221 @@ const SCREENS = [
         });
         if (!bounded) throw new Error("core list must be bounded with ellipsized names");
     } },
+    { name: "report-transitions", clock: true, api: () => {
+        let calls = 0;
+        return { "/api/report": raw => {
+            const { period } = JSON.parse(raw);
+            if (period === "yesterday") return { status: 403 };
+            const month = period === "month";
+            const data = fixture(month ? "report_month" : "report_today");
+            if (period === "last_month") data.total.orders = 0;
+            if (month) {
+                data.total.text = null;
+                data.total.usdt = null;
+                data.by_core[0].name = "CORE_" + "X".repeat(59);
+                data.by_core[0].money.text = "+1234567890.12$";
+            }
+            return { delay: calls++ ? 180 : 0, body: { ...data, scope: "test", valid_until_ms: Date.now() + 60000 } };
+        } };
+    }, run: async (p, t) => {
+        const { width, height } = p.viewportSize();
+        const theme = await p.evaluate(() => document.documentElement.dataset.scheme);
+        const shot = name => p.screenshot({ path: path.join(SHOTS_OUT, `report-${name}-${width}x${height}-${theme}.png`) });
+        await p.waitForSelector("#report-body .hero");
+        await p.click('[data-period="month"]');
+        await shot("loading");
+        await p.waitForSelector(".day-table");
+        await shot("unvalued");
+        if (await p.textContent("#report-body .hero-value") !== t.mini_unvalued)
+            throw new Error("Missing valuation must keep its own slot");
+        if (await p.isVisible(".report-grip")) {
+            await p.locator(".report-grip").press("End");
+            await shot("right");
+            await p.locator(".report-grip").press("Home");
+            await shot("left");
+        }
+        const overflow = await p.evaluate(() => [...document.querySelectorAll("#report-period button, #report-body, .report-list, .report-section")]
+            .filter(n => n.scrollWidth > n.clientWidth + 1).map(n => [n.className, n.scrollWidth, n.clientWidth]));
+        if (overflow.length) throw new Error("Report overflow " + JSON.stringify(overflow));
+        if (await p.$(".show-more")) {
+            await p.locator(".show-more").scrollIntoViewIfNeeded();
+            await shot("collapsed");
+            const offsets = () => p.evaluate(() => Array.from(document.querySelectorAll("#report-body, .report-list"), node => node.scrollTop));
+            const before = await offsets();
+            await p.click(".show-more");
+            if (before.join() !== (await offsets()).join() || await p.$(".show-more")) throw new Error("Expansion shifted the list");
+            await shot("expanded");
+        }
+        await p.click('[data-period="last_month"]');
+        await p.waitForSelector("#report-body .empty");
+        if (await p.$("#report-body button")) throw new Error("Empty report must refresh itself");
+        await shot("empty");
+        await p.clock.fastForward(61000);
+        if (!await p.evaluate(() => {
+            document.querySelector('[data-period="month"]').click();
+            return !!document.querySelector("#report-body .skeleton");
+        })) throw new Error("An expired period must not be used");
+        await p.waitForSelector(".day-table");
+        await p.click('[data-period="yesterday"]');
+        await p.waitForSelector("#report-body .error");
+        await shot("denied");
+        if (await p.$("#report-body .retry") || !await p.evaluate(() => {
+            document.querySelector('[data-period="month"]').click();
+            return !!document.querySelector("#report-body .skeleton");
+        })) throw new Error("Access loss must discard period copies");
+        await p.waitForSelector(".day-table");
+    } },
+    { name: "report-periods", api: () => {
+        let scope = "A";
+        return { "/api/report": raw => {
+            const { period } = JSON.parse(raw);
+            if (period === "yesterday") scope = "B";
+            return { body: { ...fixture(period === "month" ? "report_month" : "report_today"),
+                scope, valid_until_ms: Date.now() + 60000 } };
+        } };
+    }, run: async p => {
+        await p.waitForSelector("#report-body .hero");
+        const stamp = await p.getAttribute("#app-updated", "title");
+        await p.click('[data-period="month"]');
+        await p.waitForSelector(".day-table");
+        // Inspect the same event turn, before even a local host could have replied.
+        const instant = await p.evaluate(() => {
+            document.querySelector('[data-period="today"]').click();
+            return [document.querySelector("#report-body .hero-value")?.textContent,
+                document.querySelector("#app-updated.refreshing")?.title, window.scrollY];
+        });
+        if (instant[0] !== fixture("report_today").total.text || instant[1] !== stamp || instant[2])
+            throw new Error("Missing period copy or matching clock " + JSON.stringify(instant));
+        await p.click('[data-period="yesterday"]');
+        await p.waitForSelector("#app-updated.fresh");
+        if (!await p.evaluate(() => {
+            document.querySelector('[data-period="month"]').click();
+            return !!document.querySelector("#report-body .skeleton");
+        })) throw new Error("A changed grant must invalidate other periods");
+        await p.waitForSelector(".day-table");
+    } },
+    { name: "report-old-host", run: async p => {
+        await p.click('[data-period="month"]');
+        await p.waitForSelector(".day-table");
+        if (!await p.evaluate(() => {
+            document.querySelector('[data-period="today"]').click();
+            return !!document.querySelector("#report-body .skeleton");
+        })) throw new Error("Old hosts have no descriptor for immediate reuse");
+        await p.waitForSelector("#report-body .hero");
+        await nav(p, "deals");
+        await p.waitForSelector(".trade-row");
+        const close = fixture("trades").trades[0];
+        if (await p.$(".trade-day") || !(await p.locator(".trade-row").first().textContent()).includes(close.closed_short_text || close.closed_text))
+            throw new Error("Old hosts need their original dates without synthetic groups");
+    } },
+    { name: "deals-states", api: () => {
+        let calls = 0;
+        const states = ["loading", "catching_up", "no_tape", "archive_pending", "failed", "ok", "denied"];
+        return { ...CHART_TRADES, "/api/trade/ticks": () => {
+            const state = states[calls++];
+            if (state === "denied") return { status: 403 };
+            if (state === "failed") return { status: 500 };
+            return { body: { ...tradeTicks(state), retry_in_ms: 60000 } };
+        } };
+    }, run: async (p, t) => {
+        const { width, height } = p.viewportSize();
+        const theme = await p.evaluate(() => document.documentElement.dataset.scheme);
+        await nav(p, "deals");
+        for (const [state, expected] of [["loading", null], ["pending", t.mini_chart_pending],
+            ["missing", t.mini_chart_no_tape], ["archive", t.mini_chart_archive], ["error", t.mini_chart_error]]) {
+            await p.locator(".trade-row").first().press("Enter");
+            await settle(p);
+            const body = p.locator(".closed-detail.sheet-scroll:visible");
+            if (expected ? !(await body.textContent()).includes(expected) : !await body.locator(".chart-loading").count())
+                throw new Error("Missing tape state " + state);
+            if (!!await body.locator(".chart-retry").count() !== (state === "error")) throw new Error("Wrong retry in " + state);
+            await p.screenshot({ path: path.join(SHOTS_OUT, `deals-${state}-${width}x${height}-${theme}.png`) });
+            if (state === "error") {
+                await body.locator(".chart-retry").click();
+                await body.locator("canvas").waitFor();
+            }
+            await p.keyboard.press("Escape");
+            if (await p.$(".trade-row.selected, .closed-detail canvas")) throw new Error("Escape did not stop the tape");
+        }
+        await p.locator(".trade-row").first().press("Enter");
+        await p.waitForSelector('section[data-tab="trades"] .error');
+        if (await p.$(".trade-row, .closed-detail canvas, .error button, #sheet:not([hidden])"))
+            throw new Error("Tape access loss must retire the sheet and list without a retry");
+    } },
+    { name: "deals-detail", api: () => {
+        const trade = { ...CHART_TRADE, rec_id: 0, market: "XALPHAUSD", coin: "1000000XALPHABET",
+            core_name: "CORE_" + "X".repeat(59), closed_day: "2026-10-16", closed_time_text: "12:39",
+            profit_text: "+1234567.89$", profit_pct_text: "+1234.56%" };
+        const other = { ...trade, coin: "XBETA", new_rec_id: 771122, market: null, core_name: "CORE_B" };
+        let reads = 0;
+        return { "/api/trades": () => ({ body: { trades: [[trade, other], [other, trade], [other]][Math.min(reads++, 2)], limit: 50 } }) };
+    }, run: async p => {
+        const { width, height } = p.viewportSize();
+        const theme = await p.evaluate(() => document.documentElement.dataset.scheme);
+        const frame = name => p.screenshot({ path: path.join(SHOTS_OUT, `deals-${name}-${width}x${height}-${theme}.png`) });
+        const check = async () => {
+            const issues = await p.evaluate(() => {
+                const errors = [];
+                for (const node of document.querySelectorAll(".trade-list, .trade-row, .order-coin, .closed-detail, .closed-detail button, .trade-row .num, .trade-row-meta, .report-grip")) {
+                    const box = node.getBoundingClientRect();
+                    if (!box.width) continue;
+                    if (node.scrollWidth > node.clientWidth + 1 || box.right > innerWidth + 1 ||
+                        (node.matches("button, .report-grip") && (box.width < 44 || box.height < 44)))
+                        errors.push([node.className, box.width, node.scrollWidth, box.height]);
+                }
+                return errors;
+            });
+            if (issues.length) throw new Error("Clipped or undersized trade content " + JSON.stringify(issues));
+        };
+        await nav(p, "deals");
+        await p.waitForSelector(".trade-row");
+        await check();
+        await frame("long-list");
+        await p.locator(".trade-row").first().press("Enter");
+        const canvas = p.locator(".closed-detail canvas:visible");
+        await canvas.waitFor();
+        await settle(p);
+        await check();
+        await frame("tape");
+        await p.locator('.closed-detail [data-range="30"]').click();
+        await canvas.click();
+        await p.waitForSelector(".closed-detail .chart-tip:visible");
+        await frame("cursor");
+        await p.locator(".closed-detail.sheet-scroll:visible").evaluate(node => { node.scrollTop = node.scrollHeight; });
+        await frame("details");
+        const inline = await p.evaluate(() => document.body.classList.contains("side-nav"));
+        if (inline) {
+            const refresh = () => p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+            await refresh();
+            const target = '.trade-row.selected[data-trade="1001:new:770001"]:nth-child(3)';
+            await p.waitForSelector(target, { state: "attached" });
+            if (!await p.isVisible(target) && !await p.isVisible(".trade-panes.folded .sheet-close"))
+                throw new Error("An obscured selection must offer a way back to the list");
+            if (!await p.$('.trade-detail [data-range="30"].on')) throw new Error("Poll reset the selected tape");
+            await frame("reordered");
+            await refresh();
+            await p.waitForSelector(".trade-detail canvas", { state: "detached" });
+            if (await p.$(".trade-row.selected")) throw new Error("Evicted selection retained");
+        } else await p.keyboard.press("Escape");
+        await p.locator(".trade-row").last().press("Enter");
+        await canvas.waitFor();
+        await settle(p);
+        if (await p.$(".closed-detail.sheet-head .coin-btn")) throw new Error("No live chart for an unknown market");
+    } },
+    { name: "deals-days", api: () => {
+        const trades = fixture("trades").trades.slice(0, 50).map((row, i) => ({ ...row,
+            closed_day: i === 1 ? "" : i < 3 ? "2026-09-28" : "2026-09-27",
+            closed_time_text: i === 1 ? "" : "00:17", market: i ? "XALPHA" : null }));
+        return { "/api/trades": { trades, limit: 50 } };
+    }, run: async (p, t) => {
+        await nav(p, "deals");
+        await p.waitForSelector(".trade-row");
+        const days = await p.locator(".trade-day").allTextContents();
+        if (days.length !== 3 || !days[0].startsWith("28.09") || !days[1].startsWith("27.09") ||
+            days[2] !== t.mini_trades_no_close || await p.locator(".trade-row").first().locator("svg").count() ||
+            !(await p.locator(".trade-row").first().textContent()).includes("00:17"))
+            throw new Error("Expected report-zone days, then unknown closes: " + days);
+    } },
     { name: "report-today", run: async () => {} },
     { name: "report-month", run: async (p) => { await p.click('[data-period="month"]'); await settle(p); } },
     { name: "report-month-scrolled", run: async (p) => {
@@ -4476,10 +4692,11 @@ async function volumeChecks(page, screen, texts) {
     if (screen === "trades-closed") {
         const first = fixture("trades").trades[0];
         const row = page.locator(".trade-row").first();
-        const line = row.locator(".trade-result .fine");
+        const line = row.locator(".trade-time");
         if (await row.locator(".trade-row-meta").textContent() !== first.core_name
-            || await line.textContent() !== first.profit_pct_text + " · " + first.closed_short_text
-            || !await line.evaluate((node) => node.offsetHeight < 2 * parseFloat(getComputedStyle(node).fontSize))) {
+            || await row.locator(".trade-percent").textContent() !== first.profit_pct_text
+            || await line.textContent() !== first.closed_short_text
+            || !await line.evaluate(node => node.scrollWidth <= node.clientWidth && getComputedStyle(node).whiteSpace === "nowrap")) {
             throw new Error("keep the full core name alone and close time beside the percent");
         }
     }
@@ -4506,7 +4723,7 @@ async function volumeChecks(page, screen, texts) {
         if (overflow) throw new Error("open-order volume must wrap without horizontal overflow");
     }
     if (screen === "trade-sheet" || screen === "trade-sheet-no-volume") {
-        const text = await page.locator('#sheet').innerText();
+        const text = await page.locator('.closed-detail.sheet-scroll:visible').innerText();
         if (!text.includes(texts.mini_trade_qty)) throw new Error("closed card must retain quantity");
         const hasVolume = text.includes(texts.mini_trade_volume);
         if (hasVolume !== (screen === "trade-sheet")) {
@@ -6233,7 +6450,7 @@ async function chartInteractions(browser, html, texts) {
     // A tape still queued past the load budget turns into «catching up», never the error box.
     ({ page, context } = await fresh({ ...CHART_TRADES, "/api/trade/ticks": () => ({ body: { ...tradeTicks("loading"), retry_in_ms: 20 } }) }));
     await openChartTrade(page);
-    await chartBox(page, texts.mini_chart_catchup);
+    await chartBox(page, texts.mini_chart_pending);
     expect(!await page.$("#sheet .chart-retry"), "an endless loading tape must not end in the error box");
     await context.close();
 
@@ -6261,9 +6478,9 @@ async function chartInteractions(browser, html, texts) {
     await page.waitForSelector(".trade-row");
     const tradeRow = await page.evaluate(() => {
         const row = document.querySelector(".trade-row");
-        return { glyph: !!row.querySelector(".chart-glyph"), hint: !!row.querySelector(".chart-hint") };
+        return { glyph: !!row.querySelector(".chart-glyph"), link: !!row.querySelector(".coin-btn") };
     });
-    expect(tradeRow.glyph && !tradeRow.hint, `trade rows carry the glyph and no text link: ${JSON.stringify(tradeRow)}`);
+    expect(!tradeRow.glyph && !tradeRow.link, `unknown markets cannot offer chart navigation: ${JSON.stringify(tradeRow)}`);
     await context.close();
 
     // Live: since_ms after the first read, follow off on pan and back on the button, pinch zooms.

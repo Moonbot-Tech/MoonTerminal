@@ -34,7 +34,7 @@ use super::{mini_access, visible_cores};
 use super::cache::{
     CachedOrders, CachedReport, CachedStrategies, CachedTrades, OrderCoreInputs, OrderValueInputs,
     OrdersInputs, ReportInputs, Reuse, StrategiesInputs, StrategyCoreInputs, StrategyWaitInputs,
-    TradesInputs, Window, reuse,
+    TradesInputs, Window, report_scope, reuse, valid_until_ms,
 };
 use crate::TgHost;
 use crate::labels::section_label;
@@ -64,6 +64,11 @@ pub(super) fn mini_report(
     // Same `Period` values the Today / Yesterday / Month / Last month buttons construct.
     let request = ReportRequest::new(report_period(period), false);
     let bounds = request.bounds(now, &zone);
+    let Some(deadline) = valid_until_ms(period, now, &zone) else {
+        let _ = reply.try_send(Err(MiniAppApiError::ReadFailed));
+        return;
+    };
+    let scope = report_scope(&access, &zone);
     let order = CoreOrder::new(host.config());
     let names = CoreNames::from_servers(&host.config().servers);
     let venues = host.session().core_venues().clone();
@@ -79,7 +84,10 @@ pub(super) fn mini_report(
     });
     let verdict = match &host.state().mini_report_last {
         Some(cached) => reuse(
-            cached.chat == chat_id && cached.period == period,
+            cached.chat == chat_id
+                && cached.period == period
+                && cached.dto.valid_until_ms == deadline
+                && cached.report.zone == zone,
             cached.at.elapsed(),
             cached.access == access,
             cached.inputs.as_ref(),
@@ -99,7 +107,7 @@ pub(super) fn mini_report(
                 // The rows as read, answered with the window's end as a read now would carry it.
                 let mut report = cached.report.clone();
                 report.to = to;
-                let _ = reply.try_send(report_dto(report));
+                let _ = reply.try_send(report_dto(report, scope, deadline));
             }
             return;
         }
@@ -136,7 +144,7 @@ pub(super) fn mini_report(
                 return;
             }
             match result {
-                Ok(report) => match report_dto(report.clone()) {
+                Ok(report) => match report_dto(report.clone(), scope, deadline) {
                     Ok(dto) => {
                         let rows_after_to = report.rows_after_to;
                         // The captions were drawn during the read: a language switched meanwhile

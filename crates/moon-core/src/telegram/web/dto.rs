@@ -406,6 +406,10 @@ pub struct DayDto {
 /// Authenticated report for one [`ReportPeriodDto`].
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ReportDto {
+    /// Opaque identifier of the report grant and timezone for this WebView.
+    pub scope: String,
+    /// First instant when this period selects a different civil window.
+    pub valid_until_ms: i64,
     pub from: String,
     pub to: String,
     /// Window start as the chat report stamps it, `DD.MM.YYYY HH:MM` in the report zone.
@@ -622,6 +626,11 @@ pub struct TradeDto {
     pub profit_pct_text: Option<String>,
     pub closed_at: i64,
     pub closed_text: String,
+    /// Report-zone date and clock. Both are empty when the close is unknown.
+    #[serde(default)]
+    pub closed_day: String,
+    #[serde(default)]
+    pub closed_time_text: String,
     /// Compact close time for the list row: `HH:MM` today, `DD.MM HH:MM` otherwise.
     pub closed_short_text: String,
     pub entry_text: Option<String>,
