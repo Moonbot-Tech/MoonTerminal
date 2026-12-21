@@ -181,18 +181,25 @@ export function writeLocked(core, market) {
     return !!(tradeChecks[chartActive] || tradeChecks[core + "|" + market]);
 }
 
-/** True when any write on the shown tab's market, to any core, is still being checked. */
+/** The chart has room for one checking note. Other intents keep their named lines. */
+function inlineCheck() {
+    var tab = activeTab();
+    if (!tab) return;
+    return Object.values(tradeChecks).find(check => !check.covered && check.key.slice(check.key.indexOf("|") + 1) === tab.m);
+}
+
+/** A covering read retires the notice without changing the host's intent lock. */
 export function marketChecking() {
-    var t = activeTab();
-    if (!t) return false;
-    return Object.keys(tradeChecks).some(function (key) {
-        return key === chartActive || key.slice(key.indexOf("|") + 1) === t.m;
-    });
+    return !!inlineCheck();
 }
 
 /** Market metadata cannot confirm an order or Panic. Only Orders covers all markets. */
-function waitForOrders(context) {
-    return { ...context, until: (pane, data) => pane === "orders" && Array.isArray(data.orders) };
+function waitForOrders(context, check) {
+    return { ...context, until: (pane, data) => {
+        if (pane !== "orders" || !Array.isArray(data.orders)) return false;
+        if (check) check.covered = true;
+        return true;
+    } };
 }
 
 /** Lock `key`'s trading and ask the host about `intent` until it answers or time runs out. */
@@ -203,9 +210,11 @@ function startIntentCheck(key, intent, minimum, context) {
     check.timer = setTimeout(function () { pollIntent(check); }, INTENT_POLL_MS);
     // The last word even if the checks themselves never come back.
     check.deadline = setTimeout(function () { endIntentCheck(check, tr("mini_trade_unknown_check"), false); }, INTENT_WAIT_MS);
-    // The active chart already displays a persistent checking status.
-    if (current !== "chart" || !marketChecking()) check.dismiss = tradeSay(tr("mini_trade_checking"), "warn", waitForOrders(context));
     orderView.paintPanel();
+    check.dismiss = tradeSay(tr("mini_trade_checking"), "warn", {
+        ...waitForOrders(context, check),
+        inline: () => current === "chart" && check === inlineCheck() && orderView.checkingShown()
+    });
 }
 
 /** One check of the locked write's intent; the answer ends the lock or the next check follows. */

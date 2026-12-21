@@ -3106,6 +3106,21 @@ async function shellFrames(p, t) {
     if (!(await p.textContent(".sheet-outcomes")).includes(t.mini_cmd_unknown)) throw new Error("unknown expired early");
     await shot("unknown");
     await p.keyboard.press("Escape");
+    await p.waitForSelector('section[data-tab="orders"] .error');
+    await shot("order-failed");
+    const lostClock = [];
+    for (const state of ["order-more", "back-orders"]) {
+        await p.click("#app-more");
+        await shot(state);
+        if (await p.getAttribute("#app-updated", "title") || await p.innerText(".chart-updated") !== t.mini_more_no_read)
+            lostClock.push(state);
+        if (state === "order-more") {
+            await nav(p, "settings");
+            await p.evaluate(() => window.previewBack());
+            await p.waitForSelector('section[data-tab="orders"] .error');
+        } else await p.keyboard.press("Escape");
+    }
+    if (lostClock.length) throw new Error("Discarded Orders retained a clock in " + lostClock.join(", "));
     await p.unroute("**/api/orders");
     await nav(p, "cores");
     await openFirstGroup(p, "cores");
@@ -3543,7 +3558,64 @@ async function shellReads(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** A lost chart write can start checking before its user ever leaves the chart. */
+async function shellIntent(p, t) {
+    await openChartTab(p);
+    const issues = [];
+    await p.route("**/api/chart/cancel_buys", r => r.fulfill({ status: 504, json: {} }));
+    for (const covered of [false, true]) {
+        let reply;
+        const poll = p.waitForRequest("**/api/chart/intent", { timeout: 10000 });
+        await p.route("**/api/chart/intent", r => { reply = r; }, { times: 1 });
+        const control = '[data-trade="cancel"]';
+        await p.waitForSelector(control + ":enabled");
+        await pointerAt(p, control, "pointerdown", 7);
+        await p.waitForSelector("[data-trade-checking]");
+        await pointerAt(p, control, "pointerup", 7);
+        await poll;
+        await settle(p);
+        if (await p.locator("#cmd-status .warn").count()) issues.push("duplicate on Chart");
+        if (!covered) await shellShot(p, "checking-chart");
+        await nav(p, "report");
+        for (const more of [false, true]) {
+            if (more) await p.click("#app-more");
+            await settle(p);
+            const state = more ? "more" : "report";
+            if (!covered) await shellShot(p, "checking-" + state);
+            const lines = await p.locator("#cmd-status .warn").allTextContents();
+            if (lines.length !== 1 || [t.mini_trade_checking, "Cancel Buy", "XALPHAUSDT", "BinF1"].some(word => !lines[0].includes(word)))
+                issues.push("lost check on " + state);
+        }
+        if (covered) {
+            await p.keyboard.press("Escape");
+            // Reads share a serial transport with intent polls. Allow a full snapshot
+            // between two polls instead of inspecting the previous cached Orders DOM.
+            const read = p.waitForResponse(r => r.url().endsWith("/api/orders") && r.ok());
+            const next = p.waitForRequest("**/api/chart/intent", { timeout: 8000 });
+            await p.route("**/api/chart/intent", r => { reply = r; }, { times: 1 });
+            await reply.fulfill({ json: { state: "pending" } });
+            await nav(p, "deals");
+            await read;
+            await p.waitForSelector("#app-updated.fresh");
+            await nav(p, "report");
+            await next;
+            if (await p.locator("#cmd-status .warn").count()) issues.push("covered check returned");
+        }
+        await reply.fulfill({ json: { state: "done", result: { ok: true } } });
+        await settle(p);
+        if (await p.locator("#cmd-status .warn").count() || !(await p.innerText("#cmd-status")).includes(t.mini_cmd_sent))
+            issues.push("definitive result did not replace check");
+        if (!covered) {
+            await shellShot(p, "done-more");
+            await p.keyboard.press("Escape");
+            await nav(p, "chart");
+        }
+    }
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "shell-intent", api: () => coinApi(coinFeed()), run: shellIntent },
     { name: "shell-reads", clock: true, run: shellReads },
     { name: "shell-modal", run: async p => {
         await p.click('[data-period="month"]');
