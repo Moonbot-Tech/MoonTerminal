@@ -1,0 +1,189 @@
+//! Name-only dock layouts whose dimensions scale with the destination window.
+
+use serde::{Deserialize, Serialize};
+
+/// Direction in which a split divides its parent extent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// Omit the ordinary tab header setting from portable layouts.
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// Fixed children carry fractions of their parent and flexible children omit the size.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum PresetNode {
+    #[default]
+    Empty,
+    Panel {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixed_px: Option<f32>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        bare: bool,
+    },
+    Tabs {
+        panels: Vec<String>,
+        active: Option<String>,
+    },
+    Split {
+        axis: Axis,
+        children: Vec<(PresetNode, Option<f32>)>,
+    },
+}
+
+/// Each side consumes a fraction of the window's width or height.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetTopology {
+    pub center: PresetNode,
+    pub left: Option<(PresetNode, f32)>,
+    pub right: Option<(PresetNode, f32)>,
+    pub bottom: Option<(PresetNode, f32)>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub left_closed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub right_closed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bottom_closed: bool,
+}
+
+/// Capture a size even when layout has yet to assign a positive parent extent.
+pub fn frac_from_px(px: f32, extent: f32) -> f32 {
+    if extent > 0.0 {
+        (px / extent).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Resolve a saved fraction without shrinking the panel past its minimum.
+pub fn px_from_frac(frac: f32, extent: f32, min_px: f32) -> f32 {
+    (frac * extent).max(min_px)
+}
+
+impl PresetTopology {
+    /// Visit occupied side docks in the same order used to enumerate names.
+    fn sides(&self) -> impl Iterator<Item = &(PresetNode, f32)> {
+        [&self.left, &self.right, &self.bottom]
+            .into_iter()
+            .flatten()
+    }
+
+    /// Validate every side and the center before applying any dock.
+    pub(super) fn valid_fractions(&self) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.panel_names().into_iter().all(|name| seen.insert(name))
+            && self.center.valid_fractions()
+            && self
+                .sides()
+                .all(|(node, size)| (0.0..=1.0).contains(size) && node.valid_fractions())
+    }
+
+    /// List center, left, right and bottom panels in layout order, including unknown names.
+    pub fn panel_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        self.center.collect_names(&mut names);
+        for (node, _) in self.sides() {
+            node.collect_names(&mut names);
+        }
+        names
+    }
+
+    /// Drop unavailable panels and reclaim the space of any emptied side dock.
+    pub fn retain_panels(&mut self, keep: impl Fn(&str) -> bool) {
+        self.center.retain(&keep);
+        for side in [&mut self.left, &mut self.right, &mut self.bottom] {
+            if let Some((node, _)) = side {
+                node.retain(&keep);
+                if matches!(node, PresetNode::Empty) {
+                    *side = None;
+                }
+            }
+        }
+    }
+}
+
+impl PresetNode {
+    /// Select only an existing member. A changed layout never gains a missing panel.
+    pub(super) fn select_tab(&mut self, name: &str) {
+        match self {
+            Self::Tabs { panels, active } if panels.iter().any(|panel| panel == name) => {
+                *active = Some(name.to_owned());
+            }
+            Self::Split { children, .. } => {
+                for (child, _) in children {
+                    child.select_tab(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Check every fixed child relative to its immediate parent.
+    fn valid_fractions(&self) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Panel { fixed_px, .. } => fixed_px.is_none_or(|px| px > 0.0 && px <= 4000.0),
+            Self::Tabs { panels, active } => {
+                active.as_ref().is_none_or(|name| panels.contains(name))
+            }
+            Self::Split { children, .. } => {
+                children.iter().all(|(node, size)| {
+                    size.is_none_or(|f| (0.0..=1.0).contains(&f)) && node.valid_fractions()
+                }) && children.iter().filter_map(|(_, size)| *size).sum::<f32>() <= 1.0 + 1e-3
+            }
+        }
+    }
+
+    /// Append leaf names without treating the active tab as a second panel.
+    fn collect_names(&self, names: &mut Vec<String>) {
+        match self {
+            Self::Empty => {}
+            Self::Panel { name, .. } => names.push(name.clone()),
+            Self::Tabs { panels, .. } => names.extend_from_slice(panels),
+            Self::Split { children, .. } => {
+                for (child, _) in children {
+                    child.collect_names(names);
+                }
+            }
+        }
+    }
+
+    /// Prune bottom-up so a disappearing subtree cannot leave an empty split slot.
+    fn retain(&mut self, keep: &impl Fn(&str) -> bool) {
+        match self {
+            Self::Empty => {}
+            Self::Panel { name, .. } => {
+                if !keep(name) {
+                    *self = Self::Empty;
+                }
+            }
+            Self::Tabs { panels, active } => {
+                panels.retain(|name| keep(name));
+                if panels.is_empty() {
+                    *self = Self::Empty;
+                } else if active.as_ref().is_some_and(|name| !panels.contains(name)) {
+                    *active = None;
+                }
+            }
+            Self::Split { children, .. } => {
+                children.retain_mut(|(child, _)| {
+                    child.retain(keep);
+                    !matches!(child, Self::Empty)
+                });
+                match children.as_mut_slice() {
+                    [] => *self = Self::Empty,
+                    [(only, _)] => *self = std::mem::take(only),
+                    _ => {}
+                }
+            }
+        }
+    }
+}

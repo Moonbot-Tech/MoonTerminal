@@ -382,7 +382,7 @@ impl DetachedChartHost {
             },
         )
         .detach();
-        // Lite: the header's strip controls follow the terminal-wide Lite choice. Repaints only
+        // Lite: the header's strip controls follow the group's Lite choice. Repaints only
         // when what this header draws changed, never on a header-only tick in the popup.
         let lite_window = window.window_handle();
         cx.observe_global::<crate::chrome::lite::LiteBus>(move |this, cx| {
@@ -391,6 +391,7 @@ impl DetachedChartHost {
                 this,
                 cx,
                 &backend,
+                |this| &this.group,
                 lite_window,
                 &super::lite::detached_strip(),
                 |this| &mut this.lite,

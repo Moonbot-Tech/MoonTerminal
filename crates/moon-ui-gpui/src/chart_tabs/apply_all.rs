@@ -297,12 +297,32 @@ impl super::ChartTabs {
 
     /// Write the pressed values into the tabs of the targeted kinds, as their own overrides.
     fn write_into_kinds(&mut self, apply: ApplyAll, cx: &mut Context<Self>) {
-        let targets = apply.targets;
-        if targets.has(self.main.read(cx).default_kind()) {
+        self.write_tab_values(
+            true,
+            |_, kind| apply.targets.has(kind).then_some(apply.values.as_slice()),
+            cx,
+        );
+        self.apply_x_ppm(&apply, cx);
+    }
+
+    /// Share the popup's runtime and spec updates. Presets restrict the walk to the
+    /// strip, even for comparisons that can also live in detached windows.
+    pub(super) fn write_tab_values<V: AsRef<[StackSetting]>>(
+        &mut self,
+        include_detached: bool,
+        values_for: impl Fn(bool, ChartTabKind) -> Option<V>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut rebuild_orderbook = false;
+        if let Some(requested) = values_for(true, self.main.read(cx).default_kind()) {
+            rebuild_orderbook |= requested
+                .as_ref()
+                .iter()
+                .any(StackSetting::rebuilds_orderbook_demand);
             // Filtered per TARGET, not once for the press: a value can mean something on one
             // addressed tab and nothing on the next, and writing it where it means nothing leaves a
             // setting in the spec that the tab's own popup does not show and cannot clear.
-            let mut values = applicable(&apply.values, true, false);
+            let mut values = applicable(requested.as_ref(), true, false);
             // And by a fact `applies_to` cannot see: Main draws its cap only while its detect
             // switch is on. Judged AFTER this press — a press from Main carries the switch itself
             // — so a cap never lands on a Main whose popup would then hide it.
@@ -327,11 +347,24 @@ impl super::ChartTabs {
                 }
             });
         }
-        for (num, bucket, stack) in self.group_stacks(cx) {
-            if !targets.has(stack.read(cx).default_kind()) {
+        let stacks = if include_detached {
+            self.group_stacks(cx)
+        } else {
+            self.add.iter().chain(&self.custom).cloned().collect()
+        };
+        for (num, bucket, stack) in stacks {
+            let Some(requested) = values_for(false, stack.read(cx).default_kind()) else {
                 continue;
-            }
-            let values = applicable(&apply.values, false, self.is_custom_tab(num, &bucket, cx));
+            };
+            rebuild_orderbook |= requested
+                .as_ref()
+                .iter()
+                .any(StackSetting::rebuilds_orderbook_demand);
+            let values = applicable(
+                requested.as_ref(),
+                false,
+                self.is_custom_tab(num, &bucket, cx),
+            );
             stack.update(cx, |s, c| {
                 for v in &values {
                     set_stack_setting!(s, c, v.clone());
@@ -343,11 +376,9 @@ impl super::ChartTabs {
                 }
             });
         }
-        let rebuild_orderbook = apply.values.iter().any(|v| v.rebuilds_orderbook_demand());
         if rebuild_orderbook {
             self.backend.update(cx, |b, _| b.rebuild_orderbook_wanted());
         }
-        self.apply_x_ppm(&apply, cx);
     }
 
     /// Copy the candle popup's X scale, when it sent one, to the targeted stacks and the stored

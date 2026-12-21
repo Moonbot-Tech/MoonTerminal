@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "Atlandı: %{names} — bu sürümde kullanılamıyor"
+
+presets.name.full: "Tam"
+presets.description.full: "Tüm kontroller, grafikler ve tespit akışı."
+presets.name.lite: "Sade"
+presets.description.lite: "Mum grafiği, emirleriniz ve işlem raporu."
+presets.name.detects: "Tespitler"
+presets.description.detects: "Tespitler ana grafikte açılır ve manuel stratejiler kullanılabilir."
+presets.name.full_auto: "Tam (Otomatik)"
+presets.description.full_auto: "Tüm otomatik mod kontrolleri ve emir paneli."
+presets.name.mine: "Çalışma alanım"
+presets.description.mine: "Kaydettiğiniz değişikliklerle çalışma alanınız."

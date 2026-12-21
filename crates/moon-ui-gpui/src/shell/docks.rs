@@ -22,6 +22,9 @@ use crate::window::detached;
 
 use super::Shell;
 
+/// Default width of Detects and height of the home tab strip, also used during migration.
+pub(super) const CLASSIC_PANEL_EXTENT: f32 = 220.0;
+
 /// Return the final fallback home index for a bottom-row panel.
 ///
 /// The home-strip order is [`home_ordered_names`], derived from `panels::registry`. Remembered
@@ -118,7 +121,7 @@ impl Shell {
         let top = DockItem::split_with_sizes(
             Axis::Horizontal,
             vec![chart_item, right],
-            vec![None, Some(px(220.0))],
+            vec![None, Some(px(CLASSIC_PANEL_EXTENT))],
             weak,
             window,
             cx,
@@ -127,7 +130,7 @@ impl Shell {
         DockItem::split_with_sizes(
             Axis::Vertical,
             vec![top, bottom],
-            vec![None, Some(px(220.0))],
+            vec![None, Some(px(CLASSIC_PANEL_EXTENT))],
             weak,
             window,
             cx,

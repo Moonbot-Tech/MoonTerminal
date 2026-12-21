@@ -63,10 +63,17 @@ impl Shell {
         // Restore a version-compatible saved layout through `DockArea::load`; PanelRegistry
         // recreates panels from panel name and group. Build the default layout only when no
         // compatible saved state exists. This ports full dock persistence.
+        // Late groups must freeze the old raw state before compatibility repair too.
+        if backend.read(cx).presets_writable
+            && !backend.read(cx).presets.groups.contains_key(&group)
+        {
+            backend.update(cx, |b, _| super::presets::migrate_group(b, &group));
+        }
         let saved = backend
             .read(cx)
             .dock_states
             .get(&group)
+            .map(|s| &s.dock)
             .filter(|s| is_compatible_version(s.version))
             .cloned();
 
@@ -256,6 +263,22 @@ impl Shell {
                 }
             }
         })
+        .detach();
+
+        cx.subscribe_in(
+            &backend,
+            window,
+            |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
+                if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
+                    this.sync_auto_dock_topology(None, window, cx);
+                    this.dock.update(cx, |dock, app| {
+                        super::presets::sections::manual_dock::activate_layout(
+                            &event.0, dock, window, app,
+                        );
+                    });
+                }
+            },
+        )
         .detach();
 
         // Route one dock's events to its current mode authority. Classic dumps retain panel payload
@@ -558,6 +581,9 @@ impl Shell {
             dock,
             classic_dock_layout: None,
             classic_only_panels: Vec::new(),
+            preset_hidden: Vec::new(),
+            first_preset_scheduled: false,
+            dock_extent: Default::default(),
             auto_only_panels: Vec::new(),
             exchange_logo_prewarm_started: false,
             exchange_logos_ready: false,
@@ -635,6 +661,7 @@ impl Shell {
         // Every Shell is constructed from its saved/default Classic dock first. Persisted Auto then
         // captures that local named layout and applies the process-wide topology before first frame.
         shell.apply_workspace_mode(initial_workspace_mode, window, cx);
+        shell.defer_first_preset(window, cx);
         shell
     }
 

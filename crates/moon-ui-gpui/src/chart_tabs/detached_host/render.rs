@@ -83,6 +83,7 @@ impl Render for DetachedChartHost {
         // pressed in a group window, so nothing flashes here; the hiding applies all the same.
         let lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
+            &self.group,
             window.window_handle(),
             cx,
         );

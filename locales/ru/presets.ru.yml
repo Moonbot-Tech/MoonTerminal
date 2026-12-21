@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "Пропущено: %{names} — нет в этой версии"
+
+presets.name.full: "Полный"
+presets.description.full: "Все элементы управления, графики и лента детектов."
+presets.name.lite: "Лайт"
+presets.description.lite: "Свечной график, свои ордера и отчёт о сделках."
+presets.name.detects: "Детекты"
+presets.description.detects: "Детекты открываются на основном графике. Доступны ручные стратегии."
+presets.name.full_auto: "Полный (АВТО)"
+presets.description.full_auto: "Все элементы управления авторежимом и панель ордеров."
+presets.name.mine: "Мой"
+presets.description.mine: "Ваше рабочее пространство с сохранёнными изменениями."

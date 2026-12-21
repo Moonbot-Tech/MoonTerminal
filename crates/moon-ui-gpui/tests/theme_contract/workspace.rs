@@ -859,7 +859,7 @@ fn panel_payload_persistence_cannot_overwrite_classic_from_auto() {
             && helper.contains("return false;")
             && helper.find("WorkspaceMode::AutoTrading").unwrap()
                 < helper
-                    .find("self.dock_states.insert(group, state);")
+                    .find("self.dock_states.entry(group).or_default().dock = state;")
                     .unwrap()
     );
 

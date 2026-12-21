@@ -1,6 +1,6 @@
 //! Lite mode in the main window: the control registry, what one frame shows, and the flash.
 //!
-//! The persisted half lives in `moon_core::config::lite` (`WindowLayout::lite`, the one truth);
+//! The persisted half lives in `moon_core::config::lite` (`WindowLayout::lite_for`);
 //! this module is everything the UI needs on top of it.
 //!
 //! # The registry
@@ -66,8 +66,8 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_core::config::LiteCfg;
 use moon_core::config::lite::{SELL_BUTTONS_MAX, SIZE_BUTTONS_MAX};
+use moon_core::config::{LiteCfg, WindowLayout};
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonInputState, MoonPalette,
     MoonPopoverPlacement, MoonToggle, MoonToggleLabelSide,
@@ -482,19 +482,31 @@ pub(crate) struct LiteView {
 }
 
 impl LiteView {
+    /// Resolve persisted controls before adding window-specific highlights.
+    pub(crate) fn for_group(layout: &WindowLayout, group: &str) -> Self {
+        Self {
+            cfg: layout.lite_for(group).filter(|cfg| cfg.on).cloned(),
+            ..Self::default()
+        }
+    }
+
     /// Resolve the view for one window's frame.
     ///
     /// Args:
     ///     backend: Owner of the persisted layout.
+    ///     group: Group that owns the rendered controls.
     ///     window: The window being rendered; a reveal aimed at another window is ignored.
     ///     cx: Application context holding the reveal global.
-    pub(crate) fn resolve(backend: &Backend, window: AnyWindowHandle, cx: &App) -> Self {
+    pub(crate) fn resolve(
+        backend: &Backend,
+        group: &str,
+        window: AnyWindowHandle,
+        cx: &App,
+    ) -> Self {
         Self {
-            // Filtered before the clone: Full mode copies nothing.
-            cfg: backend.layout.lite.as_ref().filter(|cfg| cfg.on).cloned(),
             reveal: reveal_in(window, cx).map(|r| (r.controls, r.at)),
-            pinned: 0,
             tour: crate::tour::hold_in(window, cx),
+            ..Self::for_group(&backend.layout, group)
         }
     }
 
@@ -690,17 +702,18 @@ pub(crate) fn header_lite_gear(
 ///
 /// Args:
 ///     backend: Owner of the persisted Lite configuration.
+///     group: Window that owns the visibility choice.
 ///     cx: Application context.
 ///
 /// Returns:
 ///     The labelled switch with its explaining tooltip.
-pub(crate) fn lite_mode_toggle(backend: &Entity<Backend>, cx: &App) -> AnyElement {
+pub(crate) fn lite_mode_toggle(backend: &Entity<Backend>, group: &str, cx: &App) -> AnyElement {
     let lite = backend
         .read(cx)
         .layout
-        .lite
-        .as_ref()
+        .lite_for(group)
         .is_some_and(|cfg| cfg.on);
+    let group = group.to_owned();
     let p = MoonPalette::active(cx);
     let switch_backend = backend.clone();
     div()
@@ -729,32 +742,46 @@ pub(crate) fn lite_mode_toggle(backend: &Entity<Backend>, cx: &App) -> AnyElemen
                     design::chrome_toggle_tone(lite, false, design::theme_installs_roles(cx)),
                     |t, tone| t.tone(tone),
                 )
-                .on_change(move |checked, _window, app| set_mode(&switch_backend, *checked, app)),
+                .on_change(move |checked, window, app| {
+                    set_mode(
+                        &switch_backend,
+                        &group,
+                        *checked,
+                        window.window_handle(),
+                        app,
+                    )
+                }),
         )
         .into_any_element()
 }
 
 /// Switch between Lite (`lite`) and Full, and flash every control the switch to Full brings back.
 ///
-/// The flash is aimed at every window (the chart strip of a detached window and the Detects panel
-/// included) and fires only on the Lite → Full edge: switching on, a repeated value and Full at
-/// start flash nothing, because nothing appears.
+/// Only the initiating window flashes on the transition to Full.
 ///
 /// Args:
 ///     backend: Owner of the persisted Lite configuration.
+///     group: Window that owns the visibility choice.
 ///     lite: The mode asked for.
+///     window: Window that requested the change.
 ///     cx: Application context.
-pub(crate) fn set_mode(backend: &Entity<Backend>, lite: bool, cx: &mut App) {
+pub(crate) fn set_mode(
+    backend: &Entity<Backend>,
+    group: &str,
+    lite: bool,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
     let appearing = if lite {
         0
     } else {
-        hidden_mask(backend.read(cx).layout.lite.as_ref())
+        hidden_mask(backend.read(cx).layout.lite_for(group))
     };
-    backend.update(cx, |b, cx| b.edit_lite(|cfg| cfg.on = lite, cx));
+    backend.update(cx, |b, cx| b.edit_lite(group, |cfg| cfg.on = lite, cx));
     if appearing != 0 {
         cx.default_global::<LiteBus>().reveal = Some(Reveal {
             controls: appearing,
-            scope: RevealScope::Everywhere,
+            scope: RevealScope::Window(window),
             at: Instant::now(),
         });
     }
@@ -815,8 +842,6 @@ pub(crate) fn ring(lit: bool, cx: &App) -> Div {
 pub(crate) enum RevealScope {
     /// The window whose popup asked: a click on one control's picture.
     Window(AnyWindowHandle),
-    /// Every window: the switch to Full, whose returning controls stand in several windows.
-    Everywhere,
 }
 
 /// One reveal: which controls flash, where, since when.
@@ -840,7 +865,6 @@ impl Reveal {
     fn aims_at(&self, window: AnyWindowHandle) -> bool {
         match self.scope {
             RevealScope::Window(target) => target == window,
-            RevealScope::Everywhere => true,
         }
     }
 }
@@ -849,7 +873,7 @@ impl Reveal {
 /// it notifies its observers — a configuration change and a reveal starting or ending alike.
 ///
 /// It carries the reveal and nothing else. The configuration is NOT copied here: it lives in
-/// `WindowLayout::lite`, and observers read it from there on the notification.
+/// `WindowLayout::lite_for`, and observers read it from there on the notification.
 #[derive(Default)]
 pub(crate) struct LiteBus {
     /// The reveal in flight, if any.
@@ -893,16 +917,13 @@ pub(crate) fn reveal_in(window: AnyWindowHandle, cx: &App) -> Option<Reveal> {
         .filter(|r| r.aims_at(window) && r.live())
 }
 
-/// Whether Lite is on and its configuration hides `control` — the rule a hotkey follows.
-///
-/// A flash does not count: it draws the control for two seconds so the operator can find it, not
-/// so its keys come back.
-pub(crate) fn config_hides(backend: &Backend, control: LiteControl) -> bool {
-    stored_hides(backend.layout.lite.as_ref(), control)
+/// Resolve visibility independently of a temporary flash or the group's shortcut policy.
+pub(crate) fn config_hides(backend: &Backend, group: &str, control: LiteControl) -> bool {
+    stored_hides(backend.layout.lite_for(group), control)
 }
 
 /// [`config_hides`] on the stored section itself.
-fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
+pub(crate) fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
     matches!(control.kind(), LiteKind::Toggle)
         && stored.is_some_and(|cfg| cfg.on && !cfg.shows(control.key(), control.lite_default()))
 }
@@ -967,6 +988,7 @@ impl LiteHost {
     ///     this: The observing view.
     ///     cx: Its context.
     ///     backend: Owner of the persisted layout.
+    ///     group: Accessor for the observing view's current group.
     ///     window: The view's window; a reveal aimed elsewhere neither repaints nor flashes here.
     ///     controls: The registry controls the view draws.
     ///     host: Accessor of the view's own `LiteHost`, a non-capturing closure.
@@ -974,11 +996,12 @@ impl LiteHost {
         this: &mut T,
         cx: &mut Context<T>,
         backend: &Entity<Backend>,
+        group: fn(&T) -> &str,
         window: AnyWindowHandle,
         controls: &[LiteControl],
         host: fn(&mut T) -> &mut LiteHost,
     ) {
-        let view = LiteView::resolve(backend.read(cx), window, cx);
+        let view = LiteView::resolve(backend.read(cx), group(this), window, cx);
         let mask_of = |pick: &dyn Fn(LiteControl) -> bool| {
             controls
                 .iter()

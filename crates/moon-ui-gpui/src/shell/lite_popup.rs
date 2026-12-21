@@ -64,7 +64,7 @@ impl Shell {
         p: MoonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let cfg = self.backend.read(cx).lite_cfg();
+        let cfg = self.backend.read(cx).lite_cfg(&self.group);
         let (max_order, quote) = self.lite_max_order(cx);
         let ctx = LitePreviewCtx {
             group: &self.group,
@@ -110,6 +110,7 @@ impl Shell {
             .child(v_flex().w_full().children(table))
         });
         let reset_backend = self.backend.clone();
+        let reset_group = self.group.clone();
         let tour_backend = self.backend.clone();
         let tour_shell = cx.entity();
         v_flex()
@@ -125,7 +126,11 @@ impl Shell {
                     .gap(design::ui_px(cx, 8.0))
                     .child(popup_title(t!("lite.title").to_string(), p, cx))
                     // The mode itself, beside the title: the header keeps only its bare button.
-                    .child(crate::chrome::lite::lite_mode_toggle(&self.backend, cx))
+                    .child(crate::chrome::lite::lite_mode_toggle(
+                        &self.backend,
+                        &self.group,
+                        cx,
+                    ))
                     .child(popup_close_button(
                         "header-lite-close",
                         cx.listener(|this, _ev, window, cx| {
@@ -177,7 +182,7 @@ impl Shell {
                             .tooltip(t!("lite.reset_tip").to_string())
                             .on_click(move |_, _window, app| {
                                 reset_backend.update(app, |b, cx| {
-                                    b.edit_lite(|c| c.reset_to_newcomer(), cx)
+                                    b.edit_lite(&reset_group, |c| c.reset_to_newcomer(), cx)
                                 });
                             })
                             .render(),
@@ -307,6 +312,7 @@ impl Shell {
     /// The checkbox of a control Lite shows or hides.
     fn lite_check(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> MoonCheckbox {
         let backend = self.backend.clone();
+        let group = self.group.clone();
         let key = control.key();
         let default = control.lite_default();
         MoonCheckbox::new(SharedString::from(format!("lite-check-{key}")))
@@ -314,7 +320,7 @@ impl Shell {
             .on_change(move |value, _window, app| {
                 let shown = *value;
                 backend.update(app, |b, cx| {
-                    b.edit_lite(|c| c.set_shown(key, default, shown), cx)
+                    b.edit_lite(&group, |c| c.set_shown(key, default, shown), cx)
                 });
             })
     }
@@ -322,6 +328,7 @@ impl Shell {
     /// The stepper of a numbered strip: how many of its buttons Lite shows.
     fn lite_stepper(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
         let backend = self.backend.clone();
+        let group = self.group.clone();
         let key = control.key();
         match control.kind() {
             // A toggle has no count; the caller only asks for a counted strip.
@@ -343,6 +350,7 @@ impl Shell {
                         let count = value.round().max(0.0) as usize;
                         backend.update(app, |b, cx| {
                             b.edit_lite(
+                                &group,
                                 |c| match control {
                                     LiteControl::SellButtons => c.set_sell_buttons(count),
                                     _ => c.set_size_buttons(count),

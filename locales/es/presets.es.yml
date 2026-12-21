@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "Se omitió %{names} porque no está disponible en esta versión"
+
+presets.name.full: "Completo"
+presets.description.full: "Todos los controles, gráficos y el flujo de detecciones."
+presets.name.lite: "Ligero"
+presets.description.lite: "Gráfico de velas, tus órdenes y el informe de operaciones."
+presets.name.detects: "Detecciones"
+presets.description.detects: "Las detecciones se abren en el gráfico principal con acceso a las estrategias manuales."
+presets.name.full_auto: "Completo (Auto)"
+presets.description.full_auto: "Todos los controles del modo automático y el panel de órdenes."
+presets.name.mine: "Mi espacio"
+presets.description.mine: "Tu espacio de trabajo con los cambios guardados."

@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "已跳过 %{names}，此版本不支持"
+
+presets.name.full: "完整"
+presets.description.full: "显示全部控件、图表和检测动态。"
+presets.name.lite: "精简"
+presets.description.lite: "显示 K 线图、自己的订单和交易报告。"
+presets.name.detects: "检测"
+presets.description.detects: "在主图上打开检测结果，并可使用手动策略。"
+presets.name.full_auto: "完整（自动）"
+presets.description.full_auto: "显示自动模式的全部控件和订单面板。"
+presets.name.mine: "我的"
+presets.description.mine: "使用已保存更改的个人工作区。"

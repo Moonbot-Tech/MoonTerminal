@@ -276,6 +276,7 @@ impl Render for Shell {
         // before its content is built, and hands focus back like the Overview case above.
         let mut lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
+            &self.group,
             window.window_handle(),
             cx,
         );

@@ -202,7 +202,9 @@ impl Backend {
         }
         let activate = group != source_group;
         if activate {
-            self.activate_auto_workspace_core(group, core, cx);
+            if !self.activate_auto_workspace_core(group, core, cx) {
+                return;
+            }
         } else {
             self.select_auto_workspace_core(group, Some(core), cx);
         }

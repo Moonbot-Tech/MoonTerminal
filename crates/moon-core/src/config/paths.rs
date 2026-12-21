@@ -672,6 +672,11 @@ pub fn detects_view_path() -> PathBuf {
     cfg_dir().join("detects_view.toml")
 }
 
+/// Workspace preset selections and remembered edits for this profile.
+pub fn presets_state_path() -> PathBuf {
+    cfg_dir().join("presets.json")
+}
+
 /// Hotkeys and mouse gestures in a separate portable file that can be shared. Before schema v13,
 /// they lived in a settings.toml section and are migrated once during load.
 pub fn hotkeys_path() -> PathBuf {

@@ -41,6 +41,7 @@ mod load_state;
 mod media;
 mod panels;
 mod persistence;
+mod presets;
 mod pulse;
 mod report_notice;
 mod screener;
@@ -81,7 +82,7 @@ use persistence::chart_persist;
 use ui_session::UiSessionState;
 use window::detached;
 
-use moon_ui::{DockAreaState, DockTopologyByName, Root};
+use moon_ui::{DockTopologyByName, Root};
 
 use moon_core::config::{AppConfig, WindowLayout};
 use moon_core::metrics::{MetricsSampler, MetricsSnapshot};
@@ -291,6 +292,16 @@ struct Backend {
     detects_view: moon_core::config::DetectViewFile,
     /// A changed detection display authority still awaiting a successful enqueue or retry.
     detects_view_dirty: bool,
+    /// Workspace selections and edits, saved alongside the live authorities.
+    presets: moon_core::config::presets::PresetState,
+    presets_dirty: bool,
+    /// Only the first accepted snapshot after publishing a preset may defer dock writes.
+    preset_switch_pending: bool,
+    /// Live docked chart controllers by group, without extending their window lifetimes.
+    preset_charts: HashMap<String, gpui::WeakEntity<chart_tabs::ChartTabs>>,
+    presets_writable: bool,
+    /// Weak lifetimes prevent a cancelled drag or dismissed dialog from locking the workspace.
+    preset_guards: shell::presets::OrderGuards,
     /// Global News-panel tag settings: per-tag colours + the tag-visibility filter. Stored in the
     /// small portable `news_tags.json` and saved immediately on change.
     news_tag_settings: moon_core::config::NewsTagSettings,
@@ -321,7 +332,7 @@ struct Backend {
     last_header_ticker_refresh: Option<Instant>,
     /// Dock layouts mapped from group to `DockAreaState`, loaded at startup and saved to
     /// `docks.json` after `DockEvent::LayoutChanged` through the same debounce loop.
-    dock_states: HashMap<String, DockAreaState>,
+    dock_states: persistence::dock_persist::DockMap,
     dock_dirty: bool,
     /// Runtime generation for an in-app dock-layout reset. Not persisted: a restart must not replay it.
     dock_layout_reset_generation: u64,

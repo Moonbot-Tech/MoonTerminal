@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "Пропущено: %{names} — немає в цій версії"
+
+presets.name.full: "Повний"
+presets.description.full: "Усі елементи керування, графіки та стрічка детектів."
+presets.name.lite: "Лайт"
+presets.description.lite: "Свічковий графік, власні ордери та звіт про угоди."
+presets.name.detects: "Детекти"
+presets.description.detects: "Детекти відкриваються на основному графіку. Доступні ручні стратегії."
+presets.name.full_auto: "Повний (АВТО)"
+presets.description.full_auto: "Усі елементи керування авторежимом і панель ордерів."
+presets.name.mine: "Мій"
+presets.description.mine: "Ваш робочий простір зі збереженими змінами."

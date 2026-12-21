@@ -3,7 +3,7 @@
 use super::*;
 
 /// Stable first-run order for the shared Auto topology, with pinned Charts leading operations.
-pub(super) const AUTO_PANEL_ORDER: &[&str] = &[
+pub(in crate::shell) const AUTO_PANEL_ORDER: &[&str] = &[
     "ChartTabs",
     "Report",
     "Orders",
@@ -187,7 +187,7 @@ pub(super) fn ensure_auto_topology_contains_panel(
 /// Returns:
 ///     A vertical operations layout with flexible upper tabs containing Report and Log, plus a
 ///     taller fixed Orders surface below them. Charts stays first; activation is applied separately.
-pub(super) fn default_auto_workspace_topology() -> DockTopologyByName {
+pub(in crate::shell) fn default_auto_workspace_topology() -> DockTopologyByName {
     let primary_names = AUTO_PANEL_ORDER
         .iter()
         .copied()

@@ -511,9 +511,17 @@ impl OrdersPanel {
         // this panel, so defer it until after the current borrow, as in `mutate`.
         let widths_id = crate::persistence::table_persist::ctx_id("orders-table", false);
         let saved_widths = crate::persistence::table_persist::saved(backend.read(cx), &widths_id);
+        let initial_order = backend
+            .read(cx)
+            .dock_states
+            .get(&group)
+            .and_then(|stored| stored.hidden.get("Orders"))
+            .map(|orders| persist::column_order_from_info(&orders.info))
+            .unwrap_or_default();
         let table_state = cx.new(|_| {
             let mut s = MoonDataTableState::new();
             s.column_widths = saved_widths;
+            s.column_order = initial_order.clone();
             s
         });
         cx.observe(&table_state, |this, state, cx| {
@@ -522,11 +530,33 @@ impl OrdersPanel {
             let cur = state.read(cx).column_order.clone();
             if cur != this.col_order_cache {
                 this.col_order_cache = cur;
+                if this.widths_id
+                    == crate::persistence::table_persist::ctx_id("orders-table", false)
+                {
+                    let keys: Vec<_> = this
+                        .col_order_cache
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect();
+                    this.backend.update(cx, |b, _| {
+                        if b.workspace_mode(&this.group)
+                            == moon_core::config::WorkspaceMode::AutoTrading
+                        {
+                            crate::shell::presets::sections::columns::store_order(
+                                &mut b.dock_states,
+                                &this.group,
+                                &keys,
+                            );
+                            b.dock_dirty = true;
+                        }
+                    });
+                }
                 let view = cx.entity();
                 cx.defer(move |app| Self::persist(&view, app));
             }
         })
         .detach();
+        Self::observe_preset_columns(&backend, cx);
         let mut this = Self {
             backend,
             group,
@@ -545,7 +575,7 @@ impl OrdersPanel {
             order_revisions: HashMap::new(),
             table_state,
             widths_id,
-            col_order_cache: Vec::new(),
+            col_order_cache: initial_order,
             main_open: Rc::new(HashSet::new()),
             highlight: Rc::new(HashSet::new()),
             stop_overlay: std::collections::HashMap::new(),
@@ -918,10 +948,12 @@ impl OrdersPanel {
     /// visible columns for that mode so docked and detached views keep independent settings.
     pub(crate) fn mark_table_detached(&mut self, cx: &mut Context<Self>) {
         self.widths_id = crate::persistence::table_persist::ctx_id("orders-table", true);
+        self.col_order_cache.clear();
         let saved =
             crate::persistence::table_persist::saved(self.backend.read(cx), &self.widths_id);
         self.table_state.update(cx, |s, c| {
             s.column_widths = saved;
+            s.column_order.clear();
             c.notify();
         });
         self.apply_ctx_columns(cx);

@@ -18,7 +18,7 @@ pub(super) const SUMMARY_SEP: &str = " · ";
 ///     Full-height flexible clipped body that does not create another dock or panel instance. The
 ///     explicit cross-axis height is required because MoonUI's horizontal flex centers children
 ///     and the absolute DockArea child contributes no intrinsic height of its own.
-pub(super) fn dock_host(dock: Entity<moon_ui::DockArea>) -> impl IntoElement {
+pub(super) fn dock_host(dock: Entity<moon_ui::DockArea>) -> Div {
     div()
         .relative()
         .flex_1()

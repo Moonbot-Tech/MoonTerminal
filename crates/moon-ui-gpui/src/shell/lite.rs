@@ -156,7 +156,7 @@ impl Shell {
             open.iter()
                 .map(|(control, _)| *control)
                 .chain(metric_control)
-                .filter(|control| lite::config_hides(b, *control))
+                .filter(|control| lite::config_hides(b, &self.group, *control))
                 .fold(0u64, |mask, control| mask | control.bit())
         };
         let newly_hidden =

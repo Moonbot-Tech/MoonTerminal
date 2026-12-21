@@ -152,9 +152,8 @@ fn failed_or_stale_background_persistence_keeps_dirty_state_for_retry() {
     );
 }
 
-/// `startup.rs` quit handling must call `PersistenceCoordinator::shutdown` with every full
-/// authority; making Auto conditional on its cleared-on-enqueue dirty flag can lose a failed live
-/// write, while restoring any direct saver can race the worker's atomic temp paths on exit.
+/// Quit must retry unacknowledged writes even when dispatch cleared the dirty flag.
+/// Rewriting an untouched Auto file loses its original bytes. Direct savers race the serial worker.
 #[test]
 fn quit_serializes_the_latest_full_snapshot_behind_live_work() {
     let startup = code_only(&read_startup());
@@ -164,19 +163,31 @@ fn quit_serializes_the_latest_full_snapshot_behind_live_work() {
         &coordinator,
         "pub(crate) fn shutdown(&mut self, snapshot: PersistenceSnapshot) -> PersistenceAck",
     );
+    let compact: String = quit.split_whitespace().collect();
+    let auto = braced_body(&coordinator, "pub(crate) fn with_quit_auto(");
     assert!(
         quit.contains("PersistenceSnapshot::empty()")
             && quit.contains(".with_layout(b.layout.clone())")
             && quit.contains(".with_classic(b.dock_states.clone(), b.detached.clone())")
-            && quit.contains("snapshot = snapshot.with_auto(topology)")
-            && !quit.contains("b.auto_dock_dirty")
+            && compact.contains(concat!(
+                "snapshot.with_quit_auto(b.auto_dock_topology.as_ref(),",
+                "b.auto_dock_automatic_persistence_allowed,b.auto_dock_dirty,",
+                "b.persistence.borrow().has_pending_auto(),)"
+            ))
+            && auto.contains("writable && (dirty || pending)")
+            && auto.contains("self.with_auto(topology.clone())")
+            && compact.contains(concat!(
+                "ifb.presets_writable&&(b.presets_dirty||b.persistence.borrow().has_pending_presets())",
+                "{snapshot=snapshot.with_presets(b.presets.clone());}"
+            ))
             && quit.contains(".shutdown(final_persistence)"),
-        "quit must capture and send the latest complete layout, Classic, and allowed Auto authority"
+        "quit must capture and send the latest complete layout, Classic and all owed Auto and preset writes"
     );
     assert!(
         !quit.contains("b.layout.save()")
             && !quit.contains("window_state_persist::save_all")
             && !quit.contains("auto_dock_persist::save")
+            && !quit.contains("b.presets.save()")
             && shutdown.contains("WorkerCommand::Shutdown(snapshot, final_ack_tx)")
             && shutdown.contains("final_ack_rx.recv()")
             && shutdown.contains("worker.join()")

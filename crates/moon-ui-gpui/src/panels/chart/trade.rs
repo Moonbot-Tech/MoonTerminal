@@ -49,7 +49,9 @@ pub(super) enum TradeMouseButton {
     Forward,
 }
 
+/// Held line and the lifetime of its workspace switch guard.
 pub(super) struct OrderDrag {
+    _preset_guard: std::rc::Rc<()>,
     core: CoreId,
     uid: u64,
     kind: LineKind,
@@ -1359,7 +1361,11 @@ impl ChartPanel {
             return false;
         }
         let price = hit.price as f64;
+        let guard = self.backend.update(cx, |b, _| {
+            b.preset_guards.hold(self.workspace_group.clone())
+        });
         self.order_drag = Some(OrderDrag {
+            _preset_guard: guard,
             core: hit.core,
             uid: hit.uid,
             kind: hit.kind,

@@ -273,6 +273,7 @@ impl Render for ChartTabs {
         // first, through that popup's own exit, so nothing below builds it.
         let lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
+            &self.group,
             window.window_handle(),
             cx,
         );

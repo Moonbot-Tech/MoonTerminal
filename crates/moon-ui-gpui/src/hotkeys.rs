@@ -1219,14 +1219,14 @@ pub fn escape_leaves_sells_zone(
     })
 }
 
-/// Whether Lite silences a drawing key: the picker is hidden and the key would ARM a mode.
+/// A silencing group blocks arming a hidden drawing tool but always allows disarming.
 ///
 /// The picker is the only place that shows an armed tool or Sells-to-zone and the only way out of
 /// either with the mouse, and the next Ctrl+clicks would act under a mode the operator cannot
 /// see — the same rule as hidden F/S slots and manual strategies. A key that turns a mode OFF (the
 /// active tool's own key, a second Sells-to-zone press) still works: a mode armed before Lite hid
 /// the picker must keep a way out.
-fn lite_silences_drawing(b: &Backend, action: HotkeyAction) -> bool {
+fn lite_silences_drawing(b: &Backend, group: &str, action: HotkeyAction) -> bool {
     let turns_off = match action {
         HotkeyAction::FigTool(tool) => {
             b.fig_draw_mode && b.fig_tool == tool && !b.sells_zone_armed()
@@ -1234,8 +1234,7 @@ fn lite_silences_drawing(b: &Backend, action: HotkeyAction) -> bool {
         HotkeyAction::SellsToRect => b.sells_zone_armed(),
         _ => false,
     };
-    !turns_off
-        && crate::chrome::lite::config_hides(b, crate::chrome::lite::LiteControl::ChartFigTools)
+    !turns_off && Backend::hotkey_silenced(&b.layout, group, action)
 }
 
 /// Execute a shared backend action against the caller's trading context.
@@ -1255,9 +1254,11 @@ pub fn apply(
 ) -> bool {
     use HotkeyAction as A;
     match action {
-        // Lite: with the drawing picker hidden, a key that would arm a mode is consumed and does
+        // In silencing groups a hidden drawing picker consumes an arming key and does
         // nothing; see `lite_silences_drawing`.
-        A::FigTool(_) | A::SwitchFigure | A::SellsToRect if lite_silences_drawing(b, action) => {
+        A::FigTool(_) | A::SwitchFigure | A::SellsToRect
+            if lite_silences_drawing(b, group, action) =>
+        {
             true
         }
         A::FigTool(tool) => {
@@ -1301,9 +1302,8 @@ pub fn apply(
         // Aimed at the cursor first, which `apply` has no view of: the caller routes it through
         // `fig_delete_or_cancel`.
         A::FigDelete => false,
-        // Lite: a size button that is not on screen must not size the next order, so its key is
-        // consumed and does nothing ("silent"), rather than passed on to whatever else binds it.
-        A::OrderSize(i) if !b.lite_size_slot_on_screen(i) => true,
+        // A silenced key must not propagate to another binding.
+        A::OrderSize(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
         A::OrderSize(i) => {
             b.set_order_size_sel(group, i);
             b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1316,19 +1316,8 @@ pub fn apply(
         // no switch, no pill and no summary on screen to say it happened — and the next order
         // would go out under it. Refusing lets the key propagate, exactly like the no-core arm.
         A::ManualStrategy(_) if b.is_auto_overview_scope(group) => false,
-        // Lite: with the manual-strategy cluster hidden, its keys are consumed and do nothing,
-        // like a hidden F/S slot's — an order must not go out under a strategy the operator
-        // cannot see being picked. Every manual-strategy key ENABLES or switches
-        // (`controls::select_manual_strategy` always turns the mode on); none turns it off — that
-        // is the cluster's own switch — so this gate silences exactly the enabling.
-        A::ManualStrategy(_)
-            if crate::chrome::lite::config_hides(
-                b,
-                crate::chrome::lite::LiteControl::ManualStrategy,
-            ) =>
-        {
-            true
-        }
+        // Manual-strategy keys only enable or switch, so the hidden cluster has no exit key.
+        A::ManualStrategy(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
         // Clippy's suggested collapsible_match rewrite does not compile: folding
         // the inner `if` into this match leaves `Some(_)` uncovered because the
         // previous `ManualStrategy` arm is a guard.
@@ -1345,7 +1334,7 @@ pub fn apply(
             None => false,
         },
         // Lite: the sell-preset twin of the size gate above.
-        A::SellPreset(i) if !b.lite_sell_slot_on_screen(i) => true,
+        A::SellPreset(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
         A::SellPreset(i) => {
             if b.edit_group_exit(group, ClientSettingsEdit::SelectFixedSellSlot(i + 1)) {
                 b.order_size_rev = b.order_size_rev.wrapping_add(1);

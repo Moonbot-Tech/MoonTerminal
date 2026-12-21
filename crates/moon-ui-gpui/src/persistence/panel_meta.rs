@@ -49,3 +49,8 @@ pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
 pub(crate) fn panel_title(name: &str) -> SharedString {
     tab_label(name).unwrap_or_else(|| SharedString::from(t!("dock.tab.generic").to_string()))
 }
+
+/// Dock panels share the Classic minimum until a panel declares a larger one.
+pub(crate) fn min_extent(_name: &str) -> f32 {
+    220.0
+}

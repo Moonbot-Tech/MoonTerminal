@@ -100,7 +100,10 @@ impl Shell {
             &mut self.last_auto_surface_revision,
             surface_request,
         );
-        self.apply_workspace_mode(mode, window, cx);
+        if mode != self.applied_workspace_mode {
+            self.flip_preset_mode(mode, window, cx);
+        }
+        self.defer_first_preset(window, cx);
         self.drain_dock_layout_reset(window, cx);
         self.sync_auto_dock_topology(surface.map(|s| s.panel_name()), window, cx);
         self.sync_auto_rail_width(window, cx);

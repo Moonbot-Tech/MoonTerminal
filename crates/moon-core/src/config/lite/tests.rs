@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::WindowLayout;
+use crate::config::{ProfileAge, WindowLayout};
 
 /// Protects the upgrade path: a `layout.toml` written before Lite existed must load and resolve to
 /// FULL mode. Seeding an established profile, or a `LiteCfg::default` with `on: true`, would hide
@@ -17,24 +17,6 @@ fn an_old_layout_without_the_section_loads_in_full_mode() {
     );
     assert!(!resolve(layout.lite.as_ref()).on, "no section means Full");
     assert_eq!(lite_limits(layout.lite.as_ref()), None);
-}
-
-/// Protects the newcomer seed and its "seed, not override" rule: a first run with no section opens
-/// in Lite, and a first run that somehow already stored one keeps it.
-#[test]
-fn a_first_run_is_seeded_with_lite_and_a_stored_choice_wins() {
-    let seeded = first_run_lite(ProfileAge::FirstRun, None).expect("first run seeds");
-    assert!(seeded.on);
-    assert_eq!(seeded.size_buttons(), SIZE_BUTTONS_DEFAULT);
-    assert_eq!(seeded.sell_buttons(), SELL_BUTTONS_DEFAULT);
-
-    let stored = LiteCfg::default();
-    assert_eq!(first_run_lite(ProfileAge::FirstRun, Some(&stored)), None);
-    assert_eq!(first_run_lite(ProfileAge::Established, None), None);
-
-    let mut layout = WindowLayout::default();
-    layout.apply_profile_defaults(ProfileAge::FirstRun);
-    assert!(layout.lite.as_ref().is_some_and(|cfg| cfg.on));
 }
 
 /// Protects the round trip of a stored choice through `layout.toml`, and the lenient read: a

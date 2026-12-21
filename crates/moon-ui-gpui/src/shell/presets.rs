@@ -1,0 +1,452 @@
+//! Workspace preset transitions and the boundary between restore and user gestures.
+
+mod migration;
+pub(crate) mod sections;
+mod topology;
+
+#[cfg(test)]
+mod tests;
+
+use std::rc::{Rc, Weak};
+
+use gpui::{Context, Window};
+use moon_core::config::WorkspaceMode;
+use moon_core::config::presets::{CODECS, PresetId, PresetMode, PresetState, Sections, codec};
+use moon_ui::{MoonNotification, MoonWindowExt as _};
+
+pub(super) use migration::migrate_group;
+pub(crate) use migration::{boot_state, seed_charts, seed_policies};
+pub(crate) use topology::{auto_fingerprint, fingerprint};
+
+use super::Shell;
+use crate::presets::GLUES;
+
+/// Guards expire with their owners, including on cancellation and window teardown.
+#[derive(Default)]
+pub(crate) struct OrderGuards(Vec<(Option<String>, Weak<()>)>);
+
+impl OrderGuards {
+    /// Keep a guard only for the lifetime of the actual drag or editor.
+    pub(crate) fn hold(&mut self, group: Option<String>) -> Rc<()> {
+        self.0.retain(|(_, token)| token.strong_count() != 0);
+        let token = Rc::new(());
+        self.0.push((group, Rc::downgrade(&token)));
+        token
+    }
+
+    /// An editor without a group owns global authority.
+    pub(crate) fn blocked(&self, group: &str) -> bool {
+        let held = self.0.iter().any(|(owner, token)| {
+            owner.as_deref().is_none_or(|name| name == group) && token.strong_count() != 0
+        });
+        if held {
+            log::warn!("workspace change refused while an order interaction is active");
+        }
+        held
+    }
+}
+
+/// A synchronous lease of the initiating Shell and its window.
+pub(crate) struct PresetCx<'a, 'app> {
+    shell: &'a mut Shell,
+    group: String,
+    window: &'a mut Window,
+    app: &'a mut Context<'app, Shell>,
+    /// Capture the final dock synchronously only when a Classic topology was installed.
+    manual_applied: bool,
+    auto_applied: bool,
+    skipped: Vec<String>,
+}
+
+/// Codec defaults are used until a shipped file or personal baseline supplies the section.
+fn factory(mode: PresetMode, id: &PresetId) -> Sections {
+    if let Some(definition) = crate::presets::builtin::find(mode, id) {
+        return definition.sections.clone();
+    }
+    CODECS
+        .iter()
+        .filter(|section| section.modes().contains(&mode))
+        .map(|section| (section.key().into(), section.factory(mode)))
+        .collect()
+}
+
+/// A mode flip already exchanges the two retained dock layouts.
+fn included(key: &str, mode: PresetMode, with_dock: bool) -> bool {
+    codec(key).is_some_and(|c| c.modes().contains(&mode))
+        && (with_dock || !matches!(key, "mode" | "manual_dock" | "auto_dock"))
+}
+
+impl PresetCx<'_, '_> {
+    /// Before first layout the viewport is the only measured extent.
+    fn extent(&self) -> topology::Extent {
+        let mut size = self.shell.dock_extent.get();
+        if size.width <= gpui::px(0.) || size.height <= gpui::px(0.) {
+            size = self.window.viewport_size();
+        }
+        [size.width.into(), size.height.into()]
+    }
+
+    /// Only exclude panels with live detached owners in this group.
+    fn detached(&self) -> Vec<String> {
+        self.shell
+            .backend
+            .read(self.app)
+            .detached_panel_windows
+            .keys()
+            .filter(|(owner, _)| owner == &self.group)
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+
+    /// Capture the departing mode before any layout changes.
+    fn capture(&mut self, mode: PresetMode, with_dock: bool) -> Sections {
+        GLUES
+            .iter()
+            .filter(|g| included(g.key(), mode, with_dock))
+            .filter_map(|g| g.capture(self).map(|value| (g.key().to_owned(), value)))
+            .collect()
+    }
+
+    /// Apply known sections in registry order and aggregate unavailable names.
+    fn apply(&mut self, mode: PresetMode, sections: &Sections, with_dock: bool) {
+        for glue in GLUES {
+            let key = glue.key();
+            if included(key, mode, with_dock)
+                && let Some(value) = sections.get(key)
+                && codec(key).is_some_and(|c| c.validate(value, mode).is_ok())
+            {
+                let report = glue.apply(value, self);
+                self.skipped.extend(report.skipped);
+            }
+        }
+    }
+
+    /// Refresh only shared fields. Other windows keep their local order and controls.
+    /// The Auto dock adapter already publishes the topology to all Auto windows.
+    fn refresh_shared(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        state: &PresetState,
+        sections: &Sections,
+    ) {
+        let shared = shared_fields(sections);
+        if shared.is_empty() {
+            return;
+        }
+        let group = self.group.clone();
+        let backend = self.shell.backend.read(self.app);
+        let others = backend
+            .group_windows
+            .keys()
+            .filter(|other| {
+                **other != group
+                    && PresetMode::from(backend.workspace_mode(other)) == mode
+                    && state.active(other, mode) == *id
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for other in others {
+            self.group = other;
+            self.apply(mode, &shared, false);
+        }
+        self.group = group;
+    }
+
+    /// Publish the final Classic dump and selection together, ahead of queued dock events.
+    fn publish(&mut self, mut state: PresetState) {
+        let dock = self
+            .manual_applied
+            .then(|| self.shell.dock.read(self.app).dump(self.app));
+        self.shell.backend.update(self.app, |b, app| {
+            if let Some(dock) = dock {
+                let entry = state.group_mut(&self.shell.group);
+                entry.applied_manual = Some(fingerprint(&dock));
+                entry.skip_manual_capture = false;
+                b.store_classic_dock_state(self.shell.group.clone(), dock);
+                if let Some(stored) = b.dock_states.get_mut(&self.shell.group) {
+                    let visible = topology::raw(&stored.dock, [1.; 2]).panel_names();
+                    stored.hidden.retain(|name, _| !visible.contains(name));
+                    for panel in &self.shell.preset_hidden {
+                        let dump = panel.dump(app);
+                        stored.hidden.insert(dump.panel_name.clone(), dump);
+                    }
+                }
+            }
+            if self.auto_applied {
+                state.applied_auto = b.auto_dock_topology().map(auto_fingerprint);
+                state.skip_auto_capture = false;
+            }
+            b.presets = state;
+            b.presets_dirty = b.presets_writable;
+            b.preset_switch_pending = b.presets_writable;
+        });
+        // Auto siblings can encounter the same unknown tab on one switch.
+        let skipped = &mut self.skipped;
+        if !skipped.is_empty() {
+            skipped.sort();
+            skipped.dedup();
+            let text = rust_i18n::t!("presets.skipped", names = skipped.join(", ")).to_string();
+            self.window
+                .push_notification(MoonNotification::warning(text), self.app);
+        }
+        self.app.notify();
+    }
+}
+
+/// Project the profile-owned fields without replaying another group's local edit.
+fn shared_fields(sections: &Sections) -> Sections {
+    sections
+        .iter()
+        .filter_map(|(key, value)| {
+            codec(key)?
+                .split_shared(&mut value.clone())
+                .map(|v| (key.clone(), v))
+        })
+        .collect()
+}
+
+/// Include closed Auto groups so they never reopen on the previous preset's local settings.
+fn other_auto_groups(
+    state: &PresetState,
+    group: &str,
+    mode: impl Fn(&str) -> WorkspaceMode,
+) -> Vec<String> {
+    state
+        .groups
+        .keys()
+        .filter(|g| g.as_str() != group && mode(g) == WorkspaceMode::AutoTrading)
+        .cloned()
+        .collect()
+}
+
+impl Shell {
+    /// Prepare a guarded gesture, including every live Auto group sharing the changed layout.
+    fn preset_context<'a, 'app>(
+        &'a mut self,
+        mode: PresetMode,
+        window: &'a mut Window,
+        cx: &'a mut Context<'app, Self>,
+    ) -> Option<PresetCx<'a, 'app>> {
+        let b = self.backend.read(cx);
+        if !b.presets_writable
+            || !b.presets.groups.contains_key(&self.group)
+            || PresetMode::from(self.applied_workspace_mode) != mode
+            || b.workspace_mode(&self.group) != self.applied_workspace_mode
+            || b.preset_guards.blocked(&self.group)
+            || (mode == PresetMode::Auto
+                && b.group_windows.keys().any(|group| {
+                    b.workspace_mode(group) == WorkspaceMode::AutoTrading
+                        && b.preset_guards.blocked(group)
+                }))
+        {
+            return None;
+        }
+        Some(PresetCx {
+            group: self.group.clone(),
+            shell: self,
+            window,
+            app: cx,
+            manual_applied: false,
+            auto_applied: false,
+            skipped: Vec::new(),
+        })
+    }
+
+    /// Capture local edits, switch the active selection and restore the target view.
+    #[expect(dead_code, reason = "picker caller lands in phase 3")]
+    pub(crate) fn switch_preset(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(mut ctx) = self.preset_context(mode, window, cx) else {
+            return false;
+        };
+        let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+        let leaving = state.active(&ctx.group, mode);
+        if leaving == *id {
+            return false;
+        }
+        let group = ctx.group.clone();
+        let others = if mode == PresetMode::Auto {
+            let backend = ctx.shell.backend.read(ctx.app);
+            other_auto_groups(&state, &group, |g| backend.workspace_mode(g))
+        } else {
+            Vec::new()
+        };
+        for other in &others {
+            ctx.group.clone_from(other);
+            if !state.pending_first_apply.contains(other) {
+                state.remember(other, &leaving, ctx.capture(mode, false));
+            }
+        }
+        ctx.group.clone_from(&group);
+        let plan = state.switch_plan(&group, mode, id, ctx.capture(mode, true), |id| {
+            factory(mode, id)
+        });
+        ctx.apply(mode, &plan.apply, true);
+        for other in others {
+            ctx.group.clone_from(&other);
+            let destination = state.resolved(&other, id, |id| factory(mode, id));
+            state.group_mut(&other).pending_auto_add =
+                sections::chart_tabs::strip(&ctx.shell.backend, &other, ctx.app).is_none()
+                    && sections::chart_tabs::requests_add(&destination);
+            ctx.apply(mode, &destination, false);
+        }
+        ctx.publish(state);
+        true
+    }
+
+    /// Capture unswitched changes before reset so undo includes the most recent drag.
+    #[expect(dead_code, reason = "picker caller lands in phase 3")]
+    pub(crate) fn reset_preset(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(mut ctx) = self.preset_context(mode, window, cx) else {
+            return false;
+        };
+        let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+        if state.active(&ctx.group, mode) != *id {
+            return false;
+        }
+        let captured = ctx.capture(mode, true);
+        state.remember(&ctx.group, id, captured);
+        let sections = state.reset(&ctx.group, id, |id| factory(mode, id));
+        ctx.apply(mode, &sections, true);
+        ctx.refresh_shared(mode, id, &state, &sections);
+        ctx.publish(state);
+        true
+    }
+
+    /// A stale notification must never overwrite another group or a newer selection.
+    #[expect(dead_code, reason = "picker caller lands in phase 3")]
+    pub(crate) fn undo_preset_reset(
+        &mut self,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mode = self.applied_workspace_mode.into();
+        let Some(mut ctx) = self.preset_context(mode, window, cx) else {
+            return false;
+        };
+        let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+        let Some((group, id, _)) = state.undo_reset(generation) else {
+            return false;
+        };
+        if ctx.group != group || state.active(&group, mode) != id {
+            return false;
+        }
+        let sections = state.resolved(&group, &id, |id| factory(mode, id));
+        ctx.apply(mode, &sections, true);
+        ctx.refresh_shared(mode, &id, &state, &sections);
+        ctx.publish(state);
+        true
+    }
+
+    /// Only reconciliation of a live mode change captures the leaving view.
+    pub(super) fn flip_preset_mode(
+        &mut self,
+        next: WorkspaceMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend.read(cx);
+        if !backend.presets_writable || !backend.presets.groups.contains_key(&self.group) {
+            self.apply_workspace_mode(next, window, cx);
+            return;
+        }
+        let previous = self.applied_workspace_mode.into();
+        let group = self.group.clone();
+        let mut state = self.backend.read(cx).presets.clone();
+        if state.pending_first_apply.contains(&group) {
+            // The deferred attempt owns first application. There is no departing view to save yet.
+            self.apply_workspace_mode(next, window, cx);
+            return;
+        }
+        let mut ctx = PresetCx {
+            group: group.clone(),
+            shell: self,
+            window,
+            app: cx,
+            manual_applied: false,
+            auto_applied: false,
+            skipped: Vec::new(),
+        };
+        state.undo = None;
+        let id = state.active(&group, previous);
+        state.remember(&group, &id, ctx.capture(previous, false));
+        let mode = next.into();
+        let id = state.active(&group, mode);
+        let first = id == moon_core::config::presets::mode_default(mode)
+            && !state
+                .groups
+                .get(&group)
+                .is_some_and(|entry| entry.memory.contains_key(&id));
+        // Auto is shared. A second window must not reinstall the factory over the
+        // live topology already established by another group's first visit.
+        let with_dock = first
+            && (mode == PresetMode::Manual
+                || (!state.auto_memory.contains_key(&id)
+                    && state
+                        .groups
+                        .values()
+                        .all(|entry| !entry.memory.contains_key(&id))
+                    && ctx
+                        .shell
+                        .backend
+                        .read(ctx.app)
+                        .auto_dock_topology()
+                        .is_none()));
+        ctx.shell.apply_workspace_mode(next, ctx.window, ctx.app);
+        ctx.apply(
+            mode,
+            &state.resolved(&group, &id, |id| factory(mode, id)),
+            with_dock,
+        );
+        ctx.publish(state);
+    }
+
+    /// An ordinary restored Shell must never capture its transient Classic construction state.
+    pub(super) fn defer_first_preset(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.first_preset_scheduled
+            || !self
+                .backend
+                .read(cx)
+                .presets
+                .pending_first_apply
+                .contains(&self.group)
+        {
+            return;
+        }
+        self.first_preset_scheduled = true;
+        let shell = cx.entity().downgrade();
+        window.defer(cx, move |window, app| {
+            let _ = shell.update(app, |shell, cx| {
+                shell.first_preset_scheduled = false;
+                let mode = shell.applied_workspace_mode.into();
+                let Some(mut ctx) = shell.preset_context(mode, window, cx) else {
+                    // The next window reconciliation retries after the guard is released.
+                    return;
+                };
+                let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+                if state.pending_first_apply.remove(&ctx.group) {
+                    let id = state.active(&ctx.group, mode);
+                    ctx.apply(
+                        mode,
+                        &state.resolved(&ctx.group, &id, |id| factory(mode, id)),
+                        true,
+                    );
+                    ctx.publish(state);
+                }
+            });
+        });
+    }
+}

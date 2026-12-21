@@ -1,0 +1,174 @@
+//! Install an exact set of named panels while preserving their local identities.
+
+use std::rc::Rc;
+
+use gpui::{Context, Window};
+use moon_core::config::presets::{PresetNode, PresetTopology};
+use moon_ui::{DockArea, DockItem, PanelState, PanelView};
+
+use super::*;
+use crate::persistence::dock_persist;
+use crate::shell::presets::topology;
+use crate::window::detached;
+
+/// Manual workspaces own their dock and selection per group.
+pub(crate) struct ManualDock;
+
+/// Project only panels the registry can construct and keep detached panels in their own windows.
+pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bool) -> ApplyReport {
+    let mut report = ApplyReport::default();
+    for name in tree.panel_names() {
+        let known = if auto {
+            crate::shell::workspace::topology::AUTO_PANEL_ORDER.contains(&name.as_str())
+        } else {
+            matches!(name.as_str(), "Detects" | "ChartTabs") || detached::supports_panel(&name)
+        };
+        if !known {
+            report.skipped.push(name);
+        }
+    }
+    tree.retain_panels(|name| !detached.iter().chain(&report.skipped).any(|s| s == name));
+    report
+}
+
+/// MoonUI exposes these only at construction of particular panel types, not on live DockArea slots.
+/// Wire the dock's per-panel fixed height and header override here when available.
+fn apply_panel_options(_dock: &mut DockArea, _name: &str, _fixed_px: Option<f32>, _bare: bool) {}
+
+/// Select the requested tab in every strip even when its topology stayed unchanged.
+fn activate(
+    node: &PresetNode,
+    dock: &mut DockArea,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    match node {
+        PresetNode::Panel {
+            name,
+            fixed_px,
+            bare,
+        } => apply_panel_options(dock, name, *fixed_px, *bare),
+        PresetNode::Tabs { panels, active } => {
+            if let Some(name) = active.as_ref().or_else(|| panels.first()) {
+                dock.activate_panel_by_name(name, window, cx);
+            }
+        }
+        PresetNode::Split { children, .. } => {
+            for (child, _) in children {
+                activate(child, dock, window, cx);
+            }
+        }
+        PresetNode::Empty => {}
+    }
+}
+
+/// Return whether a layout was installed, removing omitted identities before MoonUI can append them.
+pub(crate) fn install(
+    dock: &mut DockArea,
+    cx: &mut Context<DockArea>,
+    window: &mut Window,
+    tree: &PresetTopology,
+    extent: topology::Extent,
+    hidden: &mut Vec<Rc<dyn PanelView>>,
+    restore: impl Fn(&str) -> PanelState,
+) -> bool {
+    let mut requested = tree.panel_names();
+    let mut seen = std::collections::HashSet::new();
+    requested.retain(|name| seen.insert(name.clone()));
+    if requested.is_empty() {
+        return false;
+    }
+    let live = dock.topology_by_name(cx).panel_names();
+    for name in &live {
+        if !requested.contains(name)
+            && let Some(panel) = dock.take_panel_by_name(name, window, cx)
+        {
+            hidden.push(panel);
+        }
+    }
+    let mut extra = Vec::new();
+    for name in requested {
+        let retained = hidden
+            .iter()
+            .position(|p| p.panel_name(cx).as_ref() == name)
+            .map(|index| hidden.swap_remove(index));
+        if live.contains(&name) {
+            continue;
+        }
+        if let Some(panel) = retained {
+            extra.push(panel);
+        } else if let DockItem::Panel(panel) = restore(&name).to_item(window, cx) {
+            extra.push(panel);
+        }
+    }
+    dock.apply_topology_by_name(&topology::pixels(tree.clone(), extent), extra, window, cx);
+    activate_layout(tree, dock, window, cx);
+    true
+}
+
+/// Activate each requested strip without reopening a deliberately collapsed side.
+pub(in crate::shell) fn activate_layout(
+    tree: &PresetTopology,
+    dock: &mut DockArea,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    dock.clear_zoom(window, cx);
+    activate(&tree.center, dock, window, cx);
+    for (side, closed) in [
+        (&tree.left, tree.left_closed),
+        (&tree.right, tree.right_closed),
+        (&tree.bottom, tree.bottom_closed),
+    ] {
+        if !closed && let Some((node, _)) = side {
+            activate(node, dock, window, cx);
+        }
+    }
+}
+
+impl SectionGlue for ManualDock {
+    /// Match the Classic layout codec.
+    fn key(&self) -> &'static str {
+        "manual_dock"
+    }
+
+    /// The structural dump adds active tabs to the otherwise name-only topology.
+    fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
+        let dump = cx.shell.dock.read(cx.app).dump(cx.app);
+        serde_json::to_value(topology::raw(&dump, cx.extent())).ok()
+    }
+
+    /// Hidden panels remain owned by this Shell until the user returns.
+    fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
+        let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) else {
+            return ApplyReport::default();
+        };
+        let report = available(&mut tree, &cx.detached(), false);
+        let extent = cx.extent();
+        let saved = cx
+            .shell
+            .backend
+            .read(cx.app)
+            .dock_states
+            .get(&cx.group)
+            .map(|stored| stored.hidden.clone())
+            .unwrap_or_default();
+        cx.manual_applied = cx.shell.dock.update(cx.app, |dock, app| {
+            install(
+                dock,
+                app,
+                cx.window,
+                &tree,
+                extent,
+                &mut cx.shell.preset_hidden,
+                |name| {
+                    saved
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| dock_persist::panel_state_with_group(name, &cx.group))
+                },
+            )
+        });
+        report
+    }
+}

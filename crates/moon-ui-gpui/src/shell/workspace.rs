@@ -27,6 +27,33 @@ use crate::workspace::{
 };
 use crate::{Backend, design};
 
+/// MoonUI otherwise appends omitted live panels to the new layout. Park them so
+/// returning to Classic or a larger Auto preset can reuse the exact same views.
+pub(in crate::shell) fn park_omitted(
+    dock: &mut moon_ui::DockArea,
+    topology: &DockTopologyByName,
+    retained: &mut Vec<Rc<dyn PanelView>>,
+    window: &mut Window,
+    cx: &mut Context<moon_ui::DockArea>,
+) {
+    let requested = topology.panel_names();
+    if requested.is_empty() {
+        return;
+    }
+    retained.retain(|p| {
+        !requested
+            .iter()
+            .any(|name| name == p.panel_name(cx).as_ref())
+    });
+    for name in dock.topology_by_name(cx).panel_names() {
+        if !requested.contains(&name)
+            && let Some(panel) = dock.take_panel_by_name(&name, window, cx)
+        {
+            retained.push(panel);
+        }
+    }
+}
+
 /// Rank both status lists only when at least one list can change order.
 pub(super) fn sort_status_lists<A, B>(
     down: &mut [A],
@@ -93,7 +120,7 @@ fn rail_inputs<'a, 'b>(
 mod rail_item;
 mod rail_model;
 mod status;
-mod topology;
+pub(super) mod topology;
 mod window_sync;
 
 use {rail_item::*, rail_model::*, status::*, topology::*};
@@ -206,12 +233,13 @@ impl Shell {
                 };
                 let guard_generation = self.begin_auto_topology_application();
                 let classic_only_panels = self.dock.update(cx, |dock, dock_cx| {
-                    let classic_only_panels = auto_classic_only_panel_names()
+                    let mut classic_only_panels = auto_classic_only_panel_names()
                         .iter()
                         .filter_map(|panel_name| {
                             dock.take_panel_by_name(panel_name, window, dock_cx)
                         })
                         .collect::<Vec<_>>();
+                    park_omitted(dock, &topology, &mut classic_only_panels, window, dock_cx);
                     dock.set_layout_editable(true, dock_cx);
                     dock.set_detach_allowed(false, dock_cx);
                     dock.set_close_allowed(true, dock_cx);
@@ -222,8 +250,19 @@ impl Shell {
                         dock_cx,
                     );
                     dock.set_pinned_leading_panels(vec!["ChartTabs".into()], dock_cx);
-                    let activated = dock.activate_panel_by_name(&active_panel, window, dock_cx);
-                    if let Some(fallback) = auto_workspace_activation_fallback(activated) {
+                    // Activating a tab also opens its side dock. Restore only visible roots.
+                    let mut visible = topology.clone();
+                    for side in [&mut visible.left, &mut visible.right, &mut visible.bottom] {
+                        if side.as_ref().is_some_and(|s| !s.open) {
+                            *side = None;
+                        }
+                    }
+                    let names = visible.panel_names();
+                    let activated = names.contains(&active_panel)
+                        && dock.activate_panel_by_name(&active_panel, window, dock_cx);
+                    if let Some(fallback) = auto_workspace_activation_fallback(activated)
+                        && names.iter().any(|name| name == fallback)
+                    {
                         dock.activate_panel_by_name(fallback, window, dock_cx);
                     }
                     classic_only_panels
@@ -314,7 +353,7 @@ impl Shell {
     ///     Nothing; Classic Shells ignore Auto-layout broadcasts. A reveal that names a panel
     ///     missing from the saved topology inserts that name once and builds a live instance when
     ///     the dock does not already own one, so activation is not a discarded no-op.
-    fn sync_auto_dock_topology(
+    pub(super) fn sync_auto_dock_topology(
         &mut self,
         reveal: Option<&str>,
         window: &mut Window,
@@ -334,6 +373,13 @@ impl Shell {
         self.push_missing_auto_topology_panels(&topology, &mut extra, window, cx);
         let guard_generation = self.begin_auto_topology_application();
         self.dock.update(cx, |dock, dock_cx| {
+            park_omitted(
+                dock,
+                &topology,
+                &mut self.classic_only_panels,
+                window,
+                dock_cx,
+            );
             dock.apply_topology_by_name(&topology, extra, window, dock_cx);
         });
         let repaired = self.dock.read(cx).topology_by_name(cx);
@@ -358,7 +404,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let live = self.dock.read(cx).topology_by_name(cx).panel_names();
-        for name in topology.panel_names() {
+        let requested = topology.panel_names();
+        extra.retain(|panel| {
+            requested
+                .iter()
+                .any(|name| name == panel.panel_name(cx).as_ref())
+                && !live
+                    .iter()
+                    .any(|name| name == panel.panel_name(cx).as_ref())
+        });
+        for name in requested {
             if !AUTO_PANEL_ORDER.contains(&name.as_str()) {
                 continue;
             }
@@ -371,8 +426,31 @@ impl Shell {
             {
                 continue;
             }
-            if let Some(panel) =
+            if let Some(panel) = self
+                .preset_hidden
+                .iter()
+                .chain(&self.classic_only_panels)
+                .find(|p| p.panel_name(cx).as_ref() == name)
+            {
+                extra.push(panel.clone());
+            } else if let Some(saved) = self
+                .backend
+                .read(cx)
+                .dock_states
+                .get(&self.group)
+                .and_then(|d| d.hidden.get(&name))
+                .cloned()
+                && let moon_ui::DockItem::Panel(panel) = saved.to_item(window, cx)
+            {
+                extra.push(panel);
+            } else if let Some(panel) =
                 crate::window::detached::build_panel(&name, &self.group, &self.backend, window, cx)
+            {
+                extra.push(panel);
+            } else if matches!(name.as_str(), "Detects" | "ChartTabs")
+                && let moon_ui::DockItem::Panel(panel) =
+                    crate::persistence::dock_persist::panel_state_with_group(&name, &self.group)
+                        .to_item(window, cx)
             {
                 extra.push(panel);
             }
@@ -410,8 +488,14 @@ impl Shell {
         p: MoonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let extent = self.dock_extent.clone();
+        let measured_host = dock_host(self.dock.clone()).child(
+            canvas(move |bounds, _, _| extent.set(bounds.size), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        );
         if self.applied_workspace_mode == WorkspaceMode::Classic {
-            return dock_host(self.dock.clone()).into_any_element();
+            return measured_host.into_any_element();
         }
 
         let scale = design::ui_value(cx, 1.0).max(0.01);
@@ -453,7 +537,7 @@ impl Shell {
                     .flex_none()
                     .child(self.workspace_rail(density, p, cx)),
             )
-            .child(moon_resizable_panel().child(dock_host(self.dock.clone())))
+            .child(moon_resizable_panel().child(measured_host))
             .into_any_element()
     }
 

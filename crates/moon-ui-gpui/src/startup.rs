@@ -41,6 +41,9 @@ pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: Pers
     if failed.auto {
         backend.auto_dock_dirty = true;
     }
+    if failed.presets {
+        backend.presets_dirty = true;
+    }
     if failed.detects {
         backend.detects_view_dirty = true;
     }
@@ -90,6 +93,7 @@ pub(crate) fn dispatch_live_persistence(
     }
 
     let save_layout = backend.layout_dirty;
+    let save_presets = backend.presets_dirty && backend.presets_writable;
     let save_detects = backend.detects_view_dirty;
     let save_classic = backend.dock_dirty || backend.detached_dirty;
     let auto_topology = (backend.auto_dock_dirty
@@ -103,7 +107,7 @@ pub(crate) fn dispatch_live_persistence(
         || backend.core_updates_dirty
         || backend.config_dirty)
         && coordinator.admit_autosave(Instant::now());
-    let save_charts = autosave_due && backend.chart_specs_dirty;
+    let save_charts = backend.chart_specs_dirty && (autosave_due || backend.preset_switch_pending);
     let save_figures = autosave_due && backend.figures.borrow().dirty;
     let save_badges = autosave_due && backend.tab_badges_dirty;
     let save_updates = autosave_due && backend.core_updates_dirty;
@@ -122,6 +126,11 @@ pub(crate) fn dispatch_live_persistence(
     let mut snapshot = PersistenceSnapshot::empty();
     if save_layout {
         snapshot = snapshot.with_layout(backend.layout.clone());
+    }
+    if save_presets {
+        snapshot = snapshot
+            .with_presets(backend.presets.clone())
+            .after_switch(backend.preset_switch_pending);
     }
     if save_detects {
         snapshot = snapshot.with_detects(backend.detects_view.clone());
@@ -160,6 +169,10 @@ pub(crate) fn dispatch_live_persistence(
 
     if save_layout {
         backend.layout_dirty = false;
+    }
+    if save_presets {
+        backend.presets_dirty = false;
+        backend.preset_switch_pending = false;
     }
     if save_detects {
         backend.detects_view_dirty = false;

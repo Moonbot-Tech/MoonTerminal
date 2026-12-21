@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "Skipped: %{names} — unavailable in this version"
+
+presets.name.full: "Full"
+presets.description.full: "All controls, charts and the detection feed."
+presets.name.lite: "Lite"
+presets.description.lite: "Candlesticks, your orders and the trade report."
+presets.name.detects: "Detections"
+presets.description.detects: "Detections open on the main chart with manual strategies available."
+presets.name.full_auto: "Full (Auto)"
+presets.description.full_auto: "All Auto mode controls and the orders panel."
+presets.name.mine: "My workspace"
+presets.description.mine: "Your workspace with your saved changes."

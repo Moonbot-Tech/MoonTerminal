@@ -1,0 +1,266 @@
+//! Convert dock-local pixels to portable fractions at each split's own depth.
+
+use moon_core::config::presets::{
+    Axis, PresetNode as Node, PresetTopology, frac_from_px, px_from_frac,
+};
+use moon_ui::{
+    DockAreaState, DockTopologyByName, DockTopologyNode as Live, DockTopologySide, PanelInfo,
+    PanelState,
+};
+
+use crate::persistence::panel_meta;
+
+/// Width and height after removing window chrome.
+pub(super) type Extent = [f32; 2];
+
+/// Keep active choices while projecting away all panel-specific payloads.
+fn raw_node(state: &PanelState) -> Node {
+    let names = || {
+        state
+            .children
+            .iter()
+            .map(|p| p.panel_name.clone())
+            .collect()
+    };
+    match &state.info {
+        PanelInfo::Panel(_) if state.panel_name.is_empty() => Node::Empty,
+        PanelInfo::Panel(_) => Node::Panel {
+            name: state.panel_name.clone(),
+            fixed_px: None,
+            bare: false,
+        },
+        PanelInfo::Tabs { active_index } => Node::Tabs {
+            panels: names(),
+            active: state
+                .children
+                .get(*active_index)
+                .map(|p| p.panel_name.clone()),
+        },
+        PanelInfo::Tiles { .. } => Node::Tabs {
+            panels: names(),
+            active: None,
+        },
+        PanelInfo::Stack { sizes, axis } => Node::Split {
+            axis: if *axis == 0 {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            },
+            children: state
+                .children
+                .iter()
+                .enumerate()
+                .map(|(i, child)| (raw_node(child), sizes.get(i).copied().filter(|s| *s > 0.0)))
+                .collect(),
+        },
+    }
+}
+
+/// Read the raw dump even when its version would preclude reconstructing live panel instances.
+pub(super) fn raw(state: &DockAreaState, extent: Extent) -> PresetTopology {
+    let mut tree = PresetTopology {
+        center: raw_node(&state.center),
+        left_closed: state.left_dock.as_ref().is_some_and(|s| !s.open),
+        right_closed: state.right_dock.as_ref().is_some_and(|s| !s.open),
+        bottom_closed: state.bottom_dock.as_ref().is_some_and(|s| !s.open),
+        left: state
+            .left_dock
+            .as_ref()
+            .map(|s| (raw_node(&s.panel), s.size)),
+        right: state
+            .right_dock
+            .as_ref()
+            .map(|s| (raw_node(&s.panel), s.size)),
+        bottom: state
+            .bottom_dock
+            .as_ref()
+            .map(|s| (raw_node(&s.panel), s.size)),
+    };
+    scale(&mut tree, extent, true);
+    tree
+}
+
+/// Compare only layout and active tabs. A fixed reference size keeps the signature
+/// independent of startup geometry, filters, table widths and panel payloads.
+pub(crate) fn fingerprint(state: &DockAreaState) -> u64 {
+    stable_hash(&raw(state, [65536.; 2]))
+}
+
+/// Auto persists a normalized tree without the per-window active tabs.
+pub(crate) fn auto_fingerprint(tree: &DockTopologyByName) -> u64 {
+    stable_hash(&capture(tree, [65536.; 2]))
+}
+
+/// FNV-1a over the canonical struct bytes keeps saved signatures stable across Rust releases.
+fn stable_hash(tree: &PresetTopology) -> u64 {
+    serde_json::to_vec(tree)
+        .expect("portable dock is JSON compatible")
+        .into_iter()
+        .fold(0xcbf29ce484222325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        })
+}
+
+/// Convert the shared Auto authority, which deliberately carries no active tabs.
+pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopology {
+    /// Preserve flexible slots and stable names only.
+    fn node(live: &Live) -> Node {
+        match live {
+            Live::Empty => Node::Empty,
+            Live::Panel { name } => Node::Panel {
+                name: name.clone(),
+                fixed_px: None,
+                bare: false,
+            },
+            Live::Tabs { names } | Live::Tiles { names, .. } => Node::Tabs {
+                panels: names.clone(),
+                active: None,
+            },
+            Live::Split {
+                horizontal,
+                items,
+                sizes,
+            } => Node::Split {
+                axis: if *horizontal {
+                    Axis::Horizontal
+                } else {
+                    Axis::Vertical
+                },
+                children: items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (node(item), sizes.get(i).copied().flatten()))
+                    .collect(),
+            },
+        }
+    }
+    let side = |s: &DockTopologySide| (node(&s.item), s.size);
+    let mut tree = PresetTopology {
+        center: node(&tree.center),
+        left_closed: tree.left.as_ref().is_some_and(|s| !s.open),
+        right_closed: tree.right.as_ref().is_some_and(|s| !s.open),
+        bottom_closed: tree.bottom.as_ref().is_some_and(|s| !s.open),
+        left: tree.left.as_ref().map(side),
+        right: tree.right.as_ref().map(side),
+        bottom: tree.bottom.as_ref().map(side),
+    };
+    scale(&mut tree, extent, true);
+    tree
+}
+
+/// Resolve every split and side to logical pixels after omitted children have been removed.
+pub(super) fn pixels(mut tree: PresetTopology, extent: Extent) -> DockTopologyByName {
+    /// Transfer one resolved node to MoonUI.
+    fn node(item: Node) -> Live {
+        match item {
+            Node::Empty => Live::Empty,
+            Node::Panel { name, .. } => Live::Panel { name },
+            Node::Tabs { panels, .. } => Live::Tabs { names: panels },
+            Node::Split { axis, children } => {
+                let (items, sizes) = children
+                    .into_iter()
+                    .map(|(child, size)| (node(child), size))
+                    .unzip();
+                Live::Split {
+                    horizontal: axis == Axis::Horizontal,
+                    items,
+                    sizes,
+                }
+            }
+        }
+    }
+    scale(&mut tree, extent, false);
+    let side = |(item, size), closed: bool| DockTopologySide {
+        item: node(item),
+        size,
+        open: !closed,
+    };
+    DockTopologyByName {
+        center: node(tree.center),
+        left: tree.left.map(|s| side(s, tree.left_closed)),
+        right: tree.right.map(|s| side(s, tree.right_closed)),
+        bottom: tree.bottom.map(|s| side(s, tree.bottom_closed)),
+    }
+    .normalized()
+}
+
+/// A tab strip must accommodate its largest panel.
+fn minimum(node: &Node) -> f32 {
+    match node {
+        Node::Panel { name, .. } => panel_meta::min_extent(name),
+        Node::Tabs { panels, .. } => panels
+            .iter()
+            .map(|n| panel_meta::min_extent(n))
+            .fold(0., f32::max),
+        Node::Split { children, .. } => children
+            .iter()
+            .map(|(child, _)| minimum(child))
+            .fold(0., f32::max),
+        Node::Empty => 0.,
+    }
+    .max(112.)
+}
+
+/// Convert the stored size and return its actual pixel extent for recursion.
+fn convert(size: &mut f32, extent: f32, node: &Node, capturing: bool) -> f32 {
+    if capturing {
+        let px = *size;
+        *size = frac_from_px(px, extent);
+        px
+    } else {
+        *size = px_from_frac(*size, extent, minimum(node));
+        *size
+    }
+}
+
+/// Divide the remainder among flexible children before descending into nested splits.
+fn split(node: &mut Node, extent: Extent, capturing: bool) {
+    let Node::Split { axis, children } = node else {
+        return;
+    };
+    let i = usize::from(*axis == Axis::Vertical);
+    let fixed = children.iter().filter_map(|(_, s)| *s).sum::<f32>();
+    let flexible = children.iter().filter(|(_, s)| s.is_none()).count().max(1);
+    let length = if capturing {
+        extent[i].max(fixed)
+    } else {
+        extent[i]
+    };
+    let sizes: Vec<_> = children
+        .iter_mut()
+        .map(|(child, size)| {
+            size.as_mut()
+                .map(|value| convert(value, length, child, capturing))
+        })
+        .collect();
+    let remaining = (length - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible as f32;
+    for ((child, _), size) in children.iter_mut().zip(sizes) {
+        let mut slot = extent;
+        slot[i] = size.unwrap_or(remaining);
+        split(child, slot, capturing);
+    }
+}
+
+/// The bottom dock spans the window. Left and right share the remaining row.
+fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
+    let mut center = extent;
+    if let Some((node, size)) = &mut tree.bottom {
+        let height = convert(size, extent[1], node, capturing);
+        split(node, [extent[0], height], capturing);
+        if !tree.bottom_closed {
+            center[1] = (center[1] - height).max(0.);
+        }
+    }
+    for (side, closed) in [
+        (&mut tree.left, tree.left_closed),
+        (&mut tree.right, tree.right_closed),
+    ] {
+        let Some((node, size)) = side else { continue };
+        let width = convert(size, extent[0], node, capturing);
+        split(node, [width, center[1]], capturing);
+        if !closed {
+            center[0] = (center[0] - width).max(0.);
+        }
+    }
+    split(&mut tree.center, center, capturing);
+}

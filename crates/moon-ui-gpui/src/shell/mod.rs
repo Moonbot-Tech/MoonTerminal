@@ -42,6 +42,7 @@ mod init;
 mod lite;
 pub(crate) mod lite_popup;
 mod metrics;
+pub(crate) mod presets;
 mod quiet;
 pub(crate) mod quiet_popup;
 mod render;
@@ -73,6 +74,12 @@ pub(crate) struct Shell {
     updater: Entity<crate::update::UpdateController>,
     group: String,
     dock: Entity<DockArea>,
+    /// Retain the identity and panel state of temporarily hidden preset slots.
+    preset_hidden: Vec<Rc<dyn PanelView>>,
+    /// Multiple sync notifications may arrive before the first deferred apply.
+    first_preset_scheduled: bool,
+    /// Last measured dock host, excluding the rail and chrome.
+    dock_extent: Rc<std::cell::Cell<Size<Pixels>>>,
     /// Full local Classic layout retained while Auto applies the shared name-only topology.
     classic_dock_layout: Option<DockNamedLayout>,
     /// Exact docked Classic panel identities suspended because Auto intentionally excludes them.

@@ -1,0 +1,14 @@
+_version: 1
+
+presets.skipped: "Đã bỏ qua %{names} vì phiên bản này không hỗ trợ"
+
+presets.name.full: "Đầy đủ"
+presets.description.full: "Tất cả nút điều khiển, biểu đồ và luồng phát hiện."
+presets.name.lite: "Gọn"
+presets.description.lite: "Biểu đồ nến, lệnh của bạn và báo cáo giao dịch."
+presets.name.detects: "Phát hiện"
+presets.description.detects: "Các phát hiện mở trên biểu đồ chính và bạn có thể dùng chiến lược thủ công."
+presets.name.full_auto: "Đầy đủ (Tự động)"
+presets.description.full_auto: "Tất cả nút điều khiển chế độ tự động và bảng lệnh."
+presets.name.mine: "Của tôi"
+presets.description.mine: "Không gian làm việc của bạn cùng các thay đổi đã lưu."

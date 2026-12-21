@@ -124,6 +124,23 @@ impl Backend {
         self.auto_dock_topology.as_ref()
     }
 
+    /// Keep a normal post-switch edit paired with its new persisted authority.
+    /// A startup repair must not adopt a stale dock during crash recovery.
+    fn refresh_auto_fingerprint(&mut self) {
+        if self.presets_writable
+            && self.presets.applied_auto.is_some()
+            && !self.presets.skip_auto_capture
+        {
+            let hash = self
+                .auto_dock_topology()
+                .map(crate::shell::presets::auto_fingerprint);
+            if self.presets.applied_auto != hash {
+                self.presets.applied_auto = hash;
+                self.presets_dirty = true;
+            }
+        }
+    }
+
     /// Accept a user-edited shared Auto dock topology when its normalized value changed.
     ///
     /// Args:
@@ -143,6 +160,7 @@ impl Backend {
         }
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_topology = Some(topology);
+        self.refresh_auto_fingerprint();
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
         true
@@ -165,6 +183,7 @@ impl Backend {
         cx: &mut Context<Self>,
     ) {
         self.auto_dock_topology = Some(topology.normalized());
+        self.refresh_auto_fingerprint();
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
@@ -183,7 +202,18 @@ impl Backend {
         if self.workspace_mode(&group) == WorkspaceMode::AutoTrading {
             return false;
         }
-        self.dock_states.insert(group, state);
+        if self.presets_writable
+            && let Some(entry) = self.presets.groups.get_mut(&group)
+            && entry.applied_manual.is_some()
+            && !entry.skip_manual_capture
+        {
+            let hash = crate::shell::presets::fingerprint(&state);
+            if entry.applied_manual != Some(hash) {
+                entry.applied_manual = Some(hash);
+                self.presets_dirty = true;
+            }
+        }
+        self.dock_states.entry(group).or_default().dock = state;
         self.dock_dirty = true;
         true
     }
@@ -210,6 +240,7 @@ impl Backend {
             return false;
         }
         self.auto_dock_topology = Some(topology);
+        self.refresh_auto_fingerprint();
         if self.auto_dock_automatic_persistence_allowed {
             self.auto_dock_dirty = true;
         }
@@ -315,6 +346,9 @@ impl Backend {
             return false;
         }
         let mode_changed = self.workspace_mode(group) != mode;
+        if mode_changed && self.preset_guards.blocked(group) {
+            return false;
+        }
         let focus_changed = match mode {
             WorkspaceMode::Classic => false,
             WorkspaceMode::AutoTrading => {
@@ -408,7 +442,7 @@ impl Backend {
     ///     cx: Backend context used to publish one revision.
     ///
     /// Returns:
-    ///     `true` when the validated transition changed state.
+    ///     `true` when activation is allowed, including an already active destination.
     pub(crate) fn activate_auto_workspace_core(
         &mut self,
         group: &str,
@@ -419,11 +453,14 @@ impl Backend {
             return false;
         }
         let mode_changed = self.workspace_mode(group) != WorkspaceMode::AutoTrading;
+        if mode_changed && self.preset_guards.blocked(group) {
+            return false;
+        }
         let selection_changed = self.valid_auto_workspace_core(group) != Some(core);
         let focus_changed =
             crate::workspace::focus_workspace_owner(&mut self.workspace_focus, group);
         if !mode_changed && !selection_changed && !focus_changed {
-            return false;
+            return true;
         }
         self.layout
             .workspace_mode_by_group
@@ -480,6 +517,7 @@ impl Backend {
             .find(|(_, handle)| handle.window_id() == closed_id)
             .map(|(group, _)| group.clone())?;
         self.group_windows.remove(&group)?;
+        self.preset_charts.remove(&group);
         self.opening_group_windows.remove(&group);
         super::header_coins::remove_group_suggestions(&mut self.coin_suggest, &group);
         crate::workspace::close_workspace_owner(&mut self.workspace_focus, &group);

@@ -21,6 +21,11 @@ struct SlowFigures {
 }
 
 impl PersistenceSink for SlowFigures {
+    /// Keep preset writes on the same worker as the delayed figure store.
+    fn save_presets(&mut self, state: &PresetState) -> bool {
+        FilePersistenceSink.save_presets(state)
+    }
+
     /// Keep the ordinary writer for every class outside the injected drawing failure.
     fn save_layout(&mut self, value: &WindowLayout) -> bool {
         FilePersistenceSink.save_layout(value)

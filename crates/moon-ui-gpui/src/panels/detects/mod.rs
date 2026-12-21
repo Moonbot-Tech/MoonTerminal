@@ -246,6 +246,8 @@ impl VisibleCards {
 pub struct DetectsPanel {
     backend: Entity<Backend>,
     group: String,
+    /// Card dimensions can change without ingestion advancing.
+    last_view: DetectViewCfg,
     items: VecDeque<DetectItem>,
     visible_cards: Option<VisibleCards>,
     last_seq: HashMap<CoreId, u64>,
@@ -329,7 +331,8 @@ impl DetectsPanel {
                 crate::diag::stall::span(crate::diag::stall::StallKind::Observe, "detects:feed");
             let now = now_unix_ms();
             let sig = detects_sig(backend.read(cx), &this.group);
-            let mut changed = false;
+            let view = this.view_cfg(cx);
+            let mut changed = Self::view_changed(&mut this.last_view, view);
             if sig != this.last_sig {
                 this.last_sig = sig;
                 changed |= this.ingest(backend.read(cx), now);
@@ -398,6 +401,7 @@ impl DetectsPanel {
             .detach();
         }
         let mut this = Self {
+            last_view: backend.read(cx).detects_view.group(&group),
             backend,
             group,
             items: VecDeque::new(),
@@ -426,7 +430,7 @@ impl DetectsPanel {
             strip,
             strip_gate: crate::panels::RenderGate::default(),
         };
-        // Lite: the toolbar gear follows the terminal-wide Lite choice and flashes when «Show»
+        // Lite: the toolbar gear follows the group's Lite choice and flashes when «Show»
         // points at it in this panel's window. Repaints only when the gear's own answer changed.
         cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
             let (backend, window) = (this.backend.clone(), this.window);
@@ -434,6 +438,7 @@ impl DetectsPanel {
                 this,
                 cx,
                 &backend,
+                |this| &this.group,
                 window,
                 &[crate::chrome::lite::LiteControl::DetectsGear],
                 |this| &mut this.lite,
@@ -447,6 +452,11 @@ impl DetectsPanel {
         this.start_snapshots(cx);
         this.arm_prune_timer(cx);
         this
+    }
+
+    /// Compare the full per-group view so a size-only edit invalidates the cards.
+    pub(crate) fn view_changed(previous: &mut DetectViewCfg, next: DetectViewCfg) -> bool {
+        std::mem::replace(previous, next) != next
     }
 
     /// Apply a changed display preference immediately and mark it for the shared deferred writer.
@@ -809,6 +819,7 @@ impl Render for DetectsPanel {
         // and closes the popup it owned: a trigger that is not drawn can no longer close it.
         let lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
+            &self.group,
             _window.window_handle(),
             cx,
         );

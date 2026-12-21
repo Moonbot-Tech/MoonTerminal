@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use moon_core::config::presets::PresetState;
 use moon_core::config::{
     ConfigSnapshot, CoreUpdateHistory, DetectViewFile, TabBadgeSettings, WindowLayout,
 };
@@ -30,6 +31,10 @@ pub(crate) struct PersistenceSnapshot {
     auto: Option<DockTopologyByName>,
     /// Complete detection display authority when a popup control changed.
     detects: Option<DetectViewFile>,
+    /// Complete preset snapshot, including frozen personal baselines.
+    presets: Option<PresetState>,
+    /// A failed selection write can delay its docks only until the next live flush.
+    after_switch: bool,
     /// Chart specifications captured before any later tab edits.
     charts: Option<Vec<ChartTabSpec>>,
     /// Local drawings, including unknown types retained from newer builds.
@@ -53,6 +58,8 @@ impl PersistenceSnapshot {
             classic: None,
             auto: None,
             detects: None,
+            presets: None,
+            after_switch: false,
             charts: None,
             figures: None,
             badges: None,
@@ -98,9 +105,36 @@ impl PersistenceSnapshot {
         self
     }
 
+    /// Preserve the original Auto file byte-for-byte unless a write is owed at shutdown.
+    pub(crate) fn with_quit_auto(
+        self,
+        topology: Option<&DockTopologyByName>,
+        writable: bool,
+        dirty: bool,
+        pending: bool,
+    ) -> Self {
+        if let Some(topology) = topology.filter(|_| writable && (dirty || pending)) {
+            self.with_auto(topology.clone())
+        } else {
+            self
+        }
+    }
+
     /// Attach the complete detection display authority for the serial settings writer.
     pub(crate) fn with_detects(mut self, detects: DetectViewFile) -> Self {
         self.detects = Some(detects);
+        self
+    }
+
+    /// Queue the selection together with the live stores changed by its application.
+    pub(crate) fn with_presets(mut self, presets: PresetState) -> Self {
+        self.presets = Some(presets);
+        self
+    }
+
+    /// Mark only the snapshot carrying a newly published selection, never its retry.
+    pub(crate) fn after_switch(mut self, switched: bool) -> Self {
+        self.after_switch = switched;
         self
     }
 
@@ -143,6 +177,7 @@ impl PersistenceSnapshot {
             && self.classic.is_none()
             && self.auto.is_none()
             && self.detects.is_none()
+            && self.presets.is_none()
             && self.charts.is_none()
             && self.figures.is_none()
             && self.badges.is_none()
@@ -160,6 +195,7 @@ impl PersistenceSnapshot {
             classic: self.classic.is_some(),
             auto: self.auto.is_some(),
             detects: self.detects.is_some(),
+            presets: self.presets.is_some(),
             charts: self.charts.is_some(),
             figures: self.figures.is_some(),
             badges: self.badges.is_some(),
@@ -184,6 +220,9 @@ impl PersistenceSnapshot {
         }
         if !classes.auto {
             self.auto = None;
+        }
+        if !classes.presets {
+            self.presets = None;
         }
         if !classes.detects {
             self.detects = None;
@@ -218,6 +257,8 @@ pub(crate) struct PersistenceClasses {
     pub(crate) auto: bool,
     /// Whether detection display preferences belong to the request.
     pub(crate) detects: bool,
+    /// Whether a preset snapshot belongs to the request.
+    pub(crate) presets: bool,
     /// Whether chart specifications belong to the request.
     pub(crate) charts: bool,
     /// Whether local drawings belong to the request.
@@ -249,6 +290,7 @@ impl PersistenceAck {
             layout: self.classes.layout && !self.succeeded.layout,
             classic: self.classes.classic && !self.succeeded.classic,
             auto: self.classes.auto && !self.succeeded.auto,
+            presets: self.classes.presets && !self.succeeded.presets,
             detects: self.classes.detects && !self.succeeded.detects,
             charts: self.classes.charts && !self.succeeded.charts,
             figures: self.classes.figures && !self.succeeded.figures,
@@ -289,6 +331,9 @@ trait PersistenceSink: Send + 'static {
     ///     `true` only when the atomic write succeeds.
     fn save_auto(&mut self, topology: &DockTopologyByName) -> bool;
 
+    /// Persist selection and memory atomically on the worker.
+    fn save_presets(&mut self, presets: &PresetState) -> bool;
+
     /// Persist complete detection display preferences; false retains the authority for retry.
     fn save_detects(&mut self, detects: &DetectViewFile) -> bool;
 
@@ -312,6 +357,11 @@ trait PersistenceSink: Send + 'static {
 struct FilePersistenceSink;
 
 impl PersistenceSink for FilePersistenceSink {
+    /// Write the preset store through its atomic writer.
+    fn save_presets(&mut self, presets: &PresetState) -> bool {
+        presets.save()
+    }
+
     /// Persist `layout.toml` through the canonical layout writer.
     ///
     /// Args:
@@ -541,6 +591,16 @@ impl PersistenceCoordinator {
         self.in_flight.is_some()
     }
 
+    /// Retry an unacknowledged topology without rewriting untouched files on every quit.
+    pub(crate) fn has_pending_auto(&self) -> bool {
+        self.in_flight.is_some_and(|classes| classes.auto)
+    }
+
+    /// Include in-flight presets on quit in case the worker fails before acknowledging them.
+    pub(crate) fn has_pending_presets(&self) -> bool {
+        self.in_flight.is_some_and(|classes| classes.presets)
+    }
+
     /// Quit must include the latest config when an older config write has not been acknowledged.
     pub(crate) fn has_pending_config(&self) -> bool {
         self.in_flight.is_some_and(|classes| classes.config)
@@ -564,6 +624,7 @@ impl PersistenceCoordinator {
     /// Returns:
     ///     Result of the final snapshot, independent of any superseded in-flight acknowledgement.
     pub(crate) fn shutdown(&mut self, snapshot: PersistenceSnapshot) -> PersistenceAck {
+        let snapshot = snapshot.after_switch(false);
         let classes = snapshot.classes();
         let fallback_snapshot = snapshot.clone();
         let (final_ack_tx, final_ack_rx) = mpsc::channel();
@@ -622,18 +683,30 @@ fn persist_snapshot(
     snapshot: &PersistenceSnapshot,
 ) -> PersistenceAck {
     let classes = snapshot.classes();
+    let presets = snapshot
+        .presets
+        .as_ref()
+        .is_some_and(|state| sink.save_presets(state));
+    let defer_docks = snapshot.after_switch && classes.presets && !presets;
+    if classes.presets && !presets {
+        log::warn!(
+            "preset write failed, saving independent views (defer docks for this switch: {defer_docks})"
+        );
+    }
     let layout = snapshot
         .layout
         .as_ref()
         .is_some_and(|layout| sink.save_layout(layout));
-    let classic = snapshot
-        .classic
-        .as_ref()
-        .is_some_and(|(docks, detached)| sink.save_classic(docks, detached));
-    let auto = snapshot
-        .auto
-        .as_ref()
-        .is_some_and(|topology| sink.save_auto(topology));
+    let classic = !defer_docks
+        && snapshot
+            .classic
+            .as_ref()
+            .is_some_and(|(docks, detached)| sink.save_classic(docks, detached));
+    let auto = !defer_docks
+        && snapshot
+            .auto
+            .as_ref()
+            .is_some_and(|topology| sink.save_auto(topology));
     let detects = snapshot
         .detects
         .as_ref()
@@ -665,6 +738,7 @@ fn persist_snapshot(
             classic,
             auto,
             detects,
+            presets,
             charts,
             figures,
             badges,

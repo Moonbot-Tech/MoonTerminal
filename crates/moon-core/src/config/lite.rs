@@ -12,14 +12,12 @@
 //!
 //! Persisted in `layout.toml` as an `Option` on purpose: an ABSENT section is a profile that
 //! predates Lite and resolves to Full, so an upgrade never hides what an existing user reads,
-//! while a brand-new profile is seeded with Lite on ([`first_run_lite`]) — a seed, never an
-//! override of a stored value.
+//! while a new profile receives its Lite settings from the first workspace preset.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::ProfileAge;
 use super::groups::GroupTradeSettings;
 
 /// Fewest order-size buttons Lite may show. Never zero: an order always has a size, and a size the
@@ -142,28 +140,6 @@ pub fn lite_limits(stored: Option<&LiteCfg>) -> Option<(usize, usize)> {
     stored
         .filter(|cfg| cfg.on)
         .map(|cfg| (cfg.size_buttons(), cfg.sell_buttons()))
-}
-
-/// Decide the Lite section a layout should be seeded with, if any.
-///
-/// The twin of `first_run_workspace_mode`: a brand-new profile opens in Lite, because a newcomer
-/// meets the terminal there first; an established profile with no section stays in Full, because
-/// hiding controls an existing user relies on would be a regression they never asked for.
-///
-/// Args:
-///     age: Whether any file of a configured profile existed at launch.
-///     stored: The section already in the layout, if the file carried one.
-///
-/// Returns:
-///     `Some` section to write into the layout, or `None` to leave it exactly as loaded.
-pub fn first_run_lite(age: ProfileAge, stored: Option<&LiteCfg>) -> Option<LiteCfg> {
-    match (age, stored) {
-        (ProfileAge::FirstRun, None) => Some(LiteCfg {
-            on: true,
-            ..LiteCfg::default()
-        }),
-        (ProfileAge::FirstRun, Some(_)) | (ProfileAge::Established, _) => None,
-    }
 }
 
 /// Bound one manual-trading generation to the buttons Lite shows.

@@ -1,0 +1,61 @@
+{
+  "format": 1,
+  "id": "builtin.full_auto",
+  "name": {
+    "key": "presets.name.full_auto"
+  },
+  "description": {
+    "key": "presets.description.full_auto"
+  },
+  "mode": "auto",
+  "builtin_version": 1,
+  "sections": {
+    "mode": "auto",
+    "auto_dock": {
+      "center": {
+        "kind": "split",
+        "axis": "vertical",
+        "children": [
+          [
+            {
+              "kind": "tabs",
+              "panels": [
+                "ChartTabs",
+                "Report",
+                "Assets",
+                "CoreStatus",
+                "Log",
+                "Detects"
+              ],
+              "active": "Report"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "panel",
+              "name": "Orders"
+            },
+            0.5
+          ]
+        ]
+      }
+    },
+    "lite": {
+      "cfg": {
+        "on": false
+      },
+      "silence_hidden_hotkeys": false
+    },
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": false
+    }
+  }
+}
