@@ -1612,6 +1612,105 @@ fn screener_remember_selection_round_trips_and_defaults_off() {
     assert_eq!(malformed.screener_remember_selection, None);
 }
 
+/// The stored bottom bar must survive a restart with every field, an emptied Vol. box told from an
+/// absent one, and must not appear in the file of a trader who never asked for it.
+#[test]
+fn screener_selection_round_trips_and_tells_an_empty_vol_from_an_absent_one() {
+    let bar = ScreenerSelection {
+        cores: vec![2, 7],
+        types: vec!["futures".into()],
+        listed: vec!["spot_only".into(), "unknown".into()],
+        coin: "BONK ".into(),
+        vol: Some(String::new()),
+        figures: Some("approach".into()),
+        approach: "0,7".into(),
+    };
+    let saved = WindowLayout {
+        screener_remember_selection: Some(true),
+        screener_selection: Some(bar.clone()),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_selection, Some(bar));
+
+    let bare: WindowLayout =
+        toml::from_str("[screener_selection]\ncores = [3]\n").expect("missing fields are defaults");
+    assert_eq!(bare.screener_selection.unwrap().vol, None);
+
+    let clean = toml::to_string(&WindowLayout::default()).unwrap();
+    assert!(!clean.contains("screener_selection"));
+    // Today's file: the switch alone, from a build that kept the bar in memory.
+    let older: WindowLayout = toml::from_str("screener_remember_selection = true\n").unwrap();
+    assert_eq!(older.screener_remember_selection, Some(true));
+    assert_eq!(older.screener_selection, None);
+}
+
+/// One wrong value in the stored bar costs that field, never its neighbours or the layout.
+#[test]
+fn a_malformed_screener_selection_field_costs_only_itself() {
+    let good = [
+        ("cores", "[4]"),
+        ("types", "[\"spot\"]"),
+        ("listed", "[\"both\"]"),
+        ("coin", "\"ACE\""),
+        ("vol", "\"5m\""),
+        ("figures", "\"squeeze\""),
+        ("approach", "\"1\""),
+    ];
+    let read = |broken: Option<&str>| -> ScreenerSelection {
+        let mut doc = String::from("screener_rows_per_core = true\n[screener_selection]\n");
+        for (key, value) in good {
+            let value = if broken == Some(key) {
+                "{ a = 1 }"
+            } else {
+                value
+            };
+            doc.push_str(&format!("{key} = {value}\n"));
+        }
+        let layout: WindowLayout =
+            toml::from_str(&doc).unwrap_or_else(|error| panic!("{broken:?}: {error}"));
+        assert_eq!(layout.screener_rows_per_core, Some(true));
+        layout.screener_selection.expect("the bar itself is kept")
+    };
+    let whole = read(None);
+    assert_eq!(whole.cores, [4]);
+    for (key, _) in good {
+        let mut expected = whole.clone();
+        match key {
+            "cores" => expected.cores.clear(),
+            "types" => expected.types.clear(),
+            "listed" => expected.listed.clear(),
+            "coin" => expected.coin.clear(),
+            "vol" => expected.vol = None,
+            "figures" => expected.figures = None,
+            _ => expected.approach.clear(),
+        }
+        assert_eq!(read(Some(key)), expected, "{key}");
+    }
+
+    let layout: WindowLayout =
+        toml::from_str("screener_rows_per_core = true\nscreener_selection = 5\n").unwrap();
+    assert_eq!(layout.screener_rows_per_core, Some(true));
+    assert_eq!(layout.screener_selection, None);
+}
+
+/// Protects `layout.rs:WindowLayout::max_core_uid` from dropping the Screener's ticked cores.
+///
+/// Plausible breakage: without it a deleted core's uid is issued to the next server, which then
+/// opens ticked in a Screener whose trader never chose it.
+#[test]
+fn max_core_uid_counts_the_screener_ticks() {
+    let layout = WindowLayout {
+        screener_selection: Some(ScreenerSelection {
+            cores: vec![5, 88, 12],
+            ..Default::default()
+        }),
+        ..WindowLayout::default()
+    };
+    assert_eq!(layout.max_core_uid(), Some(88));
+}
+
 /// `layout.rs:WindowLayout::{screener_tab, screener_open_mode, screener_open_exchanges}` must
 /// survive a restart, be absent from an older file, and never let a wrong type take the
 /// neighbouring Screener settings down with it.

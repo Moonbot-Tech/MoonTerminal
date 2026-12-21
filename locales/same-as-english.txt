@@ -621,8 +621,6 @@ report.valuation_total: ru es uk tr pt vi zh
 screener.listed_both: ru es uk tr pt vi zh
 screener.listed_futures_only: ru es uk tr pt vi zh
 screener.listed_spot_only: ru es uk tr pt vi zh
-screener.tab.coin: ru es uk tr pt vi zh
-screener.tab.level: ru es uk tr pt vi zh
 settings.nav.group.telegram: ru es uk tr pt vi zh
 strat.copy_chord: ru es uk tr pt vi zh
 strat.cut_chord: ru es uk tr pt vi zh

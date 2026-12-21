@@ -114,6 +114,16 @@ where
     })
 }
 
+/// Read a field that has a plain default as forgivingly as [`de_lenient`]: a value of the wrong type
+/// is that default.
+pub(super) fn de_lenient_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(de_lenient(d)?.unwrap_or_default())
+}
+
 /// Read one [`ChartGraphicsCfg`] boolean leniently, defaulting an unusable value to `true`.
 ///
 /// `ChartGraphicsCfg`'s booleans no longer share one default, so this covers only the ones that

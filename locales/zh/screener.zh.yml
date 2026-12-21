@@ -25,6 +25,9 @@ screener.empty_no_data: "尚未收到市场数据"
 # A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "没有符合当前筛选条件的行"
+# The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
+# is `screener.all_cores`, the selector's first row.
+screener.empty_cores_away: "勾选的内核目前未连接或被隐藏。请在下方勾选其他内核或“%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -50,6 +53,7 @@ screener.listed_short_futures_only: "合约"
 screener.default_view: "默认视图"
 screener.rows_per_core: "每个内核一行"
 screener.remember_selection: "记住所选"
+screener.remember_selection_tip: "再次打开筛选器或重启终端后，“%{tab}”标签页的筛选条件会恢复：内核、Type、Listed、币种、成交量和自动图形"
 # The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
 # the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
 # cell shows, and what an empty table says while the filter has nothing to go by. The column's own
@@ -74,9 +78,9 @@ screener.copy_coins_on_screen: "复制屏幕上的币种"
 screener.copy_coins_through_row: "复制到此行为止的币种"
 screener.coins_copied: "已复制 %{n} 个币种"
 screener.d72h_compact_tip: "数据来自 Compact 内核：它只保留约 25 小时的K线，因此这里是约 25 小时而非 72 小时的波动"
-# The window's tabs. Their names are the same in every language, like the column headers.
-screener.tab.coin: "Coin"
-screener.tab.level: "Level"
+# The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
+screener.tab.coin: "币种"
+screener.tab.level: "水平位"
 screener.level.empty: "这里将显示接近关键价位的币种图表"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.

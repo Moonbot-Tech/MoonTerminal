@@ -2,7 +2,7 @@
 //!
 //! The popup is a list of sections, one framed group each; a new setting of the window is a section
 //! here. Every value has one home, `layout.toml`: the popup reads it as it draws, and what the
-//! setting governs reads it when it acts.
+//! setting governs reads it when it acts, or is told that it changed ([`super::tabs::ScreenerPage`]).
 
 use std::collections::BTreeMap;
 
@@ -17,11 +17,15 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::open::OpenMode;
+use super::tabs::ScreenerTab;
+use super::view::{remembers, set_remembers};
 use super::window::ScreenerWindow;
 use crate::controls::venue_label;
 use crate::design;
-use crate::panels::common::popup_gear_trigger_dense;
-use crate::panels::{popup_close_button, popup_group, popup_group_inset_px, popup_title};
+use crate::panels::common::{popup_gear_trigger_dense, text_tooltip};
+use crate::panels::{
+    popup_close_button, popup_frame, popup_group, popup_group_inset_px, popup_title,
+};
 
 /// Design-unit width of the popup's content, the group's own inset aside.
 const CONTENT_WIDTH: f32 = 340.0;
@@ -37,13 +41,13 @@ impl ScreenerWindow {
         }
     }
 
-    /// Change the saved settings and redraw the popup. What a setting governs reads it when it
-    /// acts, so nobody else is woken.
+    /// Change the saved settings, tell the window's pages, and redraw the popup.
     fn edit_settings(&mut self, edit: impl FnOnce(&mut WindowLayout), cx: &mut Context<Self>) {
         self.backend.update(cx, |b, _| {
             edit(&mut b.layout);
             b.layout_dirty = true;
         });
+        self.deck.settings_changed(cx);
         cx.notify();
     }
 
@@ -90,7 +94,42 @@ impl ScreenerWindow {
                     )),
             )
             .child(self.open_section(p, cx))
+            .child(self.remember_section(cx))
             .into_any_element()
+    }
+
+    /// "Remember selection": whether the Coin tab's filters come back when the window opens again.
+    ///
+    /// Switching it off removes what is stored, so a later "on" starts from what the window shows
+    /// then. Nothing on screen changes either way.
+    fn remember_section(&self, cx: &Context<Self>) -> impl IntoElement {
+        let on = remembers(&self.backend.read(cx).layout);
+        let view = cx.entity();
+        popup_frame("screener-settings-remember").child(
+            div()
+                .id("screener-remember-tip")
+                .tooltip(text_tooltip(
+                    t!(
+                        "screener.remember_selection_tip",
+                        tab = ScreenerTab::Coin.caption()
+                    )
+                    .to_string(),
+                ))
+                .child(
+                    MoonCheckbox::new("screener-remember-selection")
+                        .label(t!("screener.remember_selection").to_string())
+                        .checked(on)
+                        .on_change(move |on: &bool, _window, app| {
+                            let on = *on;
+                            view.update(app, |this, cx| {
+                                this.edit_settings(|layout| set_remembers(layout, on), cx);
+                                if !on {
+                                    this.backend.update(cx, |b, _| b.screener_answers = None);
+                                }
+                            });
+                        }),
+                ),
+        )
     }
 
     /// What a click on a coin opens, and the exchange list one of the answers needs.

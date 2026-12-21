@@ -256,7 +256,7 @@ from its card: the terminal makes the new key and keeps the old one until the co
 no data until it is shown; the gear beside the tabs holds the window's settings, the first being
 what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
-the cores of the clicked core's group. The Coin tab is the market table: deltas in Moonbot ranges,
+the cores of the clicked core's group. The Coins tab is the market table: deltas in Moonbot ranges,
 the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each
@@ -270,10 +270,11 @@ market kinds of that exchange, read from the arbitrage stream and the catalogs o
 cores, with `…` for the first minute after a core connects, while the answer is still on its
 way; the footer's Filters menu holds the Type and Listed multi-select lists and the auto-figures
 choice as three sections, its button reading "Filters: N" while N of them narrow the table and its
-tooltip naming each one's value, all for the session only — unless "Remember selection" in the
-column menu (off by default, the switch itself remembered) hands the footer's sources, Type,
-Listed, Market, Vol. and auto-figures filter to the next Screener window of the same run, never
-across a restart; the Market and Vol. boxes name themselves by placeholder and tooltip, the coin
+tooltip naming each one's value, all for that window only — unless "Remember selection" in the gear
+(off by default) keeps the footer's sources, Type, Listed, Market, Vol. and auto-figures filter for
+the next window and across a restart; a ticked core that is away keeps its tick, and the table says
+so when none of the ticked ones is there; the answers of a finished Calculate go only to the next
+window of the same run; the Market and Vol. boxes name themselves by placeholder and tooltip, the coin
 count ellipsizes first in a narrow window, and the window goes as narrow as the footer measured
 at open — about 640–780 px by language — rather than a fixed 900, with the columns stretched to
 whatever width it has; Default view in the column menu restores the shipped columns, sort and

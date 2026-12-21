@@ -61,6 +61,25 @@ const SCAN_CHOICES: [ScanChoice; 5] = [
 ];
 
 impl ScanChoice {
+    /// What the layout stores for this choice, `None` for no filter.
+    pub(super) fn key(self) -> Option<&'static str> {
+        match self {
+            Self::Any => None,
+            Self::Squeeze => Some("squeeze"),
+            Self::Approach => Some("approach"),
+            Self::Breakout => Some("breakout"),
+            Self::FalseBreak => Some("false_break"),
+        }
+    }
+
+    /// The choice a stored key names; no filter for none, and for one this build does not have.
+    pub(super) fn from_key(key: Option<&str>) -> Self {
+        SCAN_CHOICES
+            .into_iter()
+            .find(|choice| choice.key() == key)
+            .unwrap_or(Self::Any)
+    }
+
     /// The scan's filter for this choice; `approach_pct` is what the box holds
     /// ([`approach_pct`]).
     pub(super) fn filter(self, approach_pct: f32) -> ScanFilter {
@@ -184,11 +203,13 @@ impl ScreenerView {
         }
         self.scan_choice = choice;
         self.filter_cached(cx);
+        self.remember(cx);
         cx.notify();
     }
 
     /// The approach box changed: only the approach choice reads it.
     pub(super) fn scan_pct_changed(&mut self, cx: &mut Context<Self>) {
+        self.remember(cx);
         if self.scan_choice == ScanChoice::Approach {
             self.filter_cached(cx);
             cx.notify();

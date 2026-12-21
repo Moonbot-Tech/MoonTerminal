@@ -28,7 +28,7 @@ const HEADER_H: f32 = 32.0;
 /// The singleton Screener window: the tabs and the settings popup.
 pub(super) struct ScreenerWindow {
     pub(super) backend: Entity<Backend>,
-    deck: TabDeck,
+    pub(super) deck: TabDeck,
     /// Whether the gear's popup is up.
     pub(super) settings_open: bool,
 }

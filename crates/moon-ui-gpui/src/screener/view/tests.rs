@@ -169,6 +169,56 @@ fn a_hidden_table_starts_no_rebuild() {
     );
 }
 
+/// Every control of the bottom bar must keep the bar after it changed, or its last state is lost
+/// with a crash. A source contract, like the ones above.
+#[test]
+fn every_bottom_bar_control_remembers_its_change() {
+    let view = include_str!("../view.rs");
+    let scan = include_str!("scan.rs");
+    for (source, control) in [
+        (view, "cx.subscribe(input,"),
+        (view, "fn after_core_selection_change("),
+        (view, "fn toggle_type("),
+        (view, "fn toggle_listed("),
+        (view, "fn restore_default_view("),
+        (view, "fn settings_changed("),
+        (scan, "fn set_scan_choice("),
+        (scan, "fn scan_pct_changed("),
+    ] {
+        let body = source.split_once(control).expect(control).1;
+        let body = body.split_once("\n    }").unwrap().0;
+        assert!(body.contains("remember(cx);"), "{control}");
+    }
+}
+
+/// A core that is only away keeps its tick: at start-up no core has named its exchange yet, and
+/// dropping the ticks then would open the table on every core and store that. A core of another
+/// kind loses its tick as before.
+#[test]
+fn a_tick_is_dropped_only_for_a_core_known_to_be_of_another_kind() {
+    use moon_core::venue::{CoreVenue, MarketKind};
+
+    let venues = [
+        (1, CoreVenue::identify(4, "", None)),
+        (2, CoreVenue::identify(3, "", None)),
+    ]
+    .into();
+    let ticked: HashSet<u64> = [1, 2, 3].into();
+
+    let mut starting = ticked.clone();
+    let futures: HashSet<_> = [Some(MarketKind::Futures)].into();
+    super::drop_other_kinds(&mut starting, &futures, &std::collections::HashMap::new());
+    assert_eq!(starting, ticked);
+
+    let mut connected = ticked.clone();
+    super::drop_other_kinds(&mut connected, &futures, &venues);
+    assert_eq!(connected, [1, 3].into());
+
+    let mut every_kind = ticked.clone();
+    super::drop_other_kinds(&mut every_kind, &HashSet::new(), &venues);
+    assert_eq!(every_kind, ticked);
+}
+
 /// The view constructor saves the result of the one-time layout migration.
 #[test]
 fn the_column_migration_records_its_completion() {

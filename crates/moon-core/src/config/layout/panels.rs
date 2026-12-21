@@ -136,6 +136,39 @@ pub struct DockSplitSlot {
     pub sibling_size: f32,
 }
 
+/// The Screener's bottom bar as its "Remember selection" switch keeps it.
+///
+/// The words are OPAQUE stable keys owned by the Screener in `moon-ui-gpui`, which drops the ones
+/// it does not have. A field of the wrong type costs only itself. The answers of a Calculate press
+/// are not here: they describe the market of one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenerSelection {
+    /// Uids of the ticked cores; empty for every core. A core that is not there now keeps its place:
+    /// the list says what the trader ticked, not what is connected.
+    // wire-id-exempt: terminal-issued, never a core id — see `config::wire_id`.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub cores: Vec<u64>,
+    /// The ticked market kinds; empty for every kind.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub types: Vec<String>,
+    /// The ticked Listed answers; empty for every answer.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub listed: Vec<String>,
+    /// The Market box, a trailing space (exact ticker) included.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub coin: String,
+    /// The Vol. box. An empty text is "no floor"; `None` is the floor the window ships with.
+    #[serde(deserialize_with = "de_lenient")]
+    pub vol: Option<String>,
+    /// The auto-figures filter; `None` for no filter.
+    #[serde(deserialize_with = "de_lenient")]
+    pub figures: Option<String>,
+    /// The approach distance box beside that filter.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub approach: String,
+}
+
 /// Header price-ticker source selection. The core is stored by stable server `uid`
 /// (survives configuration reordering), and the market by the core's canonical name.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

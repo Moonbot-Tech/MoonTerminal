@@ -471,9 +471,9 @@ struct Backend {
     assets_window: Option<WindowHandle<Root>>,
     /// Singleton Screener window covering all exchanges with provider deduplication.
     screener_window: Option<WindowHandle<Root>>,
-    /// The bottom bar a closed Screener window left, for the next one of this run; written only
-    /// while the column menu's "Remember selection" is on, never saved to disk.
-    screener_selection: Option<screener::ScreenerSelection>,
+    /// The answers of a finished Calculate press a closed Screener window left, for the next one of
+    /// this run; kept only while "Remember selection" is on, and never saved to disk.
+    screener_answers: Option<screener::KeptAnswers>,
     /// Singleton expert core-settings window, the full Moonbot settings dialog.
     ///
     /// One for the whole application, like every other tool window here: it addresses ONE core,

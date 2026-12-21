@@ -42,7 +42,8 @@ mod scan;
 
 pub(in crate::screener) use floor::min_window_size;
 
-pub(crate) use remember::ScreenerSelection;
+pub(crate) use remember::KeptAnswers;
+pub(in crate::screener) use remember::{remembers, set_remembers};
 
 /// `state` holding `text` with the cursor after it, as typing it would have left the box.
 ///
@@ -176,6 +177,7 @@ impl crate::controls::CoreComboHost for ScreenerView {
     /// one until the trailing one-second refresh.
     fn after_core_selection_change(&mut self, cx: &mut Context<Self>) {
         self.rebuild(cx);
+        self.remember(cx);
         cx.notify();
     }
 }
@@ -208,9 +210,6 @@ pub struct ScreenerView {
     /// The saved choice to list a multi-core scope one row per core
     /// (`layout.screener_rows_per_core`), mirrored here so a re-select reads no layout.
     rows_per_core: bool,
-    /// The saved "Remember selection" switch (`layout.screener_remember_selection`), mirrored here
-    /// for the release hook that hands the bottom bar to the next window (`remember`).
-    remember_selection: bool,
     /// Workspace scope marker over every live session, or `None` when the preset is unresolved.
     /// A resolved full scope still keeps a marker whose facts are empty. Screener is a group-less
     /// singleton with no `EffectiveCoreScope` of its own, so this is built with
@@ -226,6 +225,10 @@ pub struct ScreenerView {
     /// on screen": rows of a core the preset hides are in the publication too, and counting them
     /// would blame the filters for a visible core that simply has no data yet.
     has_displayed_rows: bool,
+    /// Whether cores are ticked in the selector and the table can show none of them now: they are
+    /// switched off, hidden by the preset, or have not named their exchange yet while the Type list
+    /// asks for one. The table says so instead of quietly showing the other cores.
+    picked_cores_away: bool,
     /// Whether the table is empty because the Listed list hides rows whose answer is still on
     /// its way; see `Prepared::hides_waiting_rows`.
     listed_waiting: bool,
@@ -236,15 +239,17 @@ pub struct ScreenerView {
     /// Sort key from `COLS` and descending/ascending direction.
     sort_key: String,
     sort_desc: bool,
-    /// Session-only core filter, never written to disk, as in Orders. Empty means every core.
+    /// The cores ticked in the selector. Empty means every core.
     ///
-    /// This field and the other bottom-bar controls marked session-only below are handed to the
-    /// next window of the same run while "Remember selection" is on (`remember`).
+    /// What the trader ticked, not what is there: a core that is away keeps its tick, and the rows
+    /// are filtered by the ticked cores that are present ([`Self::filter_cached`]). This and the
+    /// other bottom-bar controls below come back in the next window while "Remember selection" is
+    /// on (`remember`).
     sel_cores: HashSet<CoreId>,
-    /// Session-only: the market kinds ticked in the Type list. Empty means every kind; `None`
+    /// The market kinds ticked in the Type list. Empty means every kind; `None`
     /// among them is an exchange this build cannot name.
     type_sel: HashSet<Option<MarketKind>>,
-    /// Session-only: the answers ticked in the Listed list. Empty means every answer.
+    /// The answers ticked in the Listed list. Empty means every answer.
     listed_sel: HashSet<Listing>,
     /// Whether the exchange logos have been rasterized off the render path; the Exchange column
     /// draws captions alone until then.
@@ -265,7 +270,7 @@ pub struct ScreenerView {
     scan_book: Rc<super::auto_figures::ScanBook>,
     /// The run a press started; replacing it stops the old one at its next slice.
     scan_task: Option<Task<()>>,
-    /// Session-only: the auto-figures list's choice, and the approach distance box beside it.
+    /// The auto-figures list's choice, and the approach distance box beside it.
     scan_choice: scan::ScanChoice,
     scan_pct_input: Entity<MoonInputState>,
     /// Session-only: core and canonical market of the last coin opened on a chart FROM this
@@ -291,30 +296,15 @@ impl ScreenerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The bottom bar a previous window of this run left, when the switch asks for it.
-        let remember_selection = backend
-            .read(cx)
-            .layout
-            .screener_remember_selection
-            .unwrap_or(false);
-        let restored = remember_selection
-            .then(|| backend.read(cx).screener_selection.clone())
-            .flatten();
-        let coin_text = restored
-            .as_ref()
-            .map_or("", |r| r.coin.as_str())
-            .to_string();
-        let dvol_text = restored
-            .as_ref()
-            .map_or(DEFAULT_MIN_VOL, |r| r.dvol.as_str())
-            .to_string();
+        // The bottom bar as it was left, when "Remember selection" asks for it; the clean one otherwise.
+        let (bar, scan_book) = remember::opening(backend.read(cx));
         let coin_input = cx.new(|cx| {
             let state = MoonInputState::new(window, cx).placeholder(column_title("market"));
-            filled(state, coin_text, window, cx)
+            filled(state, bar.coin, window, cx)
         });
         let dvol_input = cx.new(|cx| {
             let state = MoonInputState::new(window, cx).placeholder(column_title("vol24"));
-            filled(state, dvol_text, window, cx)
+            filled(state, bar.dvol, window, cx)
         });
         for input in [&coin_input, &dvol_input] {
             cx.subscribe(input, |this: &mut Self, _, ev: &MoonInputEvent, cx| {
@@ -324,6 +314,7 @@ impl ScreenerView {
                 );
                 if matches!(ev, MoonInputEvent::Change) {
                     this.rebuild(cx);
+                    this.remember(cx);
                     cx.notify();
                 }
             })
@@ -332,13 +323,10 @@ impl ScreenerView {
 
         // Read by the approach choice of the auto-figures list alone, so a change re-selects the
         // published rows and starts no publication.
-        let scan_pct_text = restored
-            .as_ref()
-            .map_or(String::new(), |r| r.scan_pct.clone());
         let scan_pct_input = cx.new(|cx| {
             let state =
                 MoonInputState::new(window, cx).placeholder(scan::DEFAULT_APPROACH_PCT.to_string());
-            filled(state, scan_pct_text, window, cx)
+            filled(state, bar.scan_pct, window, cx)
         });
         cx.subscribe(
             &scan_pct_input,
@@ -450,33 +438,21 @@ impl ScreenerView {
         })
         .detach();
 
-        // Hand the bottom bar to the next window of this run. Read from the switch as it stands at
-        // close, so turning it off while the window is open keeps nothing.
-        cx.on_release(|this, app| {
-            if !this.remember_selection {
-                return;
-            }
-            let selection = this.selection(app);
-            this.backend
-                .update(app, |b, _| b.screener_selection = Some(selection));
-        })
-        .detach();
+        // The bottom bar is in the layout already, written as it changed. The answers of the last
+        // press are not, and go to the next window of this run.
+        cx.on_release(|this, app| this.keep_answers(app)).detach();
 
         let rows_per_core = backend
             .read(cx)
             .layout
             .screener_rows_per_core
             .unwrap_or(false);
-        let restored_scan = restored
-            .as_ref()
-            .map(|r| (r.scan_choice, r.scan_book.clone().unwrap_or_default()));
         let mut this = Self {
             backend,
             rows: Rc::new(Vec::new()),
             cores_shown: 0,
             grouped_scope: false,
             rows_per_core,
-            remember_selection,
             prepared: Default::default(),
             prepare_task: None,
             prepare_seq: 0,
@@ -488,28 +464,23 @@ impl ScreenerView {
             scope_marker: None,
             sessions_total: 0,
             has_displayed_rows: false,
+            picked_cores_away: false,
             listed_waiting: false,
             coin_input,
             dvol_input,
             sort_key: restored_sort.0,
             sort_desc: restored_sort.1,
-            sel_cores: restored
-                .as_ref()
-                .map_or_else(HashSet::new, |r| r.sel_cores.clone()),
-            type_sel: restored
-                .as_ref()
-                .map_or_else(HashSet::new, |r| r.type_sel.clone()),
-            listed_sel: restored.map_or_else(HashSet::new, |r| r.listed_sel),
+            sel_cores: bar.sel_cores,
+            type_sel: bar.type_sel,
+            listed_sel: bar.listed_sel,
             exchange_logos_ready: false,
             visible_cols,
             table_state,
             col_order_cache,
             refresh_task: None,
-            scan_book: restored_scan
-                .as_ref()
-                .map_or_else(Rc::default, |(_, book)| book.clone()),
+            scan_book,
             scan_task: None,
-            scan_choice: restored_scan.map_or(scan::ScanChoice::Any, |(choice, _)| choice),
+            scan_choice: bar.scan_choice,
             scan_pct_input,
             opened_mark: None,
             rows_scroll: MoonVirtualListScrollHandle::new(),
@@ -660,17 +631,9 @@ impl ScreenerView {
             .cores
             .iter()
             .any(|core| displayed.get(core).copied().flatten().is_some());
-        // A selected core the preset has since hidden, whose session is gone, or which the Type
-        // list no longer keeps in the table can be neither shown nor unticked: drop it. A
-        // selection emptied this way is every core again, which is what the single-choice
-        // selector did when its one core went away. The drop is not undone when the Type tick
-        // is removed, exactly as it is not when the preset shows the core again.
-        let type_sel = &self.type_sel;
-        self.sel_cores.retain(|core| {
-            displayed.get(core).copied().flatten().is_some()
-                && type_admits(type_sel, kind_of(venues.get(core)))
-        });
+        drop_other_kinds(&mut self.sel_cores, &self.type_sel, venues);
         displayed.retain(|&core, rank| rank.is_some() && self.source_admits(core, venues));
+        self.picked_cores_away = !self.sel_cores.is_empty() && displayed.is_empty();
         let allowed = self.prepared.ranks_for(&displayed);
         let grouped = grouped_scope(&displayed, self.rows_per_core);
         self.grouped_scope = grouped;
@@ -770,14 +733,14 @@ impl ScreenerView {
         cx.notify();
     }
 
-    /// Toggle one core in the session-only filter; `None` is the All row and clears it.
+    /// Toggle one core in the selector; `None` is the All row and clears it.
     fn toggle_core(&mut self, id: Option<CoreId>, cx: &mut Context<Self>) {
         if crate::controls::toggle_core_selection(&mut self.sel_cores, id) {
             self.after_core_selection_change(cx);
         }
     }
 
-    /// Toggle every displayed core of one exchange section in the session-only filter.
+    /// Toggle every displayed core of one exchange section in the selector.
     ///
     /// Ids the menu was rendered with are checked against the cores the selector lists NOW, so a
     /// section captured before a preset or kind change cannot select a core the table no longer
@@ -832,6 +795,7 @@ impl ScreenerView {
     fn toggle_type(&mut self, choice: Option<Option<MarketKind>>, cx: &mut Context<Self>) {
         toggle_choice(&mut self.type_sel, choice, TYPE_CHOICES.len());
         self.filter_cached(cx);
+        self.remember(cx);
         cx.notify();
     }
 
@@ -840,6 +804,7 @@ impl ScreenerView {
     fn toggle_listed(&mut self, choice: Option<Listing>, cx: &mut Context<Self>) {
         toggle_choice(&mut self.listed_sel, choice, LISTED_CHOICES.len());
         self.filter_cached(cx);
+        self.remember(cx);
         cx.notify();
     }
 
@@ -893,7 +858,8 @@ impl ScreenerView {
         self.resort_if_sort_hidden(cx);
     }
 
-    /// Restore the curated view in both the saved layout and the current window.
+    /// Restore the curated view in both the saved layout and the current window: columns, their
+    /// widths and order, the sort, and the Vol. box. The other filters stay as they are.
     fn restore_default_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = crate::persistence::table_persist::ctx_id("screener-table", true);
         self.backend.update(cx, |b, _| {
@@ -909,6 +875,8 @@ impl ScreenerView {
         self.col_order_cache.clear();
         self.dvol_input
             .update(cx, |state, cx| state.set_value(DEFAULT_MIN_VOL, window, cx));
+        // `set_value` reports no change, so the box is remembered here.
+        self.remember(cx);
         // The saved sort was written with the rest of the layout above.
         self.apply_sort((DEFAULT_SORT.0.to_string(), DEFAULT_SORT.1), false, cx);
     }
@@ -1043,6 +1011,8 @@ impl ScreenerView {
                 self.scope_marker.as_ref(),
                 if self.sessions_total == 0 {
                     t!("screener.empty").to_string()
+                } else if self.picked_cores_away {
+                    t!("screener.empty_cores_away", all = t!("screener.all_cores")).to_string()
                 } else if self.scope_prime.is_some() {
                     t!("common.loading").to_string()
                 } else if let Some(text) = self.scan_empty_text() {
@@ -1290,19 +1260,6 @@ impl ScreenerView {
                 rows_view.update(app, |t, cx| t.set_rows_per_core(!t.rows_per_core, cx));
             }),
         );
-        let remember_view = view.clone();
-        menu = menu.item(
-            MoonMenuItem::with_key(
-                "col-remember-selection",
-                t!("screener.remember_selection").to_string(),
-            )
-            .checked(self.remember_selection)
-            .on_click(move |_, _, app| {
-                remember_view.update(app, |t, cx| {
-                    t.set_remember_selection(!t.remember_selection, cx)
-                });
-            }),
-        );
         menu = menu.item(MoonMenuItem::separator());
         // The All item enables every column or, when already checked, leaves only the first.
         let all_on = COLS.iter().all(|c| self.visible_cols.contains(c.0));
@@ -1467,6 +1424,11 @@ impl super::tabs::ScreenerPage for ScreenerView {
             self.scope_prime = None;
         }
     }
+
+    /// "Remember selection" may just have been switched on: keep the bar as it stands.
+    fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        self.remember(cx);
+    }
 }
 
 impl EventEmitter<()> for ScreenerView {}
@@ -1490,6 +1452,23 @@ impl Render for ScreenerView {
             .child(self.table(cx))
             .child(self.bottom_bar(p, cx))
     }
+}
+
+/// Untick the cores the Type list takes out of the selector, where they could not be unticked.
+///
+/// The drop is not undone when the Type tick is removed. Only a core that has NAMED its exchange can
+/// be of another kind: one still connecting, switched off, deleted or hidden by the preset is away,
+/// and keeps its tick for its return.
+fn drop_other_kinds(
+    ticked: &mut HashSet<CoreId>,
+    type_sel: &HashSet<Option<MarketKind>>,
+    venues: &HashMap<CoreId, CoreVenue>,
+) {
+    ticked.retain(|core| {
+        venues
+            .get(core)
+            .is_none_or(|venue| type_admits(type_sel, kind_of(Some(venue))))
+    });
 }
 
 /// Whether the Type list lets a market kind through: every kind while nothing is ticked.

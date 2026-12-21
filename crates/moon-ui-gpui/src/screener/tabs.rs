@@ -24,6 +24,10 @@ pub(super) trait ScreenerPage: Focusable + Render {
     /// A hidden page must stop everything it runs for the eye — refreshes, timers, requests — and a
     /// shown one must catch up at once. A page is built shown and gets no notice for that.
     fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>);
+
+    /// A setting of the window's gear changed. Told to hidden pages too; a page that reads its
+    /// settings as it acts has nothing to do.
+    fn settings_changed(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// One tab of the Screener window.
@@ -103,6 +107,7 @@ pub(super) struct TabPage {
     /// Where the keyboard goes when the tab is chosen.
     pub(super) focus: FocusHandle,
     set_shown: Box<dyn Fn(bool, &mut App)>,
+    settings_changed: Box<dyn Fn(&mut App)>,
 }
 
 impl TabPage {
@@ -111,8 +116,12 @@ impl TabPage {
         Self {
             focus: page.focus_handle(cx),
             view: page.clone().into(),
-            set_shown: Box::new(move |shown, cx| {
-                page.update(cx, |page, cx| page.set_shown(shown, cx));
+            set_shown: Box::new({
+                let page = page.clone();
+                move |shown, cx| page.update(cx, |page, cx| page.set_shown(shown, cx))
+            }),
+            settings_changed: Box::new(move |cx| {
+                page.update(cx, |page, cx| page.settings_changed(cx));
             }),
         }
     }
@@ -143,6 +152,14 @@ impl TabDeck {
     /// The page on screen.
     pub(super) fn page(&self) -> &TabPage {
         &self.page
+    }
+
+    /// Tell every page built so far that a setting of the window changed.
+    pub(super) fn settings_changed(&self, cx: &mut App) {
+        (self.page.settings_changed)(cx);
+        for page in self.hidden.values() {
+            (page.settings_changed)(cx);
+        }
     }
 
     /// Put `tab` on screen: hide the page there now, then show the kept page or build the first.
