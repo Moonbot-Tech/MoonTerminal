@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{Context, Window};
-use moon_core::config::presets::{PresetNode, PresetTopology};
+use moon_core::config::presets::{PresetMode, PresetNode, PresetTopology};
 use moon_ui::{DockArea, DockItem, PanelState, PanelView};
 
 use super::*;
@@ -135,8 +135,7 @@ impl SectionGlue for ManualDock {
 
     /// The structural dump adds active tabs to the otherwise name-only topology.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        let dump = cx.shell.dock.read(cx.app).dump(cx.app);
-        serde_json::to_value(topology::raw(&dump, cx.extent())).ok()
+        cx.capture_dock(PresetMode::Manual)
     }
 
     /// Hidden panels remain owned by this Shell until the user returns.

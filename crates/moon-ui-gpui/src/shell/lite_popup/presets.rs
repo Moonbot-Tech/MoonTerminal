@@ -149,13 +149,7 @@ pub(crate) fn active_name(b: &Backend, group: &str) -> String {
     if id == mine(mode) {
         return t!("presets.name.mine").to_string();
     }
-    builtin::find(mode, &id)
-        .or_else(|| {
-            b.presets
-                .users
-                .iter()
-                .find(|p| p.id == id && p.mode == mode)
-        })
+    crate::shell::presets::definition(&b.presets, mode, &id)
         .map(|p| label(&p.name))
         .unwrap_or_else(|| t!("presets.title").to_string())
 }

@@ -6,6 +6,138 @@ use moon_core::config::presets::{
     BUILTIN_LITE, PresetId, PresetMode, PresetName, PresetState, Sections,
 };
 
+/// Exercise the same installation and dump that supply the picker and Save As.
+fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
+    use crate::persistence::dock_persist::DOCK_VERSION;
+    use gpui::{AppContext, IntoElement, div, px, size};
+    use moon_ui::{DockArea, MoonDockPanel, PanelView};
+    use std::rc::Rc;
+
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        )
+    });
+    let mut area = None;
+    let window = cx.open_window(size(px(1280.), px(720.)), |window, cx| {
+        let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));
+        area = Some(dock.clone());
+        moon_ui::Root::new(dock, window, cx)
+    });
+    let area = area.expect("dock");
+    cx.update_window(window.into(), |_, window, cx| {
+        let preset = super::factory(PresetMode::Manual, &PresetId::builtin("style_moonbot"));
+        let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
+        assert!(
+            super::manual_dock::available(&mut tree, &[], false)
+                .skipped
+                .is_empty()
+        );
+        let mut hidden: Vec<Rc<dyn PanelView>> = tree
+            .panel_names()
+            .into_iter()
+            .map(|name| {
+                Rc::new(MoonDockPanel::new(name.clone(), name, |_, _| {
+                    div().into_any_element()
+                })) as Rc<dyn PanelView>
+            })
+            .collect();
+        area.update(cx, |dock, app| {
+            assert!(super::manual_dock::install(
+                dock,
+                app,
+                window,
+                &tree,
+                [1280., 720.],
+                &mut hidden,
+                |_| panic!("missing stand-in")
+            ));
+            dock.dump(app)
+        })
+    })
+    .expect("window")
+}
+
+/// Capture against the selected definition, including a previously saved user copy.
+fn capture_dock(dump: &moon_ui::DockAreaState, state: &PresetState) -> Sections {
+    let tree = crate::shell::presets::topology::snapshot(
+        dump,
+        [1280., 720.],
+        state,
+        "GROUP_A",
+        PresetMode::Manual,
+        &[],
+    );
+    Sections::from([("manual_dock".into(), serde_json::json!(tree))])
+}
+
+/// Follow the chart column in the serialized preset, including its split sizes.
+fn chart_slots(sections: &Sections) -> &serde_json::Value {
+    let mut node = &sections["manual_dock"]["center"];
+    for i in [1, 0, 0] {
+        node = &node["children"][i][0];
+    }
+    &node["children"]
+}
+
+/// A fresh installation is clean, while a move or a closed panel still enables Reset.
+#[gpui::test]
+fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let dump = moonbot_dock(cx);
+    let id = PresetId::builtin("style_moonbot");
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = id.clone();
+    let mut edited = |dock: &moon_ui::DockAreaState| {
+        state.remember("GROUP_A", &id, capture_dock(dock, &state));
+        rows(&state, "GROUP_A", PresetMode::Manual, [1280., 720.], &[])
+            .into_iter()
+            .find(|row| row.active)
+            .expect("active preset")
+            .edited
+    };
+    assert!(!edited(&dump));
+    let mut moved = dump.clone();
+    moved.center.children[1].children[0].children[0]
+        .children
+        .swap(0, 1);
+    assert!(edited(&moved));
+    let mut closed = dump.clone();
+    closed.center.children[1].children[1].children.pop();
+    assert!(edited(&closed));
+    assert!(!edited(&dump));
+    let moved = capture_dock(&moved, &state);
+    let slots = chart_slots(&moved);
+    assert_eq!(slots[1][0]["name"], "DetectsStrip");
+    for i in [0, 1] {
+        assert!(slots[i][0].get("fixed_px").is_none());
+        assert!(slots[i][0].get("bare").is_none());
+    }
+}
+
+/// The saved definition and subsequent captures from it retain the strip's presentation.
+#[gpui::test]
+fn moonbot_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::presets::{parse_preset, to_json, user};
+    let dump = moonbot_dock(cx);
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
+    let saved =
+        user::snapshot("Copy", PresetMode::Manual, capture_dock(&dump, &state)).expect("snapshot");
+    let copy = parse_preset(&to_json(&saved)).expect("saved preset");
+    let node = &chart_slots(&copy.sections)[0][0];
+    assert_eq!(node["name"], "DetectsStrip");
+    assert_eq!(node["fixed_px"], 28.0);
+    assert_eq!(node["bare"], true);
+    state.group_mut("GROUP_A").active_manual = copy.id.clone();
+    state.users.push(copy);
+    assert_eq!(capture_dock(&dump, &state), saved.sections);
+}
+
 /// Layout invalidation must repaint once without swallowing a click on the visible row.
 #[test]
 fn picker_regression_click_survives_eviction_but_not_catalogue_changes() {

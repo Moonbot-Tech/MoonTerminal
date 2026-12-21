@@ -1,6 +1,6 @@
 //! Auto presets carry the shared topology and the requested active tabs.
 
-use moon_core::config::presets::{PresetNode, PresetTopology};
+use moon_core::config::presets::{PresetMode, PresetNode, PresetTopology};
 
 use super::*;
 use crate::shell::presets::topology;
@@ -33,8 +33,7 @@ impl SectionGlue for AutoDock {
 
     /// Include the live tab choices that the shared name-only authority omits.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        let dump = cx.shell.dock.read(cx.app).dump(cx.app);
-        serde_json::to_value(topology::raw(&dump, cx.extent())).ok()
+        cx.capture_dock(PresetMode::Auto)
     }
 
     /// Install through the user-driven authority and reconcile the initiating window.

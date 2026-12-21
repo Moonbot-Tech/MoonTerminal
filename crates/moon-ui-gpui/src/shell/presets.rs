@@ -11,7 +11,9 @@ use std::rc::{Rc, Weak};
 
 use gpui::{Context, Window};
 use moon_core::config::WorkspaceMode;
-use moon_core::config::presets::{CODECS, PresetId, PresetMode, PresetState, Sections, codec};
+use moon_core::config::presets::{
+    CODECS, Preset, PresetId, PresetMode, PresetState, Sections, codec,
+};
 
 pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_policies};
@@ -62,6 +64,16 @@ pub(crate) struct PresetCx<'a, 'app> {
     skipped: Vec<String>,
 }
 
+/// Read the definition itself, since remembered captures can predate panel options.
+pub(super) fn definition<'a>(
+    state: &'a PresetState,
+    mode: PresetMode,
+    id: &PresetId,
+) -> Option<&'a Preset> {
+    crate::presets::builtin::find(mode, id)
+        .or_else(|| state.users.iter().find(|p| p.mode == mode && &p.id == id))
+}
+
 /// Codec defaults are used until a shipped file or personal baseline supplies the section.
 pub(super) fn factory(mode: PresetMode, id: &PresetId) -> Sections {
     if let Some(definition) = crate::presets::builtin::find(mode, id) {
@@ -100,6 +112,20 @@ impl PresetCx<'_, '_> {
             .filter(|(owner, _)| owner == &self.group)
             .map(|(_, name)| name.clone())
             .collect()
+    }
+
+    /// Both workspace modes save the live dock with its active tabs and preset-only options.
+    fn capture_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
+        let dump = self.shell.dock.read(self.app).dump(self.app);
+        serde_json::to_value(topology::snapshot(
+            &dump,
+            self.extent(),
+            &self.shell.backend.read(self.app).presets,
+            &self.group,
+            mode,
+            &self.detached(),
+        ))
+        .ok()
     }
 
     /// Capture the departing mode before any layout changes.

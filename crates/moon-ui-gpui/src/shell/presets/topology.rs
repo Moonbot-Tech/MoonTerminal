@@ -1,7 +1,7 @@
 //! Convert dock-local pixels to portable fractions at each split's own depth.
 
 use moon_core::config::presets::{
-    Axis, PresetNode as Node, PresetTopology, frac_from_px, px_from_frac,
+    Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology, frac_from_px, px_from_frac,
 };
 use moon_ui::{
     DockAreaState, DockTopologyByName, DockTopologyNode as Live, DockTopologySide, PanelInfo,
@@ -78,6 +78,74 @@ pub(super) fn raw(state: &DockAreaState, extent: Extent) -> PresetTopology {
     };
     scale(&mut tree, extent, true);
     tree
+}
+
+/// Capture the active layout for the preset picker and Save As.
+pub(in crate::shell) fn snapshot(
+    dump: &DockAreaState,
+    extent: Extent,
+    state: &PresetState,
+    group: &str,
+    mode: PresetMode,
+    detached: &[String],
+) -> PresetTopology {
+    let mut tree = raw(dump, extent);
+    let id = state.active(group, mode);
+    let key = match mode {
+        PresetMode::Manual => "manual_dock",
+        PresetMode::Auto => "auto_dock",
+    };
+    if let Some(value) = super::definition(state, mode, &id).and_then(|p| p.sections.get(key))
+        && let Ok(mut base) = serde_json::from_value::<PresetTopology>(value.clone())
+    {
+        // Match against the same slots that survived installation in this window.
+        super::sections::manual_dock::available(&mut base, detached, mode == PresetMode::Auto);
+        inherit_options(&mut tree.center, &base.center);
+        for (live, saved) in [
+            (&mut tree.left, &base.left),
+            (&mut tree.right, &base.right),
+            (&mut tree.bottom, &base.bottom),
+        ] {
+            if let (Some((live, _)), Some((saved, _))) = (live, saved) {
+                inherit_options(live, saved);
+            }
+        }
+    }
+    tree
+}
+
+/// MoonUI omits fixed height and header overrides. Only the same panel at the same
+/// split path may recover them, leaving all live sizes and tab choices intact.
+fn inherit_options(live: &mut Node, saved: &Node) {
+    match (live, saved) {
+        (
+            Node::Panel {
+                name,
+                fixed_px,
+                bare,
+            },
+            Node::Panel {
+                name: original,
+                fixed_px: height,
+                bare: headerless,
+            },
+        ) if name == original && fixed_px.is_none() && !*bare => {
+            *fixed_px = *height;
+            *bare = *headerless;
+        }
+        (
+            Node::Split { axis, children },
+            Node::Split {
+                axis: original,
+                children: slots,
+            },
+        ) if axis == original => {
+            for ((child, _), (slot, _)) in children.iter_mut().zip(slots) {
+                inherit_options(child, slot);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Compare only layout and active tabs. A fixed reference size keeps the signature
