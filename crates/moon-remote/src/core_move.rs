@@ -236,6 +236,9 @@ pub struct ServerCheck {
     pub ufw_active: bool,
     /// What the core's outgoing address can be chosen from.
     pub egress: crate::egress::EgressOptions,
+    /// The machine is a Vultr instance: a new install can pin its address statically
+    /// ([`crate::vultr_ipv4`]).
+    pub vultr: bool,
 }
 
 impl ServerCheck {
@@ -258,6 +261,7 @@ impl ServerCheck {
             mem_available_mb: number("CHECK_MEM_AVAILABLE_MB"),
             ufw_active: script::value(text, "CHECK_UFW") == Some("active"),
             egress: crate::egress::EgressOptions::parse(text),
+            vultr: script::value(text, "CHECK_VULTR") == Some("1"),
         }
     }
 }

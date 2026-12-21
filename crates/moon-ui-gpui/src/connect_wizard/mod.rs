@@ -135,6 +135,10 @@ pub(crate) struct ConnectWizardView {
     egress: Entity<MoonSelectState<Option<std::net::Ipv4Addr>>>,
     /// The values the egress select was last filled with, to refill it only when a check differs.
     egress_offered: Vec<Option<std::net::Ipv4Addr>>,
+    /// The check step's choice to pin a Vultr server's address statically; ticked from the start,
+    /// since without it a reboot during a Vultr DHCP outage leaves the server with no network.
+    /// Offered, and sent, only where the check found Vultr.
+    static_ipv4: bool,
     api_key: Entity<MoonInputState>,
     api_secret: Entity<MoonInputState>,
     rsa_bundle: Entity<MoonTextAreaState>,
@@ -203,6 +207,7 @@ impl ConnectWizardView {
             exchange,
             egress,
             egress_offered: Vec::new(),
+            static_ipv4: true,
             api_key: input(false, window, cx),
             api_secret: input(true, window, cx),
             rsa_bundle: cx.new(|cx| MoonTextAreaState::new(window, cx).multi_line(true).rows(4)),
@@ -552,7 +557,19 @@ impl ConnectWizardView {
             return;
         }
         let egress = self.egress.read(cx).selected_value().copied().flatten();
-        self.command(NewCommand::Install { egress }, cx);
+        // Only where the check screen offered the tick: elsewhere the user never saw it.
+        let vultr =
+            self.backend.read(cx).core_new.as_ref().is_some_and(
+                |job| matches!(&job.phase, NewPhase::Checked { check } if check.vultr),
+            );
+        let static_ipv4 = vultr && self.static_ipv4;
+        self.command(
+            NewCommand::Install {
+                egress,
+                static_ipv4,
+            },
+            cx,
+        );
         self.ai_go(Some(After::Install), cx);
     }
 
