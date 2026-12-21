@@ -36,6 +36,7 @@ pub use trade_marks::{build_trade_geometry, normalize_chart_graphics};
 pub mod hvol;
 pub mod ladder;
 pub mod live_clock;
+pub mod mini_chart;
 pub mod side_volume;
 pub mod tick_volume;
 pub mod view;

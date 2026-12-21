@@ -39,6 +39,7 @@ mod gpu_cli;
 mod hotkeys;
 mod load_state;
 mod media;
+mod mini_chart;
 mod panels;
 mod persistence;
 mod pulse;
