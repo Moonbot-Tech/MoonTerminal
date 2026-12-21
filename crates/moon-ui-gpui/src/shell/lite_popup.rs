@@ -110,6 +110,50 @@ fn controls_heading(
         )
 }
 
+/// Keep expansion local to this popup. A wrapping heading needs its natural height
+/// and a single keyboard target spanning the disclosure, label and count.
+fn controls_section(
+    name: String,
+    cfg: &moon_core::config::LiteCfg,
+    p: MoonPalette,
+    window: &mut Window,
+    cx: &mut App,
+    sections: impl IntoIterator<Item = impl IntoElement>,
+) -> Div {
+    let state = window.use_keyed_state("preset-controls-open", cx, |_, _| false);
+    let expanded = *state.read(cx);
+    let toggle = move |window: &mut Window, app: &mut App| {
+        state.update(app, |open, _| *open = !*open);
+        window.refresh();
+    };
+    let keyboard = toggle.clone();
+    let heading = h_flex()
+        .id("preset-controls-toggle")
+        .debug_selector(|| "preset-controls-heading".into())
+        .w_full().flex_none().items_center()
+        .gap(design::ui_px(cx, 6.))
+        .py(design::ui_px(cx, 4.))
+        .tab_index(0)
+        .cursor_pointer()
+        .hover(move |el| el.bg(rgb(p.panel_high)))
+        .focus(move |el| el.bg(rgb(p.panel_high)))
+        .on_key_down(move |event, window, app| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                app.stop_propagation();
+                keyboard(window, app);
+            }
+        })
+        .on_click(move |_, window, app| toggle(window, app))
+        .child(moon_ui::MoonDisclosure::glyph(expanded))
+        .child(div().min_w_0().flex_1().child(controls_heading(name, cfg, p, cx)));
+    v_flex()
+        .flex_none()
+        .w_full()
+        .gap(design::ui_px(cx, 6.))
+        .child(heading)
+        .when(expanded, |body| body.children(sections))
+}
+
 /// Vertical padding of a row around its tallest cell, UI-scaled units.
 const ROW_PAD_Y: f32 = 3.0;
 
@@ -226,14 +270,7 @@ impl Shell {
                     )),
             )
             .child(picker)
-            .child(
-                v_flex()
-                    .flex_none()
-                    .w_full()
-                    .gap(design::ui_px(cx, 6.))
-                    .child(controls_heading(name, &cfg, p, cx))
-                    .children(sections),
-            )
+            .child(controls_section(name, &cfg, p, window, cx, sections))
             .into_any_element()
     }
 
