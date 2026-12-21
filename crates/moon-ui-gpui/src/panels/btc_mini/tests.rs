@@ -85,20 +85,6 @@ fn retain_lifecycle_switch_none_and_drop() {
     assert_eq!(held.take(), None);
 }
 
-/// A tight price range still spans the drawable height: the line scales to what it observed.
-#[test]
-fn tight_range_line_fills_height() {
-    let prices: Vec<f32> = (0..100).map(|k| 97_000.0 + (k % 7) as f32 * 0.5).collect();
-    let h = 60.0;
-    let pts = crate::panels::price_line::line_points(&prices, 240.0, h);
-    let ys: Vec<f32> = pts.iter().map(|p| p.1).collect();
-    let top = ys.iter().copied().fold(f32::INFINITY, f32::min);
-    let bottom = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let pad = h * 0.18;
-    assert!((top - pad).abs() < 0.5, "top {top}");
-    assert!((bottom - (h - pad)).abs() < 0.5, "bottom {bottom}");
-}
-
 /// At 240 px the one-line caption fits with a large BTC price and wide deltas, in every language
 /// and both themes; the no-BTC sentence is localized.
 #[gpui::test]

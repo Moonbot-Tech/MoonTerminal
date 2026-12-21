@@ -58,7 +58,8 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
     let area = area.expect("dock");
     let dump = cx
         .update_window(window.into(), |_, window, cx| {
-            let preset = super::factory(PresetMode::Manual, &PresetId::builtin("style_moonbot"));
+            let id = PresetId::builtin("style_moonbot");
+            let preset = super::factory(PresetMode::Manual, &id);
             let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
             assert!(
                 super::manual_dock::available(&mut tree, &[], false)
@@ -70,12 +71,17 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
                 .into_iter()
                 .map(|name| {
                     let selector = name.clone();
-                    Rc::new(MoonDockPanel::new(name.clone(), name, move |_, _| {
-                        div()
-                            .size_full()
-                            .debug_selector(|| selector.clone())
-                            .into_any_element()
-                    })) as Rc<dyn PanelView>
+                    let header =
+                        name == "BtcMini" && crate::panels::BtcMiniPanel::standalone_header(&id);
+                    Rc::new(
+                        MoonDockPanel::new(name.clone(), name, move |_, _| {
+                            div()
+                                .size_full()
+                                .debug_selector(|| selector.clone())
+                                .into_any_element()
+                        })
+                        .show_dock_header(header),
+                    ) as Rc<dyn PanelView>
                 })
                 .collect();
             area.update(cx, |dock, app| {

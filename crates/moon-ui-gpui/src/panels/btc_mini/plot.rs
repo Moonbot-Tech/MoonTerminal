@@ -181,3 +181,6 @@ pub(super) fn chart(line: Rc<Line>, tick: Option<f64>, color: u32, cx: &App) -> 
     )
     .child(axis)
 }
+
+#[cfg(test)]
+mod tests;
