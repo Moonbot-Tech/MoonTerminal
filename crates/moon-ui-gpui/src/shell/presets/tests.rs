@@ -25,9 +25,13 @@ use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
     let group = "GROUP_A";
     let mut layout = WindowLayout::default();
-    layout.groups.insert(group.into(), serde_json::from_value(json!({
-        "x": 0, "y": 0, "w": 1600, "h": 1200
-    })).expect("window"));
+    layout.groups.insert(
+        group.into(),
+        serde_json::from_value(json!({
+            "x": 0, "y": 0, "w": 1600, "h": 1200
+        }))
+        .expect("window"),
+    );
     let extent = [1500., 1080.];
     let columns = json!({
         "orders": {"order":["core", "side"], "visible":["core"]},
@@ -37,12 +41,14 @@ fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
     live["orders"]["visible"] = json!([]);
     live["report"]["visible"] = json!([]);
     live["report"]["order"] = json!(["buydate", "coin"]);
-    let dock = |active: Option<&str>, height: f32| json!({"center":{
-        "kind":"split", "axis":"vertical", "children":[
-            [{"kind":"tabs", "panels":["ChartTabs","Report"], "active":active},null],
-            [{"kind":"panel","name":"Orders"}, 240.0_f32 / height]
-        ]
-    }});
+    let dock = |active: Option<&str>, height: f32| {
+        json!({"center":{
+            "kind":"split", "axis":"vertical", "children":[
+                [{"kind":"tabs", "panels":["ChartTabs","Report"], "active":active},null],
+                [{"kind":"panel","name":"Orders"}, 240.0_f32 / height]
+            ]
+        }})
+    };
     let journal = json!({
         "active_auto": MINE_AUTO,
         "auto_baselines": {(MINE_AUTO): {"auto_dock":dock(None, 1200.)}},
@@ -56,17 +62,28 @@ fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
     });
     let (mut state, _, _) = boot_state(
         LoadResult::Loaded(serde_json::from_value(journal).expect("old profile")),
-        ProfileAge::Established, &[group.into()], &layout, &Default::default(), None,
+        ProfileAge::Established,
+        &[group.into()],
+        &layout,
+        &Default::default(),
+        None,
         &DetectViewFile::default(),
     );
     super::migration::measure_personal(&mut state, group, PresetMode::Auto, extent);
     for mode in [PresetMode::Auto, PresetMode::Manual] {
         let id = state.active(group, mode);
-        let edited = |s: &PresetState| s.edited_with(group, &id, |_| Sections::new(), |key, value| {
-            if key == "auto_dock" {
-                topology::effective(value, extent, &[], true);
-            }
-        });
+        let edited = |s: &PresetState| {
+            s.edited_with(
+                group,
+                &id,
+                |_| Sections::new(),
+                |key, value| {
+                    if key == "auto_dock" {
+                        topology::effective(value, extent, &[], true);
+                    }
+                },
+            )
+        };
         assert!(!edited(&state), "{mode:?} after reload");
         let mut captured = columns.clone();
         captured["report"]["order"] = live["report"]["order"].clone();
@@ -75,7 +92,10 @@ fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
         };
         remember(&mut state, captured.clone());
         assert!(!edited(&state), "{mode:?} after live capture");
-        for (field, value) in [("order", json!(["coin", "buydate"])), ("visible", json!(["coin"]))] {
+        for (field, value) in [
+            ("order", json!(["coin", "buydate"])),
+            ("visible", json!(["coin"])),
+        ] {
             let mut changed = captured.clone();
             changed["report"][field] = value;
             remember(&mut state, changed);
@@ -91,31 +111,50 @@ fn factory_revision_replaces_stale_docks_once_and_preserves_personal_layouts() {
     let mut state = PresetState::default();
     let mine = PresetId::from(MINE_MANUAL);
     let user = PresetId::user("custom");
-    let stale = Sections::from([("manual_dock".into(), json!({
-        "center":{"kind":"split","axis":"horizontal","children":[
-            [{"kind":"split","axis":"vertical","children":[
-                [{"kind":"panel","name":"DetectsStrip"},0.2],
-                [{"kind":"panel","name":"ChartTabs"},null]
-            ]},null],[{"kind":"panel","name":"ExchangeBooks"},0.3]
-        ]}
-    }))]);
+    let stale = Sections::from([(
+        "manual_dock".into(),
+        json!({
+            "center":{"kind":"split","axis":"horizontal","children":[
+                [{"kind":"split","axis":"vertical","children":[
+                    [{"kind":"panel","name":"DetectsStrip"},0.2],
+                    [{"kind":"panel","name":"ChartTabs"},null]
+                ]},null],[{"kind":"panel","name":"ExchangeBooks"},0.3]
+            ]}
+        }),
+    )]);
     let manual = PresetId::builtin("style_moonbot");
     state.group_mut(group).active_manual = manual.clone();
     let auto = PresetId::from(moon_core::config::presets::BUILTIN_FULL_AUTO);
     state.active_auto = auto.clone();
     for preset in crate::presets::builtin::BUILTINS.iter() {
-        state.group_mut(group).memory.insert(preset.id.clone(), stale.clone());
-        state.profile_memory.insert(preset.id.clone(), Sections::new());
+        state
+            .group_mut(group)
+            .memory
+            .insert(preset.id.clone(), stale.clone());
+        state
+            .profile_memory
+            .insert(preset.id.clone(), Sections::new());
     }
     for id in [&user, &mine] {
-        state.group_mut(group).memory.insert(id.clone(), stale.clone());
+        state
+            .group_mut(group)
+            .memory
+            .insert(id.clone(), stale.clone());
     }
     state.auto_memory.insert(auto.clone(), Sections::new());
     state.auto_memory.insert(MINE_AUTO.into(), Sections::new());
     let reload = |state: PresetState| {
         let journal = serde_json::from_value(json!(state)).expect("saved state");
-        boot_state(LoadResult::Loaded(journal), ProfileAge::Established, &[group.into()],
-            &WindowLayout::default(), &Default::default(), None, &DetectViewFile::default()).0
+        boot_state(
+            LoadResult::Loaded(journal),
+            ProfileAge::Established,
+            &[group.into()],
+            &WindowLayout::default(),
+            &Default::default(),
+            None,
+            &DetectViewFile::default(),
+        )
+        .0
     };
     let mut upgraded = reload(state);
     let entry = &upgraded.groups[group];
@@ -128,21 +167,34 @@ fn factory_revision_replaces_stale_docks_once_and_preserves_personal_layouts() {
     assert!(entry.pending_manual_apply && upgraded.pending_auto_apply);
     let mut dragged = super::factory(PresetMode::Manual, &manual);
     dragged.get_mut("manual_dock").expect("dock")["center"]["children"][0][1] = json!(0.42);
-    upgraded.group_mut(group).memory.insert(manual.clone(), dragged.clone());
+    upgraded
+        .group_mut(group)
+        .memory
+        .insert(manual.clone(), dragged.clone());
     assert_eq!(reload(upgraded).groups[group].memory[&manual], dragged);
 }
 
 /// Check the delivered dock geometry independently of the preset's representation.
 #[test]
 fn factory_manual_split_sizes_leave_room_for_the_chart() {
+    /// Collect resolved lengths from nested rows as well as root-level splits.
     fn inspect(node: &DockTopologyNode, sizes: &mut Vec<(String, f32)>) {
-        if let DockTopologyNode::Split { items, sizes: lengths, .. } = node {
+        if let DockTopologyNode::Split {
+            items,
+            sizes: lengths,
+            ..
+        } = node
+        {
             for (child, length) in items.iter().zip(lengths) {
                 if let Some(length) = length {
                     let name = match child {
                         DockTopologyNode::Panel { name } => name.as_str(),
-                        DockTopologyNode::Tabs { names } if names.iter().any(|n| n == "Orders") => "Orders",
-                        DockTopologyNode::Split { items, .. } if matches!(items.first(), Some(DockTopologyNode::Panel { name }) if name == "Coins") => "Coins",
+                        DockTopologyNode::Tabs { names } if names.iter().any(|n| n == "Orders") => {
+                            "Orders"
+                        }
+                        DockTopologyNode::Split { items, .. } if matches!(items.first(), Some(DockTopologyNode::Panel { name }) if name == "Coins") => {
+                            "Coins"
+                        }
                         _ => "",
                     };
                     sizes.push((name.to_owned(), *length));
@@ -151,13 +203,26 @@ fn factory_manual_split_sizes_leave_room_for_the_chart() {
             }
         }
     }
-    for preset in crate::presets::builtin::BUILTINS.iter().filter(|p| p.mode == PresetMode::Manual) {
+    for preset in crate::presets::builtin::BUILTINS
+        .iter()
+        .filter(|p| p.mode == PresetMode::Manual)
+    {
         let tree = serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
         let layout = topology::pixels(tree, [2090., 1300.]);
         let mut sizes = Vec::new();
         inspect(&layout.center, &mut sizes);
-        let dimension = |name: &str| sizes.iter().find(|(key, _)| key == name).expect("sized slot").1;
-        assert!((0.18..=0.22).contains(&(dimension("Orders") / 1300.)), "{}", preset.id.0);
+        let dimension = |name: &str| {
+            sizes
+                .iter()
+                .find(|(key, _)| key == name)
+                .expect("sized slot")
+                .1
+        };
+        assert!(
+            (0.18..=0.22).contains(&(dimension("Orders") / 1300.)),
+            "{}",
+            preset.id.0
+        );
         if layout.panel_names().iter().any(|n| n == "Coins") {
             assert!((dimension("Coins") - 340.).abs() <= 2.);
         }
@@ -994,7 +1059,11 @@ fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f3
             if let PresetNode::Panel {
                 fixed_px: Some(height),
                 ..
-            } | PresetNode::Split { fixed_px: Some(height), .. } = child
+            }
+            | PresetNode::Split {
+                fixed_px: Some(height),
+                ..
+            } = child
             {
                 assert_eq!(*size, Some(*height));
                 slot[index] = *height;
@@ -1210,7 +1279,7 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
         left[1].0,
         PresetNode::Panel {
             name: "BtcMini".into(),
-            fixed_px: Some(120.),
+            fixed_px: Some(152.),
             bare: false
         }
     );
@@ -1219,7 +1288,14 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
     let chart = split(&rows[1].0, Axis::Horizontal);
     assert_eq!(chart.len(), 2);
     assert_eq!(chart[0].0, panel("ChartTabs"));
-    assert_eq!(chart[1].0, PresetNode::Panel { name: "ExchangeBooks".into(), fixed_px: Some(398.), bare: false });
+    assert_eq!(
+        chart[1].0,
+        PresetNode::Panel {
+            name: "ExchangeBooks".into(),
+            fixed_px: Some(398.),
+            bare: false
+        }
+    );
     assert_eq!(rows[0].1, Some(0.0));
     assert_eq!(
         rows[0].0,

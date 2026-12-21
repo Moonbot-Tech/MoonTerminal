@@ -62,11 +62,6 @@ pub struct BtcMiniPanel {
 }
 
 impl BtcMiniPanel {
-    /// Only the compact built-in devotes the entire standalone slot to the labelled plot.
-    pub(crate) fn standalone_header(preset: &moon_core::config::presets::PresetId) -> bool {
-        preset.0 != "builtin.style_moonbot"
-    }
-
     /// Build the panel for one window group.
     pub fn new(
         backend: Entity<Backend>,
@@ -284,12 +279,9 @@ impl Panel for BtcMiniPanel {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    /// In the compact Moonbot layout the pair already identifies this standalone slot.
-    /// Keep the drag handle and panel controls in custom workspaces.
-    fn show_dock_header(&self, cx: &App) -> bool {
-        let backend = self.backend.read(cx);
-        let mode = backend.workspace_mode(&self.group).into();
-        Self::standalone_header(&backend.presets.active(&self.group, mode))
+    /// Keep a drag handle and the normal panel controls even in a single-panel slot.
+    fn show_dock_header(&self, _: &App) -> bool {
+        true
     }
     fn detachable(&self, _cx: &App) -> bool {
         true

@@ -34,7 +34,7 @@
                   {
                     "kind": "panel",
                     "name": "BtcMini",
-                    "fixed_px": 120
+                    "fixed_px": 152
                   },
                   0
                 ]
