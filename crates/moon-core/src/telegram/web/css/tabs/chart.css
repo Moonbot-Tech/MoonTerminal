@@ -19,7 +19,7 @@ body:has(.chart-screen:not([hidden])) {
     }
 }
 
-body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     position: fixed;
     inset: calc(var(--inset-top) + 4 * var(--chart-tap)) auto auto var(--inset-left);
     width: var(--chart-plot-width, calc(100% - var(--inset-left) - var(--inset-right)));
@@ -29,22 +29,49 @@ body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     z-index: 3;
 }
 
-body:has(.chart-screen.watch-only:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+body:has(.chart-screen.watch-only:not(.rows-aside, .no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     top: calc(var(--inset-top) + 2 * var(--chart-tap));
 }
 
-body:has(.chart-screen.rows-aside:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+/* Leave room for either action column, including the paired holds on a short phone. */
+body:has(.chart-screen.rows-aside:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     top: calc(var(--inset-top) + var(--chart-tap));
     left: calc(var(--inset-left) + var(--chart-side));
 }
 
-body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty) {
+/* Without a plot, keep the prompt and picker clear. Use the spare rail on short
+   screens, and the space directly above navigation on taller ones. */
+body:has(.chart-screen.no-market.rows-aside:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+    left: calc(var(--inset-left) + var(--sp-1));
+    right: auto;
+    bottom: calc(var(--inset-bottom) + 2 * var(--chart-tap) + var(--sp-1));
+    width: calc(var(--chart-side) - var(--sp-2));
+    max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 3 * var(--chart-tap) - var(--sp-2));
+}
+
+body:has(.chart-screen.no-market.rows-aside:not([hidden])) .cstack #fullscreen-status {
+    flex-shrink: 0;
+    padding: var(--sp-1);
+    max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 4 * var(--chart-tap) - var(--sp-4));
+    justify-content: safe center;
+}
+
+body:has(.chart-screen.no-market:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+    bottom: calc(var(--chart-nav) + var(--inset-bottom) + var(--sp-1));
+    max-height: 30dvh;
+}
+
+.chart-screen.no-market:not(.rows-aside) .chart-tab-body {
+    margin-bottom: var(--feedback-h, 0px);
+}
+
+body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty) {
     width: fit-content;
     color: var(--ink);
     overflow-wrap: anywhere;
 }
 
-body:has(.chart-screen:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack #fullscreen-status:not(:empty) {
+body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack #fullscreen-status:not(:empty) {
     color: var(--neg);
     border-color: currentColor;
 }

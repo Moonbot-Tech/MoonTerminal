@@ -2,6 +2,9 @@
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
+/* Lock the viewport. A scrolling body would take the sticky header away with it. */
+html:has(#sheet:not([hidden])) { overflow: hidden; }
+
 .sheet-backdrop {
     position: fixed;
     inset: 0;
@@ -147,4 +150,26 @@ body:has(#cmd-status:not(:empty)) #sheet:not([hidden], .side-nav .side-sheet) {
 
 .side-nav .side-sheet::before { display: none; }
 .side-nav .side-sheet .sheet-head { border-bottom: 1px solid var(--shell-line); }
-.side-nav .side-sheet .chart-actions { border-top: 1px solid var(--shell-line); }
+.side-nav .side-sheet .sheet-scroll {
+    flex: 1 1 0;
+    min-height: var(--tap);
+}
+.side-nav .sheet-scroll > .trade-meta {
+    padding: var(--sp-1) var(--sp-4);
+    overflow-wrap: anywhere;
+}
+
+/* Let only the result list shrink after reserving the title, a whole interactive
+   row and the trading controls, including when Telegram changes its insets. */
+.side-nav .side-sheet .chart-actions {
+    border-top: 1px solid var(--shell-line);
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+}
+.side-nav .side-sheet .order-actions {
+    flex: none;
+    padding-block: var(--sp-1) 0;
+}
+.side-nav .side-sheet .sheet-outcomes { min-height: 0; }

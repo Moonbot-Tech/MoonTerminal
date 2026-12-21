@@ -3307,6 +3307,32 @@ async function shellStack(p) {
     }
     await settle(p);
     await shellShot(p, "order-both");
+    if (await p.evaluate(() => document.body.classList.contains("side-nav"))) {
+        for (const variant of ["stock", "safe", "long"]) {
+            await p.evaluate(variant => {
+                if (variant === "safe") {
+                    for (const [side, value] of Object.entries({ top: 44, bottom: 21, left: 47, right: 47 }))
+                        document.documentElement.style.setProperty("--tg-safe-area-inset-" + side, value + "px");
+                }
+                if (variant === "long") document.querySelector("#sheet .trade-meta").append(" / Example account".repeat(12));
+            }, variant);
+            await settle(p);
+            const space = await p.evaluate(() => {
+                const box = document.querySelector(".sheet-scroll").getBoundingClientRect();
+                const chip = document.querySelector(".sheet-scroll .chart-chip").getBoundingClientRect();
+                const buttons = document.querySelector(".order-actions").getBoundingClientRect();
+                return { height: box.height, tap: chip.height, bottom: buttons.bottom };
+            });
+            await shellShot(p, "sheet-" + variant);
+            if (space.height + 1 < space.tap || space.bottom > p.viewportSize().height - (variant === "stock" ? 0 : 21) + 1)
+                issues.push(variant + " collapsed " + JSON.stringify(space));
+            if (variant === "long") await p.evaluate(() => {
+                for (const side of ["top", "bottom", "left", "right"]) document.documentElement.style.removeProperty("--tg-safe-area-inset-" + side);
+                document.querySelector("#sheet .trade-meta").lastChild.remove();
+            });
+        }
+        await settle(p);
+    }
     const clipped = await p.evaluate(() => {
         const slot = document.querySelector(".sheet-outcomes");
         const box = slot.getBoundingClientRect();
@@ -3323,7 +3349,9 @@ async function shellStack(p) {
     if (await p.locator(".sheet-outcomes").evaluate(slot => slot.scrollTop > 1))
         issues.push("Resize moved the reader away from the earlier result");
     await p.setViewportSize(viewport);
-    if (issues.length) throw new Error(issues.join(", "));
+    await p.focus("#sheet .sheet-close");
+    await p.keyboard.press("Shift+Tab");
+    if (!await p.evaluate(() => !!document.activeElement.closest("#sheet"))) issues.push("Shift+Tab escaped the sheet");
     await p.keyboard.press("Escape");
     await nav(p, "cores");
     await openFirstGroup(p, "cores");
@@ -3362,6 +3390,21 @@ async function shellStack(p) {
         if (bad) throw new Error("Late outcomes obscured or cover More on " + (chart ? "Chart" : "Cores"));
         await p.keyboard.press("Escape");
     }
+    await settle(p);
+    await shellShot(p, "empty-feedback");
+    const covered = await p.evaluate(() => {
+        const box = document.querySelector(".cstack").getBoundingClientRect();
+        const prompt = document.querySelector(".chart-screen.no-market .empty");
+        const native = document.getElementById("fullscreen-status");
+        if (native.scrollHeight > native.clientHeight + 1) return true;
+        const parts = [...prompt.children].filter(c => c.offsetWidth);
+        return !parts.length || parts.some(c => {
+            const r = c.getBoundingClientRect();
+            return r.left < box.right && box.left < r.right && r.top < box.bottom && box.top < r.bottom;
+        });
+    });
+    if (covered) issues.push("Feedback over the empty Chart");
+    if (issues.length) throw new Error(issues.join(", "));
 }
 
 /** Release chart writes after navigation. A market read has no order state. */
@@ -3418,6 +3461,28 @@ async function shellWrites(p, t) {
 }
 
 const SCREENS = [
+    { name: "shell-modal", run: async p => {
+        await p.click('[data-period="month"]');
+        await p.waitForSelector(".day-table");
+        await p.evaluate(() => window.scrollBy(0, 500));
+        await settle(p);
+        const before = await p.evaluate(() => scrollY);
+        await p.click("#app-more");
+        await settle(p);
+        const issues = [];
+        await shellShot(p, "scroll-modal");
+        if (await p.evaluate(() => document.querySelector("#app-more").getBoundingClientRect().top < -1 ||
+            document.querySelector(".day-table th").getBoundingClientRect().top < -1)) issues.push("sticky elements moved");
+        for (const key of ["Tab", "Tab", "Tab", "Tab", "Shift+Tab"]) {
+            await p.keyboard.press(key);
+            if (!await p.evaluate(() => !!document.activeElement.closest("#sheet"))) issues.push(key + " escaped");
+        }
+        await p.keyboard.press("Escape");
+        await settle(p);
+        if (!await p.evaluate(y => document.activeElement.id === "app-more" && Math.abs(scrollY - y) < 1, before))
+            issues.push("did not return to opener and scroll position");
+        if (issues.length) throw new Error(issues.join(", "));
+    } },
     { name: "shell-writes", api: () => coinApi(coinFeed()), run: shellWrites },
     { name: "shell-stack", run: shellStack },
     { name: "shell-trade", api: () => coinApi(coinFeed()), run: shellTrade },

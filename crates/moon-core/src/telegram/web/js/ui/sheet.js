@@ -16,6 +16,8 @@ import { fullName } from "./name.js";
 export const sheet = document.getElementById("sheet");
 
 let sheetBackdrop = null;
+let opener = null;
+const background = document.querySelectorAll(".app-header, #startup, #app-main, #app-nav");
 
 export let sheetOpen = false;
 
@@ -84,6 +86,30 @@ export function whereOf(item) {
     return where;
 }
 
+/** Keep the title pinned and the full account name reachable on short screens. */
+function placeMetadata() {
+    var scroll = sheet.querySelector(".sheet-scroll");
+    var meta = sheet.querySelector(".trade-meta");
+    if (!scroll || !meta) return;
+    if (landscape.matches) scroll.prepend(meta);
+    else sheet.querySelector(".sheet-head .grow").appendChild(meta);
+}
+
+landscape.addEventListener("change", placeMetadata);
+
+/** Recompute the ends on each Tab since a live read can remove or disable an action. */
+document.addEventListener("keydown", function (event) {
+    if (!sheetOpen || event.key !== "Tab" || event.defaultPrevented) return;
+    var items = Array.from(sheet.querySelectorAll("button, input, select, textarea, a[href], [tabindex]"))
+        .filter(item => item.tabIndex >= 0 && !item.disabled && item.getClientRects().length);
+    var active = document.activeElement;
+    if (!items.includes(active) || active === (event.shiftKey ? items[0] : items[items.length - 1])) {
+        event.preventDefault();
+        var target = event.shiftKey ? items[items.length - 1] : items[0];
+        if (target) target.focus();
+    }
+});
+
 /** Keep the title and trading controls outside the scrolling detail body. */
 export function showSheet(focus) {
     if (!sheetBackdrop) {
@@ -100,12 +126,14 @@ export function showSheet(focus) {
             scroll.appendChild(head.nextElementSibling);
         }
         head.after(scroll);
+        placeMetadata();
     }
     sheetBackdrop.hidden = false;
     sheet.setAttribute("aria-labelledby", "sheet-title");
     sheet.hidden = false;
+    if (!sheetOpen) opener = document.activeElement;
     sheetOpen = true;
-    document.body.style.overflow = "hidden";
+    background.forEach(node => { node.inert = true; });
     focus.focus();
     sheetToggled();
 }
@@ -121,8 +149,17 @@ export function closeSheet() {
         sheet.style.transform = "";
     }
     if (sheetBackdrop) sheetBackdrop.hidden = true;
-    document.body.style.overflow = "";
+    background.forEach(node => { node.inert = false; });
     sheetToggled();
+    var previous = opener;
+    opener = null;
+    // Let a shortcut finish navigation or another sheet take focus first.
+    requestAnimationFrame(function () {
+        if (sheetOpen || document.activeElement !== document.body) return;
+        var target = previous && previous !== document.body && !previous.disabled && previous.getClientRects().length
+            ? previous : document.querySelector(".chart-screen:not([hidden]) .chart-more, #app-nav .active") || document.getElementById("app-more");
+        if (target) target.focus({ preventScroll: true });
+    });
 }
 
 /** The chart's panels and sheets share a full-size, labelled close target. */
