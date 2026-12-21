@@ -284,17 +284,15 @@ column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot's `Both`, `Spot Onl
 `Futures Only` in its filter — saying whether the coin trades on both
 market kinds of that exchange, read from the arbitrage stream and the catalogs of connected
 cores, with `…` for the first minute after a core connects, while the answer is still on its
-way; the footer's Filters menu holds the Type and Listed multi-select lists and the auto-figures
-choice as three sections, its button reading "Filters: N" while N of them narrow the table and its
-tooltip naming each one's value, all for that window only — unless "Remember selection" in the gear
-(off by default) keeps the footer's sources, Type, Listed, Market, Vol. and auto-figures filter for
-the next window and across a restart; a ticked core that is away keeps its tick, and the table says
-so when none of the ticked ones is there; the answers of a finished Calculate go only to the next
-window of the same run; the Market and Vol. boxes name themselves by placeholder and tooltip, the coin
-count ellipsizes first in a narrow window, and the window goes as narrow as the footer measured
-at open — about 640–780 px by language — rather than a fixed 900, with the columns stretched to
-whatever width it has; Default view in the column menu restores the shipped columns, sort and
-Vol. filter), the news panel
+way; the footer's Filters menu holds the Type and Listed multi-select lists as two sections, its
+button reading "Filters: N" while N of them narrow the table and its tooltip naming each one's value,
+all for that window only — unless "Remember selection" in the gear (off by default) keeps the footer's
+sources, Type, Listed, Market and Vol. for the next window and across a restart; a ticked core that is
+away keeps its tick, and the table says so when none of the ticked ones is there; the Market and Vol.
+boxes name themselves by placeholder and tooltip, the coin count ellipsizes first in a narrow window,
+and the window goes as narrow as the footer and the shipped columns need, about 620 px, with the
+columns stretched to whatever width it has; Default view in the column menu restores the shipped
+columns, sort and Vol. filter), the news panel
 (per-core feed, tag filters, jump to a coin), Log (core lines, addresses
 redacted; for a core on a Linux server the terminal can enter, its whole trading log for a
 chosen day pulled into the file list beside the live copy, which holds only the hours the terminal

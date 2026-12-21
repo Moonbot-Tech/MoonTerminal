@@ -18,7 +18,6 @@ use crate::design;
 use crate::display_text::{flatten_lines, plural_key};
 use crate::panels::num;
 
-use super::auto_figures::{AUTO_FIGURES_KEY, ScanBook, ScanLabels};
 use super::grouped::{LevSummary, Mode, aggregate};
 use super::prepared::{Prepared, SelectedRow, account};
 use super::view::ScreenerView;
@@ -69,25 +68,20 @@ pub(super) const COLS: &[ColDef] = &[
     ("pnl", "PnL", 76.0, true),
     ("session_profit", "Session", 76.0, true),
     ("pos", "Pos", 66.0, true),
-    // The coin's best auto-figure event and the distance to its nearest line, from the last press
-    // of the Calculate button (`super::auto_figures`). Not a Moonbot column, so its header and its
-    // entry in the column menu are translated (`column_label`); the title here is the fallback.
-    (AUTO_FIGURES_KEY, "Auto figures", 150.0, false),
 ];
 
-/// The table column one `COLS` entry declares, headed by `title`.
+/// The table column one `COLS` entry declares.
 ///
 /// One builder for the window and its layout test, so the test draws the columns the window does.
 /// Columns stretch to fill a wide window and scale down in a narrow one (the table's Fit policy).
 ///
 /// Args:
 ///     def: The column's schema entry.
-///     title: Its header caption, as [`column_label`] or a live header resolves it.
 ///
 /// Returns:
 ///     The sortable MoonUI column, Market pinned to the left edge.
-pub(super) fn table_column(def: &ColDef, title: SharedString) -> moon_ui::MoonDataTableColumn {
-    let &(key, _, width, right) = def;
+pub(super) fn table_column(def: &ColDef) -> moon_ui::MoonDataTableColumn {
+    let &(key, title, width, right) = def;
     let col = moon_ui::MoonDataTableColumn::new(key, title, width).sortable(true);
     let col = if right { col.right() } else { col };
     if key == "market" {
@@ -114,7 +108,6 @@ pub(super) const DEFAULT_COLS: &[&str] = &[
     "orders",
     "pnl",
     "pos",
-    AUTO_FIGURES_KEY,
 ];
 
 /// Default sort as (key, descending).
@@ -122,15 +115,6 @@ pub(super) const DEFAULT_SORT: (&str, bool) = ("vol24", true);
 
 /// Initial text in the session-only volume filter.
 pub(super) const DEFAULT_MIN_VOL: &str = "1m";
-
-/// The header and column-menu caption of a column: the untranslated Moonbot label of `COLS`, or
-/// the translated name of a column of the terminal's own.
-pub(super) fn column_label(key: &str, title: &'static str) -> SharedString {
-    match key {
-        AUTO_FIGURES_KEY => t!("auto_figures.title").to_string().into(),
-        _ => title.into(),
-    }
-}
 
 /// Return the displayed title for a Screener column key.
 ///
@@ -238,6 +222,11 @@ pub(super) const UNKNOWN_CHOICE: &str = "?";
 const PENDING_MARK: &str = "…";
 
 /// The migration version that installs the curated Screener view.
+///
+/// Raised only to throw a stored view away. A column that is retired does not need it: its key is
+/// dropped as the stored columns, order and sort are read, everything beside it stays, and a build
+/// that still has the column finds a view it need not reset. The auto-figures column
+/// (`auto_figures`, retired 2026-12-21 for the Levels tab) went that way.
 pub(super) const COLUMNS_MIGRATION: u32 = 4;
 
 /// Replace the saved view for this table and release widths and order to the column schema.
@@ -280,38 +269,6 @@ pub(super) fn restore_visible_columns(saved: Option<Vec<String>>) -> HashSet<Str
     } else {
         keys
     }
-}
-
-/// The sort to fall back to once the column the table is sorted by has been hidden, as
-/// `((key, descending), store)` — `store` says whether that sort is to be written over the stored
-/// preference.
-///
-/// The auto-figures column is never stored as the sort (its answers live for one window session,
-/// see `ScreenerView::set_sort`), so while it is the sort the STORED preference is still the one
-/// the user chose before it. Hiding it therefore goes back to that stored sort, and stores nothing:
-/// writing the fallback would erase the very preference the column's sort was careful to keep.
-/// Any other hidden sort column falls back through [`restore_sort`] as before, and that fallback
-/// is stored.
-///
-/// Args:
-///     sort_key: The column the table is sorted by, now hidden.
-///     sort_desc: Its direction.
-///     stored: The stored sort preference, already brought current ([`migrate_legacy_sort`]).
-///     visible: The visible columns after the hide.
-pub(super) fn sort_after_hiding(
-    sort_key: &str,
-    sort_desc: bool,
-    stored: Option<moon_core::config::TableSortPreference>,
-    visible: &HashSet<String>,
-) -> ((String, bool), bool) {
-    if sort_key == AUTO_FIGURES_KEY {
-        return (restore_sort(stored, visible), false);
-    }
-    let current = moon_core::config::TableSortPreference {
-        column: sort_key.to_string(),
-        ascending: !sort_desc,
-    };
-    (restore_sort(Some(current), visible), true)
 }
 
 /// Restore a visible Screener sort as `(key, descending)`.
@@ -567,10 +524,6 @@ pub(super) struct RowStyle {
     pub(super) both: SharedString,
     pub(super) spot_only: SharedString,
     pub(super) futures_only: SharedString,
-    /// The latest press's answers, its words, and whether its run is still being worked off.
-    pub(super) scan_book: std::rc::Rc<ScanBook>,
-    pub(super) scan_labels: ScanLabels,
-    pub(super) scan_running: bool,
 }
 
 /// Localized Type cell captions in the same order as `kind_rank`.
@@ -878,11 +831,6 @@ pub(super) fn screener_row(
                 Some(v) => money_cell(v),
                 None => MoonDataCell::text("—").tone(MoonTone::Muted),
             },
-            AUTO_FIGURES_KEY => super::auto_figures::cell(
-                style.scan_book.get(r.provider, &r.market),
-                style.scan_running,
-                &style.scan_labels,
-            ),
             "pos" => {
                 if acct.pos != 0.0 {
                     MoonDataCell::text(num(acct.pos))

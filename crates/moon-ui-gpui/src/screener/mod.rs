@@ -3,8 +3,7 @@
 //! [`window`] is a separate singleton OS window, following the Strategies-window pattern: the frame,
 //! the tab strip and the entry point the toolbar opens. [`tabs`] lists the tabs and keeps their
 //! pages, [`settings`] is the popup of the gear beside them, and `open` opens a clicked coin as
-//! those settings say. [`level`] is the Levels tab; the rest of this folder is the Coins tab, whose
-//! scan source ([`auto_figures`]) the Levels tab reads through as well.
+//! those settings say. [`level`] is the Levels tab; the rest of this folder is the Coins tab.
 //!
 //! The Coin tab hosts a Moonbot-style `MoonDataTable` of every market. Headers control sorting, while Market and Vol. filters
 //! sit in the footer. Multi-core data is grouped by the market-data provider returned by
@@ -20,12 +19,9 @@
 //! [`view`] owns the table's state and rendering; [`table`] owns the column schema, formatting,
 //! sorting, and row rendering. [`prepared`] holds coherent market publications and applies the
 //! current controls through compact row indices without rebuilding market data on the UI thread.
-//! [`auto_figures`] is the auto-figures column: the all-markets scan its Calculate button runs over
-//! the local 5-minute kline cache, the answers, and the column's order and filter. [`coin_copy`] is
-//! the row menu's "copy the coins" entries. [`keys`] scrolls the table from the keyboard without
-//! selecting a row.
+//! [`coin_copy`] is the row menu's "copy the coins" entries. [`keys`] scrolls the table from the
+//! keyboard without selecting a row.
 
-mod auto_figures;
 mod coin_copy;
 mod grouped;
 mod keys;
@@ -38,5 +34,5 @@ mod tabs;
 mod view;
 mod window;
 
-pub(crate) use view::{KeptAnswers, ScreenerView};
+pub(crate) use view::ScreenerView;
 pub use window::open;

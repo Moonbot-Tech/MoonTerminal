@@ -326,7 +326,6 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         core_settings_goto: None,
         assets_window: None,
         screener_window: None,
-        screener_answers: None,
         core_expert_window: None,
         core_expert_view: None,
         analytics_window: None,

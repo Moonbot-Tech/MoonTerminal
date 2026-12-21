@@ -678,15 +678,10 @@ fn cached_group_order_matches_uncached_order_for_every_key_and_direction() {
                 .iter()
                 .map(|group| group.members[0])
                 .collect();
-            if key == AUTO_FIGURES_KEY {
-                assert_eq!(prepared.sorted_groups, uncached);
-                query.sort_by_scan(&prepared.entries, &mut uncached, desc);
-            } else {
-                sort_group_leads(&prepared.entries, &mut uncached, key, desc, |lead| {
-                    &prepared.market_groups[prepared.group_of[lead] as usize]
-                });
-                assert_eq!(prepared.sorted_groups, uncached, "{key}, descending={desc}");
-            }
+            sort_group_leads(&prepared.entries, &mut uncached, key, desc, |lead| {
+                &prepared.market_groups[prepared.group_of[lead] as usize]
+            });
+            assert_eq!(prepared.sorted_groups, uncached, "{key}, descending={desc}");
             let selected = prepared.select(&ranks, &query, 0.0, key, desc, true);
             let selected: Vec<_> = selected.rows.iter().map(|row| row.lead).collect();
             assert_eq!(selected, uncached, "{key}, descending={desc}");

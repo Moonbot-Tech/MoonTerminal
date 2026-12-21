@@ -25,7 +25,7 @@ pub struct Candidate<M, C> {
     pub coin: C,
     /// Distance from the last price to the market's nearest line, in ATRs of the line's timeframe,
     /// either sign. `None` when there is no line or no ATR — and what a caller gives for a market
-    /// whose cache lags (`ScanAnswer::cache_lag_ms`), whose distance is of the moment it stops.
+    /// whose cache lags (`ScanResult::cache_lag_ms`), whose distance is of the moment it stops.
     pub distance_atr: Option<f64>,
 }
 

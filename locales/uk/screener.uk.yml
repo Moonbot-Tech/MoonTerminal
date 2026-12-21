@@ -53,24 +53,7 @@ screener.listed_short_futures_only: "Ф’юч"
 screener.default_view: "Типовий вигляд"
 screener.rows_per_core: "Рядок на кожне ядро"
 screener.remember_selection: "Запам'ятовувати вибір"
-screener.remember_selection_tip: "Фільтри вкладки «%{tab}» повернуться, коли Скринер відкриється знову, і після перезапуску термінала: ядра, Type, Listed, монета, обсяг і автофігури"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Підхід ≤"
-screener.af_calculate: "Розрахувати"
-screener.af_progress: "Розрахунок %{done} / %{total}"
-screener.af_calculate_tip: "Знайти автофігури на всіх ринках скринера за локальним кешем 5-хвилинних свічок, рядками набору Main"
-screener.af_restart_tip: "Іде розрахунок — натисніть, щоб почати знову"
-screener.af_no_rows_tip: "У наборі автофігур Main немає увімкнених рядків"
-screener.af_nothing: "нічого"
-screener.af_short: "мало історії"
-screener.af_no_cache: "немає кешу"
-screener.af_unread: "кеш не прочитано"
-screener.af_stale: "кеш відстає %{age}"
-screener.af_press_calculate: "Натисніть «Розрахувати», щоб відібрати монети за автофігурами"
-screener.af_running: "Іде розрахунок автофігур…"
+screener.remember_selection_tip: "Фільтри вкладки «%{tab}» повернуться, коли Скринер відкриється знову, і після перезапуску термінала: ядра, Type, Listed, монета й обсяг"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.

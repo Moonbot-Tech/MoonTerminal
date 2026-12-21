@@ -10,8 +10,8 @@ use moon_core::market::mini_bars::{MiniBars, price_at, price_of, request_missing
 use moon_core::market::{ChartCandle, MarketDataSource};
 use moon_core::session::CoreId;
 
-use super::super::auto_figures::{CacheSource, ScanSource, read_span_ms};
-use super::scan::TfRows;
+use super::scan::{TfRows, read_span_ms};
+use super::source::{CacheSource, ScanSource};
 
 /// Bars a cell holds, whichever part of them it shows: the series a zoom out and a pan reach, and
 /// the window its history is topped up in.

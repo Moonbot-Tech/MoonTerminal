@@ -130,9 +130,6 @@ impl ScreenerWindow {
                             let on = *on;
                             view.update(app, |this, cx| {
                                 this.edit_settings(|layout| set_remembers(layout, on), cx);
-                                if !on {
-                                    this.backend.update(cx, |b, _| b.screener_answers = None);
-                                }
                             });
                         }),
                 ),

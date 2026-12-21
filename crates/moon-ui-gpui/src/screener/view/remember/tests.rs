@@ -1,19 +1,15 @@
-//! Tests for `remember.rs`: what the layout keeps of the bottom bar, and which Calculate answers a
-//! closing window may hand on. The file itself — a restart, wrong types, an old layout — is tested
-//! beside the type, in `moon_core::config::layout`.
+//! Tests for `remember.rs`: what the layout keeps of the bottom bar. The file itself — a restart,
+//! wrong types, an old layout — is tested beside the type, in `moon_core::config::layout`.
 
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use moon_core::config::{ScreenerSelection, WindowLayout};
 use moon_core::market::listing::Listing;
 use moon_core::venue::MarketKind;
 
-use super::super::super::auto_figures::ScanBook;
 use super::super::super::table::DEFAULT_MIN_VOL;
-use super::super::scan::ScanChoice;
 use super::super::{LISTED_CHOICES, TYPE_CHOICES};
-use super::{BottomBar, finished_book, listed_key, remembered, set_remembers, store, type_key};
+use super::{BottomBar, listed_key, opening, set_remembers, store, type_key};
 
 /// The bar a trader set up: every control moved off its default.
 fn bar() -> BottomBar {
@@ -23,8 +19,6 @@ fn bar() -> BottomBar {
         listed_sel: [Listing::SpotOnly].into(),
         coin: "BONK ".into(),
         dvol: String::new(),
-        scan_choice: ScanChoice::Approach,
-        scan_pct: "0,7".into(),
     }
 }
 
@@ -36,11 +30,11 @@ fn the_next_window_opens_on_the_stored_bar() {
     set_remembers(&mut layout, true);
     // The switch alone, as a build that kept the bar in memory left it: the clean bar.
     assert_eq!(
-        BottomBar::read(remembered(&layout)),
+        opening(&layout),
         BottomBar::read(ScreenerSelection::default())
     );
     assert!(store(&mut layout, bar()));
-    assert_eq!(BottomBar::read(remembered(&layout)), bar());
+    assert_eq!(opening(&layout), bar());
 
     // The shipped floor is stored as "none of the trader's own".
     let shipped = BottomBar {
@@ -65,11 +59,10 @@ fn nothing_is_stored_or_read_while_the_switch_is_off() {
 
     // A bar left in the file by hand is not read either.
     layout.screener_selection = Some(bar().stored());
-    let opened = BottomBar::read(remembered(&layout));
+    let opened = opening(&layout);
     assert_eq!(opened, BottomBar::read(ScreenerSelection::default()));
     assert_eq!(opened.dvol, DEFAULT_MIN_VOL);
     assert!(opened.sel_cores.is_empty() && opened.coin.is_empty());
-    assert_eq!(opened.scan_choice, ScanChoice::Any);
 }
 
 /// A bar that did not change must not dirty the layout, and the ticked set has no order of its own
@@ -95,44 +88,12 @@ fn choices_keep_keys_of_their_own_and_unknown_keys_are_dropped() {
     assert_eq!(types.len(), TYPE_CHOICES.len());
     let listed: HashSet<_> = LISTED_CHOICES.map(listed_key).into();
     assert_eq!(listed.len(), LISTED_CHOICES.len());
-    for choice in [
-        ScanChoice::Any,
-        ScanChoice::Squeeze,
-        ScanChoice::Approach,
-        ScanChoice::Breakout,
-        ScanChoice::FalseBreak,
-    ] {
-        assert_eq!(ScanChoice::from_key(choice.key()), choice);
-    }
 
     let read = BottomBar::read(ScreenerSelection {
         types: vec!["options".into(), "spot".into()],
         listed: vec!["Both".into()],
-        figures: Some("retest".into()),
         ..Default::default()
     });
     assert_eq!(read.type_sel, [Some(MarketKind::Spot)].into());
     assert!(read.listed_sel.is_empty());
-    assert_eq!(read.scan_choice, ScanChoice::Any);
-}
-
-/// A run still in progress must not be handed on: its slices die with the closing window, and the
-/// next window would show the run as going forever.
-#[test]
-fn a_run_in_progress_is_not_handed_on() {
-    let mut book = ScanBook::default();
-    book.begin(1_700_000_000_000, 3);
-    assert!(finished_book(&Rc::new(book)).is_none());
-}
-
-/// A complete run, and a book never pressed, are handed on as they are.
-#[test]
-fn a_finished_or_unpressed_book_is_handed_on() {
-    let mut finished = ScanBook::default();
-    finished.begin(1_700_000_000_000, 0);
-    let finished = Rc::new(finished);
-    let kept = finished_book(&finished).expect("a finished run is kept");
-    assert!(Rc::ptr_eq(&kept, &finished));
-
-    assert!(finished_book(&Rc::new(ScanBook::default())).is_some());
 }

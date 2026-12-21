@@ -953,8 +953,8 @@ pub struct WindowLayout {
     /// leniently so a malformed hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_rows_per_core: Option<bool>,
-    /// Screener: whether the bottom-bar selection (sources, Type, Listed, Market, Vol.,
-    /// auto-figures filter) comes back when the window opens again, after a restart included.
+    /// Screener: whether the bottom-bar selection (sources, Type, Listed, Market, Vol.) comes back
+    /// when the window opens again, after a restart included.
     ///
     /// `None` is off, the default the trader asked for: every window opens with clean filters and
     /// [`Self::screener_selection`] stays empty. Read leniently, like its neighbour, so a malformed

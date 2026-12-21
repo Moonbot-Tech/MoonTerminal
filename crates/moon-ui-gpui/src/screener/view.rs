@@ -27,22 +27,18 @@ use crate::panels::data_table_host;
 use crate::workspace::scope_marker::{self, ScopeMarker};
 use crate::{Backend, design};
 
-use super::auto_figures::ScanQuery;
 use super::prepared::{FilterMatches, SelectedRow};
 use super::table::{
     COLS, ColDef, DEFAULT_MIN_VOL, DEFAULT_SORT, Entry, EntryVenue, RowStyle, UNKNOWN_CHOICE,
-    column_label, column_title, exchange_caption_metrics, migrate_layout, moon, moon_alpha,
-    parse_vol, reset_layout_to_default, restore_visible_columns, screener_row, short_kind_captions,
+    column_title, exchange_caption_metrics, migrate_layout, moon, moon_alpha, parse_vol,
+    reset_layout_to_default, restore_visible_columns, screener_row, short_kind_captions,
     short_listed_captions, table_column,
 };
 
 mod floor;
 mod remember;
-mod scan;
 
 pub(in crate::screener) use floor::min_window_size;
-
-pub(crate) use remember::KeptAnswers;
 pub(in crate::screener) use remember::{remembers, set_remembers};
 
 /// `state` holding `text` with the cursor after it, as typing it would have left the box.
@@ -110,11 +106,6 @@ const BAR_PAD_X: f32 = 8.0;
 const BAR_GAP: f32 = 8.0;
 /// Width of the Market and Vol. filter boxes of the bottom bar, in pixels.
 const FILTER_BOX_W: f32 = 90.0;
-/// How much faster than the auto-figures controls the bottom bar's count gives up its width.
-///
-/// Flex shrinking is proportional to factor times width, so a factor this far above the controls'
-/// `1` leaves them whole until the count is all but gone.
-const COUNT_SHRINK: f32 = 1000.0;
 
 /// Owned counts reused across publications until the corresponding core receives new orders.
 type OrderCounts = Arc<HashMap<String, u32>>;
@@ -265,14 +256,6 @@ pub struct ScreenerView {
     col_order_cache: Vec<SharedString>,
     /// One trailing refresh coalesces feed events without losing their final publication.
     refresh_task: Option<Task<()>>,
-    /// Session-only: the latest Calculate press's auto-figure answers (`screener::auto_figures`);
-    /// only a finished run is handed on (`remember::finished_book`).
-    scan_book: Rc<super::auto_figures::ScanBook>,
-    /// The run a press started; replacing it stops the old one at its next slice.
-    scan_task: Option<Task<()>>,
-    /// The auto-figures list's choice, and the approach distance box beside it.
-    scan_choice: scan::ScanChoice,
-    scan_pct_input: Entity<MoonInputState>,
     /// Session-only: core and canonical market of the last coin opened on a chart FROM this
     /// window (#1424), painted with the table's selected-row tint on whichever line lists it now.
     ///
@@ -297,7 +280,7 @@ impl ScreenerView {
         cx: &mut Context<Self>,
     ) -> Self {
         // The bottom bar as it was left, when "Remember selection" asks for it; the clean one otherwise.
-        let (bar, scan_book) = remember::opening(backend.read(cx));
+        let bar = remember::opening(&backend.read(cx).layout);
         let coin_input = cx.new(|cx| {
             let state = MoonInputState::new(window, cx).placeholder(column_title("market"));
             filled(state, bar.coin, window, cx)
@@ -320,23 +303,6 @@ impl ScreenerView {
             })
             .detach();
         }
-
-        // Read by the approach choice of the auto-figures list alone, so a change re-selects the
-        // published rows and starts no publication.
-        let scan_pct_input = cx.new(|cx| {
-            let state =
-                MoonInputState::new(window, cx).placeholder(scan::DEFAULT_APPROACH_PCT.to_string());
-            filled(state, bar.scan_pct, window, cx)
-        });
-        cx.subscribe(
-            &scan_pct_input,
-            |this: &mut Self, _, ev: &MoonInputEvent, cx| {
-                if matches!(ev, MoonInputEvent::Change) {
-                    this.scan_pct_changed(cx);
-                }
-            },
-        )
-        .detach();
 
         // Screener always runs in a separate window, so its width context is fixed to `:win`.
         let widths_id = crate::persistence::table_persist::ctx_id("screener-table", true);
@@ -438,10 +404,6 @@ impl ScreenerView {
         })
         .detach();
 
-        // The bottom bar is in the layout already, written as it changed. The answers of the last
-        // press are not, and go to the next window of this run.
-        cx.on_release(|this, app| this.keep_answers(app)).detach();
-
         let rows_per_core = backend
             .read(cx)
             .layout
@@ -478,10 +440,6 @@ impl ScreenerView {
             table_state,
             col_order_cache,
             refresh_task: None,
-            scan_book,
-            scan_task: None,
-            scan_choice: bar.scan_choice,
-            scan_pct_input,
             opened_mark: None,
             rows_scroll: MoonVirtualListScrollHandle::new(),
             shown_on_screen: true,
@@ -600,9 +558,7 @@ impl ScreenerView {
 
     /// Filter published rows and return the visible core ranks for the next publication.
     fn filter_cached(&mut self, cx: &mut Context<Self>) -> HashMap<CoreId, Option<usize>> {
-        let coin = CoinQuery::new(&self.coin_input.read(cx).value())
-            .listed_in(&self.listed_sel)
-            .with_scan(self.scan_query(cx));
+        let coin = CoinQuery::new(&self.coin_input.read(cx).value()).listed_in(&self.listed_sel);
         let min_vol = parse_vol(self.dvol_input.read(cx).value().trim());
         let b = self.backend.read(cx);
         let venues = b.session.core_venues();
@@ -705,7 +661,7 @@ impl ScreenerView {
     }
 
     /// Apply `(key, descending)` as the table's order and rebuild; `store` writes it over the stored
-    /// preference (never for the auto-figures column, whose answers are session-only).
+    /// preference.
     fn apply_sort(&mut self, next: (String, bool), store: bool, cx: &mut Context<Self>) {
         self.sort_key = next.0;
         self.sort_desc = next.1;
@@ -714,11 +670,7 @@ impl ScreenerView {
         self.table_state.update(cx, move |state, _| {
             state.set_sort(indicator_key, indicator_ascending)
         });
-        // The auto-figures column sorts by answers that live in memory only (at most handed to the
-        // next window of the run by "Remember selection"), so its sort is not stored: the next
-        // open would sort by an empty column. The sort stored
-        // before it stays, and comes back on reopen.
-        if store && self.sort_key != super::auto_figures::AUTO_FIGURES_KEY {
+        if store {
             let preference =
                 ((self.sort_key.as_str(), self.sort_desc) != DEFAULT_SORT).then(|| {
                     moon_core::config::TableSortPreference {
@@ -824,24 +776,12 @@ impl ScreenerView {
         self.resort_if_sort_hidden(cx);
     }
 
-    /// Move the sort off a column that is no longer visible ([`super::table::sort_after_hiding`]):
-    /// back to the stored preference when it was the auto-figures column, to the usual fallback
-    /// otherwise.
+    /// Move the sort off a column that is no longer visible, to the fallback [`Self::set_sort`] picks.
     fn resort_if_sort_hidden(&mut self, cx: &mut Context<Self>) {
-        if self.visible_cols.contains(&self.sort_key) {
-            return;
+        if !self.visible_cols.contains(&self.sort_key) {
+            let (key, desc) = (self.sort_key.clone(), self.sort_desc);
+            self.set_sort(&key, desc, cx);
         }
-        let id = crate::persistence::table_persist::ctx_id("screener-table", true);
-        let stored = super::table::migrate_legacy_sort(
-            crate::persistence::table_persist::saved_sort(self.backend.read(cx), &id),
-        );
-        let (next, store) = super::table::sort_after_hiding(
-            &self.sort_key,
-            self.sort_desc,
-            stored,
-            &self.visible_cols,
-        );
-        self.apply_sort(next, store, cx);
     }
 
     /// Toggle every column on, or retain only the first when all are already visible.
@@ -989,11 +929,7 @@ impl ScreenerView {
             both,
             spot_only,
             futures_only,
-            scan_book: self.scan_book.clone(),
-            scan_labels: Self::scan_labels(),
-            scan_running: self.scan_book.progress().is_some(),
         });
-        let scan_title = self.scan_column_title();
 
         data_table_host(
             "screener-table-host",
@@ -1015,8 +951,6 @@ impl ScreenerView {
                     t!("screener.empty_cores_away", all = t!("screener.all_cores")).to_string()
                 } else if self.scope_prime.is_some() {
                     t!("common.loading").to_string()
-                } else if let Some(text) = self.scan_empty_text() {
-                    text
                 } else if let Some(seconds) = self.listed_wait_seconds() {
                     t!("screener.listed_collecting", n = seconds).to_string()
                 } else if self.has_displayed_rows {
@@ -1046,13 +980,8 @@ impl ScreenerView {
                     .columns(
                         visible
                             .iter()
-                            .map(|&def| {
-                                let title = match def.0 {
-                                    super::auto_figures::AUTO_FIGURES_KEY => scan_title.clone(),
-                                    key => column_label(key, def.1),
-                                };
-                                table_column(def, title)
-                            })
+                            .copied()
+                            .map(table_column)
                             .collect::<Vec<_>>(),
                     )
                     .state(&self.table_state)
@@ -1143,10 +1072,10 @@ impl ScreenerView {
         )
     }
 
-    /// Build the Filters menu: the Type list, the Listed list and the auto-figures choice, as
-    /// three sections of one dropdown that stays open between clicks.
+    /// Build the Filters menu: the Type list and the Listed list, as two sections of one dropdown
+    /// that stays open between clicks.
     ///
-    /// One button instead of three keeps the bottom bar narrow enough for a window beside a chart
+    /// One button instead of two keeps the bottom bar narrow enough for a window beside a chart
     /// (#1423). The button counts the filters that are narrowing the table, and its tooltip names
     /// every filter's value, so a filter left on is never hidden behind the closed menu.
     ///
@@ -1155,13 +1084,12 @@ impl ScreenerView {
     /// cannot name: with only named kinds on offer, ticking one would drop those rows with no way
     /// to ask for them back short of "all". The Listed section is a tick per answer of the Listed
     /// column; "only the one-sided coins" is two ticks, `Spot Only` and `Futures Only`, and a row
-    /// whose answer is still on its way goes with unknown. The auto-figures section is one choice
-    /// at a time: each is a different question.
+    /// whose answer is still on its way goes with unknown.
     fn filters_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let all = t!("report.filter.all").to_string();
         let type_choices = type_choices();
         let listed_choices = listed_choices();
-        let active = active_filter_count(&self.type_sel, &self.listed_sel, self.scan_choice);
+        let active = active_filter_count(&self.type_sel, &self.listed_sel);
         let type_view = cx.entity();
         let listed_view = cx.entity();
         let mut menu = filters_dropdown(&filters_caption(active), cx).close_on_select(false);
@@ -1186,10 +1114,6 @@ impl ScreenerView {
         ) {
             menu = menu.item(row);
         }
-        menu = menu.item(MoonMenuItem::separator());
-        for row in self.scan_menu_rows(cx) {
-            menu = menu.item(row);
-        }
         let tip = [
             choice_summary(column_title("type"), &all, &type_choices, &self.type_sel),
             choice_summary(
@@ -1198,7 +1122,6 @@ impl ScreenerView {
                 &listed_choices,
                 &self.listed_sel,
             ),
-            self.scan_summary(),
         ]
         .join("\n");
         div()
@@ -1277,7 +1200,7 @@ impl ScreenerView {
             let last_visible = shown && visible_count == 1;
             let view = view.clone();
             menu = menu.item(
-                MoonMenuItem::with_key(format!("col-{key}"), column_label(key, title))
+                MoonMenuItem::with_key(format!("col-{key}"), title)
                     .checked(shown)
                     .disabled(last_visible)
                     .on_click(move |_, _, app| {
@@ -1294,9 +1217,9 @@ impl ScreenerView {
             .child(menu)
     }
 
-    /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes and the
-    /// auto-figures controls on the left, the filtered/total count and the column menu on the
-    /// right. Exact ticker mode shows `=` after the Market box.
+    /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes on the
+    /// left, the filtered/total count and the column menu on the right. Exact ticker mode shows `=`
+    /// after the Market box.
     fn bottom_bar(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         // A filter box names itself by its placeholder while empty and by its tooltip always:
         // the captions that stood beside the boxes cost the bar the width a window beside a chart
@@ -1377,7 +1300,6 @@ impl ScreenerView {
                     .size(design::INPUT_SIZE)
                     .cleanable(true),
             ))
-            .child(self.scan_controls(p, cx))
             .child(div().flex_1())
             // Head and tail are DIRECT children of the row, never nested in one shared wrapper —
             // nested, the wrapper would take a zero flex basis while the `flex_none` head keeps
@@ -1385,9 +1307,6 @@ impl ScreenerView {
             .child(
                 div()
                     .id("screener-footer-count")
-                    // Shrinks far ahead of the auto-figures controls, the only other child that
-                    // may shrink: a running Calculate takes the count's room before its own.
-                    .flex_shrink(COUNT_SHRINK)
                     .min_w_0()
                     .truncate()
                     .text_size(design::t_body(cx))
@@ -1407,9 +1326,6 @@ impl super::tabs::ScreenerPage for ScreenerView {
     /// Hidden, drop the refresh the table owes and the publication in flight, and start neither
     /// until it is back: the feed moves many times a second and nobody sees the result. Back on
     /// screen, rebuild at once instead of waiting out the one-second gate.
-    ///
-    /// A Calculate run the trader pressed is finite and goes on; its answers are kept and drawn on
-    /// return.
     fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown_on_screen == shown {
             return;
@@ -1593,20 +1509,17 @@ fn choice_caption(title: &str, value: &str) -> String {
     format!("{title}: {value}")
 }
 
-/// How many filters of the Filters menu are narrowing the table: a ticked Type list, a ticked
-/// Listed list, and an auto-figures choice other than "all", one each.
+/// How many filters of the Filters menu are narrowing the table: a ticked Type list and a ticked
+/// Listed list, one each.
 fn active_filter_count(
     type_sel: &HashSet<Option<MarketKind>>,
     listed_sel: &HashSet<Listing>,
-    scan_choice: scan::ScanChoice,
 ) -> usize {
-    usize::from(!type_sel.is_empty())
-        + usize::from(!listed_sel.is_empty())
-        + usize::from(scan_choice != scan::ScanChoice::Any)
+    usize::from(!type_sel.is_empty()) + usize::from(!listed_sel.is_empty())
 }
 
-/// How many filters the Filters menu holds: Type, Listed and auto figures.
-const FILTER_COUNT: usize = 3;
+/// How many filters the Filters menu holds: Type and Listed.
+const FILTER_COUNT: usize = 2;
 
 /// The Filters button's caption: the bare word while nothing narrows the table, the word and the
 /// number of active filters otherwise.
@@ -1798,9 +1711,9 @@ fn entries_for(
 /// real name is Cyrillic (`ОФЗ 26254` on a T-Invest core) is only reachable by the text as typed.
 /// Folding alone made every Cyrillic name unfindable (#1303).
 ///
-/// It also carries the other per-ROW tests of the bottom bar, the Listed list and the
-/// auto-figures filter, so the selection pass takes the row-level controls as one value. The Type
-/// list is not here: it is decided per core, with the source selector.
+/// It also carries the other per-ROW test of the bottom bar, the Listed list, so the selection pass
+/// takes the row-level controls as one value. The Type list is not here: it is decided per core,
+/// with the source selector.
 pub(super) struct CoinQuery {
     /// The query as typed, uppercased.
     typed: String,
@@ -1808,9 +1721,6 @@ pub(super) struct CoinQuery {
     folded: Option<String>,
     /// The Listed answers a row may carry, one bit each; zero for every answer.
     listed: u8,
-    /// The auto-figures filter with the answers it reads, and what the column sorts by; `None`
-    /// passes every row and leaves the column unsorted.
-    scan: Option<ScanQuery>,
 }
 
 impl CoinQuery {
@@ -1823,25 +1733,6 @@ impl CoinQuery {
             typed,
             folded,
             listed: 0,
-            scan: None,
-        }
-    }
-
-    /// Narrows the rows by the auto-figures filter, which also supplies the column's sort.
-    pub(super) fn with_scan(mut self, scan: ScanQuery) -> Self {
-        self.scan = Some(scan);
-        self
-    }
-
-    /// Whether a row passes the auto-figures filter (`ScanQuery::admits`); every row without one.
-    pub(super) fn admits_scan(&self, entry: &Entry) -> bool {
-        self.scan.as_ref().is_none_or(|scan| scan.admits(entry))
-    }
-
-    /// Sort `order` by the auto-figures column; left as it is without a filter to read from.
-    pub(super) fn sort_by_scan(&self, entries: &[Entry], order: &mut [usize], desc: bool) {
-        if let Some(scan) = &self.scan {
-            scan.sort(entries, order, desc);
         }
     }
 

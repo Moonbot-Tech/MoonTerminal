@@ -47,7 +47,6 @@ use moon_core::session::CoreId;
 use moon_core::venue::{Brand, MarketKind};
 use moon_ui::{MoonInputEvent, MoonInputState, MoonPalette, v_flex};
 
-use super::auto_figures::{CacheSource, SLICE};
 use super::open::open_coin;
 use super::tabs::ScreenerPage;
 use crate::chart_tabs::auto_figures_popup::FigureSetHost;
@@ -63,11 +62,13 @@ mod prefs;
 mod press;
 mod scan;
 mod select;
+mod source;
 
 use cell::{CellStyle, LevelCell, OpenCoin, Shown};
 use prefs::{Grid, Prefs, store_most_volatile};
-use scan::{LevelScan, TfRows};
+use scan::{LevelScan, SLICE, TfRows};
 use select::{MarketId, Offer, Ranking, most_volatile, to_scan};
+use source::CacheSource;
 
 /// Between two pulses of the cells.
 const PULSE: Duration = Duration::from_secs(1);

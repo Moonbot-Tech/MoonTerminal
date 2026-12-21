@@ -1622,8 +1622,6 @@ fn screener_selection_round_trips_and_tells_an_empty_vol_from_an_absent_one() {
         listed: vec!["spot_only".into(), "unknown".into()],
         coin: "BONK ".into(),
         vol: Some(String::new()),
-        figures: Some("approach".into()),
-        approach: "0,7".into(),
     };
     let saved = WindowLayout {
         screener_remember_selection: Some(true),
@@ -1644,6 +1642,17 @@ fn screener_selection_round_trips_and_tells_an_empty_vol_from_an_absent_one() {
     let older: WindowLayout = toml::from_str("screener_remember_selection = true\n").unwrap();
     assert_eq!(older.screener_remember_selection, Some(true));
     assert_eq!(older.screener_selection, None);
+    // A file of a build whose bar had an auto-figures filter: the filter is gone, the rest is not.
+    let retired: WindowLayout = toml::from_str(
+        "[screener_selection]\ncores = [3]\ncoin = \"ACE\"\nfigures = \"breakout\"\napproach = \"0.7\"\n",
+    )
+    .expect("a retired field is not an error");
+    let expected = ScreenerSelection {
+        cores: vec![3],
+        coin: "ACE".into(),
+        ..Default::default()
+    };
+    assert_eq!(retired.screener_selection, Some(expected));
 }
 
 /// One wrong value in the stored bar costs that field, never its neighbours or the layout.
@@ -1655,8 +1664,6 @@ fn a_malformed_screener_selection_field_costs_only_itself() {
         ("listed", "[\"both\"]"),
         ("coin", "\"ACE\""),
         ("vol", "\"5m\""),
-        ("figures", "\"squeeze\""),
-        ("approach", "\"1\""),
     ];
     let read = |broken: Option<&str>| -> ScreenerSelection {
         let mut doc = String::from("screener_rows_per_core = true\n[screener_selection]\n");
@@ -1682,9 +1689,7 @@ fn a_malformed_screener_selection_field_costs_only_itself() {
             "types" => expected.types.clear(),
             "listed" => expected.listed.clear(),
             "coin" => expected.coin.clear(),
-            "vol" => expected.vol = None,
-            "figures" => expected.figures = None,
-            _ => expected.approach.clear(),
+            _ => expected.vol = None,
         }
         assert_eq!(read(Some(key)), expected, "{key}");
     }

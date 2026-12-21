@@ -1,19 +1,27 @@
 //! The grid's scan: how near each offered market is to a level, on every timeframe judged.
 //!
-//! The detectors, the rules and the read path are the auto-figures column's ([`ScanSource`],
-//! `moon_chart::auto_figures::scan`): this file only runs them over the rows coins are picked by, once per
-//! timeframe — two rows that follow the cell draw other lines on each — and keeps the distances. It
-//! reads the local cache, never a core and never the network.
+//! The detectors and the rules are the chart's own (`moon_chart::auto_figures::scan`): this file only
+//! runs them over the rows coins are picked by, once per timeframe — two rows that follow the cell
+//! draw other lines on each — and keeps the distances. It reads the local cache ([`ScanSource`]),
+//! never a core and never the network.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use moon_chart::auto_figures::events::bars_read;
 use moon_chart::auto_figures::scan::{NativeBars, ScanResult, ScanRow, scan_market};
 use moon_core::config::auto_figures::{AutoFigureRow, TfId, TfSource};
 use moon_core::market::mini_bars::MarketRows;
 
-use super::super::auto_figures::{ScanSource, read_span_ms};
 use super::select::{MarketId, Near, Offer};
+use super::source::ScanSource;
+
+/// How long one background slice of a scan runs before the page hears of its progress.
+///
+/// A soft budget: it is checked after each market, so a slice ends with the first market read past
+/// it (a cache read waits at most the cache's own read timeout). A ranking that is replaced stops at
+/// this boundary.
+pub(super) const SLICE: Duration = Duration::from_millis(100);
 
 /// The scan rows of one timeframe, and which of them follow it. Equal rows find the same lines,
 /// whatever the lines look like.
@@ -197,6 +205,23 @@ fn scan_offer(
         }
     }
     Some(near)
+}
+
+/// How far back the cache is read for `rows`, ms: the widest row's bars — the detector's
+/// `bars_needed` or the events' `bars_read`, whichever is more — plus two of its bars, one for the
+/// partial first bucket the resample drops and one for the bucket still forming.
+///
+/// Not a fixed 15 days: a set of M5 and H1 rows reads a few days, not the whole cache. A row
+/// deeper than the cache keeps simply gets what is there.
+pub(super) fn read_span_ms(rows: &[ScanRow]) -> i64 {
+    rows.iter()
+        .map(|row| {
+            let events = u32::try_from(bars_read(row.params.broken_policy())).unwrap_or(u32::MAX);
+            let bars = row.params.bars_needed(row.tf).max(events);
+            (i64::from(bars) + 2).saturating_mul(row.tf.ms())
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -53,24 +53,7 @@ screener.listed_short_futures_only: "Fut."
 screener.default_view: "Vista padrão"
 screener.rows_per_core: "Uma linha por núcleo"
 screener.remember_selection: "Lembrar a seleção"
-screener.remember_selection_tip: "Os filtros da aba “%{tab}” voltam quando o Screener abre de novo e depois que o terminal reinicia: núcleos, Type, Listed, moeda, volume e figuras automáticas"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Aproximação ≤"
-screener.af_calculate: "Calcular"
-screener.af_progress: "Calculando %{done} / %{total}"
-screener.af_calculate_tip: "Encontrar figuras automáticas em todos os mercados do Screener pelo cache local de velas de 5 minutos, com as linhas do conjunto Main"
-screener.af_restart_tip: "Calculando — pressione para recomeçar"
-screener.af_no_rows_tip: "O conjunto de figuras automáticas do Main não tem linhas ativadas"
-screener.af_nothing: "nada"
-screener.af_short: "pouco histórico"
-screener.af_no_cache: "sem cache"
-screener.af_unread: "cache não lido"
-screener.af_stale: "cache atrasado %{age}"
-screener.af_press_calculate: "Pressione «Calcular» para escolher moedas por figuras automáticas"
-screener.af_running: "Calculando figuras automáticas…"
+screener.remember_selection_tip: "Os filtros da aba “%{tab}” voltam quando o Screener abre de novo e depois que o terminal reinicia: núcleos, Type, Listed, moeda e volume"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.

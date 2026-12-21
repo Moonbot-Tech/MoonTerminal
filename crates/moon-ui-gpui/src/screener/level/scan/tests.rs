@@ -14,9 +14,9 @@ use moon_core::market::mini_bars::MarketRows;
 use moon_core::market::{ChartCandle, ScreenerRow};
 use moon_core::session::CoreId;
 
-use super::super::super::auto_figures::ScanSource;
 use super::super::prefs::{CellTf, SortBy};
 use super::super::select::{MarketId, Near, Offer, Ranking};
+use super::super::source::ScanSource;
 use super::{LevelScan, TfRows};
 
 /// 2024-01-01 00:00 UTC.

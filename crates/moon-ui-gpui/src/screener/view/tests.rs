@@ -159,14 +159,6 @@ fn a_hidden_table_starts_no_rebuild() {
             assert!(callback.contains("if this.shown_on_screen {"), "{callback}");
         }
     }
-    let scan = include_str!("scan.rs")
-        .split_once("fn after_scan_change(")
-        .unwrap()
-        .1;
-    assert!(
-        scan.find("if !self.shown_on_screen {").unwrap()
-            < scan.find("self.filter_cached(cx);").unwrap()
-    );
 }
 
 /// Every control of the bottom bar must keep the bar after it changed, or its last state is lost
@@ -174,18 +166,15 @@ fn a_hidden_table_starts_no_rebuild() {
 #[test]
 fn every_bottom_bar_control_remembers_its_change() {
     let view = include_str!("../view.rs");
-    let scan = include_str!("scan.rs");
-    for (source, control) in [
-        (view, "cx.subscribe(input,"),
-        (view, "fn after_core_selection_change("),
-        (view, "fn toggle_type("),
-        (view, "fn toggle_listed("),
-        (view, "fn restore_default_view("),
-        (view, "fn settings_changed("),
-        (scan, "fn set_scan_choice("),
-        (scan, "fn scan_pct_changed("),
+    for control in [
+        "cx.subscribe(input,",
+        "fn after_core_selection_change(",
+        "fn toggle_type(",
+        "fn toggle_listed(",
+        "fn restore_default_view(",
+        "fn settings_changed(",
     ] {
-        let body = source.split_once(control).expect(control).1;
+        let body = view.split_once(control).expect(control).1;
         let body = body.split_once("\n    }").unwrap().0;
         assert!(body.contains("remember(cx);"), "{control}");
     }
@@ -658,12 +647,10 @@ fn a_filter_tooltip_line_reads_all_one_caption_or_a_count() {
 
 /// The Filters button says how many filters narrow the table, and reads bare when none does.
 ///
-/// Mutation: count a list by its ticks rather than by being narrowed, or forget the auto-figures
-/// choice. Two Type ticks would then read as two filters, and a table narrowed to one auto-figure
-/// event would sit under a bare "Filters" with the filter hidden in the closed menu.
+/// Mutation: count a list by its ticks rather than by being narrowed. Two Type ticks would then read
+/// as two filters.
 #[test]
 fn the_filters_button_counts_the_filters_that_narrow_the_table() {
-    use super::scan::ScanChoice;
     let _locale = crate::test_locale::force("en");
     let none_type = HashSet::new();
     let none_listed = HashSet::new();
@@ -674,10 +661,9 @@ fn the_filters_button_counts_the_filters_that_narrow_the_table() {
     .into();
     let futures_only: HashSet<_> = [moon_core::market::listing::Listing::FuturesOnly].into();
     let count = super::active_filter_count;
-    assert_eq!(count(&none_type, &none_listed, ScanChoice::Any), 0);
-    assert_eq!(count(&two_kinds, &none_listed, ScanChoice::Any), 1);
-    assert_eq!(count(&none_type, &none_listed, ScanChoice::Breakout), 1);
-    assert_eq!(count(&two_kinds, &futures_only, ScanChoice::Approach), 3);
+    assert_eq!(count(&none_type, &none_listed), 0);
+    assert_eq!(count(&two_kinds, &none_listed), 1);
+    assert_eq!(count(&two_kinds, &futures_only), 2);
     assert_eq!(super::filters_caption(0), "Filters");
     assert_eq!(super::filters_caption(2), "Filters: 2");
 }

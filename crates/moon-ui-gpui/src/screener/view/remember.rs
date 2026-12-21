@@ -5,12 +5,8 @@
 //! layout's usual dirty flag: a crash loses at most the half second before that flush, and typing in
 //! a box rewrites the file no more often than it. A window reads the bar once, as it is built
 //! ([`opening`]). While the switch is off nothing is written, and switching it off removes what was.
-//!
-//! The answers of a Calculate press stay out of the file: they describe the market of one moment.
-//! A finished set is kept in memory for the next window of the same run ([`KeptAnswers`]).
 
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use gpui::{App, Context};
 use moon_core::config::{ScreenerSelection, WindowLayout};
@@ -18,14 +14,8 @@ use moon_core::market::listing::Listing;
 use moon_core::session::CoreId;
 use moon_core::venue::MarketKind;
 
-use super::super::auto_figures::ScanBook;
 use super::super::table::DEFAULT_MIN_VOL;
-use super::scan::ScanChoice;
 use super::{LISTED_CHOICES, ScreenerView, TYPE_CHOICES};
-use crate::Backend;
-
-/// The finished Calculate answers one Screener window leaves to the next.
-pub(crate) struct KeptAnswers(Rc<ScanBook>);
 
 /// Whether "Remember selection" is on.
 pub(in crate::screener) fn remembers(layout: &WindowLayout) -> bool {
@@ -99,9 +89,6 @@ pub(super) struct BottomBar {
     pub(super) coin: String,
     /// The Vol. box's text; an emptied box is "no volume floor".
     pub(super) dvol: String,
-    /// The auto-figures list's choice and the approach box beside it.
-    pub(super) scan_choice: ScanChoice,
-    pub(super) scan_pct: String,
 }
 
 impl BottomBar {
@@ -115,8 +102,6 @@ impl BottomBar {
             listed_sel: choices_of(&LISTED_CHOICES, listed_key, &stored.listed),
             coin: stored.coin,
             dvol: stored.vol.unwrap_or_else(|| DEFAULT_MIN_VOL.to_string()),
-            scan_choice: ScanChoice::from_key(stored.figures.as_deref()),
-            scan_pct: stored.approach,
         }
     }
 
@@ -131,28 +116,17 @@ impl BottomBar {
             coin: self.coin,
             // The shipped floor stays unwritten, so a build that ships another one is followed.
             vol: (self.dvol != DEFAULT_MIN_VOL).then_some(self.dvol),
-            figures: self.scan_choice.key().map(str::to_string),
-            approach: self.scan_pct,
         }
     }
 }
 
-/// What a new window opens with: the stored bar and the last window's answers while the switch is
-/// on, the clean bar and no answers while it is off.
-pub(super) fn opening(b: &Backend) -> (BottomBar, Rc<ScanBook>) {
-    let bar = BottomBar::read(remembered(&b.layout));
-    let answers = remembers(&b.layout)
-        .then(|| b.screener_answers.as_ref().map(|kept| kept.0.clone()))
-        .flatten();
-    (bar, answers.unwrap_or_default())
-}
-
-/// The stored selection the switch lets a window read.
-fn remembered(layout: &WindowLayout) -> ScreenerSelection {
-    match &layout.screener_selection {
+/// The bar a new window opens with: the stored one while the switch is on, the clean one while it is
+/// off.
+pub(super) fn opening(layout: &WindowLayout) -> BottomBar {
+    BottomBar::read(match &layout.screener_selection {
         Some(stored) if remembers(layout) => stored.clone(),
         _ => ScreenerSelection::default(),
-    }
+    })
 }
 
 /// Put `bar` into the layout if the switch is on and the layout holds another one.
@@ -171,15 +145,6 @@ fn store(layout: &mut WindowLayout, bar: BottomBar) -> bool {
     true
 }
 
-/// `book` when its run is complete or it was never pressed, `None` while a run is in progress.
-///
-/// A run's slices are delivered by the closing window's task, which dies with it: a half-filled
-/// book handed to the next window would show "running" forever with nothing left to finish it.
-/// Dropping it leaves the reopened window asking for a press, which is the truth.
-fn finished_book(book: &Rc<ScanBook>) -> Option<Rc<ScanBook>> {
-    book.progress().is_none().then(|| Rc::clone(book))
-}
-
 impl ScreenerView {
     /// The bottom bar as it stands.
     fn bottom_bar_state(&self, cx: &App) -> BottomBar {
@@ -189,8 +154,6 @@ impl ScreenerView {
             listed_sel: self.listed_sel.clone(),
             coin: self.coin_input.read(cx).value().to_string(),
             dvol: self.dvol_input.read(cx).value().to_string(),
-            scan_choice: self.scan_choice,
-            scan_pct: self.scan_pct_input.read(cx).value().to_string(),
         }
     }
 
@@ -205,17 +168,6 @@ impl ScreenerView {
             if store(&mut b.layout, bar) {
                 b.layout_dirty = true;
             }
-        });
-    }
-
-    /// Leave the finished answers of the last press to the next window, if the switch asks for it,
-    /// and nothing of an earlier window otherwise.
-    pub(super) fn keep_answers(&self, app: &mut App) {
-        self.backend.update(app, |b, _| {
-            b.screener_answers = remembers(&b.layout)
-                .then(|| finished_book(&self.scan_book))
-                .flatten()
-                .map(KeptAnswers);
         });
     }
 }

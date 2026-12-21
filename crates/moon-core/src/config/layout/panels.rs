@@ -139,8 +139,8 @@ pub struct DockSplitSlot {
 /// The Screener's bottom bar as its "Remember selection" switch keeps it.
 ///
 /// The words are OPAQUE stable keys owned by the Screener in `moon-ui-gpui`, which drops the ones
-/// it does not have. A field of the wrong type costs only itself. The answers of a Calculate press
-/// are not here: they describe the market of one moment.
+/// it does not have. A field of the wrong type costs only itself, and one an earlier build stored
+/// for a filter that is gone (`figures`, `approach`) costs nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenerSelection {
@@ -161,12 +161,6 @@ pub struct ScreenerSelection {
     /// The Vol. box. An empty text is "no floor"; `None` is the floor the window ships with.
     #[serde(deserialize_with = "de_lenient")]
     pub vol: Option<String>,
-    /// The auto-figures filter; `None` for no filter.
-    #[serde(deserialize_with = "de_lenient")]
-    pub figures: Option<String>,
-    /// The approach distance box beside that filter.
-    #[serde(deserialize_with = "de_lenient_or_default")]
-    pub approach: String,
 }
 
 /// The Screener's Levels tab: what its grid shows and how.
