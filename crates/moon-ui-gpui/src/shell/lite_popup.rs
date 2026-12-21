@@ -294,7 +294,7 @@ impl Shell {
         let name = t!(control.label_key()).to_string();
         let (check, picture, present) = match control.kind() {
             LiteKind::Toggle => {
-                let check = self.lite_check(control, cfg).into_any_element();
+                let check = self.lite_check(control, cfg);
                 match control.preview(ctx, cx) {
                     // The real control, drawn by its own builder. A shield over it eats every
                     // click and hover the control itself would take: a preview that toggled Sleep
@@ -385,13 +385,20 @@ impl Shell {
         })
     }
 
-    /// The checkbox of a control Lite shows or hides.
-    fn lite_check(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> MoonCheckbox {
+    /// Keep a hover target around the disabled mode checkbox even when it ignores pointer input.
+    fn lite_check(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
+        let check = MoonCheckbox::new(SharedString::from(format!("lite-check-{}", control.key())));
+        if control == LiteControl::WorkspaceMode {
+            return div().id("lite-mode-required")
+                .tooltip(crate::panels::common::text_tooltip(t!("lite.workspace_mode_required").to_string()))
+                .child(check.checked(true).disabled(true))
+                .into_any_element();
+        }
         let backend = self.backend.clone();
         let group = self.group.clone();
         let key = control.key();
         let default = control.lite_default();
-        MoonCheckbox::new(SharedString::from(format!("lite-check-{key}")))
+        check
             .checked(cfg.shows(key, default))
             .on_change(move |value, _window, app| {
                 let shown = *value;
@@ -405,7 +412,7 @@ impl Shell {
                         cx,
                     )
                 });
-            })
+            }).into_any_element()
     }
 
     /// The stepper of a numbered strip: how many of its buttons Lite shows.

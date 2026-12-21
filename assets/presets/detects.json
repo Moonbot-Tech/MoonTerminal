@@ -62,6 +62,7 @@
       "cfg": {
         "on": true,
         "controls": {
+          "header.workspace_mode": true,
           "header.manual_strategy": true,
           "header.core_gear": true,
           "panels.detects_gear": true,
