@@ -60,10 +60,8 @@ fn eligibility_fingerprint(
                 )
             })
             .hash(&mut sig);
-        venues
-            .get(&id)
-            .map(|venue| (venue.id, &venue.dex, &venue.reported))
-            .hash(&mut sig);
+        // ExchangeId already distinguishes HIP-3 markets. Captions are display-only.
+        venues.get(&id).map(|venue| venue.id).hash(&mut sig);
         if server.group == group {
             let trade = server
                 .trade

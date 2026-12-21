@@ -106,6 +106,37 @@ fn eligibility_tracks_order_inputs_and_core_order() {
     assert_ne!(signature(config, &venues, true), renamed);
 }
 
+/// A new spelling must not rebuild the roster, but a different DEX on the same platform must.
+#[test]
+fn eligibility_tracks_venue_identity_independently_of_captions() {
+    let fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    let fingerprint = |venue| {
+        eligibility_fingerprint(
+            &fleet.config,
+            &fleet.store,
+            &HashMap::from([(2, venue)]),
+            &fleet.sessions[0].group,
+            |_| true,
+        )
+    };
+    // An unknown platform retains the supplied caption, unlike a directory entry.
+    let first = CoreVenue::identify(200, "UNIT_A", Some("XALPHA"));
+    let renamed = CoreVenue::identify(200, "UNIT_A", Some("XBETA"));
+    assert_ne!(first, renamed, "the fixture needs distinct captions");
+    let identity = CoreVenue::from_id(first.id);
+    let baseline = fingerprint(first);
+    assert_eq!(fingerprint(renamed), baseline);
+    assert_eq!(fingerprint(identity), baseline);
+    assert_ne!(
+        fingerprint(CoreVenue::identify(200, "UNIT_B", Some("XALPHA"))),
+        baseline
+    );
+    assert_ne!(
+        fingerprint(CoreVenue::identify(201, "UNIT_A", Some("XALPHA"))),
+        baseline
+    );
+}
+
 /// Independent mockup states. The seventh other core shares the first book in Many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
