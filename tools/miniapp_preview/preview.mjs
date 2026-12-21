@@ -2512,6 +2512,8 @@ const ROWS_SCREENS = [
         };
     }, run: async p => {
         await openChartTab(p);
+        if ((await p.textContent(".market-tab.on .market-tab-core")).includes("2001"))
+            throw new Error("routing id shown as a market tab name");
         const checking = p.waitForRequest("**/api/chart/intent");
         await p.click('[data-trade="join"]');
         await p.waitForSelector("[data-trade-checking]");

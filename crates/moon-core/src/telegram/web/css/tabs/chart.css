@@ -326,7 +326,7 @@ section.chart-screen:not([hidden]) {
 }
 
 .chart-screen:not(.rows-aside) .chart-core-balance {
-    max-width: calc(100% - 38px);
+    max-width: calc(100% - var(--chart-target));
 }
 
 .chart-core-balance {

@@ -16,7 +16,7 @@ import { payloads } from "../../core/store.js";
 import { uiPx } from "../../core/scale.js";
 import { pageVisible } from "../../core/telegram.js";
 import { paintScaleButton, paintTradePanel, setTradeBarHost, setTradePanelBox, tradePanelBox, watchTradeBar } from "../../trade/bar.js";
-import { chartMarket, chartUnavailable, chartViewOnly, setChartMarket, setChartUnavailable } from "../../trade/market.js";
+import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName, setChartMarket, setChartUnavailable } from "../../trade/market.js";
 import { priceText, setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
 import { activeTab, chartActive, chartLayers, chartTabs, chartView, closeChartTab, openChartTab, saveTabs, scaleOf, sessionFromMs, setChartActive, setChartScale, setTabFutures, tabKey } from "../../trade/prefs.js";
 import { button, chartIcon } from "../../ui/button.js";
@@ -282,11 +282,11 @@ export function paintChart() {
                 paintPosition();
             },
             onData: function (d) {
-                var core = d.chart_core;
-                if (core && core.name && marketCoreNames.get(t.c) !== core.name) {
-                    marketCoreNames.set(t.c, core.name);
+                var name = displayCoreName(d.chart_core && d.chart_core.name);
+                if (d.chart_core && marketCoreNames.get(t.c) !== name) {
+                    marketCoreNames.set(t.c, name);
                     marketTabsBox.querySelectorAll(".market-tab-core").forEach(function (label) {
-                        if (label.dataset.coreId === String(t.c)) label.textContent = " · " + core.name;
+                        if (label.dataset.coreId === String(t.c)) label.textContent = name ? " · " + name : "";
                     });
                 }
                 paintPosition();
@@ -502,7 +502,7 @@ function paintMarketTabs() {
         var kind = open.appendChild(el("span", "market-tab-kind", t.f === null ? "" : t.f ? "F" : "S"));
         var listCores = payloads.cores && payloads.cores.cores;
         var core = Array.isArray(listCores) && listCores.find(function (item) { return item.id === t.c; });
-        var name = marketCoreNames.get(t.c) || (core && core.name);
+        var name = marketCoreNames.has(t.c) ? marketCoreNames.get(t.c) : displayCoreName(core && core.name);
         var label = kind.appendChild(el("span", "market-tab-core", name ? " · " + name : ""));
         label.dataset.coreId = String(t.c);
         tab.appendChild(open);
