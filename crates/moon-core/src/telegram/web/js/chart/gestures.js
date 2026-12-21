@@ -128,7 +128,7 @@ export const gesturesMethods = {
                 if (self.orderZone(at.x, at.y)) {
                     var twice = lastTap && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(at.y - lastTap.y) <= CHART_DOUBLE_TAP_PX;
                     lastTap = twice ? null : { at: Date.now(), x: at.x, y: at.y };
-                    if (!match) return;
+                    if (!match || !self.cursorTag || !self.cursorTag.visible) return;
                     if (e.button === 2) tradeAtCursor("short");
                     else if (twice || (self.opts.spotSingle && self.opts.spotSingle())) tradeAtCursor("long");
                     return;
