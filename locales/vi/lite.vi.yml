@@ -1,12 +1,5 @@
-# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.lite: "Gọn"
-lite.switch_tip: "Đầy đủ hiện mọi nút của cửa sổ chính. Gọn chỉ hiện các nút được đánh dấu bên dưới, cho người mới."
-lite.button_tip_full: "Đầy đủ: mọi nút đều hiện. Thiết lập chế độ Gọn"
-lite.button_tip_lite: "Gọn: một số nút đang ẩn. Chọn những gì hiển thị"
-lite.title: "Hiển thị nút điều khiển"
-lite.hint: "Đánh dấu những gì chế độ Gọn hiển thị; bấm vào tên hoặc hình để xem nút nằm ở đâu. Đầy đủ hiển thị mọi thứ."
 lite.section.header: "Thanh tiêu đề"
 lite.section.toolbar: "Thanh giao dịch"
 lite.section.chart_strip: "Thanh biểu đồ"
@@ -46,5 +39,3 @@ lite.control.detects_gear: "Cài đặt phát hiện"
 lite.show_narrow: "Cửa sổ quá hẹp: nút này hiện không vừa. Hãy mở rộng cửa sổ."
 lite.show_not_here: "Nút này không ở cửa sổ này: bảng của nó đã tách ra cửa sổ riêng hoặc không thuộc bố cục TỰ ĐỘNG."
 lite.preview_absent: "hiện không có"
-lite.reset: "Đặt lại mặc định"
-lite.reset_tip: "Khôi phục bộ nút cho người mới"

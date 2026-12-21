@@ -794,6 +794,25 @@ impl MarketDataSource {
     /// ticker; the Screener uses unsigned retained-range deltas instead. `None` means the provider,
     /// snapshot, or market is unavailable.
     pub fn market_ticker(&self, core: CoreId, market: &str) -> Option<MarketTickerReadout> {
+        let (last, delta) = self.market_ticker_state(core, market)?;
+        let delta = delta.unwrap_or_default();
+        Some(MarketTickerReadout {
+            last,
+            delta_1h_pct: delta.coin_1h_delta,
+            delta_24h_pct: delta.coin_24h_delta,
+        })
+    }
+
+    /// One lookup of a market's last price and raw delta state, shared by the ticker readers.
+    ///
+    /// Returns:
+    ///     The last price and the delta state (`None` while the market has none); `None` when the
+    ///     provider, its snapshot or a positive price is unavailable.
+    pub(crate) fn market_ticker_state(
+        &self,
+        core: CoreId,
+        market: &str,
+    ) -> Option<(f64, Option<moonproto::state::MarketDeltaState>)> {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.market_provider(core, market)?;
@@ -808,12 +827,7 @@ impl MarketDataSource {
             .price(market)
             .map(|p| p.p_last)
             .filter(|p| p.is_finite() && *p > 0.0)?;
-        let delta = snapshot.markets().delta_state(market).unwrap_or_default();
-        Some(MarketTickerReadout {
-            last,
-            delta_1h_pct: delta.coin_1h_delta,
-            delta_24h_pct: delta.coin_24h_delta,
-        })
+        Some((last, snapshot.markets().delta_state(market)))
     }
 
     /// Return the market-wide context for a chart caption: background deltas and funding.
@@ -1613,6 +1627,19 @@ impl MarketDataSource {
         market: &str,
         f: impl FnOnce(Option<(&OrderBookModel, u64)>) -> R,
     ) -> R {
+        self.with_timed_orderbook_view(core, market, |view| {
+            f(view.map(|(book, revision, _)| (book, revision)))
+        })
+    }
+
+    /// Read the routed book, its revision and the UTC millisecond timestamp of its last update
+    /// under one store guard. Zero means no depth snapshot has arrived for this view.
+    pub fn with_timed_orderbook_view<R>(
+        &self,
+        core: CoreId,
+        market: &str,
+        f: impl FnOnce(Option<(&OrderBookModel, u64, i64)>) -> R,
+    ) -> R {
         let (provider, store) = {
             let inner = self.inner.read().expect("market source poisoned");
             (inner.market_provider(core, market), inner.store.clone())
@@ -1620,7 +1647,7 @@ impl MarketDataSource {
         let store = store.read().expect("market store poisoned");
         f(provider
             .and_then(|p| store.view(p, market))
-            .map(|view| (&view.book, view.book_rev)))
+            .map(|view| (&view.book, view.book_rev, view.book_at_ms)))
     }
 }
 

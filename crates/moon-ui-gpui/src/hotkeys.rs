@@ -31,7 +31,10 @@ use gpui::{
     Modifiers, ModifiersChangedEvent, Window,
 };
 use moon_app::manual_trading::ManualOrderTerms;
-use moon_core::config::{HotkeysConfig, KeySlot, SHIFT_PERCENT, SPLIT_ORDER_PARTS};
+use moon_core::config::{
+    GestureSlot, HotkeysConfig, KeySlot, MouseGestureBinding, Placement, SHIFT_PERCENT,
+    SPLIT_ORDER_PARTS,
+};
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::figures::FigureTool;
 use moon_core::session::CoreId;
@@ -1216,14 +1219,14 @@ pub fn escape_leaves_sells_zone(
     })
 }
 
-/// Whether Lite silences a drawing key: the picker is hidden and the key would ARM a mode.
+/// A silencing group blocks arming a hidden drawing tool but always allows disarming.
 ///
 /// The picker is the only place that shows an armed tool or Sells-to-zone and the only way out of
 /// either with the mouse, and the next Ctrl+clicks would act under a mode the operator cannot
 /// see — the same rule as hidden F/S slots and manual strategies. A key that turns a mode OFF (the
 /// active tool's own key, a second Sells-to-zone press) still works: a mode armed before Lite hid
 /// the picker must keep a way out.
-fn lite_silences_drawing(b: &Backend, action: HotkeyAction) -> bool {
+fn lite_silences_drawing(b: &Backend, group: &str, action: HotkeyAction) -> bool {
     let turns_off = match action {
         HotkeyAction::FigTool(tool) => {
             b.fig_draw_mode && b.fig_tool == tool && !b.sells_zone_armed()
@@ -1231,8 +1234,7 @@ fn lite_silences_drawing(b: &Backend, action: HotkeyAction) -> bool {
         HotkeyAction::SellsToRect => b.sells_zone_armed(),
         _ => false,
     };
-    !turns_off
-        && crate::chrome::lite::config_hides(b, crate::chrome::lite::LiteControl::ChartFigTools)
+    !turns_off && Backend::hotkey_silenced(&b.layout, group, action)
 }
 
 /// Execute a shared backend action against the caller's trading context.
@@ -1252,9 +1254,11 @@ pub fn apply(
 ) -> bool {
     use HotkeyAction as A;
     match action {
-        // Lite: with the drawing picker hidden, a key that would arm a mode is consumed and does
+        // In silencing groups a hidden drawing picker consumes an arming key and does
         // nothing; see `lite_silences_drawing`.
-        A::FigTool(_) | A::SwitchFigure | A::SellsToRect if lite_silences_drawing(b, action) => {
+        A::FigTool(_) | A::SwitchFigure | A::SellsToRect
+            if lite_silences_drawing(b, group, action) =>
+        {
             true
         }
         A::FigTool(tool) => {
@@ -1298,9 +1302,8 @@ pub fn apply(
         // Aimed at the cursor first, which `apply` has no view of: the caller routes it through
         // `fig_delete_or_cancel`.
         A::FigDelete => false,
-        // Lite: a size button that is not on screen must not size the next order, so its key is
-        // consumed and does nothing ("silent"), rather than passed on to whatever else binds it.
-        A::OrderSize(i) if !b.lite_size_slot_on_screen(i) => true,
+        // A silenced key must not propagate to another binding.
+        A::OrderSize(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
         A::OrderSize(i) => {
             b.set_order_size_sel(group, i);
             b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1313,19 +1316,8 @@ pub fn apply(
         // no switch, no pill and no summary on screen to say it happened — and the next order
         // would go out under it. Refusing lets the key propagate, exactly like the no-core arm.
         A::ManualStrategy(_) if b.is_auto_overview_scope(group) => false,
-        // Lite: with the manual-strategy cluster hidden, its keys are consumed and do nothing,
-        // like a hidden F/S slot's — an order must not go out under a strategy the operator
-        // cannot see being picked. Every manual-strategy key ENABLES or switches
-        // (`controls::select_manual_strategy` always turns the mode on); none turns it off — that
-        // is the cluster's own switch — so this gate silences exactly the enabling.
-        A::ManualStrategy(_)
-            if crate::chrome::lite::config_hides(
-                b,
-                crate::chrome::lite::LiteControl::ManualStrategy,
-            ) =>
-        {
-            true
-        }
+        // Manual-strategy keys only enable or switch, so the hidden cluster has no exit key.
+        A::ManualStrategy(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
         // Clippy's suggested collapsible_match rewrite does not compile: folding
         // the inner `if` into this match leaves `Some(_)` uncovered because the
         // previous `ManualStrategy` arm is a guard.
@@ -1342,7 +1334,7 @@ pub fn apply(
             None => false,
         },
         // Lite: the sell-preset twin of the size gate above.
-        A::SellPreset(i) if !b.lite_sell_slot_on_screen(i) => true,
+        A::SellPreset(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
         A::SellPreset(i) => {
             if b.edit_group_exit(group, ClientSettingsEdit::SelectFixedSellSlot(i + 1)) {
                 b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1459,6 +1451,31 @@ pub fn apply(
     }
 }
 
+/// Resolve book placements in page order, preserving limit and pending priority.
+/// A market entry requires an exact modifier so Alt+Shift cannot take a move or X-scale sync.
+pub(crate) fn book_placement(
+    hotkeys: &HotkeysConfig,
+    modifiers: Modifiers,
+    matches: impl Fn(MouseGestureBinding) -> bool,
+) -> Option<Placement> {
+    let intent = GestureSlot::OWN.into_iter().find_map(|slot| {
+        let placement = slot.placement()?;
+        matches(hotkeys.gesture(slot)).then_some(placement)
+    })?;
+    if matches!(intent, Placement::Market { .. })
+        && ![
+            Modifiers::default(),
+            Modifiers::control(),
+            Modifiers::alt(),
+            Modifiers::shift(),
+        ]
+        .contains(&modifiers)
+    {
+        return None;
+    }
+    Some(intent)
+}
+
 /// How far through the touch Moonbot's New Long prices its order on a futures market: 0.3%.
 ///
 /// Quoted from `TCryptoPumpTool.ActionNewLongExecute` in GitHub #1398, together with
@@ -1558,10 +1575,22 @@ pub(crate) fn send_manual_limit(
     sent
 }
 
-/// Place Moonbot's New Long / New Short on the caller's target market (#1398) — what [`new_long`]
-/// does when the pointer is not in an order book.
+/// Resolve terms at the crossing price with no size override. Both market hotkeys and book
+/// gestures use the toolbar selection, including its conversion into the market's collateral.
+pub(crate) fn market_entry_terms<T>(
+    short: bool,
+    futures: bool,
+    touch: Option<f64>,
+    last: Option<f64>,
+    resolve: impl FnOnce(f64, bool, Option<f64>) -> T,
+) -> Option<(f64, T)> {
+    let price = market_entry_price(short, futures, touch, last)?;
+    Some((price, resolve(price, short, None)))
+}
+
+/// Place Moonbot's New Long / New Short on the target of a market gesture or hotkey (#1398).
 ///
-/// The market is the one [`new_long`] aims at, and the price never comes from the pointer:
+/// The gesture supplies the clicked pane and the key uses [`new_long`]'s aim. Neither sets a price:
 /// [`market_entry_price`] reads the core's quote and the last trade. Size, strategy and exits come
 /// from `Backend::manual_order_terms`, the same resolution a chart click uses, and the send is
 /// [`send_manual_limit`], the same step. A core `workspace_group` may not trade is refused, as the
@@ -1570,13 +1599,15 @@ pub(crate) fn send_manual_limit(
 /// Every way this press can send nothing is put on screen as well as in the log. A key gives no
 /// visual feedback of its own, and a silent refusal is what the issue's traders read as "the
 /// hotkey does not work".
-fn market_entry(
+///
+/// Return the crossing price only after enqueue so a book can track the order it actually sent.
+pub(crate) fn market_entry(
     b: &mut Backend,
     cx: &mut Context<Backend>,
     target: Option<(CoreId, String)>,
     workspace_group: Option<&str>,
     short: bool,
-) {
+) -> Option<f64> {
     let side = if short { "short" } else { "long" };
     let Some((core, market)) = target else {
         log::warn!("market entry {side}: no active chart market, nothing sent");
@@ -1584,7 +1615,7 @@ fn market_entry(
             cx,
             rust_i18n::t!("hotkeys.market_entry.no_market").to_string(),
         );
-        return;
+        return None;
     };
     if !b.workspace_action_allows_core(workspace_group, core) {
         log::warn!(
@@ -1596,7 +1627,7 @@ fn market_entry(
             cx,
             rust_i18n::t!("hotkeys.market_entry.not_in_workspace", market = market).to_string(),
         );
-        return;
+        return None;
     }
     let kind = b
         .session
@@ -1621,13 +1652,17 @@ fn market_entry(
                 cx,
                 rust_i18n::t!("hotkeys.market_entry.no_venue", market = market).to_string(),
             );
-            return;
+            return None;
         }
     };
     let source = b.session.market_source();
     let touch = source.touch_price(core, &market, !short);
     let last = source.latest_price(core, &market).ok().map(f64::from);
-    let Some(price) = market_entry_price(short, futures, touch, last) else {
+    let Some((price, terms)) =
+        market_entry_terms(short, futures, touch, last, |price, short, size| {
+            b.manual_order_terms(core, &market, price, short, size)
+        })
+    else {
         log::warn!(
             "market entry {side}: core={} market={market} has no {} in the core's quote, \
              nothing sent",
@@ -1638,15 +1673,15 @@ fn market_entry(
             cx,
             rust_i18n::t!("hotkeys.market_entry.no_price", market = market).to_string(),
         );
-        return;
+        return None;
     };
-    let terms = match b.manual_order_terms(core, &market, price, short, None) {
+    let terms = match terms {
         Ok(Some(terms)) => terms,
         // Already in the trader's words: the same refusal a chart click shows.
         Err(reason) => {
             log::warn!("market entry {side} refused: {reason}");
             warn_in_active_window(cx, reason);
-            return;
+            return None;
         }
         // The guard that refused logged its own reason on the line above.
         Ok(None) => {
@@ -1659,17 +1694,20 @@ fn market_entry(
                 cx,
                 rust_i18n::t!("hotkeys.market_entry.no_terms", market = market).to_string(),
             );
-            return;
+            return None;
         }
     };
     match send_manual_limit(b, core, &market, price, short, &terms) {
-        Ok(()) => log::info!(
-            "market entry: core={} market={market} side={side} price={price:.8} touch={touch:?} \
-             last={last:?} futures={futures} size={} usd={:?}",
-            moon_core::feed::core_label(core),
-            terms.size_base,
-            terms.size_usd,
-        ),
+        Ok(()) => {
+            log::info!(
+                "market entry: core={} market={market} side={side} price={price:.8} touch={touch:?} \
+                 last={last:?} futures={futures} size={} usd={:?}",
+                moon_core::feed::core_label(core),
+                terms.size_base,
+                terms.size_usd,
+            );
+            Some(price)
+        }
         Err(error) => {
             log::warn!(
                 "market entry failed: core={} market={market} price={price:.8}: {error:#}",
@@ -1679,6 +1717,7 @@ fn market_entry(
                 cx,
                 rust_i18n::t!("hotkeys.market_entry.failed", market = market).to_string(),
             );
+            None
         }
     }
 }

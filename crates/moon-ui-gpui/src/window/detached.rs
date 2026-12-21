@@ -183,12 +183,13 @@ pub(crate) fn take_windows(
     taken
 }
 
-/// Drop queued repin and detach requests addressed to groups `gone` accepts.
+/// Drop queued open, repin and detach requests addressed to groups `gone` accepts.
 ///
 /// A request outlives the window that made it. One addressed to a departed group would sit in the
 /// queue until some later window for that group NAME appears and replays it out of context —
 /// repinning a panel nobody asked to repin, and deleting its spec.
 pub(crate) fn prune_requests(b: &mut Backend, gone: impl Fn(&str) -> bool) {
+    b.dock_open_requests.retain(|(group, _)| !gone(group));
     b.repin_request.retain(|(group, _)| !gone(group));
     b.panel_detach_request.retain(|(group, _)| !gone(group));
 }

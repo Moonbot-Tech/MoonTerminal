@@ -172,12 +172,6 @@ impl ChartTabs {
             fresh.len(),
             self.add.len()
         ));
-        let (epoch, theme, backend, workspace_group) = (
-            self.epoch,
-            self.theme.clone(),
-            self.backend.clone(),
-            self.group.clone(),
-        );
         for (n, core, bucket, market, ttl) in fresh {
             let in_detached = self
                 .detached
@@ -200,133 +194,7 @@ impl ChartTabs {
                 }
                 tab.update(cx, |p, pcx| p.add_detect_coin(core, &market, ttl, pcx));
             } else {
-                let panel = cx.new(|_| {
-                    AddChartStack::new(
-                        backend.clone(),
-                        workspace_group.clone(),
-                        n,
-                        bucket.clone(),
-                        epoch,
-                        theme.clone(),
-                    )
-                });
-                // Restore this tab's saved per-tab display and comparison settings from charts.json.
-                let (
-                    saved_scale,
-                    saved_layout,
-                    saved_orderbook,
-                    saved_show_zone,
-                    saved_auto_pin,
-                    saved_orientation,
-                    saved_arrival_flash,
-                    saved_arrival_frame,
-                    saved_grid,
-                    saved_max_charts,
-                    saved_axis_pos,
-                    saved_time_axis,
-                    saved_line_labels,
-                    saved_cursor_labels,
-                    saved_candle_view,
-                    saved_chart_graphics,
-                    saved_chart_labels,
-                    saved_compare,
-                ) = {
-                    let specs = &self.backend.read(cx).chart_specs;
-                    let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
-                    (
-                        spec.and_then(|s| s.scale),
-                        spec.map_or((None, None, None), |s| {
-                            (s.layout_mode, s.layout_height_fit, s.layout_height_scroll)
-                        }),
-                        spec.and_then(|s| s.orderbook_enabled),
-                        spec.and_then(|s| s.show_zone),
-                        spec.and_then(|s| s.auto_pin),
-                        spec.and_then(|s| s.layout_orientation),
-                        spec.and_then(|s| s.arrival_flash),
-                        spec.map_or((None, None), |s| (s.arrival_core_color, s.arrival_hold)),
-                        spec.map_or((None, None, None), |s| {
-                            (s.layout_columns, s.layout_columns_exact, s.layout_min_slot)
-                        }),
-                        spec.map_or((None, None), |s| (s.max_charts, s.max_charts_evict)),
-                        spec.and_then(|s| s.price_axis_pos),
-                        spec.and_then(|s| s.time_axis_visible),
-                        spec.and_then(|s| s.line_labels),
-                        spec.and_then(|s| s.cursor_labels),
-                        spec.and_then(|s| s.candle_view),
-                        spec.and_then(|s| s.chart_graphics),
-                        spec.and_then(|s| s.chart_labels.clone()),
-                        spec.map_or((None, false), |s| {
-                            (s.compare_anchor.clone(), s.compare_orderbook_only)
-                        }),
-                    )
-                };
-                if saved_scale.is_some() {
-                    panel.update(cx, |p, pcx| p.set_scale(saved_scale, pcx));
-                }
-                if saved_layout.0.is_some() || saved_layout.1.is_some() || saved_layout.2.is_some()
-                {
-                    panel.update(cx, |p, pcx| {
-                        p.set_layout(saved_layout.0, saved_layout.1, saved_layout.2, pcx)
-                    });
-                }
-                if saved_orderbook.is_some() {
-                    panel.update(cx, |p, pcx| p.set_orderbook_enabled(saved_orderbook, pcx));
-                }
-                if saved_show_zone.is_some() {
-                    panel.update(cx, |p, pcx| p.set_show_zone(saved_show_zone, pcx));
-                }
-                if saved_auto_pin.is_some() {
-                    panel.update(cx, |p, pcx| p.set_auto_pin(saved_auto_pin, pcx));
-                }
-                if saved_orientation.is_some() {
-                    panel.update(cx, |p, pcx| p.set_orientation(saved_orientation, pcx));
-                }
-                if saved_arrival_flash.is_some() {
-                    panel.update(cx, |p, pcx| p.set_arrival_flash(saved_arrival_flash, pcx));
-                }
-                if saved_arrival_frame.0.is_some() || saved_arrival_frame.1.is_some() {
-                    panel.update(cx, |p, pcx| {
-                        p.set_arrival_frame(saved_arrival_frame.0, saved_arrival_frame.1, pcx)
-                    });
-                }
-                if saved_grid.0.is_some() || saved_grid.1.is_some() || saved_grid.2.is_some() {
-                    panel.update(cx, |p, pcx| {
-                        p.set_layout_columns(saved_grid.0, saved_grid.1, saved_grid.2, pcx)
-                    });
-                }
-                // Restored BEFORE the first chart goes in, so a tab reopened at its cap does not
-                // spend one detect getting there.
-                if saved_max_charts.0.is_some() || saved_max_charts.1.is_some() {
-                    panel.update(cx, |p, pcx| {
-                        p.set_max_charts(saved_max_charts.0, saved_max_charts.1, pcx)
-                    });
-                }
-                if saved_axis_pos.is_some() {
-                    panel.update(cx, |p, pcx| p.set_price_axis_pos(saved_axis_pos, pcx));
-                }
-                if saved_time_axis.is_some() {
-                    panel.update(cx, |p, pcx| p.set_time_axis_visible(saved_time_axis, pcx));
-                }
-                if saved_line_labels.is_some() {
-                    panel.update(cx, |p, pcx| p.set_line_labels(saved_line_labels, pcx));
-                }
-                if saved_cursor_labels.is_some() {
-                    panel.update(cx, |p, pcx| p.set_cursor_labels(saved_cursor_labels, pcx));
-                }
-                if saved_candle_view.is_some() {
-                    panel.update(cx, |p, pcx| p.set_candle_view(saved_candle_view, pcx));
-                }
-                if saved_chart_graphics.is_some() {
-                    panel.update(cx, |p, pcx| p.set_chart_graphics(saved_chart_graphics, pcx));
-                }
-                if saved_chart_labels.is_some() {
-                    panel.update(cx, |p, pcx| p.set_chart_labels(saved_chart_labels, pcx));
-                }
-                if saved_compare.0.is_some() || saved_compare.1 {
-                    panel.update(cx, |p, pcx| {
-                        p.restore_compare(saved_compare.0.clone(), saved_compare.1, pcx)
-                    });
-                }
+                let panel = self.restored_add_stack(n, bucket.clone(), cx);
                 panel.update(cx, |p, pcx| p.add_detect_coin(core, &market, ttl, pcx));
                 self.watch_regular_stack_target(&panel, cx);
                 self.add.push((n, bucket.clone(), panel));
@@ -341,6 +209,143 @@ impl ChartTabs {
         }
         self.sync_seen_for_active(cx);
         self.persist_scales(cx);
+    }
+
+    /// A generic preset may reopen a local Add stack without fabricating a detect or market.
+    pub(super) fn restored_add_stack(
+        &self,
+        n: u32,
+        bucket: ChartBucket,
+        cx: &mut Context<Self>,
+    ) -> Entity<AddChartStack> {
+        let panel = cx.new(|_| {
+            AddChartStack::new(
+                self.backend.clone(),
+                self.group.clone(),
+                n,
+                bucket.clone(),
+                self.epoch,
+                self.theme.clone(),
+            )
+        });
+        // Restore this tab's saved per-tab display and comparison settings from charts.json.
+        let (
+            saved_scale,
+            saved_layout,
+            saved_orderbook,
+            saved_show_zone,
+            saved_auto_pin,
+            saved_orientation,
+            saved_arrival_flash,
+            saved_arrival_frame,
+            saved_grid,
+            saved_max_charts,
+            saved_axis_pos,
+            saved_time_axis,
+            saved_line_labels,
+            saved_cursor_labels,
+            saved_candle_view,
+            saved_chart_graphics,
+            saved_chart_labels,
+            saved_compare,
+        ) = {
+            let specs = &self.backend.read(cx).chart_specs;
+            let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
+            (
+                spec.and_then(|s| s.scale),
+                spec.map_or((None, None, None), |s| {
+                    (s.layout_mode, s.layout_height_fit, s.layout_height_scroll)
+                }),
+                spec.and_then(|s| s.orderbook_enabled),
+                spec.and_then(|s| s.show_zone),
+                spec.and_then(|s| s.auto_pin),
+                spec.and_then(|s| s.layout_orientation),
+                spec.and_then(|s| s.arrival_flash),
+                spec.map_or((None, None), |s| (s.arrival_core_color, s.arrival_hold)),
+                spec.map_or((None, None, None), |s| {
+                    (s.layout_columns, s.layout_columns_exact, s.layout_min_slot)
+                }),
+                spec.map_or((None, None), |s| (s.max_charts, s.max_charts_evict)),
+                spec.and_then(|s| s.price_axis_pos),
+                spec.and_then(|s| s.time_axis_visible),
+                spec.and_then(|s| s.line_labels),
+                spec.and_then(|s| s.cursor_labels),
+                spec.and_then(|s| s.candle_view),
+                spec.and_then(|s| s.chart_graphics),
+                spec.and_then(|s| s.chart_labels.clone()),
+                spec.map_or((None, false), |s| {
+                    (s.compare_anchor.clone(), s.compare_orderbook_only)
+                }),
+            )
+        };
+        if saved_scale.is_some() {
+            panel.update(cx, |p, pcx| p.set_scale(saved_scale, pcx));
+        }
+        if saved_layout.0.is_some() || saved_layout.1.is_some() || saved_layout.2.is_some() {
+            panel.update(cx, |p, pcx| {
+                p.set_layout(saved_layout.0, saved_layout.1, saved_layout.2, pcx)
+            });
+        }
+        if saved_orderbook.is_some() {
+            panel.update(cx, |p, pcx| p.set_orderbook_enabled(saved_orderbook, pcx));
+        }
+        if saved_show_zone.is_some() {
+            panel.update(cx, |p, pcx| p.set_show_zone(saved_show_zone, pcx));
+        }
+        if saved_auto_pin.is_some() {
+            panel.update(cx, |p, pcx| p.set_auto_pin(saved_auto_pin, pcx));
+        }
+        if saved_orientation.is_some() {
+            panel.update(cx, |p, pcx| p.set_orientation(saved_orientation, pcx));
+        }
+        if saved_arrival_flash.is_some() {
+            panel.update(cx, |p, pcx| p.set_arrival_flash(saved_arrival_flash, pcx));
+        }
+        if saved_arrival_frame.0.is_some() || saved_arrival_frame.1.is_some() {
+            panel.update(cx, |p, pcx| {
+                p.set_arrival_frame(saved_arrival_frame.0, saved_arrival_frame.1, pcx)
+            });
+        }
+        if saved_grid.0.is_some() || saved_grid.1.is_some() || saved_grid.2.is_some() {
+            panel.update(cx, |p, pcx| {
+                p.set_layout_columns(saved_grid.0, saved_grid.1, saved_grid.2, pcx)
+            });
+        }
+        // Restored BEFORE the first chart goes in, so a tab reopened at its cap does not
+        // spend one detect getting there.
+        if saved_max_charts.0.is_some() || saved_max_charts.1.is_some() {
+            panel.update(cx, |p, pcx| {
+                p.set_max_charts(saved_max_charts.0, saved_max_charts.1, pcx)
+            });
+        }
+        if saved_axis_pos.is_some() {
+            panel.update(cx, |p, pcx| p.set_price_axis_pos(saved_axis_pos, pcx));
+        }
+        if saved_time_axis.is_some() {
+            panel.update(cx, |p, pcx| p.set_time_axis_visible(saved_time_axis, pcx));
+        }
+        if saved_line_labels.is_some() {
+            panel.update(cx, |p, pcx| p.set_line_labels(saved_line_labels, pcx));
+        }
+        if saved_cursor_labels.is_some() {
+            panel.update(cx, |p, pcx| p.set_cursor_labels(saved_cursor_labels, pcx));
+        }
+        if saved_candle_view.is_some() {
+            panel.update(cx, |p, pcx| p.set_candle_view(saved_candle_view, pcx));
+        }
+        if saved_chart_graphics.is_some() {
+            panel.update(cx, |p, pcx| p.set_chart_graphics(saved_chart_graphics, pcx));
+        }
+        if saved_chart_labels.is_some() {
+            panel.update(cx, |p, pcx| p.set_chart_labels(saved_chart_labels, pcx));
+        }
+        if saved_compare.0.is_some() || saved_compare.1 {
+            panel.update(cx, |p, pcx| {
+                p.restore_compare(saved_compare.0.clone(), saved_compare.1, pcx)
+            });
+        }
+
+        panel
     }
 
     pub(super) fn add_stack(&self, n: u32, bucket: &ChartBucket) -> Option<Entity<AddChartStack>> {

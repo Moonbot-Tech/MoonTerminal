@@ -57,7 +57,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         moon_core::market::trade_replay::archive::data_disk_budget,
     );
     let BootInput {
-        layout,
+        mut layout,
         chart_specs: saved_chart_specs,
         figures,
         epoch,
@@ -90,6 +90,33 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
 
     let (dock_states, detached) = crate::persistence::window_state_persist::load_all();
     let auto_dock_startup = crate::persistence::auto_dock_persist::load().into_startup_state();
+
+    let detects_view = moon_core::config::DetectViewFile::load();
+    let report_migrated =
+        crate::panels::ReportPanel::migrate_ctx_visible(&mut layout, "report-table-v2");
+    // Read the unfiltered dock map before Shell checks its destructive version.
+    let (mut presets, presets_dirty, presets_writable) = crate::shell::presets::boot_state(
+        moon_core::config::presets::PresetState::load(),
+        moon_core::config::profile_age(),
+        &group_list,
+        &layout,
+        &dock_states,
+        auto_dock_startup.topology.as_ref(),
+        &detects_view,
+    );
+
+    let reconciled =
+        presets_writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
+    let charts_migrated = presets_writable
+        && crate::shell::presets::seed_charts(&mut presets, &layout, &saved_chart_specs);
+    // Freeze original dock data before building any Shell. The worker retries a failed save.
+    // FireTest uses throwaway session state and must never freeze it into the saved profile.
+    let presets_dirty = (presets_dirty || charts_migrated || reconciled)
+        && presets_writable
+        && firetest_config.is_none()
+        && !presets.save();
+    let policy_changed =
+        presets_writable && crate::shell::presets::seed_policies(&presets, &mut layout);
 
     // One-time charts.json remap: before schema v11, tabs stored POSITIONAL CoreId values;
     // CoreId is now a stable uid. Rebind while server order still matches the order recorded
@@ -253,14 +280,17 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         debug_main_chart_handles: HashMap::new(),
         layout: layout.clone(),
-        // A brand-new profile is written once at startup, so the seeds `WindowLayout::load` put in
-        // memory — the Auto workspace and Lite mode — are on disk before anything else is. Left
-        // unwritten, a first session that never dirtied the layout would come back as an
-        // ESTABLISHED profile with no Lite section, which resolves to Full.
-        layout_dirty: layout.is_first_run_profile(),
+        // Persist first-run workspace geometry even when the user makes no edits.
+        layout_dirty: layout.is_first_run_profile() || policy_changed || report_migrated,
         coin_suggest: HashMap::new(),
         ui_session: UiSessionState::default(),
-        detects_view: moon_core::config::DetectViewFile::load(),
+        detects_view,
+        presets,
+        presets_dirty,
+        preset_switch_pending: false,
+        preset_charts: Default::default(),
+        presets_writable,
+        preset_guards: Default::default(),
         detects_view_dirty: false,
         news_tag_settings: moon_core::config::NewsTagSettings::load(),
         arb_view: std::rc::Rc::new(moon_core::config::ArbViewCfg::load()),
@@ -272,6 +302,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         dock_states,
         dock_dirty: false,
         dock_layout_reset_generation: 0,
+        dock_open_requests: Vec::new(),
         auto_dock_topology: auto_dock_startup.topology,
         auto_dock_automatic_persistence_allowed: auto_dock_startup.automatic_persistence_allowed,
         auto_dock_dirty: false,
@@ -607,18 +638,23 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                 .with_updates(moon_core::config::CoreUpdateHistory {
                     records: b.session.core_update_history().iter().cloned().collect(),
                 });
+            if b.presets_writable
+                && (b.presets_dirty || b.persistence.borrow().has_pending_presets())
+            {
+                snapshot = snapshot.with_presets(b.presets.clone());
+            }
             if b.config_dirty || b.persistence.borrow().has_pending_config() {
                 match b.config.persistence_snapshot() {
                     Ok(config) => snapshot = snapshot.with_config(config),
                     Err(error) => log::warn!("config snapshot (quit) failed: {error}"),
                 }
             }
-            if b.auto_dock_automatic_persistence_allowed
-                && let Some(topology) = b.auto_dock_topology.clone()
-            {
-                snapshot = snapshot.with_auto(topology);
-            }
-            snapshot
+            snapshot.with_quit_auto(
+                b.auto_dock_topology.as_ref(),
+                b.auto_dock_automatic_persistence_allowed,
+                b.auto_dock_dirty,
+                b.persistence.borrow().has_pending_auto(),
+            )
         });
         let final_acknowledgement = app_quit_persistence
             .borrow_mut()
@@ -878,11 +914,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
                     // Before the warning engine: a schedule boundary crossed on this very tick must
                     // already be in force for the alerts this tick opens.
                     b.tick_quiet(cx);
-                    // Lite: no order may go out at a size or sell preset that is not on screen.
-                    // Whole-config writers this module does not own (Settings apply, an import,
-                    // the station and Telegram paths) can land a selection past the visible
-                    // buttons; see `backend::lite`. Nothing in Full mode, a few integer compares in
-                    // Lite, and a repaint only when a selection actually moved.
+                    // Whole-config writers can restore hidden selections. Recheck each
+                    // group's shortcut policy and shared core limits before repainting.
                     if b.bound_lite_selection() {
                         b.mark_backend_dirty(cx);
                     }

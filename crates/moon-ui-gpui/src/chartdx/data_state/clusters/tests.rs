@@ -50,6 +50,11 @@ fn request() -> Request {
             colors: [[0.1, 0.6, 0.2], [0.8, 0.2, 0.1]],
         },
         range: (-1000.0, 2000.0),
+        visible: super::Visible {
+            time: (0.0, 1000.0),
+            price: (0.0, 600.0),
+        },
+        disc_scale: None,
         epoch: 0.0,
         generation: 0,
     }
@@ -64,6 +69,7 @@ fn inputs(r: Request) -> ClusterInputs {
             bounds: [0.0, 0.0, 1000.0, 600.0],
             time_to_px: r.layout.time_to_px,
             view_time0: 0.0,
+            price_to_px: 1.0,
             ..Default::default()
         },
         epoch_ms: r.epoch,
@@ -75,7 +81,7 @@ fn inputs(r: Request) -> ClusterInputs {
     }
 }
 
-/// Frozen synchronous orchestration is the oracle for both disc geometry and GPU marker bytes.
+/// Synchronous overlap geometry with a sorted reference for the visible display percentiles.
 fn synchronous(r: Request, tape: &[ChartCross]) -> (Vec<PrintDisc>, Vec<MarkerGpu>) {
     let (mut prints, mut order, mut scratch, mut discs) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -97,6 +103,28 @@ fn synchronous(r: Request, tape: &[ChartCross]) -> (Vec<PrintDisc>, Vec<MarkerGp
             &mut discs,
         );
     }
+    let mut totals: Vec<_> = discs
+        .iter()
+        .filter(|d| r.visible.contains(d.time_ms, d.price))
+        .map(PrintDisc::total)
+        .collect();
+    totals.sort_unstable_by(f32::total_cmp);
+    if !totals.is_empty() {
+        let at = |pct: f32| totals[((totals.len() - 1) as f32 * (pct / 100.0)).round() as usize];
+        let scale = clusters::PrintScale {
+            small: at(f32::from(r.fold.small_pct)),
+            big: at(99.0),
+        };
+        let radii = DiscRadii::at(r.layout.ppp);
+        let top = *totals.last().unwrap();
+        for disc in &mut discs {
+            (disc.radius, disc.small) = if scale.small == top && disc.total() >= top {
+                (radii.max, false)
+            } else {
+                clusters::print_radius(disc.total(), scale, radii)
+            };
+        }
+    }
     let [buy, sell] = r.layout.colors.map(|c| [c[0], c[1], c[2], 0.85]);
     let mut markers: Vec<_> = discs
         .iter()
@@ -113,6 +141,139 @@ fn synchronous(r: Request, tape: &[ChartCross]) -> (Vec<PrintDisc>, Vec<MarkerGp
         .collect();
     markers.sort_by(|a, b| a.size.total_cmp(&b.size));
     (discs, markers.iter().map(mk_of).collect())
+}
+
+/// Equal quarter-unit prints saturate the old per-print scale in every burst. At this zoom
+/// each burst merges, but even the largest stays well clear of its neighbours.
+#[test]
+fn zoomed_out_bubbles_distinguish_fiftyfold_labelled_totals() {
+    let mut r = request();
+    r.fold.merge_ms = 0;
+    r.layout.time_to_px = 0.001;
+    r.range = (-1_000_000.0, 2_000_000.0);
+    r.visible.time = (0.0, 1_000_000.0);
+    let tape = [4, 4, 4, 32, 1600]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, count)| {
+            (0..count).map(move |j| ChartCross {
+                time_rel: (i * 100_000 + j) as f32,
+                price: 1.0,
+                qty: 0.25,
+                side: 0,
+            })
+        })
+        .collect();
+    let result = prepare(r, Source::Tape(tape, None));
+    let discs = &result.discs;
+    assert_eq!(discs.len(), 5);
+    let (small, big) = (discs[3], discs[4]);
+    assert_eq!((small.total(), big.total()), (8.0, 400.0));
+    // At an 8 px font the label planner uses a 0.62 em advance and a 10 px line.
+    let fits = |d: &PrintDisc| {
+        let w = clusters::short_volume(d.total()).len() as f32 * 8.0 * 0.62;
+        !d.small && clusters::label_fits(d.radius, w, 10.0)
+    };
+    assert!(fits(&small) && fits(&big));
+    assert_eq!(big.radius, clusters::MAX_RADIUS_PX);
+    assert_eq!(result.markers[3].pos[2], small.radius);
+    assert_eq!(result.markers[4].pos[2], big.radius);
+    println!(
+        "8 and 400 marker radii: {} and {}",
+        small.radius, big.radius
+    );
+    assert!(big.radius >= 2.0 * small.radius);
+    assert!(discs.iter().any(|d| fits(d) && d.radius < 0.9 * big.radius));
+    assert!(!discs[..3].iter().any(fits));
+}
+
+/// One extra ordinary print shifts the rounded median from 52 to 50. Neither the old dots
+/// nor the old radii should change when the new percentile is that close.
+#[test]
+fn ordinary_append_holds_visible_scale() {
+    let mut r = request();
+    r.fold.merge_ms = 0;
+    let mut tape: Vec<_> = [10., 20., 30., 40., 50., 52., 60., 70., 80., 100.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, qty)| ChartCross {
+            time_rel: i as f32 * 90.0,
+            price: 1.0,
+            qty,
+            side: 0,
+        })
+        .collect();
+    let first = prepare(r, Source::Tape(tape.clone(), None));
+    tape.push(ChartCross {
+        time_rel: 990.0,
+        price: 1.0,
+        qty: 45.0,
+        side: 0,
+    });
+    let mut pane = PaneRender::new();
+    pane.cluster_request = Some(first.request);
+    pane.cluster_folded = Some(first.folded);
+    pane.cluster_dirty = true;
+    pane.layers.set_combo_capacity(tape.len(), 1);
+    pane.layers.reset_combo(tape);
+    assert!(!sync_clusters(&mut pane, &inputs(r), Instant::now()));
+    let pending = pane.cluster_pending.take().unwrap();
+    let next = pending.receiver.recv().unwrap().unwrap();
+    assert_eq!(next.discs.len(), 11);
+    assert_eq!(first.request.disc_scale.unwrap().small, 52.0);
+    assert_eq!(next.request.disc_scale, first.request.disc_scale);
+    assert_eq!(&next.discs[..10], &first.discs);
+}
+
+/// A stopped pan must eventually remeasure the visible centres even on a quiet market.
+#[test]
+fn pan_reuses_prints_but_excludes_prefetch_and_offscreen_prices_from_scale() {
+    let mut r = request();
+    r.fold.small_pct = 0;
+    let mut input = inputs(r);
+    let tape = [
+        (100.0, 1.0, 10.0),
+        (500.0, 1.0, 20.0),
+        (800.0, 1.0, 40.0),
+        (800.0, 700.0, 100.0),
+        (1300.0, 1.0, 4000.0),
+    ]
+    .into_iter()
+    .map(|(time_rel, price, qty)| ChartCross {
+        time_rel,
+        price,
+        qty,
+        side: 0,
+    })
+    .collect();
+    let first = prepare(r, Source::Tape(tape, None));
+    assert_eq!(first.request.disc_scale.unwrap().big, 40.0);
+    let mut pane = PaneRender::new();
+    let now = Instant::now();
+    pane.cluster_on = true;
+    pane.cluster_dirty = false;
+    pane.cluster_request = Some(first.request);
+    pane.cluster_folded = Some(first.folded.clone());
+    pane.cluster_built_at = Some(now);
+    let later = now + Duration::from_millis(200);
+    input.view.view_time0 = 5.0;
+    pane.view = input.view;
+    assert!(!refold_due(&pane, later));
+    input.view.view_time0 = 400.0;
+    pane.view = input.view;
+    assert!(!sync_clusters(&mut pane, &input, now));
+    assert!(pane.cluster_pending.is_none());
+    assert!(refold_due(&pane, later));
+    assert!(!sync_clusters(&mut pane, &input, later));
+    let pending = pane.cluster_pending.take().unwrap();
+    let panned = pending.receiver.recv().unwrap().unwrap();
+    assert!(Arc::ptr_eq(&first.folded, &panned.folded));
+    let scale = panned.request.disc_scale.unwrap();
+    assert_eq!((scale.small, scale.big), (20.0, 4000.0));
+    pane.cluster_request = Some(panned.request);
+    input.view.view_price0 = 200.0;
+    pane.view = input.view;
+    assert!(refold_due(&pane, later + Duration::from_millis(200)));
 }
 
 /// Moving stages across threads must preserve every disc and the full stable GPU painter order.
@@ -410,6 +571,7 @@ fn bench_goal_b2_async_clusters_revision() {
     let mut r = request();
     r.layout.time_to_px = input.view.time_to_px;
     r.range = (-1_000_000.0, 2_000_000.0);
+    r.visible.time = (0.0, 1_000_000.0);
     let start = Instant::now();
     for _ in 0..20 {
         std::hint::black_box(synchronous(r, &tape));

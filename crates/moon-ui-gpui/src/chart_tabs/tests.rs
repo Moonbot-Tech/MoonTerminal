@@ -576,6 +576,87 @@ fn bench_s_chart_tab_select() {
         .expect("bench result");
 }
 
+/// The local route resolver is additive. It has no operation to close or retarget Main.
+#[test]
+fn preset_tab_plan_preserves_main_and_all_existing_routes() {
+    use super::presets::{Addition, additions};
+    use crate::persistence::chart_persist::ChartTabSpec;
+    use moon_core::config::presets::sections::chart_tabs::TabKind;
+    let group = "GROUP_A";
+    let main = ChartTabSpec::new(group.into(), 0, ChartBucket::Shared);
+    let mut custom = ChartTabSpec::new(group.into(), 70, ChartBucket::Shared);
+    custom.custom_coins = Some(vec![(11, "XALPHA".into())]);
+    let mut anchored = ChartTabSpec::new(group.into(), 7, ChartBucket::Core(11));
+    anchored.compare_anchor = Some((11, "XBETA".into()));
+    let specs = vec![main, custom, anchored];
+    let requested = [TabKind::Main, TabKind::Add, TabKind::Custom];
+    let plan = additions(group, &specs, &[TabKind::Main, TabKind::Custom], &requested);
+    assert_eq!(plan, [Addition::Add(1, ChartBucket::Shared)]);
+    assert!(additions(group, &specs, &requested, &requested).is_empty());
+    assert!(additions("B", &specs, &[], &[TabKind::Custom]).is_empty());
+    assert_eq!(
+        additions(group, &specs, &[], &[TabKind::Custom]),
+        [Addition::Custom(70, ChartBucket::Shared)]
+    );
+    let source = include_str!("presets.rs");
+    let apply = source
+        .split_once("fn add_preset_tabs(")
+        .expect("tab adapter")
+        .1
+        .split_once("fn apply_preset_view(")
+        .expect("view adapter")
+        .0;
+    assert!(apply.contains("self.add.push(") && apply.contains("self.restore_selected_custom("));
+    for forbidden in [
+        "self.main",
+        "self.active",
+        "handle_open_request",
+        "remove(",
+        "clear(",
+        "retain(",
+    ] {
+        assert!(
+            !apply.contains(forbidden),
+            "membership must not touch {forbidden}"
+        );
+    }
+}
+
+/// A preset for a closed Auto group must not leak into its detached or foreign specs.
+#[test]
+fn preset_chart_view_writes_only_docked_group_specs() {
+    use super::presets::update_closed;
+    use crate::persistence::chart_persist::ChartTabSpec;
+    use moon_core::config::presets::sections::chart_view::{ChartViews, KindView};
+    let mut specs = vec![
+        ChartTabSpec::new("A".into(), 0, ChartBucket::Shared),
+        ChartTabSpec::new("A".into(), 7, ChartBucket::Core(11)),
+        ChartTabSpec::new("A".into(), 9, ChartBucket::Shared),
+        ChartTabSpec::new("B".into(), 0, ChartBucket::Shared),
+    ];
+    specs[1].custom_label = Some("Local label".into());
+    specs[2].detached = Some(
+        serde_json::from_value(serde_json::json!({"x":0,"y":0,"w":720,"h":400})).expect("geometry"),
+    );
+    let original = serde_json::to_value(&specs[2..]).expect("unrelated charts");
+    let mut add = KindView::default();
+    add.candle_view.hide_candles = 0;
+    let view = ChartViews {
+        main_detects: Some(true),
+        add_to: Some(add),
+        ..Default::default()
+    };
+    assert!(update_closed(&mut specs, "A", &view));
+    assert_eq!(specs[0].main_detects, Some(true));
+    assert!(specs[0].candle_view.is_none());
+    assert_eq!(specs[1].candle_view.expect("Add override").hide_candles, 0);
+    assert_eq!(specs[1].custom_label.as_deref(), Some("Local label"));
+    assert_eq!(
+        serde_json::to_value(&specs[2..]).expect("other charts"),
+        original
+    );
+}
+
 /// Time a new-market chart replacement and the following frozen-history frame.
 #[test]
 #[ignore = "bench: S-smooth"]

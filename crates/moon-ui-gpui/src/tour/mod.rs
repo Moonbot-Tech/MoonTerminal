@@ -8,13 +8,13 @@
 //! ([`auto_start`], called from `connect_wizard`), unless the operator ticked «Don't show again» —
 //! the one persisted fact, `WindowLayout::tour` (`moon_core::config::tour`). The wizard an
 //! established trader opens to add or move a core never starts it, nor does the startup wizard of
-//! a profile that removed all its cores. By hand from the «Tour» button of the eye popup
+//! a profile that removed all its cores. By hand from the «Tour» button of the preset popup
 //! (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
 //!
 //! # What a step does
 //!
 //! The open step HOLDS its control: [`hold_in`] tells `chrome::lite::LiteView` which control the
-//! step points at in this window, and the view draws it even when Lite hides it and frames it
+//! step points at in this window. Hidden controls are skipped before acquiring a hold
 //! ([`frame`]): the Lite flash ring blinks for the flash, then stays lit until the step moves on.
 //! The frame also records where the control was painted, and the popup — a [`moon_ui::MoonPopover`]
 //! in MoonUI Root's overlay slot, anchored to those bounds — stands beside it. A full-window layer
@@ -66,9 +66,8 @@ use crate::connect_wizard::WizardOrigin;
 pub(crate) enum TourTarget {
     /// A control of the Lite registry, framed through `LiteView::mark`.
     Lite(LiteControl),
-    /// The header's eye button, which opens the Lite popup. Not in the registry: Lite never hides
-    /// the way back out of Lite.
-    Eye,
+    /// The preset selector stays available even when Lite hides the mode selector.
+    Presets,
     /// The toolbar's stop loss: its switch and its value. Not in the registry: Lite never hides it.
     StopLoss,
 }
@@ -87,7 +86,7 @@ impl TourTarget {
                 LiteKind::Toggle => control.bit(),
                 LiteKind::Count { .. } => 0,
             },
-            TourTarget::Eye | TourTarget::StopLoss => 0,
+            TourTarget::Presets | TourTarget::StopLoss => 0,
         }
     }
 }
@@ -233,8 +232,58 @@ fn starts_after_wizard(origin: WizardOrigin, stored: Option<&TourCfg>) -> bool {
     origin == WizardOrigin::Startup && moon_core::config::tour::auto_start(stored)
 }
 
+/// Count and navigation use the same stored visibility even while the tour highlights a control.
+fn visible(target: TourTarget, stored: Option<&moon_core::config::LiteCfg>) -> bool {
+    match target {
+        TourTarget::Lite(LiteControl::SellButtons) => {
+            !stored.is_some_and(|cfg| cfg.on && cfg.sell_buttons() == 0)
+        }
+        TourTarget::Lite(control) => !lite::stored_hides(stored, control),
+        _ => true,
+    }
+}
+
+/// One-based progress excludes hidden steps on both sides of the current target.
+fn progress(step: usize, stored: Option<&moon_core::config::LiteCfg>) -> (usize, usize) {
+    let mut ordinal = 0;
+    let mut total = 0;
+    for (i, item) in STEPS.iter().enumerate() {
+        if i == step || visible(item.target, stored) {
+            total += 1;
+            if i <= step {
+                ordinal += 1;
+            }
+        }
+    }
+    (ordinal, total)
+}
+
+/// Resolve the destination before the hold itself can temporarily reveal a hidden control.
+fn visible_step(
+    mut step: usize,
+    mut dir: Dir,
+    stored: Option<&moon_core::config::LiteCfg>,
+) -> Option<(usize, Dir)> {
+    loop {
+        if visible(STEPS.get(step)?.target, stored) {
+            return Some((step, dir));
+        }
+        (step, dir) = skip(step, dir, STEPS.len())?;
+    }
+}
+
 /// Open step `step`, reached going `dir`: hold its control and show its popup.
 fn open_step(backend: Entity<Backend>, step: usize, dir: Dir, window: &mut Window, cx: &mut App) {
+    let b = backend.read(cx);
+    let stored = b
+        .group_windows
+        .iter()
+        .find(|(_, h)| h.window_id() == window.window_handle().window_id())
+        .and_then(|(group, _)| b.layout.lite_for(group));
+    let Some((step, dir)) = visible_step(step, dir, stored) else {
+        close(window, cx);
+        return;
+    };
     let Some(entry) = STEPS.get(step) else {
         close(window, cx);
         return;
@@ -343,6 +392,7 @@ fn go(dir: Dir, window: &mut Window, cx: &mut App) {
 
 /// Where the open step's control was painted, and whether to queue its presence check.
 struct Shown {
+    progress: (usize, usize),
     /// Index into [`STEPS`].
     step: usize,
     /// The control's painted bounds; `None` before its first paint.
@@ -362,7 +412,14 @@ fn shown(window: &Window, cx: &App) -> Option<Shown> {
         .active
         .as_ref()
         .filter(|active| active.window == window.window_handle())?;
+    let b = active.backend.read(cx);
+    let stored = b
+        .group_windows
+        .iter()
+        .find(|(_, handle)| handle.window_id() == active.window.window_id())
+        .and_then(|(group, _)| b.layout.lite_for(group));
     Some(Shown {
+        progress: progress(active.step, stored),
         step: active.step,
         bounds: active.bounds.get(),
         probed: active.probed.clone(),

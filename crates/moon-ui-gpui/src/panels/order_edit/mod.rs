@@ -49,6 +49,8 @@ struct InitVals {
 /// Toggle and input state captured by the open dialog. Closing or replacing the unique dialog drops
 /// its captured entity after the dialog closures are released.
 pub struct OrderEditState {
+    /// Released with the dialog on every dismissal path.
+    _preset_guard: std::rc::Rc<()>,
     backend: Entity<Backend>,
     /// Originating group whose Auto workspace may continue to authorize this editor. `None` marks
     /// global/chart authority that must preserve its existing behavior.
@@ -234,7 +236,9 @@ pub(crate) fn open_order_edit(
     let vstop_input = input(window, cx, init.vstop_level);
     let vstop_vol_input = input(window, cx, init.vstop_vol);
 
+    let guard = backend.update(cx, |b, _| b.preset_guards.hold(authority_group.clone()));
     let state = cx.new(|_| OrderEditState {
+        _preset_guard: guard,
         backend,
         authority_group,
         core,

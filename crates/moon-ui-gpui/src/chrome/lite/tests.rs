@@ -1,9 +1,81 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use moon_core::config::LiteCfg;
+use moon_core::config::{LiteCfg, WindowLayout};
+
+use crate::Backend;
 
 use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
+
+/// Render the header selectors without a trading session.
+struct PresetHeader(f32, String, bool);
+
+impl gpui::Render for PresetHeader {
+    /// Exercise the same selector and highlight overlay used by the header.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled, px};
+        crate::design::chrome_section(cx)
+            .w(px(self.0))
+            .child(crate::chrome::terminal_chrome::workspace_pill(
+                "header-workspace-mode-pill",
+                "MANUAL".into(),
+                crate::design::ui_value(cx, 84.),
+                moon_ui::MoonPalette::active(cx),
+                cx,
+            ))
+            .child(super::preset_trigger(self.1.clone(), self.2, false, cx))
+    }
+}
+
+/// A long preset keeps a readable label budget while the ring leaves both hitboxes unchanged.
+#[gpui::test]
+fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppContext) {
+    use crate::window::group_window::GROUP_WINDOW_MIN_W;
+    use gpui::px;
+    use moon_core::config::UiThemeMode;
+    crate::test_locale::warm();
+    for theme in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(theme, 1.),
+                app,
+            )
+        });
+        for width in [GROUP_WINDOW_MIN_W, 2090.] {
+            let mut plain = None;
+            for highlighted in [false, true] {
+                let window =
+                    cx.add_window(move |_, _| PresetHeader(width, "W".repeat(64), highlighted));
+                let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+                visual.update(|window, app| {
+                    let _ = window.draw(app);
+                });
+                let mode = visual
+                    .debug_bounds("header-workspace-mode-pill")
+                    .expect("mode");
+                let preset = visual.debug_bounds("header-preset-pill").expect("preset");
+                assert!(preset.left() > mode.right() && preset.right() <= px(width));
+                assert_eq!(preset.size.height, mode.size.height);
+                assert!(preset.size.width >= px(120.) && preset.size.width < px(210.));
+                if let Some(bounds) = plain {
+                    assert_eq!(preset, bounds);
+                }
+                plain = Some(preset);
+            }
+        }
+    }
+}
 
 /// Protects the persisted ids: two controls sharing a key would share one saved choice, so hiding
 /// one would silently hide the other on the next start.
@@ -157,6 +229,36 @@ fn the_chart_strip_list_is_exactly_the_chart_strip_section() {
         .filter(|c| c.section() == LiteSection::ChartStrip)
         .collect();
     assert_eq!(section, LiteControl::CHART_STRIP.to_vec());
+}
+
+/// A shared layout lookup would give both windows the same number of visible buttons.
+#[test]
+fn lite_views_and_hidden_slot_shortcuts_follow_their_group() {
+    let mut layout = WindowLayout::default();
+    for (group, sizes) in [("A", 2), ("B", 4)] {
+        layout.lite_by_group.insert(
+            group.into(),
+            LiteCfg {
+                on: true,
+                size_buttons: sizes,
+                ..Default::default()
+            },
+        );
+    }
+    layout.lite_silence_by_group.insert("B".into(), false);
+    assert_eq!(LiteView::for_group(&layout, "A").size_buttons(), 2);
+    assert_eq!(LiteView::for_group(&layout, "B").size_buttons(), 4);
+    let allowed = |group, index| {
+        !Backend::hotkey_silenced(
+            &layout,
+            group,
+            crate::hotkeys::HotkeyAction::OrderSize(index),
+        )
+    };
+    assert!(allowed("A", 1));
+    assert!(!allowed("A", 2));
+    assert!(!allowed("A", 4));
+    assert!(allowed("B", 4), "the hidden fifth slot still has a hotkey");
 }
 
 /// Protects the manual-strategy hotkey rule: silent exactly while Lite is on and hides the

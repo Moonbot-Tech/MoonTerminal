@@ -138,7 +138,7 @@ impl Shell {
 
         // Anchored to the window's RIGHT edge and offset inward past everything that stands to the
         // ticker's right in the header cluster (see `terminal_chrome`): the dividers, the gaps, the
-        // sleep cluster, the clock, the Lite button, and the window controls when they are shown.
+        // sleep cluster, the clock and the window controls when they are shown.
         //
         // TEMPORARY, and deliberately so: hand-summing a chain of layout terms is fragile — every
         // one of them is a place a future header tweak can silently desync the popup from its
@@ -148,7 +148,7 @@ impl Shell {
         // double-click-only opening, so that migration needs a MoonUI-side API first.
         let cluster_gap = f32::from(design::ui_px(cx, design::CHROME_GAP));
         let controls_w = if design::show_custom_window_controls() {
-            // The controls themselves, plus the cluster gap between them and the Lite button. That
+            // The controls themselves, plus the cluster gap after the last readout. That
             // gap exists only when the controls do — adding it unconditionally shifted the popup a
             // full gap left on builds that hide them.
             cluster_gap
@@ -165,15 +165,8 @@ impl Shell {
         // assumed — and measured through the clock's own model, so a change to what it draws
         // cannot leave this arithmetic behind. `vline` is a fixed `px(1.0)` and is deliberately
         // NOT font-scaled, so the divider term stays raw.
-        // Right to left: window padding, the window controls, then each readout the header draws
-        // to the ticker's right — the Lite button, the clock, the quiet-mode cluster — each with
-        // the rule and the two gaps that join it to its left-hand neighbour
-        // (`terminal_chrome::ambient_readouts`). A readout Lite hides contributes nothing, rule
-        // included; the Lite button is always drawn. The quiet cluster renders at exactly
-        // `header_quiet_width` and the Lite button at `header_lite_gear_width`, so their terms are
-        // their layout widths rather than estimates.
+        // Each visible readout after the ticker adds one rule and two gaps.
         let joined = |width: f32| width + cluster_gap + 1.0 + cluster_gap;
-        let lite_w = joined(crate::chrome::lite::header_lite_gear_width(cx));
         let clock_w = if shown.clock {
             joined(crate::chrome::clock::header_clock_width(&self.backend, cx))
         } else {
@@ -184,13 +177,8 @@ impl Shell {
         } else {
             0.0
         };
-        // The Lite button always stands between the ticker and the window controls; the gap
-        // between it and the controls is the one `controls_w` already carries.
-        let right = f32::from(design::ui_px(cx, design::HEADER_PAD_X))
-            + controls_w
-            + lite_w
-            + clock_w
-            + quiet_w;
+        let right =
+            f32::from(design::ui_px(cx, design::HEADER_PAD_X)) + controls_w + clock_w + quiet_w;
         // Start below the drawn header, whatever height the font delta gives it, so the popup
         // never overlaps chrome.
         let top = design::header_height(cx);

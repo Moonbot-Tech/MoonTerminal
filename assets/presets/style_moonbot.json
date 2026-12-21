@@ -1,0 +1,116 @@
+{
+  "format": 1,
+  "id": "builtin.style_moonbot",
+  "name": {
+    "key": "presets.name.style_moonbot"
+  },
+  "description": {
+    "key": "presets.description.style_moonbot"
+  },
+  "mode": "manual",
+  "builtin_version": 1,
+  "sections": {
+    "mode": "manual",
+    "manual_dock": {
+      "center": {
+        "kind": "split",
+        "axis": "horizontal",
+        "children": [
+          [
+            {
+              "kind": "split",
+              "axis": "vertical",
+              "children": [
+                [
+                  {
+                    "kind": "panel",
+                    "name": "Coins"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "panel",
+                    "name": "BtcMini",
+                    "fixed_px": 120
+                  },
+                  0
+                ]
+              ]
+            },
+            0.265625
+          ],
+          [
+            {
+              "kind": "split",
+              "axis": "vertical",
+              "children": [
+                [
+                  {
+                    "kind": "panel",
+                    "name": "DetectsStrip",
+                    "fixed_px": 26,
+                    "bare": true
+                  },
+                  0
+                ],
+                [
+                  {
+                    "kind": "split",
+                    "axis": "horizontal",
+                    "children": [
+                      [
+                        {
+                          "kind": "panel",
+                          "name": "ChartTabs"
+                        },
+                        null
+                      ],
+                      [
+                        {
+                          "kind": "panel",
+                          "name": "ExchangeBooks"
+                        },
+                        0.3191489361702128
+                      ]
+                    ]
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "tabs",
+                    "panels": [
+                      "Orders",
+                      "Report",
+                      "Log"
+                    ],
+                    "active": "Orders"
+                  },
+                  0.2
+                ]
+              ]
+            },
+            null
+          ]
+        ]
+      }
+    },
+    "lite": {
+      "cfg": {
+        "on": false
+      },
+      "silence_hidden_hotkeys": false
+    },
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": false
+    }
+  }
+}

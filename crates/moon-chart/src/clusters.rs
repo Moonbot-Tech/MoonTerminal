@@ -1,14 +1,11 @@
-//! Backend-free decisions for the trade bubbles: which trades make one print, how big a print's
-//! disc is, and which discs merge at the current zoom.
+//! Backend-free trade bubbles: fold trades into prints, merge overlaps at the current zoom,
+//! then size the discs against the totals in the visible plot.
 //!
 //! A bubble is a PRINT, as in a scalping terminal's tape: trades that follow each other at one
 //! price on one side within a short window (`trade_merge_ms`) add up into one disc at the first
-//! trade's time and its own price. Its size is measured against this market's OWN prints, never
-//! in the quote currency: the percentiles of the print sizes in the summed tape set the scale, so
-//! a BTC pair, a stablecoin, a coin-margined or a quarterly contract each read on their own scale.
-//! A print under the small percentile is a dot with no label. Zoomed out, discs of one price that
-//! cover each other merge into one, their volume summed and the disc grown by the same scale;
-//! discs of different prices may overlap, which is what keeps the tape dense.
+//! trade's time and its own price. Print percentiles decide which discs at one price overlap,
+//! independently of the camera position. Their sums can dwarf even the biggest print, so the
+//! final radii and unlabelled dots use percentiles of the visible discs instead.
 
 /// Merge windows the reader can pick, milliseconds. `0` still joins the fills an exchange reports
 /// under one timestamp.
@@ -26,7 +23,7 @@ pub const DEFAULT_SMALL_PCT: u8 = 50;
 
 use std::collections::HashMap;
 
-/// The percentile of this market's prints that gets the full disc; bigger prints stay at it.
+/// The percentile that gets the full disc, both for overlap detection and for display.
 const BIG_PERCENTILE: f32 = 99.0;
 
 /// How far a re-measured scale may drift and still keep the old one, as a share of it: the live
@@ -215,8 +212,7 @@ fn order_by_price_buckets(prints: &[Print], order: &mut Vec<u32>) -> bool {
     true
 }
 
-/// The scale a market's prints are sized on: the volume of the smallest sized print and of the
-/// full disc, both percentiles of the prints themselves.
+/// Volume thresholds for the smallest sized disc and the full disc in one population.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrintScale {
     pub small: f32,
@@ -231,19 +227,19 @@ impl PrintScale {
     }
 }
 
-/// Measure the scale with two rank selections instead of sorting every print volume.
-/// The scratch buffer has unspecified order; the selected percentile values match a full sort.
-///
-/// Returns:
-///     `None` for a tape without a usable print.
+/// Measure the print scale used to decide overlaps before any discs merge.
 pub fn print_scale(prints: &[Print], small_pct: u8, scratch: &mut Vec<f32>) -> Option<PrintScale> {
+    volume_scale(prints.iter().map(Print::total), small_pct, scratch)
+}
+
+/// Select both rounded percentile ranks without sorting or changing the input's painter order.
+fn volume_scale(
+    totals: impl Iterator<Item = f32>,
+    small_pct: u8,
+    scratch: &mut Vec<f32>,
+) -> Option<PrintScale> {
     scratch.clear();
-    scratch.extend(
-        prints
-            .iter()
-            .map(Print::total)
-            .filter(|v| v.is_finite() && *v > 0.0),
-    );
+    scratch.extend(totals.filter(|v| v.is_finite() && *v > 0.0));
     if scratch.is_empty() {
         return None;
     }
@@ -338,6 +334,36 @@ impl PrintDisc {
     pub fn total(&self) -> f32 {
         self.buy + self.sell
     }
+}
+
+/// Size the retained discs from visible totals alone. The pan buffer needs matching radii as
+/// it scrolls into view, but must not set the scale. Never feed these radii back into merging.
+/// With no visible volume, leave the provisional sizes in place and release the held scale.
+pub fn size_visible_discs(
+    discs: &mut [PrintDisc],
+    visible: impl Fn(&PrintDisc) -> bool,
+    small_pct: u8,
+    previous: Option<PrintScale>,
+    radii: DiscRadii,
+    scratch: &mut Vec<f32>,
+) -> Option<PrintScale> {
+    let totals = discs.iter().filter(|d| visible(d)).map(PrintDisc::total);
+    let fresh = volume_scale(totals, small_pct, scratch)?;
+    // With just one or two discs both rounded ranks can select the maximum. Keep that
+    // maximum full-sized without promoting a common fixed lot below a rarer outlier.
+    let full_at_cutoff = fresh.small == fresh.big && scratch.iter().all(|&v| v <= fresh.big);
+    let scale = previous
+        .filter(|old| old.small <= fresh.big && old.holds_against(&fresh))
+        .unwrap_or(fresh);
+    for disc in discs {
+        let total = disc.total();
+        (disc.radius, disc.small) = if full_at_cutoff && total >= fresh.big {
+            (radii.max, false)
+        } else {
+            print_radius(total, scale, radii)
+        };
+    }
+    Some(scale)
 }
 
 /// Build the discs of one zoom: prints of one price whose discs would cover each other merge,

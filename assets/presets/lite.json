@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "id": "builtin.lite",
+  "name": {
+    "key": "presets.name.lite"
+  },
+  "description": {
+    "key": "presets.description.lite"
+  },
+  "mode": "manual",
+  "builtin_version": 1,
+  "sections": {
+    "mode": "manual",
+    "manual_dock": {
+      "center": {
+        "kind": "split",
+        "axis": "vertical",
+        "children": [
+          [
+            {
+              "kind": "panel",
+              "name": "ChartTabs"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "tabs",
+              "panels": [
+                "Orders",
+                "Report"
+              ],
+              "active": "Orders"
+            },
+            0.3055555555555556
+          ]
+        ]
+      }
+    },
+    "lite": {
+      "cfg": {
+        "on": true,
+        "size_buttons": 3,
+        "sell_buttons": 3
+      },
+      "silence_hidden_hotkeys": true
+    },
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "candle_view": {
+          "mode": 0,
+          "trade_candles": 0,
+          "hide_candles": 0
+        },
+        "chart_graphics": {
+          "show_real_trades": false,
+          "show_emulator_trades": false,
+          "last_price_line": false,
+          "mark_price_line": false,
+          "price_level_line": false,
+          "moonshot_zone": false,
+          "liquidations": false,
+          "core_order_lines": true,
+          "candle_volume_style": 0,
+          "candle_volume_sides": false,
+          "hvol_enabled": false
+        },
+        "chart_labels": {
+          "rev": 1,
+          "rows": []
+        },
+        "orderbook_enabled": false,
+        "show_zone": false
+      },
+      "main_detects": false
+    }
+  }
+}

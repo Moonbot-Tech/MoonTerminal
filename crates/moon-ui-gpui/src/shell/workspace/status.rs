@@ -105,7 +105,9 @@ pub(super) fn execute_workspace_navigation(
                 {
                     return None;
                 }
-                backend.activate_auto_workspace_core(&group, core, backend_cx);
+                if !backend.activate_auto_workspace_core(&group, core, backend_cx) {
+                    return None;
+                }
                 backend.group_windows.get(&group).copied()
             });
             if let Some(handle) = handle {

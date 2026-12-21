@@ -44,3 +44,24 @@ fn home_strip_membership() {
         ]
     );
 }
+
+/// Coins is restored by its stable name and stays off the default home strip.
+#[test]
+fn coins_restores_by_stable_name_and_is_not_a_home_tab() {
+    let _locale = crate::test_locale::force("en");
+    let kind = crate::panels::registry::find("Coins").expect("Coins registered");
+    assert_eq!(kind.home_order, None);
+    assert!(!home_ordered_names().contains(&"Coins"));
+    assert!(tab_label("Coins").is_some());
+}
+
+/// BtcMini is restored by its stable name and stays off the default home strip.
+#[test]
+fn btc_mini_restores_by_stable_name_and_is_not_a_home_tab() {
+    let _locale = crate::test_locale::force("en");
+    let kind = crate::panels::registry::find("BtcMini").expect("BtcMini registered");
+    assert_eq!(kind.home_order, None);
+    assert!(!home_ordered_names().contains(&"BtcMini"));
+    assert!(tab_label("BtcMini").is_some());
+    assert!(tab_label("DetectsStrip").is_some());
+}

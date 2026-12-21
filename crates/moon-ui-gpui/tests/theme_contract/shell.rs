@@ -243,10 +243,22 @@ fn header_ticker_popup_accounts_for_the_clock_beside_it() {
         "ticker.rs positions its popup from the window edge, so it must account for the clock's \
          measured width — see terminal_chrome's header cluster order"
     );
-    // The Lite button closes the same cluster on every frame, so its width is in the sum too.
+    // Both workspace selectors now precede the core. Neither belongs in the right-edge offset.
+    let chrome = read_src("chrome/terminal_chrome.rs");
+    let header = code_only(braced_body(&chrome, "pub fn header("));
+    let mode = header.find("workspace_mode_selector(").expect("mode");
+    let preset = header.find("header_preset_picker(").expect("preset");
+    let core = header.find("core_selector(").expect("core");
+    let lite = read_src("chrome/lite.rs");
+    let picker = code_only(braced_body(&lite, "fn header_preset_picker("));
     assert!(
-        text.contains("header_lite_gear_width"),
-        "ticker.rs must account for the always-drawn Lite button at the right end of the header"
+        mode < preset
+            && preset < core
+            && header.contains("TourTarget::Presets")
+            && picker.contains("MoonPopoverPlacement::BottomStart")
+            && !braced_body(&chrome, "fn ambient_readouts(").contains("header_preset_picker(")
+            && !text.contains("header_lite_gear_width"),
+        "the preset selector must open below the left cluster and never offset the ticker"
     );
 
     // And the measurement must still agree with what the FULL clock draws. Asserting on the call

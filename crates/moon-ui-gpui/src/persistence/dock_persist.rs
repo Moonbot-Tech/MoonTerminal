@@ -50,8 +50,27 @@ pub(crate) fn is_compatible_version(version: Option<usize>) -> bool {
     version == Some(DOCK_VERSION)
 }
 
-/// Map each group name to its serialized `DockArea` state.
-pub type DockMap = HashMap<String, DockAreaState>;
+/// Keep omitted panel payloads outside the visible tree so old files load unchanged.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StoredDock {
+    #[serde(flatten)]
+    pub dock: DockAreaState,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub hidden: HashMap<String, PanelState>,
+}
+
+impl From<DockAreaState> for StoredDock {
+    /// Wrap a visible-only dump from MoonUI.
+    fn from(dock: DockAreaState) -> Self {
+        Self {
+            dock,
+            hidden: HashMap::new(),
+        }
+    }
+}
+
+/// Map each group to its visible dock and dormant payloads.
+pub type DockMap = HashMap<String, StoredDock>;
 
 /// Collect every `(group, panel_name)` that a restorable dock layout would put back in a dock.
 ///
@@ -71,7 +90,8 @@ pub(crate) fn docked_panels(map: &DockMap) -> HashSet<(&str, &str)> {
         }
     }
     let mut docked = HashSet::new();
-    for (group, state) in map {
+    for (group, stored) in map {
+        let state = &stored.dock;
         if !is_compatible_version(state.version) {
             continue;
         }
@@ -178,6 +198,16 @@ pub fn register_panels(cx: &mut App, backend: Entity<Backend>, epoch: f64) {
             let backend = backend.clone();
             let handle = window.window_handle();
             Rc::new(cx.new(|cx| DetectsPanel::new(backend, group, handle, cx)))
+        });
+    }
+    // The one-line strip of the same feed: docked only, registered beside its card panel.
+    {
+        let backend = backend.clone();
+        register_panel(cx, "DetectsStrip", move |_state, info, window, cx| {
+            let group = group_of(info);
+            let backend = backend.clone();
+            let handle = window.window_handle();
+            Rc::new(cx.new(|cx| DetectsPanel::new_strip(backend, group, handle, cx)))
         });
     }
     // Every detachable panel registers from the single registry: `build_docked` with persisted

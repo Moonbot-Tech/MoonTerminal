@@ -30,9 +30,8 @@ use crate::{Backend, design};
 use super::prepared::{FilterMatches, SelectedRow};
 use super::table::{
     COLS, ColDef, DEFAULT_MIN_VOL, DEFAULT_SORT, Entry, EntryVenue, RowStyle, UNKNOWN_CHOICE,
-    column_title, exchange_caption_metrics, migrate_layout, moon, moon_alpha, parse_vol,
-    reset_layout_to_default, restore_visible_columns, screener_row, short_kind_captions,
-    short_listed_captions, table_column,
+    column_title, migrate_layout, moon, moon_alpha, parse_vol, reset_layout_to_default,
+    restore_visible_columns, screener_row, table_column,
 };
 
 mod floor;
@@ -112,14 +111,14 @@ type OrderCounts = Arc<HashMap<String, u32>>;
 
 /// Order totals signed by the core's table revision under the current fleet incarnation.
 #[derive(Default)]
-struct OrderCountMemo {
+pub(crate) struct OrderCountMemo {
     fleet_epoch: u64,
     cores: HashMap<CoreId, (Option<u64>, OrderCounts)>,
 }
 
 impl OrderCountMemo {
     /// Retire counts when a removed core can reappear with a previously seen table revision.
-    fn update_fleet_epoch(&mut self, epoch: u64) {
+    pub(crate) fn update_fleet_epoch(&mut self, epoch: u64) {
         if self.fleet_epoch != epoch {
             self.fleet_epoch = epoch;
             self.cores.clear();
@@ -127,7 +126,7 @@ impl OrderCountMemo {
     }
 
     /// Return an owned snapshot for the publisher, scanning only a core with a new order batch.
-    fn counts(
+    pub(crate) fn counts(
         &mut self,
         core: CoreId,
         table_revision: u64,
@@ -917,19 +916,7 @@ impl ScreenerView {
         let row_cols = visible.clone();
         // Captions and logo geometry are the same for every row of this build, so they are
         // resolved once here rather than per visible row per frame.
-        let [both, spot_only, futures_only] = short_listed_captions();
-        let (exchange_font_base, exchange_ellipsis) = exchange_caption_metrics(cx);
-        let row_style = Rc::new(RowStyle {
-            logos_ready: self.exchange_logos_ready,
-            logo_px: design::ui_px(cx, 13.0),
-            logo_gap: design::ui_px(cx, 5.0),
-            exchange_font_base,
-            exchange_ellipsis,
-            kinds: short_kind_captions(),
-            both,
-            spot_only,
-            futures_only,
-        });
+        let row_style = Rc::new(RowStyle::new(cx, self.exchange_logos_ready));
 
         data_table_host(
             "screener-table-host",
@@ -980,8 +967,7 @@ impl ScreenerView {
                     .columns(
                         visible
                             .iter()
-                            .copied()
-                            .map(table_column)
+                            .map(|def| table_column(def, def.1.into()))
                             .collect::<Vec<_>>(),
                     )
                     .state(&self.table_state)
@@ -1148,73 +1134,34 @@ impl ScreenerView {
         })
     }
 
-    /// Build the persistent visible-column menu with checkbox-style toggles.
-    ///
-    /// The menu remains open after clicks, and its last visible column is disabled so the table
-    /// cannot be emptied.
-    fn columns_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// Add the Screener's own row model to the shared column chooser.
+    fn columns_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
         let view = cx.entity();
-        let visible_count = self.visible_cols.len();
-        let mut menu = MoonDropdown::new("screener-columns")
-            // The shared column-selector icon button instead of a text-field trigger; the asset
-            // and the childless trigger are `design::COLUMN_SELECTOR_ICON`'s contract.
-            .trigger_icon(design::COLUMN_SELECTOR_ICON)
-            .trigger_variant(MoonButtonVariant::Soft)
-            .trigger_width(design::glyph_btn_w(cx))
-            .fit_menu_width(170.0, 560.0)
-            .close_on_select(false);
-        let default_view = view.clone();
-        menu = menu.item(
-            MoonMenuItem::with_key("col-default", t!("screener.default_view").to_string())
-                .on_click(move |_, window, app| {
-                    default_view.update(app, |t, cx| t.restore_default_view(window, cx));
-                }),
-        );
         // The row model sits with the view controls rather than the column list. The click reads
         // the current state, as the column toggles below do: the menu stays open between clicks.
         let rows_view = view.clone();
-        menu = menu.item(
-            MoonMenuItem::with_key(
-                "col-rows-per-core",
-                t!("screener.rows_per_core").to_string(),
-            )
-            .checked(self.rows_per_core)
-            .on_click(move |_, _, app| {
-                rows_view.update(app, |t, cx| t.set_rows_per_core(!t.rows_per_core, cx));
-            }),
-        );
-        menu = menu.item(MoonMenuItem::separator());
-        // The All item enables every column or, when already checked, leaves only the first.
-        let all_on = COLS.iter().all(|c| self.visible_cols.contains(c.0));
-        let all_view = view.clone();
-        menu = menu.item(
-            MoonMenuItem::with_key("col-all", t!("report.filter.all").to_string())
-                .checked(all_on)
-                .selected(all_on)
-                .on_click(move |_, _, app| {
-                    all_view.update(app, |t, cx| t.toggle_all_cols(cx));
-                }),
-        );
-        for &(key, title, ..) in COLS {
-            let shown = self.visible_cols.contains(key);
-            let last_visible = shown && visible_count == 1;
-            let view = view.clone();
-            menu = menu.item(
-                MoonMenuItem::with_key(format!("col-{key}"), title)
-                    .checked(shown)
-                    .disabled(last_visible)
-                    .on_click(move |_, _, app| {
-                        view.update(app, |t, cx| t.toggle_col(key, cx));
-                    }),
-            );
-        }
-        div()
-            .id("screener-cols-tip")
-            .tooltip(|_window, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(t!("screener.columns").to_string()))
-                    .into()
-            })
-            .child(menu)
+        let rows = MoonMenuItem::with_key(
+            "col-rows-per-core",
+            t!("screener.rows_per_core").to_string(),
+        )
+        .checked(self.rows_per_core)
+        .on_click(move |_, _, app| {
+            rows_view.update(app, |t, cx| t.set_rows_per_core(!t.rows_per_core, cx));
+        });
+        super::columns_menu(
+            "screener-columns",
+            COLS.iter(),
+            &self.visible_cols,
+            [rows],
+            move |choice, window, app| {
+                view.update(app, |this, cx| match choice {
+                    super::ColumnChoice::Default => this.restore_default_view(window, cx),
+                    super::ColumnChoice::All => this.toggle_all_cols(cx),
+                    super::ColumnChoice::Toggle(key) => this.toggle_col(key, cx),
+                });
+            },
+            cx,
+        )
     }
 
     /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes on the
@@ -1656,7 +1603,7 @@ fn kind_of(venue: Option<&CoreVenue>) -> Option<MarketKind> {
 
 /// What the table shows about one core's venue: the caption every core list prints, its brand's
 /// logo, and its market kind.
-fn entry_venue(venue: &CoreVenue) -> EntryVenue {
+pub(crate) fn entry_venue(venue: &CoreVenue) -> EntryVenue {
     EntryVenue {
         id: Some(venue.id),
         label: if venue.is_nameable() {

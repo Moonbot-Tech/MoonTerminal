@@ -1,0 +1,1011 @@
+//! Exchange book eligibility and native layout in both palettes, with synthetic fixtures only.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{
+    App, Bounds, Context, IntoElement, Modifiers, Pixels, Render, ScrollHandle, TestAppContext,
+    VisualTestContext, Window, point, px, size,
+};
+use moon_core::config::{CoreSortMode, Language, UiThemeMode};
+use moon_core::feed::{ConnStatus, ExchangeId};
+use moon_core::session::CoreId;
+use moon_core::venue::CoreVenue;
+use moon_ui::MoonTheme;
+use rust_i18n::t;
+
+use super::adapter::{BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key};
+use super::columns::{ChartMarket, CoreFacts, Exclusion, Listing, PanelState, build_columns};
+use super::grid::{self, BookLevel};
+use super::{eligibility_fingerprint, observe_eligibility, view};
+use crate::design;
+use crate::test_support::fixtures::PanelFixture;
+
+#[cfg(windows)]
+mod snapshot;
+
+/// Order-table activity must not rebuild the fleet. A disconnection or a new incarnation of
+/// the same core must still invalidate the selection, even if another notify arrives first.
+#[test]
+fn backend_notifies_only_dirty_the_catalog_on_eligibility_changes() {
+    let mut fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    let venues = HashMap::new();
+    let fingerprint = |fleet: &PanelFixture| {
+        eligibility_fingerprint(
+            &fleet.config,
+            &fleet.store,
+            &venues,
+            &fleet.sessions[0].group,
+            |_| true,
+        )
+    };
+    let mut previous = fingerprint(&fleet);
+    let mut dirty = false;
+    for _ in 0..2 {
+        fleet.store.core_mut(2).expect("consumer").orders_table_rev += 1;
+        observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+        assert!(!dirty);
+    }
+    fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Disconnected;
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(dirty);
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(dirty, "a repeated notify must preserve a pending wake");
+    dirty = false;
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(
+        !dirty,
+        "the same disconnect cannot schedule a second rebuild"
+    );
+    fleet.store.remove(2);
+    fleet.store.ensure(2);
+    fleet.store.core_mut(2).expect("replacement").status = ConnStatus::Disconnected;
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(dirty, "the same id can refer to a replacement core");
+}
+
+/// A cheap readiness-only signature would freeze the selected amount or picker order.
+#[test]
+fn eligibility_tracks_order_inputs_and_core_order() {
+    let mut fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    let group = &fleet.sessions[0].group;
+    let mut venues = HashMap::new();
+    let signature =
+        |config: &moon_core::config::AppConfig, venues: &HashMap<CoreId, CoreVenue>, priced| {
+            eligibility_fingerprint(config, &fleet.store, venues, group, |_| priced)
+        };
+    let config = &mut fleet.config;
+    let trade = &mut config.group_mut(group).trade;
+    trade.order_size_sel = 0;
+    trade.order_sizes_usd[0] = 100.0;
+    let initial = signature(config, &venues, true);
+    config.group_mut(group).trade.order_sizes_usd[1] = 250.0;
+    assert_eq!(signature(config, &venues, true), initial);
+    config.group_mut(group).trade.order_sizes_usd[0] = 125.0;
+    let edited = signature(config, &venues, true);
+    assert_ne!(edited, initial);
+    config.group_mut(group).trade.order_size_sel = 1;
+    let shared = signature(config, &venues, true);
+    assert_ne!(shared, edited);
+    let mut own = config.group_mut(group).trade.clone();
+    own.order_sizes_usd[1] = 50.0;
+    config.servers[1].trade = Some(own);
+    assert_eq!(signature(config, &venues, true), shared);
+    config.servers[1].own_trade_config = true;
+    let overridden = signature(config, &venues, true);
+    assert_ne!(overridden, shared);
+    assert_ne!(signature(config, &venues, false), overridden);
+    config.core_sort = CoreSortMode::AddedNewest;
+    let sorted = signature(config, &venues, true);
+    assert_ne!(sorted, overridden);
+    config.servers[1].name = "UNIT_02".into();
+    let renamed = signature(config, &venues, true);
+    assert_ne!(renamed, sorted);
+    venues.insert(2, CoreVenue::from_id(ExchangeId::new(3)));
+    assert_ne!(signature(config, &venues, true), renamed);
+}
+
+/// A new spelling must not rebuild the roster, but a different DEX on the same platform must.
+#[test]
+fn eligibility_tracks_venue_identity_independently_of_captions() {
+    let fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    let fingerprint = |venue| {
+        eligibility_fingerprint(
+            &fleet.config,
+            &fleet.store,
+            &HashMap::from([(2, venue)]),
+            &fleet.sessions[0].group,
+            |_| true,
+        )
+    };
+    // An unknown platform retains the supplied caption, unlike a directory entry.
+    let first = CoreVenue::identify(200, "UNIT_A", Some("XALPHA"));
+    let renamed = CoreVenue::identify(200, "UNIT_A", Some("XBETA"));
+    assert_ne!(first, renamed, "the fixture needs distinct captions");
+    let identity = CoreVenue::from_id(first.id);
+    let baseline = fingerprint(first);
+    assert_eq!(fingerprint(renamed), baseline);
+    assert_eq!(fingerprint(identity), baseline);
+    assert_ne!(
+        fingerprint(CoreVenue::identify(200, "UNIT_B", Some("XALPHA"))),
+        baseline
+    );
+    assert_ne!(
+        fingerprint(CoreVenue::identify(201, "UNIT_A", Some("XALPHA"))),
+        baseline
+    );
+}
+
+/// Independent mockup states. The seventh other core shares the first book in Many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Case {
+    #[cfg(windows)]
+    Routed,
+    Two,
+    Three,
+    Unlisted,
+    Loading,
+    Offline,
+    Placing,
+    Placed,
+    Timeout,
+    OwnSize,
+    Many,
+    OneCore,
+    SameMarket,
+    HiddenByMode,
+    NoneFit,
+    NoChart,
+    WaitingForChart,
+}
+
+const CASES: [Case; 16] = [
+    Case::Two,
+    Case::Three,
+    Case::Unlisted,
+    Case::Loading,
+    Case::Offline,
+    Case::Placing,
+    Case::Placed,
+    Case::Timeout,
+    Case::OwnSize,
+    Case::Many,
+    Case::OneCore,
+    Case::SameMarket,
+    Case::HiddenByMode,
+    Case::NoneFit,
+    Case::NoChart,
+    Case::WaitingForChart,
+];
+const HEIGHT: f32 = 537.0;
+const TALL_HEIGHT: f32 = 979.0;
+const PAIR: &str = "XALPHA-USDT";
+
+/// A one-tick spread, a shifted spread, then a coarse book with blank odd ticks.
+fn levels(index: usize, grid: Grid) -> Vec<super::grid::GridRow> {
+    let rows = grid.rows();
+    let center = i64::midpoint(*rows.start(), *rows.end()) + [0, 1, -1, 0, 2, -1][index];
+    let coarse = index == 2;
+    let levels: Vec<_> = rows
+        .filter(|&row| row != center && (!coarse || row % 2 == 0))
+        .map(|row| {
+            let price = row as f64 * grid.tick;
+            let thousands = 20 + (row * 173 + index as i64 * 97) % 380;
+            BookLevel {
+                price,
+                qty: thousands as f64 * 1000.0 / price,
+                ask: row > center,
+            }
+        })
+        .collect();
+    let tick = if coarse { 2.0 * grid.tick } else { grid.tick };
+    grid::align(&levels, tick, grid.tick, grid.rows(), Some(1.0))
+}
+
+/// Use the production column selection and price alignment with no backend or trading session.
+fn model(case: Case) -> BooksViewModel {
+    let state = match case {
+        Case::NoChart => PanelState::NoChart,
+        Case::WaitingForChart => PanelState::Loading,
+        Case::OneCore => PanelState::OneCore,
+        Case::SameMarket => PanelState::AllOnChartMarket,
+        Case::HiddenByMode => PanelState::HiddenByMode,
+        Case::NoneFit => PanelState::NoneFit {
+            excluded: vec![
+                ("CORE_B".into(), Exclusion::Scale),
+                ("CORE_C".into(), Exclusion::Quote),
+                ("CORE_D".into(), Exclusion::Workspace),
+                ("CORE_E".into(), Exclusion::Instrument),
+            ],
+        },
+        _ => PanelState::Columns,
+    };
+    if state != PanelState::Columns {
+        return BooksViewModel {
+            state,
+            ..Default::default()
+        };
+    }
+    let chart = ChartMarket {
+        core: 1,
+        venue: venue_key(&CoreVenue::from_id(ExchangeId::new(4))),
+        coin: "XALPHA".into(),
+        quote: "USDT".into(),
+    };
+    let count = match case {
+        Case::Two => 2,
+        Case::Many => 7,
+        _ => 3,
+    };
+    let mut venues = HashMap::new();
+    let mut facts = Vec::new();
+    for (index, (code, name)) in [
+        (3, "CORE_B"),
+        (2, "CORE_C"),
+        (7, "CORE_D"),
+        (15, "CORE_E"),
+        (9, "CORE_F"),
+        (11, "CORE_G_WITH_A_LONG_NAME"),
+        (3, "CORE_H"),
+    ]
+    .into_iter()
+    .take(count)
+    .enumerate()
+    {
+        let core = index as CoreId + 2;
+        let venue = CoreVenue::from_id(ExchangeId::new(code));
+        let listing = match (case, index) {
+            (Case::Unlisted, 1) => Listing::NotListed,
+            (Case::Loading, 2) => Listing::Loading,
+            _ => Listing::Listed {
+                market: PAIR.to_owned(),
+                coin: chart.coin.clone(),
+                quote: chart.quote.clone(),
+            },
+        };
+        let own = index == 0 && matches!(case, Case::OwnSize | Case::Many);
+        facts.push(CoreFacts {
+            core,
+            name: name.into(),
+            order: index,
+            venue: venue_key(&venue),
+            connected: (case, index) != (Case::Offline, 1),
+            workspace_allowed: true,
+            listing,
+            size_usdt: Some(if own { 100.0 } else { 250.0 }),
+        });
+        venues.insert(core, venue);
+    }
+    let (specs, state) = build_columns(&chart, &facts);
+    let mut columns = select_columns(&specs, &facts, &HashMap::new(), &venues);
+    let instrument = Instrument {
+        chart,
+        market: PAIR.into(),
+    };
+    let grid = Grid::resolve(&instrument, None, Some(0.0001), Some(0.063), 14).expect("price grid");
+    for (index, column) in columns.iter_mut().enumerate() {
+        if matches!(column.selected.listing, Listing::Listed { .. }) {
+            column.rows = levels(index, grid);
+            if case == Case::Many {
+                let tick = if index == 2 {
+                    2.0 * grid.tick
+                } else {
+                    grid.tick
+                };
+                column.bind_fixture(&instrument, grid, tick);
+            }
+        }
+    }
+    let first = columns.first_mut().expect("fixture has another exchange");
+    first.feedback = match case {
+        Case::Placing => Feedback::Placing(626),
+        Case::Placed => {
+            first.confirmed_row = Some(626);
+            Feedback::Placed
+        }
+        Case::Timeout => Feedback::NotPlaced,
+        _ => Feedback::Idle,
+    };
+    BooksViewModel {
+        pair: PAIR.into(),
+        size: Some(250.0),
+        grid: Some(grid),
+        instrument: Some(instrument),
+        columns,
+        state,
+    }
+}
+
+/// Render the real panel content and record its actionable controls without a terminal backend.
+struct Probe {
+    books: BooksViewModel,
+    scroll: ScrollHandle,
+    pressed: Rc<Cell<Option<(CoreId, i64)>>>,
+    picked: Rc<Cell<Option<CoreId>>>,
+    connect: Rc<Cell<bool>>,
+}
+
+impl Probe {
+    /// Each state starts with its first exchange beside the stationary rail.
+    fn new(case: Case) -> Self {
+        Self::with_books(model(case))
+    }
+
+    /// Use the same price window as the live timer after layout.
+    fn routed(cx: &App) -> Self {
+        Self::with_books(BooksViewModel::routed_fixture(view::half_rows_for_height(
+            px(TALL_HEIGHT),
+            cx,
+        )))
+    }
+
+    /// The mockup and the routed depth stand share one set of interaction probes.
+    fn with_books(books: BooksViewModel) -> Self {
+        Self {
+            books,
+            scroll: ScrollHandle::new(),
+            pressed: Rc::default(),
+            picked: Rc::default(),
+            connect: Rc::default(),
+        }
+    }
+}
+
+impl Render for Probe {
+    /// Keep synthetic input isolated from all live handlers.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pressed = self.pressed.clone();
+        let picked = self.picked.clone();
+        let connect = self.connect.clone();
+        view::books(
+            &self.books,
+            &self.scroll,
+            move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
+            move |core, _, _, _| picked.set(Some(core)),
+            move |_, _, _| connect.set(true),
+            window,
+            cx,
+        )
+    }
+}
+
+/// Removing a selector or failing to render the named state must fail the probe.
+fn bounds(visual: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+    visual
+        .debug_bounds(name)
+        .unwrap_or_else(|| panic!("missing {name}"))
+}
+
+/// Check actual boxes, including children that could be clipped by an overflow mask.
+fn inside(parent: Bounds<Pixels>, child: Bounds<Pixels>) {
+    assert!(
+        child.size.width > px(0.0)
+            && child.size.height > px(0.0)
+            && child.origin.x >= parent.origin.x
+            && child.origin.y >= parent.origin.y
+            && child.right() <= parent.right()
+            && child.bottom() <= parent.bottom(),
+        "{child:?} outside {parent:?}"
+    );
+}
+
+/// Compare the box against untruncated advances at the mockup font size.
+fn fits(
+    visual: &mut VisualTestContext,
+    id: &'static str,
+    text: &str,
+    font: f32,
+    mono: bool,
+) -> Bounds<Pixels> {
+    let rect = bounds(visual, id);
+    let width = visual.update(|_, cx| design::ui_text_width_zoomed(cx, text, font, 400.0, mono));
+    assert!(
+        f32::from(rect.size.width) + 0.5 >= width && rect.size.height <= px(20.0),
+        "{id} needs {width}px on one line, got {rect:?}"
+    );
+    rect
+}
+
+/// Verify two separate header lines and preserve full amounts even next to a core selector.
+fn check_header(visual: &mut VisualTestContext, column: Bounds<Pixels>, ids: [&'static str; 3]) {
+    let [head, title, detail] = ids.map(|id| bounds(visual, id));
+    inside(column, head);
+    inside(head, title);
+    inside(head, detail);
+    assert_eq!(head.size.height, px(36.0));
+    assert!(title.size.height <= px(14.0) && detail.size.height <= px(20.0));
+    assert!(title.bottom() <= detail.origin.y, "header lines overlap");
+}
+
+/// Below the rail plus two books, clip fixed-width books. At 112px even the longest rail
+/// must leave a visible strip, but that fraction of an exchange cannot accept an order.
+fn check_short_host(
+    visual: &mut VisualTestContext,
+    rail: Bounds<Pixels>,
+    pressed: &Cell<Option<(CoreId, i64)>>,
+) {
+    visual.simulate_resize(size(px(112.0), px(220.0)));
+    draw(visual);
+    let root = bounds(visual, "books-root");
+    let narrow = bounds(visual, "books-prices");
+    let first = bounds(visual, "books-col-2");
+    assert_eq!(root.size.width, px(112.0));
+    let strip = bounds(visual, "books-strip");
+    assert!(narrow.size.width <= rail.size.width);
+    assert_eq!(narrow.origin.x, rail.origin.x);
+    assert!(strip.size.width >= px(20.0));
+    assert_eq!(strip.right(), root.right());
+    assert_eq!(strip.origin.x, narrow.right());
+    assert_eq!(first.origin.x, narrow.right());
+    assert!(first.right() > root.right());
+    assert_eq!(first.size.width, px(132.0));
+    let y = bounds(visual, "books-row-2-626").center().y;
+    assert!(y > bounds(visual, "books-head-2").bottom() && y < strip.bottom());
+    visual.simulate_click(point(strip.center().x, y), Modifiers::default());
+    assert_eq!(pressed.take(), None, "clipped book accepted an order");
+}
+
+/// Draw both the moving content and the overlay that consumes its measured scroll range.
+fn draw(visual: &mut VisualTestContext) {
+    visual.update(|window, app| {
+        window.refresh();
+        let _ = window.draw(app);
+    });
+}
+
+/// This width comes from the full pair and order line plus two independent 132px books.
+/// With GPUI's deterministic test font it is 366px in English and Russian (102 + 264)
+/// and 384px in Spanish and Portuguese (120 + 264). The rail can grow with price precision.
+fn minimum(cx: &App, order: &str) -> f32 {
+    let pair = design::ui_text_width_zoomed(cx, PAIR, 12.0, 600.0, true);
+    let order = design::ui_text_width_zoomed(cx, order, 10.0, 400.0, false);
+    pair.max(order).ceil() + 18.0 + 2.0 * 132.0
+}
+
+/// Empty states must show their own text and expose the connect button only for one core.
+fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>) {
+    let root = bounds(visual, "books-root");
+    if case == Case::HiddenByMode {
+        let (title, hint) = view::empty_message(&PanelState::HiddenByMode).expect("hidden state");
+        let path = hint.expect("visibility path");
+        assert_eq!(title, t!("exchange_books.hidden_by_mode"));
+        assert_ne!(title, "exchange_books.hidden_by_mode");
+        assert_ne!(title, t!("exchange_books.none_fit"));
+        // The sentence inflects "Settings" in Russian. The standalone path must use
+        // the actual window title, followed by the same four steps as the scope hint.
+        let steps = path
+            .strip_prefix(t!("settings.title").as_ref())
+            .expect("Settings");
+        assert_eq!(steps.matches(" → ").count(), 4);
+        assert!(t!("workspace.scope.all_hidden_hint").contains(steps));
+        let line = bounds(visual, "books-state-title");
+        let hint = bounds(visual, "books-state-hint");
+        inside(root, line);
+        inside(root, hint);
+        assert!(line.bottom() <= hint.origin.y);
+        assert!(visual.debug_bounds("books-connect").is_none());
+        return;
+    }
+    let (title, hint) = match case {
+        Case::OneCore => (t!("exchange_books.one_core"), None),
+        Case::NoneFit => (
+            t!("exchange_books.none_fit"),
+            Some(t!("exchange_books.none_fit_help")),
+        ),
+        Case::SameMarket => (
+            t!("exchange_books.same_market"),
+            Some(t!("exchange_books.same_market_help")),
+        ),
+        Case::NoChart => (t!("exchange_books.no_chart"), None),
+        Case::WaitingForChart => (t!("exchange_books.loading"), None),
+        _ => panic!("missing book columns for {case:?}"),
+    };
+    let line = fits(visual, "books-state-title", &title, 12.0, false);
+    inside(root, line);
+    if let Some(hint) = hint {
+        let detail = fits(visual, "books-state-hint", &hint, 12.0, false);
+        inside(root, detail);
+        assert!(line.bottom() <= detail.origin.y);
+    }
+    if case == Case::OneCore {
+        let button = bounds(visual, "books-connect");
+        inside(root, button);
+        let width = visual
+            .update(|_, cx| design::ui_body_text_width(cx, &t!("exchange_books.connect"), 500.0));
+        assert!(button.size.width >= px(width) && line.bottom() <= button.origin.y);
+        visual.simulate_click(button.center(), Modifiers::default());
+        assert!(connect.get(), "connect button did not reach its callback");
+    } else {
+        assert!(visual.debug_bounds("books-connect").is_none());
+    }
+}
+
+/// A changed spread on another exchange must not shift the row under the same price.
+fn check_rows(visual: &mut VisualTestContext, case: Case) {
+    let price = bounds(visual, "books-price-626");
+    let value = fits(visual, "books-price-text-626", "0.0626", 11.0, true);
+    inside(price, value);
+    let row = bounds(visual, "books-row-2-626");
+    assert_eq!(price.origin.y, row.origin.y);
+    assert_eq!(price.size.height, px(17.0));
+    assert_eq!(row.size.height, price.size.height);
+    let first_mid = bounds(visual, "books-mid-2");
+    assert_eq!(
+        first_mid.origin.y,
+        bounds(visual, "books-price-629").origin.y
+    );
+    if case == Case::Unlisted {
+        let empty = fits(
+            visual,
+            "books-empty-3",
+            &t!("exchange_books.unlisted"),
+            12.0,
+            false,
+        );
+        let pair = fits(visual, "books-empty-pair-3", PAIR, 12.0, true);
+        let second = bounds(visual, "books-col-3");
+        inside(second, empty);
+        inside(second, pair);
+        assert!(empty.bottom() <= pair.origin.y);
+        assert!(visual.debug_bounds("books-row-3-626").is_none());
+    } else {
+        let second_mid = bounds(visual, "books-mid-3");
+        assert_eq!(
+            second_mid.origin.y,
+            bounds(visual, "books-price-630").origin.y
+        );
+        assert_eq!(first_mid.origin.y - second_mid.origin.y, px(17.0));
+        assert_eq!(bounds(visual, "books-row-3-626").origin.y, row.origin.y);
+    }
+    assert!(
+        visual.debug_bounds("books-bar-2-630").is_none(),
+        "spread filled"
+    );
+    let bar = bounds(visual, "books-bar-2-626");
+    inside(row, bar);
+    assert_eq!(bar.origin.x, row.origin.x);
+    assert_eq!(bar.size.height, px(15.0));
+    // An auto-sized truncating child can have a positive width but show only an ellipsis.
+    let ask = fits(visual, "books-value-2-634", "262 k", 11.0, true);
+    inside(bounds(visual, "books-row-2-634"), ask);
+    assert_eq!(ask.origin.x, row.origin.x + px(6.0));
+    assert_eq!(ask.right(), row.right() - px(6.0));
+    if case == Case::Placing {
+        let message = fits(
+            visual,
+            "books-placing",
+            &t!("exchange_books.placing"),
+            11.0,
+            false,
+        );
+        inside(row, message);
+        assert!(visual.debug_bounds("books-value-2-626").is_none());
+    } else {
+        let value = fits(visual, "books-value-2-626", "398 k", 11.0, true);
+        inside(row, value);
+        assert_eq!(value.origin.x, row.origin.x + px(6.0));
+        if case == Case::Placed {
+            let marker = bounds(visual, "books-confirmed");
+            inside(row, marker);
+            assert!(marker.origin.x >= value.right());
+        } else {
+            assert_eq!(
+                row.right() - value.right(),
+                px(6.0),
+                "amount must be right aligned"
+            );
+        }
+    }
+}
+
+/// Confirm the actual second-line content and click the real picker, not its parent column.
+fn check_detail(visual: &mut VisualTestContext, case: Case, picked: &Cell<Option<CoreId>>) {
+    let detail = bounds(visual, "books-detail-2");
+    if matches!(case, Case::Placing | Case::Placed | Case::Timeout) {
+        let text = match case {
+            Case::Placing => t!("exchange_books.placing"),
+            Case::Placed => t!("exchange_books.placed"),
+            _ => t!("exchange_books.not_placed"),
+        };
+        inside(detail, fits(visual, "books-status-2", &text, 10.0, false));
+        assert!(visual.debug_bounds("books-name-2").is_none());
+    } else {
+        let name = fits(visual, "books-name-2", "CORE_B", 10.0, true);
+        inside(detail, name);
+        if matches!(case, Case::OwnSize | Case::Many) {
+            let size = fits(visual, "books-suffix-2", "· 100 USDT", 10.0, false);
+            inside(detail, size);
+            assert!(name.right() <= size.origin.x && name.origin.y < size.bottom());
+        }
+        if case == Case::Many {
+            assert!(
+                name.size.width >= px(56.0),
+                "picker must also fit its caret and padding"
+            );
+            visual.simulate_click(name.center(), Modifiers::default());
+            assert_eq!(picked.get(), Some(2), "the menu must target this column");
+        }
+    }
+    if case == Case::Offline {
+        let name = fits(visual, "books-name-3", "CORE_C", 10.0, true);
+        let offline = fits(
+            visual,
+            "books-suffix-3",
+            &t!("exchange_books.offline"),
+            10.0,
+            false,
+        );
+        inside(bounds(visual, "books-detail-3"), offline);
+        assert!(name.right() <= offline.origin.x);
+    }
+}
+
+/// Move the actual scroll handle through the production viewport and inspect the new frame.
+fn check_scroll(
+    visual: &mut VisualTestContext,
+    case: Case,
+    scroll: &ScrollHandle,
+    rail: Bounds<Pixels>,
+    pressed: &Cell<Option<(CoreId, i64)>>,
+) {
+    let strip = bounds(visual, "books-strip");
+    let max = scroll.max_offset().x;
+    let columns = match case {
+        Case::Two => 2,
+        Case::Many => 6,
+        _ => 3,
+    };
+    assert_eq!(
+        max,
+        px((columns - 2) as f32 * 132.0),
+        "{case:?} horizontal range"
+    );
+    if columns == 2 {
+        return;
+    }
+    if case == Case::Many {
+        let row = bounds(visual, "books-row-2-626");
+        visual.simulate_click(row.center(), Modifiers::default());
+        assert_eq!(pressed.take(), Some((2, 626)));
+        scroll.set_offset(point(-px(66.0), px(0.0)));
+        draw(visual);
+        // The middle book is still wholly visible. Both flanking halves show depth at
+        // this same tradable tick, so rejecting every press would fail the middle case.
+        for (x, expected) in [
+            (strip.origin.x + px(20.0), None),
+            (strip.center().x, Some((3, 626))),
+            (strip.right() - px(20.0), None),
+        ] {
+            visual.simulate_click(point(x, row.center().y), Modifiers::default());
+            assert_eq!(pressed.take(), expected, "at {x:?}");
+        }
+    }
+    scroll.set_offset(point(-px(132.0), px(0.0)));
+    draw(visual);
+    assert_eq!(bounds(visual, "books-prices"), rail);
+    let second = bounds(visual, "books-col-3");
+    let third = bounds(visual, "books-col-4");
+    assert_eq!(second.origin.x, strip.origin.x);
+    assert_eq!(third.origin.x, second.right());
+    inside(strip, third);
+    check_header(
+        visual,
+        third,
+        ["books-head-4", "books-title-4", "books-detail-4"],
+    );
+    if case == Case::Loading {
+        inside(
+            third,
+            fits(
+                visual,
+                "books-empty-4",
+                &t!("exchange_books.loading"),
+                12.0,
+                false,
+            ),
+        );
+        assert!(visual.debug_bounds("books-row-4-627").is_none());
+    } else {
+        assert!(
+            visual.debug_bounds("books-value-4-627").is_none(),
+            "coarse tick filled"
+        );
+        assert!(visual.debug_bounds("books-value-4-626").is_some());
+        assert_eq!(
+            bounds(visual, "books-row-4-627").origin.y,
+            bounds(visual, "books-price-627").origin.y
+        );
+    }
+    if case == Case::Many {
+        scroll.set_offset(point(-max, px(0.0)));
+        draw(visual);
+        let penultimate = bounds(visual, "books-col-6");
+        let last = bounds(visual, "books-col-7");
+        assert_eq!(bounds(visual, "books-prices"), rail);
+        assert_eq!(penultimate.origin.x, strip.origin.x);
+        assert_eq!(penultimate.right(), last.origin.x);
+        assert_eq!(last.right(), strip.right());
+        inside(last, bounds(visual, "books-name-7"));
+        scroll.set_offset(point(px(0.0), px(0.0)));
+        check_short_host(visual, rail, pressed);
+    }
+}
+
+/// A full frame at the measured lower bound must show the entire rail and two whole books.
+fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
+    let probe = Probe::new(case);
+    let pressed = probe.pressed.clone();
+    let picked = probe.picked.clone();
+    let connect = probe.connect.clone();
+    let scroll = probe.scroll.clone();
+    let window = cx.open_window(size(px(width), px(HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let root = bounds(visual, "books-root");
+    assert_eq!(root.size.width, px(width));
+    if visual.debug_bounds("books-strip").is_none() {
+        check_state(visual, case, &connect);
+    } else {
+        let rail = bounds(visual, "books-prices");
+        let header = bounds(visual, "books-price-header");
+        let strip = bounds(visual, "books-strip");
+        let first = bounds(visual, "books-col-2");
+        let second = bounds(visual, "books-col-3");
+        inside(root, rail);
+        inside(root, strip);
+        inside(strip, first);
+        inside(strip, second);
+        assert_eq!(header.size.height, px(36.0));
+        let pair = fits(visual, "books-pair", PAIR, 12.0, true);
+        let size = fits(visual, "books-order-size", order, 10.0, false);
+        inside(header, pair);
+        inside(header, size);
+        assert!(pair.bottom() <= size.origin.y);
+        assert_eq!(strip.size.width, px(264.0));
+        assert_eq!(rail.right(), strip.origin.x);
+        assert_eq!(strip.origin.x, first.origin.x);
+        assert_eq!(first.size.width, px(132.0));
+        assert_eq!(first.right(), second.origin.x);
+        assert_eq!(second.right(), strip.right());
+        check_header(
+            visual,
+            first,
+            ["books-head-2", "books-title-2", "books-detail-2"],
+        );
+        check_header(
+            visual,
+            second,
+            ["books-head-3", "books-title-3", "books-detail-3"],
+        );
+        check_rows(visual, case);
+        check_detail(visual, case, &picked);
+        check_scroll(visual, case, &scroll, rail, &pressed);
+    }
+    visual.update(|window, _| window.remove_window());
+}
+
+/// A valid large preset must leave room for both the core chooser and the entire amount.
+fn check_long_override(cx: &mut TestAppContext) {
+    let mut probe = Probe::new(Case::Many);
+    probe.books.columns[0].selected.size_usdt = Some(88_888.888_888_88);
+    let picked = probe.picked.clone();
+    let window = cx.open_window(size(px(480.0), px(HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let first = bounds(visual, "books-col-2");
+    inside(bounds(visual, "books-strip"), first);
+    let name = bounds(visual, "books-name-2");
+    let amount = fits(
+        visual,
+        "books-suffix-2",
+        "· 88888.88888888 USDT",
+        10.0,
+        false,
+    );
+    inside(first, name);
+    inside(first, amount);
+    assert!(name.size.width >= px(56.0) && name.right() <= amount.origin.x);
+    assert_eq!(first.right(), bounds(visual, "books-col-3").origin.x);
+    visual.simulate_click(name.center(), Modifiers::default());
+    assert_eq!(picked.take(), Some(2));
+    visual.update(|window, _| window.remove_window());
+}
+
+/// Recenter past the pending tick in a short dock. The status survives alongside an
+/// independent connection warning and the menu becomes available on either final outcome.
+fn check_result_header(cx: &mut TestAppContext) {
+    for (feedback, message, picker) in [
+        (Feedback::Placing(616), t!("exchange_books.placing"), None),
+        (Feedback::Placed, t!("exchange_books.placed"), Some(2)),
+        (
+            Feedback::NotPlaced,
+            t!("exchange_books.not_placed"),
+            Some(2),
+        ),
+    ] {
+        let mut probe = Probe::new(Case::Many);
+        let instrument = probe.books.instrument.as_ref().expect("chart");
+        let old = probe.books.grid.expect("initial grid");
+        assert!(old.rows().contains(&616));
+        let grid = Grid::resolve(
+            instrument,
+            Some(&(instrument.clone(), old)),
+            None,
+            Some(0.0635),
+            14,
+        )
+        .expect("recentered grid");
+        assert!(!grid.rows().contains(&616));
+        probe.books.grid = Some(grid);
+        for (index, column) in probe.books.columns.iter_mut().enumerate() {
+            column.rows = levels(index, grid);
+        }
+        let first = &mut probe.books.columns[0];
+        first.feedback = feedback;
+        first.selected.connected = false;
+        let picked = probe.picked.clone();
+        let window = cx.open_window(size(px(420.0), px(85.0)), |_, _| probe);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        draw(visual);
+        let header = bounds(visual, "books-head-2");
+        let title = bounds(visual, "books-title-2");
+        let offline = fits(
+            visual,
+            "books-offline-2",
+            &t!("exchange_books.offline"),
+            10.0,
+            false,
+        );
+        let status = fits(visual, "books-status-2", &message, 10.0, false);
+        inside(bounds(visual, "books-root"), header);
+        inside(header, title);
+        inside(header, offline);
+        inside(header, status);
+        assert!(title.right() <= offline.origin.x && offline.bottom() <= status.origin.y);
+        assert!(visual.debug_bounds("books-placing").is_none());
+        visual.simulate_click(status.center(), Modifiers::default());
+        assert_eq!(picked.take(), picker, "{feedback:?}");
+        visual.update(|window, _| window.remove_window());
+    }
+}
+
+/// A rail sized only from its titles would cut off the leading digits of a precise price.
+fn check_wide_price(cx: &mut TestAppContext) {
+    let mut probe = Probe::new(Case::Two);
+    let instrument = probe.books.instrument.as_ref().expect("chart");
+    let grid = Grid::resolve(
+        instrument,
+        None,
+        Some(0.000001),
+        Some(1_234_567_890.123_456),
+        14,
+    )
+    .expect("fine price grid");
+    probe.books.grid = Some(grid);
+    for (index, column) in probe.books.columns.iter_mut().enumerate() {
+        column.rows = levels(index, grid);
+    }
+    let window = cx.open_window(size(px(420.0), px(HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let rail = bounds(visual, "books-prices");
+    let value = fits(
+        visual,
+        "books-price-text-1234567890123456",
+        "1234567890.123456",
+        11.0,
+        true,
+    );
+    inside(rail, value);
+    assert!(rail.size.width >= value.size.width + px(12.0));
+    assert_eq!(rail.right(), bounds(visual, "books-col-2").origin.x);
+    visual.update(|window, _| window.remove_window());
+}
+
+/// A tall dock should show depth on both sides all the way from header to scrollbar.
+#[test]
+fn routed_book_fills_a_tall_dock_on_both_sides() {
+    crate::test_support::fixtures::on_visual_stack(check_routed_book);
+}
+
+/// Exercise the native view with enough stack for a cold dictionary on Windows.
+fn check_routed_book() {
+    let _guard = crate::test_locale::force("en");
+    let mut cx = TestAppContext::single();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    let probe = cx.update(|app| Probe::routed(app));
+    let scroll = probe.scroll.clone();
+    let window = cx.open_window(size(px(420.0), px(TALL_HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), &cx);
+    draw(visual);
+    let top = bounds(visual, "books-head-2").bottom();
+    let bottom = bounds(visual, "books-col-2").bottom();
+    assert_eq!(visual.update(|_, cx| view::half_rows(&scroll, cx)), 27);
+    assert_eq!(bottom, px(TALL_HEIGHT - 8.0));
+    let ask = visual.debug_bounds("books-value-2-633");
+    let bid = visual.debug_bounds("books-value-2-629");
+    assert!(ask.is_some() && bid.is_some(), "ask {ask:?}, bid {bid:?}");
+    assert_eq!(
+        bounds(visual, "books-mid-2").origin.y,
+        bounds(visual, "books-price-629").origin.y
+    );
+    for (price, row, value, edge) in [
+        (
+            "books-price-657",
+            "books-row-2-657",
+            "books-value-2-657",
+            top,
+        ),
+        (
+            "books-price-603",
+            "books-row-2-603",
+            "books-value-2-603",
+            bottom - px(17.0),
+        ),
+    ] {
+        assert_eq!(bounds(visual, price).origin.y, edge);
+        assert_eq!(bounds(visual, row).origin.y, edge);
+        inside(bounds(visual, row), bounds(visual, value));
+    }
+    visual.simulate_resize(size(px(420.0), px(220.0)));
+    draw(visual);
+    let half_rows = visual.update(|_, cx| view::half_rows(&scroll, cx));
+    let resized = BooksViewModel::routed_fixture(half_rows);
+    assert_eq!(resized.grid.expect("short ladder").rows(), 625..=635);
+    visual.update(|window, _| window.remove_window());
+    cx.quit();
+}
+
+/// The dictionary and both presentation themes must be installed before any localized frame.
+fn run_layout() {
+    crate::test_locale::warm();
+    let mut cx = TestAppContext::single();
+    cx.update(moon_ui::init);
+    for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in Language::ALL {
+            let _guard = crate::test_locale::force(language.code());
+            let order = t!("exchange_books.order", size = "250 USDT").to_string();
+            let width = cx.update(|app| minimum(app, &order));
+            if matches!(language.code(), "en" | "ru") {
+                assert_eq!(width, 366.0);
+            }
+            if matches!(language.code(), "es" | "pt") {
+                assert_eq!(width, 384.0);
+            }
+            for case in CASES {
+                check_case(&mut cx, case, width, &order);
+            }
+            check_wide_price(&mut cx);
+            check_long_override(&mut cx);
+            check_result_header(&mut cx);
+        }
+    }
+    cx.quit();
+}
+
+/// Moving the rail into the scroller or replacing the fixed header with wrapping lines
+/// would misalign a click and its price. Exercise the real render path in every mockup state.
+#[test]
+fn books_fit_two_columns_and_scroll_in_every_locale() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(run_layout)
+        .expect("layout thread")
+        .join()
+        .expect("books layout");
+    #[cfg(windows)]
+    snapshot::capture_if_requested();
+}

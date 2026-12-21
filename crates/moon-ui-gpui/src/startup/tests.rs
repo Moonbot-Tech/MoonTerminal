@@ -302,6 +302,44 @@ fn recovery_notice_publishes_without_a_writer_or_a_second_pending_refresh() {
     );
 }
 
+/// A selection crossing the shorter live debounce must carry dirty chart overrides.
+#[test]
+fn p2_fix_switch_bypasses_the_chart_autosave_delay() {
+    let source = include_str!("../startup.rs");
+    let gate = source
+        .split_once("let save_charts =")
+        .expect("chart gate")
+        .1
+        .split_once(';')
+        .expect("statement")
+        .0;
+    assert!(
+        gate.contains("backend.preset_switch_pending")
+            && gate.contains("autosave_due")
+            && gate.contains("backend.chart_specs_dirty")
+    );
+}
+
+/// FireTest cannot publish a real preset through either periodic or final persistence.
+#[test]
+fn p2_fix_firetest_guards_real_profile_writes() {
+    let boot = include_str!("boot.rs");
+    assert!(boot.contains("persist_allowed: firetest_config.is_none()"));
+    let periodic = boot
+        .split_once("if b.persist_allowed {")
+        .expect("live permission")
+        .1;
+    assert!(periodic.contains("dispatch_live_persistence("));
+    let quit = boot
+        .split_once("if !b.persist_allowed {")
+        .expect("quit permission")
+        .1;
+    assert!(
+        quit.find("return").expect("skip")
+            < quit.find("snapshot.with_presets(").expect("preset write")
+    );
+}
+
 /// The recovery notice is published when it appears, when another replaces it, and when it goes
 /// away — and not on the ticks in between.
 ///

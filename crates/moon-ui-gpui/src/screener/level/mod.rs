@@ -30,8 +30,9 @@
 //! # What repaints
 //!
 //! A cell repaints for its own change only. The page repaints when its controls, its exchanges or
-//! its shape change, and while the first ranking runs, for its progress; the cells are cached views,
-//! so that costs them nothing. The page's draw reads no `Backend`, not even under the auto-figures
+//! its shape change, while the first ranking runs, for its progress, and with every ranking that left
+//! the grid empty, for the reason it gives; the cells are cached views, so that costs them nothing.
+//! The page's draw reads no `Backend`, not even under the auto-figures
 //! popup ([`figures`]): a read there would repaint it for every order in the terminal.
 //!
 //! # What it asks of the network

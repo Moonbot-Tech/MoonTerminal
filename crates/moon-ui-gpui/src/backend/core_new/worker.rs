@@ -11,6 +11,7 @@ use moon_remote::key_only::{self, Closed};
 use moon_remote::script::Privilege;
 use moon_remote::setup::{self, FirstAccess};
 use moon_remote::ssh::{Conn, Target};
+use moon_remote::vultr_ipv4::{self, Trial};
 use rust_i18n::t;
 use zeroize::Zeroizing;
 
@@ -130,7 +131,11 @@ pub(crate) fn close_password(
 pub(crate) enum NewCommand {
     /// Install the core and turn on its MoonProto server; `egress` binds its outgoing
     /// connections to that server address before its first start (`None`: the primary one).
-    Install { egress: Option<std::net::Ipv4Addr> },
+    /// `static_ipv4` pins a Vultr server's address statically first ([`vultr_ipv4`]).
+    Install {
+        egress: Option<std::net::Ipv4Addr>,
+        static_ipv4: bool,
+    },
     /// Select `exchange` and give it `keys`; the core logs in.
     SetKeys { exchange: String, keys: ApiKeys },
     /// Log in again with the stored keys.
@@ -174,7 +179,13 @@ pub(super) fn run(
     // A dropped channel is the backend forgetting the install: the login goes with this thread.
     while let Ok(command) = commands.recv() {
         let result = match (&command, dir.as_deref()) {
-            (NewCommand::Install { egress }, None) => match install(&mut form, *egress, &send) {
+            (
+                NewCommand::Install {
+                    egress,
+                    static_ipv4,
+                },
+                None,
+            ) => match install(&mut form, *egress, *static_ipv4, &send) {
                 Ok(done) => {
                     // A core started on ready settings — the demo's or the user's archive — is
                     // on its way to its login already: nothing is asked of the user.
@@ -237,6 +248,50 @@ fn login(form: &NewForm) -> anyhow::Result<(Conn, Privilege)> {
     setup::provider_login(&form.target, &form.first, &form.pin)
 }
 
+/// Pin the server's address statically, and return the login the install goes on with: a new one
+/// once the trial is confirmed, since confirming it takes a login that the new settings let in.
+/// A server the script declines keeps its network, and the install its login; the install
+/// script's own keep-the-lease setting covers it then. An error stops the install: a trial that
+/// went live and was not confirmed is undone by the server within [`vultr_ipv4::ROLLBACK`].
+fn pin_address(
+    form: &NewForm,
+    conn: Conn,
+    privilege: Privilege,
+    send: &dyn Fn(Event),
+) -> anyhow::Result<(Conn, Privilege)> {
+    send(Event::Line(
+        t!("connect_wizard.line.static_ipv4_trying").to_string(),
+    ));
+    let unconfirmed = |e: anyhow::Error| {
+        send(Event::Line(
+            t!(
+                "connect_wizard.line.static_ipv4_unconfirmed",
+                secs = vultr_ipv4::ROLLBACK.as_secs()
+            )
+            .to_string(),
+        ));
+        e
+    };
+    let attempt = vultr_ipv4::attempt_id()?;
+    match vultr_ipv4::start(&conn, &privilege, form.public_ip, &attempt).map_err(unconfirmed)? {
+        Trial::Skipped(reason) => {
+            send(Event::Line(
+                t!("connect_wizard.line.static_ipv4_skipped", reason = reason).to_string(),
+            ));
+            return Ok((conn, privilege));
+        }
+        Trial::Pending => {}
+    }
+    // The old session may outlive a network no new login gets through: it proves nothing.
+    drop((conn, privilege));
+    let (conn, privilege) = login(form).map_err(unconfirmed)?;
+    vultr_ipv4::confirm(&conn, &privilege, form.public_ip, &attempt).map_err(unconfirmed)?;
+    send(Event::Line(
+        t!("connect_wizard.line.static_ipv4_made").to_string(),
+    ));
+    Ok((conn, privilege))
+}
+
 /// Log in and check that the server can run the core on its port.
 fn check(
     form: &NewForm,
@@ -256,9 +311,13 @@ fn check(
 ///
 /// Closing the password logins may swap `form`'s provider login for the terminal's key: every
 /// later step logs in again, and the password no longer would.
+///
+/// `static_ipv4` pins the address before anything else changes on the server, while no core of
+/// this install runs that the brief network switch could cut off.
 fn install(
     form: &mut NewForm,
     egress: Option<std::net::Ipv4Addr>,
+    static_ipv4: bool,
     send: &dyn Fn(Event),
 ) -> Result<String, Installing> {
     // Read before the login: a file that cannot be read leaves the server untouched. It carries
@@ -269,7 +328,11 @@ fn install(
         })?)),
         None => None,
     };
-    let (conn, privilege) = login(form).map_err(Installing::Nothing)?;
+    let (mut conn, mut privilege) = login(form).map_err(Installing::Nothing)?;
+    if static_ipv4 {
+        (conn, privilege) =
+            pin_address(form, conn, privilege, send).map_err(Installing::Nothing)?;
+    }
     send(Event::Line(
         if archive.is_some() {
             t!("connect_wizard.line.downloading_archive")

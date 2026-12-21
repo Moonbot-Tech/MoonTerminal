@@ -25,10 +25,10 @@ use super::view::ScreenerView;
 pub(super) use crate::design::{moon, moon_alpha};
 
 /// Column definition: key, title, width, and whether the contents are right-aligned.
-pub(super) type ColDef = (&'static str, &'static str, f32, bool);
+pub(crate) type ColDef = (&'static str, &'static str, f32, bool);
 
 /// Table columns using untranslated Moonbot field labels, consistent with Orders and Report.
-pub(super) const COLS: &[ColDef] = &[
+pub(crate) const COLS: &[ColDef] = &[
     ("market", "Market", 92.0, false),
     // The coin's cross-exchange identity (`ScreenerRow::identity`): `BONK` beside a Market cell
     // that reads `1kBONK` on one exchange and `1000BONK` on another. Sorting by it lines one coin
@@ -70,18 +70,19 @@ pub(super) const COLS: &[ColDef] = &[
     ("pos", "Pos", 66.0, true),
 ];
 
-/// The table column one `COLS` entry declares.
+/// The table column one `COLS` entry declares, headed by `title`.
 ///
 /// One builder for the window and its layout test, so the test draws the columns the window does.
 /// Columns stretch to fill a wide window and scale down in a narrow one (the table's Fit policy).
 ///
 /// Args:
 ///     def: The column's schema entry.
+///     title: Its header caption: the entry's own, or a shorter one where the table is narrow.
 ///
 /// Returns:
 ///     The sortable MoonUI column, Market pinned to the left edge.
-pub(super) fn table_column(def: &ColDef) -> moon_ui::MoonDataTableColumn {
-    let &(key, title, width, right) = def;
+pub(crate) fn table_column(def: &ColDef, title: SharedString) -> moon_ui::MoonDataTableColumn {
+    let &(key, _, width, right) = def;
     let col = moon_ui::MoonDataTableColumn::new(key, title, width).sortable(true);
     let col = if right { col.right() } else { col };
     if key == "market" {
@@ -300,8 +301,8 @@ pub(super) fn restore_sort(
 
 /// Screener row data plus the displayed name of its core, `row.core`, which is also the core a
 /// click opens the chart on.
-pub(super) struct Entry {
-    pub(super) row: SharedScreenerRow,
+pub(crate) struct Entry {
+    pub(crate) row: SharedScreenerRow,
     pub(super) core_name: SharedString,
     /// Normalized search text, leaving the market's display and chart identity intact.
     pub(super) market_uc: std::sync::Arc<str>,
@@ -311,6 +312,28 @@ pub(super) struct Entry {
     pub(super) venue: EntryVenue,
 }
 
+impl Entry {
+    /// One member in Coins needs no grouped search index or per-provider filter cache.
+    pub(crate) fn single(
+        row: SharedScreenerRow,
+        core_name: SharedString,
+        venue: EntryVenue,
+    ) -> Self {
+        Self {
+            market_uc: row.market.to_uppercase().into(),
+            coin_uc: row.coin.to_uppercase().into(),
+            row,
+            core_name,
+            venue,
+        }
+    }
+
+    /// Keep unavailable numbers behind measurements regardless of the dock's sort direction.
+    pub(crate) fn missing_number(&self, key: &str) -> bool {
+        (key == "d15m" && !self.row.range_15m_measured) || !num_key(self, key).is_finite()
+    }
+}
+
 /// What the table shows about the exchange a row's core is connected to.
 ///
 /// Resolved once per core on the UI thread, where the session's venue map and the translator
@@ -318,7 +341,7 @@ pub(super) struct Entry {
 /// terminal prints for it. The default — no caption, no brand, no kind — is a core the session has
 /// not identified yet.
 #[derive(Clone, Default)]
-pub(super) struct EntryVenue {
+pub(crate) struct EntryVenue {
     /// Market-data identity, independent of its caption or whether it can be named.
     pub(super) id: Option<moon_core::feed::ExchangeId>,
     /// The venue caption, such as `Binance Futures`; empty until the core is identified.
@@ -364,7 +387,7 @@ pub(super) fn parse_vol(s: &str) -> f64 {
 }
 
 /// Stable index sorting preserves the source order within equal keys without moving row data.
-pub(super) fn sort_indices(entries: &[Entry], order: &mut [usize], key: &str, desc: bool) {
+pub(crate) fn sort_indices(entries: &[Entry], order: &mut [usize], key: &str, desc: bool) {
     let direction = |ord: std::cmp::Ordering| if desc { ord.reverse() } else { ord };
     match key {
         "market" => {
@@ -508,7 +531,7 @@ fn money_cell(v: f64) -> MoonDataCell {
 /// Resolved once per table build on the UI thread — the row closure runs per visible row per
 /// frame, and a dictionary lookup and a theme read in each of them would be paid forty times for
 /// values that cannot differ between rows.
-pub(super) struct RowStyle {
+pub(crate) struct RowStyle {
     /// Whether the exchange logos have been rasterized; until then the cell draws its caption
     /// alone rather than decoding an image inside a frame.
     pub(super) logos_ready: bool,
@@ -524,6 +547,25 @@ pub(super) struct RowStyle {
     pub(super) both: SharedString,
     pub(super) spot_only: SharedString,
     pub(super) futures_only: SharedString,
+}
+
+impl RowStyle {
+    /// Resolve common captions and geometry once per table instead of once per row.
+    pub(crate) fn new(cx: &App, logos_ready: bool) -> Self {
+        let [both, spot_only, futures_only] = short_listed_captions();
+        let (exchange_font_base, exchange_ellipsis) = exchange_caption_metrics(cx);
+        Self {
+            logos_ready,
+            logo_px: design::ui_px(cx, 13.0),
+            logo_gap: design::ui_px(cx, 5.0),
+            exchange_font_base,
+            exchange_ellipsis,
+            kinds: short_kind_captions(),
+            both,
+            spot_only,
+            futures_only,
+        }
+    }
 }
 
 /// Localized Type cell captions in the same order as `kind_rank`.
@@ -708,13 +750,38 @@ pub(super) fn screener_row(
     cols: &[&ColDef],
     style: &RowStyle,
 ) -> MoonDataRow {
-    use moon_core::market::listing::Listing;
     let e = &prepared.entries[row.lead];
     let r = &e.row;
     let acct = row
         .group
         .as_ref()
         .map_or_else(|| aggregate([account(r)]), |group| group.agg);
+    market_row(e, acct, cols, style, Some((row, prepared, view, p)))
+}
+
+/// Render a single-core row without the Screener window's grouped tooltips and market menu.
+pub(crate) fn coins_row(e: &Entry, cols: &[&ColDef], style: &RowStyle) -> MoonDataRow {
+    market_row(e, aggregate([account(&e.row)]), cols, style, None)
+}
+
+/// Only the Screener host has grouped rows and a market context menu.
+type ScreenerCells<'a> = (
+    &'a SelectedRow,
+    &'a Arc<Prepared>,
+    &'a WeakEntity<ScreenerView>,
+    MoonPalette,
+);
+
+/// Share all numeric cells and venue labels while leaving window-specific actions to the host.
+fn market_row(
+    e: &Entry,
+    acct: super::grouped::Aggregate,
+    cols: &[&ColDef],
+    style: &RowStyle,
+    screener: Option<ScreenerCells<'_>>,
+) -> MoonDataRow {
+    use moon_core::market::listing::Listing;
+    let r = &e.row;
     // Every Screener delta is an unsigned retained-range magnitude. One formatter keeps all six
     // periods free of a misleading forced sign while preserving the shared zero rounding.
     let delta_cell = |v: f64| pct_cell(fmt::pct(v, 1));
@@ -730,12 +797,21 @@ pub(super) fn screener_row(
     let cells: Vec<MoonDataCell> = cols
         .iter()
         .map(|&&(key, ..)| match key {
-            "market" => market_cell(row, prepared, view, p),
+            _ if screener.is_none() && e.missing_number(key) => {
+                MoonDataCell::text("—").tone(MoonTone::Muted)
+            }
+            "market" => match screener {
+                Some((row, prepared, view, p)) => market_cell(row, prepared, view, p),
+                None => MoonDataCell::text(r.market.clone()),
+            },
             COIN_KEY => match r.identity.is_empty() {
                 true => MoonDataCell::text("—").tone(MoonTone::Muted),
                 false => MoonDataCell::text(r.identity.clone()),
             },
-            "core" => core_cell(e, row, prepared, p),
+            "core" => match screener {
+                Some((row, prepared, _, p)) => core_cell(e, row, prepared, p),
+                None => MoonDataCell::text(e.core_name.clone()).tone(MoonTone::Muted),
+            },
             EXCHANGE_KEY => match e.venue.label.is_empty() {
                 true => MoonDataCell::text("—").tone(MoonTone::Muted),
                 false => exchange_cell(&e.venue, style),

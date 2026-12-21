@@ -1140,7 +1140,7 @@ fn saved_auto_topology_and_tab_preference_are_applied_independently() {
     assert!(!auto_branch.contains("is_default_topology"));
 }
 
-/// Removing Alerts from the Classic-only helper or accepting any excluded surface in
+/// Removing a Classic-only panel from the helper or accepting any excluded surface in
 /// `auto_workspace_tab_is_eligible` must fail: restart would restore an unavailable Auto tab.
 #[test]
 fn only_auto_top_strip_surfaces_are_persistable() {
@@ -1150,7 +1150,14 @@ fn only_auto_top_strip_surfaces_are_persistable() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(
         classic_only,
-        std::collections::HashSet::from(["News", "Alerts"])
+        std::collections::HashSet::from([
+            "News",
+            "Alerts",
+            "Coins",
+            "BtcMini",
+            "DetectsStrip",
+            "ExchangeBooks",
+        ])
     );
     for eligible in [
         "ChartTabs",
@@ -1743,6 +1750,10 @@ fn rehome_auto_panel_leaves_pinned_and_unknown_names_unchanged() {
 
     assert_eq!(rehome_auto_panel(topology.clone(), "ChartTabs"), topology);
     assert_eq!(rehome_auto_panel(topology.clone(), "News"), topology);
+    assert_eq!(
+        rehome_auto_panel(topology.clone(), "ExchangeBooks"),
+        topology
+    );
 }
 
 /// Catches the rail's ⚙ popup flag outliving the rail. The popup disappears without reporting a
@@ -1773,4 +1784,13 @@ fn rail_settings_flag_is_cleared_wherever_the_popup_stops_being_drawn() {
         icon.contains("set_rail_settings_open(false, cx)"),
         "Icon density, which draws no gear, must close the popup flag"
     );
+}
+
+/// Auto must neither adopt a manually opened panel nor reserve a top tab for it.
+#[test]
+fn auto_topology_excludes_manual_panels() {
+    for name in ["Coins", "BtcMini", "DetectsStrip", "ExchangeBooks"] {
+        assert!(auto_classic_only_panel_names().contains(&name), "{name}");
+        assert!(!super::topology::AUTO_PANEL_ORDER.contains(&name), "{name}");
+    }
 }

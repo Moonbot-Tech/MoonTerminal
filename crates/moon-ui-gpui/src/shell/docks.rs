@@ -1,6 +1,6 @@
 //! Group-window dock mechanics: detach a panel into its own window; repin it by preferring
 //! remembered split placement, then remembered tab placement, with canonical home-strip fallback;
-//! reset a closed docked panel to its home tabs; rebuild the default Classic centre; and persist
+//! open and remove on-demand panels, re-home ordinary panels, rebuild the Classic centre and persist
 //! OS-window geometry. Factored out of `shell.rs`; methods called from sibling shell modules are
 //! exposed as `pub(super)`.
 
@@ -13,14 +13,79 @@ use moon_ui::{
     PanelView,
 };
 
-use moon_core::config::GroupLayout;
 use moon_core::config::layout::DockSplitSlot;
+use moon_core::config::{GroupLayout, WorkspaceMode};
 
 use crate::Backend;
-use crate::panels::registry::home_ordered_names;
+use crate::panels::registry::{self, home_ordered_names};
 use crate::window::detached;
 
 use super::Shell;
+
+/// Default width of Detects and height of the home tab strip, also used during migration.
+pub(super) const CLASSIC_PANEL_EXTENT: f32 = 220.0;
+
+/// Stable dock name of the chart host that stays visible beside an on-demand panel.
+pub(crate) const CHART_SIBLING: &str = "ChartTabs";
+
+/// One registry lookup governs opening beside charts and permanent removal on close.
+pub(super) fn on_demand_panel(name: &str) -> Option<&'static registry::DockPanelKind> {
+    registry::find(name).filter(|kind| kind.home_order.is_none())
+}
+
+/// How a group should handle a request without duplicating an existing instance.
+#[derive(Debug, PartialEq, Eq)]
+enum OpenAction {
+    Drop,
+    Activate,
+    Leave,
+    Insert,
+}
+
+/// Check the applied mode again because the group can enter Auto before the drain.
+fn open_action(mode: WorkspaceMode, docked: bool, detached: bool) -> OpenAction {
+    match (mode, docked, detached) {
+        (WorkspaceMode::AutoTrading, _, _) => OpenAction::Drop,
+        (_, true, _) => OpenAction::Activate,
+        (_, _, true) => OpenAction::Leave,
+        (_, _, _) => OpenAction::Insert,
+    }
+}
+
+/// Wrap just the chart leaf or its tab group, preserving the surrounding splits.
+/// Empty split anchors force MoonUI to wrap the slot even inside a horizontal row.
+fn insert_beside_charts(
+    dock: &Entity<DockArea>,
+    panel: Rc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let name = panel.panel_name(cx);
+    dock.update(cx, |area, cx| {
+        if area.insert_panel_beside_sibling(
+            panel.clone(),
+            &[],
+            &[CHART_SIBLING],
+            1,
+            DockSplitPlacement::Right,
+            None,
+            None,
+            window,
+            cx,
+        ) {
+            area.activate_panel_by_name(CHART_SIBLING, window, cx);
+        } else if !area.insert_panel_into_home_tabs(
+            panel.clone(),
+            home_ordered_names().len(),
+            home_ordered_names(),
+            window,
+            cx,
+        ) {
+            area.add_panel(panel, DockPlacement::Bottom, None, window, cx);
+        }
+        area.activate_panel_by_name(&name, window, cx);
+    });
+}
 
 /// Return the final fallback home index for a bottom-row panel.
 ///
@@ -88,6 +153,48 @@ fn rebuild_classic_named_panel(
     }
 }
 
+/// A Classic preset parks omitted views outside the dock. Reuse the exact instance on
+/// explicit reopen so it keeps its selection and does not duplicate its subscriptions.
+pub(super) fn take_parked_panel(
+    parked: &mut Vec<Rc<dyn PanelView>>,
+    name: &str,
+    cx: &App,
+) -> Option<Rc<dyn PanelView>> {
+    let index = parked
+        .iter()
+        .position(|panel| panel.panel_name(cx).as_ref() == name)?;
+    Some(parked.swap_remove(index))
+}
+
+/// Reveal a docked or detached panel before considering building a new instance.
+pub(super) fn open_dock_panel(
+    dock: &Entity<DockArea>,
+    name: &str,
+    mode: WorkspaceMode,
+    detached: Option<(&Entity<Backend>, &str)>,
+    build: impl FnOnce(&mut Window, &mut App) -> Rc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let names = dock.read(cx).topology_by_name(cx).panel_names();
+    let docked = names.iter().any(|panel| panel == name);
+    match open_action(mode, docked, detached.is_some()) {
+        OpenAction::Drop => {}
+        OpenAction::Leave => {
+            if let Some((backend, group)) = detached {
+                detached::raise_existing(backend, group, name, cx);
+            }
+        }
+        OpenAction::Activate => dock.update(cx, |area, cx| {
+            area.activate_panel_by_name(name, window, cx);
+        }),
+        OpenAction::Insert => {
+            let panel = build(window, cx);
+            insert_beside_charts(dock, panel, window, cx);
+        }
+    }
+}
+
 impl Shell {
     /// Build the first-run Classic centre: Charts left, Detects ~220px right, utility tabs ~220px below.
     ///
@@ -118,7 +225,7 @@ impl Shell {
         let top = DockItem::split_with_sizes(
             Axis::Horizontal,
             vec![chart_item, right],
-            vec![None, Some(px(220.0))],
+            vec![None, Some(px(CLASSIC_PANEL_EXTENT))],
             weak,
             window,
             cx,
@@ -127,7 +234,7 @@ impl Shell {
         DockItem::split_with_sizes(
             Axis::Vertical,
             vec![top, bottom],
-            vec![None, Some(px(220.0))],
+            vec![None, Some(px(CLASSIC_PANEL_EXTENT))],
             weak,
             window,
             cx,
@@ -361,7 +468,7 @@ impl Shell {
         });
     }
 
-    /// Defer restoring a closed Classic dock panel to its normal home strip.
+    /// Remove on-demand panels and restore ordinary Classic panels to their home strip.
     pub(super) fn defer_restore_closed_panel(
         &mut self,
         panel_name: String,
@@ -375,6 +482,12 @@ impl Shell {
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 let _ = shell.update(app, |this, cx| {
+                    if on_demand_panel(&panel_name).is_some() {
+                        this.dock.update(cx, |dock, cx| {
+                            dock.remove_panel_by_name(&panel_name, window, cx);
+                        });
+                        return;
+                    }
                     // Closing a docked Classic panel resets its placement to the normal home strip.
                     let key = format!("{}:{panel_name}", this.group);
                     this.backend.update(cx, |backend, _| {
@@ -654,7 +767,7 @@ fn tree_outline(node: &PanelState) -> String {
     }
 }
 
-/// Build and restore one panel to its remembered normal-dock location.
+/// Rebuild an on-demand panel beside the charts or restore an ordinary panel's saved slot.
 ///
 /// Args:
 ///     dock: Live group DockArea currently showing the normal topology.
@@ -684,6 +797,13 @@ fn restore_panel_to_home_tabs(
         dock_log(&format!("[dock] restore {key}: build_panel returned none"));
         return false;
     };
+    if on_demand_panel(panel_name).is_some() {
+        dock.update(app, |area, cx| {
+            area.remove_panel_by_name(panel_name, window, cx);
+        });
+        insert_beside_charts(dock, panel, window, app);
+        return true;
+    }
     // Restoration priority:
     //   1) for `prefer_split`, restore the split slot beside a surviving sibling;
     //   2) restore into the home tab strip relative to the remembered left neighbor, falling back

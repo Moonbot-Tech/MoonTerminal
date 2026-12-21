@@ -24,9 +24,9 @@ pub(crate) struct TourStep {
 /// price, then the session switch and the three windows a newcomer opens first.
 pub(crate) const STEPS: [TourStep; 10] = [
     TourStep {
-        target: TourTarget::Eye,
-        title: "tour.eye.title",
-        text: "tour.eye.text",
+        target: TourTarget::Presets,
+        title: "tour.presets.title",
+        text: "tour.presets.text",
     },
     TourStep {
         target: TourTarget::Lite(LiteControl::WorkspaceMode),

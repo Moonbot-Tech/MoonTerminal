@@ -31,7 +31,7 @@ use crate::feed::{OrderBook, Tick};
 use crate::session::CoreId;
 
 pub use candles::{CandleViewCfg, ChartCandle};
-pub use screener::{ScreenerRow, SharedScreenerRow};
+pub use screener::{MeasuredTicker, ScreenerRow, SharedScreenerRow, measured_signed_delta};
 pub use source::{
     ArbQuote, ArbVenue, CORE_ARCHIVE_RETENTION_MS, CandleReadParams, CatalogLookup,
     ChartHistoryBuffers, ChartHistoryCursor, ChartHistoryRead, CoinTag, DetectSnapshot,

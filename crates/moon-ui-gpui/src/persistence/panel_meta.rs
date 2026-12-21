@@ -27,6 +27,10 @@ pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
         "Detects" => t!("dock.tab.detects"),
         "CoreStatus" => t!("dock.tab.core_status"),
         "ChartTabs" => t!("dock.tab.charts"),
+        "Coins" => t!("dock.tab.coins"),
+        "BtcMini" => t!("dock.tab.btc_mini"),
+        "DetectsStrip" => t!("dock.tab.detects_strip"),
+        "ExchangeBooks" => t!("dock.tab.exchange_books"),
         _ => return None,
     };
     Some(SharedString::from(label.to_string()))
@@ -45,4 +49,9 @@ pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
 /// owned `String` (the OS window title) runs once at window open.
 pub(crate) fn panel_title(name: &str) -> SharedString {
     tab_label(name).unwrap_or_else(|| SharedString::from(t!("dock.tab.generic").to_string()))
+}
+
+/// Dock panels share the Classic minimum until a panel declares a larger one.
+pub(crate) fn min_extent(_name: &str) -> f32 {
+    220.0
 }

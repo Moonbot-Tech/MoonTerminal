@@ -3,7 +3,7 @@
 use super::*;
 
 /// Stable first-run order for the shared Auto topology, with pinned Charts leading operations.
-pub(super) const AUTO_PANEL_ORDER: &[&str] = &[
+pub(in crate::shell) const AUTO_PANEL_ORDER: &[&str] = &[
     "ChartTabs",
     "Report",
     "Orders",
@@ -24,7 +24,16 @@ const AUTO_WORKSPACE_TAB_NAMES: &[&str] = &[
 ];
 
 /// Stable panel names retained exclusively for the Classic workspace.
-const AUTO_CLASSIC_ONLY_PANEL_NAMES: &[&str] = &["News", "Alerts"];
+/// Panels opened from presets or settings stay out of Auto so no group repairs the shared
+/// Auto layout around them.
+const AUTO_CLASSIC_ONLY_PANEL_NAMES: &[&str] = &[
+    "News",
+    "Alerts",
+    "Coins",
+    "BtcMini",
+    "DetectsStrip",
+    "ExchangeBooks",
+];
 
 /// Return the complete stable-name policy for panels unavailable in Auto.
 ///
@@ -40,7 +49,7 @@ pub(super) fn auto_classic_only_panel_names() -> &'static [&'static str] {
 ///     panel_name: Stable dock panel name emitted by MoonUI.
 ///
 /// Returns:
-///     `true` for top operational surfaces; Orders and both Classic-only panels are excluded.
+///     `true` for top operational surfaces; Orders and Classic-only panels are excluded.
 pub(super) fn auto_workspace_tab_is_eligible(panel_name: &str) -> bool {
     AUTO_WORKSPACE_TAB_NAMES.contains(&panel_name)
 }
@@ -184,7 +193,7 @@ pub(super) fn ensure_auto_topology_contains_panel(
 /// Returns:
 ///     A vertical operations layout with flexible upper tabs containing Report and Log, plus a
 ///     taller fixed Orders surface below them. Charts stays first; activation is applied separately.
-pub(super) fn default_auto_workspace_topology() -> DockTopologyByName {
+pub(in crate::shell) fn default_auto_workspace_topology() -> DockTopologyByName {
     let primary_names = AUTO_PANEL_ORDER
         .iter()
         .copied()

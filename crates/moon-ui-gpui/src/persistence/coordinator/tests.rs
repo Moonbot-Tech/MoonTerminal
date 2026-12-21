@@ -24,6 +24,7 @@ fn detects_coordinator(
         writes: writes.clone(),
         entered,
         release,
+        fail_presets: false,
         fail_write_once: Arc::new(AtomicBool::new(false)),
         fail_detects_once,
     };
@@ -31,6 +32,7 @@ fn detects_coordinator(
         writes,
         entered: None,
         release: None,
+        fail_presets: false,
         fail_write_once: Arc::new(AtomicBool::new(false)),
         fail_detects_once: false,
     };
@@ -95,10 +97,20 @@ struct RecordingSink {
     entered: Option<Arc<Barrier>>,
     release: Option<Arc<Barrier>>,
     fail_write_once: Arc<AtomicBool>,
+    fail_presets: bool,
     fail_detects_once: bool,
 }
 
 impl PersistenceSink for RecordingSink {
+    /// Record the actual selection that reached the worker.
+    fn save_presets(&mut self, state: &PresetState) -> bool {
+        self.writes
+            .lock()
+            .unwrap()
+            .push(format!("presets:{}", state.active_auto.0));
+        !self.fail_presets && !self.fail_write_once.swap(false, Ordering::SeqCst)
+    }
+
     /// Record and optionally block one layout write.
     ///
     /// Args:
@@ -253,6 +265,7 @@ fn coordinator(
             writes,
             entered,
             release,
+            fail_presets: false,
             fail_write_once,
             fail_detects_once: false,
         }),
@@ -260,6 +273,7 @@ fn coordinator(
             writes: fallback_writes,
             entered: None,
             release: None,
+            fail_presets: false,
             fail_write_once: fallback_failure,
             fail_detects_once: false,
         }),
@@ -591,4 +605,129 @@ fn deliberate_write_follows_the_pending_autosave_and_does_not_consume_future_ack
     let manual = writes.iter().position(|write| write == "manual").unwrap();
     assert_eq!(writes[manual - 1], "config");
     assert_eq!(writes[manual + 1], "charts:2");
+}
+
+/// Dropping the new class from dispatch or acknowledgement loses the user's selection.
+#[test]
+fn presets_reach_the_serial_writer_and_quit() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut coordinator = detects_coordinator(writes.clone(), None, None, false);
+    let mut state = PresetState::default();
+    assert!(coordinator.dispatch(PersistenceSnapshot::empty().with_presets(state.clone())));
+    assert!(coordinator.has_pending_presets());
+    state.active_auto = "builtin.full_auto".into();
+    let ack = coordinator.shutdown(PersistenceSnapshot::empty().with_presets(state));
+    assert!(ack.succeeded.presets);
+    assert_eq!(
+        *writes.lock().unwrap(),
+        ["presets:mine.auto", "presets:builtin.full_auto"]
+    );
+}
+
+/// Migration writes the new preset and Classic snapshot without reserializing an untouched Auto file.
+#[test]
+fn preset_quit_preserves_auto_bytes_unless_dirty_or_unacknowledged() {
+    let bytes = br#"{ "center" : { "kind":"tabs", "names":["ChartTabs","Orders"] } }"#;
+    let auto: DockTopologyByName = serde_json::from_slice(bytes).expect("Auto fixture");
+    let (presets, dirty, writable) = crate::shell::presets::boot_state(
+        moon_core::config::presets::LoadResult::Absent,
+        moon_core::config::ProfileAge::Established,
+        &["GROUP_A".into()],
+        &WindowLayout::default(),
+        &DockMap::new(),
+        Some(&auto),
+        &DetectViewFile::default(),
+    );
+    assert!(dirty && writable);
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut coordinator = detects_coordinator(writes.clone(), None, None, false);
+    let snapshot = PersistenceSnapshot::empty()
+        .with_classic(DockMap::new(), Vec::new())
+        .with_presets(presets)
+        .with_quit_auto(Some(&auto), true, false, coordinator.has_pending_auto());
+    let ack = coordinator.shutdown(snapshot);
+    assert!(ack.succeeded.classic && ack.succeeded.presets);
+    assert_eq!(
+        *writes.lock().unwrap(),
+        ["presets:mine.auto", "classic:empty"]
+    );
+    for (writable, dirty, pending, expected) in [
+        (true, true, false, true),
+        (true, false, true, true),
+        (false, true, true, false),
+    ] {
+        let snapshot =
+            PersistenceSnapshot::empty().with_quit_auto(Some(&auto), writable, dirty, pending);
+        assert_eq!(snapshot.classes().auto, expected);
+    }
+}
+
+/// Even a failed display write must be preceded by the selection and captured memory.
+#[test]
+fn phase_one_regression_presets_precede_live_writes() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut worker = detects_coordinator(writes.clone(), None, None, true);
+    assert!(
+        worker.dispatch(
+            PersistenceSnapshot::empty()
+                .with_detects(detects_file(280))
+                .with_presets(PresetState::default())
+        )
+    );
+    let ack = wait_for_ack(&mut worker);
+    assert!(ack.failed().detects && ack.succeeded.presets);
+    assert_eq!(
+        *writes.lock().unwrap(),
+        ["presets:mine.auto", "detects:280"]
+    );
+}
+
+/// A permanently unwritable preset file delays only the switch's docks and only once.
+#[test]
+fn failed_presets_never_starve_views_or_quit() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let sink = || {
+        Box::new(RecordingSink {
+            writes: writes.clone(),
+            entered: None,
+            release: None,
+            fail_write_once: Arc::new(AtomicBool::new(false)),
+            fail_presets: true,
+            fail_detects_once: false,
+        })
+    };
+    let mut worker = PersistenceCoordinator::with_sinks(sink(), sink());
+    let snapshot = PersistenceSnapshot::empty()
+        .with_presets(PresetState::default())
+        .with_layout(WindowLayout::default())
+        .with_detects(detects_file(280))
+        .with_classic(DockMap::new(), Vec::new())
+        .with_auto(
+            serde_json::from_value(
+                serde_json::json!({"center":{"kind":"panel","name":"ChartTabs"}}),
+            )
+            .expect("fixture"),
+        )
+        .with_charts(Vec::new());
+    assert!(worker.dispatch(snapshot.clone().after_switch(true)));
+    let first = wait_for_ack(&mut worker);
+    assert!(first.failed().presets && first.failed().classic && first.failed().auto);
+    assert!(first.succeeded.layout && first.succeeded.detects && first.succeeded.charts);
+    assert_eq!(
+        writes.lock().unwrap().first().map(String::as_str),
+        Some("presets:mine.auto")
+    );
+    assert!(worker.dispatch(snapshot.clone()));
+    let retry = wait_for_ack(&mut worker);
+    assert!(retry.failed().presets && retry.succeeded.classic && retry.succeeded.auto);
+    let quit = worker.shutdown(snapshot.after_switch(true));
+    // Shutdown returns the fallback's acknowledgement of only the failed classes.
+    assert!(quit.failed().presets);
+    let writes = writes.lock().unwrap();
+    let count = |prefix: &str| writes.iter().filter(|s| s.starts_with(prefix)).count();
+    assert_eq!((count("classic:"), count("auto:")), (2, 2));
+    assert_eq!(
+        (count("layout:"), count("detects:"), count("charts:")),
+        (3, 3, 3)
+    );
 }

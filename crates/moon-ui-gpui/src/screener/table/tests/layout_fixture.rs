@@ -89,7 +89,7 @@ impl Render for LayoutTable {
         let cols = self.cols.clone();
         let style = self.style.clone();
         let view = WeakEntity::new_invalid();
-        let columns = self.cols.iter().map(|&def| table_column(def));
+        let columns = self.cols.iter().map(|&def| table_column(def, def.1.into()));
         div().size_full().child(
             MoonDataTable::new("screener-layout", rows.len(), move |ix, _, _| {
                 screener_row(&rows[ix], &prepared, &view, palette, &cols, &style)

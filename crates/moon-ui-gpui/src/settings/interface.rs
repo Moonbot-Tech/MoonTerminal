@@ -1,5 +1,5 @@
 //! Appearance page: the interface theme as cards, UI zoom, and the chart colour set in groups
-//! beside a still preview, then the order-book width and the dock reset.
+//! beside a still preview, then the order-book width and dock actions.
 //!
 //! Edits update the draft for live preview; Save writes `theme.toml`, and the theme, zoom and
 //! global order-book width in `settings.toml`. [`Iface`] owns the colour-set controls.
@@ -573,7 +573,7 @@ impl SettingsView {
     }
 
     /// Render the Appearance page body: interface theme and zoom, the chart colour set with its
-    /// preview, the order-book width and the dock reset.
+    /// preview, the order-book width and the dock actions.
     ///
     /// Args:
     ///     cx: Settings context that supplies the active draft and palette.
@@ -604,13 +604,21 @@ impl SettingsView {
                 })),
             cx,
         );
-        let dock_reset = MoonButton::new("iface-dock-reset")
-            .variant(moon_ui::MoonButtonVariant::Neutral)
-            .size(design::CONTROL_TIER)
-            .label(t!("iface.dock_reset_btn").to_string())
+        let dock_reset = dock_reset_button()
             .on_click(cx.listener(|this, _, _window, cx| {
                 this.backend.update(cx, |b, bcx| {
                     b.request_dock_layout_reset(bcx);
+                });
+            }))
+            .render()
+            .into_any_element();
+        let open_books = open_books_button()
+            .disabled(classic_owner_group(self.backend.read(cx), self.owner_id).is_none())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.backend.update(cx, |b, bcx| {
+                    if let Some(group) = classic_owner_group(b, this.owner_id).map(str::to_owned) {
+                        b.request_open_dock_panel(&group, "ExchangeBooks", bcx);
+                    }
                 });
             }))
             .render()
@@ -629,6 +637,7 @@ impl SettingsView {
             groups: self.color_groups(cx),
             preview: chart_preview(&theme, cx),
             dock_reset,
+            open_books,
         };
         appearance_body(parts, &|key| self.more_toggle(key, cx), cx)
     }
@@ -885,6 +894,40 @@ pub(super) struct ColorGroup {
     rows: Vec<AnyElement>,
 }
 
+/// A reopened group with the same name must not inherit a stale window's action.
+fn classic_owner_group(backend: &Backend, owner: Option<WindowId>) -> Option<&str> {
+    let owner = owner?;
+    let group = backend
+        .group_windows
+        .iter()
+        .find_map(|(group, handle)| (handle.window_id() == owner).then_some(group))
+        .or_else(|| {
+            backend
+                .detached_panel_windows
+                .iter()
+                .find_map(|((group, _), handle)| (handle.window_id() == owner).then_some(group))
+                .filter(|group| backend.group_windows.contains_key(*group))
+        })?;
+    (backend.workspace_mode(group) == moon_core::config::WorkspaceMode::Classic)
+        .then_some(group.as_str())
+}
+
+/// Build the same localized reset control for the page and its layout probe.
+fn dock_reset_button() -> MoonButton {
+    MoonButton::new("iface-dock-reset")
+        .variant(moon_ui::MoonButtonVariant::Neutral)
+        .size(design::CONTROL_TIER)
+        .label(t!("iface.dock_reset_btn").to_string())
+}
+
+/// Build the group-local action at the same density as the reset control.
+fn open_books_button() -> MoonButton {
+    MoonButton::new("iface-open-books")
+        .variant(moon_ui::MoonButtonVariant::Neutral)
+        .size(design::CONTROL_TIER)
+        .label(t!("iface.open_exchange_books").to_string())
+}
+
 /// The parts of the Appearance page, built by the view and laid out by [`appearance_body`].
 pub(super) struct AppearanceParts {
     cards: Vec<AnyElement>,
@@ -895,6 +938,7 @@ pub(super) struct AppearanceParts {
     groups: Vec<ColorGroup>,
     preview: AnyElement,
     dock_reset: AnyElement,
+    open_books: AnyElement,
 }
 
 /// The Appearance page body.
@@ -1009,13 +1053,22 @@ fn appearance_body(
                 ),
         )
         .child(super::general::page_box(
-            vec![row(
-                "iface-dock-reset",
-                t!("iface.dock_reset").to_string(),
-                t!("iface.dock_reset.hint").to_string(),
-                Some(t!("iface.dock_reset_tip").to_string()),
-                parts.dock_reset,
-            )],
+            vec![
+                row(
+                    "iface-dock-reset",
+                    t!("iface.dock_reset").to_string(),
+                    t!("iface.dock_reset.hint").to_string(),
+                    Some(t!("iface.dock_reset_tip").to_string()),
+                    parts.dock_reset,
+                ),
+                row(
+                    "iface-open-books",
+                    t!("dock.tab.exchange_books").to_string(),
+                    t!("iface.open_exchange_books_hint").to_string(),
+                    None,
+                    parts.open_books,
+                ),
+            ],
             cx,
         ))
         // `theme.toml` is the shareable file the colour set lands in.
@@ -1204,8 +1257,15 @@ pub(super) struct AppearanceUi {
 }
 
 impl AppearanceUi {
-    /// The page's session state, all of it starting closed.
-    pub(super) fn init() -> Self {
+    /// Refresh the group-local action when the owner leaves or changes workspace mode.
+    pub(super) fn init(backend: &Entity<Backend>, cx: &mut Context<SettingsView>) -> Self {
+        let revision = backend.read(cx).workspace_revision();
+        cx.observe(&revision, |this, _, cx| {
+            if this.active == super::Tab::Appearance {
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             show_experimental: false,
         }

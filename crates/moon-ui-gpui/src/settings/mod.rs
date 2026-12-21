@@ -419,6 +419,8 @@ pub(crate) enum StatusMsg {
 /// Settings editor whose draft is previewed in the backend and committed only on save.
 pub struct SettingsView {
     backend: Entity<Backend>,
+    /// Native owner at creation, resolved against live windows for group-local actions.
+    owner_id: Option<WindowId>,
     active: Tab,
     /// Navigation search box; its text filters the page list.
     nav_query: Entity<MoonInputState>,
@@ -578,6 +580,8 @@ impl SettingsView {
     ///
     /// Args:
     ///     backend: Application backend that owns the settings draft and live session state.
+    ///     owner_id: Group or detached window that owns this Settings session.
+    ///     tab: Initial page.
     ///     window: Newly opened Settings window.
     ///     cx: Application context used to create controls and subscriptions.
     ///
@@ -585,6 +589,7 @@ impl SettingsView {
     ///     Fully initialized Settings state with a retained Connections virtual-list scroll handle.
     fn new(
         backend: Entity<Backend>,
+        owner_id: Option<WindowId>,
         tab: Tab,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -605,7 +610,7 @@ impl SettingsView {
             let b = backend.read(cx);
             b.preview.as_ref().unwrap_or(&b.config).clone()
         };
-        let appearance_ui = interface::AppearanceUi::init();
+        let appearance_ui = interface::AppearanceUi::init(&backend, cx);
         let lines_ui = lines::LinesUi::init(&draft, window, cx);
         let general_ui = general::GeneralUi::init(&draft, window, cx);
         let storage_ed = storage::build();
@@ -958,6 +963,7 @@ impl SettingsView {
         .detach();
         Self {
             backend,
+            owner_id,
             active: tab,
             nav_query,
             nav_pick,
@@ -1576,7 +1582,8 @@ fn show(
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "settings");
     let opened = cx.open_window(opts, move |window, cx| {
         crate::window::windowing::configure_shell_clear_color(window, cx);
-        let view = cx.new(|cx| SettingsView::new(b, tab, window, cx));
+        let owner_id = owner.map(|handle| handle.window_id());
+        let view = cx.new(|cx| SettingsView::new(b, owner_id, tab, window, cx));
         cx.new(|cx| {
             crate::window::windowing::frame(
                 Root::new(view, window, cx).background_policy(MoonBackgroundPolicy::Opaque),

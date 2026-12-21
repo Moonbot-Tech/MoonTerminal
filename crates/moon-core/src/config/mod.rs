@@ -42,6 +42,7 @@ pub mod moonbot_import;
 pub mod news_tags;
 pub mod orders;
 pub mod paths;
+pub mod presets;
 pub mod quiet;
 pub mod secrets;
 pub mod servers;

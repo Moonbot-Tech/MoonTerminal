@@ -1,0 +1,199 @@
+//! Other venues' order books on the price grid of the group's Main chart.
+
+use std::collections::{HashMap, hash_map::DefaultHasher};
+use std::hash::{Hash, Hasher};
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window};
+use moon_core::config::AppConfig;
+use moon_core::session::{CoreId, CoreStore};
+use moon_core::venue::CoreVenue;
+use moon_ui::DockArea;
+
+use super::RenderGate;
+use super::chart::click_series::ClickSeries;
+use crate::Backend;
+use adapter::{BooksViewModel, Catalog, Grid, Instrument, Ledger, RowBinding};
+use columns::VenueKey;
+use lifecycle::OrderStatus;
+
+mod adapter;
+mod columns;
+mod grid;
+mod lifecycle;
+mod panel;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+/// Fold the inputs to column selection without sorting the roster, cloning names or searching
+/// catalogs. For a USD preset only the availability of the conversion rate matters.
+fn eligibility_fingerprint(
+    config: &AppConfig,
+    store: &CoreStore,
+    venues: &HashMap<CoreId, CoreVenue>,
+    group: &str,
+    can_price: impl Fn(CoreId) -> bool,
+) -> u64 {
+    let mut sig = DefaultHasher::new();
+    config.core_sort.hash(&mut sig);
+    let shared = config.group_ref(group).map(|group| &group.trade);
+    for server in &config.servers {
+        let id = server.id;
+        (
+            id,
+            server.uid,
+            &server.name,
+            &server.group,
+            server.active,
+            server.workspace_membership,
+        )
+            .hash(&mut sig);
+        store
+            .core(id)
+            .map(|data| {
+                (
+                    std::mem::discriminant(&data.status),
+                    data.operation_incarnation(),
+                    data.sys.extreme_memory_mode,
+                )
+            })
+            .hash(&mut sig);
+        // ExchangeId already distinguishes HIP-3 markets. Captions are display-only.
+        venues.get(&id).map(|venue| venue.id).hash(&mut sig);
+        if server.group == group {
+            let trade = server
+                .trade
+                .as_ref()
+                .filter(|_| server.own_trade_config)
+                .or(shared);
+            trade
+                .map(|trade| {
+                    let sizes = &trade.order_sizes_usd;
+                    let slot = trade.order_size_sel.min(sizes.len() - 1);
+                    (slot, sizes[slot].to_bits())
+                })
+                .hash(&mut sig);
+            can_price(id).hash(&mut sig);
+        }
+    }
+    sig.finish()
+}
+
+/// Backend activity must neither repeat a catalog pass nor cancel a pending workspace wake.
+fn observe_eligibility(previous: &mut u64, current: u64, dirty: &mut bool) {
+    if *previous != current {
+        *previous = current;
+        *dirty = true;
+    }
+}
+
+/// One group-local reader. Closing or detaching it ends this instance's feedback and leases.
+pub struct ExchangeBooksPanel {
+    backend: Entity<Backend>,
+    group: String,
+    gate: RenderGate,
+    focus: FocusHandle,
+    dock: Option<WeakEntity<DockArea>>,
+    scroll: ScrollHandle,
+    ledger: Ledger,
+    catalog: Catalog,
+    picks: HashMap<VenueKey, CoreId>,
+    status: HashMap<VenueKey, OrderStatus>,
+    click: ClickSeries,
+    last_press: Option<RowBinding>,
+    last_grid: Option<(Instrument, Grid)>,
+    model: BooksViewModel,
+    started: Instant,
+    catalog_dirty: bool,
+    market_dirty: bool,
+}
+
+impl ExchangeBooksPanel {
+    /// Start a reader shared by docked and detached hosts. The weak timer also runs off screen.
+    pub(crate) fn new(
+        backend: Entity<Backend>,
+        group: String,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut panel = Self {
+            backend: backend.clone(),
+            group,
+            gate: RenderGate::default(),
+            focus: cx.focus_handle(),
+            dock: None,
+            scroll: ScrollHandle::new(),
+            ledger: Ledger::default(),
+            catalog: Catalog::default(),
+            picks: HashMap::new(),
+            status: HashMap::new(),
+            click: ClickSeries::default(),
+            last_press: None,
+            last_grid: None,
+            model: BooksViewModel::default(),
+            started: Instant::now(),
+            catalog_dirty: true,
+            market_dirty: true,
+        };
+        let fingerprint = |b: &Backend, group: &str| {
+            let source = b.session.market_source();
+            eligibility_fingerprint(
+                &b.config,
+                b.session.store(),
+                b.session.core_venues(),
+                group,
+                |id| {
+                    b.session
+                        .core_base(id)
+                        .and_then(|base| source.currency_usd_rate(id, base))
+                        .is_some()
+                },
+            )
+        };
+        let mut previous = fingerprint(backend.read(cx), &panel.group);
+        cx.observe(&backend, move |this, backend, cx| {
+            let current = fingerprint(backend.read(cx), &this.group);
+            observe_eligibility(&mut previous, current, &mut this.catalog_dirty);
+        })
+        .detach();
+        let workspace = backend.read(cx).workspace_revision();
+        cx.observe(&workspace, |this, _, cx| {
+            this.catalog.invalidate();
+            this.catalog_dirty = true;
+            this.poll(cx);
+        })
+        .detach();
+        let catalog = backend.read(cx).market_catalog_revision();
+        cx.observe(&catalog, |this, _, _| {
+            // Routing may change even if the provider's catalog count stays still.
+            this.catalog.invalidate();
+            this.catalog_dirty = true;
+            this.market_dirty = true;
+        })
+        .detach();
+        let data = backend.read(cx).market_data_revision();
+        cx.observe(&data, |this, _, _| this.market_dirty = true)
+            .detach();
+        cx.on_release(|this, cx| {
+            this.backend
+                .update(cx, |b, _| this.ledger.sync(b, Default::default()));
+        })
+        .detach();
+        // The feed may go quiet after an enqueue or before a subscription installs its view.
+        // Sample at the RenderGate floor so both cases make progress without a render callback.
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                executor.timer(Duration::from_millis(250)).await;
+                if this.update(cx, |this, cx| this.poll(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        panel.poll(cx);
+        panel
+    }
+}

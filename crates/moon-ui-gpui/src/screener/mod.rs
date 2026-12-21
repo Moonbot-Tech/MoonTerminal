@@ -19,20 +19,23 @@
 //! [`view`] owns the table's state and rendering; [`table`] owns the column schema, formatting,
 //! sorting, and row rendering. [`prepared`] holds coherent market publications and applies the
 //! current controls through compact row indices without rebuilding market data on the UI thread.
+//! [`columns`] is the column chooser, which the Coins panel of the dock shares with the table.
 //! [`coin_copy`] is the row menu's "copy the coins" entries. [`keys`] scrolls the table from the
 //! keyboard without selecting a row.
 
 mod coin_copy;
+mod columns;
 mod grouped;
 mod keys;
 mod level;
 mod open;
 mod prepared;
 mod settings;
-mod table;
+pub(crate) mod table;
 mod tabs;
 mod view;
 mod window;
 
-pub(crate) use view::ScreenerView;
+pub(crate) use columns::{ColumnChoice, columns_menu};
+pub(crate) use view::{OrderCountMemo, ScreenerView, entry_venue};
 pub use window::open;

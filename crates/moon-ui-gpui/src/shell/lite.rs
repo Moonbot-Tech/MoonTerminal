@@ -14,7 +14,7 @@ use crate::chrome::lite::{self, LiteControl, LiteView};
 use crate::controls;
 
 impl Shell {
-    /// Handle `MoonPopover::on_open_change` for the header's Lite button (the eye).
+    /// Handle `MoonPopover::on_open_change` for the header's preset selector.
     ///
     /// Args:
     ///     open: Requested open state.
@@ -30,6 +30,15 @@ impl Shell {
             return;
         }
         self.lite_settings_open = open;
+        self.picker.close_editor();
+        if open && self.backend.read(cx).presets.highlight_picker {
+            self.backend.update(cx, |b, _| {
+                if b.presets_writable {
+                    b.presets.highlight_picker = false;
+                    b.presets_dirty = true;
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -104,6 +113,7 @@ impl Shell {
     /// React to a change on the Lite channel: repaint, and drive the flash when it is in this
     /// window.
     pub(super) fn on_lite_bus(&mut self, cx: &mut Context<Self>) {
+        self.picker.invalidate();
         cx.notify();
         if lite::reveal_in(self.window_handle, cx).is_some() {
             lite::arm_reveal_repaint(self, cx, |shell| &mut shell.lite_reveal_armed);
@@ -156,7 +166,7 @@ impl Shell {
             open.iter()
                 .map(|(control, _)| *control)
                 .chain(metric_control)
-                .filter(|control| lite::config_hides(b, *control))
+                .filter(|control| lite::config_hides(b, &self.group, *control))
                 .fold(0u64, |mask, control| mask | control.bit())
         };
         let newly_hidden =
