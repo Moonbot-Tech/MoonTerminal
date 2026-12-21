@@ -830,6 +830,61 @@ fn builtins_match_the_shell_defaults() {
     );
 }
 
+/// The strip shares only Main's width, while the coin column spans the bottom tabs too.
+#[test]
+fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
+    let preset =
+        crate::presets::builtin::find(PresetMode::Manual, &PresetId::builtin("style_moonbot"))
+            .expect("Like Moonbot");
+    let mut dock: PresetTopology =
+        serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+    assert!(
+        manual_dock::available(&mut dock, &[], false)
+            .skipped
+            .is_empty()
+    );
+    assert_eq!(
+        dock.panel_names(),
+        [
+            "Coins",
+            "BtcMini",
+            "DetectsStrip",
+            "ChartTabs",
+            "ExchangeBooks",
+            "Orders",
+            "Report",
+            "Log"
+        ]
+    );
+    /// Keep a misplaced strip from passing just because panel traversal order is unchanged.
+    fn pair(node: &PresetNode, expected: Axis) -> &[(PresetNode, Option<f32>)] {
+        let PresetNode::Split { axis, children } = node else {
+            panic!("missing {expected:?} split");
+        };
+        assert_eq!(*axis, expected);
+        assert_eq!(children.len(), 2);
+        children
+    }
+
+    let columns = pair(&dock.center, Axis::Horizontal);
+    let left = pair(&columns[0].0, Axis::Vertical);
+    assert_eq!(left[1].0, panel("BtcMini"));
+    let rows = pair(&columns[1].0, Axis::Vertical);
+    let top = pair(&rows[0].0, Axis::Horizontal);
+    assert_eq!(top[1].0, panel("ExchangeBooks"));
+    let chart = pair(&top[0].0, Axis::Vertical);
+    assert_eq!(chart[1].0, panel("ChartTabs"));
+    assert_eq!(chart[0].1, Some(0.0));
+    assert_eq!(
+        chart[0].0,
+        PresetNode::Panel {
+            name: "DetectsStrip".into(),
+            fixed_px: Some(28.0),
+            bare: true,
+        }
+    );
+}
+
 /// First-run selection and remembered edits live in presets, never an old layout-wide Lite seed.
 #[test]
 fn first_run_round_trip_preserves_lite_and_full_auto_trade_row() {
