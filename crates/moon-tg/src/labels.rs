@@ -368,7 +368,6 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "report_days",
     "report_date",
     "report_trades",
-    "mini_report_orders",
     "mini_unvalued",
     "mini_core_ready",
     "mini_core_connecting",

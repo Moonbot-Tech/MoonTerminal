@@ -132,8 +132,14 @@ section[data-tab="trades"] .list-caption {
 }
 .trade-detail .empty p { margin: var(--sp-1); font-weight: 600; }
 .trade-detail .empty small { color: var(--shell-muted); }
-.side-nav .trade-panes.folded:not(.has-selection) .trade-detail,
-.side-nav .trade-panes.folded.has-selection .trade-list { display: none; }
+.side-nav .trade-panes.folded:not(.has-selection) .trade-detail { display: none; }
+/* The next poll still measures the widest figures while the selection owns the pane. */
+.side-nav .trade-panes.folded { position: relative; }
+.side-nav .trade-panes.folded.has-selection .trade-list {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+}
 .side-nav .trade-panes.folded .trade-detail { flex: 1; }
 .side-nav .trade-grid { grid-template-columns: minmax(0, 1fr) repeat(2, max-content); }
 .side-nav .trade-row { padding-inline: var(--sp-2-5); grid-template-rows: var(--tap) auto; }

@@ -31,13 +31,14 @@ export function splitPane(host, left, right, name, label, measure) {
         if (!landscape.matches || !host.clientWidth) return;
         const bounds = measure();
         min = Math.ceil(bounds.left);
-        max = Math.floor(Math.min(bounds.limit || Infinity, host.clientWidth - 1 - bounds.right));
+        const limit = Math.max(min, bounds.limit || Infinity);
+        max = Math.floor(Math.min(limit, host.clientWidth - 1 - bounds.right));
         host.classList.toggle("folded", max < min);
         grip.hidden = max <= min;
         if (max < min) return;
         grip.setAttribute("aria-valuemin", min);
         grip.setAttribute("aria-valuemax", max);
-        place(preferred || bounds.start || host.clientWidth / 2);
+        place(drag ? width : preferred || bounds.start || host.clientWidth / 2);
     }
 
     /** Save once at the end of a drag, avoiding device writes on each move. */
