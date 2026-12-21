@@ -118,7 +118,7 @@
     width: calc(var(--shell-side) - var(--sp-2));
     right: auto;
     bottom: calc(var(--nav-h) + var(--sp-1));
-    max-height: calc(100dvh - var(--inset-top) - var(--tap) - var(--nav-h) - var(--sp-2) - var(--summary-min, 0px));
+    max-height: calc(100dvh - var(--inset-top) - var(--rail-head-h, var(--tap)) - var(--nav-h) - var(--sp-2) - var(--summary-min, 0px));
 }
 
 .side-nav:not(:has(#sheet:not([hidden]))):has(.cstack > :not(:empty)) .pane-summary {

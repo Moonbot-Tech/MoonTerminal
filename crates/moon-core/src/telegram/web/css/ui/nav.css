@@ -85,6 +85,12 @@
 }
 
 .side-nav .updated:has(b) .age-label { display: none; }
+.side-nav .updated.refreshing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+}
+.side-nav .updated.refreshing::before { grid-row: span 2; }
 .side-nav .updated.refreshing .age-label {
     display: block;
     min-width: 0;
@@ -104,7 +110,7 @@
     position: fixed;
     left: var(--inset-left);
     width: calc(var(--shell-side) - 1px);
-    top: calc(var(--inset-top) + var(--tap));
+    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)));
     bottom: var(--nav-h, 88px);
     overflow-y: auto;
     margin: 0;

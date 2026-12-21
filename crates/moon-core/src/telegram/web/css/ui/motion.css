@@ -43,8 +43,8 @@ main::before {
     width: var(--tap);
     height: var(--tap);
     border-radius: 50%;
-    border: 1px solid var(--line);
-    background: var(--card);
+    border: 1px solid var(--shell-line);
+    background: var(--shell-panel);
     color: var(--hint);
     box-shadow: 0 2px 8px var(--shadow-soft);
     opacity: 0;
@@ -80,8 +80,7 @@ main::before {
 
 .pull-refresh.armed,
 .pull-refresh.spinning {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--shell-link);
 }
 
 .pull-refresh svg {
