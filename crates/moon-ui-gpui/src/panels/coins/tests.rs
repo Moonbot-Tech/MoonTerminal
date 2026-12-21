@@ -3,8 +3,12 @@
 use super::column_width;
 use super::facts::{self, CellTone, CoinsState, Generation, Sort, SortKey};
 use crate::design;
-use gpui::TestAppContext;
-use moon_core::config::UiThemeMode;
+use crate::workspace::scope_marker::ScopeMarker;
+use gpui::{
+    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
+    px,
+};
+use moon_core::config::{UiThemeMode, WorkspaceMode};
 use moon_core::market::ScreenerRow;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
@@ -154,7 +158,6 @@ fn disconnected_chart_core_is_offline() {
     assert_eq!(facts::chart_core(Some(7), false, Some(3)), Some(3));
     assert_eq!(facts::chart_core(None, false, Some(3)), Some(3));
     assert_eq!(facts::chart_core(None, false, None), None);
-    assert_eq!(facts::state(None, false, false), CoinsState::Loading);
     assert_eq!(
         facts::state(Some("CORE_A"), false, true),
         CoinsState::Offline("CORE_A".into())
@@ -164,6 +167,15 @@ fn disconnected_chart_core_is_offline() {
         CoinsState::Loading
     );
     assert_eq!(facts::state(Some("CORE_A"), true, true), CoinsState::Rows);
+}
+
+/// Hiding every core must not show a loading message for a scan that cannot start.
+#[test]
+fn no_visible_core_never_waits_for_a_scan() {
+    let core = facts::chart_core(Some(7), false, None);
+    let name = core.map(|_| "CORE_A");
+    assert_eq!(facts::state(name, false, false), CoinsState::NoCore);
+    assert_eq!(facts::state(name, false, true), CoinsState::NoCore);
 }
 
 /// A scan finished after the core switched or the catalog moved is dropped.
@@ -198,12 +210,53 @@ const CELL_FONT: f32 = 10.5;
 /// Body cells use the same horizontal padding.
 const CELL_PAD: f32 = 20.0;
 
+/// The panel's empty body in a minimum-width dock, with no live connections.
+struct EmptyProbe(ScopeMarker);
+
+impl Render for EmptyProbe {
+    /// Exercise the production message and its inherited typography at the dock minimum.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonTheme::active_tokens(cx).palette;
+        moon_ui::v_flex()
+            .w(px(330.0))
+            .h(px(120.0))
+            .child(super::no_core_message(self.0, p, cx))
+    }
+}
+
+/// A hidden core must point to visibility, while a genuinely empty group needs a new core.
+/// A longer translation that wraps the recovery path would displace it in a short dock.
+fn check_empty_message(cx: &mut TestAppContext, total: usize, title_key: &str, action_key: &str) {
+    let marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 0, total);
+    let (title, path) = facts::no_core_text(marker.hides_everything());
+    assert_eq!(title, t!(title_key));
+    assert_ne!(title, t!("dock.coins.loading"));
+    assert!(path.contains(t!(action_key).as_ref()));
+    let window = cx.add_window(|_, _| EmptyProbe(marker));
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    let line = visual.update(|window, app| {
+        let _ = window.draw(app);
+        let mut style = window.text_style();
+        style.font_size = design::t_caption(app).into();
+        style.line_height_in_pixels(window.rem_size())
+    });
+    let heading = visual.debug_bounds("coins-no-core-title").expect("title");
+    let hint = visual.debug_bounds("coins-no-core-path").expect("path");
+    assert!(heading.bottom() <= hint.top());
+    assert!(
+        (hint.size.height - line).abs() <= px(0.5),
+        "wrapped path: {path}"
+    );
+    assert!(hint.right() <= px(330.0));
+}
+
 /// At the 330 px minimum every header (sorted or not) and every cell's text fits its column, in
 /// every language and in both themes, for the Rows state sorted by 15m and by 24h; the Loading and
 /// Offline sentences wrap in their own box and are checked only for being localized.
 #[gpui::test]
 fn coins_all_states_fit_at_330px_light_and_dark(cx: &mut TestAppContext) {
     crate::test_locale::warm();
+    cx.update(moon_ui::init);
     let total: f32 = SortKey::ALL.into_iter().map(column_width).sum();
     assert!(
         total <= 330.0,
@@ -225,6 +278,13 @@ fn coins_all_states_fit_at_330px_light_and_dark(cx: &mut TestAppContext) {
         });
         for language in moon_core::config::Language::ALL {
             let _locale = crate::test_locale::force(language.code());
+            check_empty_message(cx, 2, "dock.coins.hidden", "conn.card.preset");
+            check_empty_message(
+                cx,
+                0,
+                "core_status.empty.no_cores_title",
+                "conn.add_core_btn",
+            );
             for sorted in SortKey::ALL {
                 cx.update(|app| {
                     for key in SortKey::ALL {

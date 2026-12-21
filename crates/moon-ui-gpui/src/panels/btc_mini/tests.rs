@@ -2,7 +2,10 @@
 // macro would shadow the built-in `#[test]`.
 use super::facts::{self, Candidate, Held, RefChange};
 use crate::design;
-use gpui::TestAppContext;
+use gpui::{
+    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
+    div, px,
+};
 use moon_core::config::UiThemeMode;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
@@ -100,11 +103,27 @@ fn tight_range_line_fills_height() {
 /// inner gap (`gap_1`).
 const CHROME: f32 = 2.0 * 8.0 + 2.0 * 8.0 + 2.0 * 4.0;
 
-/// At 240 px the one-line caption fits with a large BTC price and wide deltas, in every language
-/// and both themes; the no-BTC sentence is localized.
+/// Lay out the real caption with the panel's padding and fractional losses.
+struct CaptionProbe;
+
+impl Render for CaptionProbe {
+    /// Keep the natural height of the price as the reference for a complete line.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonTheme::active_tokens(cx).palette;
+        let (price, hour, day) = facts::caption(45_376.0, Some(-0.5), Some(-2.0));
+        div()
+            .w(px(240.0))
+            .p_2()
+            .child(super::caption_row(price, hour, day, p, window, cx))
+    }
+}
+
+/// Shrinking the caption to a font size cuts off decimal points even when all figures fit
+/// horizontally. Check the full text line at 240 px in every language and both themes.
 #[gpui::test]
 fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
     crate::test_locale::warm();
+    cx.update(moon_ui::init);
     let (price, d1h, d24h) = facts::caption(123_456.7, Some(-12.34), Some(45.6));
     let mut misses = Vec::new();
     for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
@@ -116,6 +135,21 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
         });
         for language in moon_core::config::Language::ALL {
             let _locale = crate::test_locale::force(language.code());
+            let window = cx.add_window(|_, _| CaptionProbe);
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let row = visual.debug_bounds("btc-mini-caption").expect("caption");
+            let line = visual
+                .debug_bounds("btc-mini-caption-price")
+                .expect("price");
+            assert!(
+                line.size.height > px(0.0)
+                    && row.top() <= line.top()
+                    && row.bottom() >= line.bottom(),
+                "caption {row:?} clips the price line {line:?}"
+            );
             cx.update(|app| {
                 let figure =
                     |f: &facts::Figure| f.as_ref().map_or("—".into(), |(t, _)| t.clone());

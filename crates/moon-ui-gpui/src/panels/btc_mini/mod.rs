@@ -339,15 +339,19 @@ pub(super) fn caption_text(price: &str, d1h: &Figure, d24h: &Figure) -> String {
     )
 }
 
-/// The caption row: «<price>  1h <±x%>  24h <±y%>».
+/// Reserve one full line at the caption's body size in the host window's text style.
 pub(super) fn caption_row(
     price: String,
     d1h: Figure,
     d24h: Figure,
     p: MoonPalette,
+    window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
     let tip = caption_text(&price, &d1h, &d24h);
+    let size = design::t_body(cx);
+    let mut style = window.text_style();
+    style.font_size = size.into();
     // Segments wrap onto lines the fixed one-line height clips, so a narrow panel drops whole
     // segments from the right instead of cutting through a number; the tooltip has them all.
     h_flex()
@@ -356,11 +360,11 @@ pub(super) fn caption_row(
         .w_full()
         .flex_none()
         .flex_wrap()
-        .h(design::t_body_lg(cx))
+        .h(style.line_height_in_pixels(window.rem_size()))
         .gap_x_2()
         .items_center()
         .overflow_hidden()
-        .text_size(design::t_body(cx))
+        .text_size(size)
         .tooltip(move |_window, cx| {
             cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
                 .into()
@@ -379,7 +383,8 @@ pub(super) fn caption_row(
 }
 
 impl Render for BtcMiniPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Keep the caption above the flexible chart, or explain why no BTC market is available.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let Some((core, market)) = self.held.current().cloned() else {
             return v_flex().id("btc-mini").size_full().p_2().child(
@@ -416,7 +421,7 @@ impl Render for BtcMiniPanel {
             .gap_1()
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.open(cx)))
-            .child(caption_row(price, d1h, d24h, p, cx))
+            .child(caption_row(price, d1h, d24h, p, window, cx))
             .child(
                 div()
                     .flex_1()

@@ -24,6 +24,7 @@ use crate::Backend;
 use crate::design;
 use crate::panels::RenderGate;
 use crate::panels::common::GateStep;
+use crate::workspace::scope_marker::ScopeMarker;
 use facts::{CellTone, CoinsState, Generation, Sort, SortKey};
 
 /// Stable panel identity: the persistence key preset files refer to. Never translated.
@@ -301,6 +302,7 @@ impl Panel for CoinsPanel {
 }
 
 impl Render for CoinsPanel {
+    /// Resolve the live core before displaying any cached rows or pending scan.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let b = self.backend.read(cx);
@@ -342,6 +344,15 @@ impl Render for CoinsPanel {
         let (count_text, exchange_text) = facts::footer(rows.len(), &exchange);
         let view = cx.entity();
         let body = match &state {
+            CoinsState::NoCore => {
+                let scope = b.group_workspace_scope(&self.group);
+                let marker = ScopeMarker::new(
+                    Some(b.workspace_mode(&self.group)),
+                    scope.membership_shown(),
+                    scope.membership_total(),
+                );
+                no_core_message(marker, p, cx).into_any_element()
+            }
             CoinsState::Loading => {
                 message(t!("dock.coins.loading").to_string(), p, cx).into_any_element()
             }
@@ -459,8 +470,39 @@ pub(super) fn route_click(
     routed
 }
 
-/// A one-sentence state in place of the table.
-fn message(text: String, p: MoonPalette, cx: &App) -> impl IntoElement {
+/// Keep the recovery path short at dock width and offer the full visibility instructions on hover.
+fn no_core_message(marker: ScopeMarker, p: MoonPalette, cx: &App) -> impl IntoElement {
+    let hidden = marker.hides_everything();
+    let (title, path) = facts::no_core_text(hidden);
+    let content = v_flex()
+        .id("coins-no-core")
+        .gap_1()
+        .when(hidden, |el| {
+            el.tooltip(|_, cx| {
+                cx.new(|_| {
+                    moon_ui::MoonTooltipView::new(t!("workspace.scope.all_hidden_hint").to_string())
+                })
+                .into()
+            })
+        })
+        .child(
+            div()
+                .debug_selector(|| "coins-no-core-title".into())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(p.text))
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(|| "coins-no-core-path".into())
+                .text_size(design::t_caption(cx))
+                .child(path),
+        );
+    message(content, p, cx)
+}
+
+/// Show the current status in place of the table.
+fn message(text: impl IntoElement, p: MoonPalette, cx: &App) -> impl IntoElement {
     div()
         .flex_1()
         .w_full()

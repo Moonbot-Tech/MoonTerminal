@@ -90,7 +90,9 @@ pub(super) fn next_sort(current: Sort, clicked: SortKey) -> Sort {
 /// What the panel shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum CoinsState {
-    /// No core to follow yet, or the first scan for it has not returned.
+    /// There is no visible core, so no scan can start.
+    NoCore,
+    /// The first scan for the current core and generation has not returned.
     Loading,
     /// The chart core is known but not connected; carries its display name.
     Offline(String),
@@ -120,11 +122,32 @@ pub(super) fn chart_core(
 ///     loaded: Whether a scan for that core and generation has returned.
 pub(super) fn state(core_name: Option<&str>, connected: bool, loaded: bool) -> CoinsState {
     match core_name {
-        None => CoinsState::Loading,
+        None => CoinsState::NoCore,
         Some(name) if !connected => CoinsState::Offline(name.to_string()),
         Some(_) if !loaded => CoinsState::Loading,
         Some(_) => CoinsState::Rows,
     }
+}
+
+/// Return a short explanation and the matching settings path. A hidden core already exists,
+/// so sending the user to add another one would be misleading.
+pub(super) fn no_core_text(hidden: bool) -> (String, String) {
+    use rust_i18n::t;
+
+    let (title, action) = if hidden {
+        (t!("dock.coins.hidden"), t!("conn.card.preset"))
+    } else {
+        (
+            t!("core_status.empty.no_cores_title"),
+            t!("conn.add_core_btn"),
+        )
+    };
+    let path = format!(
+        "{} → {} → {action}",
+        t!("settings.title"),
+        t!("settings.page.cores.title")
+    );
+    (title.to_string(), path)
 }
 
 /// What one scan was started for. A finished scan whose generation is no longer current is
