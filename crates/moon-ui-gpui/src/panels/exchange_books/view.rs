@@ -448,10 +448,10 @@ fn volume(value: f64, row: &GridRow, quote: &str) -> String {
 }
 
 /// The first row below this venue's own spread, including a coarse exchange's blank tick.
-fn below_mid(rows: &[GridRow]) -> Option<i64> {
-    let bid = rows.iter().find(|row| row.bid_value > 0.0)?.price_ticks;
-    let ask = rows.iter().rfind(|row| row.ask_value > 0.0)?.price_ticks;
-    (ask > bid).then(|| bid + (ask - bid - 1) / 2)
+pub(super) fn below_mid(rows: &[GridRow]) -> Option<i64> {
+    let bid = rows.iter().position(|row| row.bid_value > 0.0)?;
+    let ask = rows.iter().rposition(|row| row.ask_value > 0.0)?;
+    (bid > ask).then(|| rows[ask + (bid - ask) / 2 + 1].price_ticks)
 }
 
 /// Draw the depth behind the amount so a large level never moves the text or the click target.

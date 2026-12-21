@@ -65,6 +65,21 @@ fn backend_notifies_only_dirty_the_catalog_on_eligibility_changes() {
     assert!(dirty, "the same id can refer to a replacement core");
 }
 
+/// A divider must land on a displayed row, including when a bucket spans multiple ticks.
+#[test]
+fn exchange_books_spread_divider_follows_the_display_grid() {
+    for step in [1, 4, 10] {
+        for (ask, expected) in [(11, 10), (12, 10), (13, 11), (14, 11)] {
+            let levels = [
+                BookLevel { price: (10 * step) as f64, qty: 1., ask: false },
+                BookLevel { price: (ask * step) as f64, qty: 1., ask: true },
+            ];
+            let rows = grid::align(&levels, 1., 1., step, 8..=15, None);
+            assert_eq!(view::below_mid(&rows), Some(expected * step));
+        }
+    }
+}
+
 /// A cheap readiness-only signature would freeze the selected amount or picker order.
 #[test]
 fn eligibility_tracks_order_inputs_and_core_order() {
@@ -714,7 +729,7 @@ fn check_scroll(
         assert!(visual.debug_bounds("books-value-4-626").is_some());
         assert_eq!(
             bounds(visual, "books-row-4-627").origin.y,
-            bounds(visual, "books-row-3-627").origin.y
+            bounds(visual, "books-row-2-627").origin.y
         );
     }
     if case == Case::Many {
