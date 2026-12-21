@@ -47,6 +47,27 @@ fn chart_tab_steps_follow_the_strip_across_buckets_without_wrapping() {
     );
 }
 
+/// A shortcut is never a persisted tab and cannot disturb keyboard traversal.
+#[test]
+fn factory_add_chart_uses_the_coin_picker() {
+    use super::popup_slot::{ChartPopup, PopupSlot};
+    let mut slot = PopupSlot::default();
+    slot.show(ChartPopup::Coin);
+    slot.pick_for_new_tab();
+    slot.show(ChartPopup::Coin);
+    assert!(slot.picking_for_new_tab());
+    slot.show(ChartPopup::Graphics);
+    slot.show(ChartPopup::Coin);
+    assert!(!slot.picking_for_new_tab());
+    slot.pick_for_new_tab();
+    slot.hide(ChartPopup::Coin);
+    assert!(!slot.picking_for_new_tab());
+    let source = include_str!("strip.rs");
+    assert!(source.contains("items.insert(1, MoonTabItem::new(\"+\")"));
+    assert!(source.contains("tab_keys.insert(1, None)"));
+    assert!(source.contains("lite.pin(LiteControl::ChartCoinSearch)"));
+}
+
 mod navigation;
 
 /// Build one catalog-backed market label for selection-policy tests.

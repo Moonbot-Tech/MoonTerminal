@@ -1045,7 +1045,12 @@ impl CoinPopupHost for ChartTabs {
         cx.notify();
     }
     fn open_picked_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
-        self.open_coin_on_active(core, market, cx);
+        if self.popup_slot().picking_for_new_tab() {
+            self.coin_selected.insert((core, market));
+            self.open_selected_in_new_tab(cx);
+        } else {
+            self.open_coin_on_active(core, market, cx);
+        }
     }
 
     fn coin_popup_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
