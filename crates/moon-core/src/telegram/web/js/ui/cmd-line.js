@@ -62,9 +62,11 @@ function place(line) {
     }
     var slot = sheetOpen && context.token === sheetToken && sheet.querySelector(".sheet-outcomes");
     if (slot && slot.dataset[context.kind] !== context.identity) slot = null;
-    var late = !slot && context.action && context.target && (sheetOpen || context.token != null || context.inline || context.kind === "trade");
+    if (!sheetOpen && context.slot) slot = context.slot();
+    var late = !slot && context.action && context.target && (sheetOpen || context.token != null || context.inline || context.slot || context.kind === "trade");
     node.textContent = late || context.alwaysLabel ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
+    else if (slot && context.receipt) node.appendChild(el("small", "", context.receipt));
     (slot || stack).appendChild(node);
     reveal(slot || stack, true);
 }
@@ -72,6 +74,7 @@ function place(line) {
 /** Only reparent on a visibility change, preserving scroll when a panel repaints. */
 export function syncInlineFeedback() {
     for (var line of lines) {
+        if (line.context.slot && !sheetOpen && line.node.parentNode !== (line.context.slot() || stack)) place(line);
         if (!line.context.inline || sheetOpen) continue;
         var needsStack = !line.context.inline();
         if (line.node.isConnected !== needsStack) place(line);

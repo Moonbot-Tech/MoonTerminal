@@ -1,176 +1,140 @@
-/* The Cores tab: core rows, their coins, status and a core's detail screen.
-   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
-   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
-
-/* Keep the status line as wide as the name and balance combined. */
+/* One core per line. Its coin count and its detail view are independent actions. */
+.core-line { display: flex; align-items: center; gap: var(--sp-1); padding-right: var(--sp-3); }
+.core-block { border-bottom: 1px solid var(--line); }
 .core-row {
+    flex: 1;
+    min-width: 0;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 34%);
     gap: var(--sp-0-5) var(--sp-2);
-    align-items: start;
-    cursor: pointer;
-}
-
-.core-row .dot {
-    margin-top: var(--sp-1-5);
-}
-
-.core-row .row-chev {
-    grid-column: 3;
-    grid-row: 1;
-    color: var(--hint);
-    font-size: var(--fs-chevron);
-    line-height: 1;
-}
-
-.core-top {
-    display: flex;
+    min-height: var(--tap);
+    text-align: left;
+    padding: var(--sp-1-5) 0 var(--sp-1-5) var(--sp-3-5);
     align-items: baseline;
-    gap: var(--sp-1);
 }
-
-.core-row .core-name,
-.core-detail .core-name {
+.core-row .core-name, .core-detail .core-name {
     display: block;
     -webkit-line-clamp: unset;
     line-clamp: none;
     overflow: visible;
     text-overflow: clip;
+    font-size: var(--fs-label);
+    font-weight: 600;
 }
-
-.core-balance {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: baseline;
-    gap: var(--sp-1);
-    max-width: 55%;
-    overflow-wrap: anywhere;
-}
-
-.core-row .balance-figure {
-    font-size: var(--fs-caption);
-}
-
-.coin-chev {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-start;
-    width: var(--tap);
-    height: var(--tap);
-    margin: 0;
-    padding: 0;
-    color: var(--hint);
-    font-size: var(--fs-lead);
-    line-height: 1;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-}
-
-.coin-chev:focus-visible {
-    outline: 2px solid var(--link);
-    outline-offset: -2px;
-    border-radius: var(--r-ctl);
-}
-
-.coin-list {
-    padding: 0 var(--sp-3) var(--sp-2) var(--coin-list-indent);
-}
-
-.coin-row {
-    display: flex;
-    align-items: baseline;
-    gap: var(--sp-2);
-    min-height: calc(32 * var(--px));
-}
-
-.coin-row .coin-id {
-    display: flex;
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    gap: var(--sp-2);
-}
-
-.coin-row .name {
-    flex: none;
-}
-
-.coin-row .coin-qty {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--hint);
-}
-
-.coin-row .balance-figure,
-.coin-row .hint {
-    margin-left: auto;
-    flex: none;
-}
-
-.coin-unpriced {
-    color: var(--hint);
-}
-
-.coin-stale {
-    opacity: 0.55;
-}
-
+.core-row .balance-figure { font-size: var(--fs-label); font-weight: 600; }
 .core-sub {
     grid-column: 2 / -1;
-    margin-top: 0;
+    font-size: var(--fs-small);
     overflow-wrap: anywhere;
 }
-
-.core-sub span {
-    display: inline-block;
-    max-width: 100%;
-}
-
-.trading-off {
-    color: var(--warn);
-}
-
-.detail-back {
-    display: block;
-    min-width: var(--tap);
-    margin: var(--sp-2) var(--sp-4) 0;
-    padding: 0;
-}
-
-.detail-switch {
+.core-top .badge, .core-line .balance-figure, .exchange-warnings .badge { max-width: 100%; }
+.core-line .row-chev { color: var(--hint); font-size: var(--fs-chevron); }
+.trading-off, .core-live { color: var(--shell-warn); }
+.split .core-line .row-chev { display: none; }
+.split .core-row { grid-template-columns: auto minmax(0, 1fr); padding-left: var(--sp-2); }
+.split .core-row .balance-figure { grid-row: 3; grid-column: 2; }
+.split .core-line { padding-right: max(var(--sp-3), calc(12 * var(--px) / var(--ui-scale))); }
+.split-list .group-head .exchange-warnings, .split-list .group-head .exchange-excluded { display: flex; }
+section[data-tab="cores"] .split .group-head { grid-template-columns: auto minmax(0, 1fr); }
+.split .exchange-figures { grid-column: 2; justify-content: space-between; }
+.coin-chev {
+    flex: none;
     min-height: var(--tap);
+    width: var(--tap);
+    font-size: var(--fs-micro);
+    color: var(--hint);
+    border-radius: var(--sp-2-5);
+    overflow-wrap: anywhere;
 }
-
-.detail-actions {
-    display: flex;
-    flex-direction: column;
+.coin-chev b { display: block; font-size: var(--fs-small); color: var(--ink); }
+.coin-chev[aria-expanded="true"] { background: var(--tint); color: var(--link); }
+.coin-chev[aria-expanded="true"] b { color: inherit; }
+.coin-list { padding: 0 var(--sp-3) var(--sp-1) var(--coin-list-indent); }
+.coin-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
     gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4);
+    padding-block: var(--sp-1-5);
+    text-align: right;
 }
-
-/* Full-width, sentence-case action button of the core detail screen. */
-.action-btn {
-    width: 100%;
-    min-height: var(--tap);
-    border: 1px solid var(--line);
-    border-radius: var(--r-card);
+.coin-row + .coin-row { border-top: 1px solid var(--line); }
+.coin-id { text-align: left; }
+.coin-id .name { font-size: var(--fs-caption); white-space: normal; overflow-wrap: anywhere; }
+.coin-qty { color: var(--hint); font-size: var(--fs-small); }
+.coin-row .balance-figure { font-size: var(--fs-caption); }
+.coin-stale span, .coin-stale .balance-figure.pos { color: var(--hint); }
+.core-detail .core-name { font-size: var(--fs-title); }
+.core-detail .detail-head { padding: 0; display: flex; align-items: center; gap: var(--sp-2); }
+.core-detail .sub { font-size: var(--fs-small); }
+.detail-back { min-width: var(--tap); margin-inline: var(--sp-2); }
+.detail-money { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.detail-money .balance-figure { font-weight: 600; font-size: var(--fs-price); }
+.detail-money .coin-chev { margin-left: auto; }
+.core-detail .coin-list { padding: 0; }
+.core-detail .core-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--sp-3-5);
+    padding-block: var(--sp-1);
+}
+.core-facts .row {
+    padding: var(--sp-1) 0;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+    min-height: calc(30 * var(--px));
+    font-size: var(--fs-small);
+    flex-wrap: wrap;
+    row-gap: 0;
+}
+.core-facts .num { text-align: right; margin-left: auto; }
+.core-pin { display: none; }
+.split .core-pin {
+    display: block;
+    position: sticky;
+    top: 0;
+    padding: var(--sp-1) var(--sp-3-5);
     background: var(--card);
-    color: var(--ink);
-    font-size: var(--fs-body);
-    font-weight: 500;
+    font-weight: 600;
+    z-index: 1;
+    visibility: hidden;
+    height: 0;
+    padding-block: 0;
 }
-
-.action-btn.cmd-danger {
-    border-color: var(--neg);
-    color: var(--neg);
+.split .core-pin.stuck { visibility: visible; }
+.core-pin > div {
+    background: var(--shell-panel);
+    padding: var(--sp-2) var(--sp-3-5);
+    border-bottom: 1px solid var(--line);
+    max-height: 25dvh;
+    overflow-y: auto;
 }
-
-.action-btn:disabled {
-    opacity: .6;
+.split .core-detail { padding-bottom: var(--sp-3); }
+.split-detail:has(.core-pin) { scroll-padding-top: 25dvh; }
+.core-pin small { margin-left: var(--sp-2); color: var(--hint); }
+.core-live { font-size: var(--fs-small); font-weight: 600; }
+.detail-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+    padding-block: var(--sp-1);
+    min-height: calc(56 * var(--px));
+    border-bottom: 1px solid var(--line);
 }
+.detail-switch small { display: block; color: var(--hint); }
+.switch-pair { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--sp-2-5); overflow: clip; }
+.switch-pair button {
+    min-height: var(--tap);
+    min-width: max(var(--tap), calc(64 * var(--px)));
+    padding-inline: var(--sp-1);
+    color: var(--hint);
+}
+.switch-pair [aria-pressed="true"] { font-weight: 600; background: var(--pill-on); color: var(--card); }
+.switch-pair [aria-pressed="true"]:last-child { background: var(--shell-danger); }
+.switch-pair [aria-busy="true"] { box-shadow: inset 0 0 0 2px var(--link); color: var(--link); }
+.detail-actions { display: grid; gap: var(--sp-2); padding-top: var(--sp-2-5); }
+.detail-actions small { color: var(--hint); text-align: center; }
+.detail-actions .cmd[data-locked] { color: var(--hint); }
+.core-row { scroll-margin-block: calc(3 * var(--tap)); }
+.split-list .group-head .exchange-warnings:has(> .exchange-excluded:only-child) { display: flex; }

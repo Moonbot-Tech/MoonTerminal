@@ -17,6 +17,8 @@ export const sheet = document.getElementById("sheet");
 
 let sheetBackdrop = null;
 let opener = null;
+let beside = null;
+let resumeDetail = null;
 const background = document.querySelectorAll(".app-header, #startup, #app-main, #app-nav");
 
 export let sheetOpen = false;
@@ -48,6 +50,7 @@ function sheetToggled() {
 // Stop the previous sheet's chart and timers, empty the sheet and start a new generation.
 export function resetSheet() {
     sheetToken += 1;
+    beside = null;
     var i;
     for (i = 0; i < sheetTeardowns.length; i++) sheetTeardowns[i]();
     if (sheet) clear(sheet);
@@ -99,7 +102,7 @@ landscape.addEventListener("change", placeMetadata);
 
 /** Recompute the ends on each Tab since a live read can remove or disable an action. */
 document.addEventListener("keydown", function (event) {
-    if (!sheetOpen || event.key !== "Tab" || event.defaultPrevented) return;
+    if (!sheetOpen || beside?.active() || event.key !== "Tab" || event.defaultPrevented) return;
     var items = Array.from(sheet.querySelectorAll("button, input, select, textarea, a[href], [tabindex]"))
         .filter(item => item.tabIndex >= 0 && !item.disabled && item.getClientRects().length);
     var active = document.activeElement;
@@ -110,8 +113,18 @@ document.addEventListener("keydown", function (event) {
     }
 });
 
+/** A docked detail leaves navigation and the adjoining list available. */
+export function syncSheetDock() {
+    if (!sheetOpen) return;
+    var docked = !!beside?.active();
+    sheetBackdrop.hidden = docked;
+    sheet.setAttribute("aria-modal", String(!docked));
+    background.forEach(node => { node.inert = !docked; });
+}
+
 /** Keep the title and trading controls outside the scrolling detail body. */
-export function showSheet(focus) {
+export function showSheet(focus, dock) {
+    beside = dock;
     if (!sheetBackdrop) {
         sheetBackdrop = el("div", "sheet-backdrop");
         sheetBackdrop.addEventListener("click", closeSheet);
@@ -133,7 +146,7 @@ export function showSheet(focus) {
     sheet.hidden = false;
     if (!sheetOpen) opener = document.activeElement;
     sheetOpen = true;
-    background.forEach(node => { node.inert = true; });
+    syncSheetDock();
     focus.focus();
     sheetToggled();
 }
@@ -153,6 +166,9 @@ export function closeSheet() {
     sheetToggled();
     var previous = opener;
     opener = null;
+    var resume = resumeDetail;
+    resumeDetail = null;
+    if (resume) queueMicrotask(resume);
     // Let a shortcut finish navigation or another sheet take focus first.
     requestAnimationFrame(function () {
         if (sheetOpen || document.activeElement !== document.body) return;
@@ -172,6 +188,7 @@ export function chartCloseButton(close) {
 
 /** Open the sheet with `build(body)` under a title, for the pickers and editors. */
 export function chartSheet(titleText, build) {
+    if (beside?.active()) resumeDetail = beside.resume;
     resetSheet();
     var head = el("div", "sheet-head");
     var title = el("div", "name grow", titleText);
@@ -207,7 +224,7 @@ export function bindSheetDrag() {
         if (e.touches.length !== 1 || (!right && sheet.scrollTop > 0)) return;
         if (e.target.closest && e.target.closest(".chart-wrap, .sheet-outcomes")) return;
         var scroll = e.target.closest(".sheet-scroll");
-        if (!right && scroll && scroll.scrollTop > 0) return;
+        if (!right && (scroll || (beside && sheet.querySelector(".sheet-scroll")))?.scrollTop > 0) return;
         if (ownsHorizontalTouch(e.target, sheet)) return;
         d = { y: e.touches[0].clientY, x: e.touches[0].clientX, at: Date.now(), right, dy: 0, axis: null };
     }, { passive: true });

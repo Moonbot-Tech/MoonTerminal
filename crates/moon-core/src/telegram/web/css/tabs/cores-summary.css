@@ -1,81 +1,73 @@
-/* The Cores tab's summary: the online strip and the all-cores bar.
-   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
-   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
-
-.stat-strip {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--sp-1) var(--sp-3);
-    margin: var(--sp-1) var(--sp-4) var(--sp-3);
+/* Total, the separate Today read, unhealthy core shortcut and all-core actions. */
+.cores-hero, .mass-actions, .core-detail .card {
+    margin: var(--sp-2) var(--sp-3);
+    padding: var(--sp-2-5) var(--sp-3-5);
 }
-
-.stat-strip .stat-value {
-    color: var(--ink);
-    font-size: var(--fs-stat);
-    font-weight: 700;
+.cores-hero .hero-head { padding: 0; }
+.cores-hero .hero-head .label, .cores-hero .hero-sub, .cores-hero .hero-value { margin: 0; padding: 0; }
+.cores-hero .eye-btn { margin: calc(-1 * var(--sp-2-5)) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-2-5)) 0; }
+.cores-hero .hero-value { font-size: calc(28 * var(--px)); font-weight: 600; }
+.cores-hero .hero-sub { color: var(--shell-muted); font-size: var(--fs-small); }
+.core-today {
+    margin-block: var(--sp-1);
+    color: var(--shell-muted);
+    min-height: 2.7em;
 }
-
-.stat-strip .stat-label {
-    color: var(--hint);
-    font-size: var(--fs-caption);
-}
-
-.stat-strip .neg {
-    font-size: var(--fs-caption);
-    font-weight: 600;
-}
-
-/* All-cores bar: one line per switch, its name and on-count left, two separate action buttons
-   right, each a full --tap target. The buttons are actions, never a selected state. */
-.mass-actions {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
-    padding: var(--sp-2-5) var(--sp-4) var(--sp-3);
-}
-
-.mass-title {
-    color: var(--hint);
-    font-family: var(--font-mono);
-    font-size: var(--fs-mini);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
-}
-
-.mass-group {
+.core-today .num { font-weight: 600; }
+.core-today .pos { color: var(--pill-on); }
+.side-nav .cores-hero .core-today { min-height: 4.2em; font-size: var(--fs-small); }
+.side-nav .cores-hero .hero-value { font-size: var(--fs-chevron); }
+.core-attention {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-2);
-    min-width: 0;
+    width: 100%;
+    padding: var(--sp-2) var(--sp-3-5);
+    min-height: var(--tap);
+    text-align: left;
+    background: color-mix(in srgb, var(--shell-danger) 8%, transparent);
+    color: var(--shell-danger);
 }
-
-.mass-text {
+.core-attention span span { display: block; color: var(--ink); }
+.mass-title { display: block; font-weight: 600; margin-bottom: var(--sp-1); }
+.mass-group {
+    padding-block: var(--sp-1-5) var(--sp-2);
+    border-top: 1px solid var(--line);
+}
+.mass-text { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.mass-state { color: var(--hint); text-align: right; }
+.mass-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2);
+    margin-top: var(--sp-1-5);
+}
+.mass-pair .group-action, .detail-actions .action-btn {
+    min-height: var(--tap);
+    border-radius: var(--sp-2-5);
+    color: var(--shell-selected);
+    box-shadow: inset 0 0 0 1px currentColor;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.mass-pair .cmd-danger, .detail-actions .cmd-danger { color: var(--shell-danger); }
+.mass-scope, .core-outcomes {
+    font-size: var(--fs-small);
+    color: var(--hint);
+    min-height: var(--tap);
     display: flex;
     flex-direction: column;
-    flex: 1 0 auto;
-    max-width: 48%;
-    min-width: 0;
+    justify-content: center;
 }
-
-.mass-label {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    color: var(--ink);
-    font-size: var(--fs-body);
-    font-weight: 500;
-}
-
-.mass-state {
-    color: var(--hint);
-    font-size: var(--fs-caption);
-}
-
-.mass-pair {
-    display: inline-flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0 var(--sp-2);
+.mass-actions .core-outcomes:empty, .core-outcomes:not(:empty) + .mass-scope { display: none; }
+.core-outcomes { max-height: calc(2 * var(--tap)); overflow-y: auto; justify-content: flex-start; }
+.core-outcomes .cmd-status {
+    flex: none;
+    box-shadow: none;
+    border: 0;
+    padding: var(--sp-0-5) 0;
+    font-size: inherit;
+    color: var(--tone);
 }
