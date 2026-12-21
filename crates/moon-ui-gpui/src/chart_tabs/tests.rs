@@ -62,10 +62,21 @@ fn factory_add_chart_uses_the_coin_picker() {
     slot.pick_for_new_tab();
     slot.hide(ChartPopup::Coin);
     assert!(!slot.picking_for_new_tab());
-    let source = include_str!("strip.rs");
-    assert!(source.contains("items.insert(1, MoonTabItem::new(\"+\")"));
-    assert!(source.contains("tab_keys.insert(1, None)"));
-    assert!(source.contains("lite.pin(LiteControl::ChartCoinSearch)"));
+    let mut selected = std::collections::HashSet::from([(1, "XALPHA".to_string())]);
+    let picked = (2, "XBETA".to_string());
+    slot.show(ChartPopup::Coin);
+    assert_eq!(
+        super::custom::open_picked_coin(slot, &mut selected, picked.clone()),
+        Some(picked.clone())
+    );
+    slot.hide(ChartPopup::Coin);
+    slot.show(ChartPopup::Coin);
+    slot.pick_for_new_tab();
+    assert_eq!(
+        super::custom::open_picked_coin(slot, &mut selected, picked.clone()),
+        None
+    );
+    assert_eq!(selected.into_iter().collect::<Vec<_>>(), [picked]);
 }
 
 mod navigation;
