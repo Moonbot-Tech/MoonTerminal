@@ -63,7 +63,7 @@ function place(line) {
     var slot = sheetOpen && context.token === sheetToken && sheet.querySelector(".sheet-outcomes");
     if (slot && slot.dataset[context.kind] !== context.identity) slot = null;
     var late = !slot && context.action && context.target && (sheetOpen || context.token != null || context.inline || context.kind === "trade");
-    node.textContent = late ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
+    node.textContent = late || context.alwaysLabel ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
     (slot || stack).appendChild(node);
     reveal(slot || stack, true);

@@ -3,6 +3,7 @@
 
 import { el } from "../core/dom.js";
 import { tr } from "../core/i18n.js";
+import { current } from "../core/nav.js";
 import { button, chartIcon } from "./button.js";
 import { chartSheet, closeSheet, onSheetReset } from "./sheet.js";
 import { paintUpdated } from "./updated.js";
@@ -42,7 +43,7 @@ export function openMore(settings, chart) {
             body.appendChild(row);
         }
         if (chart) chart.before(body, item);
-        item("settings", tr("mini_tab_settings"), "", settings);
+        if (current !== "settings") item("settings", tr("mini_tab_settings"), "", settings);
         fullscreen.dataset.pending = tr("mini_fullscreen_pending");
         body.appendChild(fullscreen);
         if (chart) chart.after(body);

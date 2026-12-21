@@ -226,9 +226,8 @@ const TRADE_WRITES = {
 /** Keep trade commands single-shot and leave scheduled reads to their own timers. */
 function retryLimit(job) {
     if (job.path === "/api/detects" || job.path === "/api/chart/intent" || TRADE_WRITES[job.path]) return 0;
-    // A strategy save that timed out may already be queued for the core; sending it again could
-    // land twice or read its own first copy as a change. The editor re-reads instead.
-    if (job.path === "/api/strategy/edit") return 0;
+    // Both editors verify lost writes by reading. Replaying a save could conflict with itself.
+    if (job.path === "/api/strategy/edit" || job.path === "/api/notify/save") return 0;
     // The chart retries history and market metadata on its own timers. Sleeping in the
     // shared queue would hold up the price stream behind a busy market.
     if (job.path === "/api/coin/history" || job.path === "/api/chart/market") return 0;

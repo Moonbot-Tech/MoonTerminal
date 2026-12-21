@@ -139,6 +139,32 @@ fn group_keeps_shared_settings_and_marks_mixed_values() {
     assert_eq!((flag.value.as_deref(), flag.default), (None, false));
     let three = build_params(store.core(1).unwrap(), 1, "CORE_A", &[10, 12, 11], true).unwrap();
     assert_eq!(three.sections[0].fields[0].value, None);
+    assert_eq!(three.sections[0].fields[0].values, ["1.5", "1.5", "2"]);
+    assert_eq!(three.sections[1].fields[0].values, ["D_Flag", "Yes", "D_Flag"]);
+}
+
+/// Even two rows of the same kind cannot share the name control or clear both names.
+#[test]
+fn strategy_name_is_single_only() {
+    let mut store = store();
+    let data = store.core_mut(1).unwrap();
+    data.schema.as_mut().unwrap().kinds[0].sections[0]
+        .fields
+        .push(field("StrategyName", "String", SchemaFieldUi::Edit, &[]));
+    let has_name = |ids: &[u64]| {
+        build_params(data, 1, "CORE_A", ids, true)
+            .unwrap()
+            .sections
+            .iter()
+            .flat_map(|section| &section.fields)
+            .any(|field| field.name == "StrategyName")
+    };
+    assert!(has_name(&[10]));
+    assert!(!has_name(&[10, 11]));
+    let clear = [("StrategyName".into(), String::new())];
+    assert!(check_edit(data, &[(10, 100)], &clear).is_ok());
+    let error = check_edit(data, &[(10, 100), (11, 200)], &clear).unwrap_err();
+    assert_eq!(error.invalid, ["StrategyName"]);
 }
 
 /// A sent edit the core has not resolved shows the sent values and marks the strategy pending,

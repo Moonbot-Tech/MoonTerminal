@@ -60,13 +60,16 @@ export function paintUpdated() {
     var manual = current === "settings";
     var limit = ["report", "trades", "orders"].includes(current) ? 30000 : 15000;
     var overdue = !manual && age > limit;
-    var more = document.getElementById("app-more").getAttribute("aria-expanded") === "true";
-    var word = !stamp ? (more ? "none" : reading ? "loading" : failed && !manual ? "failed" : "none")
+    var menu = document.getElementById("app-more");
+    var more = menu.getAttribute("aria-expanded") === "true";
+    menu.hidden = manual && document.getElementById("app-fullscreen").hidden && !more;
+    var word = !stamp ? (more && !manual ? "none" : reading ? "loading" : failed ? "failed" : "none")
         : reading ? "refreshing" : manual ? "read" : "fresh";
     updated.className = "updated " + word + (overdue ? " overdue" : "") + (manual ? " manual" : "");
     updated.replaceChildren(el("span", "age-label", tr(word === "fresh" ? "mini_age_updated" : "mini_age_" + word)));
     if (stamp) updated.appendChild(el("b", "num", elapsed(age)));
     updated.title = stamp ? clockAt(stamp) : "";
+    if (menu.hidden && stamp) updated.appendChild(el("span", "num", updated.title));
     var clock = document.querySelector("#sheet .chart-updated");
     if (clock) {
         var text = stamp ? trf("mini_more_clock", { time: updated.title, tab: caption }) : tr("mini_more_no_read");

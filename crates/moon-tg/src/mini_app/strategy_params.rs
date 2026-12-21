@@ -81,6 +81,11 @@ fn kind_field<'a>(data: &'a CoreData, ordinal: u8, name: &str) -> Option<&'a Sch
         .find(|field| field.name == name)
 }
 
+/// A name is an individual identity, never a shared setting, even within one kind.
+fn editable_in_selection(name: &str, count: usize) -> bool {
+    count == 1 || name != "StrategyName"
+}
+
 /// Build the editor of `ids` on one core.
 ///
 /// The first strategy's kind gives the sections and their order; a setting appears only when
@@ -152,15 +157,20 @@ pub(super) fn build_params(
             let fields: Vec<StrategyFieldDto> = section
                 .fields
                 .iter()
-                .filter(|field| in_every_kind(&field.name))
+                .filter(|field| {
+                    editable_in_selection(&field.name, rows.len()) && in_every_kind(&field.name)
+                })
                 .map(|field| {
                     let (text, mut default) = field_text(data, first, field);
-                    let mut value = Some(text);
-                    for row in &rows[1..] {
+                    let mut values = Vec::new();
+                    for (i, row) in rows.iter().enumerate().skip(1) {
                         let (other, other_default) = field_text(data, row, field);
                         default &= other_default;
-                        if value.as_deref() != Some(other.as_str()) {
-                            value = None;
+                        if values.is_empty() && other != text {
+                            values.resize(i, text.clone());
+                        }
+                        if !values.is_empty() {
+                            values.push(other);
                         }
                     }
                     let control = control_of(field);
@@ -173,7 +183,8 @@ pub(super) fn build_params(
                         } else {
                             Vec::new()
                         },
-                        value,
+                        value: values.is_empty().then_some(text),
+                        values,
                         default,
                     }
                 })
@@ -242,6 +253,9 @@ pub(super) fn check_edit(
     let invalid: Vec<String> = fields
         .iter()
         .filter(|(name, text)| {
+            if !editable_in_selection(name, rows.len()) {
+                return true;
+            }
             rows.iter()
                 .any(|row| match kind_field(data, row.kind_ordinal, name) {
                     None => true,

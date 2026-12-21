@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// Uniform fields keep the old wire shape. Mixed values follow the target order, including blanks.
+#[test]
+fn strategy_mixed_values_extend_only_mixed_fields() {
+    let wire = serde_json::json!({
+        "name": "Comment", "type_name": "String", "control": "text",
+        "choices": [], "value": "same", "default": false
+    });
+    let mut field: StrategyFieldDto = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&field).unwrap(), wire);
+    field.value = None;
+    field.values = vec!["B".into(), String::new(), "A".into()];
+    let mixed = serde_json::to_value(field).unwrap();
+    assert!(mixed["value"].is_null());
+    assert_eq!(mixed["values"], serde_json::json!(["B", "", "A"]));
+}
+
 /// Moving Orders rows from Vec to Arc must not change the JSON or deep-clone a cached response.
 #[test]
 fn orders_shared_rows_keep_the_wire_array_and_clone_cheaply() {

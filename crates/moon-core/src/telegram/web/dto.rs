@@ -768,6 +768,9 @@ pub struct StrategyFieldDto {
     pub choices: Vec<String>,
     /// The value every selected strategy holds, or `None` when they differ.
     pub value: Option<String>,
+    /// Only for a mixed field, in target order, so a group save can be checked per strategy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
     /// No selected strategy stores this setting: `value` is the schema default.
     pub default: bool,
 }
