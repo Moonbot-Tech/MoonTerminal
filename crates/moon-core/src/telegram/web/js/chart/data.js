@@ -33,7 +33,8 @@ export function mergeSnapshot(live, d, receivedAt) {
         d.mark_price = held.mark_price;
         d.last_tick_ms = held.last_tick_ms;
         d.state = held.state;
-        d.price_decimals = held.price_decimals;
+        // Grid precision belongs to the polled market metadata, never to a push frame.
+        if (!finiteNumber(d.price_decimals)) d.price_decimals = held.price_decimals;
         // Never let an older whole-window reply clear the newer tape.
         d.truncated = false;
     }

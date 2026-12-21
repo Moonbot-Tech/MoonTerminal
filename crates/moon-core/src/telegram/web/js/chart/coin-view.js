@@ -198,6 +198,7 @@ export function mountCoinView(host, ref, hooks) {
         candles: [],
         pageBefore: null,
         pageDue: 0,
+        pageEmpty: false,
         bookTimer: null,
         last: null,
         transient: 0,
@@ -327,6 +328,7 @@ export function mountCoinView(host, ref, hooks) {
         live.historyBusy = false;
         live.pageBefore = null;
         live.pageDue = 0;
+        live.pageEmpty = false;
         live.data = null;
         live.okAt = 0;
         live.transient = 0;
@@ -514,7 +516,7 @@ export function mountCoinView(host, ref, hooks) {
                 now: now,
                 homeSpan: function () { return mode().span; },
                 band: function () { return refPrice(live.data); },
-                onView: function () { syncFollow(); wantPage(); },
+                onView: function () { syncFollow(); wantPage(true); },
                 armed: hooks && hooks.armed,
                 canMove: hooks && hooks.canMove,
                 onTradeTap: hooks && hooks.onTradeTap,
@@ -936,12 +938,13 @@ export function mountCoinView(host, ref, hooks) {
         });
     }
 
-    /** Fetch the missing prefix on zoom or pan. Retry the same boundary while a fill is out. */
-    function wantPage() {
+    /** Retry pending fills, but cross an empty day only on another explicit pan into history. */
+    function wantPage(moved) {
         if (live.mode === "ticks" || !viewChart || !live.data || live.historyBusy || live.stopped) return;
         if (Date.now() < live.pageDue || !pageVisible() || current !== "chart") return;
         var width = mode().tf;
         var oldest = live.candles.length ? live.candles[0][0] : Math.floor(now() / width) * width;
+        if (live.pageEmpty && (!moved || viewChart.follow || viewChart.view.from >= oldest)) return;
         if (viewChart.view.from >= oldest && live.pageBefore == null) return;
         var before = live.pageBefore == null ? oldest : live.pageBefore;
         if (!(before > 0)) return;
@@ -956,8 +959,9 @@ export function mountCoinView(host, ref, hooks) {
                 return;
             }
             var bars = candleList(res.data.candles).filter(function (bar) { return bar[0] < before; });
-            live.pageBefore = res.data.pending ? before : null;
-            live.pageDue = Date.now() + (res.data.pending ? HISTORY_PENDING_MS : bars.length ? 0 : HISTORY_RETRY_MS);
+            live.pageEmpty = !res.data.pending && !bars.length;
+            live.pageBefore = res.data.pending ? before : live.pageEmpty ? before - mode().maxSpan : null;
+            live.pageDue = res.data.pending ? Date.now() + HISTORY_PENDING_MS : 0;
             if (!bars.length) return;
             live.candles = mergeCandles(bars, live.candles);
             if (viewChart && live.data) drawChart(live.data);

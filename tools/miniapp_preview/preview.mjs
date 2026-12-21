@@ -4864,6 +4864,7 @@ async function coinInteractions(browser, html) {
             if (!body.before_ms) return coinHistory()(raw);
             pages.push(body);
             const width = 300000;
+            if (pages.length === 2) return { body: { tf_ms: width, candles: [], pending: false, now_ms: Date.now() } };
             const candles = Array.from({ length: 288 }, (_, i) =>
                 [body.before_ms - (288 - i) * width, COIN_PRICE, COIN_PRICE, COIN_PRICE, COIN_PRICE, 4]);
             return { body: { tf_ms: width, candles, pending: false, now_ms: Date.now() } };
@@ -4897,7 +4898,7 @@ async function coinInteractions(browser, html) {
     expect(latest.tf === "5m" && latest.since_ms > 0, "subsequent candle polls must carry a print cursor");
     const detached = await page.evaluate(async () => {
         const { viewChart, viewLive } = await import("/v/preview/js/chart/coin-view.js");
-        viewChart.canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: 100000 }));
+        viewChart.canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: -100000 }));
         return !viewChart.follow && viewChart.visibleCandles().length > 0 && viewLive.candles.length >= 378;
     });
     expect(detached, "a horizontal wheel pan must retain history through a poll and stop inside the series");
@@ -4906,6 +4907,11 @@ async function coinInteractions(browser, html) {
         return !viewLive.historyBusy;
     });
     expect(pages.length === 2 && pages[1].before_ms === boundary - 86400000, "a pan must page from the new exclusive boundary");
+    await page.waitForTimeout(1200);
+    expect(pages.length === 2, "a poll must not retry a completed empty page");
+    await page.evaluate(() => document.querySelector("#coin-view canvas").dispatchEvent(new WheelEvent("wheel", { deltaX: -100000 })));
+    await page.waitForFunction(async () => !(await import("/v/preview/js/chart/coin-view.js")).viewLive.historyBusy);
+    expect(pages.length === 3 && pages[2].before_ms === boundary - 2 * 86400000, "another pan must step past an empty day");
     // Away from the Chart tab its view stops polling.
     await nav(page, "deals");
     const awayAt = log.sent.filter((s) => s.path === "/api/coin/ticks").length;
@@ -4974,9 +4980,10 @@ async function pureChecks() {
     }
     const book = { at_ms: now0 };
     edge.offset = 15;
-    edge.data = { now_ms: now0, last_tick_ms: now0, book, mark_price: 12, state: "live" };
-    const old = { now_ms: now0 - 20, last_tick_ms: now0 - 25, truncated: true, book: null, mark_price: 8, state: "stale" };
+    edge.data = { now_ms: now0, last_tick_ms: now0, book, mark_price: 12, state: "live", price_decimals: 2 };
+    const old = { now_ms: now0 - 20, last_tick_ms: now0 - 25, truncated: true, book: null, mark_price: 8, state: "stale", price_decimals: 3 };
     mergeSnapshot(edge, old, now0 + 500);
+    expect(old.price_decimals === 3, "a late poll still owns the latest price grid");
     mergeRing(edge, [[now0 - 25, 8, 1, 1]], old.truncated, now0);
     expect(edge.offset === 15 && old.now_ms === now0 && old.mark_price === 12 && old.state === "live"
         && old.book === book && !old.truncated && edge.last === now0 && edge.ring.length === 4, "a late truncated poll cannot rewind a push");

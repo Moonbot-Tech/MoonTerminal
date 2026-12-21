@@ -438,7 +438,10 @@ export const gesturesMethods = {
             if (!dy || !isFinite(dy)) return;
             var notches = wheelNotches(dy, e.deltaMode, steps);
             if ((horizontal || e.shiftKey || e.altKey) && !e.ctrlKey) {
-                self.panX(notches != null ? -notches * WHEEL_PAN_PX_PER_NOTCH : dy);
+                // Native horizontal scrolling moves the viewport, while panX moves the content.
+                // Preserve the terminal's Shift/Alt wheel convention.
+                var distance = notches != null ? -notches * WHEEL_PAN_PX_PER_NOTCH : dy;
+                self.panX(horizontal && !e.shiftKey && !e.altKey ? -distance : distance);
                 self.userMoved();
                 return;
             }

@@ -584,7 +584,7 @@ export const drawMethods = {
                 var start = pool[i][0];
                 var end = historical ? Math.min(start + history.tf, history.cut) : start + tf;
                 if (!candle && (start < v.from || start > v.to)) continue;
-                var middle = candle ? (Math.max(start, v.from) + Math.min(end, v.to)) / 2 : start;
+                var middle = candle ? (start + end) / 2 : start;
                 var dd = Math.abs(middle - at);
                 if (dd < gap) {
                     gap = dd;
@@ -597,7 +597,8 @@ export const drawMethods = {
             tip.hidden = true;
             return;
         }
-        var cxp = X(bestTime);
+        // Match the drawn wick. Pin only centres that actually fall outside the plot.
+        var cxp = Math.max(0, Math.min(plotW, X(bestTime)));
         var cyp = Y(candle ? best[4] : best[1]);
         if (candle) {
             g.strokeStyle = color("--hint");
