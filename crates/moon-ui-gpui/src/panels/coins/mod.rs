@@ -24,11 +24,15 @@ use crate::Backend;
 use crate::design;
 use crate::panels::RenderGate;
 use crate::panels::common::GateStep;
+use crate::persistence::table_persist;
 use crate::workspace::scope_marker::ScopeMarker;
 use facts::{CellTone, CoinsState, Generation, Sort, SortKey};
 
 /// Stable panel identity: the persistence key preset files refer to. Never translated.
 pub(crate) const PANEL_NAME: &str = "Coins";
+
+/// Stable across preset rebuilds, with separate dock and window preferences.
+const TABLE_ID: &str = "coins-table";
 
 /// Column base widths in px; together they fill the panel's 330 px minimum exactly.
 fn column_width(key: SortKey) -> f32 {
@@ -56,6 +60,7 @@ pub struct CoinsPanel {
     current: Option<Generation>,
     /// Bumped when the catalog or the workspace moves, so a scan started before is dropped.
     revision: u64,
+    sort_id: String,
     sort: Sort,
     gate: RenderGate,
     scan: Option<Task<()>>,
@@ -64,14 +69,15 @@ pub struct CoinsPanel {
 }
 
 impl CoinsPanel {
-    /// Build the panel for one window group; the first scan starts at once.
+    /// Restore the host's sort before the first scan so its rows and header arrow agree.
     pub fn new(
         backend: Entity<Backend>,
         group: String,
-        _window: &mut Window,
+        detached: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sort = Sort::default();
+        let sort_id = table_persist::ctx_id(TABLE_ID, detached);
+        let sort = Sort::restore(table_persist::saved_sort(backend.read(cx), &sort_id));
         let table_state = cx.new(|_| {
             let mut s = MoonDataTableState::new();
             s.set_sort(sort.key.key(), !sort.desc);
@@ -103,6 +109,7 @@ impl CoinsPanel {
             loaded_for: None,
             current: None,
             revision: 0,
+            sort_id,
             sort,
             gate: RenderGate::default(),
             scan: None,
@@ -207,10 +214,11 @@ impl CoinsPanel {
         self.rows = Rc::new(rows);
     }
 
-    /// Apply a header click: largest first on a new numeric column, one mark in the header.
+    /// Save the panel's first-click direction, which can differ from the table's default.
     fn header_clicked(&mut self, key: SortKey, cx: &mut Context<Self>) {
         self.sort = facts::next_sort(self.sort, key);
         let sort = self.sort;
+        table_persist::set_sort(&self.backend, &self.sort_id, Some(sort.preference()), cx);
         self.table_state.update(cx, |s, cx| {
             s.set_sort(sort.key.key(), !sort.desc);
             cx.notify();
@@ -367,7 +375,7 @@ impl Render for CoinsPanel {
                     t!("dock.coins.loading").to_string(),
                     p,
                     cx,
-                    MoonDataTable::new("coins-table", rows.len(), move |ix, _w, _app| {
+                    MoonDataTable::new(TABLE_ID, rows.len(), move |ix, _w, _app| {
                         match rows.get(ix) {
                             Some(row) => {
                                 MoonDataRow::new(row_cells(row)).selected(facts::is_chart_row(

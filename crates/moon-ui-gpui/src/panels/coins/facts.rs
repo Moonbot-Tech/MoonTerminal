@@ -1,5 +1,6 @@
 //! GPUI-free facts of the Coins panel: which core it follows, its state, sort, cells and footer.
 
+use moon_core::config::TableSortPreference;
 use moon_core::market::ScreenerRow;
 use moon_core::session::CoreId;
 use moon_core::util::fmt::{self, DeltaSign};
@@ -65,6 +66,28 @@ impl Default for Sort {
         Self {
             key: SortKey::D15m,
             desc: true,
+        }
+    }
+}
+
+impl Sort {
+    /// Old layouts and columns that no longer exist keep the historical 15-minute ranking.
+    pub(super) fn restore(saved: Option<TableSortPreference>) -> Self {
+        saved
+            .and_then(|pref| {
+                SortKey::from_key(&pref.column).map(|key| Self {
+                    key,
+                    desc: !pref.ascending,
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// The shared layout and the table arrow use ascending, opposite to the scan comparator.
+    pub(super) fn preference(self) -> TableSortPreference {
+        TableSortPreference {
+            column: self.key.key().to_string(),
+            ascending: !self.desc,
         }
     }
 }

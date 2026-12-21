@@ -109,6 +109,47 @@ fn first_header_click_sorts_largest_first() {
     assert!(!facts::next_sort(Sort::default(), SortKey::Coin).desc);
 }
 
+/// A preset capture and restore must leave each host's last choice intact across a restart.
+/// Check the stored direction too, so two accidental inversions cannot cancel each other out.
+#[test]
+fn sort_survives_preset_columns_and_layout_round_trip() {
+    use crate::persistence::table_persist;
+    use crate::shell::presets::sections::columns;
+    use moon_core::config::WindowLayout;
+
+    let mut layout = WindowLayout::default();
+    let dock = table_persist::ctx_id(super::TABLE_ID, false);
+    let window = table_persist::ctx_id(super::TABLE_ID, true);
+    let desc = facts::next_sort(Sort::default(), SortKey::D24h);
+    let asc = facts::next_sort(desc, SortKey::D24h);
+    layout.table_sorts.insert(dock.clone(), asc.preference());
+    layout.table_sorts.insert(window.clone(), desc.preference());
+
+    let mine = columns::saved(&layout, "GROUP_A", None);
+    assert!(columns::update(&mut layout, "GROUP_A", &mine));
+    let encoded = serde_json::to_string(&layout).expect("serialize layout");
+    let mut restored: WindowLayout = serde_json::from_str(&encoded).expect("restore layout");
+    assert_eq!(restored.table_sorts[&dock].column, "d24h");
+    assert!(restored.table_sorts[&dock].ascending);
+    assert!(!restored.table_sorts[&window].ascending);
+    assert_eq!(Sort::restore(restored.table_sorts.remove(&dock)), asc);
+    assert_eq!(Sort::restore(restored.table_sorts.remove(&window)), desc);
+}
+
+/// Missing and retired column keys must both keep the original range ranking.
+#[test]
+fn absent_or_stale_preference_keeps_default_sort() {
+    let stale = moon_core::config::TableSortPreference {
+        column: "removed".into(),
+        ascending: true,
+    };
+    for saved in [None, Some(stale)] {
+        let sort = Sort::restore(saved);
+        assert_eq!(sort.key, SortKey::D15m);
+        assert!(sort.desc);
+    }
+}
+
 /// The chart coin highlight is keyed by (core, market), so it follows the coin through a re-sort
 /// and never marks the same market on another core.
 #[test]

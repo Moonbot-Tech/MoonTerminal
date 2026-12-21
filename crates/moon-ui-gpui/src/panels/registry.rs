@@ -261,12 +261,12 @@ pub(crate) const DOCK_PANELS: &[DockPanelKind] = &[
         home_order: None,
         tab_counters: false,
         tab_colour_split: false,
-        mk_docked: |b, g, _info, w, cx| {
-            Rc::new(cx.new(|cx| CoinsPanel::new(b.clone(), g.to_string(), w, cx)))
+        mk_docked: |b, g, _info, _w, cx| {
+            Rc::new(cx.new(|cx| CoinsPanel::new(b.clone(), g.to_string(), false, cx)))
         },
-        mk_detached: |b, g, w, cx| DetachedContent {
+        mk_detached: |b, g, _w, cx| DetachedContent {
             view: cx
-                .new(|cx| CoinsPanel::new(b.clone(), g.to_string(), w, cx))
+                .new(|cx| CoinsPanel::new(b.clone(), g.to_string(), true, cx))
                 .into(),
             widths_reset: None,
         },
