@@ -32,6 +32,29 @@ function chartText(color, plotH, count) {
     };
 }
 
+/**
+ * A new cursor price must survive a paint before a mouse press can send it.
+ * Identical stream redraws keep the same tag, even on a feed faster than the display.
+ */
+function confirmCursorTag(chart, cursor) {
+    var pick = cursor && cursor.pick;
+    if (!pick) {
+        chart.cursorTag = null;
+        return;
+    }
+    if (chart.cursorTag && chart.cursorTag.text === pick.text) return;
+    var tag = { text: pick.text, visible: false };
+    chart.cursorTag = tag;
+    requestAnimationFrame(function () {
+        if (chart.cursorTag !== tag) return;
+        requestAnimationFrame(function () {
+            if (chart.cursorTag !== tag) return;
+            if (document.hidden || !chart.canvas.getClientRects().length) chart.cursorTag = null;
+            else tag.visible = true;
+        });
+    });
+}
+
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const drawMethods = {
     /** Draw one frame and publish the plot bounds used by the tab's overlays. */
@@ -601,6 +624,7 @@ export const drawMethods = {
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
         if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
+        confirmCursorTag(this, cursor);
         if (cursor) {
             this.drawCursor(g, color, W, plotW, plotH, axisW, nowPrice, vis, font, drawn.cursorTime);
             return;

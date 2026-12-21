@@ -2480,6 +2480,7 @@ const ROWS_SCREENS = [
             c.opts.onTradeTap = (price, side, exact) => { sent = exact; };
             const mouse = { bubbles: true, pointerType: "mouse", clientX: r.right - 5, clientY: r.top + y, pointerId: 7 };
             cv.dispatchEvent(new PointerEvent("pointermove", mouse));
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
             const painted = c.host.dataset.cursor;
             if (painted !== "100.020" || !cv.previewFrame.texts.some(t => t.label === painted))
                 errors.push("missing quote before the press " + painted);
@@ -2488,8 +2489,17 @@ const ROWS_SCREENS = [
             cv.dispatchEvent(new PointerEvent("pointerdown", mouse));
             if (sent !== painted) errors.push("cursor " + painted + " submitted " + sent);
             sent = null;
+            // A push replaces the quote in the canvas buffer before the next screen refresh.
+            c.book = { bids: [], asks: [{ price: 100.01, text: "100.010", qty: 1 }] };
+            c.draw();
+            cv.dispatchEvent(new PointerEvent("pointerdown", { ...mouse, button: 2 }));
+            if (sent) errors.push("traded a same-frame quote " + sent);
+            sent = null;
             cv.dispatchEvent(new PointerEvent("pointerdown", { ...mouse, button: 2, clientY: mouse.clientY + 10 }));
             if (sent) errors.push("traded an unpainted mouse position " + sent);
+            cv.dispatchEvent(new PointerEvent("pointermove", mouse));
+            cv.dispatchEvent(new PointerEvent("pointerdown", mouse));
+            if (sent) errors.push("traded a same-frame hover " + sent);
             c.cursor = null;
             c.book = null;
             c.draw();
@@ -5132,15 +5142,29 @@ async function checkQueuedResults(p, detached) {
     }
     await leverage;
     await settle(p);
-    if (detached) await p.keyboard.press("Escape");
+    if (detached) {
+        // A shell result joins the shared stack in the very frame that More closes.
+        await p.evaluate(async () => {
+            const { showCmdLine } = await import("/v/preview/js/ui/cmd-line.js");
+            const { onSheetToggle } = await import("/v/preview/js/ui/sheet.js");
+            onSheetToggle(() => showCmdLine("Shell result"));
+        });
+        await p.keyboard.press("Escape");
+        await settle(p);
+        const rows = await p.locator("#cmd-status .cmd-status:visible").allTextContents();
+        if (rows.length !== 2 || !rows.includes("Shell result")) throw new Error("receipt displaced a shell command: " + rows);
+    }
     const line = p.locator(detached ? "#cmd-status" : ".trade-toast");
     await p.waitForSelector(detached ? "#cmd-status:visible" : ".trade-toast:visible");
     const first = await line.innerText();
-    if (!first.includes("XALPHA/USDT") || !first.includes("BinF1")) throw new Error("lost first receipt: " + first);
+    if (!first.includes("XALPHA/USDT") || !first.includes("BinF1") || first.includes("XBETA/USDT"))
+        throw new Error("wrong first receipt: " + first);
     await shotAt(p, detached ? "detached-first" : "leverage-first");
     await p.waitForFunction(sel => document.querySelector(sel).textContent.includes("XBETA/USDT"),
         detached ? "#cmd-status" : ".trade-toast", { timeout: 8000 });
-    if (!await line.isVisible() || !(await line.innerText()).includes("CORE_B")) throw new Error("missing second receipt source");
+    const second = await line.innerText();
+    if (!await line.isVisible() || !second.includes("CORE_B") || second.includes("XALPHA/USDT"))
+        throw new Error("wrong second receipt: " + second);
 }
 
 // Every screen at every viewport and theme; returns the files and unexpected page errors.
