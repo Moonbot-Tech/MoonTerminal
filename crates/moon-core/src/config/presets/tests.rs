@@ -160,6 +160,18 @@ fn legacy_dock_only_marks_an_explicit_style_change_as_edited() {
     }
     let reset = state.reset("A", &id, |_| Sections::new());
     assert!(reset["manual_dock"].get("exchange_books").is_none());
+
+    // A copy with an explicit default and an older dock journal must agree after resolution.
+    state.users[0]
+        .sections
+        .get_mut("manual_dock")
+        .expect("dock")["exchange_books"] = json!("bars");
+    state.remember("A", &id, reset);
+    assert!(!state.is_edited("A", &id, |_| Sections::new()));
+    assert_eq!(
+        state.resolved("A", &id, |_| Sections::new())["manual_dock"]["exchange_books"],
+        "bars"
+    );
 }
 
 /// The new default belongs to the destination even if its remembered tabs were rearranged.

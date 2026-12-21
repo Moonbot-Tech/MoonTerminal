@@ -322,13 +322,10 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     let moonbot = PresetId::builtin("style_moonbot");
     let factory = |id: &PresetId| super::factory(PresetMode::Manual, id);
     let mut remembered = factory(&moonbot);
-    remembered
-        .get_mut("manual_dock")
-        .expect("dock")
-        .as_object_mut()
-        .expect("topology")
-        .remove("exchange_books");
-    state.remember("GROUP_A", &moonbot, remembered);
+    let dock = remembered.get_mut("manual_dock").expect("dock");
+    assert!(dock.get("exchange_books").is_none());
+    dock["center"]["children"][0][0]["fixed_px"] = serde_json::json!(375);
+    state.remember("GROUP_A", &moonbot, remembered.clone());
     let plan = state.switch_plan(
         "GROUP_A",
         PresetMode::Manual,
@@ -336,10 +333,39 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         Sections::new(),
         factory,
     );
+    assert_eq!(
+        plan.apply["manual_dock"]["center"]["children"][0][0]["fixed_px"],
+        375
+    );
     let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("destination");
     cx.update(|app| {
         super::manual_dock::apply_book(&tree, &other, app);
         assert_eq!(*other.read(app), None);
+    });
+
+    // A saved copy can have a pinned default even though today's built-ins follow the chart.
+    let mut definition = factory(&moonbot);
+    definition.get_mut("manual_dock").expect("dock")["exchange_books"] = serde_json::json!("bars");
+    let copy = user::snapshot("Pinned", PresetMode::Manual, definition).expect("copy");
+    let copy_id = copy.id.clone();
+    state.users.push(copy);
+    state.remember("GROUP_A", &copy_id, remembered);
+    let plan = state.switch_plan(
+        "GROUP_A",
+        PresetMode::Manual,
+        &copy_id,
+        Sections::new(),
+        factory,
+    );
+    assert_eq!(
+        plan.apply["manual_dock"]["center"]["children"][0][0]["fixed_px"],
+        375
+    );
+    let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("pinned dock");
+    cx.update(|app| {
+        ExchangeBooksPanel::select_kind(&other, Some(BookKind::Ladder), app);
+        super::manual_dock::apply_book(&tree, &other, app);
+        assert_eq!(*other.read(app), Some(BookKind::Bars));
     });
 }
 
