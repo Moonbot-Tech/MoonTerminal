@@ -123,6 +123,91 @@ fn controls_resample_market_data_after_immediate_cached_selection() {
     assert!(rebuild.find("self.filter_cached(cx);").unwrap() < rebuild.find("cx.spawn(").unwrap());
 }
 
+/// While another tab covers the table, no publisher of the feed may reach a rebuild: each of them
+/// must pass the shown check, and hiding must drop what is already on its way.
+///
+/// Breakage this pins: a new observer calling `rebuild` straight, or `set_shown(false)` leaving
+/// the one-second refresh armed, after which the hidden table walks every market once a second.
+/// A source contract, like the one above: the view needs a live `Backend` and a native window.
+#[test]
+fn a_hidden_table_starts_no_rebuild() {
+    let source = include_str!("../view.rs");
+    let body = |from: &str, to: &str| {
+        source
+            .split_once(from)
+            .unwrap_or_else(|| panic!("{from} is gone"))
+            .1
+            .split_once(to)
+            .unwrap()
+            .0
+    };
+    assert!(
+        body("fn request_refresh(", "cx.spawn(").contains("!self.shown_on_screen"),
+        "a feed event must arm no refresh of a hidden table"
+    );
+    let hide = body("fn set_shown(", "\n    }\n}");
+    let (show, hide) = hide.split_once("} else {").unwrap();
+    assert!(show.contains("self.rebuild(cx);") && show.contains("cx.notify();"));
+    for task in ["refresh_task", "prepare_task", "scope_prime"] {
+        assert!(hide.contains(&format!("self.{task} = None;")), "{task}");
+    }
+    // Every entity observer of the constructor either asks for a gated refresh or checks itself.
+    let observers = body("pub(crate) fn new(", "\n    }\n\n    /// Publish");
+    for observer in observers.split("cx.observe(&").skip(1) {
+        let callback = observer.split_once(".detach();").unwrap().0;
+        if callback.contains("this.rebuild(") {
+            assert!(callback.contains("if this.shown_on_screen {"), "{callback}");
+        }
+    }
+}
+
+/// Every control of the bottom bar must keep the bar after it changed, or its last state is lost
+/// with a crash. A source contract, like the ones above.
+#[test]
+fn every_bottom_bar_control_remembers_its_change() {
+    let view = include_str!("../view.rs");
+    for control in [
+        "cx.subscribe(input,",
+        "fn after_core_selection_change(",
+        "fn toggle_type(",
+        "fn toggle_listed(",
+        "fn restore_default_view(",
+        "fn settings_changed(",
+    ] {
+        let body = view.split_once(control).expect(control).1;
+        let body = body.split_once("\n    }").unwrap().0;
+        assert!(body.contains("remember(cx);"), "{control}");
+    }
+}
+
+/// A core that is only away keeps its tick: at start-up no core has named its exchange yet, and
+/// dropping the ticks then would open the table on every core and store that. A core of another
+/// kind loses its tick as before.
+#[test]
+fn a_tick_is_dropped_only_for_a_core_known_to_be_of_another_kind() {
+    use moon_core::venue::{CoreVenue, MarketKind};
+
+    let venues = [
+        (1, CoreVenue::identify(4, "", None)),
+        (2, CoreVenue::identify(3, "", None)),
+    ]
+    .into();
+    let ticked: HashSet<u64> = [1, 2, 3].into();
+
+    let mut starting = ticked.clone();
+    let futures: HashSet<_> = [Some(MarketKind::Futures)].into();
+    super::drop_other_kinds(&mut starting, &futures, &std::collections::HashMap::new());
+    assert_eq!(starting, ticked);
+
+    let mut connected = ticked.clone();
+    super::drop_other_kinds(&mut connected, &futures, &venues);
+    assert_eq!(connected, [1, 3].into());
+
+    let mut every_kind = ticked.clone();
+    super::drop_other_kinds(&mut every_kind, &HashSet::new(), &venues);
+    assert_eq!(every_kind, ticked);
+}
+
 /// The view constructor saves the result of the one-time layout migration.
 #[test]
 fn the_column_migration_records_its_completion() {
@@ -562,12 +647,10 @@ fn a_filter_tooltip_line_reads_all_one_caption_or_a_count() {
 
 /// The Filters button says how many filters narrow the table, and reads bare when none does.
 ///
-/// Mutation: count a list by its ticks rather than by being narrowed, or forget the auto-figures
-/// choice. Two Type ticks would then read as two filters, and a table narrowed to one auto-figure
-/// event would sit under a bare "Filters" with the filter hidden in the closed menu.
+/// Mutation: count a list by its ticks rather than by being narrowed. Two Type ticks would then read
+/// as two filters.
 #[test]
 fn the_filters_button_counts_the_filters_that_narrow_the_table() {
-    use super::scan::ScanChoice;
     let _locale = crate::test_locale::force("en");
     let none_type = HashSet::new();
     let none_listed = HashSet::new();
@@ -578,10 +661,9 @@ fn the_filters_button_counts_the_filters_that_narrow_the_table() {
     .into();
     let futures_only: HashSet<_> = [moon_core::market::listing::Listing::FuturesOnly].into();
     let count = super::active_filter_count;
-    assert_eq!(count(&none_type, &none_listed, ScanChoice::Any), 0);
-    assert_eq!(count(&two_kinds, &none_listed, ScanChoice::Any), 1);
-    assert_eq!(count(&none_type, &none_listed, ScanChoice::Breakout), 1);
-    assert_eq!(count(&two_kinds, &futures_only, ScanChoice::Approach), 3);
+    assert_eq!(count(&none_type, &none_listed), 0);
+    assert_eq!(count(&two_kinds, &none_listed), 1);
+    assert_eq!(count(&two_kinds, &futures_only), 2);
     assert_eq!(super::filters_caption(0), "Filters");
     assert_eq!(super::filters_caption(2), "Filters: 2");
 }

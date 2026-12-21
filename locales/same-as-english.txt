@@ -274,6 +274,7 @@ screener.kind_short_futures: ru
 screener.kind_short_quarterly: ru
 screener.kind_short_spot: ru tr vi
 screener.listed_short_spot_only: tr vi
+screener.level.exchange: es
 screener.window_title: es pt
 security.bits: es pt
 settings.nav.group.common: es

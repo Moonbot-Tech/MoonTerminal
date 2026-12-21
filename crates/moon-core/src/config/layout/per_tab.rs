@@ -300,17 +300,115 @@ impl WindowLayout {
 
     /// Put one kind's auto figures back to the shipped set; see
     /// [`Self::reset_candle_view_default`]. A non-Main kind's slot is emptied, which hands it its
-    /// own built-in set back rather than Main's.
+    /// own built-in set back rather than Main's. Main's list keeps the rows the Screener's Levels
+    /// tab picks coins by: they were not what was reset.
     pub fn reset_auto_figures_default(
         &mut self,
         kind: super::chart_defaults::ChartTabKind,
     ) -> bool {
         match self.kind_defaults_mut(kind) {
             Some(d) => d.auto_figures.take().is_some(),
-            None => {
-                self.set_auto_figures_default(kind, super::auto_figures::AutoFiguresCfg::shipped())
+            None => self.copy_auto_figures(kind, super::auto_figures::AutoFiguresCfg::shipped()),
+        }
+    }
+
+    /// Give `kind` the auto figures of another kind of chart, reporting whether they moved. Between
+    /// Main and any other the Levels tab's share stays with Main's list, on both ways.
+    pub fn copy_auto_figures(
+        &mut self,
+        kind: super::chart_defaults::ChartTabKind,
+        value: super::auto_figures::AutoFiguresCfg,
+    ) -> bool {
+        let value = match kind {
+            super::chart_defaults::ChartTabKind::Main => {
+                let mut main = self.auto_figures.clone();
+                main.take_chart_set(value);
+                main
+            }
+            _ => value.for_another_chart(),
+        };
+        self.set_auto_figures_default(kind, value)
+    }
+
+    /// What the auto-figures popup opened for `set` shows and edits. The Levels tab's rows are Main's,
+    /// all of them; its opacity is its own, and it has no switch: the marks on the rows say it all.
+    pub fn auto_figures_of(
+        &self,
+        set: super::auto_figures::AutoFigureSet,
+    ) -> super::auto_figures::AutoFiguresCfg {
+        use super::auto_figures::{AF_OPACITY_DEFAULT, AutoFigureSet, AutoFiguresCfg};
+        match set {
+            AutoFigureSet::Chart(kind) => self.auto_figures_for(kind).clone(),
+            AutoFigureSet::LevelGrid => {
+                let own = self.screener_levels.as_deref();
+                AutoFiguresCfg {
+                    enabled: true,
+                    opacity: own
+                        .and_then(|own| own.figures_opacity)
+                        .unwrap_or(AF_OPACITY_DEFAULT),
+                    ..self.auto_figures.clone()
+                }
             }
         }
+    }
+
+    /// Store what [`Self::auto_figures_of`] gave out for `set`, reporting whether it moved. From the
+    /// Levels tab the rows reach Main's list; Main's switch and opacity stay, and from Main the
+    /// tab's opacity does.
+    pub fn set_auto_figures_of(
+        &mut self,
+        set: super::auto_figures::AutoFigureSet,
+        value: super::auto_figures::AutoFiguresCfg,
+    ) -> bool {
+        use super::auto_figures::{AF_OPACITY_DEFAULT, AutoFigureSet, AutoFiguresCfg};
+        match set {
+            AutoFigureSet::Chart(kind) => self.set_auto_figures_default(kind, value),
+            AutoFigureSet::LevelGrid => {
+                let moved = self.auto_figures_of(set) != value;
+                if moved {
+                    let own = self.screener_levels.get_or_insert_default();
+                    own.figures_opacity =
+                        (value.opacity != AF_OPACITY_DEFAULT).then_some(value.opacity);
+                    let main = AutoFiguresCfg {
+                        rows: value.rows,
+                        ..self.auto_figures.clone()
+                    };
+                    self.set_auto_figures_default(super::chart_defaults::ChartTabKind::Main, main);
+                }
+                moved
+            }
+        }
+    }
+
+    /// Put `set` back to what it ships with, reporting whether it moved. Main's list loses only what
+    /// belongs to that place: a chart's reset keeps the rows coins are picked by, the Levels tab's
+    /// keeps the rows the chart draws.
+    pub fn reset_auto_figures_of(&mut self, set: super::auto_figures::AutoFigureSet) -> bool {
+        use super::auto_figures::{AF_OPACITY_DEFAULT, AutoFigureSet, AutoFiguresCfg};
+        match set {
+            AutoFigureSet::Chart(kind) => self.reset_auto_figures_default(kind),
+            AutoFigureSet::LevelGrid => {
+                let mut shipped = AutoFiguresCfg {
+                    opacity: AF_OPACITY_DEFAULT,
+                    ..self.auto_figures_of(set)
+                };
+                shipped.reset_picking();
+                self.set_auto_figures_of(set, shipped)
+            }
+        }
+    }
+
+    /// What the Levels tab picks coins by and draws in its cells: the marked rows of Main's list,
+    /// each as drawn, at the tab's own opacity.
+    pub fn picking_figures(&self) -> super::auto_figures::AutoFiguresCfg {
+        let mut cfg = self.auto_figures_of(super::auto_figures::AutoFigureSet::LevelGrid);
+        // The chart's alone: its change is no change here.
+        cfg.modifier_only = true;
+        cfg.rows.retain(|row| row.picks_coins);
+        for row in &mut cfg.rows {
+            row.visible = true;
+        }
+        cfg
     }
 
     /// This kind's own defaults, or `None` for Main, whose defaults are the base fields.

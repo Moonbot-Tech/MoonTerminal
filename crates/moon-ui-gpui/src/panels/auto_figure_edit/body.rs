@@ -12,8 +12,8 @@ use moon_core::config::LabelColor;
 use moon_core::config::auto_figures::{
     AutoEvent, AutoFigureRow, BrokenPolicy, CaptionPart, CaptionPlace, CaptionShow, DetectorKind,
     DetectorParams, EventMarks, Extend, ExtremePeriod, ExtremeWhich, FormationParams,
-    ProfilePeriod, RoundGrid, RowDetector, StrengthBasis, TakeOrder, TakeSide, TfId, TfSource,
-    ToleranceUnit, TrendSide,
+    ProfilePeriod, RoundGrid, RowDetector, StrengthBasis, SwingParams, TakeOrder, TakeSide, TfId,
+    TfSource, ToleranceUnit, TrendSide,
 };
 use moon_core::figures::LineKind;
 use moon_ui::{
@@ -24,10 +24,12 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::fields::{NumField, broken_of, broken_of_mut, unit_of, unit_of_mut};
-use super::preview::{self, PreviewData};
+use super::preview::PreviewSummary;
 use super::{AutoFigureEditState, kind_key, reseed_inputs, switch_detector};
 use crate::chartdx::auto_figures_sync::caption::{event_key, tag_key, tf_key};
 use crate::design::{self, moon};
+use crate::mini_chart::MiniChart;
+use crate::panels::common::text_tooltip;
 use crate::panels::popup_group;
 
 /// Width the dialog asks for when the window has room: two panes side by side.
@@ -368,7 +370,7 @@ pub(super) fn dialog_body(
     cx: &mut App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let data = state.update(cx, |s, _| s.preview());
+    let (summary, chart) = state.update(cx, |s, _| (s.preview(), s.chart.clone()));
     let (row, name_input, nums, theme) = {
         let s = state.read(cx);
         (
@@ -454,7 +456,7 @@ pub(super) fn dialog_body(
                 .gap(design::ui_px(cx, 8.0))
                 .child(name_row)
                 .child(panes)
-                .child(preview_group(data, &theme, p, cx)),
+                .child(preview_group(summary, &chart, p, cx)),
         )
         .into_any_element()
 }
@@ -542,6 +544,36 @@ fn formation_kinds(
         boxes,
         p,
         cx,
+    )
+}
+
+/// A level row's "keep sharp spikes" switch, disabled while the minimum is one touch: every level is
+/// kept then, spike or not, and the switch would change nothing.
+fn keep_spikes_row(state: &Entity<AutoFigureEditState>, sp: &SwingParams) -> impl IntoElement {
+    let state = state.clone();
+    // Content-sized: the tooltip answers over the box and its caption, not the pane's empty width.
+    h_flex().child(
+        div()
+            .id("afe-keep-spikes-tip")
+            .tooltip(text_tooltip(
+                t!("auto_figures.edit.keep_spikes_tip").to_string(),
+            ))
+            .child(
+                MoonCheckbox::new("afe-keep-spikes")
+                    .label(t!("auto_figures.edit.keep_spikes").to_string())
+                    .checked(sp.keep_spikes)
+                    .disabled(sp.min_touches <= 1)
+                    .on_change(move |v: &bool, _window, cx| {
+                        let v = *v;
+                        write_row(&state, cx, |r| {
+                            edit_params(r, |d| {
+                                if let DetectorParams::Swing(x) = d {
+                                    x.keep_spikes = v;
+                                }
+                            })
+                        })
+                    }),
+            ),
     )
 }
 
@@ -854,6 +886,12 @@ fn search_pane(
             && let Some(input) = input_of(field)
         {
             col = col.child(num_row(field, &input, p, cx));
+        }
+        // Beside the minimum it relaxes.
+        if field == NumField::MinTouches
+            && let DetectorParams::Swing(sp) = params
+        {
+            col = col.child(keep_spikes_row(state, &sp));
         }
     }
 
@@ -1298,12 +1336,12 @@ const ZONE_DEFAULT_ALPHA: f32 = 0.12;
 
 /// The demo plot and one line saying what the detector found on it.
 fn preview_group(
-    data: std::rc::Rc<Option<PreviewData>>,
-    theme: &moon_core::config::ChartTheme,
+    summary: Option<PreviewSummary>,
+    chart: &MiniChart,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let summary = match data.as_ref() {
+    let summary = match summary {
         Some(d) if d.kept > 0 => t!(
             "auto_figures.edit.preview_found",
             found = d.found,
@@ -1314,17 +1352,7 @@ fn preview_group(
         Some(_) => t!("auto_figures.edit.preview_none").to_string(),
         None => String::new(),
     };
-    let theme = theme.clone();
-    let plot = canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            if let Some(d) = data.as_ref() {
-                preview::paint(d, &theme, b, window);
-            }
-        },
-    )
-    .w_full()
-    .h(design::ui_px(cx, PREVIEW_H));
+    let plot = chart.element().w_full().h(design::ui_px(cx, PREVIEW_H));
     popup_group("afe-preview", t!("auto_figures.edit.preview"))
         .child(
             v_flex()

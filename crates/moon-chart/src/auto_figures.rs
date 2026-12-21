@@ -63,6 +63,10 @@
 use moon_core::config::auto_figures::{BrokenPolicy, DetectorKind, DetectorParams, ToleranceUnit};
 use moon_core::market::candles::{ChartCandle, bucket_open_ms, resample};
 use moon_core::market::kline_cache::KIND_5M_MS;
+/// One valid bar's [`last_price`]: its close when known, else the middle of its range.
+pub(crate) use moon_core::market::mini_bars::price_of;
+/// The first step of the bar assembly (see the module doc), shared with the mini charts' bars.
+pub use moon_core::market::mini_bars::with_ring_rows;
 
 pub mod confluence;
 pub mod coverage;
@@ -73,6 +77,7 @@ pub mod formations;
 pub mod history;
 pub mod period_levels;
 pub mod pivots;
+pub mod rank;
 pub mod round_levels;
 pub mod scan;
 pub mod squeeze;
@@ -608,51 +613,6 @@ pub(crate) fn line_side(
 /// range is a guess, never a side.
 pub fn last_price(bars: &[ChartCandle]) -> Option<f64> {
     bars.iter().rev().find(|b| bar_ok(b)).and_then(price_of)
-}
-
-/// One valid bar's [`last_price`]: its close when known, else the middle of its range.
-pub(crate) fn price_of(b: &ChartCandle) -> Option<f64> {
-    close_of(b).or_else(|| positive((f64::from(b.high) + f64::from(b.low)) / 2.0))
-}
-
-/// The 5-minute base of a market, assembled into `out` from the cache's two kinds: `real`, the
-/// real candles (kind 5), and `ring`, the core's ring rows (`kline_cache::RING_5M_KIND`) — the
-/// bar assembly's first step (see the module doc).
-///
-/// - A real candle is taken as it is, when every price of it is a positive finite number and
-///   `high >= low`; a broken one is dropped and does not hold its bucket.
-/// - A ring row fills only a 5-minute bucket no real candle holds, and comes out with an UNKNOWN
-///   open and close (`NaN`), its high, low and volumes kept — by its source, whatever its shape. A
-///   ring row whose high or low is unreadable is dropped.
-///
-/// `out` is in ascending open time, each bucket once (both kinds key their rows by open time, so
-/// neither repeats one), whatever order the two inputs come in. Cost O((r + g) log(r + g)), and
-/// linear when both are already sorted, as the cache returns them.
-pub fn with_ring_rows(real: &[ChartCandle], ring: &[ChartCandle], out: &mut Vec<ChartCandle>) {
-    out.clear();
-    let price = |v: f32| v.is_finite() && v > 0.0;
-    let bucket = |b: &ChartCandle| (b.t_open_ms as i64).div_euclid(KIND_5M_MS);
-    out.extend(real.iter().copied().filter(|b| {
-        b.t_open_ms.is_finite()
-            && [b.open, b.high, b.low, b.close].into_iter().all(price)
-            && b.high >= b.low
-    }));
-    let mut held: Vec<i64> = out.iter().map(bucket).collect();
-    held.sort_unstable();
-    let before = out.len();
-    out.extend(
-        ring.iter()
-            .filter(|b| b.t_open_ms.is_finite() && price(b.high) && price(b.low) && b.high >= b.low)
-            .filter(|b| held.binary_search(&bucket(b)).is_err())
-            .map(|b| ChartCandle {
-                open: f32::NAN,
-                close: f32::NAN,
-                ..*b
-            }),
-    );
-    if out.len() > before || !out.is_sorted_by(|a, b| a.t_open_ms <= b.t_open_ms) {
-        out.sort_by(|a, b| a.t_open_ms.total_cmp(&b.t_open_ms));
-    }
 }
 
 /// `m5` (5-minute rows, ascending — the bar assembly's base, [`with_ring_rows`], real candles and

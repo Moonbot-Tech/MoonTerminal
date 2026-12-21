@@ -16,8 +16,12 @@ const DEFAULT_COLUMNS: [&str; 4] = ["coin", "d3h", "d24h", "vol24"];
 pub(super) fn columns() -> impl Iterator<Item = &'static ColDef> + Clone {
     DEFAULT_COLUMNS
         .into_iter()
-        .filter_map(|key| table::market_columns().find(|c| c.0 == key))
-        .chain(table::market_columns().filter(|c| !DEFAULT_COLUMNS.contains(&c.0)))
+        .filter_map(|key| table::COLS.iter().find(|c| c.0 == key))
+        .chain(
+            table::COLS
+                .iter()
+                .filter(|c| !DEFAULT_COLUMNS.contains(&c.0)),
+        )
 }
 
 /// Ignore removed keys without letting an old layout produce a table with no headers.

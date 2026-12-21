@@ -1,6 +1,6 @@
 //! Shared chooser for the Screener and the chart core's Coins table.
 
-use super::table::{ColDef, column_label};
+use super::table::ColDef;
 use crate::design;
 use gpui::*;
 use moon_ui::{MoonButtonVariant, MoonDropdown, MoonMenuItem};
@@ -49,7 +49,7 @@ pub(crate) fn columns_menu(
         let shown = visible.contains(key);
         let toggle = choose.clone();
         menu = menu.item(
-            MoonMenuItem::with_key(format!("col-{key}"), column_label(key, title))
+            MoonMenuItem::with_key(format!("col-{key}"), title)
                 .checked(shown)
                 .disabled(shown && visible.len() == 1)
                 .on_click(move |_, window, app| toggle(ColumnChoice::Toggle(key), window, app)),

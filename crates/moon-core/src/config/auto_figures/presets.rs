@@ -4,8 +4,9 @@
 //! ordinary row. The row remembers which preset it came from only so its name can be translated.
 //!
 //! The Main chart starts with 1h levels and the rolling 24-hour extremes. Each fits in the
-//! core's 500-bar 5-minute ring, which is the history available on every market. Other chart
-//! kinds keep their four prepared rows with auto figures switched off.
+//! core's 500-bar 5-minute ring, which is the history available on every market. Main's list also
+//! holds the rows the Screener's Levels tab picks coins by ([`level_rows`]), off the chart. Other
+//! chart kinds keep their four prepared rows with auto figures switched off.
 //!
 //! Not offered any more: the naked POCs (five whole days of profiles, which the cache has for
 //! almost no market). The variant stays, so a row created from it still loads with its name.
@@ -20,8 +21,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AutoFigureRow, CaptionShow, DetectorParams, ExtremePeriod, ExtremeWhich, FormationParams,
-    LineCaption, LineStyle, PeriodExtremeParams, PeriodLevelParams, ProfilePeriod,
+    AutoFigureRow, BrokenPolicy, CaptionShow, DetectorParams, ExtremePeriod, ExtremeWhich,
+    FormationParams, LineCaption, LineStyle, PeriodExtremeParams, PeriodLevelParams, ProfilePeriod,
     RoundLevelsParams, RowDetector, SqueezeParams, SwingParams, TfId, TfSource, ToleranceUnit,
     TrendParams, VolumeProfileParams,
 };
@@ -498,6 +499,56 @@ impl AutoFigurePreset {
 /// Construct the shipped rows of a chart kind in their preset order.
 pub(super) fn shipped_rows(presets: &[AutoFigurePreset]) -> Vec<AutoFigureRow> {
     presets.iter().copied().map(AutoFigurePreset::row).collect()
+}
+
+/// Lookback of the Levels tab's levels and trend lines, in bars of whatever timeframe a cell shows.
+///
+/// One number for four timeframes, so it is bounded by the coarsest: four-hour bars come from the
+/// 5-minute cache, which holds 15 days of them, and a row counts as complete at 90 % of its bars.
+/// On fifteen minutes it is 22 hours, inside the ring a new installation starts with.
+const LEVEL_TAB_LOOKBACK: u32 = 90;
+
+/// How close two touches of a level are, % of price, in the Levels tab's levels.
+///
+/// Percent, not ATR, unlike the 1h levels: with lone spikes kept a level is often one price, and
+/// half an ATR of a volatile coin joined it with a turn far from its tip and drew the line between
+/// the two. Measured on 20 liquid Binance coins at 5m, 15m and 1h against a reference set
+/// (21.12.2026): 132 of 174 spikes found instead of 127, 120 of 136 levels of two touches and more
+/// instead of 113.
+const LEVEL_TAB_TOLERANCE_PCT: f32 = 0.4;
+
+/// The rows the Screener's Levels tab picks coins by as shipped: levels and trend lines on the
+/// timeframe of the cell, and the high and low of the last 24 hours.
+///
+/// A lone spike counts as a level here and nowhere else by default: the grid is read for the next
+/// price that may matter, and a price the market was thrown back from once is one. Lines are kept
+/// nearest first, so such a level is not outranked by an older one farther away. A line price has
+/// closed beyond is gone at once: the grid is about the next price to be met, and a broken line a
+/// coin happens to stand on is not one.
+pub(super) fn level_rows() -> Vec<AutoFigureRow> {
+    let levels = AutoFigureRow {
+        tf: TfSource::Auto,
+        caption: LineCaption {
+            show: CaptionShow::OnHover,
+            ..LineCaption::default()
+        },
+        ..AutoFigureRow::new(DetectorParams::Swing(SwingParams {
+            lookback_bars: LEVEL_TAB_LOOKBACK,
+            tolerance_unit: ToleranceUnit::Pct,
+            tolerance_pct: LEVEL_TAB_TOLERANCE_PCT,
+            keep_spikes: true,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        }))
+    };
+    let mut trends = AutoFigurePreset::TrendLines.row();
+    trends.detector = RowDetector::Known(DetectorParams::Trend(TrendParams {
+        lookback_bars: LEVEL_TAB_LOOKBACK,
+        tolerance_unit: ToleranceUnit::Atr,
+        broken: BrokenPolicy::Remove,
+        ..TrendParams::default()
+    }));
+    vec![levels, trends, AutoFigurePreset::Extremes24h.row()]
 }
 
 /// A palette colour as the `0xRRGGBB` a [`LabelColor::Fixed`] holds.

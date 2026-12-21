@@ -1,6 +1,5 @@
 //! Immutable market rows and compact identities prepared away from the UI thread.
 
-use super::auto_figures::AUTO_FIGURES_KEY;
 use super::grouped::{Aggregate, LevSummary, MemberAcct, aggregate, chart_core, group_slots};
 use super::table::{Entry, sort_indices};
 use moon_core::feed::ExchangeId;
@@ -148,7 +147,6 @@ impl FilterMatches {
     fn admits(
         &mut self,
         row: &SelectionRow,
-        entry: &Entry,
         text_matches: &[bool],
         query: &super::view::CoinQuery,
         min_vol: f64,
@@ -159,7 +157,7 @@ impl FilterMatches {
         if !market || (!volume && self.without_volume) {
             return false;
         }
-        let without_volume = query.admits_listing(row.listing) && query.admits_scan(entry);
+        let without_volume = query.admits_listing(row.listing);
         self.without_volume |= without_volume;
         without_volume && volume
     }
@@ -236,11 +234,9 @@ impl Prepared {
             .collect();
         let mut sorted_groups: Vec<_> =
             market_groups.iter().map(|group| group.members[0]).collect();
-        if sort_key != AUTO_FIGURES_KEY {
-            sort_group_leads(&entries, &mut sorted_groups, sort_key, sort_desc, |lead| {
-                &market_groups[group_of[lead] as usize]
-            });
-        }
+        sort_group_leads(&entries, &mut sorted_groups, sort_key, sort_desc, |lead| {
+            &market_groups[group_of[lead] as usize]
+        });
         let listing_pending = entries
             .iter()
             .any(|entry| entry.row.listing == moon_core::market::listing::Listing::Pending);
@@ -267,9 +263,8 @@ impl Prepared {
     /// Whether the Listed list ALONE hides a row whose answer is still on its way.
     ///
     /// What lets an empty table say "Listed is still being collected" and mean it: the row is on
-    /// a core the table shows, passes the Market box, the Vol. minimum and the auto-figures
-    /// filter, is waiting, and is
-    /// kept out by nothing but the ticks. A table emptied by a text that matches nothing, or by a
+    /// a core the table shows, passes the Market box and the Vol. minimum, is waiting, and is kept
+    /// out by nothing but the ticks. A table emptied by a text that matches nothing, or by a
     /// selection that admits waiting rows and found none, is simply empty.
     ///
     /// Args:
@@ -343,10 +338,7 @@ impl Prepared {
             .iter()
             .flat_map(|(_, members)| members.iter().map(|&(_, core)| core))
             .collect();
-        // The auto-figures column sorts by the latest press's answers, which a publication prepared
-        // in the background never sees: it is sorted here, on every pass, and never from the cache.
         let cached_sort = key == self.sort_key
-            && key != AUTO_FIGURES_KEY
             && desc == self.sort_desc
             && core_order.windows(2).all(|pair| pair[0] < pair[1]);
         let mut total = vec![false; self.markets];
@@ -358,7 +350,7 @@ impl Prepared {
         let mut admit = |index: usize| {
             let row = &self.slots[index];
             total[row.market] = true;
-            if filters.admits(row, &self.entries[index], &text_matches, coin, min_vol) {
+            if filters.admits(row, &text_matches, coin, min_vol) {
                 shown[row.market] = true;
                 cores_shown[row.core] = true;
                 indices.push(index);
@@ -376,11 +368,7 @@ impl Prepared {
                     admit(index);
                 }
             }
-            if key == AUTO_FIGURES_KEY {
-                coin.sort_by_scan(&self.entries, &mut indices, desc);
-            } else {
-                sort_indices(&self.entries, &mut indices, key, desc);
-            }
+            sort_indices(&self.entries, &mut indices, key, desc);
         }
         Selection {
             rows: indices
@@ -439,9 +427,7 @@ impl Prepared {
     /// Build a replacement without holding the cache lock on the published rows.
     pub(super) fn prepare_partial_groups(&self, ranks: Vec<Option<usize>>) -> PartialGroups {
         let mut scope = self.build_partial_groups(ranks);
-        if self.sort_key != AUTO_FIGURES_KEY {
-            scope.sort(self, &self.sort_key, self.sort_desc);
-        }
+        scope.sort(self, &self.sort_key, self.sort_desc);
         scope
     }
 
@@ -509,10 +495,9 @@ impl Prepared {
             };
         }
         let all_visible = allowed == self.cores.len();
-        let scan_sort = key == AUTO_FIGURES_KEY;
-        let cached_sort = !scan_sort && key == self.sort_key && desc == self.sort_desc;
+        let cached_sort = key == self.sort_key && desc == self.sort_desc;
         let mut partial_cache = (!all_visible).then(|| self.partial_group_cache(ranks));
-        if !scan_sort && let Some(cache) = partial_cache.as_mut() {
+        if let Some(cache) = partial_cache.as_mut() {
             cache
                 .as_mut()
                 .expect("partial groups cached")
@@ -521,18 +506,9 @@ impl Prepared {
         let scope = partial_cache
             .as_ref()
             .map(|cache| cache.as_ref().expect("partial groups cached"));
-        let unsorted_leads;
+        let unsorted_leads: Vec<usize>;
         let (leads, already_sorted) = match scope {
-            Some(scope) if !scan_sort => (scope.sorted_leads.as_slice(), true),
-            Some(scope) => {
-                unsorted_leads = scope
-                    .groups
-                    .iter()
-                    .flatten()
-                    .map(|group| group.members[0])
-                    .collect::<Vec<_>>();
-                (unsorted_leads.as_slice(), false)
-            }
+            Some(scope) => (scope.sorted_leads.as_slice(), true),
             None if cached_sort => (self.sorted_groups.as_slice(), true),
             None => {
                 unsorted_leads = self
@@ -561,12 +537,10 @@ impl Prepared {
             .copied()
             .filter(|&lead| {
                 let row = &self.slots[lead];
-                filters.admits(row, &self.entries[lead], &text_matches, coin, min_vol)
+                filters.admits(row, &text_matches, coin, min_vol)
             })
             .collect();
-        if scan_sort {
-            coin.sort_by_scan(&self.entries, &mut filtered, desc);
-        } else if !already_sorted {
+        if !already_sorted {
             sort_group_leads(&self.entries, &mut filtered, key, desc, group_for);
         }
         let rows = filtered
@@ -669,11 +643,10 @@ fn leverage_order(lev: LevSummary) -> (i32, i32) {
     }
 }
 
-/// Whether a row passes the Market box, the Vol. minimum and the auto-figures filter: every row
-/// filter but the Listed list, which its two callers ask about separately.
+/// Whether a row passes the Market box and the Vol. minimum: every row filter but the Listed list,
+/// which its caller asks about separately.
 fn passes_text_and_volume(entry: &Entry, coin: &super::view::CoinQuery, min_vol: f64) -> bool {
-    coin.admits_scan(entry)
-        && (coin.is_empty() || super::view::matches_coin_filter(entry, coin))
+    (coin.is_empty() || super::view::matches_coin_filter(entry, coin))
         && !(min_vol > 0.0 && entry.row.vol_24h < min_vol)
         && !(min_vol > 0.0 && entry.row.vol_24h.is_nan())
 }

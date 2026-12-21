@@ -25,6 +25,9 @@ screener.empty_no_data: "Chưa nhận được dữ liệu thị trường"
 # A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Không có dòng nào khớp với bộ lọc hiện tại"
+# The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
+# is `screener.all_cores`, the selector's first row.
+screener.empty_cores_away: "Các core đã đánh dấu hiện chưa kết nối hoặc đang bị ẩn. Hãy chọn core khác bên dưới hoặc “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -50,23 +53,7 @@ screener.listed_short_futures_only: "HĐ"
 screener.default_view: "Chế độ xem mặc định"
 screener.rows_per_core: "Mỗi lõi một dòng"
 screener.remember_selection: "Ghi nhớ lựa chọn"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Tiếp cận ≤"
-screener.af_calculate: "Tính"
-screener.af_progress: "Đang tính %{done} / %{total}"
-screener.af_calculate_tip: "Tìm hình tự động trên mọi thị trường của Screener từ bộ nhớ đệm nến 5 phút cục bộ, theo các dòng của bộ Main"
-screener.af_restart_tip: "Đang tính — nhấn để bắt đầu lại"
-screener.af_no_rows_tip: "Bộ hình tự động của Main không có dòng nào được bật"
-screener.af_nothing: "không có gì"
-screener.af_short: "ít lịch sử"
-screener.af_no_cache: "không có bộ đệm"
-screener.af_unread: "chưa đọc được bộ đệm"
-screener.af_stale: "bộ nhớ đệm chậm %{age}"
-screener.af_press_calculate: "Nhấn «Tính» để lọc coin theo hình tự động"
-screener.af_running: "Đang tính hình tự động…"
+screener.remember_selection_tip: "Bộ lọc của thẻ “%{tab}” trở lại khi mở lại Bộ lọc và sau khi khởi động lại terminal: core, Type, Listed, coin và khối lượng"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -74,3 +61,44 @@ screener.copy_coins_on_screen: "Sao chép coin trên màn hình"
 screener.copy_coins_through_row: "Sao chép coin đến dòng này"
 screener.coins_copied: "Đã sao chép %{n} coin"
 screener.d72h_compact_tip: "Dữ liệu từ lõi Compact: lõi chỉ giữ khoảng 25 giờ nến, nên đây là biến động trong khoảng 25 giờ, không phải 72"
+# The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
+screener.tab.coin: "Coin"
+screener.tab.level: "Mức giá"
+screener.level.exchange: "Sàn"
+screener.level.all_exchanges: "Tất cả"
+screener.level.exchange_away: "chưa kết nối"
+screener.level.sort: "Sắp xếp"
+screener.level.sort_level: "Gần mức giá"
+screener.level.sort_volume: "Khối lượng 24h"
+screener.level.sort_range_24h: "Biên độ 24h"
+screener.level.sort_range_1h: "Biên độ 1h"
+# The list's events are named by `auto_figures.event.*`.
+screener.level.event: "Sự kiện"
+screener.level.any_event: "bất kỳ"
+screener.level.event_nowhere: "Hiện không coin nào trong số được chọn lọc có “%{event}”. Sự kiện hiện trên các nến đã đóng, việc tìm chạy mỗi phút một lần"
+screener.level.event_no_history: "Chưa có gì để tìm “%{event}”: các coin còn ít lịch sử ở khung thời gian đã chọn. Lịch sử tích lũy dần khi terminal chạy"
+screener.level.event_no_rows: "“%{event}” không có gì để tìm theo: không dòng hình tự động nào có dấu %{mark}"
+screener.level.event_no_kind: "Vùng nén không có gì để tìm theo: trong các hình tự động không có dòng “%{row}” mang dấu %{mark}. Có thể thêm bằng nút hình tự động ở trên"
+screener.level.min_volume: "KL tối thiểu 24h"
+screener.level.any_volume: "bất kỳ"
+screener.level.most_volatile: "Biến động nhất"
+screener.level.most_volatile_tip: "Chọn trong bao nhiêu coin biến động mạnh nhất 24 giờ. 0 — tất cả"
+screener.level.scanning: "Đang tìm coin gần các mức giá…"
+screener.level.nothing: "Không có coin nào khớp với sàn và khối lượng đã chọn ở trên"
+screener.level.no_rows: "“Gần mức giá” không có gì để tìm theo: không dòng hình tự động nào có dấu %{mark}. Coin được xếp theo khối lượng"
+screener.level.no_exchanges: "Chưa có sàn nào được kết nối"
+screener.level.no_candles: "Chưa có nến"
+screener.level.grid: "Lưới"
+screener.level.volume_bars: "Cột khối lượng"
+screener.level.figures: "Hình tự động: các đường dùng để chọn coin"
+screener.level.change_tip: "Thay đổi giá trong 24 giờ"
+screener.level.distance_tip: "Đến mức gần nhất: theo phần trăm giá và theo ATR, biên độ trung bình của một nến"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Cài đặt bộ lọc"
+screener.open.title: "Nhấp vào coin sẽ mở"
+screener.open.coin: "Chỉ coin này"
+screener.open.pair: "Futures và spot của coin trên cùng sàn"
+screener.open.all: "Coin trên mọi sàn đã kết nối"
+screener.open.ticked: "Coin trên các sàn đã đánh dấu"
+screener.open.no_exchanges: "Chưa có sàn nào được kết nối"

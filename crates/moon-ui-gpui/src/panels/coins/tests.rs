@@ -75,8 +75,8 @@ fn chooser_cannot_empty_the_table_or_keep_an_invisible_sort() {
     assert!(!facts::needs_member_rows(&visible));
     facts::choose_columns(&mut visible, ColumnChoice::All);
     assert!(facts::needs_member_rows(&visible));
-    assert_eq!(visible.len(), table::market_columns().count());
-    assert!(table::market_columns().all(|c| visible.contains(c.0)));
+    assert_eq!(visible.len(), table::COLS.len());
+    assert!(table::COLS.iter().all(|c| visible.contains(c.0)));
     for key in ["hvol", "vol5m", "d1h", "d15m", "funding", "orders"] {
         assert!(visible.contains(key));
     }
@@ -268,7 +268,7 @@ impl Render for TableProbe {
         let visible = facts::visible_columns(None);
         let defs: Vec<_> = facts::columns().filter(|c| visible.contains(c.0)).collect();
         let columns: Vec<_> = defs.iter().map(|def| super::column_def(def)).collect();
-        let style = table::RowStyle::coins(cx);
+        let style = table::RowStyle::new(cx, false);
         let entry = row("XALPHA", 57.0, 1_234_567.0);
         let menu = crate::screener::columns_menu(
             "coins-columns",

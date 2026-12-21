@@ -41,7 +41,7 @@
 /// data in whole sessions of the terminal or the core — hours in a row. A longer stretch is where
 /// a period's real high, low or volume can sit unseen, and the level drawn without it would be
 /// wrong with confidence.
-pub const MAX_GAP_MS: f64 = 3_600_000.0;
+pub const MAX_GAP_MS: f64 = moon_core::market::mini_bars::QUIET_MS as f64;
 
 /// Whether a bar opening at `t_open_ms` is the first bar of a period starting at `start`: it opens
 /// at or after the start and within one bar length (`tf`) of it.

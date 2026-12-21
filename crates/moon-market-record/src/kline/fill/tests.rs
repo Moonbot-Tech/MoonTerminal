@@ -1,8 +1,15 @@
 use std::time::{Duration, Instant};
 
-use super::{FillMemo, FillState, FillWindow, RECENT_5M_DAYS, clamp_to_depth, holes_in, plan_fill};
+use std::sync::mpsc::{Receiver, channel};
+
+use super::{
+    FillMemo, FillState, FillWindow, Job, KlineFill, MAX_ATTEMPTS, MAX_QUEUED, RECENT_5M_DAYS,
+    Settle, clamp_to_depth, holes_in, plan_fill,
+};
 use crate::candles::ChartCandle;
 use crate::fetch::venue_caps::KlineRoute;
+use crate::kline::cache::KlineCache;
+use crate::venue::{Venue, venue};
 
 const MIN: i64 = 60_000;
 const DAY: i64 = 86_400_000;
@@ -183,4 +190,135 @@ fn in_flight_follows_each_key_to_its_last_settle() {
     assert!(!state.in_flight.contains_key(&mine));
     assert!(state.in_flight.contains_key(&other));
     assert_eq!(state.queued, 1);
+}
+
+/// The service with its worker replaced by the test, which receives the jobs and settles them.
+struct Bench {
+    service: KlineFill,
+    jobs: Receiver<Job>,
+    cache: KlineCache,
+    window: FillWindow,
+}
+
+const BTC: &str = "BTCUSDT";
+
+impl Bench {
+    fn new() -> Self {
+        let (tx, jobs) = channel();
+        let service = KlineFill {
+            state: Default::default(),
+            landed_any: Default::default(),
+            tx: Default::default(),
+        };
+        assert!(service.tx.set(Some(tx)).is_ok());
+        let hour = 60 * MIN;
+        let now = crate::clock::now_unix_ms_i64().div_euclid(hour) * hour;
+        Self {
+            service,
+            jobs,
+            cache: KlineCache::stalled_for_tests().0,
+            window: FillWindow {
+                kind_min: 60,
+                from_ms: now - 240 * hour,
+                to_ms: now,
+                min_ms: 2 * hour,
+            },
+        }
+    }
+
+    fn venue() -> Venue {
+        venue(4).expect("Binance Futures")
+    }
+
+    /// Hand the window of `market` over, as a cell does on every read until it is settled: how many
+    /// requests that queued, and whether it is settled.
+    fn ask(&self, market: &str) -> (usize, bool) {
+        let (key, venue) = ("4:00000000", Self::venue());
+        let queued = self
+            .service
+            .request(&self.cache, key, venue, market, self.window);
+        (
+            queued,
+            self.service.settled(key, venue, market, self.window),
+        )
+    }
+
+    /// Let the worker settle the next job.
+    fn settle(&self, settle: Settle) {
+        let job = self.jobs.try_recv().expect("a job");
+        self.service.settle(&job, settle);
+    }
+
+    /// The time the service waits after giving up runs out.
+    fn wait_out_the_retry(&self) {
+        let mut state = self.service.state.lock().expect("state");
+        for tried in state.memo.values_mut().flat_map(|memo| &mut memo.tried) {
+            tried.2 = tried.2.map(|_| Instant::now());
+        }
+    }
+}
+
+/// One request however often the window is handed over, open until the venue answers — and closed
+/// then for good, bars or none.
+#[test]
+fn a_window_is_settled_by_the_answer_and_asked_once() {
+    let bench = Bench::new();
+    assert_eq!(bench.ask(BTC), (1, false));
+    assert_eq!(bench.ask(BTC), (0, false), "still on its way");
+    bench.settle(Settle::Answered);
+    for _ in 0..10 {
+        assert_eq!(bench.ask(BTC), (0, true));
+    }
+    // A market the venue does not list has nothing more to say either.
+    assert_eq!(bench.ask("GONEUSDT"), (1, false));
+    bench.settle(Settle::Unlisted);
+    assert_eq!(bench.ask("GONEUSDT"), (0, true));
+}
+
+/// A window the full queue turned away is not settled, and the next hand-over queues it.
+///
+/// Breakage: a caller that takes "nothing queued" for "nothing to ask" keeps its bars without
+/// bodies until the terminal is restarted.
+#[test]
+fn a_refused_window_is_queued_when_there_is_room() {
+    let bench = Bench::new();
+    for n in 0..MAX_QUEUED {
+        assert_eq!(bench.ask(&format!("C{n}USDT")).0, 1);
+    }
+    assert_eq!(bench.ask(BTC), (0, false));
+    assert_eq!(bench.ask(BTC), (0, false));
+    bench.settle(Settle::Answered);
+    assert_eq!(bench.ask(BTC), (1, false));
+}
+
+/// A window the worker gave up on is not settled: it is queued again once the service's own wait has
+/// run out, not before, and only its unanswered part.
+#[test]
+fn a_given_up_window_is_asked_again_after_the_wait() {
+    let bench = Bench::new();
+    assert_eq!(bench.ask(BTC), (1, false));
+    let left_to = bench.window.from_ms + 100 * 60 * MIN;
+    bench.settle(Settle::GaveUp { left_to });
+    assert_eq!(bench.ask(BTC), (0, false), "the service is waiting");
+    bench.wait_out_the_retry();
+    assert_eq!(bench.ask(BTC), (1, false));
+    let job = bench.jobs.try_recv().expect("the rest");
+    assert_eq!(job.asked, (bench.window.from_ms, left_to));
+    bench.service.settle(&job, Settle::Answered);
+    assert_eq!(bench.ask(BTC), (0, true));
+    // The attempts are the worker's: a hand-over never adds one.
+    assert_eq!((job.attempt, MAX_ATTEMPTS), (0, 3));
+}
+
+/// A venue without a public route, or a window it keeps nothing of, leaves nothing to wait for.
+#[test]
+fn what_nobody_serves_is_settled() {
+    let bench = Bench::new();
+    let old = FillWindow {
+        from_ms: 0,
+        to_ms: 100 * DAY,
+        ..bench.window
+    };
+    let gate = venue(8).expect("Gate");
+    assert!(bench.service.settled("8:00000000", gate, BTC, old));
 }

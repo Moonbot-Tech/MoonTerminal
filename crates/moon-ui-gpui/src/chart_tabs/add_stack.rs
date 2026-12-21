@@ -560,6 +560,19 @@ impl AddChartStack {
         self.sync_compare(cx);
     }
 
+    /// Make `lead` the anchor and the leftmost chart, as pressing its lock does.
+    pub(super) fn lead_compare(
+        &mut self,
+        lead: (CoreId, String),
+        orderbook_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(at) = self.charts.iter().position(|entry| entry.is(&lead)) {
+            self.charts[..=at].rotate_right(1);
+        }
+        self.restore_compare(Some(lead), orderbook_only, cx);
+    }
+
     /// Synchronize comparison mode: consume lock/broom clicks (change or remove the anchor, move it
     /// left, or toggle order-book-only), then impose the shared Y window and flags on panels.
     /// Comparison is disabled in vertical orientation.

@@ -43,6 +43,9 @@ pub(super) struct CfgRead {
     opacity: Option<f32>,
     #[serde(default, deserialize_with = "de_lenient")]
     modifier_only: Option<bool>,
+    /// Main's list only, see [`AutoFiguresCfg::read_main`].
+    #[serde(default, deserialize_with = "de_lenient")]
+    level_rows_added: Option<bool>,
 }
 
 /// The configuration as WRITTEN.
@@ -59,6 +62,9 @@ pub(super) struct CfgWrite {
     /// Written only when OFF; absent reads as on, so a profile follows the shipped behaviour.
     #[serde(skip_serializing_if = "Option::is_none")]
     modifier_only: Option<bool>,
+    /// Written with Main's list only, see [`AutoFiguresCfg::read_main`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level_rows_added: Option<bool>,
     /// Written only when it is not the shipped set.
     #[serde(skip_serializing_if = "Option::is_none")]
     rows: Option<Vec<RowWire>>,
@@ -93,13 +99,58 @@ impl From<CfgRead> for AutoFiguresCfg {
 
 impl From<AutoFiguresCfg> for CfgWrite {
     fn from(cfg: AutoFiguresCfg) -> Self {
+        Self::over(cfg, &AutoFiguresCfg::shipped().rows)
+    }
+}
+
+impl CfgWrite {
+    /// `cfg` as written, its rows left out while they are the `shipped` ones.
+    fn over(cfg: AutoFiguresCfg, shipped: &[AutoFigureRow]) -> Self {
         Self {
             enabled: (!cfg.enabled).then_some(false),
             opacity: (cfg.opacity != AF_OPACITY_DEFAULT).then_some(cfg.opacity),
             modifier_only: (!cfg.modifier_only).then_some(false),
-            rows: (cfg.rows != presets::shipped_rows(&AutoFigurePreset::DEFAULT_SET))
-                .then(|| cfg.rows.into_iter().map(RowWire::from).collect()),
+            level_rows_added: None,
+            rows: (cfg.rows != shipped).then(|| cfg.rows.into_iter().map(RowWire::from).collect()),
         }
+    }
+}
+
+impl AutoFiguresCfg {
+    /// Read Main's list, which also holds the rows the Screener's Levels tab picks coins by.
+    ///
+    /// A list saved before the tab existed gets the tab's shipped rows here, off the chart. The
+    /// `level_rows_added` key says they were put in once, so a row the user removes later stays
+    /// removed; an older build drops the key with everything else it does not know, and the rows it
+    /// leaves behind are found and marked again rather than added twice (`picking`).
+    ///
+    /// Not a table at all reads as the shipped list, and never costs the rest of the layout.
+    pub(in crate::config) fn read_main<'de, D>(d: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let Some(wire) = de_lenient::<D, CfgRead>(d)? else {
+            return Ok(Self::shipped_main());
+        };
+        // Absent rows are the shipped ones, whichever build left them out.
+        let complete = wire.level_rows_added == Some(true) && wire.rows.is_some();
+        let mut cfg = Self::from(wire);
+        if !complete {
+            cfg.add_level_rows();
+        }
+        Ok(cfg)
+    }
+
+    /// Write Main's list, the counterpart of [`Self::read_main`].
+    pub(in crate::config) fn write_main<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let wire = CfgWrite {
+            level_rows_added: Some(true),
+            ..CfgWrite::over(self.clone(), &Self::shipped_main().rows)
+        };
+        wire.serialize(s)
     }
 }
 
@@ -130,6 +181,13 @@ pub(super) struct RowWire {
         deserialize_with = "de_lenient"
     )]
     visible: Option<bool>,
+    /// Written only when set.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_lenient"
+    )]
+    picks_coins: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -176,6 +234,7 @@ impl From<AutoFigureRow> for RowWire {
             name: changed(row.name, String::new()),
             preset: row.preset,
             visible: changed(row.visible, true),
+            picks_coins: changed(row.picks_coins, false),
             tf: changed(row.tf, TfSource::default()),
             take: changed(row.take, Take::default()).map(TakeWire::from),
             events: changed(row.events, EventMarks::default()).map(EventsWire::from),
@@ -200,6 +259,7 @@ impl TryFrom<Value> for AutoFigureRow {
             name: wire.name.unwrap_or_default(),
             preset: wire.preset,
             visible: wire.visible.unwrap_or(true),
+            picks_coins: wire.picks_coins.unwrap_or(false),
             detector,
             tf: wire.tf.unwrap_or_default(),
             take: wire.take.map(Take::from).unwrap_or_default(),

@@ -311,7 +311,7 @@ impl CoinsPanel {
 
 /// Keep compact captions on the narrow dock, with the Screener's exact labels on hover.
 fn column_def(def: &table::ColDef) -> MoonDataTableColumn {
-    let title = table::column_label(def.0, def.1);
+    let title = SharedString::from(def.1);
     let compact = match def.0 {
         "coin" => t!("dock.coins.coin").to_string(),
         "d3h" => t!("dock.coins.d3h").to_string(),
@@ -432,7 +432,8 @@ impl Render for CoinsPanel {
                 let click_order = order.clone();
                 let columns: Rc<Vec<_>> = Rc::new(self.columns().collect());
                 let row_columns = columns.clone();
-                let style = table::RowStyle::coins(cx);
+                // Exchange captions without logos: this panel loads none.
+                let style = table::RowStyle::new(cx, false);
                 crate::panels::common::data_table_host(
                     "coins-table-host",
                     rows.is_empty(),

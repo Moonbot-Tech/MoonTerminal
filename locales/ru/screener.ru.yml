@@ -25,6 +25,9 @@ screener.empty_no_data: "Рыночные данные ещё не получе�
 # A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Под выбранные фильтры нет строк"
+# The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
+# is `screener.all_cores`, the selector's first row.
+screener.empty_cores_away: "Отмеченные ядра сейчас не подключены или скрыты. Отметьте внизу другие или «%{all}»"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -50,23 +53,7 @@ screener.listed_short_futures_only: "Фьюч"
 screener.default_view: "Вид по умолчанию"
 screener.rows_per_core: "Строка на каждое ядро"
 screener.remember_selection: "Запоминать выбор"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Подход ≤"
-screener.af_calculate: "Рассчитать"
-screener.af_progress: "Расчёт %{done} / %{total}"
-screener.af_calculate_tip: "Найти автофигуры на всех рынках скринера по локальному кэшу 5-минутных свечей, строками набора Main"
-screener.af_restart_tip: "Идёт расчёт — нажмите, чтобы начать заново"
-screener.af_no_rows_tip: "В наборе автофигур Main нет включённых строк"
-screener.af_nothing: "ничего"
-screener.af_short: "мало истории"
-screener.af_no_cache: "нет кэша"
-screener.af_unread: "кэш не прочитан"
-screener.af_stale: "кэш отстаёт %{age}"
-screener.af_press_calculate: "Нажмите «Рассчитать», чтобы отобрать монеты по автофигурам"
-screener.af_running: "Идёт расчёт автофигур…"
+screener.remember_selection_tip: "Фильтры вкладки «%{tab}» вернутся, когда Скринер откроется снова, и после перезапуска терминала: ядра, Type, Listed, монета и объём"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -74,3 +61,44 @@ screener.copy_coins_on_screen: "Копировать монеты на экра�
 screener.copy_coins_through_row: "Копировать монеты до этой строки"
 screener.coins_copied: "Скопировано монет: %{n}"
 screener.d72h_compact_tip: "Данные с Compact-ядра: оно хранит около 25 ч свечей, поэтому здесь движение примерно за 25 ч, а не за 72"
+# The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
+screener.tab.coin: "Монеты"
+screener.tab.level: "Уровни"
+screener.level.exchange: "Биржа"
+screener.level.all_exchanges: "Все"
+screener.level.exchange_away: "не подключена"
+screener.level.sort: "Сортировка"
+screener.level.sort_level: "У уровня"
+screener.level.sort_volume: "Объём 24ч"
+screener.level.sort_range_24h: "Размах 24ч"
+screener.level.sort_range_1h: "Размах 1ч"
+# The list's events are named by `auto_figures.event.*`.
+screener.level.event: "Событие"
+screener.level.any_event: "любое"
+screener.level.event_nowhere: "Сейчас события «%{event}» нет ни у одной монеты из отбора. События видны по закрытым барам, поиск идёт раз в минуту"
+screener.level.event_no_history: "Искать «%{event}» пока не в чем: у монет мало истории на выбранном таймфрейме. Она копится, пока терминал работает"
+screener.level.event_no_rows: "«%{event}» искать не по чему: ни у одной строки автофигур нет отметки %{mark}"
+screener.level.event_no_kind: "Поджим искать не по чему: среди автофигур нет строки «%{row}» с отметкой %{mark}. Её можно добавить кнопкой автофигур выше"
+screener.level.min_volume: "Мин. объём 24ч"
+screener.level.any_volume: "любой"
+screener.level.most_volatile: "Самые волатильные"
+screener.level.most_volatile_tip: "Сколько самых волатильных за 24 часа монет брать в отбор. 0 — все"
+screener.level.scanning: "Ищем монеты у уровней…"
+screener.level.nothing: "Под выбранные биржу и объём не подходит ни одна монета"
+screener.level.no_rows: "«У уровня» подбирать не по чему: ни у одной строки автофигур нет отметки %{mark}. Монеты идут по объёму"
+screener.level.no_exchanges: "Биржи ещё не подключены"
+screener.level.no_candles: "Свечей пока нет"
+screener.level.grid: "Сетка"
+screener.level.volume_bars: "Бары объёма"
+screener.level.figures: "Автофигуры: линии, по которым подбираются монеты"
+screener.level.change_tip: "Изменение цены за 24 часа"
+screener.level.distance_tip: "До ближайшего уровня: в процентах цены и в ATR, средних размахах бара"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Настройки скринера"
+screener.open.title: "Клик по монете открывает"
+screener.open.coin: "Только эту монету"
+screener.open.pair: "Её фьючерс и спот на этой же бирже"
+screener.open.all: "Монету на всех подключённых биржах"
+screener.open.ticked: "Монету на отмеченных биржах"
+screener.open.no_exchanges: "Биржи ещё не подключены"

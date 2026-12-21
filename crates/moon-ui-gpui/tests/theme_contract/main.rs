@@ -28,6 +28,7 @@ mod mini_app;
 mod naming;
 mod platform_dependencies;
 mod report;
+mod screener;
 mod settings_collapse;
 mod settings_preview;
 mod shared_config;

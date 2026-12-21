@@ -25,6 +25,9 @@ screener.empty_no_data: "Ainda não há dados de mercado"
 # A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Nenhuma linha corresponde aos filtros atuais"
+# The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
+# is `screener.all_cores`, the selector's first row.
+screener.empty_cores_away: "Os núcleos marcados não estão conectados ou estão ocultos. Marque outros abaixo ou “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -50,23 +53,7 @@ screener.listed_short_futures_only: "Fut."
 screener.default_view: "Vista padrão"
 screener.rows_per_core: "Uma linha por núcleo"
 screener.remember_selection: "Lembrar a seleção"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Aproximação ≤"
-screener.af_calculate: "Calcular"
-screener.af_progress: "Calculando %{done} / %{total}"
-screener.af_calculate_tip: "Encontrar figuras automáticas em todos os mercados do Screener pelo cache local de velas de 5 minutos, com as linhas do conjunto Main"
-screener.af_restart_tip: "Calculando — pressione para recomeçar"
-screener.af_no_rows_tip: "O conjunto de figuras automáticas do Main não tem linhas ativadas"
-screener.af_nothing: "nada"
-screener.af_short: "pouco histórico"
-screener.af_no_cache: "sem cache"
-screener.af_unread: "cache não lido"
-screener.af_stale: "cache atrasado %{age}"
-screener.af_press_calculate: "Pressione «Calcular» para escolher moedas por figuras automáticas"
-screener.af_running: "Calculando figuras automáticas…"
+screener.remember_selection_tip: "Os filtros da aba “%{tab}” voltam quando o Screener abre de novo e depois que o terminal reinicia: núcleos, Type, Listed, moeda e volume"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -74,3 +61,44 @@ screener.copy_coins_on_screen: "Copiar moedas na tela"
 screener.copy_coins_through_row: "Copiar moedas até esta linha"
 screener.coins_copied: "Moedas copiadas: %{n}"
 screener.d72h_compact_tip: "Dados de um núcleo Compact: ele guarda cerca de 25 h de velas, então aqui é o movimento de cerca de 25 h, não de 72"
+# The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
+screener.tab.coin: "Moedas"
+screener.tab.level: "Níveis"
+screener.level.exchange: "Corretora"
+screener.level.all_exchanges: "Todas"
+screener.level.exchange_away: "não conectada"
+screener.level.sort: "Ordem"
+screener.level.sort_level: "Perto de um nível"
+screener.level.sort_volume: "Volume 24h"
+screener.level.sort_range_24h: "Amplitude 24h"
+screener.level.sort_range_1h: "Amplitude 1h"
+# The list's events are named by `auto_figures.event.*`.
+screener.level.event: "Evento"
+screener.level.any_event: "qualquer"
+screener.level.event_nowhere: "Nenhuma das moedas entre as quais se escolhe mostra “%{event}” agora. Os eventos aparecem em barras fechadas, e a busca roda uma vez por minuto"
+screener.level.event_no_history: "Ainda não há onde procurar “%{event}”: as moedas têm pouco histórico no timeframe escolhido. Ele se acumula enquanto o terminal funciona"
+screener.level.event_no_rows: "“%{event}” não tem pelo que buscar: nenhuma linha de figuras automáticas tem a marca %{mark}"
+screener.level.event_no_kind: "A compressão não tem pelo que buscar: entre as figuras automáticas não há uma linha “%{row}” com a marca %{mark}. Dá para adicioná-la pelo botão de figuras automáticas acima"
+screener.level.min_volume: "Volume mín. 24h"
+screener.level.any_volume: "qualquer"
+screener.level.most_volatile: "Mais voláteis"
+screener.level.most_volatile_tip: "Entre quantas das moedas mais voláteis em 24 horas escolher. 0 — todas"
+screener.level.scanning: "Procurando moedas perto dos seus níveis…"
+screener.level.nothing: "Nenhuma moeda atende à corretora e ao volume escolhidos acima"
+screener.level.no_rows: "“Perto de um nível” não tem pelo que buscar: nenhuma linha de figuras automáticas tem a marca %{mark}. As moedas seguem o volume"
+screener.level.no_exchanges: "Nenhuma corretora conectada ainda"
+screener.level.no_candles: "Ainda não há velas"
+screener.level.grid: "Grade"
+screener.level.volume_bars: "Barras de volume"
+screener.level.figures: "Figuras automáticas: as linhas pelas quais as moedas são escolhidas"
+screener.level.change_tip: "Variação do preço em 24 horas"
+screener.level.distance_tip: "Até o nível mais próximo: em porcentagem do preço e em ATR, a amplitude média de uma barra"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Configurações do Screener"
+screener.open.title: "Um clique numa moeda abre"
+screener.open.coin: "Somente esta moeda"
+screener.open.pair: "Os futuros e o spot dela na mesma corretora"
+screener.open.all: "A moeda em todas as corretoras conectadas"
+screener.open.ticked: "A moeda nas corretoras marcadas"
+screener.open.no_exchanges: "Nenhuma corretora conectada ainda"

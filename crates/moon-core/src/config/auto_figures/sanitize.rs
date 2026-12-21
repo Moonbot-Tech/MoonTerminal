@@ -17,7 +17,10 @@ use super::{
 
 /// Most rows one configuration keeps. Every visible row is a detector run, so an unbounded list —
 /// only reachable by hand-editing — is a per-candle cost nobody chose.
-pub const AF_ROWS_MAX: usize = 64;
+///
+/// The three over 64 are room for the Levels tab's rows: a list saved when 64 was the most is
+/// joined by all of them.
+pub const AF_ROWS_MAX: usize = 64 + 3;
 /// Longest row name kept, in characters; the same ceiling as a caption row's name.
 pub const AF_ROW_NAME_MAX: usize = crate::config::chart_labels::LABEL_ROW_NAME_MAX;
 /// Most lines a row keeps (per side when the side is `Both`). Past this a chart is a grid.
@@ -215,10 +218,13 @@ fn sanitize_trend(p: &mut TrendParams) {
     sanitize_broken(&mut p.broken);
 }
 
-/// The level half as a swing, plus the sloped half's touches and both distances.
+/// The level half as a swing, plus the sloped half's touches and both distances. Lone spikes are a
+/// level row's option: the squeeze editor does not offer it, so a hand-edited one is switched off
+/// rather than left acting where nobody can see it.
 fn sanitize_squeeze(p: &mut SqueezeParams) {
     let d = SqueezeParams::default();
     sanitize_swing(&mut p.level);
+    p.level.keep_spikes = false;
     p.min_trend_touches = p.min_trend_touches.clamp(2, AF_TOUCHES_MAX);
     p.trend_tolerance_pct = pct(
         p.trend_tolerance_pct,

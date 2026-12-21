@@ -2,6 +2,7 @@
 //! persistence, restoration, and focus-based gating of order-book subscriptions.
 //! Extracted from `mod.rs`.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::*;
@@ -14,6 +15,7 @@ use super::{AddChartStack, CUSTOM_NUM_BASE, ChartTabs, Tab, coin_search};
 use crate::Backend;
 use crate::persistence::chart_persist::{StackLayoutMode, StackOrientation};
 use moon_core::config::ChartBucket;
+use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
 impl ChartTabs {
@@ -446,21 +448,136 @@ impl ChartTabs {
         // If a tab already has this coin's name, switch to it. Compared through the shared match
         // key so a tab saved under an older spelling still counts as the same coin instead of
         // silently gaining a duplicate.
-        let key = moon_core::symbol::coin_match_key(&label);
-        if let Some((n, b)) = self
-            .custom
-            .iter()
-            .find(|(n, _, _)| moon_core::symbol::coin_match_key(&self.custom_label(*n)) == key)
-            .map(|(n, b, _)| (*n, b.clone()))
-        {
-            self.active = Tab::Custom(n, b);
-            self.sync_active_scale(cx);
-            self.sync_inactive_chart_visibility(cx);
-            self.refresh_orderbook_gates(cx);
-            self.sync_main_chart_target(cx);
-            cx.notify();
+        let open = self
+            .tabs_named(&label)
+            .next()
+            .map(|(n, b, _)| (*n, b.clone()));
+        if let Some((n, b)) = open {
+            self.show_custom_tab(n, b, cx);
             return;
         }
+        let coins = self.coins_across_exchanges(core, &market, None, cx);
+        self.create_compare_tab(label, coins, (core, market), true, cx);
+    }
+
+    /// Open a coin on the exchanges a Screener click's setting names, the clicked chart first.
+    ///
+    /// The same tab [`Self::open_compare_tab`] builds, with two differences that follow from the
+    /// click naming WHAT to open rather than just a coin:
+    ///
+    /// - nothing left but the clicked chart — the coin trades on no other of those exchanges, or
+    ///   their cores are outside this group — opens it on Main, as a plain click does;
+    /// - a tab already open for the coin is brought to exactly these charts. It may have been
+    ///   built before the setting was changed, and showing it as it stands would answer the click
+    ///   with the old choice. A tab that merely bears the coin's name and holds other coins is the
+    ///   reader's own set: it is neither shown nor touched, and a tab of its own is opened.
+    ///
+    /// Args:
+    ///     core: Core of the clicked row.
+    ///     market: Its canonical market.
+    ///     exchanges: Where to look for the coin beside the clicked exchange.
+    ///     cx: ChartTabs context.
+    pub(super) fn open_on_exchanges(
+        &mut self,
+        core: CoreId,
+        market: String,
+        exchanges: &HashSet<ExchangeId>,
+        cx: &mut Context<Self>,
+    ) {
+        let coins = self.coins_across_exchanges(core, &market, Some(exchanges), cx);
+        if coins.len() < 2 {
+            self.backend
+                .update(cx, |b, _| b.open_on_main((core, market), false));
+            // Drained here, not left for the next pass of the Backend observer: this runs inside
+            // that pass, which signs off with the request already in its signature.
+            self.handle_open_request(true, cx);
+            return;
+        }
+        let anchor = (core, market);
+        let (label, open) = {
+            let ms = self.backend.read(cx).session.market_source();
+            let clicked = ms.market_label(anchor.0, &anchor.1);
+            let label = clicked.display_coin().to_string();
+            let wanted = clicked.identity();
+            let open = self
+                .tabs_named(&label)
+                .find(|(_, _, stack)| {
+                    let held = stack.read(cx).coins(cx);
+                    held.iter()
+                        .all(|(c, m)| ms.market_label(*c, m).identity() == wanted)
+                })
+                .map(|(n, b, stack)| (*n, b.clone(), stack.clone()));
+            (label, open)
+        };
+        let Some((num, bucket, stack)) = open else {
+            self.create_compare_tab(label, coins, anchor, true, cx);
+            self.reveal_after_click(cx);
+            return;
+        };
+        stack.update(cx, |s, c| {
+            // The reader's own broom choice stands while the tab is still a comparison.
+            let broom = s.compare_anchor().is_none() || s.compare_orderbook_only();
+            if !same_charts(&s.coins(c), &coins) {
+                s.close_all_panes(c);
+                for (core, market) in &coins {
+                    s.add_coin(*core, market, coin_search::MANUAL_COIN_TTL_MS, c);
+                }
+                s.pin_all(c);
+            }
+            // The clicked chart leads: hotkeys address the anchor.
+            s.lead_compare(anchor, broom, c);
+            c.notify();
+        });
+        self.show_custom_tab(num, bucket, cx);
+        self.reveal_after_click(cx);
+    }
+
+    /// Bring this group's charts forward over a Report an Auto workspace shows in their place, as a
+    /// click that opens on Main does ([`Self::handle_open_request`]).
+    fn reveal_after_click(&self, cx: &mut Context<Self>) {
+        let group = self.group.clone();
+        self.backend.update(cx, |b, bcx| {
+            b.request_chart_tabs_after_main_open(&group);
+            bcx.notify();
+        });
+    }
+
+    /// The strip's custom tabs that bear this coin's name, through the shared match key so a tab
+    /// saved under an older spelling still counts.
+    fn tabs_named(
+        &self,
+        label: &str,
+    ) -> impl Iterator<Item = &(u32, ChartBucket, Entity<AddChartStack>)> {
+        let key = moon_core::symbol::coin_match_key(label);
+        self.custom.iter().filter(move |(n, _, _)| {
+            moon_core::symbol::coin_match_key(&self.custom_label(*n)) == key
+        })
+    }
+
+    /// Make a custom tab the active one and bring everything that follows the active tab along.
+    fn show_custom_tab(&mut self, num: u32, bucket: ChartBucket, cx: &mut Context<Self>) {
+        self.active = Tab::Custom(num, bucket);
+        self.sync_active_scale(cx);
+        self.sync_inactive_chart_visibility(cx);
+        self.refresh_orderbook_gates(cx);
+        self.sync_main_chart_target(cx);
+        cx.notify();
+    }
+
+    /// The clicked chart, then the same coin on this group's other exchanges, one core each.
+    ///
+    /// Args:
+    ///     core: Core the coin was named on.
+    ///     market: Its canonical market there.
+    ///     only: The exchanges to look on beside the clicked one, or `None` for every exchange.
+    ///     cx: Application context used to read the sessions and their catalogs.
+    fn coins_across_exchanges(
+        &self,
+        core: CoreId,
+        market: &str,
+        only: Option<&HashSet<ExchangeId>>,
+        cx: &App,
+    ) -> Vec<(CoreId, String)> {
         // Collect the same COIN from other group cores, at most one core per exchange; the anchor
         // provider is already taken. Skip cores without a provider (no market snapshot), because
         // their coin availability cannot be checked.
@@ -471,45 +588,46 @@ impl ChartTabs {
         // identity is the core's own (`MarketLabel::canonic`), and the market chosen on each core
         // is the shared rule's — the perpetual over an expiry, the anchor's quote currency first,
         // which is what keeps a BTC comparison from opening ten Bybit expiries.
-        let coins: Vec<(CoreId, String)> = {
-            let b = self.backend.read(cx);
-            let ms = b.session.market_source();
-            let anchor = ms.market_label(core, &market);
-            // The identity is BOTH the query and the filter: a catalog search matches the literal
-            // text, and only `canonic` is spelled the same way on every exchange.
-            let wanted = anchor.identity();
-            // Keyed by the core the market's tape comes FROM: in a Compact-only group split
-            // between its cores every member is its own catalog provider, yet one market has one
-            // owner, so keying by `provider_of` opened the same coin once per member.
-            let mut used = std::collections::HashSet::new();
-            used.insert(ms.provider_of_market(core, &market));
-            let mut out = vec![(core, market.clone())];
-            for s in b
-                .session
-                .sessions()
-                .iter()
-                .filter(|s| s.group == self.group)
-                .filter(|s| b.core_displayed_in_group(&self.group, s.id))
+        let b = self.backend.read(cx);
+        let ms = b.session.market_source();
+        let venues = b.session.core_venues();
+        let anchor = ms.market_label(core, market);
+        // The identity is BOTH the query and the filter: a catalog search matches the literal
+        // text, and only `canonic` is spelled the same way on every exchange.
+        let wanted = anchor.identity();
+        // Keyed by the core the market's tape comes FROM: in a Compact-only group split
+        // between its cores every member is its own catalog provider, yet one market has one
+        // owner, so keying by `provider_of` opened the same coin once per member.
+        let mut used = HashSet::new();
+        used.insert(ms.provider_of_market(core, market));
+        let mut out = vec![(core, market.to_string())];
+        for s in b
+            .session
+            .sessions()
+            .iter()
+            .filter(|s| s.group == self.group)
+            .filter(|s| b.core_displayed_in_group(&self.group, s.id))
+            .filter(|s| {
+                only.is_none_or(|ids| venues.get(&s.id).is_some_and(|v| ids.contains(&v.id)))
+            })
+        {
+            if s.id == core {
+                continue;
+            }
+            if ms.provider_of(s.id).is_none() {
+                continue;
+            }
+            let labelled = ms.labelled_search(s.id, &wanted, coin_search::COIN_MATCH_LIMIT);
+            if let Some(found) =
+                moon_core::market::pick_market_for_identity(&labelled, &wanted, &anchor.quote)
             {
-                if s.id == core {
-                    continue;
-                }
-                if ms.provider_of(s.id).is_none() {
-                    continue;
-                }
-                let labelled = ms.labelled_search(s.id, &wanted, coin_search::COIN_MATCH_LIMIT);
-                if let Some(found) =
-                    moon_core::market::pick_market_for_identity(&labelled, &wanted, &anchor.quote)
-                {
-                    let source = ms.provider_of_market(s.id, found);
-                    if source.is_some() && used.insert(source) {
-                        out.push((s.id, found.to_string()));
-                    }
+                let source = ms.provider_of_market(s.id, found);
+                if source.is_some() && used.insert(source) {
+                    out.push((s.id, found.to_string()));
                 }
             }
-            out
-        };
-        self.create_compare_tab(label, coins, (core, market), true, cx);
+        }
+        out
     }
 
     /// Build the tab itself: a horizontal stack of `coins`, locked onto `anchor`.
@@ -550,18 +668,13 @@ impl ChartTabs {
         });
         self.custom.push((num, bucket.clone(), stack.clone()));
         self.custom_labels.insert(num, label.clone());
-        self.active = Tab::Custom(num, bucket.clone());
         self.persist_custom(cx, num, &bucket, &coins, &label);
         self.upsert_spec(cx, num, &bucket, move |s| {
             s.compare_anchor = Some(anchor);
             s.compare_orderbook_only = broom;
         });
         self.watch_custom_stack(num, &bucket, &stack, cx);
-        self.sync_active_scale(cx);
-        self.sync_inactive_chart_visibility(cx);
-        self.refresh_orderbook_gates(cx);
-        self.sync_main_chart_target(cx);
-        cx.notify();
+        self.show_custom_tab(num, bucket, cx);
     }
 
     /// Custom-tab label: the user-supplied name or the localized default set label.
@@ -905,6 +1018,11 @@ impl ChartTabs {
     }
 }
 
+/// Whether a tab already holds exactly the wanted charts, in any order.
+fn same_charts(open: &[(CoreId, String)], wanted: &[(CoreId, String)]) -> bool {
+    open.len() == wanted.len() && wanted.iter().all(|chart| open.contains(chart))
+}
+
 /// Coin search in the tab strip. The selected coin opens on the ACTIVE tab (Main → fullscreen
 /// chart; Add/Custom → its stack). Popup plumbing lives in [`super::common`].
 impl CoinPopupHost for ChartTabs {
@@ -939,3 +1057,6 @@ impl CoinPopupHost for ChartTabs {
         self.backend.read(cx).active_trade_core(&self.group)
     }
 }
+
+#[cfg(test)]
+mod tests;

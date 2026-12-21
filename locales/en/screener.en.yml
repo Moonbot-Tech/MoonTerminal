@@ -25,6 +25,9 @@ screener.empty_no_data: "No market data received yet"
 # A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "No rows match the current filters"
+# The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
+# is `screener.all_cores`, the selector's first row.
+screener.empty_cores_away: "The ticked cores are not connected or are hidden now. Tick others below, or “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -50,23 +53,7 @@ screener.listed_short_futures_only: "Fut"
 screener.default_view: "Default view"
 screener.rows_per_core: "One row per core"
 screener.remember_selection: "Remember selection"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Approach ≤"
-screener.af_calculate: "Calculate"
-screener.af_progress: "Calculating %{done} / %{total}"
-screener.af_calculate_tip: "Find auto figures on every Screener market from the local 5-minute candle cache, with the rows of the Main set"
-screener.af_restart_tip: "Calculating — press to start over"
-screener.af_no_rows_tip: "The Main auto-figure set has no enabled rows"
-screener.af_nothing: "nothing"
-screener.af_short: "short history"
-screener.af_no_cache: "no cache"
-screener.af_unread: "cache not read"
-screener.af_stale: "cache behind %{age}"
-screener.af_press_calculate: "Press Calculate to pick coins by auto figures"
-screener.af_running: "Calculating auto figures…"
+screener.remember_selection_tip: "The “%{tab}” tab's filters come back when the Screener opens again, and after the terminal restarts: cores, Type, Listed, coin and volume"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -74,3 +61,44 @@ screener.copy_coins_on_screen: "Copy coins on screen"
 screener.copy_coins_through_row: "Copy coins down to this row"
 screener.coins_copied: "Coins copied: %{n}"
 screener.d72h_compact_tip: "Data from a Compact core: it keeps about 25 h of candles, so this is the move over roughly 25 h, not 72"
+# The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
+screener.tab.coin: "Coins"
+screener.tab.level: "Levels"
+screener.level.exchange: "Exchange"
+screener.level.all_exchanges: "All"
+screener.level.exchange_away: "not connected"
+screener.level.sort: "Sort"
+screener.level.sort_level: "Near a level"
+screener.level.sort_volume: "24h volume"
+screener.level.sort_range_24h: "24h range"
+screener.level.sort_range_1h: "1h range"
+# The list's events are named by `auto_figures.event.*`.
+screener.level.event: "Event"
+screener.level.any_event: "any"
+screener.level.event_nowhere: "None of the coins chosen from shows “%{event}” right now. Events show on closed bars, and the search runs once a minute"
+screener.level.event_no_history: "There is nothing to look for “%{event}” in yet: the coins have too little history on the chosen timeframe. It builds up while the terminal runs"
+screener.level.event_no_rows: "“%{event}” has nothing to search by: no auto-figure row is marked %{mark}"
+screener.level.event_no_kind: "A squeeze has nothing to search by: the auto figures have no “%{row}” row marked %{mark}. The auto-figures button above can add one"
+screener.level.min_volume: "Min. 24h volume"
+screener.level.any_volume: "any"
+screener.level.most_volatile: "Most volatile"
+screener.level.most_volatile_tip: "How many of the coins most volatile over 24 hours to choose from. 0 — all"
+screener.level.scanning: "Looking for coins near their levels…"
+screener.level.nothing: "No coin matches the exchange and the volume chosen above"
+screener.level.no_rows: "“Near a level” has nothing to search by: no auto-figure row is marked %{mark}. The coins go by volume"
+screener.level.no_exchanges: "No exchange connected yet"
+screener.level.no_candles: "No candles yet"
+screener.level.grid: "Grid"
+screener.level.volume_bars: "Volume bars"
+screener.level.figures: "Auto figures: the lines coins are picked by"
+screener.level.change_tip: "Price change over 24 hours"
+screener.level.distance_tip: "To the nearest level: percent of the price, and ATR, the average range of a bar"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Screener settings"
+screener.open.title: "A click on a coin opens"
+screener.open.coin: "Only this coin"
+screener.open.pair: "Its futures and spot on the same exchange"
+screener.open.all: "The coin on all connected exchanges"
+screener.open.ticked: "The coin on the ticked exchanges"
+screener.open.no_exchanges: "No exchange connected yet"

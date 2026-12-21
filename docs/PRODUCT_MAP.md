@@ -161,8 +161,9 @@ per-kind switch in the popup; without it a right-drag passes through them), a li
 Ctrl shows its card, its
 right-click menu pins it as a figure, hides it or opens its row; an eye in
 the chart's captions shows or hides the auto figures on that coin until the coin changes; on by default on Main, shipped
-switched off on the other kinds; the Screener scans every market with Main's rows on a button press
-and filters by the event found), liquidation count, news marks (gems by
+switched off on the other kinds; Main's list is one for the chart and the Screener, each row with two
+marks — on the chart, and the coins in the Screener's Levels tab picked by it —, and the same popup
+opens from both, with an opacity of each place's own; the master switch is the chart's alone), liquidation count, news marks (gems by
 tags, Ctrl-hover card), own-trade markers, chart stacks/columns,
 detach into separate windows, chart screenshot to the clipboard (with the header baked in), favourite
 coins and a temporary coin ban (as in MB), coin search with tabs, where a coin is blacklisted
@@ -252,7 +253,29 @@ login the menu offers to add one; when the server's status reports a failed exch
 core's card shows a banner with Retry. The connection key of any connected core is changed
 from its card: the terminal makes the new key and keeps the old one until the core accepts it.
 
-**Other**: Screener (deltas in Moonbot ranges, the coin menu on a row's market, a multi-core
+**Other**: Screener (a window of tabs that reopens on the last one, a tab behind another following
+no data until it is shown; the gear beside the tabs holds what concerns the whole window: whether
+the selection is remembered, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
+futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
+the cores of the clicked core's group. The Levels tab is a grid of mini charts of the coins
+nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
+turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
+figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
+coin is there, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are the
+N most volatile over 24 hours (50 as shipped, over a floor of $5M a day; 0 for all), or only those with a line that shows a chosen event now — a
+breakout, a false break, a squeeze — on the timeframe the event is on, its line emphasised and named
+in the cell, the coin gone from the grid once the event is over, and an empty grid saying why; a coin
+once however many
+exchanges list it, a chart keeping its cell while the coin still ranks close, the whole grid laid out
+anew in the ranking's order once a filter, the order, the timeframe, the grid or what coins are
+picked by is changed; timeframe Auto (each
+coin on the one its level is nearest on), 5m, 15m, 1h or 4h; the nearest level stands out, the cell's
+head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
+click opens the coin; candles come from the local cache and what the grid's window lacks from the
+exchange, once per coin and timeframe; 2x2 to 6x4 charts, fewer where the window has no room. All of
+it is set in the tab's own row, turnover bars and the auto-figures button included; coins are picked
+as shipped by levels with lone sharp spikes, trend lines and the 24-hour high and low. The Coins tab is the market table: deltas in Moonbot ranges,
+the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each
 one's leverage and PnL on hover, orders, position and PnL summed and leverage shown as a range
@@ -263,16 +286,15 @@ column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot's `Both`, `Spot Onl
 `Futures Only` in its filter — saying whether the coin trades on both
 market kinds of that exchange, read from the arbitrage stream and the catalogs of connected
 cores, with `…` for the first minute after a core connects, while the answer is still on its
-way; the footer's Filters menu holds the Type and Listed multi-select lists and the auto-figures
-choice as three sections, its button reading "Filters: N" while N of them narrow the table and its
-tooltip naming each one's value, all for the session only — unless "Remember selection" in the
-column menu (off by default, the switch itself remembered) hands the footer's sources, Type,
-Listed, Market, Vol. and auto-figures filter to the next Screener window of the same run, never
-across a restart; the Market and Vol. boxes name themselves by placeholder and tooltip, the coin
-count ellipsizes first in a narrow window, and the window goes as narrow as the footer measured
-at open — about 640–780 px by language — rather than a fixed 900, with the columns stretched to
-whatever width it has; Default view in the column menu restores the shipped columns, sort and
-Vol. filter), the news panel
+way; the footer's Filters menu holds the Type and Listed multi-select lists as two sections, its
+button reading "Filters: N" while N of them narrow the table and its tooltip naming each one's value,
+all for that window only — unless "Remember selection" in the gear (off by default) keeps the footer's
+sources, Type, Listed, Market and Vol. for the next window and across a restart; a ticked core that is
+away keeps its tick, and the table says so when none of the ticked ones is there; the Market and Vol.
+boxes name themselves by placeholder and tooltip, the coin count ellipsizes first in a narrow window,
+and the window goes as narrow as the footer and the shipped columns need, about 620 px, with the
+columns stretched to whatever width it has; Default view in the column menu restores the shipped
+columns, sort and Vol. filter), the news panel
 (per-core feed, tag filters, jump to a coin), Log (core lines, addresses
 redacted; for a core on a Linux server the terminal can enter, its whole trading log for a
 chosen day pulled into the file list beside the live copy, which holds only the hours the terminal

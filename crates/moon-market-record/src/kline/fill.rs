@@ -249,26 +249,21 @@ impl FillMemo {
         now: Instant,
     ) -> Vec<(i64, i64)> {
         self.tried.retain(|t| t.2.is_none_or(|at| at > now));
-        let mut covered: Vec<(i64, i64)> = self
+        let covered = self.tried.iter().map(|t| (t.0, t.1)).collect();
+        uncovered(covered, from, to, min_ms)
+    }
+
+    /// Whether no part of `[from, to)` worth a request is left without an answer, a window still
+    /// being worked on counting as answered: a part never asked — the queue was full — and one the
+    /// worker gave up on are not.
+    fn answered(&self, from: i64, to: i64, min_ms: i64) -> bool {
+        let covered = self
             .tried
             .iter()
-            .filter(|t| t.1 > from && t.0 < to)
+            .filter(|t| t.2.is_none())
             .map(|t| (t.0, t.1))
             .collect();
-        covered.sort_unstable();
-        let mut left: Vec<(i64, i64)> = Vec::new();
-        let mut cursor = from;
-        for (start, end) in covered {
-            if start > cursor {
-                left.push((cursor, start.min(to)));
-            }
-            cursor = cursor.max(end);
-        }
-        if cursor < to {
-            left.push((cursor, to));
-        }
-        left.retain(|(a, b)| b - a >= min_ms);
-        left
+        uncovered(covered, from, to, min_ms).is_empty()
     }
 
     /// Records `[from, to)` as asked; `retry_at` as in the field.
@@ -281,6 +276,26 @@ impl FillMemo {
     pub(crate) fn forget(&mut self, from: i64, to: i64) {
         self.tried.retain(|t| !(t.0 == from && t.1 == to));
     }
+}
+
+/// The parts of `[from, to)` outside every one of the `covered` windows, each at least `min_ms`
+/// wide.
+fn uncovered(mut covered: Vec<(i64, i64)>, from: i64, to: i64, min_ms: i64) -> Vec<(i64, i64)> {
+    covered.retain(|(start, end)| *end > from && *start < to);
+    covered.sort_unstable();
+    let mut left: Vec<(i64, i64)> = Vec::new();
+    let mut cursor = from;
+    for (start, end) in covered {
+        if start > cursor {
+            left.push((cursor, start.min(to)));
+        }
+        cursor = cursor.max(end);
+    }
+    if cursor < to {
+        left.push((cursor, to));
+    }
+    left.retain(|(a, b)| b - a >= min_ms);
+    left
 }
 
 /// One queued fetch: an asked window, and the part of it this attempt still has to fetch.
@@ -399,6 +414,28 @@ impl KlineFill {
         state
             .in_flight
             .contains_key(&(exchange.to_string(), market.to_string(), kind_min))
+    }
+
+    /// Whether there is nothing more to wait for in `window` of this market: the venue answered every
+    /// part of it, with bars or without, or serves none of it.
+    ///
+    /// For a caller that would otherwise keep a record of its own of what it asked. Until this holds
+    /// it calls [`Self::request`] again now and then — a part the full queue turned away is queued
+    /// then, one the worker gave up on once its [`RETRY_AFTER`] ran out, and nothing is asked twice.
+    pub fn settled(&self, exchange: &str, venue: Venue, market: &str, window: FillWindow) -> bool {
+        let now_ms = crate::clock::now_unix_ms_i64();
+        let Some(window) =
+            kline_route(venue).and_then(|route| clamp_to_depth(route, window, now_ms))
+        else {
+            return true;
+        };
+        let key = (exchange.to_string(), market.to_string(), window.kind_min);
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        !state.in_flight.contains_key(&key)
+            && state
+                .memo
+                .get(&key)
+                .is_some_and(|memo| memo.answered(window.from_ms, window.to_ms, window.min_ms))
     }
 
     /// Queues the parts of `window` not asked yet for this market. Never blocks on the network.

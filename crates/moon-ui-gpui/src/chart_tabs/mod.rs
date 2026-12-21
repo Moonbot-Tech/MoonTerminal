@@ -11,7 +11,8 @@ mod add_stack;
 // `pub(crate)` because Backend queues a detached window's ⧉ press as `ApplyAllRequest`.
 pub(crate) mod apply_all;
 pub(crate) mod apply_row;
-mod auto_figures_popup;
+// `pub(crate)` because the Screener's Levels tab opens the same popup on Main's rows.
+pub(crate) mod auto_figures_popup;
 mod candle_popup;
 mod graphics_popup;
 mod history_popup;
@@ -64,6 +65,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use crate::Backend;
+use crate::backend::CompareWith;
 use crate::persistence::chart_persist;
 use moon_core::config::{ChartBucket, ChartTheme, WorkspaceMode};
 use moon_core::market::MarketLabel;
@@ -1005,13 +1007,16 @@ impl ChartTabs {
         let req = self.backend.update(cx, |b, _| {
             b.take_open_compare_request_for_group(self.group.as_str())
         });
-        if let Some(((core, market), anchor)) = req {
-            match anchor {
+        if let Some(((core, market), with)) = req {
+            match with {
                 // A comparison BETWEEN two charts: the one it was started from and the one asked
-                // for. Anything else — a detect card, a coin menu — names one coin and lets the tab
-                // gather the rest.
-                Some(anchor) => self.open_compare_with(anchor, (core, market), cx),
-                None => self.open_compare_tab(core, market, cx),
+                // for. Anything else — a detect card, a coin menu, a Screener row — names one coin
+                // and lets the tab gather the rest.
+                CompareWith::Chart(anchor) => self.open_compare_with(anchor, (core, market), cx),
+                CompareWith::EveryExchange => self.open_compare_tab(core, market, cx),
+                CompareWith::Exchanges(exchanges) => {
+                    self.open_on_exchanges(core, market, &exchanges, cx)
+                }
             }
             self.last_sig = chart_tabs_sig(self.backend.read(cx), self.group.as_str());
         }

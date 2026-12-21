@@ -1,10 +1,13 @@
 //! Workspace-authorized Main and comparison request routing.
 
-use super::ChartHistoryScope;
+use std::collections::HashSet;
+
 use super::OpenCompareRequest;
+use super::{ChartHistoryScope, CompareWith};
 use crate::Backend;
 use gpui::App;
 use moon_core::config::WorkspaceMode;
+use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
 impl Backend {
@@ -156,18 +159,35 @@ impl Backend {
         true
     }
 
+    /// Ask for a comparison of `target`'s coin on the named exchanges only.
+    ///
+    /// Unscoped, like [`Self::open_on_main`] from the same producer: the Screener belongs to no
+    /// group, and the target's own group answers.
+    ///
+    /// Args:
+    ///     target: Clicked core and its canonical market.
+    ///     exchanges: The exchanges to gather the coin from beside the clicked one.
+    pub(crate) fn open_on_exchanges(
+        &mut self,
+        target: (CoreId, String),
+        exchanges: HashSet<ExchangeId>,
+    ) {
+        self.open_compare_request = Some(OpenCompareRequest::on_exchanges(target, exchanges));
+        self.open_compare_request_rev = self.open_compare_request_rev.wrapping_add(1);
+    }
+
     /// Revalidate and drain one comparison request only for its live authorized group.
     ///
     /// Args:
     ///     group: ChartTabs group attempting to consume the request.
     ///
     /// Returns:
-    ///     Owned target when live ownership and captured authority still match; stale scoped
-    ///     requests are discarded rather than rerouted.
+    ///     Owned target, and what to open beside it, when live ownership and captured authority
+    ///     still match; stale scoped requests are discarded rather than rerouted.
     pub(crate) fn take_open_compare_request_for_group(
         &mut self,
         group: &str,
-    ) -> Option<((CoreId, String), Option<(CoreId, String)>)> {
+    ) -> Option<((CoreId, String), CompareWith)> {
         let request = self.open_compare_request.as_ref()?;
         let (core, _) = &request.target;
         let live_group = self
@@ -188,7 +208,7 @@ impl Backend {
         }
         self.open_compare_request
             .take()
-            .map(|request| (request.target, request.anchor))
+            .map(|request| (request.target, request.with))
     }
 
     /// Return the comparison revision only to the request's current authorized group.

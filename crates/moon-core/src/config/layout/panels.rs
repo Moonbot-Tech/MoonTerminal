@@ -136,6 +136,71 @@ pub struct DockSplitSlot {
     pub sibling_size: f32,
 }
 
+/// The Screener's bottom bar as its "Remember selection" switch keeps it.
+///
+/// The words are OPAQUE stable keys owned by the Screener in `moon-ui-gpui`, which drops the ones
+/// it does not have. A field of the wrong type costs only itself, and one an earlier build stored
+/// for a filter that is gone (`figures`, `approach`) costs nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenerSelection {
+    /// Uids of the ticked cores; empty for every core. A core that is not there now keeps its place:
+    /// the list says what the trader ticked, not what is connected.
+    // wire-id-exempt: terminal-issued, never a core id — see `config::wire_id`.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub cores: Vec<u64>,
+    /// The ticked market kinds; empty for every kind.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub types: Vec<String>,
+    /// The ticked Listed answers; empty for every answer.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub listed: Vec<String>,
+    /// The Market box, a trailing space (exact ticker) included.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    pub coin: String,
+    /// The Vol. box. An empty text is "no floor"; `None` is the floor the window ships with.
+    #[serde(deserialize_with = "de_lenient")]
+    pub vol: Option<String>,
+}
+
+/// The Screener's Levels tab: what its grid shows and how.
+///
+/// The words are OPAQUE stable keys owned by the tab in `moon-ui-gpui`, which reads one it does not
+/// have as "not chosen". `None` everywhere is the tab as shipped, and a field of the wrong type
+/// costs only itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenerLevels {
+    /// The one exchange shown, as `trade_sounds::exchange_key` spells it; `None` for all. One that
+    /// is not connected now stays chosen.
+    #[serde(deserialize_with = "de_lenient")]
+    pub exchange: Option<String>,
+    #[serde(deserialize_with = "de_lenient")]
+    pub timeframe: Option<String>,
+    #[serde(deserialize_with = "de_lenient")]
+    pub sort: Option<String>,
+    /// The event coins are picked by; `None` for coins with any line.
+    #[serde(deserialize_with = "de_lenient")]
+    pub event: Option<String>,
+    /// The least 24-hour turnover, USD.
+    #[serde(deserialize_with = "de_lenient")]
+    pub min_volume: Option<f64>,
+    /// How many of the most volatile coins the tab chooses from, zero for all; `None` for the number
+    /// the tab ships with.
+    #[serde(deserialize_with = "de_lenient")]
+    pub most_volatile: Option<u32>,
+    /// Columns by rows, as the tab spells it.
+    #[serde(deserialize_with = "de_lenient")]
+    pub grid: Option<String>,
+    /// Whether a cell draws turnover bars.
+    #[serde(deserialize_with = "de_lenient")]
+    pub volume_bars: Option<bool>,
+    /// The opacity of the auto figures in a cell; `None` for the shipped one. Which they are is in
+    /// `WindowLayout::auto_figures`.
+    #[serde(deserialize_with = "de_lenient")]
+    pub figures_opacity: Option<f32>,
+}
+
 /// Header price-ticker source selection. The core is stored by stable server `uid`
 /// (survives configuration reordering), and the market by the core's canonical name.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

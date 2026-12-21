@@ -22,8 +22,8 @@ use serde_compat::{
     de_book_width, de_candle_volume_alpha, de_candle_volume_height, de_candle_volume_scale,
     de_candle_volume_style, de_candle_volume_tf_s, de_clock_zone, de_connector_thickness,
     de_hvol_price_frame_pct, de_hvol_side, de_hvol_tf_s, de_hvol_width, de_ladder_big_pct,
-    de_lenient_auto_figures, de_lenient_chart_labels, de_lenient_false, de_lenient_graphics,
-    de_lenient_map, de_lenient_seed, de_lenient_true, de_lenient_u32, de_marker_scale,
+    de_lenient_chart_labels, de_lenient_false, de_lenient_graphics, de_lenient_map,
+    de_lenient_or_default, de_lenient_seed, de_lenient_true, de_lenient_u32, de_marker_scale,
     de_price_level_label, de_strategies_tree_text_step, de_table_order_map, de_table_sort_map,
     de_tick_ranges, de_trade_history_style, de_trade_kind, de_trade_merge_ms, de_trade_small_pct,
     de_trade_volume_alpha,
@@ -824,9 +824,13 @@ pub struct WindowLayout {
     #[serde(default, deserialize_with = "de_lenient_chart_labels")]
     pub chart_labels: super::chart_labels::ChartLabelsCfg,
     /// Auto figures — the levels, sloped lines and squeezes the chart finds by itself — MAIN kind
-    /// default. A profile written before this key existed opens with the shipped set, switched on;
-    /// see [`super::auto_figures`].
-    #[serde(default, deserialize_with = "de_lenient_auto_figures")]
+    /// default, and the rows the Screener's Levels tab picks coins by. A profile written before this
+    /// key existed opens with the shipped set, switched on; see [`super::auto_figures`].
+    #[serde(
+        default,
+        deserialize_with = "auto_figures::AutoFiguresCfg::read_main",
+        serialize_with = "auto_figures::AutoFiguresCfg::write_main"
+    )]
     pub auto_figures: super::auto_figures::AutoFiguresCfg,
     /// Defaults for tabs torn off into their own windows — empty means "follow the Main defaults",
     /// except for the auto figures, which follow this kind's own built-in set (Main's rows,
@@ -949,14 +953,43 @@ pub struct WindowLayout {
     /// leniently so a malformed hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_rows_per_core: Option<bool>,
-    /// Screener: whether a closed window's bottom-bar selection (sources, Type, Listed, Market,
-    /// Vol., auto-figures filter) comes back in the next window of the same run.
+    /// Screener: whether the bottom-bar selection (sources, Type, Listed, Market, Vol.) comes back
+    /// when the window opens again, after a restart included.
     ///
-    /// Only the switch is saved; the selection itself is kept in memory and never survives a
-    /// restart. `None` is off, the default the trader asked for. Read leniently, like its
-    /// neighbour, so a malformed hand edit cannot discard the complete window layout.
+    /// `None` is off, the default the trader asked for: every window opens with clean filters and
+    /// [`Self::screener_selection`] stays empty. Read leniently, like its neighbour, so a malformed
+    /// hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_remember_selection: Option<bool>,
+    /// Screener: the bottom bar as it stands, written on every change of it while
+    /// [`Self::screener_remember_selection`] is on, and removed when that is switched off.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_selection: Option<ScreenerSelection>,
+    /// Screener: the tab its window was last left on, as the tab's own stable key (`coin`,
+    /// `level`), never its position in the strip.
+    ///
+    /// The value is an OPAQUE code owned by the window in `moon-ui-gpui`, like
+    /// [`Self::core_status_mode`]'s: no entry, or a key this build does not have, opens the coin
+    /// table. Read leniently, like its neighbours.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_tab: Option<String>,
+    /// Screener: what a click on a coin opens, as the setting's stable key.
+    ///
+    /// Opaque here for the same reason as [`Self::screener_tab`]; `None` or an unknown key is the
+    /// clicked coin alone, the behaviour before the setting existed.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_open_mode: Option<String>,
+    /// Screener: the exchanges ticked for the "ticked exchanges" answer of
+    /// [`Self::screener_open_mode`], each as `trade_sounds::exchange_key` spells it — platform
+    /// code and HIP-3 DEX, never a caption or a core name.
+    ///
+    /// An exchange that is not connected now keeps its tick. `None` is none ticked.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_open_exchanges: Option<Vec<String>>,
+    /// Screener: the Levels tab's own settings; `None` is the tab as shipped. The rows it picks coins
+    /// by are in [`Self::auto_figures`]. Read leniently, like its neighbours.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_levels: Option<Box<ScreenerLevels>>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.
@@ -1124,8 +1157,8 @@ impl WindowLayout {
     /// Highest core uid this layout still references.
     ///
     /// Feeds the durable UID high-water mark: the header ticker, recent coin history, active
-    /// trade-core selections, and Auto workspace selections are stored by UID, so reissuing one
-    /// would silently bind saved UI state to a new core.
+    /// trade-core selections, Auto workspace selections and the Screener's ticked cores are stored
+    /// by UID, so reissuing one would silently bind saved UI state to a new core.
     ///
     /// Returns:
     ///     The largest stable core UID referenced by layout state, if any.
@@ -1141,6 +1174,11 @@ impl WindowLayout {
                     .iter()
                     .flatten()
                     .map(|entry| entry.core_uid),
+            )
+            .chain(
+                self.screener_selection
+                    .iter()
+                    .flat_map(|selection| selection.cores.iter().copied()),
             )
             .max()
     }

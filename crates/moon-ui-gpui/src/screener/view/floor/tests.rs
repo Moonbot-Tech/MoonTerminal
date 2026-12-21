@@ -5,11 +5,10 @@ use gpui::{
     Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
 };
 use moon_core::config::UiThemeMode;
-use moon_ui::{MoonButton, MoonButtonSize, MoonButtonVariant, MoonTheme};
+use moon_ui::{MoonButtonSize, MoonTheme};
 
-use super::super::scan::calculate_label;
 use super::super::{filters_captions, filters_dropdown, filters_trigger_w};
-use super::{bottom_bar_width, calculate_width};
+use super::min_window_size;
 use crate::controls::trigger_fit;
 
 /// Every interface language the terminal ships.
@@ -63,30 +62,6 @@ fn drawn_width(
         .as_f32()
 }
 
-/// Catches a floor that reserves less than the idle Calculate button draws at — a caption grown
-/// in a language, or a button padding MoonUI widened — which would clip the button at the floor.
-#[gpui::test]
-fn calculate_reserve_covers_the_drawn_button(cx: &mut TestAppContext) {
-    install_theme(cx);
-    for locale in LOCALES {
-        let _locale = crate::test_locale::force(locale);
-        let reserved = cx.update(|cx| calculate_width(cx, MoonButtonSize::density(cx)));
-        let label = calculate_label(None);
-        let drawn = drawn_width(cx, move |cx| {
-            MoonButton::new("floor-calculate")
-                .label(label.clone())
-                .size(MoonButtonSize::density(cx))
-                .variant(MoonButtonVariant::Soft)
-                .render()
-                .into_any_element()
-        });
-        assert!(
-            drawn <= reserved + 0.5,
-            "{locale}: Calculate draws {drawn} px, the floor reserves {reserved}"
-        );
-    }
-}
-
 /// Catches the floor measuring the Filters button differently from `filters_dropdown`, the
 /// builder that draws it: the floor would then clip the button or leave a gap it never fills.
 #[gpui::test]
@@ -109,16 +84,15 @@ fn the_filters_button_reserves_what_it_draws(cx: &mut TestAppContext) {
     }
 }
 
-/// Catches the floor creeping back up to where it stood before #1423 — the old 900 px that Assets
-/// uses — in any language at the default font: a control added to the bar, a caption grown in a
-/// translation, or a yielding part (the count, a running Calculate) reserved again would keep the
-/// Screener as wide as before beside a chart.
+/// Catches the floor creeping back up from where dropping the auto-figures controls put it, in any
+/// language at the default font: a control added to the bar, a caption grown in a translation, or a
+/// yielding part (the count) reserved again would make the Screener wider beside a chart (#1423).
 #[gpui::test]
-fn floor_is_narrower_than_the_old_fixed_one(cx: &mut TestAppContext) {
+fn the_window_goes_as_narrow_as_its_shipped_columns(cx: &mut TestAppContext) {
     install_theme(cx);
     for locale in LOCALES {
         let _locale = crate::test_locale::force(locale);
-        let width = cx.update(|cx| bottom_bar_width(cx));
-        assert!(width < 900.0, "{locale}: the bar needs {width} px");
+        let width = cx.update(|cx| min_window_size(cx)).width;
+        assert!(width <= px(620.0), "{locale}: the window needs {width:?}");
     }
 }

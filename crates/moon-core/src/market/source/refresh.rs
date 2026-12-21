@@ -18,7 +18,7 @@ use super::{
 };
 
 /// Convert and fold one retained trade row into the recorder's five-minute candles.
-fn aggregate_recorder_trade(
+pub(in crate::market) fn aggregate_recorder_trade(
     row: &moonproto::state::TradeHistoryRow,
     tf_ms: i64,
     candles: &mut Vec<crate::market::candles::ChartCandle>,
@@ -1043,6 +1043,19 @@ fn ring_snapshot_rows(
         });
         RingRead::Snapshot(rows, mark)
     })
+}
+
+/// Every usable row of one market's 5-minute ring, in the form the cache keeps them: high and low
+/// only, whichever writer pushed the row (the sealed-bar policy says why the two cannot be told
+/// apart). For a reader of the live ring that has no mark to compare it with.
+pub(in crate::market) fn ring_rows(
+    ring: &moonproto::state::SeqRingReader<moonproto::state::Candle5mRow>,
+    cur_bucket_ms: i64,
+) -> Vec<crate::market::candles::ChartCandle> {
+    match ring_snapshot_rows(ring, None, 0, cur_bucket_ms) {
+        RingRead::Snapshot(rows, _) => rows,
+        RingRead::Empty | RingRead::Seen(_) => Vec::new(),
+    }
 }
 
 /// The ring snapshots of one recorder pass on their way to the cache, each with the mark its

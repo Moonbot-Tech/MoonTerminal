@@ -39,6 +39,7 @@ mod gpu_cli;
 mod hotkeys;
 mod load_state;
 mod media;
+mod mini_chart;
 mod panels;
 mod persistence;
 mod presets;
@@ -483,9 +484,6 @@ struct Backend {
     assets_window: Option<WindowHandle<Root>>,
     /// Singleton Screener window covering all exchanges with provider deduplication.
     screener_window: Option<WindowHandle<Root>>,
-    /// The bottom bar a closed Screener window left, for the next one of this run; written only
-    /// while the column menu's "Remember selection" is on, never saved to disk.
-    screener_selection: Option<screener::ScreenerSelection>,
     /// Singleton expert core-settings window, the full Moonbot settings dialog.
     ///
     /// One for the whole application, like every other tool window here: it addresses ONE core,

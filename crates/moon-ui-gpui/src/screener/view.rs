@@ -1,7 +1,8 @@
-//! Screener state and window lifecycle.
+//! The Screener's coin table: its state, its refreshes and its drawing.
 //!
-//! [`ScreenerView`] owns filters, sorting, cached-row rebuilds, window rendering, and the `open`
-//! entry point. Column definitions, value sorting, and row rendering live in [`super::table`].
+//! [`ScreenerView`] owns filters, sorting, and cached-row rebuilds. Column definitions, value
+//! sorting, and row rendering live in [`super::table`]; the window around the table, with its
+//! title, tabs and settings, is [`super::window`].
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -10,9 +11,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonBackgroundPolicy, MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableState,
-    MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette,
-    MoonVirtualListScrollHandle, MoonWindowFrame, Root, h_flex, v_flex,
+    MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableState, MoonDropdown, MoonInput,
+    MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, MoonVirtualListScrollHandle, h_flex,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -26,21 +27,18 @@ use crate::panels::data_table_host;
 use crate::workspace::scope_marker::{self, ScopeMarker};
 use crate::{Backend, design};
 
-use super::auto_figures::ScanQuery;
 use super::prepared::{FilterMatches, SelectedRow};
 use super::table::{
     COLS, ColDef, DEFAULT_MIN_VOL, DEFAULT_SORT, Entry, EntryVenue, RowStyle, UNKNOWN_CHOICE,
-    column_label, column_title, migrate_layout, moon, moon_alpha, parse_vol,
-    reset_layout_to_default, restore_visible_columns, screener_row, table_column,
+    column_title, migrate_layout, moon, moon_alpha, parse_vol, reset_layout_to_default,
+    restore_visible_columns, screener_row, table_column,
 };
 
 mod floor;
 mod remember;
-mod scan;
 
 pub(in crate::screener) use floor::min_window_size;
-
-pub(crate) use remember::ScreenerSelection;
+pub(in crate::screener) use remember::{remembers, set_remembers};
 
 /// `state` holding `text` with the cursor after it, as typing it would have left the box.
 ///
@@ -97,10 +95,8 @@ const LISTED_CHOICES: [Listing; 4] = [
     Listing::Unknown,
 ];
 
-const SCREENER_HEADER_H: f32 = 32.0;
-
-/// Smallest window height accepted by the Screener's native host. The smallest width is measured
-/// from the bottom bar instead ([`min_window_size`]).
+/// Smallest window height accepted by the Screener's native host. The smallest width is worked out
+/// from the bottom bar and the shipped columns instead ([`min_window_size`]).
 const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
 
 /// Design-unit horizontal inset of the bottom bar, on each side.
@@ -109,11 +105,6 @@ const BAR_PAD_X: f32 = 8.0;
 const BAR_GAP: f32 = 8.0;
 /// Width of the Market and Vol. filter boxes of the bottom bar, in pixels.
 const FILTER_BOX_W: f32 = 90.0;
-/// How much faster than the auto-figures controls the bottom bar's count gives up its width.
-///
-/// Flex shrinking is proportional to factor times width, so a factor this far above the controls'
-/// `1` leaves them whole until the count is all but gone.
-const COUNT_SHRINK: f32 = 1000.0;
 
 /// Owned counts reused across publications until the corresponding core receives new orders.
 type OrderCounts = Arc<HashMap<String, u32>>;
@@ -176,11 +167,12 @@ impl crate::controls::CoreComboHost for ScreenerView {
     /// one until the trailing one-second refresh.
     fn after_core_selection_change(&mut self, cx: &mut Context<Self>) {
         self.rebuild(cx);
+        self.remember(cx);
         cx.notify();
     }
 }
 
-/// State for the singleton Screener window.
+/// State of the Screener's coin table, the window's Coin tab.
 pub struct ScreenerView {
     pub(super) backend: Entity<Backend>,
     /// Cached rows after the current source, coin, volume, and sort selections are applied.
@@ -208,9 +200,6 @@ pub struct ScreenerView {
     /// The saved choice to list a multi-core scope one row per core
     /// (`layout.screener_rows_per_core`), mirrored here so a re-select reads no layout.
     rows_per_core: bool,
-    /// The saved "Remember selection" switch (`layout.screener_remember_selection`), mirrored here
-    /// for the release hook that hands the bottom bar to the next window (`remember`).
-    remember_selection: bool,
     /// Workspace scope marker over every live session, or `None` when the preset is unresolved.
     /// A resolved full scope still keeps a marker whose facts are empty. Screener is a group-less
     /// singleton with no `EffectiveCoreScope` of its own, so this is built with
@@ -226,6 +215,10 @@ pub struct ScreenerView {
     /// on screen": rows of a core the preset hides are in the publication too, and counting them
     /// would blame the filters for a visible core that simply has no data yet.
     has_displayed_rows: bool,
+    /// Whether cores are ticked in the selector and the table can show none of them now: they are
+    /// switched off, hidden by the preset, or have not named their exchange yet while the Type list
+    /// asks for one. The table says so instead of quietly showing the other cores.
+    picked_cores_away: bool,
     /// Whether the table is empty because the Listed list hides rows whose answer is still on
     /// its way; see `Prepared::hides_waiting_rows`.
     listed_waiting: bool,
@@ -236,15 +229,17 @@ pub struct ScreenerView {
     /// Sort key from `COLS` and descending/ascending direction.
     sort_key: String,
     sort_desc: bool,
-    /// Session-only core filter, never written to disk, as in Orders. Empty means every core.
+    /// The cores ticked in the selector. Empty means every core.
     ///
-    /// This field and the other bottom-bar controls marked session-only below are handed to the
-    /// next window of the same run while "Remember selection" is on (`remember`).
+    /// What the trader ticked, not what is there: a core that is away keeps its tick, and the rows
+    /// are filtered by the ticked cores that are present ([`Self::filter_cached`]). This and the
+    /// other bottom-bar controls below come back in the next window while "Remember selection" is
+    /// on (`remember`).
     sel_cores: HashSet<CoreId>,
-    /// Session-only: the market kinds ticked in the Type list. Empty means every kind; `None`
+    /// The market kinds ticked in the Type list. Empty means every kind; `None`
     /// among them is an exchange this build cannot name.
     type_sel: HashSet<Option<MarketKind>>,
-    /// Session-only: the answers ticked in the Listed list. Empty means every answer.
+    /// The answers ticked in the Listed list. Empty means every answer.
     listed_sel: HashSet<Listing>,
     /// Whether the exchange logos have been rasterized off the render path; the Exchange column
     /// draws captions alone until then.
@@ -260,14 +255,6 @@ pub struct ScreenerView {
     col_order_cache: Vec<SharedString>,
     /// One trailing refresh coalesces feed events without losing their final publication.
     refresh_task: Option<Task<()>>,
-    /// Session-only: the latest Calculate press's auto-figure answers (`screener::auto_figures`);
-    /// only a finished run is handed on (`remember::finished_book`).
-    scan_book: Rc<super::auto_figures::ScanBook>,
-    /// The run a press started; replacing it stops the old one at its next slice.
-    scan_task: Option<Task<()>>,
-    /// Session-only: the auto-figures list's choice, and the approach distance box beside it.
-    scan_choice: scan::ScanChoice,
-    scan_pct_input: Entity<MoonInputState>,
     /// Session-only: core and canonical market of the last coin opened on a chart FROM this
     /// window (#1424), painted with the table's selected-row tint on whichever line lists it now.
     ///
@@ -278,6 +265,9 @@ pub struct ScreenerView {
     /// Vertical scroll of the table's rows, held here so the arrow, Home, End and Page keys can
     /// move it (`super::keys`): the controlled table no longer handles those keys itself.
     rows_scroll: MoonVirtualListScrollHandle,
+    /// Whether the table is on screen. While another tab of the window covers it, nothing the
+    /// feed or the cores publish reaches it (`set_shown`).
+    shown_on_screen: bool,
     focus: FocusHandle,
 }
 
@@ -288,30 +278,15 @@ impl ScreenerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The bottom bar a previous window of this run left, when the switch asks for it.
-        let remember_selection = backend
-            .read(cx)
-            .layout
-            .screener_remember_selection
-            .unwrap_or(false);
-        let restored = remember_selection
-            .then(|| backend.read(cx).screener_selection.clone())
-            .flatten();
-        let coin_text = restored
-            .as_ref()
-            .map_or("", |r| r.coin.as_str())
-            .to_string();
-        let dvol_text = restored
-            .as_ref()
-            .map_or(DEFAULT_MIN_VOL, |r| r.dvol.as_str())
-            .to_string();
+        // The bottom bar as it was left, when "Remember selection" asks for it; the clean one otherwise.
+        let bar = remember::opening(&backend.read(cx).layout);
         let coin_input = cx.new(|cx| {
             let state = MoonInputState::new(window, cx).placeholder(column_title("market"));
-            filled(state, coin_text, window, cx)
+            filled(state, bar.coin, window, cx)
         });
         let dvol_input = cx.new(|cx| {
             let state = MoonInputState::new(window, cx).placeholder(column_title("vol24"));
-            filled(state, dvol_text, window, cx)
+            filled(state, bar.dvol, window, cx)
         });
         for input in [&coin_input, &dvol_input] {
             cx.subscribe(input, |this: &mut Self, _, ev: &MoonInputEvent, cx| {
@@ -321,31 +296,12 @@ impl ScreenerView {
                 );
                 if matches!(ev, MoonInputEvent::Change) {
                     this.rebuild(cx);
+                    this.remember(cx);
                     cx.notify();
                 }
             })
             .detach();
         }
-
-        // Read by the approach choice of the auto-figures list alone, so a change re-selects the
-        // published rows and starts no publication.
-        let scan_pct_text = restored
-            .as_ref()
-            .map_or(String::new(), |r| r.scan_pct.clone());
-        let scan_pct_input = cx.new(|cx| {
-            let state =
-                MoonInputState::new(window, cx).placeholder(scan::DEFAULT_APPROACH_PCT.to_string());
-            filled(state, scan_pct_text, window, cx)
-        });
-        cx.subscribe(
-            &scan_pct_input,
-            |this: &mut Self, _, ev: &MoonInputEvent, cx| {
-                if matches!(ev, MoonInputEvent::Change) {
-                    this.scan_pct_changed(cx);
-                }
-            },
-        )
-        .detach();
 
         // Screener always runs in a separate window, so its width context is fixed to `:win`.
         let widths_id = crate::persistence::table_persist::ctx_id("screener-table", true);
@@ -428,21 +384,10 @@ impl ScreenerView {
         // gate above never fires for it; observe the revision directly to pick up the new preset.
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
-            this.rebuild(cx);
-            cx.notify();
-        })
-        .detach();
-
-        // Persist window position and size in the layout so the window reopens in the same geometry.
-        cx.observe_window_bounds(window, |this, window, cx| {
-            let geom = crate::window::windowing::window_geom_rect(window, cx);
-            this.backend.update(cx, |b, _| {
-                let geom = geom.keeping_display_of(b.layout.screener_window);
-                if b.layout.screener_window != Some(geom) {
-                    b.layout.screener_window = Some(geom);
-                    b.layout_dirty = true;
-                }
-            });
+            if this.shown_on_screen {
+                this.rebuild(cx);
+                cx.notify();
+            }
         })
         .detach();
 
@@ -458,33 +403,17 @@ impl ScreenerView {
         })
         .detach();
 
-        // Hand the bottom bar to the next window of this run. Read from the switch as it stands at
-        // close, so turning it off while the window is open keeps nothing.
-        cx.on_release(|this, app| {
-            if !this.remember_selection {
-                return;
-            }
-            let selection = this.selection(app);
-            this.backend
-                .update(app, |b, _| b.screener_selection = Some(selection));
-        })
-        .detach();
-
         let rows_per_core = backend
             .read(cx)
             .layout
             .screener_rows_per_core
             .unwrap_or(false);
-        let restored_scan = restored
-            .as_ref()
-            .map(|r| (r.scan_choice, r.scan_book.clone().unwrap_or_default()));
         let mut this = Self {
             backend,
             rows: Rc::new(Vec::new()),
             cores_shown: 0,
             grouped_scope: false,
             rows_per_core,
-            remember_selection,
             prepared: Default::default(),
             prepare_task: None,
             prepare_seq: 0,
@@ -496,40 +425,33 @@ impl ScreenerView {
             scope_marker: None,
             sessions_total: 0,
             has_displayed_rows: false,
+            picked_cores_away: false,
             listed_waiting: false,
             coin_input,
             dvol_input,
             sort_key: restored_sort.0,
             sort_desc: restored_sort.1,
-            sel_cores: restored
-                .as_ref()
-                .map_or_else(HashSet::new, |r| r.sel_cores.clone()),
-            type_sel: restored
-                .as_ref()
-                .map_or_else(HashSet::new, |r| r.type_sel.clone()),
-            listed_sel: restored.map_or_else(HashSet::new, |r| r.listed_sel),
+            sel_cores: bar.sel_cores,
+            type_sel: bar.type_sel,
+            listed_sel: bar.listed_sel,
             exchange_logos_ready: false,
             visible_cols,
             table_state,
             col_order_cache,
             refresh_task: None,
-            scan_book: restored_scan
-                .as_ref()
-                .map_or_else(Rc::default, |(_, book)| book.clone()),
-            scan_task: None,
-            scan_choice: restored_scan.map_or(scan::ScanChoice::Any, |(choice, _)| choice),
-            scan_pct_input,
             opened_mark: None,
             rows_scroll: MoonVirtualListScrollHandle::new(),
+            shown_on_screen: true,
             focus: cx.focus_handle(),
         };
         this.rebuild(cx);
         this
     }
 
-    /// Publish the latest snapshot within one second, even if no further events arrive.
+    /// Publish the latest snapshot within one second, even if no further events arrive; owe
+    /// nothing while the table is hidden.
     fn request_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.refresh_task.is_some() {
+        if !self.shown_on_screen || self.refresh_task.is_some() {
             return;
         }
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
@@ -635,9 +557,7 @@ impl ScreenerView {
 
     /// Filter published rows and return the visible core ranks for the next publication.
     fn filter_cached(&mut self, cx: &mut Context<Self>) -> HashMap<CoreId, Option<usize>> {
-        let coin = CoinQuery::new(&self.coin_input.read(cx).value())
-            .listed_in(&self.listed_sel)
-            .with_scan(self.scan_query(cx));
+        let coin = CoinQuery::new(&self.coin_input.read(cx).value()).listed_in(&self.listed_sel);
         let min_vol = parse_vol(self.dvol_input.read(cx).value().trim());
         let b = self.backend.read(cx);
         let venues = b.session.core_venues();
@@ -666,17 +586,9 @@ impl ScreenerView {
             .cores
             .iter()
             .any(|core| displayed.get(core).copied().flatten().is_some());
-        // A selected core the preset has since hidden, whose session is gone, or which the Type
-        // list no longer keeps in the table can be neither shown nor unticked: drop it. A
-        // selection emptied this way is every core again, which is what the single-choice
-        // selector did when its one core went away. The drop is not undone when the Type tick
-        // is removed, exactly as it is not when the preset shows the core again.
-        let type_sel = &self.type_sel;
-        self.sel_cores.retain(|core| {
-            displayed.get(core).copied().flatten().is_some()
-                && type_admits(type_sel, kind_of(venues.get(core)))
-        });
+        drop_other_kinds(&mut self.sel_cores, &self.type_sel, venues);
         displayed.retain(|&core, rank| rank.is_some() && self.source_admits(core, venues));
+        self.picked_cores_away = !self.sel_cores.is_empty() && displayed.is_empty();
         let allowed = self.prepared.ranks_for(&displayed);
         let grouped = grouped_scope(&displayed, self.rows_per_core);
         self.grouped_scope = grouped;
@@ -748,7 +660,7 @@ impl ScreenerView {
     }
 
     /// Apply `(key, descending)` as the table's order and rebuild; `store` writes it over the stored
-    /// preference (never for the auto-figures column, whose answers are session-only).
+    /// preference.
     fn apply_sort(&mut self, next: (String, bool), store: bool, cx: &mut Context<Self>) {
         self.sort_key = next.0;
         self.sort_desc = next.1;
@@ -757,11 +669,7 @@ impl ScreenerView {
         self.table_state.update(cx, move |state, _| {
             state.set_sort(indicator_key, indicator_ascending)
         });
-        // The auto-figures column sorts by answers that live in memory only (at most handed to the
-        // next window of the run by "Remember selection"), so its sort is not stored: the next
-        // open would sort by an empty column. The sort stored
-        // before it stays, and comes back on reopen.
-        if store && self.sort_key != super::auto_figures::AUTO_FIGURES_KEY {
+        if store {
             let preference =
                 ((self.sort_key.as_str(), self.sort_desc) != DEFAULT_SORT).then(|| {
                     moon_core::config::TableSortPreference {
@@ -776,14 +684,14 @@ impl ScreenerView {
         cx.notify();
     }
 
-    /// Toggle one core in the session-only filter; `None` is the All row and clears it.
+    /// Toggle one core in the selector; `None` is the All row and clears it.
     fn toggle_core(&mut self, id: Option<CoreId>, cx: &mut Context<Self>) {
         if crate::controls::toggle_core_selection(&mut self.sel_cores, id) {
             self.after_core_selection_change(cx);
         }
     }
 
-    /// Toggle every displayed core of one exchange section in the session-only filter.
+    /// Toggle every displayed core of one exchange section in the selector.
     ///
     /// Ids the menu was rendered with are checked against the cores the selector lists NOW, so a
     /// section captured before a preset or kind change cannot select a core the table no longer
@@ -838,6 +746,7 @@ impl ScreenerView {
     fn toggle_type(&mut self, choice: Option<Option<MarketKind>>, cx: &mut Context<Self>) {
         toggle_choice(&mut self.type_sel, choice, TYPE_CHOICES.len());
         self.filter_cached(cx);
+        self.remember(cx);
         cx.notify();
     }
 
@@ -846,6 +755,7 @@ impl ScreenerView {
     fn toggle_listed(&mut self, choice: Option<Listing>, cx: &mut Context<Self>) {
         toggle_choice(&mut self.listed_sel, choice, LISTED_CHOICES.len());
         self.filter_cached(cx);
+        self.remember(cx);
         cx.notify();
     }
 
@@ -865,24 +775,12 @@ impl ScreenerView {
         self.resort_if_sort_hidden(cx);
     }
 
-    /// Move the sort off a column that is no longer visible ([`super::table::sort_after_hiding`]):
-    /// back to the stored preference when it was the auto-figures column, to the usual fallback
-    /// otherwise.
+    /// Move the sort off a column that is no longer visible, to the fallback [`Self::set_sort`] picks.
     fn resort_if_sort_hidden(&mut self, cx: &mut Context<Self>) {
-        if self.visible_cols.contains(&self.sort_key) {
-            return;
+        if !self.visible_cols.contains(&self.sort_key) {
+            let (key, desc) = (self.sort_key.clone(), self.sort_desc);
+            self.set_sort(&key, desc, cx);
         }
-        let id = crate::persistence::table_persist::ctx_id("screener-table", true);
-        let stored = super::table::migrate_legacy_sort(
-            crate::persistence::table_persist::saved_sort(self.backend.read(cx), &id),
-        );
-        let (next, store) = super::table::sort_after_hiding(
-            &self.sort_key,
-            self.sort_desc,
-            stored,
-            &self.visible_cols,
-        );
-        self.apply_sort(next, store, cx);
     }
 
     /// Toggle every column on, or retain only the first when all are already visible.
@@ -899,7 +797,8 @@ impl ScreenerView {
         self.resort_if_sort_hidden(cx);
     }
 
-    /// Restore the curated view in both the saved layout and the current window.
+    /// Restore the curated view in both the saved layout and the current window: columns, their
+    /// widths and order, the sort, and the Vol. box. The other filters stay as they are.
     fn restore_default_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = crate::persistence::table_persist::ctx_id("screener-table", true);
         self.backend.update(cx, |b, _| {
@@ -915,6 +814,8 @@ impl ScreenerView {
         self.col_order_cache.clear();
         self.dvol_input
             .update(cx, |state, cx| state.set_value(DEFAULT_MIN_VOL, window, cx));
+        // `set_value` reports no change, so the box is remembered here.
+        self.remember(cx);
         // The saved sort was written with the rest of the layout above.
         self.apply_sort((DEFAULT_SORT.0.to_string(), DEFAULT_SORT.1), false, cx);
     }
@@ -953,9 +854,7 @@ impl ScreenerView {
         cx.notify();
     }
 
-    /// Request the row's market on Main for its preferred chart member.
-    ///
-    /// The request does not activate or raise the owning window.
+    /// Open the row's coin from its preferred chart member ([`Self::open_coin`]).
     fn open_chart(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(ix) else {
             return;
@@ -963,24 +862,22 @@ impl ScreenerView {
         let e = row.chart_entry(&self.prepared.entries);
         let core = e.row.core;
         let market = e.row.market.clone();
-        self.open_on_main(core, market, cx);
+        self.open_coin(core, market, cx);
     }
 
-    /// Open `market` of `core` on Main and move the opened-row mark onto it.
+    /// Open `market` of `core` as the Screener's setting says ([`super::open::open_coin`]) and move
+    /// the opened-row mark onto it.
     ///
-    /// The one path both opening gestures of this window take — the coin-name click and the row
-    /// double-click — so the mark cannot be set by one and forgotten by the other. Main is not
-    /// raised and the list is not scrolled: the user stays in the Screener where he was.
+    /// The one path both opening gestures of this table take — the coin-name click and the row
+    /// double-click — so the mark cannot be set by one and forgotten by the other. The list is not
+    /// scrolled: the user stays in the Screener where he was.
     ///
     /// Args:
     ///     core: Chart destination in the clicked row.
     ///     market: Canonical market name of the clicked row.
     ///     cx: Screener context, notified so the tint moves in the next frame.
-    pub(super) fn open_on_main(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
-        self.backend.update(cx, |b, bcx| {
-            b.open_on_main((core, market.clone()), false);
-            bcx.notify();
-        });
+    pub(super) fn open_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
+        super::open::open_coin(&self.backend, (core, market.clone()), cx);
         if self.opened_mark.as_ref() != Some(&(core, market.clone())) {
             self.opened_mark = Some((core, market));
             cx.notify();
@@ -1019,12 +916,7 @@ impl ScreenerView {
         let row_cols = visible.clone();
         // Captions and logo geometry are the same for every row of this build, so they are
         // resolved once here rather than per visible row per frame.
-        let row_style = Rc::new(RowStyle::new(
-            cx,
-            self.exchange_logos_ready,
-            self.scan_book.clone(),
-        ));
-        let scan_title = self.scan_column_title();
+        let row_style = Rc::new(RowStyle::new(cx, self.exchange_logos_ready));
 
         data_table_host(
             "screener-table-host",
@@ -1042,10 +934,10 @@ impl ScreenerView {
                 self.scope_marker.as_ref(),
                 if self.sessions_total == 0 {
                     t!("screener.empty").to_string()
+                } else if self.picked_cores_away {
+                    t!("screener.empty_cores_away", all = t!("screener.all_cores")).to_string()
                 } else if self.scope_prime.is_some() {
                     t!("common.loading").to_string()
-                } else if let Some(text) = self.scan_empty_text() {
-                    text
                 } else if let Some(seconds) = self.listed_wait_seconds() {
                     t!("screener.listed_collecting", n = seconds).to_string()
                 } else if self.has_displayed_rows {
@@ -1075,13 +967,7 @@ impl ScreenerView {
                     .columns(
                         visible
                             .iter()
-                            .map(|&def| {
-                                let title = match def.0 {
-                                    super::auto_figures::AUTO_FIGURES_KEY => scan_title.clone(),
-                                    key => column_label(key, def.1),
-                                };
-                                table_column(def, title)
-                            })
+                            .map(|def| table_column(def, def.1.into()))
                             .collect::<Vec<_>>(),
                     )
                     .state(&self.table_state)
@@ -1172,10 +1058,10 @@ impl ScreenerView {
         )
     }
 
-    /// Build the Filters menu: the Type list, the Listed list and the auto-figures choice, as
-    /// three sections of one dropdown that stays open between clicks.
+    /// Build the Filters menu: the Type list and the Listed list, as two sections of one dropdown
+    /// that stays open between clicks.
     ///
-    /// One button instead of three keeps the bottom bar narrow enough for a window beside a chart
+    /// One button instead of two keeps the bottom bar narrow enough for a window beside a chart
     /// (#1423). The button counts the filters that are narrowing the table, and its tooltip names
     /// every filter's value, so a filter left on is never hidden behind the closed menu.
     ///
@@ -1184,13 +1070,12 @@ impl ScreenerView {
     /// cannot name: with only named kinds on offer, ticking one would drop those rows with no way
     /// to ask for them back short of "all". The Listed section is a tick per answer of the Listed
     /// column; "only the one-sided coins" is two ticks, `Spot Only` and `Futures Only`, and a row
-    /// whose answer is still on its way goes with unknown. The auto-figures section is one choice
-    /// at a time: each is a different question.
+    /// whose answer is still on its way goes with unknown.
     fn filters_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let all = t!("report.filter.all").to_string();
         let type_choices = type_choices();
         let listed_choices = listed_choices();
-        let active = active_filter_count(&self.type_sel, &self.listed_sel, self.scan_choice);
+        let active = active_filter_count(&self.type_sel, &self.listed_sel);
         let type_view = cx.entity();
         let listed_view = cx.entity();
         let mut menu = filters_dropdown(&filters_caption(active), cx).close_on_select(false);
@@ -1215,10 +1100,6 @@ impl ScreenerView {
         ) {
             menu = menu.item(row);
         }
-        menu = menu.item(MoonMenuItem::separator());
-        for row in self.scan_menu_rows(cx) {
-            menu = menu.item(row);
-        }
         let tip = [
             choice_summary(column_title("type"), &all, &type_choices, &self.type_sel),
             choice_summary(
@@ -1227,7 +1108,6 @@ impl ScreenerView {
                 &listed_choices,
                 &self.listed_sel,
             ),
-            self.scan_summary(),
         ]
         .join("\n");
         div()
@@ -1254,7 +1134,7 @@ impl ScreenerView {
         })
     }
 
-    /// Add the Screener's own row and selection controls to the shared column chooser.
+    /// Add the Screener's own row model to the shared column chooser.
     fn columns_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
         let view = cx.entity();
         // The row model sits with the view controls rather than the column list. The click reads
@@ -1268,22 +1148,11 @@ impl ScreenerView {
         .on_click(move |_, _, app| {
             rows_view.update(app, |t, cx| t.set_rows_per_core(!t.rows_per_core, cx));
         });
-        let remember_view = view.clone();
-        let remember = MoonMenuItem::with_key(
-            "col-remember-selection",
-            t!("screener.remember_selection").to_string(),
-        )
-        .checked(self.remember_selection)
-        .on_click(move |_, _, app| {
-            remember_view.update(app, |t, cx| {
-                t.set_remember_selection(!t.remember_selection, cx)
-            });
-        });
         super::columns_menu(
             "screener-columns",
             COLS.iter(),
             &self.visible_cols,
-            [rows, remember],
+            [rows],
             move |choice, window, app| {
                 view.update(app, |this, cx| match choice {
                     super::ColumnChoice::Default => this.restore_default_view(window, cx),
@@ -1295,9 +1164,9 @@ impl ScreenerView {
         )
     }
 
-    /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes and the
-    /// auto-figures controls on the left, the filtered/total count and the column menu on the
-    /// right. Exact ticker mode shows `=` after the Market box.
+    /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes on the
+    /// left, the filtered/total count and the column menu on the right. Exact ticker mode shows `=`
+    /// after the Market box.
     fn bottom_bar(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         // A filter box names itself by its placeholder while empty and by its tooltip always:
         // the captions that stood beside the boxes cost the bar the width a window beside a chart
@@ -1378,7 +1247,6 @@ impl ScreenerView {
                     .size(design::INPUT_SIZE)
                     .cleanable(true),
             ))
-            .child(self.scan_controls(p, cx))
             .child(div().flex_1())
             // Head and tail are DIRECT children of the row, never nested in one shared wrapper —
             // nested, the wrapper would take a zero flex basis while the `flex_none` head keeps
@@ -1386,9 +1254,6 @@ impl ScreenerView {
             .child(
                 div()
                     .id("screener-footer-count")
-                    // Shrinks far ahead of the auto-figures controls, the only other child that
-                    // may shrink: a running Calculate takes the count's room before its own.
-                    .flex_shrink(COUNT_SHRINK)
                     .min_w_0()
                     .truncate()
                     .text_size(design::t_body(cx))
@@ -1404,6 +1269,31 @@ impl ScreenerView {
     }
 }
 
+impl super::tabs::ScreenerPage for ScreenerView {
+    /// Hidden, drop the refresh the table owes and the publication in flight, and start neither
+    /// until it is back: the feed moves many times a second and nobody sees the result. Back on
+    /// screen, rebuild at once instead of waiting out the one-second gate.
+    fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown_on_screen == shown {
+            return;
+        }
+        self.shown_on_screen = shown;
+        if shown {
+            self.rebuild(cx);
+            cx.notify();
+        } else {
+            self.refresh_task = None;
+            self.prepare_task = None;
+            self.scope_prime = None;
+        }
+    }
+
+    /// "Remember selection" may just have been switched on: keep the bar as it stands.
+    fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        self.remember(cx);
+    }
+}
+
 impl EventEmitter<()> for ScreenerView {}
 impl Focusable for ScreenerView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -1412,33 +1302,36 @@ impl Focusable for ScreenerView {
 }
 
 impl Render for ScreenerView {
-    /// Render this window with native minimize, maximize, and close controls.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Draw the table and its bottom bar; the window around them draws the ground.
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
-        let chrome_width = crate::window::windowing::responsive_width(window);
         v_flex()
             .size_full()
-            .relative()
-            // Under the Facet skin `MoonRoot` paints the window backdrop behind this view, and an
-            // opaque fill on the window root would cover it.
-            .when(!design::is_facet(cx), |this| this.bg(moon(p.shell)))
             .text_color(moon(p.text))
             .font_family(design::mono())
             .text_size(design::t_body(cx))
             .line_height(design::line_px(cx, 14.0))
             .track_focus(&self.focus)
-            .child(screener_header(p, cx))
             .child(self.table(cx))
             .child(self.bottom_bar(p, cx))
-            .child(
-                MoonWindowFrame::tool("screener-window-frame-hit", chrome_width)
-                    .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
-                    .header_height(SCREENER_HEADER_H)
-                    .leading_inset(design::titlebar_leading_inset())
-                    .show_controls(design::show_custom_window_controls())
-                    .hit_overlay(),
-            )
     }
+}
+
+/// Untick the cores the Type list takes out of the selector, where they could not be unticked.
+///
+/// The drop is not undone when the Type tick is removed. Only a core that has NAMED its exchange can
+/// be of another kind: one still connecting, switched off, deleted or hidden by the preset is away,
+/// and keeps its tick for its return.
+fn drop_other_kinds(
+    ticked: &mut HashSet<CoreId>,
+    type_sel: &HashSet<Option<MarketKind>>,
+    venues: &HashMap<CoreId, CoreVenue>,
+) {
+    ticked.retain(|core| {
+        venues
+            .get(core)
+            .is_none_or(|venue| type_admits(type_sel, kind_of(Some(venue))))
+    });
 }
 
 /// Whether the Type list lets a market kind through: every kind while nothing is ticked.
@@ -1563,20 +1456,17 @@ fn choice_caption(title: &str, value: &str) -> String {
     format!("{title}: {value}")
 }
 
-/// How many filters of the Filters menu are narrowing the table: a ticked Type list, a ticked
-/// Listed list, and an auto-figures choice other than "all", one each.
+/// How many filters of the Filters menu are narrowing the table: a ticked Type list and a ticked
+/// Listed list, one each.
 fn active_filter_count(
     type_sel: &HashSet<Option<MarketKind>>,
     listed_sel: &HashSet<Listing>,
-    scan_choice: scan::ScanChoice,
 ) -> usize {
-    usize::from(!type_sel.is_empty())
-        + usize::from(!listed_sel.is_empty())
-        + usize::from(scan_choice != scan::ScanChoice::Any)
+    usize::from(!type_sel.is_empty()) + usize::from(!listed_sel.is_empty())
 }
 
-/// How many filters the Filters menu holds: Type, Listed and auto figures.
-const FILTER_COUNT: usize = 3;
+/// How many filters the Filters menu holds: Type and Listed.
+const FILTER_COUNT: usize = 2;
 
 /// The Filters button's caption: the bare word while nothing narrows the table, the word and the
 /// number of active filters otherwise.
@@ -1768,9 +1658,9 @@ fn entries_for(
 /// real name is Cyrillic (`ОФЗ 26254` on a T-Invest core) is only reachable by the text as typed.
 /// Folding alone made every Cyrillic name unfindable (#1303).
 ///
-/// It also carries the other per-ROW tests of the bottom bar, the Listed list and the
-/// auto-figures filter, so the selection pass takes the row-level controls as one value. The Type
-/// list is not here: it is decided per core, with the source selector.
+/// It also carries the other per-ROW test of the bottom bar, the Listed list, so the selection pass
+/// takes the row-level controls as one value. The Type list is not here: it is decided per core,
+/// with the source selector.
 pub(super) struct CoinQuery {
     /// The query as typed, uppercased.
     typed: String,
@@ -1778,9 +1668,6 @@ pub(super) struct CoinQuery {
     folded: Option<String>,
     /// The Listed answers a row may carry, one bit each; zero for every answer.
     listed: u8,
-    /// The auto-figures filter with the answers it reads, and what the column sorts by; `None`
-    /// passes every row and leaves the column unsorted.
-    scan: Option<ScanQuery>,
 }
 
 impl CoinQuery {
@@ -1793,25 +1680,6 @@ impl CoinQuery {
             typed,
             folded,
             listed: 0,
-            scan: None,
-        }
-    }
-
-    /// Narrows the rows by the auto-figures filter, which also supplies the column's sort.
-    pub(super) fn with_scan(mut self, scan: ScanQuery) -> Self {
-        self.scan = Some(scan);
-        self
-    }
-
-    /// Whether a row passes the auto-figures filter (`ScanQuery::admits`); every row without one.
-    pub(super) fn admits_scan(&self, entry: &Entry) -> bool {
-        self.scan.as_ref().is_none_or(|scan| scan.admits(entry))
-    }
-
-    /// Sort `order` by the auto-figures column; left as it is without a filter to read from.
-    pub(super) fn sort_by_scan(&self, entries: &[Entry], order: &mut [usize], desc: bool) {
-        if let Some(scan) = &self.scan {
-            scan.sort(entries, order, desc);
         }
     }
 
@@ -1867,106 +1735,3 @@ fn matches_one_spelling(entry: &Entry, filter_uc: &str) -> bool {
 
 #[cfg(test)]
 pub(super) mod tests;
-
-/// Build the window header with native minimize, maximize, and close controls.
-///
-/// Under the Facet skin the header paints no fill of its own, so the window backdrop's top light
-/// shows through it, and its bottom border becomes a rule that fades toward the window edges.
-fn screener_header(p: MoonPalette, cx: &App) -> impl IntoElement {
-    let facet = design::is_facet(cx);
-    h_flex()
-        .id("screener-window-header")
-        .relative()
-        .flex_none()
-        .w_full()
-        .h(design::fit_h_px(cx, SCREENER_HEADER_H, 14.0, 9.0))
-        .justify_between()
-        .pl(design::ui_px(cx, design::titlebar_leading_inset()))
-        .pr(design::ui_px(cx, design::HEADER_PAD_X))
-        .when(!facet, |this| this.bg(moon(p.shell_high)))
-        .border_b(px(1.0))
-        .border_color(moon_alpha(p.border, 1.0))
-        .when(facet, |this| {
-            design::facet_bottom_rule(this, design::facet_ink(p, design::FACET_CHROME_RULE))
-        })
-        .child(
-            MoonWindowFrame::tool("screener-titlebar-title", 0.0)
-                .title_cluster(t!("screener.window_title").to_string(), cx)
-                .h_full()
-                .flex_1()
-                .min_w_0(),
-        )
-        .when(design::show_custom_window_controls(), |this| {
-            this.child(
-                MoonWindowFrame::tool("screener-window-frame-visual", 0.0)
-                    .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
-                    .header_height(SCREENER_HEADER_H)
-                    .show_controls(true)
-                    .visual_controls(cx),
-            )
-        })
-}
-
-/// Open the singleton Screener tool window, focusing the existing backend-tracked handle when valid.
-pub fn open(
-    backend: Entity<Backend>,
-    owner: Option<AnyWindowHandle>,
-    owner_display: Option<DisplayId>,
-    cx: &mut App,
-) {
-    // Focus an existing live window instead of opening a duplicate.
-    if let Some(handle) = backend.read(cx).screener_window
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
-        return;
-    }
-    let saved = backend.read(cx).layout.screener_window;
-    let bounds = saved.map_or(
-        Bounds {
-            origin: point(px(100.0), px(80.0)),
-            size: size(px(1500.0), px(760.0)),
-        },
-        |g| Bounds {
-            origin: point(px(g.x as f32), px(g.y as f32)),
-            size: size(px(g.w as f32), px(g.h as f32)),
-        },
-    );
-    // Choose a display from saved geometry when supported, otherwise fall back to the owner display.
-    let display_id = crate::window::windowing::saved_or_owner_display_id(
-        saved.and_then(|g| g.display_uuid),
-        saved.is_some().then_some(bounds),
-        owner,
-        owner_display,
-        cx,
-    );
-    let title = |_: &App| t!("screener.window_title").to_string();
-    let mut opts = crate::window::windowing::tool_window_options(
-        title(cx),
-        crate::window::windowing::restored_window_bounds(
-            saved,
-            crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
-        ),
-        Some(min_window_size(cx)),
-        owner,
-    );
-    opts.display_id = display_id;
-    let b = backend.clone();
-    let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "screener");
-    let opened = cx.open_window(opts, move |window, cx| {
-        crate::window::windowing::configure_shell_clear_color(window, cx);
-        let view = cx.new(|cx| ScreenerView::new(b, window, cx));
-        cx.new(|cx| {
-            crate::window::windowing::frame(
-                Root::new(view, window, cx).background_policy(MoonBackgroundPolicy::Opaque),
-            )
-        })
-    });
-    drop(open_span);
-    if let Ok(handle) = opened {
-        backend.update(cx, |bk, _| bk.screener_window = Some(handle));
-        crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
-        crate::window::windowing::activate_new_window(handle.into(), cx);
-    }
-}

@@ -108,9 +108,11 @@ fn an_old_layout_without_the_key_opens_with_the_shipped_set_on_main_only() {
     assert!(layout.chart_defaults_addto.chart_labels.is_some());
     assert!(layout.chart_defaults_compare.chart_labels.is_some());
 
-    let main = layout.auto_figures_for(ChartTabKind::Main);
+    let mut main = layout.auto_figures_for(ChartTabKind::Main).clone();
     assert!(main.enabled, "a new display feature ships ON");
-    assert_shipped_rows(main);
+    // The rest of the list is the Levels tab's (`picking`), and not on the chart.
+    main.rows.retain(|row| row.visible);
+    assert_shipped_rows(&main);
     for kind in OTHER_KINDS {
         let cfg = layout.auto_figures_for(kind);
         assert!(
@@ -130,7 +132,7 @@ fn an_old_layout_without_the_key_opens_with_the_shipped_set_on_main_only() {
 #[test]
 fn empty_auto_figures_follow_main_and_saved_rows_survive() {
     let empty: AutoFiguresCfg = toml::from_str("").expect("empty auto figures table loads");
-    assert_eq!(empty, AutoFiguresCfg::default());
+    assert_eq!(empty, AutoFiguresCfg::shipped());
     assert_shipped_rows(&empty);
 
     let stored = AutoFiguresCfg {
@@ -147,7 +149,7 @@ fn empty_auto_figures_follow_main_and_saved_rows_survive() {
 /// it, so a later build that improves the presets reaches every reader who never edited them.
 #[test]
 fn an_untouched_configuration_writes_nothing_and_reads_back_equal() {
-    let shipped = AutoFiguresCfg::default();
+    let shipped = AutoFiguresCfg::shipped();
     let (text, back) = round_trip(&shipped);
     assert_eq!(back, shipped);
     assert!(
@@ -155,9 +157,11 @@ fn an_untouched_configuration_writes_nothing_and_reads_back_equal() {
         "the shipped set was frozen into the file:\n{text}"
     );
 
-    // The whole layout too: one profile save must not freeze it either.
+    // The whole layout too: one profile save must not freeze Main's list either. It says only that
+    // the Levels tab's rows were put in once (`picking`).
     let text = toml::to_string(&WindowLayout::default()).expect("the layout writes");
-    assert!(written_table(&text).is_empty(), "{text}");
+    let written = written_table(&text);
+    assert_eq!(written.keys().collect::<Vec<_>>(), ["level_rows_added"]);
 }
 
 /// What the user DID store comes back exactly, and the file states only that.
@@ -166,7 +170,7 @@ fn a_stored_value_survives_a_save_and_load_untouched() {
     let off = AutoFiguresCfg {
         opacity: AF_OPACITY_DEFAULT,
         enabled: false,
-        ..AutoFiguresCfg::default()
+        ..AutoFiguresCfg::shipped()
     };
     let (text, back) = round_trip(&off);
     assert_eq!(back, off);
@@ -286,6 +290,7 @@ fn an_unknown_detector_kind_round_trips_verbatim() {
 fn a_broken_row_costs_only_itself() {
     let file = "chart_book_width_migrated = true\n\
         [auto_figures]\n\
+        level_rows_added = true\n\
         rows = [\n\
           \"not a row\",\n\
           { detector = { kind = \"swing\", lookback_bars = \"many\", pivot_left = 5 } },\n\
@@ -329,7 +334,7 @@ fn a_broken_row_costs_only_itself() {
             .expect("the layout survives");
     assert!(layout.chart_book_width_migrated);
     assert!(layout.auto_figures.enabled);
-    assert_shipped_rows(&layout.auto_figures);
+    assert_eq!(layout.auto_figures, WindowLayout::default().auto_figures);
 }
 
 /// Saving can never fail on a value that `sanitize` has not seen yet: TOML has no null, and both a
@@ -371,6 +376,7 @@ fn hostile() -> AutoFiguresCfg {
         tolerance_pct: f32::NAN,
         tolerance_atr: f32::NAN,
         min_touches: 0,
+        keep_spikes: true,
         broken: BrokenPolicy::Keep { bars: u16::MAX },
     }));
     swing.name = format!("  {}  ", "x".repeat(200));
@@ -406,7 +412,10 @@ fn hostile() -> AutoFiguresCfg {
         trend_tolerance_pct: -3.0,
         trend_tolerance_atr: -1.0,
         pressed_pct: 1e9,
-        ..SqueezeParams::default()
+        level: SwingParams {
+            keep_spikes: true,
+            ..SwingParams::default()
+        },
     }));
 
     let profile = AutoFigureRow::new(DetectorParams::VolumeProfile(VolumeProfileParams {
@@ -522,6 +531,7 @@ fn sanitize_repairs_impossible_values() {
     assert_eq!(swing.lookback_bars, 22);
     assert_eq!(swing.tolerance_pct, 0.25);
     assert_eq!(swing.min_touches, 1);
+    assert!(swing.keep_spikes, "a level row's own choice stays");
     assert_eq!(swing.broken, BrokenPolicy::Keep { bars: 1_000 });
 
     let trend_row = &cfg.rows[1];
@@ -545,6 +555,8 @@ fn sanitize_repairs_impossible_values() {
     assert_eq!(squeeze.trend_tolerance_pct, 0.01);
     assert_eq!(squeeze.trend_tolerance_atr, AF_TOLERANCE_ATR_MIN);
     assert_eq!(squeeze.pressed_pct, 10.0);
+    // The squeeze editor has no switch for it, so nothing could turn it off again.
+    assert!(!squeeze.level.keep_spikes);
 }
 
 /// What `sanitize` repairs each impossible value of the fields added on 19.11.2026 TO: the ATR
@@ -657,6 +669,7 @@ tolerance_pct = 0.375
     assert_eq!(swing.tolerance_pct, 0.375);
     assert_eq!(swing.tolerance_unit, ToleranceUnit::Pct);
     assert_eq!(swing.tolerance_atr, 0.5);
+    assert!(!swing.keep_spikes, "an old row draws what it always drew");
 
     let (text, back) = round_trip(&doc.auto_figures);
     assert_eq!(back, doc.auto_figures);
@@ -716,6 +729,7 @@ fn the_new_kinds_and_options_round_trip() {
     let mut swing_atr = AutoFigureRow::new(DetectorParams::Swing(SwingParams {
         tolerance_unit: ToleranceUnit::Atr,
         tolerance_atr: 0.75,
+        keep_spikes: true,
         ..SwingParams::default()
     }));
     swing_atr.take.order = TakeOrder::Strongest;
@@ -771,7 +785,8 @@ fn the_new_kinds_and_options_round_trip() {
         table(
             r#"kind = "swing"
 tolerance_unit = "atr"
-tolerance_atr = 0.75"#
+tolerance_atr = 0.75
+keep_spikes = true"#
         )
     );
     assert_eq!(
@@ -1006,6 +1021,32 @@ fn per_kind_storage_never_freezes_a_follower() {
     assert!(layout.reset_auto_figures_default(ChartTabKind::AddTo));
     assert_eq!(layout.stored_auto_figures(ChartTabKind::AddTo), None);
     assert!(!layout.auto_figures_for(ChartTabKind::AddTo).enabled);
+}
+
+/// The grid ships with rows a cell of any timeframe can fill from fifteen days of cache, sharp
+/// lone spikes among its levels — which no other shipped row looks for — and no broken lines.
+///
+/// Breakage: a lookback of 100 bars, more than the cache holds four-hour bars for: every four-hour
+/// cell would say "not enough history" and be ranked by turnover.
+#[test]
+fn the_grid_ships_rows_every_timeframe_can_fill() {
+    let shipped = WindowLayout::default().picking_figures();
+    let mut repaired = shipped.clone();
+    repaired.sanitize();
+    assert_eq!(repaired, shipped);
+    let four_hours_kept = 15 * 6;
+    for row in shipped.rows.iter().filter(|row| row.tf == TfSource::Auto) {
+        let params = row.detector.known().expect("a shipped row is known");
+        assert!(params.bars_needed(TfId::H4) <= four_hours_kept);
+        assert_eq!(params.broken_policy(), BrokenPolicy::Remove);
+    }
+    let spikes = |cfg: &AutoFiguresCfg| {
+        let keeps = |row: &AutoFigureRow| matches!(row.detector.known(), Some(DetectorParams::Swing(p)) if p.keep_spikes);
+        cfg.rows.iter().filter(|row| keeps(row)).count()
+    };
+    assert_eq!(spikes(&shipped), 1);
+    assert_eq!(spikes(&AutoFiguresCfg::shipped()), 0);
+    assert_eq!(spikes(&AutoFiguresCfg::shipped_off()), 0);
 }
 
 /// Every kind answers a broken policy: its own for the pivot detectors (`Squeeze` through its
@@ -1498,12 +1539,12 @@ fn the_formation_policy_timeframe_and_bars() {
 fn the_block_opacity_defaults_round_trips_and_is_repaired() {
     let old: Doc = toml::from_str("[auto_figures]\nenabled = true\n").expect("an old table loads");
     assert_eq!(old.auto_figures.opacity, 0.4);
-    let (text, _) = round_trip(&AutoFiguresCfg::default());
+    let (text, _) = round_trip(&AutoFiguresCfg::shipped());
     assert!(!text.contains("opacity"), "{text}");
 
     let stored = AutoFiguresCfg {
         opacity: 0.25,
-        ..AutoFiguresCfg::default()
+        ..AutoFiguresCfg::shipped()
     };
     let (text, back) = round_trip(&stored);
     assert_eq!(back.opacity, 0.25);
@@ -1522,7 +1563,7 @@ fn the_block_opacity_defaults_round_trips_and_is_repaired() {
     ] {
         let mut cfg = AutoFiguresCfg {
             opacity: raw,
-            ..AutoFiguresCfg::default()
+            ..AutoFiguresCfg::shipped()
         };
         cfg.sanitize();
         assert_eq!(cfg.opacity, repaired, "{raw}");
@@ -1545,12 +1586,12 @@ fn the_block_opacity_defaults_round_trips_and_is_repaired() {
 fn lines_only_with_the_modifier_default_on_and_round_trip_off() {
     let old: Doc = toml::from_str("[auto_figures]\nenabled = true\n").expect("an old table loads");
     assert!(old.auto_figures.modifier_only);
-    let (text, _) = round_trip(&AutoFiguresCfg::default());
+    let (text, _) = round_trip(&AutoFiguresCfg::shipped());
     assert!(!text.contains("modifier_only"), "{text}");
 
     let stored = AutoFiguresCfg {
         modifier_only: false,
-        ..AutoFiguresCfg::default()
+        ..AutoFiguresCfg::shipped()
     };
     let (text, back) = round_trip(&stored);
     assert!(!back.modifier_only);
@@ -1718,4 +1759,25 @@ fn rolling_windows_need_their_hours_and_stop_at_an_hour() {
     ] {
         assert_eq!(extreme(period).coarsest_tf(), TfId::H1, "{period:?}");
     }
+}
+
+/// Sharp spikes are off in everything the terminal ships: a new row of either level kind, and every
+/// preset, offered or default — so nobody's chart gains a line without a tick in the editor.
+///
+/// Breakage: the default flipped on, or a preset that switches it on.
+#[test]
+fn nothing_shipped_keeps_sharp_spikes() {
+    let kinds = DetectorKind::ALL.map(DetectorKind::default_params);
+    let presets = AutoFigurePreset::ALL.map(|p| *p.row().detector.known().expect("known"));
+    let mut level_rows = 0;
+    for params in kinds.into_iter().chain(presets) {
+        let level = match params {
+            DetectorParams::Swing(p) => p,
+            DetectorParams::Squeeze(p) => p.level,
+            _ => continue,
+        };
+        level_rows += 1;
+        assert!(!level.keep_spikes, "{params:?}");
+    }
+    assert!(level_rows > 2, "the presets hold level rows of their own");
 }

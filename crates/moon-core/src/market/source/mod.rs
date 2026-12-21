@@ -28,6 +28,7 @@ mod volume;
 pub(crate) use moon_market_record::tape::catchup::executor::CoreReplayTicks;
 pub(crate) use read::listed_names;
 pub use read::{ReplayAddress, ReplayAddressError};
+pub(super) use refresh::{aggregate_recorder_trade, ring_rows};
 pub use replay::{LiveMarks, LiveTicks};
 pub use volume::{
     LiqSpanReadout, PriceProfileRow, ProfileWindow, SIDE_BUCKET_MS, SideSlot, SideVolumeBucket,

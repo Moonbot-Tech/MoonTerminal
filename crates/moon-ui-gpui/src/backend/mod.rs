@@ -40,7 +40,9 @@ pub(crate) use manual_trading::{
 // Named only by the private UI-scene overlay, which keeps the manual-strategy exits it seeded.
 #[cfg(uidoc)]
 pub(crate) use manual_trading::MsExitOverlay;
-pub(crate) use open_request::{ChartHistoryScope, OpenCompareRequest, OpenMainRequest};
+pub(crate) use open_request::{
+    ChartHistoryScope, CompareWith, OpenCompareRequest, OpenMainRequest,
+};
 pub(crate) use problem_sound::ProblemSoundState;
 
 mod chart_consumers;

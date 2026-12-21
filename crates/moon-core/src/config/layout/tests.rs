@@ -1612,6 +1612,202 @@ fn screener_remember_selection_round_trips_and_defaults_off() {
     assert_eq!(malformed.screener_remember_selection, None);
 }
 
+/// The stored bottom bar must survive a restart with every field, an emptied Vol. box told from an
+/// absent one, and must not appear in the file of a trader who never asked for it.
+#[test]
+fn screener_selection_round_trips_and_tells_an_empty_vol_from_an_absent_one() {
+    let bar = ScreenerSelection {
+        cores: vec![2, 7],
+        types: vec!["futures".into()],
+        listed: vec!["spot_only".into(), "unknown".into()],
+        coin: "BONK ".into(),
+        vol: Some(String::new()),
+    };
+    let saved = WindowLayout {
+        screener_remember_selection: Some(true),
+        screener_selection: Some(bar.clone()),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_selection, Some(bar));
+
+    let bare: WindowLayout =
+        toml::from_str("[screener_selection]\ncores = [3]\n").expect("missing fields are defaults");
+    assert_eq!(bare.screener_selection.unwrap().vol, None);
+
+    let clean = toml::to_string(&WindowLayout::default()).unwrap();
+    assert!(!clean.contains("screener_selection"));
+    // Today's file: the switch alone, from a build that kept the bar in memory.
+    let older: WindowLayout = toml::from_str("screener_remember_selection = true\n").unwrap();
+    assert_eq!(older.screener_remember_selection, Some(true));
+    assert_eq!(older.screener_selection, None);
+    // A file of a build whose bar had an auto-figures filter: the filter is gone, the rest is not.
+    let retired: WindowLayout = toml::from_str(
+        "[screener_selection]\ncores = [3]\ncoin = \"ACE\"\nfigures = \"breakout\"\napproach = \"0.7\"\n",
+    )
+    .expect("a retired field is not an error");
+    let expected = ScreenerSelection {
+        cores: vec![3],
+        coin: "ACE".into(),
+        ..Default::default()
+    };
+    assert_eq!(retired.screener_selection, Some(expected));
+}
+
+/// One wrong value in the stored bar costs that field, never its neighbours or the layout.
+#[test]
+fn a_malformed_screener_selection_field_costs_only_itself() {
+    let good = [
+        ("cores", "[4]"),
+        ("types", "[\"spot\"]"),
+        ("listed", "[\"both\"]"),
+        ("coin", "\"ACE\""),
+        ("vol", "\"5m\""),
+    ];
+    let read = |broken: Option<&str>| -> ScreenerSelection {
+        let mut doc = String::from("screener_rows_per_core = true\n[screener_selection]\n");
+        for (key, value) in good {
+            let value = if broken == Some(key) {
+                "{ a = 1 }"
+            } else {
+                value
+            };
+            doc.push_str(&format!("{key} = {value}\n"));
+        }
+        let layout: WindowLayout =
+            toml::from_str(&doc).unwrap_or_else(|error| panic!("{broken:?}: {error}"));
+        assert_eq!(layout.screener_rows_per_core, Some(true));
+        layout.screener_selection.expect("the bar itself is kept")
+    };
+    let whole = read(None);
+    assert_eq!(whole.cores, [4]);
+    for (key, _) in good {
+        let mut expected = whole.clone();
+        match key {
+            "cores" => expected.cores.clear(),
+            "types" => expected.types.clear(),
+            "listed" => expected.listed.clear(),
+            "coin" => expected.coin.clear(),
+            _ => expected.vol = None,
+        }
+        assert_eq!(read(Some(key)), expected, "{key}");
+    }
+
+    let layout: WindowLayout =
+        toml::from_str("screener_rows_per_core = true\nscreener_selection = 5\n").unwrap();
+    assert_eq!(layout.screener_rows_per_core, Some(true));
+    assert_eq!(layout.screener_selection, None);
+}
+
+/// Protects `layout.rs:WindowLayout::max_core_uid` from dropping the Screener's ticked cores.
+///
+/// Plausible breakage: without it a deleted core's uid is issued to the next server, which then
+/// opens ticked in a Screener whose trader never chose it.
+#[test]
+fn max_core_uid_counts_the_screener_ticks() {
+    let layout = WindowLayout {
+        screener_selection: Some(ScreenerSelection {
+            cores: vec![5, 88, 12],
+            ..Default::default()
+        }),
+        ..WindowLayout::default()
+    };
+    assert_eq!(layout.max_core_uid(), Some(88));
+}
+
+/// `layout.rs:WindowLayout::{screener_tab, screener_open_mode, screener_open_exchanges}` must
+/// survive a restart, be absent from an older file, and never let a wrong type take the
+/// neighbouring Screener settings down with it.
+///
+/// Breakage this pins: dropping `de_lenient` from any of the three, after which one hand edit
+/// (`screener_tab = 1`, the strip index someone might expect) resets every window position.
+#[test]
+fn screener_tab_and_open_settings_round_trip_without_endangering_layout() {
+    let saved = WindowLayout {
+        screener_tab: Some("level".into()),
+        screener_open_mode: Some("ticked".into()),
+        screener_open_exchanges: Some(vec!["4:0".into(), "13:77".into()]),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_tab, saved.screener_tab);
+    assert_eq!(decoded.screener_open_mode, saved.screener_open_mode);
+    assert_eq!(
+        decoded.screener_open_exchanges,
+        saved.screener_open_exchanges
+    );
+
+    let older: WindowLayout = toml::from_str("screener_rows_per_core = true\n")
+        .expect("a layout written before the tabs must remain readable");
+    assert_eq!(older.screener_rows_per_core, Some(true));
+    assert_eq!(older.screener_tab, None);
+    assert_eq!(older.screener_open_mode, None);
+    assert_eq!(older.screener_open_exchanges, None);
+
+    for key in [
+        "screener_tab",
+        "screener_open_mode",
+        "screener_open_exchanges",
+    ] {
+        for written in ["1", "[3]", "{ a = 1 }"] {
+            let doc = format!("screener_rows_per_core = true\n{key} = {written}\n");
+            let decoded: WindowLayout = toml::from_str(&doc)
+                .unwrap_or_else(|error| panic!("{key} = {written} rejected the layout: {error}"));
+            assert_eq!(decoded.screener_rows_per_core, Some(true), "{key}");
+            assert_eq!(decoded.screener_tab, None);
+            assert_eq!(decoded.screener_open_mode, None);
+            assert_eq!(decoded.screener_open_exchanges, None);
+        }
+    }
+}
+
+/// `layout.rs:WindowLayout::screener_levels` survives a restart whole, is absent from an older
+/// file, and loses only the field a hand edit broke.
+///
+/// Breakage this pins: dropping `de_lenient` from the table or from one of its fields, after which
+/// `grid = 3` costs the trader the tab's other settings, or every window position.
+#[test]
+fn screener_levels_round_trip_and_lose_only_a_broken_field() {
+    let saved = WindowLayout {
+        screener_levels: Some(Box::new(ScreenerLevels {
+            exchange: Some("13:77".into()),
+            timeframe: Some("60".into()),
+            sort: Some("volume".into()),
+            event: Some("breakout".into()),
+            min_volume: Some(5e6),
+            most_volatile: Some(50),
+            grid: Some("4x3".into()),
+            volume_bars: Some(false),
+            figures_opacity: Some(0.8),
+        })),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_levels, saved.screener_levels);
+
+    let older: WindowLayout = toml::from_str("screener_tab = \"level\"\n").expect("an older file");
+    assert_eq!(older.screener_levels, None);
+
+    let broken = encoded
+        .replace("grid = \"4x3\"", "grid = 3")
+        .replace("event = \"breakout\"", "event = [1]")
+        .replace("most_volatile = 50", "most_volatile = -5");
+    let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
+    let mut expected = saved.screener_levels.clone().expect("saved above");
+    expected.grid = None;
+    expected.event = None;
+    expected.most_volatile = None;
+    assert_eq!(decoded.screener_levels, Some(expected));
+
+    let doc = "screener_tab = \"level\"\nscreener_levels = 7\n";
+    let decoded: WindowLayout = toml::from_str(doc).expect("nor is a table that is not one");
+    assert_eq!(decoded.screener_tab.as_deref(), Some("level"));
+    assert_eq!(decoded.screener_levels, None);
+}
+
 /// The header clock's compatibility offset must survive as the seed city migration reads.
 ///
 /// Breakage this pins: deleting `layout.rs:header_clock_offset_min` as dead code once

@@ -10,7 +10,6 @@ use std::hash::Hash;
 
 use serde::Deserialize;
 
-use super::super::auto_figures::AutoFiguresCfg;
 use super::super::chart_labels::ChartLabelsCfg;
 use super::{
     BookKind, ChartGraphicsCfg, HvolSide, PriceLevelLabel, TableSortPreference, TradeHistoryStyle,
@@ -112,6 +111,16 @@ where
         Some(Or::Val(v)) => Some(v),
         Some(Or::Other(_)) | None => None,
     })
+}
+
+/// Read a field that has a plain default as forgivingly as [`de_lenient`]: a value of the wrong type
+/// is that default.
+pub(super) fn de_lenient_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(de_lenient(d)?.unwrap_or_default())
 }
 
 /// Read one [`ChartGraphicsCfg`] boolean leniently, defaulting an unusable value to `true`.
@@ -340,16 +349,6 @@ where
     let mut cfg = de_lenient::<D, ChartLabelsCfg>(d)?.unwrap_or_default();
     cfg.sanitize();
     Ok(cfg)
-}
-
-/// Read [`AutoFiguresCfg`] leniently: a value that is not a table at all costs the auto figures,
-/// which fall back to the shipped set, and never the rest of the document. A readable one comes
-/// back already repaired and sanitized by its own reader.
-pub(super) fn de_lenient_auto_figures<'de, D>(d: D) -> Result<AutoFiguresCfg, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(de_lenient::<D, AutoFiguresCfg>(d)?.unwrap_or_default())
 }
 
 /// Read a hand-editable map without allowing one malformed preference to reject the layout.

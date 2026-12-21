@@ -462,6 +462,12 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "panels/assets/settings.rs",
             r#".id("assets-wallets-settings-popup")"#,
         ),
+        // The gear beside the Screener window's tabs.
+        (
+            "screener/settings.rs",
+            "screener/settings.rs",
+            r#".id("screener-settings-popup")"#,
+        ),
         // The Cores page's group icon picker: declared on the page, its grid built in the shared
         // tree helpers.
         (

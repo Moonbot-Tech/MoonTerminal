@@ -25,6 +25,9 @@ screener.empty_no_data: "Henüz piyasa verisi gelmedi"
 # A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Geçerli filtrelere uyan satır yok"
+# The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
+# is `screener.all_cores`, the selector's first row.
+screener.empty_cores_away: "İşaretli çekirdekler şu anda bağlı değil veya gizli. Aşağıda başkalarını veya “%{all}” seçeneğini işaretleyin"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -50,23 +53,7 @@ screener.listed_short_futures_only: "Vad."
 screener.default_view: "Varsayılan görünüm"
 screener.rows_per_core: "Her çekirdek için bir satır"
 screener.remember_selection: "Seçimi hatırla"
-# The auto-figures column (docs-internal/AUTO_FIGURES.md 13.4): its filter list and approach box,
-# the Calculate button with its progress (`%{done}` of `%{total}` markets) and tooltips, the words a
-# cell shows, and what an empty table says while the filter has nothing to go by. The column's own
-# name is `auto_figures.title`, the event names are `auto_figures.event.*`.
-screener.af_approach: "Yaklaşma ≤"
-screener.af_calculate: "Hesapla"
-screener.af_progress: "Hesaplanıyor %{done} / %{total}"
-screener.af_calculate_tip: "Tarayıcıdaki tüm piyasalarda otomatik şekilleri yerel 5 dakikalık mum önbelleğinden, Main setinin satırlarıyla bul"
-screener.af_restart_tip: "Hesaplanıyor — baştan başlatmak için basın"
-screener.af_no_rows_tip: "Main otomatik şekil setinde etkin satır yok"
-screener.af_nothing: "hiçbir şey"
-screener.af_short: "geçmiş az"
-screener.af_no_cache: "önbellek yok"
-screener.af_unread: "önbellek okunamadı"
-screener.af_stale: "önbellek %{age} geride"
-screener.af_press_calculate: "Coinleri otomatik şekillere göre seçmek için Hesapla düğmesine basın"
-screener.af_running: "Otomatik şekiller hesaplanıyor…"
+screener.remember_selection_tip: "“%{tab}” sekmesinin filtreleri Tarayıcı yeniden açıldığında ve terminal yeniden başladığında geri gelir: çekirdekler, Type, Listed, coin ve hacim"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -74,3 +61,44 @@ screener.copy_coins_on_screen: "Ekrandaki coinleri kopyala"
 screener.copy_coins_through_row: "Bu satıra kadar coinleri kopyala"
 screener.coins_copied: "Kopyalanan coin: %{n}"
 screener.d72h_compact_tip: "Compact çekirdekten gelen veri: yaklaşık 25 saatlik mum tutar, bu yüzden bu değer 72 değil yaklaşık 25 saatlik harekettir"
+# The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
+screener.tab.coin: "Coinler"
+screener.tab.level: "Seviyeler"
+screener.level.exchange: "Borsa"
+screener.level.all_exchanges: "Tümü"
+screener.level.exchange_away: "bağlı değil"
+screener.level.sort: "Sıralama"
+screener.level.sort_level: "Seviyeye yakın"
+screener.level.sort_volume: "24s hacim"
+screener.level.sort_range_24h: "24s aralık"
+screener.level.sort_range_1h: "1s aralık"
+# The list's events are named by `auto_figures.event.*`.
+screener.level.event: "Olay"
+screener.level.any_event: "herhangi"
+screener.level.event_nowhere: "Şu anda seçime alınan coinlerin hiçbiri “%{event}” göstermiyor. Olaylar kapanmış barlarda görünür, arama dakikada bir yapılır"
+screener.level.event_no_history: "“%{event}” aramak için henüz veri yok: coinlerin seçilen zaman diliminde geçmişi az. Terminal çalıştıkça birikir"
+screener.level.event_no_rows: "“%{event}” için arayacak bir şey yok: hiçbir otomatik şekil satırında %{mark} işareti yok"
+screener.level.event_no_kind: "Sıkışma için arayacak bir şey yok: otomatik şekiller arasında %{mark} işaretli “%{row}” satırı yok. Yukarıdaki otomatik şekiller düğmesiyle eklenebilir"
+screener.level.min_volume: "Min. 24s hacim"
+screener.level.any_volume: "herhangi"
+screener.level.most_volatile: "En oynak"
+screener.level.most_volatile_tip: "24 saatte en oynak kaç coin arasından seçilsin. 0: hepsi"
+screener.level.scanning: "Seviyelerine yakın coinler aranıyor…"
+screener.level.nothing: "Yukarıda seçilen borsa ve hacme uyan coin yok"
+screener.level.no_rows: "“Seviyeye yakın” için arayacak bir şey yok: hiçbir otomatik şekil satırında %{mark} işareti yok. Coinler hacme göre sıralı"
+screener.level.no_exchanges: "Henüz bağlı borsa yok"
+screener.level.no_candles: "Henüz mum yok"
+screener.level.grid: "Izgara"
+screener.level.volume_bars: "Hacim çubukları"
+screener.level.figures: "Otomatik şekiller: coinlerin seçildiği çizgiler"
+screener.level.change_tip: "24 saatlik fiyat değişimi"
+screener.level.distance_tip: "En yakın seviyeye: fiyatın yüzdesi ve ATR, yani ortalama bar aralığı olarak"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Tarayıcı ayarları"
+screener.open.title: "Bir coine tıklamak şunu açar"
+screener.open.coin: "Yalnızca bu coini"
+screener.open.pair: "Aynı borsadaki vadelisini ve spotunu"
+screener.open.all: "Coini bağlı tüm borsalarda"
+screener.open.ticked: "Coini işaretli borsalarda"
+screener.open.no_exchanges: "Henüz bağlı borsa yok"

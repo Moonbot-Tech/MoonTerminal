@@ -58,8 +58,6 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
         });
         let volumes = [1_234_567.0, 98_765.0, 12_345.0]
             .map(|volume| moon_core::util::fmt::short(volume, moon_core::util::fmt::Form::Label));
-        let age = crate::chartdx::auto_figures_sync::caption::age_text(987_654_321.0);
-        let auto_figures = rust_i18n::t!("screener.af_stale", age = age);
         for (row, key, full_text, always_overflows) in [
             (0, "market", LONG_COIN, true),
             (0, "exchange", LONG_VENUE, true),
@@ -76,7 +74,6 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
             (0, "orders", "297", false),
             (0, "pnl", "-638.55$", false),
             (0, "pos", "32592593", false),
-            (0, "auto_figures", auto_figures.as_ref(), false),
         ] {
             let col = super::DEFAULT_COLS
                 .iter()
@@ -150,26 +147,12 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
     }
 }
 
-/// The default order must match the rendered schema and contain the agreed 16 columns.
+/// The default order must match the rendered schema and contain the agreed 15 columns.
 #[test]
-fn default_view_is_sixteen_columns_in_order() {
+fn default_view_is_fifteen_columns_in_order() {
     let expected = [
-        "market",
-        "exchange",
-        "core",
-        "vol24",
-        "hvol",
-        "vol5m",
-        "ask",
-        "d24h",
-        "d1h",
-        "d15m",
-        "funding",
-        "lev",
-        "orders",
-        "pnl",
-        "pos",
-        "auto_figures",
+        "market", "exchange", "core", "vol24", "hvol", "vol5m", "ask", "d24h", "d1h", "d15m",
+        "funding", "lev", "orders", "pnl", "pos",
     ];
     assert_eq!(super::DEFAULT_COLS, expected);
     let rendered: Vec<_> = COLS
@@ -215,20 +198,74 @@ fn user_choice_after_reset_survives_reopen() {
         .table_visible_columns
         .get_mut(id)
         .unwrap()
-        .retain(|column| column != "auto_figures");
+        .retain(|column| column != "funding");
     assert!(!super::migrate_layout(&mut layout, id));
     let visible = super::restore_visible_columns(layout.table_visible_columns.get(id).cloned());
-    assert_eq!(visible.len(), 15);
-    assert!(!visible.contains("auto_figures"));
+    assert_eq!(visible.len(), 14);
+    assert!(!visible.contains("funding"));
+}
+
+/// A file saved while the table had the auto-figures column: the column goes and nothing else does.
+/// The trader's other columns, his order and his widths stay, a table sorted by it opens on Vol., and
+/// a view of that column alone opens on the default one rather than empty.
+///
+/// Breakage: raising `COLUMNS_MIGRATION` to be rid of the key, which throws every trader's view away,
+/// or reading the stored keys unfiltered.
+#[test]
+fn a_file_with_the_retired_column_loses_that_column_only() {
+    let id = "screener-table:win";
+    let keys = |list: &[&str]| -> Vec<String> { list.iter().map(|k| k.to_string()).collect() };
+    let mut layout = moon_core::config::WindowLayout::default();
+    super::migrate_layout(&mut layout, id);
+    let stored = keys(&["market", "d1h", "auto_figures", "ask"]);
+    layout
+        .table_visible_columns
+        .insert(id.into(), stored.clone());
+    layout.table_column_order.insert(id.into(), stored);
+    let widths = HashMap::from([("auto_figures".into(), 150.0), ("ask".into(), 77.0)]);
+    layout.table_column_widths.insert(id.into(), widths);
+    let before = layout.table_column_widths.clone();
+
+    assert!(!super::migrate_layout(&mut layout, id));
+    let saved = layout.table_visible_columns.get(id).cloned();
+    let visible = super::restore_visible_columns(saved);
+    assert_eq!(
+        visible,
+        keys(&["market", "d1h", "ask"]).into_iter().collect()
+    );
+    assert_eq!(layout.table_column_widths, before);
+    let live: Vec<&str> = COLS.iter().map(|column| column.0).collect();
+    let order = crate::persistence::table_persist::merge_column_order(
+        &layout.table_column_order[id],
+        &live,
+    );
+    assert_eq!(&order[..3], ["market", "d1h", "ask"]);
+    assert!(!order.contains(&"auto_figures".to_string()));
+
+    let by_figures = |ascending| {
+        Some(TableSortPreference {
+            column: "auto_figures".into(),
+            ascending,
+        })
+    };
+    assert_eq!(
+        restore_sort(by_figures(true), &visible),
+        ("market".into(), true)
+    );
+    let alone = super::restore_visible_columns(Some(keys(&["auto_figures"])));
+    assert_eq!(alone.len(), super::DEFAULT_COLS.len());
+    assert_eq!(
+        restore_sort(by_figures(false), &alone),
+        ("vol24".into(), true)
+    );
 }
 
 /// Replace the previous full-column layout, including its custom widths and dragged order.
 #[test]
-fn reset_replaces_29_column_market_desc_layout() {
+fn reset_replaces_full_market_desc_layout() {
     let id = "screener-table:win";
     let mut layout = moon_core::config::WindowLayout::default();
     let previous: Vec<_> = COLS.iter().map(|column| column.0.to_string()).collect();
-    assert_eq!(previous.len(), 29);
     layout.table_visible_columns.insert(id.into(), previous);
     layout.screener_columns = Some(vec!["market".into()]);
     layout.screener_columns_migration = Some(3);
@@ -612,41 +649,6 @@ fn type_and_listed_cells_use_short_captions_ru_en() {
             listed
         );
     }
-}
-
-/// Hiding the auto-figures column while the table is sorted by it goes back to the sort STORED
-/// before it, and stores nothing: that sort is the user's, and the column's own sort was never
-/// written (session-only answers). Hiding any other sorted column still falls back and stores.
-///
-/// By hand: stored `d1h` ascending, sorted by `auto_figures`, which is then hidden — the table
-/// sorts by `d1h` ascending again, nothing written. Sorted by `d1h` and `d1h` hidden — the usual
-/// `vol24` descending fallback, written.
-///
-/// Breakage: the old path, which ran the hidden auto sort through the fallback (`vol24`) and
-/// stored that as "no preference", erasing `d1h`.
-#[test]
-fn hiding_the_auto_figures_sort_restores_the_stored_one() {
-    use super::super::auto_figures::AUTO_FIGURES_KEY;
-    let stored = Some(TableSortPreference {
-        column: "d1h".to_string(),
-        ascending: true,
-    });
-    let visible: HashSet<String> = ["market", "vol24", "d1h"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    assert_eq!(
-        super::sort_after_hiding(AUTO_FIGURES_KEY, true, stored.clone(), &visible),
-        (("d1h".to_string(), false), false)
-    );
-    let without_d1h: HashSet<String> = ["market", "vol24"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    assert_eq!(
-        super::sort_after_hiding("d1h", false, stored, &without_d1h),
-        (("vol24".to_string(), true), true)
-    );
 }
 
 /// Keep Russian count inflection and English plurality while showing a singleton's name.

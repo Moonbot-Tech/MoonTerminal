@@ -8,7 +8,6 @@ use gpui::{
     AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
     TestAppContext, VisualTestContext, WeakEntity, Window, div, px,
 };
-use moon_chart::auto_figures::scan::ScanAnswer;
 use moon_core::{
     config::UiThemeMode,
     feed::ExchangeId,
@@ -18,13 +17,12 @@ use moon_core::{
 use moon_ui::{MoonDataTable, MoonDataTableState, MoonPalette, MoonTheme};
 
 use crate::screener::{
-    auto_figures::{MarketScan, ScanBook},
     prepared::{Prepared, SelectedRow},
     table::{
-        COLS, ColDef, Entry, EntryVenue, RowStyle, column_label, exchange_caption_metrics,
-        screener_row, short_kind_captions, short_listed_captions, table_column,
+        COLS, ColDef, Entry, EntryVenue, RowStyle, exchange_caption_metrics, screener_row,
+        short_kind_captions, short_listed_captions, table_column,
     },
-    view::{CoinQuery, ScreenerView, min_window_size},
+    view::{CoinQuery, min_window_size},
 };
 
 pub(super) const LONG_COIN: &str = "XALPHAEXCEPTIONALLYLONGSYMBOL";
@@ -91,10 +89,7 @@ impl Render for LayoutTable {
         let cols = self.cols.clone();
         let style = self.style.clone();
         let view = WeakEntity::new_invalid();
-        let columns = self
-            .cols
-            .iter()
-            .map(|&def| table_column(def, column_label(def.0, def.1)));
+        let columns = self.cols.iter().map(|&def| table_column(def, def.1.into()));
         div().size_full().child(
             MoonDataTable::new("screener-layout", rows.len(), move |ix, _, _| {
                 screener_row(&rows[ix], &prepared, &view, palette, &cols, &style)
@@ -131,19 +126,6 @@ pub(super) fn open(
     if narrow_exchange {
         selection.rows.truncate(1);
     }
-    let mut scans = ScanBook::default();
-    let run = scans.begin(0, 1);
-    assert!(scans.apply(
-        run,
-        vec![(
-            0,
-            prepared.entries[selection.rows[0].lead].row.market.clone(),
-            MarketScan::Scanned(ScanAnswer {
-                cache_lag_ms: Some(987_654_321),
-                ..Default::default()
-            }),
-        )]
-    ));
     let [both, spot_only, futures_only] = short_listed_captions();
     let (exchange_font_base, exchange_ellipsis) = cx.update(|cx| exchange_caption_metrics(cx));
     let window_size = min_size(cx);
@@ -168,9 +150,6 @@ pub(super) fn open(
             both,
             spot_only,
             futures_only,
-            scan_book: Rc::new(scans),
-            scan_labels: ScreenerView::scan_labels(),
-            scan_running: false,
         }),
     });
     VisualTestContext::from_window(window.into(), cx)
