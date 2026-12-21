@@ -991,6 +991,7 @@ telegram.mini_cmd_split: "Đã gửi {sent}, đã ở trạng thái này {alread
 telegram.mini_cmd_partial_split: "Đã gửi {sent}, đã đúng {already}, từ chối {failed} trên {n}"
 telegram.mini_cmd_late: "{action} {target}: {result}"
 telegram.mini_cmd_sending: "Đang gửi…"
+telegram.mini_cmd_sending_cancel: "Đang gửi yêu cầu hủy lệnh…"
 telegram.mini_view_only: "Chỉ xem — không có lệnh trong cuộc trò chuyện này"
 telegram.mini_cmd_wait_orders: "đang chờ danh sách lệnh mới"
 telegram.mini_cmd_wait_cores: "đang chờ cập nhật lõi"

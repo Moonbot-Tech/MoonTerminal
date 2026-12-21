@@ -11,6 +11,13 @@ import { button, chartIcon } from "./button.js";
 
 const paneStatus = document.getElementById("pane-status");
 
+/** Reflow sticky headings when a translation, scaling or rotation changes the warning. */
+function sizeWarning() {
+    paneStatus.parentNode.style.setProperty("--stale-h", paneStatus.offsetHeight + "px");
+}
+
+if (typeof ResizeObserver === "function") new ResizeObserver(sizeWarning).observe(paneStatus);
+
 // One generic skeleton for every tab: a hero bar and five rows.
 export function skeleton(host) {
     host.appendChild(el("p", "sr-only", tr("mini_loading")));
@@ -46,6 +53,7 @@ export function setRetry(run) {
 /** Remove the previous pane's warning before mounting a new pane. */
 export function clearStale() {
     clear(paneStatus);
+    sizeWarning();
 }
 
 /** Keep the same Retry button across failed polls so a press in progress survives. */
@@ -58,10 +66,11 @@ export function showStale(res, auto, held) {
     var bar = el("div", "stale-bar");
     bar.dataset.tag = tag;
     var line = bar.appendChild(el("div", "stale-text", tr("mini_stale_short")));
-    line.appendChild(el("span", "stale-reason", res.error));
-    if (note) line.appendChild(el("span", "stale-reason", note));
+    line.appendChild(el("span", "stale-reason", res.error + (note && !held ? " · " + note : "")));
+    if (held) bar.appendChild(el("span", "stale-held", note));
     if (retry) bar.appendChild(button("", tr("mini_retry"), retryAction));
     paneStatus.appendChild(bar);
+    sizeWarning();
 }
 
 /** Session checks explain a failed connection without guessing why the host is unreachable. */
@@ -73,7 +82,7 @@ function problem(res, startup) {
     case "timeout": return ["hourglass", "mini_error_timeout", "mini_error_later"];
     default:
         if (startup) return ["noLink", "mini_shell_check_failed", "mini_shell_check_failed_note"];
-        if (res.kind === "unreadable") return ["noLink", "mini_error_unreadable", "mini_error_unreadable_note"];
+        if (res.kind === "unreadable") return ["readError", "mini_error_unreadable", "mini_error_unreadable_note"];
         return ["noLink", "mini_error_noreply", res.kind === "noreply" ? "mini_error_noreply_note" : "mini_error_read"];
     }
 }

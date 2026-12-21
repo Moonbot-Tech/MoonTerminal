@@ -25,7 +25,7 @@
    collapsed border scrolls away from a sticky cell. */
 .day-table th {
     position: sticky;
-    top: var(--header-h, 52px);
+    top: var(--sticky-top);
     z-index: 2;
     background: var(--card);
     box-shadow: inset 0 -1px 0 var(--line);

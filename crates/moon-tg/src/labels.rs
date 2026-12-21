@@ -302,6 +302,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_cmd_partial_split",
     "mini_cmd_late",
     "mini_cmd_sending",
+    "mini_cmd_sending_cancel",
     "mini_view_only",
     "mini_cmd_wait_orders",
     "mini_cmd_wait_cores",

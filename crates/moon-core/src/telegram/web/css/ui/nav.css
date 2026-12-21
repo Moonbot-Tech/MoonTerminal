@@ -67,7 +67,7 @@
 /* The shared short landscape query in header.js also drives Chart's existing rail. */
 .side-nav:not(:has(.chart-screen:not([hidden]))) {
     --rail: calc(var(--inset-left) + var(--shell-side));
-    --header-h: 0px;
+    --header-h: var(--inset-top);
 }
 
 .side-nav .app-header {
@@ -153,6 +153,6 @@
     gap: 0;
 }
 
-.side-nav #app-nav button.active { background: var(--tint); }
+.side-nav #app-nav button.active { background-color: color-mix(in srgb, var(--shell-link) 12%, transparent); }
 .side-nav #app-nav .nav-icon { height: var(--fs-display); }
 .side-nav #app-nav svg { width: var(--fs-chevron); height: var(--fs-chevron); }
