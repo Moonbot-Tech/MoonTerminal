@@ -41,6 +41,15 @@ impl OrderGuards {
     }
 }
 
+/// A saved copy can remain in the catalogue even when activation is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PresetRefusal {
+    ReadOnly,
+    MissingGroup,
+    ModeChanged,
+    OrderEdit,
+}
+
 /// A synchronous lease of the initiating Shell and its window.
 pub(crate) struct PresetCx<'a, 'app> {
     shell: &'a mut Shell,
@@ -234,17 +243,23 @@ impl Shell {
         mode: PresetMode,
         window: &'a mut Window,
         cx: &'a mut Context<'app, Self>,
-    ) -> Option<PresetCx<'a, 'app>> {
+    ) -> Result<PresetCx<'a, 'app>, PresetRefusal> {
         let b = self.backend.read(cx);
-        if !b.presets_writable
-            || !b.presets.groups.contains_key(&self.group)
-            || PresetMode::from(self.applied_workspace_mode) != mode
-            || b.workspace_mode(&self.group) != self.applied_workspace_mode
-            || self.preset_blocked(mode, cx)
-        {
-            return None;
+        if !b.presets_writable {
+            return Err(PresetRefusal::ReadOnly);
         }
-        Some(PresetCx {
+        if !b.presets.groups.contains_key(&self.group) {
+            return Err(PresetRefusal::MissingGroup);
+        }
+        if PresetMode::from(self.applied_workspace_mode) != mode
+            || b.workspace_mode(&self.group) != self.applied_workspace_mode
+        {
+            return Err(PresetRefusal::ModeChanged);
+        }
+        if self.preset_blocked(mode, cx) {
+            return Err(PresetRefusal::OrderEdit);
+        }
+        Ok(PresetCx {
             group: self.group.clone(),
             shell: self,
             window,
@@ -263,6 +278,7 @@ impl Shell {
     ) -> Option<Sections> {
         let mode = self.applied_workspace_mode.into();
         self.preset_context(mode, window, cx)
+            .ok()
             .map(|mut ctx| ctx.capture(mode, true))
     }
 
@@ -273,10 +289,8 @@ impl Shell {
         id: &PresetId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(mut ctx) = self.preset_context(mode, window, cx) else {
-            return false;
-        };
+    ) -> Result<(), PresetRefusal> {
+        let mut ctx = self.preset_context(mode, window, cx)?;
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
         let group = ctx.group.clone();
         let leaving = state.active(&group, mode);
@@ -297,7 +311,7 @@ impl Shell {
             Sections::new()
         });
         ctx.publish(state);
-        true
+        Ok(())
     }
 
     /// Capture local edits, switch the active selection and restore the target view.
@@ -326,7 +340,7 @@ impl Shell {
         use moon_core::config::presets::PresetError;
         let mut ctx = self
             .preset_context(mode, window, cx)
-            .ok_or_else(|| PresetError::Malformed("blocked preset".into()))?;
+            .map_err(|reason| PresetError::Malformed(format!("preset refused: {reason:?}")))?;
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
         let leaving = state.active(&ctx.group, mode);
         if leaving == *id {
@@ -382,7 +396,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(mut ctx) = self.preset_context(mode, window, cx) else {
+        let Ok(mut ctx) = self.preset_context(mode, window, cx) else {
             return false;
         };
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
@@ -406,7 +420,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let mode = self.applied_workspace_mode.into();
-        let Some(mut ctx) = self.preset_context(mode, window, cx) else {
+        let Ok(mut ctx) = self.preset_context(mode, window, cx) else {
             return false;
         };
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
@@ -515,7 +529,7 @@ impl Shell {
             let _ = shell.update(app, |shell, cx| {
                 shell.first_preset_scheduled = false;
                 let mode = shell.applied_workspace_mode.into();
-                let Some(mut ctx) = shell.preset_context(mode, window, cx) else {
+                let Ok(mut ctx) = shell.preset_context(mode, window, cx) else {
                     // The next window reconciliation retries after the guard is released.
                     return;
                 };

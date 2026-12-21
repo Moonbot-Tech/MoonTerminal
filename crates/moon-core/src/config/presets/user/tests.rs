@@ -99,7 +99,8 @@ fn user_round_trip_with_two_undo_paths() {
         let removed = state.remove_user(root, &id).expect("delete");
         assert!(state.users.is_empty());
         assert_eq!(state.active(group, mode), fallback);
-        state.restore_user(root, &removed).expect("undo");
+        let name = state.restore_user(root, &removed).expect("undo");
+        assert_eq!(name, PresetName::Text("Example".into()));
         assert_eq!(
             state
                 .switch_plan(group, mode, &id, Sections::new(), empty)
@@ -250,7 +251,8 @@ fn p3_fix_undo_resolves_new_name_collision() {
     let id = add(&mut state);
     let removed = state.remove_user(root.path(), &id).expect("delete");
     add(&mut state);
-    state.restore_user(root.path(), &removed).expect("undo");
+    let restored = state.restore_user(root.path(), &removed).expect("undo");
+    assert_eq!(restored, PresetName::Text("Example 2".into()));
     assert_eq!(
         read(&file(root.path(), &id).expect("path"))
             .expect("read")

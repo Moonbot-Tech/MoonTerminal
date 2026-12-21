@@ -197,6 +197,9 @@ impl Shell {
             let follow_changed = follow != this.last_follow;
             let scale_changed = price_scale != this.last_price_scale;
             let size_changed = order_size_rev != this.last_order_size_rev;
+            if size_changed {
+                this.picker.invalidate();
+            }
             this.last_follow = follow;
             this.last_price_scale = price_scale;
             this.last_order_size_rev = order_size_rev;
@@ -337,7 +340,9 @@ impl Shell {
                         return;
                     }
                     DockEvent::LayoutChanged => {
-                        this.picker.invalidate();
+                        if this.picker.invalidate() {
+                            cx.notify();
+                        }
                     }
                 }
                 if auto {
@@ -365,7 +370,9 @@ impl Shell {
         .detach();
 
         cx.observe_window_bounds(window, |this, window, cx| {
-            this.picker.invalidate();
+            if this.picker.invalidate() {
+                cx.notify();
+            }
             this.persist_group_geometry(window, cx);
             // MoonUI proportionally repairs live panel sizes when the native viewport changes.
             // Reapply the global preference with this window's fit clamp after that local repair.

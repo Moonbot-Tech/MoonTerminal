@@ -5,7 +5,7 @@ use crate::{
     presets::builtin,
     shell::{
         Shell,
-        presets::{factory, sections::manual_dock},
+        presets::{PresetRefusal, factory, sections::manual_dock},
     },
 };
 use gpui::{prelude::FluentBuilder, *};
@@ -32,7 +32,7 @@ enum Undo {
 /// Import, version and write errors stay in the popup for the next attempt.
 #[derive(Clone, Copy)]
 pub(super) enum Problem {
-    Blocked,
+    Unavailable(PresetRefusal),
     File,
     Version,
     Write,
@@ -53,9 +53,9 @@ pub(in crate::shell) struct Picker {
 }
 
 impl Picker {
-    /// A live change may affect the edited marker before the next persisted revision.
-    pub(in crate::shell) fn invalidate(&mut self) {
-        self.cached = None;
+    /// Return whether visible rows need repainting before the next persisted revision.
+    pub(in crate::shell) fn invalidate(&mut self) -> bool {
+        self.cached.take().is_some()
     }
 
     /// An outside click cancels the draft without touching the live settings.
@@ -225,7 +225,7 @@ pub(super) fn catalogue(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let blocked = matches!(error, Some(Problem::Blocked));
+    let blocked = matches!(error, Some(Problem::Unavailable(PresetRefusal::OrderEdit)));
     let mut group = v_flex()
         .when(blocked, |g| g.opacity(0.55))
         .flex_none()
@@ -443,7 +443,15 @@ pub(super) fn catalogue(
         .child(group)
         .when_some(error, |el, error| {
             let (title, details) = match error {
-                Problem::Blocked => (t!("presets.blocked"), t!("presets.finish_edit")),
+                Problem::Unavailable(reason) => {
+                    let details = match reason {
+                        PresetRefusal::ReadOnly => t!("presets.read_only"),
+                        PresetRefusal::MissingGroup => t!("presets.missing_group"),
+                        PresetRefusal::ModeChanged => t!("presets.mode_changed"),
+                        PresetRefusal::OrderEdit => t!("presets.finish_edit"),
+                    };
+                    (t!("presets.blocked"), details)
+                }
                 Problem::Version => (t!("presets.future"), t!("presets.update")),
                 Problem::File => (t!("presets.corrupt"), t!("presets.damaged")),
                 Problem::Write => (t!("presets.write_error"), t!("presets.retry")),
@@ -558,7 +566,7 @@ impl Shell {
         let send = Rc::new(move |action, w: &mut Window, c: &mut App| {
             let _ = shell.update(c, |this, cx| {
                 if PresetMode::from(this.applied_workspace_mode) == mode {
-                    this.preset_action(action, w, cx);
+                    this.preset_action(action, revision, w, cx);
                 }
             });
         });
@@ -567,11 +575,11 @@ impl Shell {
                 list,
                 self.picker.editor.as_ref(),
                 if blocked {
-                    Some(Problem::Blocked)
+                    Some(Problem::Unavailable(PresetRefusal::OrderEdit))
                 } else {
-                    self.picker
-                        .error
-                        .filter(|error| !matches!(error, Problem::Blocked))
+                    self.picker.error.filter(|error| {
+                        !matches!(error, Problem::Unavailable(PresetRefusal::OrderEdit))
+                    })
                 },
                 send,
                 super::popup_width(window.viewport_size().width.into(), cx) - 26.,
@@ -582,8 +590,14 @@ impl Shell {
         )
     }
 
-    /// Enforce current ownership and serialize every selection through the existing guarded methods.
-    fn preset_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    /// Validate the revision that produced the click even when a layout change evicted the rows.
+    fn preset_action(
+        &mut self,
+        action: Action,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let b = self.backend.read(cx);
         if !b.presets_writable
             || !b.persist_allowed
@@ -598,24 +612,14 @@ impl Shell {
         let name = active_name(b, &self.group);
         self.picker.error = None;
         if !matches!(action, Action::Cancel | Action::Import) && self.preset_blocked(mode, cx) {
-            self.picker.error = Some(Problem::Blocked);
+            self.picker.error = Some(Problem::Unavailable(PresetRefusal::OrderEdit));
             self.picker.invalidate();
             cx.notify();
             return;
         }
         match action {
             Action::Select(id) => {
-                if self
-                    .picker
-                    .cached
-                    .as_ref()
-                    .is_some_and(|(revision, m, _, list)| {
-                        *revision == b.presets.revision
-                            && *m == mode
-                            && list.iter().any(|r| r.id == id)
-                    })
-                    && self.switch_preset(mode, &id, window, cx)
-                {
+                if revision == b.presets.revision && self.switch_preset(mode, &id, window, cx) {
                     self.picker.close_editor();
                 }
             }
@@ -770,8 +774,8 @@ impl Shell {
                 t!("presets.skipped", names = unavailable.join(", ")).to_string()
             };
             self.picker_notice(text, cx);
-        } else if !self.adopt_copy(mode, &id, window, cx) {
-            self.picker.error = Some(Problem::Blocked);
+        } else if let Err(reason) = self.adopt_copy(mode, &id, window, cx) {
+            self.picker.error = Some(Problem::Unavailable(reason));
         }
 
         cx.notify();
@@ -890,22 +894,31 @@ impl Shell {
                     && b.presets.active(&self.group, mode) == mode_default(mode);
 
                 let restored = self.backend.update(cx, |b, app| {
-                    if !b.presets_writable
-                        || !b.persist_allowed
-                        || b.presets
-                            .restore_user(&paths::user_presets_dir(), removed)
-                            .is_err()
-                    {
-                        return false;
+                    if !b.presets_writable || !b.persist_allowed {
+                        return None;
                     }
+                    let name = b
+                        .presets
+                        .restore_user(&paths::user_presets_dir(), removed)
+                        .ok()?;
                     b.presets_dirty = true;
                     app.notify();
-                    true
+                    Some(name)
                 });
-                if restored && switch && !self.switch_preset(mode, &removed.preset.id, window, cx) {
-                    self.picker_notice(t!("presets.restored_only").to_string(), cx);
+                if let Some(name) = &restored {
+                    if switch && !self.switch_preset(mode, &removed.preset.id, window, cx) {
+                        self.picker_notice(
+                            t!("presets.restored_only", name = label(name)).to_string(),
+                            cx,
+                        );
+                    } else if *name != removed.preset.name {
+                        self.picker_notice(
+                            t!("presets.restored_as", name = label(name)).to_string(),
+                            cx,
+                        );
+                    }
                 }
-                restored
+                restored.is_some()
             }
         };
         if done {

@@ -136,6 +136,73 @@ fn picker_source() -> &'static str {
     include_str!("presets.rs")
 }
 
+/// The visible row must still accept a click between a dock change and the next frame.
+#[test]
+fn picker_regression_layout_repaints_without_losing_clicks() {
+    let init = include_str!("../init.rs");
+    let layout = init.split_once("DockEvent::LayoutChanged =>").unwrap().1;
+    let arm = layout.split_once("if auto").unwrap().0;
+    assert!(arm.contains("cx.notify()"));
+    let select = picker_source()
+        .split_once("Action::Select(id) =>")
+        .unwrap()
+        .1
+        .split_once("Action::SaveAs =>")
+        .unwrap()
+        .0;
+    assert!(!select.contains(".cached"));
+    assert!(select.contains("b.presets.revision"));
+}
+
+/// A chrome repaint alone reuses the old edited marker and Reset action.
+#[test]
+fn picker_regression_order_and_lite_notifications_refresh_rows() {
+    let order = include_str!("../init.rs")
+        .split_once("let size_changed =")
+        .unwrap()
+        .1
+        .split_once("let due =")
+        .unwrap()
+        .0;
+    let lite = include_str!("../lite.rs")
+        .split_once("fn on_lite_bus(")
+        .unwrap()
+        .1
+        .split_once("cx.notify()")
+        .unwrap()
+        .0;
+    assert!(lite.contains("picker.invalidate()"));
+    assert!(order.contains("if size_changed") && order.contains("picker.invalidate()"));
+}
+
+/// The undo notice must use the name committed by restore, including a collision suffix.
+#[test]
+fn picker_regression_undo_reports_the_restored_name() {
+    let undo = picker_source()
+        .split_once("fn undo_picker(")
+        .unwrap()
+        .1
+        .split_once("fn preset_toast(")
+        .unwrap()
+        .0;
+    assert!(undo.contains("presets.restored_as"));
+    assert!(!undo.contains("label(&removed.preset.name)"));
+}
+
+/// A saved copy can fail to activate even without an order editor.
+#[test]
+fn picker_regression_adoption_propagates_the_refusal() {
+    let register = picker_source()
+        .split_once("fn register_preset(")
+        .unwrap()
+        .1
+        .split_once("fn import_preset(")
+        .unwrap()
+        .0;
+    assert!(register.contains("Err(reason) = self.adopt_copy"));
+    assert!(!register.contains("Problem::Blocked"));
+}
+
 /// No view change, including the Lite slot clamp, can precede a successful file operation.
 #[test]
 fn p3_fix_delete_commits_disk_first() {

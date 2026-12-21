@@ -143,13 +143,14 @@ impl PresetState {
         imported: bool,
     ) -> Result<PresetId, PresetError> {
         self.resolve_name(&mut preset, reserved)?;
-        if file(root, &preset.id).is_err()
-            || self.users.iter().any(|p| p.id == preset.id)
-            || file(root, &preset.id)?.exists()
-        {
-            preset.id = new_id()?;
-        }
-        self.write_new(root, &preset)?;
+        let path = match file(root, &preset.id) {
+            Ok(path) if !self.users.iter().any(|p| p.id == preset.id) && !path.exists() => path,
+            _ => {
+                preset.id = new_id()?;
+                file(root, &preset.id)?
+            }
+        };
+        self.write_new(&path, &preset)?;
         let id = preset.id.clone();
         if imported {
             self.imported.insert(id.clone());
@@ -183,14 +184,13 @@ impl PresetState {
     }
 
     /// Validate before touching disk. Never overwrite an existing definition on undo.
-    fn write_new(&self, root: &Path, preset: &Preset) -> Result<(), PresetError> {
-        let path = file(root, &preset.id)?;
+    fn write_new(&self, path: &Path, preset: &Preset) -> Result<(), PresetError> {
         if path.try_exists().map_err(invalid)? || self.users.iter().any(|p| p.id == preset.id) {
             return Err(invalid("preset already exists"));
         }
         let text = to_json(preset);
         parse_preset(&text)?;
-        toml_io::write_atomic(&path, text.as_bytes(), "user preset").map_err(invalid)
+        toml_io::write_atomic(path, text.as_bytes(), "user preset").map_err(invalid)
     }
 
     /// Only commit the catalogue change once the file is absent. Never remove a foreign edit.
@@ -246,11 +246,16 @@ impl PresetState {
         })
     }
 
-    /// Restore an unchanged fallback whether it is still pending or was already displayed.
-    pub fn restore_user(&mut self, root: &Path, removed: &Removed) -> Result<(), PresetError> {
+    /// Restore the previous selection and return the name actually committed after collisions.
+    pub fn restore_user(
+        &mut self,
+        root: &Path,
+        removed: &Removed,
+    ) -> Result<PresetName, PresetError> {
         let mut preset = removed.preset.clone();
         self.resolve_name(&mut preset, &[])?;
-        self.write_new(root, &preset)?;
+        self.write_new(&file(root, &preset.id)?, &preset)?;
+        let name = preset.name.clone();
         let id = &removed.preset.id;
         self.users.push(preset);
         self.invalidate_rows();
@@ -284,7 +289,7 @@ impl PresetState {
                 self.remember(group, id, fields);
             }
         }
-        Ok(())
+        Ok(name)
     }
 }
 
