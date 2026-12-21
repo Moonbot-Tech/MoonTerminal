@@ -2,7 +2,7 @@ use super::super::test_bars::{M5_MS, ace, bar, from_hl, range};
 use super::super::{resample_5m, with_ring_rows, within};
 use super::*;
 
-use moon_core::config::auto_figures::SqueezeParams;
+use moon_core::config::auto_figures::{BrokenPolicy, SqueezeParams};
 
 fn params(min_touches: u8, broken: BrokenPolicy) -> DetectorParams {
     DetectorParams::Swing(SwingParams {
@@ -491,4 +491,197 @@ fn the_shipped_search_finds_exactly_what_it_did() {
         }
     }
     assert_eq!(got, GOLDEN);
+}
+
+/// Bars walking through `turns` — `(bar, price)`, linear between them — each a tenth either side of
+/// the path and closing on it, so a turn is a pivot of its own bar at the path's price ± 0.1.
+fn walk(turns: &[(usize, f32)]) -> Vec<ChartCandle> {
+    let mut closes = Vec::new();
+    for w in turns.windows(2) {
+        let ((a, pa), (b, pb)) = (w[0], w[1]);
+        closes.extend((a..b).map(|i| pa + (pb - pa) * (i - a) as f32 / (b - a) as f32));
+    }
+    closes.extend(turns.last().map(|t| t.1));
+    closing(&closes)
+}
+
+/// Prices of the found levels, rounded to a tenth, ascending.
+fn level_prices(found: &[Found]) -> Vec<f64> {
+    let mut out: Vec<f64> = found
+        .iter()
+        .filter_map(|f| f.shape.price_at(0.0))
+        .map(|p| (p * 10.0).round() / 10.0)
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out
+}
+
+/// `params(min_touches, Remove)` with sharp spikes switched on or off.
+fn spike_params(min_touches: u8, keep_spikes: bool) -> DetectorParams {
+    let mut p = params(min_touches, BrokenPolicy::Remove);
+    if let DetectorParams::Swing(s) = &mut p {
+        s.keep_spikes = keep_spikes;
+    }
+    p
+}
+
+/// Two lone peaks ten dollars tall and one a dollar tall: the tall ones are spikes, the small one —
+/// a tenth of the second sharpest turn — is a step and stays out, and with the option off none of
+/// the three is a level of two touches.
+///
+/// The oracle is the walk itself: 110.1 and 114.1 turn by about 10 % within five bars on both
+/// sides, 101.1 by 1 %, and price never closes above any of them afterwards.
+///
+/// Breakage: keeping every single touch (the row then draws what a minimum of one draws), reading
+/// one side of the turn only, or the option acting while it is off.
+#[test]
+fn a_lone_touch_is_kept_only_when_it_is_a_sharp_spike() {
+    let bars = walk(&[
+        (0, 100.0),
+        (5, 114.0),
+        (10, 100.0),
+        (15, 110.0),
+        (20, 100.0),
+        (25, 101.0),
+        (30, 100.0),
+        (40, 99.0),
+    ]);
+    assert!(run(&bars, &spike_params(2, false)).is_empty());
+    let highs = |found: Vec<Found>| {
+        let kept: Vec<Found> = found
+            .into_iter()
+            .filter(|f| f.origin == Some(Side::Below))
+            .collect();
+        level_prices(&kept)
+    };
+    let every_touch = highs(run(&bars, &spike_params(1, false)));
+    assert_eq!(every_touch, [101.1, 110.1, 114.1]);
+    let sharp = run(&bars, &spike_params(2, true));
+    assert_eq!(highs(sharp.clone()), [110.1, 114.1]);
+    // One touch: ranked below any level of two, drawn and captioned as a level of one.
+    let lone = sharp.iter().find(|f| f.touches.len() == 1).expect("lone");
+    assert_eq!(lone.strength, 1.0);
+}
+
+/// A run up that never comes back is no spike however tall it is: its top turns on one side only.
+/// And a spike is a level only once the bars on its RIGHT that the pivot rule asks for have closed.
+///
+/// Breakage: sharpness read from the larger of the two sides, or a spike reported from bars still
+/// to come (it would vanish as they close).
+#[test]
+fn a_spike_needs_both_its_sides() {
+    // 114 is a spike; the run from 100 to 112 stalls there and drifts away half a dollar.
+    let mut turns = vec![
+        (0, 100.0),
+        (5, 114.0),
+        (10, 100.0),
+        (15, 113.0),
+        (20, 100.0),
+        (30, 112.0),
+        (36, 111.5),
+    ];
+    let bars = walk(&turns);
+    let tops = |bars: &[ChartCandle]| level_prices(&run(bars, &spike_params(2, true)));
+    assert!(tops(&bars).contains(&114.1), "{:?}", tops(&bars));
+    assert!(!tops(&bars).contains(&112.1), "{:?}", tops(&bars));
+
+    turns.truncate(3);
+    let bars = walk(&turns);
+    let peak = 5;
+    assert!(!tops(&bars[..=peak]).contains(&114.1), "no bar after it");
+    assert!(tops(&bars[..=peak + 1]).contains(&114.1), "pivot_right = 1");
+}
+
+/// One outlier bar, wide both ways, is a pivot high AND a pivot low — still one turn, so it does not
+/// become both the sharpest and the second sharpest and erase the ordinary spikes beside it.
+///
+/// The oracle: the bar reaches 160 and 60 from 100 (37 % and 67 %), half of the smaller is 19 %,
+/// more than the 9 % and 12 % turns of the two peaks.
+///
+/// Breakage: the reference taken over pivots instead of bars.
+#[test]
+fn one_outlier_bar_does_not_erase_the_other_spikes() {
+    let mut bars = walk(&[
+        (0, 100.0),
+        (5, 114.0),
+        (10, 100.0),
+        (15, 110.0),
+        (20, 100.0),
+        (30, 100.0),
+    ]);
+    bars[25].high = 160.0;
+    bars[25].low = 60.0;
+    let found = level_prices(&run(&bars, &spike_params(2, true)));
+    for peak in [110.1, 114.1, 160.0] {
+        assert!(found.contains(&peak), "{peak} in {found:?}");
+    }
+}
+
+/// Every other rule holds for a lone spike: a close beyond it drops it under `Remove`, a wick
+/// beyond it does not. And a spike price came back to is not lost on its second touch when the row
+/// asks for three.
+///
+/// Breakage: the sharp levels taken past the broken policy, a wick read as a break, or the option
+/// limited to exactly one touch.
+#[test]
+fn a_lone_spike_lives_by_the_level_s_rules() {
+    let turns = [(0, 100.0), (5, 114.0), (10, 100.0), (14, 100.0)];
+    let kept = |bars: &[ChartCandle], min| {
+        level_prices(&run(bars, &spike_params(min, true))).contains(&114.1)
+    };
+    let mut bars = walk(&turns);
+    let n = bars.len();
+    bars.push(bar(n, 100.0, 118.0, 99.9, 101.0));
+    assert!(kept(&bars, 2), "a wick through it");
+    bars.push(bar(n + 1, 101.0, 118.0, 100.9, 117.0));
+    assert!(!kept(&bars, 2), "a close through it");
+
+    let twice = walk(&[
+        (0, 100.0),
+        (5, 114.0),
+        (10, 100.0),
+        (15, 114.0),
+        (20, 100.0),
+    ]);
+    assert!(kept(&twice, 3), "two touches of the three asked for");
+}
+
+/// On the real `chart-ace` candles, from the exchange and from the core's ring alike: switching
+/// spikes on only ADDS levels — every level of enough touches stays, bit for bit — the ones it adds
+/// are short of the minimum, are levels a minimum of one finds too, and are fewer than those.
+///
+/// Breakage: a level of enough touches lost or moved, or a filter that lets every touch through.
+#[test]
+fn spikes_only_add_to_the_levels_on_real_candles() {
+    let real = ace(5);
+    let mut ring = Vec::new();
+    with_ring_rows(&[], &real, &mut ring);
+    let find = |bars: &[ChartCandle], min_touches, keep_spikes| {
+        run(
+            bars,
+            &DetectorParams::Swing(SwingParams {
+                lookback_bars: 1_000,
+                tolerance_unit: ToleranceUnit::Atr,
+                min_touches,
+                keep_spikes,
+                ..SwingParams::default()
+            }),
+        )
+    };
+    let mut bars = Vec::new();
+    for base in [&real, &ring] {
+        resample_5m(base, 15 * 60_000, &mut bars);
+        // Compared as text: a ring touch's volume and all else included, bit for bit.
+        let text =
+            |found: Vec<Found>| -> Vec<String> { found.iter().map(|f| format!("{f:?}")).collect() };
+        let plain = text(find(&bars, 2, false));
+        let every = text(find(&bars, 1, false));
+        let spiked = find(&bars, 2, true);
+        let lone = spiked.iter().filter(|f| f.touches.len() < 2).count();
+        let spiked = text(spiked);
+        assert!(plain.iter().all(|l| spiked.contains(l)));
+        assert!(spiked.iter().all(|l| every.contains(l)));
+        assert_eq!(spiked.len(), plain.len() + lone);
+        assert!(lone > 0 && spiked.len() < every.len(), "{lone} lone");
+    }
 }

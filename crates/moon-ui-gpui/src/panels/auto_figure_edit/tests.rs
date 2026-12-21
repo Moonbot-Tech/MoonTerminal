@@ -360,6 +360,27 @@ fn every_default_detector_finds_something_on_the_demo_candles() {
     }
 }
 
+/// Ticking "keep sharp spikes" on a level row shows on the preview: the demo candles hold turns that
+/// are touched once, so the reader sees lines appear.
+///
+/// Mutation: drop the option on the way to the detector, or a demo series with no lone turn in it.
+#[test]
+fn keeping_spikes_shows_on_the_preview() {
+    let theme = ChartTheme::default();
+    let lines = |keep: bool| {
+        let mut row = row_of(DetectorKind::Swing);
+        if let RowDetector::Known(DetectorParams::Swing(p)) = &mut row.detector {
+            p.keep_spikes = keep;
+        }
+        row.sanitize();
+        let data = compute(&row, NOON, &theme).expect("a known detector");
+        (data.summary.found, data.spec.lines.len())
+    };
+    let (off, on) = (lines(false), lines(true));
+    assert!(on.0 > off.0, "found {off:?} -> {on:?}");
+    assert!(on.1 > off.1, "drawn {off:?} -> {on:?}");
+}
+
 /// Each formation preset finds its OWN kind on the demo series it previews on — not merely
 /// something — so the preview shows the reader the pattern the row is named for.
 ///

@@ -161,8 +161,14 @@ pub struct SwingParams {
     /// The same distance as a share of the ATR (`0.5` = half an ATR over [`ATR_PERIOD`] bars).
     /// Read under [`ToleranceUnit::Atr`].
     pub tolerance_atr: f32,
-    /// Fewest pivots a level needs to be drawn.
+    /// Fewest pivots a level needs to be drawn, unless `keep_spikes` keeps it.
     pub min_touches: u8,
+    /// Also keep a level SHORT of `min_touches` when one of its pivots is a sharp spike: price ran
+    /// to it and straight back (`moon_chart::auto_figures::swing::SPIKE_SHARE` says how sharp).
+    /// Off by default, so a row that never asked for it finds what it always found; an older build
+    /// ignores the field, and drops it when it saves the row. A `Swing` row's own option: a
+    /// squeeze's `level` never has it (`sanitize`).
+    pub keep_spikes: bool,
     pub broken: BrokenPolicy,
 }
 
@@ -176,6 +182,7 @@ impl Default for SwingParams {
             tolerance_pct: 0.25,
             tolerance_atr: 0.5,
             min_touches: 2,
+            keep_spikes: false,
             broken: BrokenPolicy::default(),
         }
     }
