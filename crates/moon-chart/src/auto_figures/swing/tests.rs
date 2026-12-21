@@ -1,6 +1,8 @@
 use super::super::test_bars::{M5_MS, ace, bar, from_hl, range};
-use super::super::within;
+use super::super::{resample_5m, with_ring_rows, within};
 use super::*;
+
+use moon_core::config::auto_figures::SqueezeParams;
 
 fn params(min_touches: u8, broken: BrokenPolicy) -> DetectorParams {
     DetectorParams::Swing(SwingParams {
@@ -336,4 +338,157 @@ fn neighbouring_cuts_of_one_zone_merge() {
         vec![0..4, 4..8],
         "wider than two tolerances"
     );
+}
+
+/// Every number of every figure of `found`, folded bit for bit (FNV-1a over the `f64` bits), with
+/// how many there are.
+fn digest(found: &[Found]) -> (usize, u64) {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut eat = |v: f64| {
+        for b in v.to_bits().to_le_bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for f in found {
+        match f.shape {
+            FoundShape::Horizontal { price } => eat(price),
+            FoundShape::Squeeze {
+                level,
+                level_t0_ms,
+                level_t1_ms,
+                t0_ms,
+                p0,
+                t1_ms,
+                p1,
+                pressed,
+            } => {
+                for v in [level, level_t0_ms, level_t1_ms, t0_ms, p0, t1_ms, p1] {
+                    eat(v);
+                }
+                eat(f64::from(u8::from(pressed)));
+            }
+            _ => panic!("a level or a squeeze"),
+        }
+        for t in &f.touches {
+            eat(t.t_ms);
+            eat(t.price);
+        }
+        let broken = f.broken.map_or([-1.0; 3], |b| {
+            [b.at_ms, f64::from(b.bars_since), f64::from(b.longest_bars)]
+        });
+        for v in broken {
+            eat(v);
+        }
+        for v in [
+            f64::from(f.strength),
+            f.first_ms,
+            f.last_ms,
+            f.touch_volume,
+            f.tolerance_frac,
+        ] {
+            eat(v);
+        }
+        eat(match f.origin {
+            Some(Side::Above) => 1.0,
+            Some(Side::Below) => 2.0,
+            None => 0.0,
+        });
+    }
+    (found.len(), h)
+}
+
+/// One run of [`the_shipped_search_finds_exactly_what_it_did`]: the timeframe in minutes, whether
+/// the bars came from the core's ring (no open, no close), hours back from the record's end, and
+/// the digest of the levels in %, the levels in ATR of one touch and more, and the squeezes.
+type Golden = (i64, bool, i64, [(usize, u64); 3]);
+
+/// Without lone spikes the search finds, to the last bit, what it found before they existed: the
+/// levels in %, a level row in ATR that keeps single touches, and a squeeze over the same
+/// levels, on four timeframes, four moments and both sources of the committed `chart-ace` candles.
+///
+/// The expected values were printed by the build BEFORE `SwingParams` learned about lone spikes,
+/// not by the code under test.
+///
+/// Breakage: any change to a row that never asked for spikes — a grouping, a price, a touch, a
+/// break, a rank.
+#[test]
+fn the_shipped_search_finds_exactly_what_it_did() {
+    #[rustfmt::skip]
+    const GOLDEN: &[Golden] = &[
+        (5, false, 0, [(7, 2469385837467605434), (12, 7841771345420669877), (3, 12428580369008758955)]),
+        (5, false, 21, [(7, 11406262792638114340), (13, 16611690296886523689), (0, 14695981039346656037)]),
+        (5, false, 47, [(6, 6752968494911452531), (4, 13885531910964735063), (0, 14695981039346656037)]),
+        (5, false, 101, [(4, 14416005163985591600), (10, 4023153879213341088), (5, 10380601915744242387)]),
+        (5, true, 0, [(9, 5383821356895963558), (12, 6301797439707765797), (3, 14184744617596968416)]),
+        (5, true, 21, [(9, 15966775288551477322), (13, 7631756259634824565), (0, 14695981039346656037)]),
+        (5, true, 47, [(7, 16164800182878053454), (5, 13832858815921958005), (0, 14695981039346656037)]),
+        (5, true, 101, [(4, 11712875307607898790), (10, 3623645548102864372), (5, 11657444419559949911)]),
+        (15, false, 0, [(9, 9200941239435865474), (16, 9735974230133933073), (3, 1608813756497467494)]),
+        (15, false, 21, [(9, 8638008671225072544), (9, 17696109793880824552), (2, 18293997300210645905)]),
+        (15, false, 47, [(10, 10452857820951984918), (6, 2224203868248799042), (0, 14695981039346656037)]),
+        (15, false, 101, [(8, 16815138886176272645), (11, 9824530570679872746), (3, 3556343342100987773)]),
+        (15, true, 0, [(10, 12134054609388921403), (16, 170853983758442193), (5, 11502690672999172165)]),
+        (15, true, 21, [(11, 17250865697094314938), (9, 5815138565248026362), (2, 12901742537002671202)]),
+        (15, true, 47, [(12, 5335873712873937535), (6, 1832414198909561399), (0, 14695981039346656037)]),
+        (15, true, 101, [(9, 10476603419979125431), (11, 5268271108706410014), (4, 15497006577802268476)]),
+        (60, false, 0, [(1, 9221467239109760683), (8, 16357307479268822656), (1, 4354610763279912698)]),
+        (60, false, 21, [(1, 8820403373937693798), (5, 234313098682639975), (1, 4354610763279912698)]),
+        (60, false, 47, [(1, 17412901140567368846), (3, 2208346507191929537), (0, 14695981039346656037)]),
+        (60, false, 101, [(2, 3076849519873039857), (8, 9663030576436850278), (5, 12891073841432698154)]),
+        (60, true, 0, [(1, 14723216347405635026), (8, 3961591067374466148), (1, 4354610763279912698)]),
+        (60, true, 21, [(1, 6985401269282167591), (6, 16916740617993611200), (1, 4354610763279912698)]),
+        (60, true, 47, [(1, 9599737093339854411), (3, 16166689120982335567), (0, 14695981039346656037)]),
+        (60, true, 101, [(2, 15998097659323896624), (10, 3068542537548150649), (6, 1713387381794151743)]),
+        (240, false, 0, [(0, 14695981039346656037), (3, 4859623973540892825), (0, 14695981039346656037)]),
+        (240, false, 21, [(0, 14695981039346656037), (3, 6012365891990913481), (0, 14695981039346656037)]),
+        (240, false, 47, [(0, 14695981039346656037), (3, 10106713162564551233), (1, 15140406526372644579)]),
+        (240, false, 101, [(0, 14695981039346656037), (4, 6349692602012213297), (0, 14695981039346656037)]),
+        (240, true, 0, [(0, 14695981039346656037), (3, 14048584738098127927), (0, 14695981039346656037)]),
+        (240, true, 21, [(0, 14695981039346656037), (3, 5888211489063825983), (0, 14695981039346656037)]),
+        (240, true, 47, [(0, 14695981039346656037), (6, 6471280398346412836), (2, 2612243581457305101)]),
+        (240, true, 101, [(0, 14695981039346656037), (4, 12749005413138130857), (0, 14695981039346656037)]),
+    ];
+    let real = ace(5);
+    let mut ring = Vec::new();
+    with_ring_rows(&[], &real, &mut ring);
+    let end = real.last().expect("bars").t_open_ms + M5_MS as f64;
+    let rows = [
+        DetectorParams::Swing(SwingParams {
+            lookback_bars: 1_000,
+            ..SwingParams::default()
+        }),
+        DetectorParams::Swing(SwingParams {
+            tolerance_unit: ToleranceUnit::Atr,
+            min_touches: 1,
+            ..SwingParams::default()
+        }),
+        DetectorParams::Squeeze(SqueezeParams {
+            level: SwingParams {
+                min_touches: 1,
+                ..SwingParams::default()
+            },
+            min_trend_touches: 2,
+            ..SqueezeParams::default()
+        }),
+    ];
+    let mut got: Vec<Golden> = Vec::new();
+    let mut bars = Vec::new();
+    for tf_min in [5, 15, 60, 240] {
+        for (from_ring, base) in [(false, &real), (true, &ring)] {
+            for back_h in [0, 21, 47, 101] {
+                let now_ms = end - (back_h * 3_600_000) as f64;
+                let tf_ms = tf_min * 60_000;
+                resample_5m(base, tf_ms, &mut bars);
+                bars.retain(|b| b.t_open_ms + tf_ms as f64 <= now_ms);
+                let ctx = DetectCtx {
+                    tf_ms,
+                    now_ms,
+                    price_tick: None,
+                };
+                let found = [0, 1, 2].map(|i| digest(&super::super::detect(&rows[i], &bars, &ctx)));
+                got.push((tf_min, from_ring, back_h, found));
+            }
+        }
+    }
+    assert_eq!(got, GOLDEN);
 }
