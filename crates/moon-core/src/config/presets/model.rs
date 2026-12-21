@@ -8,10 +8,8 @@ use crate::config::WorkspaceMode;
 
 pub const MINE_MANUAL: &str = "mine.manual";
 pub const MINE_AUTO: &str = "mine.auto";
-pub const BUILTIN_LITE: &str = "builtin.lite";
 pub const BUILTIN_FULL_AUTO: &str = "builtin.full_auto";
 pub const BUILTIN_FULL: &str = "builtin.full";
-pub const BUILTIN_DETECTS: &str = "builtin.detects";
 
 /// Stable across renames and usable as a JSON map key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -45,18 +43,10 @@ pub enum PresetMode {
     Auto,
 }
 
-/// A new profile opens in the familiar Moonbot layout without changing deletion recovery.
-pub fn initial_preset(mode: PresetMode) -> PresetId {
-    match mode {
-        PresetMode::Manual => PresetId::builtin("style_moonbot"),
-        PresetMode::Auto => BUILTIN_FULL_AUTO.into(),
-    }
-}
-
-/// Select the replacement for a deleted or missing user preset.
+/// New profiles and missing selections share one default per workspace.
 pub fn mode_default(mode: PresetMode) -> PresetId {
     match mode {
-        PresetMode::Manual => BUILTIN_LITE.into(),
+        PresetMode::Manual => PresetId::builtin("style_moonbot"),
         PresetMode::Auto => BUILTIN_FULL_AUTO.into(),
     }
 }
@@ -99,7 +89,7 @@ impl Default for PresetName {
 /// Opaque payloads preserve sections introduced by newer clients.
 pub type Sections = BTreeMap<String, serde_json::Value>;
 
-/// One workspace definition, with a revision separate from the file format.
+/// One workspace definition in the portable file format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preset {
     pub id: PresetId,
@@ -107,7 +97,5 @@ pub struct Preset {
     #[serde(default)]
     pub description: PresetName,
     pub mode: PresetMode,
-    #[serde(default)]
-    pub builtin_version: u32,
     pub sections: Sections,
 }

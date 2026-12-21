@@ -17,16 +17,62 @@ impl gpui::Render for PresetHeader {
         _: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        use gpui::{ParentElement, Styled, px};
+        use gpui::{InteractiveElement, ParentElement, Styled, px};
+        let (_, core_width) = crate::chrome::terminal_chrome::fit_header_core_trigger(
+            &self.1,
+            crate::chrome::terminal_chrome::header_label_cap(
+                self.0,
+                crate::design::HEADER_LABEL_MAX_W,
+                cx,
+            ),
+            44.,
+            |text| {
+                crate::design::ui_text_width_zoomed(cx, text, crate::design::BODY_TEXT, 500., true)
+            },
+        );
         crate::design::chrome_section(cx)
             .w(px(self.0))
+            .pl(px(crate::design::titlebar_leading_inset()))
+            .pr(px(crate::design::HEADER_PAD_X))
+            .child(crate::design::header_mark(cx))
+            .child(crate::design::chrome_divider(
+                cx,
+                moon_ui::MoonPalette::active(cx),
+            ))
             .child(crate::chrome::terminal_chrome::workspace_pill(
                 "header-workspace-mode-pill",
                 "MANUAL".into(),
                 moon_ui::MoonPalette::active(cx),
                 cx,
             ))
-            .child(super::preset_trigger(self.1.clone(), self.2, false, cx))
+            .child(super::preset_trigger(
+                self.1.clone(),
+                self.2,
+                false,
+                self.0,
+                cx,
+            ))
+            .child(crate::design::chrome_divider(
+                cx,
+                moon_ui::MoonPalette::active(cx),
+            ))
+            .child(
+                gpui::div()
+                    .debug_selector(|| "core".into())
+                    .flex_none()
+                    .w(px(core_width))
+                    .h(px(24.)),
+            )
+            .children(crate::chrome::terminal_chrome::header_trade_mode_tag(Some(
+                false,
+            )))
+            .child(
+                moon_ui::MoonWindowFrame::main("header-controls", 0.)
+                    .show_controls(true)
+                    .visual_controls(cx)
+                    .flex_none()
+                    .debug_selector(|| "window-controls".into()),
+            )
     }
 }
 
@@ -100,8 +146,23 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
                     .expect("mode");
                 let preset = visual.debug_bounds("header-preset-pill").expect("preset");
                 assert!(preset.left() > mode.right() && preset.right() <= px(width));
+                let core = visual.debug_bounds("core").expect("core");
+                let controls = visual
+                    .debug_bounds("window-controls")
+                    .expect("window controls");
+                assert!(
+                    core.left() > preset.right()
+                        && controls.left() > core.right()
+                        && controls.right() <= px(width),
+                    "{width} {controls:?}"
+                );
                 assert_eq!(preset.size.height, mode.size.height);
-                assert!(preset.size.width >= px(120.) && preset.size.width < px(210.));
+                let minimum = if width == GROUP_WINDOW_MIN_W {
+                    55.
+                } else {
+                    120.
+                };
+                assert!(preset.size.width >= px(minimum) && preset.size.width < px(210.));
                 assert_selector_spacing(&mut visual);
                 if let Some(bounds) = plain {
                     assert_eq!(preset, bounds);

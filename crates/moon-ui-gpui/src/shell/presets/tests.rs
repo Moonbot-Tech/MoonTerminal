@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::{AppContext, IntoElement, div, px, size};
 use moon_core::config::presets::sections::columns::ColumnsSection;
 use moon_core::config::presets::{
-    Axis, BUILTIN_DETECTS, BUILTIN_FULL, LoadResult, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode,
-    PresetNode, PresetState, PresetTopology, Sections,
+    Axis, BUILTIN_FULL, LoadResult, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode, PresetNode,
+    PresetState, PresetTopology, Sections,
 };
 use moon_core::config::{DetectViewFile, LiteCfg, ProfileAge, WindowLayout};
 use moon_ui::{
@@ -102,76 +102,6 @@ fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
             assert!(edited(&state), "{mode:?} missed {field}");
         }
     }
-}
-
-/// A pre-revision journal must relinquish every shipped preset exactly once.
-#[test]
-fn factory_revision_replaces_stale_docks_once_and_preserves_personal_layouts() {
-    let group = "GROUP_A";
-    let mut state = PresetState::default();
-    let mine = PresetId::from(MINE_MANUAL);
-    let user = PresetId::user("custom");
-    let stale = Sections::from([(
-        "manual_dock".into(),
-        json!({
-            "center":{"kind":"split","axis":"horizontal","children":[
-                [{"kind":"split","axis":"vertical","children":[
-                    [{"kind":"panel","name":"DetectsStrip"},0.2],
-                    [{"kind":"panel","name":"ChartTabs"},null]
-                ]},null],[{"kind":"panel","name":"ExchangeBooks"},0.3]
-            ]}
-        }),
-    )]);
-    let manual = PresetId::builtin("style_moonbot");
-    state.group_mut(group).active_manual = manual.clone();
-    let auto = PresetId::from(moon_core::config::presets::BUILTIN_FULL_AUTO);
-    state.active_auto = auto.clone();
-    for preset in crate::presets::builtin::BUILTINS.iter() {
-        state
-            .group_mut(group)
-            .memory
-            .insert(preset.id.clone(), stale.clone());
-        state
-            .profile_memory
-            .insert(preset.id.clone(), Sections::new());
-    }
-    for id in [&user, &mine] {
-        state
-            .group_mut(group)
-            .memory
-            .insert(id.clone(), stale.clone());
-    }
-    state.auto_memory.insert(auto.clone(), Sections::new());
-    state.auto_memory.insert(MINE_AUTO.into(), Sections::new());
-    let reload = |state: PresetState| {
-        let journal = serde_json::from_value(json!(state)).expect("saved state");
-        boot_state(
-            LoadResult::Loaded(journal),
-            ProfileAge::Established,
-            &[group.into()],
-            &WindowLayout::default(),
-            &Default::default(),
-            None,
-            &DetectViewFile::default(),
-        )
-        .0
-    };
-    let mut upgraded = reload(state);
-    let entry = &upgraded.groups[group];
-    assert_eq!(entry.memory.len(), 2);
-    assert_eq!(entry.memory[&user], stale);
-    assert_eq!(entry.memory[&mine], stale);
-    assert!(upgraded.profile_memory.is_empty());
-    assert!(upgraded.auto_memory.contains_key(&MINE_AUTO.into()));
-    assert!(!upgraded.auto_memory.contains_key(&auto));
-    assert!(entry.pending_manual_apply && upgraded.pending_auto_apply);
-    let mut dragged = super::factory(PresetMode::Manual, &manual);
-    dragged.get_mut("manual_dock").expect("dock")["center"]["children"][0][1] = json!(0.42);
-    upgraded
-        .group_mut(group)
-        .memory
-        .insert(manual.clone(), dragged.clone());
-    assert_eq!(reload(upgraded).groups[group].memory[&manual], dragged);
 }
 
 /// Check the delivered dock geometry independently of the preset's representation.
@@ -433,6 +363,47 @@ fn unavailable_slots_do_not_leave_holes() {
     assert_eq!(tree, layout(0.25));
 }
 
+/// A saved owner is authoritative in the interval before its window reopens.
+#[test]
+fn restored_manual_dock_respects_pending_owners() {
+    use crate::window::detached::DetachedSpec;
+    let saved = [
+        DetachedSpec::new("A".into(), "BtcMini".into()),
+        DetachedSpec::new("A".into(), "Coins".into()),
+        DetachedSpec::new("B".into(), "Orders".into()),
+    ];
+    let names = super::detached_names("A", &["Coins".into()], &saved, std::iter::empty());
+    assert_eq!(names, ["BtcMini"]);
+    let mut tree: PresetTopology = serde_json::from_value(
+        super::factory(PresetMode::Manual, &PresetId::builtin("style_moonbot"))["manual_dock"]
+            .clone(),
+    )
+    .expect("Classic");
+    manual_dock::available(&mut tree, &names, false);
+    assert!(!tree.panel_names().contains(&"BtcMini".to_owned()));
+    let DockTopologyNode::Split { sizes, .. } = topology::pixels(tree, [1280., 720.]).center else {
+        panic!("columns")
+    };
+    assert_eq!(sizes, [Some(340.), None]);
+}
+
+/// Repairing a missing selection is automatic even when its factory dock differs from fallback.
+#[test]
+fn automatic_restore_keeps_unreadable_auto_dock_locked() {
+    use crate::persistence::auto_dock_persist::AutoDockLoad;
+    for (load, expected) in [
+        (AutoDockLoad::InvalidOrUnreadable, false),
+        (AutoDockLoad::Missing, true),
+    ] {
+        let writable = load.into_startup_state().automatic_persistence_allowed;
+        assert_eq!(
+            super::automatic_dock_allowed(PresetMode::Auto, writable),
+            expected
+        );
+        assert!(super::automatic_dock_allowed(PresetMode::Manual, writable));
+    }
+}
+
 /// A held line or edit dialog must block the owning group until the last owner is dropped.
 #[test]
 fn order_lifetimes_guard_switches() {
@@ -480,7 +451,7 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                 .collect();
             let extent = [width, 600.];
             let full = PresetId::from(BUILTIN_FULL);
-            let detects = PresetId::from(BUILTIN_DETECTS);
+            let minimal = PresetId::user("chart");
             let mut state = PresetState::default();
             let mode = PresetMode::Manual;
             let group = "GROUP_A";
@@ -529,7 +500,7 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                 "manual_dock".into(),
                 json!(topology::raw(&area.read(cx).dump(cx), extent)),
             )]);
-            let lean = state.switch_plan(group, mode, &detects, captured, factory);
+            let lean = state.switch_plan(group, mode, &minimal, captured, factory);
             assert_eq!(apply(lean.apply, cx).panel_names(), ["ChartTabs"]);
             let back = state.switch_plan(group, mode, &full, Sections::new(), factory);
             assert_eq!(apply(back.apply, cx), moved);
@@ -1069,7 +1040,11 @@ fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f3
                 slot[index] = *height;
             } else if let Some(f) = fraction {
                 let px = size.expect("fixed extent");
-                let min = child_minimum(child);
+                let min = if *horizontal {
+                    child_minimum(child)
+                } else {
+                    112.
+                };
                 assert!((px - (f * extent[index]).max(min)).abs() < 1.0, "{px} {f}");
                 slot[index] = px;
             } else {
@@ -1202,30 +1177,26 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
 /// Auto Full keeps the operational tabs above Orders, which gets a fifth or its minimum.
 #[test]
 fn builtins_match_the_shell_defaults() {
-    use moon_core::config::presets::{BUILTIN_FULL_AUTO, BUILTIN_LITE};
+    use moon_core::config::presets::BUILTIN_FULL_AUTO;
     let tree = |mode, id: &str, key: &str| {
         let sections = super::factory(mode, &PresetId::from(id));
         let portable: PresetTopology = serde_json::from_value(sections[key].clone()).expect("dock");
         topology::pixels(portable, [1280., 720.])
     };
     let full = tree(PresetMode::Manual, BUILTIN_FULL, "manual_dock");
-    let lite = tree(PresetMode::Manual, BUILTIN_LITE, "manual_dock");
-    let detects = tree(PresetMode::Manual, BUILTIN_DETECTS, "manual_dock");
     let mut classic = super::migration::default_classic().normalized();
     let DockTopologyNode::Split { sizes, .. } = &mut classic.center else {
         panic!("missing Classic split")
     };
-    sizes[1] = Some(144.0_f32.max(crate::persistence::panel_meta::min_extent("Orders")));
+    sizes[1] = Some(144.);
     assert_eq!(full, classic);
-    assert_eq!(lite.panel_names(), ["ChartTabs", "Orders", "Report"]);
-    assert!(detects.panel_names().contains(&"Detects".to_owned()));
     let auto = tree(PresetMode::Auto, BUILTIN_FULL_AUTO, "auto_dock");
     let mut expected =
         crate::shell::workspace::topology::default_auto_workspace_topology().normalized();
     let DockTopologyNode::Split { sizes, .. } = &mut expected.center else {
         panic!("missing Auto split")
     };
-    sizes[1] = Some(crate::persistence::panel_meta::min_extent("Orders"));
+    sizes[1] = Some(144.);
     assert_eq!(auto, expected);
     let sections = super::factory(PresetMode::Auto, &BUILTIN_FULL_AUTO.into());
     let dock = serde_json::from_value(sections["auto_dock"].clone()).expect("Auto Full");
@@ -1238,10 +1209,9 @@ fn builtins_match_the_shell_defaults() {
 
 /// The strip spans Main and the books, while the coin column spans the bottom tabs too.
 #[test]
-fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
-    let preset =
-        crate::presets::builtin::find(PresetMode::Manual, &PresetId::builtin("style_moonbot"))
-            .expect("Like Moonbot");
+fn arbitrage_strip_stays_over_main_at_the_dock_minimum() {
+    let preset = crate::presets::builtin::find(PresetMode::Manual, &PresetId::builtin("arbitrage"))
+        .expect("Arbitrage");
     let mut dock: PresetTopology =
         serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
     assert!(
@@ -1279,7 +1249,7 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
         left[1].0,
         PresetNode::Panel {
             name: "BtcMini".into(),
-            fixed_px: Some(152.),
+            fixed_px: Some(240.),
             bare: false
         }
     );
@@ -1393,7 +1363,6 @@ fn personal_chart_capture_exports_only_generic_kinds_and_display_settings() {
         name: PresetName::Text("Sample".into()),
         description: PresetName::default(),
         mode: PresetMode::Manual,
-        builtin_version: 0,
         sections,
     });
     for private in [
@@ -1717,12 +1686,12 @@ fn p3_fix_manual_drag_refreshes_signature() {
     assert!(branch.contains("manual_edit"));
 }
 
-/// At 600 px Lite's minimum forces the lower panel beyond its ideal fractional size.
+/// At short heights the lower panel needs its minimum instead of a fifth.
 #[test]
 fn p3_fix_effective_dock_comparison() {
-    let id = PresetId::from(moon_core::config::presets::BUILTIN_LITE);
+    let id = PresetId::from(BUILTIN_FULL);
     let mode = PresetMode::Manual;
-    let extent = [900., 600.];
+    let extent = [1280., 440.];
     let base = super::factory(mode, &id);
     let tree: PresetTopology = serde_json::from_value(base["manual_dock"].clone()).expect("tree");
     let installed = topology::pixels(tree.clone(), extent);

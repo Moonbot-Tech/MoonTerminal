@@ -2,8 +2,7 @@
 
 use include_dir::{Dir, include_dir};
 use moon_core::config::presets::{
-    BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, BUILTIN_LITE, Preset, PresetId, PresetMode,
-    parse_local_preset,
+    BUILTIN_FULL, BUILTIN_FULL_AUTO, Preset, PresetId, PresetMode, parse_local_preset,
 };
 use std::sync::LazyLock;
 
@@ -11,11 +10,10 @@ pub(crate) static FILES: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../
 
 /// The picker filters by mode, so each family keeps its order across file and label changes.
 const PICKER_ORDER: &[&str] = &[
-    BUILTIN_FULL,
-    BUILTIN_LITE,
-    BUILTIN_DETECTS,
-    "builtin.scalping",
     "builtin.style_moonbot",
+    "builtin.arbitrage",
+    "builtin.scalping",
+    BUILTIN_FULL,
     BUILTIN_FULL_AUTO,
 ];
 

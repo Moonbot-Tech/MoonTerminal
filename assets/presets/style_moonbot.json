@@ -8,7 +8,6 @@
     "key": "presets.description.style_moonbot"
   },
   "mode": "manual",
-  "builtin_version": 2,
   "sections": {
     "mode": "manual",
     "manual_dock": {
@@ -33,7 +32,7 @@
                   {
                     "kind": "panel",
                     "name": "BtcMini",
-                    "fixed_px": 152
+                    "fixed_px": 240
                   },
                   0
                 ]
@@ -57,25 +56,8 @@
                 ],
                 [
                   {
-                    "kind": "split",
-                    "axis": "horizontal",
-                    "children": [
-                      [
-                        {
-                          "kind": "panel",
-                          "name": "ChartTabs"
-                        },
-                        null
-                      ],
-                      [
-                        {
-                          "kind": "panel",
-                          "name": "ExchangeBooks",
-                          "fixed_px": 398
-                        },
-                        0
-                      ]
-                    ]
+                    "kind": "panel",
+                    "name": "ChartTabs"
                   },
                   null
                 ],

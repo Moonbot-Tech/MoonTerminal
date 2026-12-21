@@ -68,7 +68,6 @@ pub fn snapshot(name: &str, mode: PresetMode, sections: Sections) -> Result<Pres
         name: PresetName::Text(name.to_owned()),
         description: PresetName::default(),
         mode,
-        builtin_version: 0,
         sections,
     })
 }

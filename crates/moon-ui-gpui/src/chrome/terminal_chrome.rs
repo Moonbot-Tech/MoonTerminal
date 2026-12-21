@@ -162,7 +162,7 @@ pub fn header(
         .filter(|_| lite.shows(LiteControl::ManualStrategy))
         .map(|ms| lite.mark(LiteControl::ManualStrategy, ms, cx));
     let room_shell = shell.clone();
-    let show_gear = lite.shows(LiteControl::CoreGear);
+    let show_gear = chrome_width >= design::font_w(cx, 520.) && lite.shows(LiteControl::CoreGear);
     h_flex()
         .w_full()
         // Keep the drawn chrome on the same tier-derived height as the window drag overlay at all
@@ -257,6 +257,7 @@ pub fn header(
                     &backend,
                     shell.clone(),
                     core_selector_open,
+                    chrome_width,
                     p,
                     cx,
                 ))
@@ -265,19 +266,20 @@ pub fn header(
                 // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
                 // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
                 .children(
-                    lite.shows(LiteControl::MarketBadge)
-                        .then(|| {
-                            crate::chrome::market_badge::market_badge(
-                                scoped,
-                                &backend,
-                                shell.clone(),
-                                market_open,
-                                p,
-                                cx,
-                            )
-                        })
-                        .flatten()
-                        .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
+                    (chrome_width >= design::font_w(cx, 640.)
+                        && lite.shows(LiteControl::MarketBadge))
+                    .then(|| {
+                        crate::chrome::market_badge::market_badge(
+                            scoped,
+                            &backend,
+                            shell.clone(),
+                            market_open,
+                            p,
+                            cx,
+                        )
+                    })
+                    .flatten()
+                    .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
                 )
                 // Never hidden by Lite either: whether this core trades real money.
                 .children(header_trade_mode_tag(trade_emu))
@@ -345,20 +347,25 @@ pub fn header(
         // The figure names ONE account, so the divider is gated with it rather than separately —
         // hiding the label alone would leave a rule fencing off nothing, the same coupling the
         // manual cluster below already makes.
-        .when(!overview && lite.shows(LiteControl::Balance), |row| {
-            row.child(design::chrome_divider(cx, p)).child(lite.mark(
-                LiteControl::Balance,
-                balance_label(
-                    group.to_string(),
-                    backend.clone(),
-                    balance,
-                    design::header_balance_total_visible(cx, chrome_width),
-                    p,
+        .when(
+            !overview
+                && chrome_width >= design::font_w(cx, 760.)
+                && lite.shows(LiteControl::Balance),
+            |row| {
+                row.child(design::chrome_divider(cx, p)).child(lite.mark(
+                    LiteControl::Balance,
+                    balance_label(
+                        group.to_string(),
+                        backend.clone(),
+                        balance,
+                        design::header_balance_total_visible(cx, chrome_width),
+                        p,
+                        cx,
+                    ),
                     cx,
-                ),
-                cx,
-            ))
-        })
+                ))
+            },
+        )
         // Shrinkable: the strategy summary inside truncates, so a long one yields space to the
         // right-hand readouts instead of pushing them off the window.
         .child(strat_room_row(
@@ -393,7 +400,9 @@ pub fn header(
         // button, preserving the right-edge ticker offset and leaving no empty separator. Being a
         // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
         // strategy buttons measure (#1191).
-        .children(update_button::update_cluster(&updater, p, cx))
+        .when(chrome_width >= design::font_w(cx, 640.), |row| {
+            row.children(update_button::update_cluster(&updater, p, cx))
+        })
         // The right edge holds the rate ticker, sleep, clock and window controls.
         .child(
             design::chrome_section(cx)
@@ -472,7 +481,7 @@ impl AmbientShown {
     pub(crate) fn of(lite: &LiteView, chrome_width: f32, cx: &App) -> Self {
         Self {
             ticker: design::ticker_visible(cx, chrome_width) && lite.shows(LiteControl::Ticker),
-            quiet: lite.shows(LiteControl::Quiet),
+            quiet: chrome_width >= design::font_w(cx, 640.) && lite.shows(LiteControl::Quiet),
             clock: design::header_clock_visible(cx, chrome_width) && lite.shows(LiteControl::Clock),
         }
     }
@@ -621,7 +630,7 @@ fn strat_room_row(
 ///
 /// `emu_mode` is already Overview-gated by the caller (`header` shares `scoped_core` with
 /// the balance figure). `None` is a missing settings snapshot and must not render as Real.
-fn header_trade_mode_tag(emu_mode: Option<bool>) -> Option<AnyElement> {
+pub(super) fn header_trade_mode_tag(emu_mode: Option<bool>) -> Option<AnyElement> {
     let emu = emu_mode?;
     let (label, tip) = if emu {
         (
@@ -959,7 +968,7 @@ fn fmt_ticker_price(v: f64) -> String {
 ///
 /// Returns:
 ///     The fitted label and its measured width plus pill chrome, rounded to a whole pixel.
-fn fit_header_core_trigger(
+pub(super) fn fit_header_core_trigger(
     text: &str,
     max_label_w: f32,
     chrome_w: f32,
@@ -967,6 +976,13 @@ fn fit_header_core_trigger(
 ) -> (String, f32) {
     let (label, label_w) = design::fit_text(text, max_label_w, measure);
     (label, (label_w + chrome_w).ceil())
+}
+
+/// Share space between the two unbounded names. At the group minimum, reserve the
+/// brand, mode, trading status, dividers and frame controls before fitting either label.
+pub(super) fn header_label_cap(width: f32, max: f32, cx: &App) -> f32 {
+    let extra = (width - crate::window::group_window::GROUP_WINDOW_MIN_W).max(0.);
+    (design::ui_value(cx, 36.) + extra * 0.22).min(design::font_w(cx, max))
 }
 
 /// Build the active-core control for Classic or the passive Auto workspace scope indicator.
@@ -997,6 +1013,7 @@ fn core_selector(
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
     open: bool,
+    chrome_width: f32,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
@@ -1027,7 +1044,14 @@ fn core_selector(
             .outline()
             .rounded_full()
             .child(design::status_dot(p.text_muted, cx))
-            .label(t!("header.no_cores").to_string())
+            .label(
+                design::fit_text(
+                    &t!("header.no_cores"),
+                    header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
+                    |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., false),
+                )
+                .0,
+            )
             .into_any_element();
     }
 
@@ -1058,7 +1082,7 @@ fn core_selector(
     // caret occupies the right-padding reservation instead of adding another flex child.
     let (active_name, trigger_w) = fit_header_core_trigger(
         &raw_active_name,
-        design::font_w(cx, design::HEADER_LABEL_MAX_W),
+        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
         design::ui_value(cx, 44.0),
         |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true),
     );

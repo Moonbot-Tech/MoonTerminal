@@ -20,23 +20,13 @@ use crate::panels::{popup_close_button, popup_group};
 /// Checkbox column width, font-scaled units.
 const CHECK_W: f32 = 22.0;
 
-/// Name column width in font-scaled units. Longer labels grow the row vertically.
-const NAME_W: f32 = 132.0;
-
 /// Preview column width, font-scaled units: an icon button, a pill, a short readout or a stepper.
 /// A wider control (the manual-strategy buttons) is clipped to it, never spilling into the next
 /// column.
 const PREVIEW_W: f32 = 176.0;
 
-/// Gap between the columns of a half and the padding at its two ends, font-scaled units.
+/// Gap between the columns of a row and the padding at its two ends, font-scaled units.
 const COL_GAP: f32 = 6.0;
-
-/// One half of a table row: three columns, the gaps between them and the padding at both ends.
-const HALF_W: f32 = CHECK_W + NAME_W + PREVIEW_W + 4.0 * COL_GAP;
-
-/// Popup content width in logical pixels: two halves and the rule between them inside a group
-/// frame (`POPUP_GROUP_INSET`: its padding and border on both sides).
-pub(crate) const CONTENT_W: f32 = 2.0 * HALF_W + 1.0 + crate::panels::common::POPUP_GROUP_INSET;
 
 /// Size the catalogue independently of the optional preview table.
 pub(crate) fn popup_width(viewport: f32, cx: &App) -> f32 {
@@ -180,11 +170,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = popup_width(window.viewport_size().width.into(), cx);
-        let columns = if width - 26. >= f32::from(design::font_w_px(cx, CONTENT_W)) {
-            2
-        } else {
-            1
-        };
         let available = width - 26.;
         let stack = stack_preview(
             available
@@ -211,30 +196,15 @@ impl Shell {
                 .into_iter()
                 .filter(|c| c.section() == section)
                 .collect();
-            let rows = controls.len().div_ceil(columns);
-            // Row-major pairs, so the table reads left to right in the strip's own order.
-            let table = controls.chunks(columns).enumerate().map(|(row, pair)| {
-                let left = self.lite_half(pair[0], &cfg, &ctx, p, stack, cx);
-                let right = (columns == 2).then(|| match pair.get(1) {
-                    Some(&control) => self.lite_half(control, &cfg, &ctx, p, stack, cx),
-                    None => lite_empty_half(cx),
-                });
-                h_flex()
+            let rows = controls.len();
+            let table = controls.into_iter().enumerate().map(|(index, control)| {
+                div()
                     .w_full()
-                    .items_stretch()
-                    .when(row + 1 < rows, |r| {
-                        r.border_b_1().border_color(rgb(p.border))
+                    .min_w_0()
+                    .when(index + 1 < rows, |row| {
+                        row.border_b_1().border_color(rgb(p.border))
                     })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .when(columns == 2, |el| {
-                                el.border_r_1().border_color(rgb(p.border_hover))
-                            })
-                            .child(left),
-                    )
-                    .children(right.map(|half| div().flex_1().min_w_0().child(half)))
+                    .child(self.lite_row(control, &cfg, &ctx, p, stack, cx))
             });
             popup_group(
                 SharedString::from(format!("lite-section-{section:?}")),
@@ -281,14 +251,14 @@ impl Shell {
             .into_any_element()
     }
 
-    /// One half of a table row: checkbox, name, preview, each in its fixed column.
+    /// One table row: checkbox, name, preview, each in its fixed column.
     ///
     /// The name and the preview are the way to find the control: a click on either, or Enter /
     /// Space while it holds the focus, closes the popup and flashes the real control in place
     /// (`Shell::lite_show`). A control with nothing to draw right now shows its name and a muted
     /// placeholder, and neither is clickable. A numbered strip has an empty checkbox cell and its
     /// stepper in the preview column; it is always on the toolbar, so its name always reveals.
-    fn lite_half(
+    fn lite_row(
         &self,
         control: LiteControl,
         cfg: &moon_core::config::LiteCfg,
@@ -486,7 +456,7 @@ fn control_name(key: &'static str, p: MoonPalette, cx: &App) -> Stateful<Div> {
         .text_color(rgb(p.text))
 }
 
-/// Lay one half of a row out in the three fixed columns, the same widths in every section.
+/// Lay a row out in the three fixed columns, the same widths in every section.
 fn lite_columns(
     check: AnyElement,
     name: AnyElement,
@@ -545,14 +515,5 @@ fn lite_columns(
                 .overflow_hidden()
                 .child(preview),
         )
-        .into_any_element()
-}
-
-/// The empty right half of a section's last row when the section lists an odd number of controls:
-/// the same width, so the vertical rule and the row line run the full table.
-fn lite_empty_half(cx: &App) -> AnyElement {
-    div()
-        .flex_none()
-        .w(design::font_w_px(cx, HALF_W))
         .into_any_element()
 }

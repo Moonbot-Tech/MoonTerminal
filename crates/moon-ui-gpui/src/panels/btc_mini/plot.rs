@@ -9,7 +9,7 @@ use moon_ui::{MoonPalette, h_flex};
 use super::history::Line;
 use crate::design;
 
-/// Four equally spaced prices from the high to the low, including yesterday's reference.
+/// Four equally spaced prices from the high to the low, fitted to the visible tape.
 struct Scale {
     high: f64,
     step: f64,
@@ -19,7 +19,7 @@ impl Scale {
     /// Expand a flat or sub-tick range just enough to print distinct scale labels.
     fn new(line: &Line, tick: Option<f64>) -> Self {
         let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
-        for price in line.samples.iter().map(|s| s.1).chain(line.day) {
+        for price in line.samples.iter().map(|s| s.1) {
             low = low.min(price);
             high = high.max(price);
         }
@@ -28,19 +28,23 @@ impl Scale {
         let quantum = tick.unwrap_or_else(|| {
             10_f64.powi(-(moon_chart::axes::format_price_decimals(high, None) as i32))
         });
-        let nice = f64::from(moon_chart::axes::nice_interval((high - low) as f32, 3.));
-        let unit = if high > low {
-            (nice / 5.).max(quantum)
-        } else {
-            quantum
-        };
-        let top = (high / unit).ceil();
-        let bottom = (low / unit).floor();
-        let step = ((top - bottom) / 3.).ceil().max(1.);
-        let headroom = ((3. * step - (top - bottom)) / 2.).floor();
+        // Leave symmetric space for a readable tag even at the tape's extrema.
+        // Two ticks keep neighboring labels distinct when a midpoint lands on a rounding tie.
+        let step = ((high - low) / 1.8 / quantum).ceil().max(2.) * quantum;
         Self {
-            high: (top + headroom) * unit,
-            step: step * unit,
+            high: f64::midpoint(high, low) + 1.5 * step,
+            step,
+        }
+    }
+
+    /// Off-scale references keep their value at the nearest edge without changing the range.
+    fn edge(&self, price: f32) -> Option<f32> {
+        if f64::from(price) > self.high {
+            Some(0.)
+        } else if f64::from(price) < self.high - 3. * self.step {
+            Some(1.)
+        } else {
+            None
         }
     }
 
@@ -70,11 +74,15 @@ pub(super) fn chart(line: Rc<Line>, tick: Option<f64>, color: u32, cx: &App) -> 
     let scale = Scale::new(&line, tick);
     let tag = format_price(last, tick);
     let at = scale.y(last);
+    let edge = line
+        .day
+        .and_then(|day| scale.edge(day).map(|pos| (pos, format_price(day, tick))));
     let labels: [String; 4] =
         std::array::from_fn(|i| format_price(scale.high - i as f64 * scale.step, tick));
     let width = labels
         .iter()
         .chain([&tag])
+        .chain(edge.iter().map(|(_, text)| text))
         .map(|s| design::mono_caption_text_width(cx, s, 400.))
         .fold(0., f32::max)
         .ceil()
@@ -103,9 +111,16 @@ pub(super) fn chart(line: Rc<Line>, tick: Option<f64>, color: u32, cx: &App) -> 
     for (i, text) in labels.into_iter().enumerate() {
         let y = i as f32 / 3.;
         // The tag takes priority where an axis number would sit under it.
-        if (at - y).abs() >= 0.32 {
+        if (at - y).abs() >= 0.24 && edge.as_ref().is_none_or(|(pos, _)| *pos != y) {
             axis = axis.child(label(text, y).debug_selector(|| format!("btc-level-{i}")));
         }
+    }
+    if let Some((pos, value)) = edge {
+        axis = axis.child(
+            label(value, pos)
+                .debug_selector(|| "btc-day".into())
+                .text_color(rgb(p.text)),
+        );
     }
     axis = axis.child(
         label(tag, at)
@@ -148,7 +163,12 @@ pub(super) fn chart(line: Rc<Line>, tick: Option<f64>, color: u32, cx: &App) -> 
                         if let Some(day) = line.day {
                             let mut dash = PathBuilder::stroke(px(1.));
                             let y = scale.y(day);
-                            for x in (0..w as usize).step_by(6) {
+                            let start = if scale.edge(day).is_some() {
+                                (w - 24.).max(0.)
+                            } else {
+                                0.
+                            };
+                            for x in (start as usize..w as usize).step_by(6) {
                                 dash.move_to(point_at(x as f32, y));
                                 dash.line_to(point_at(x as f32 + 3., y));
                             }

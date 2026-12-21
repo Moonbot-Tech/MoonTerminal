@@ -115,7 +115,7 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
                     && row.bottom() >= line.bottom(),
                 "caption {row:?} clips the price line {line:?}"
             );
-            let window = cx.open_window(size(px(240.), px(92.)), |_, _| MiniProbe);
+            let window = cx.open_window(size(px(240.), px(92.)), |_, _| MiniProbe(false));
             let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
             view.update(|window, app| {
                 let _ = window.draw(app);
@@ -153,7 +153,7 @@ fn caption_shows_unmeasured_delta_as_dash() {
 }
 
 /// Exercise the production plot and both captions with a short, irregular tape.
-struct MiniProbe;
+struct MiniProbe(bool);
 
 impl gpui::Render for MiniProbe {
     /// Include a six-digit price, both signed changes and a distinct day reference.
@@ -168,11 +168,15 @@ impl gpui::Render for MiniProbe {
                     let x = i as f32;
                     (
                         i * 30_000,
-                        123_800. - x * 1.6 + (x * 0.1).sin() * 85. + (x * 3.4).sin() * 21.,
+                        if self.0 {
+                            123_800. + (x / 239. * std::f32::consts::TAU).sin() * 85.
+                        } else {
+                            123_800. - x * 1.6 + (x * 0.1).sin() * 85. + (x * 3.4).sin() * 21.
+                        },
                     )
                 })
                 .collect(),
-            day: Some(123_700.),
+            day: Some(if self.0 { 150_000. } else { 123_700. }),
         };
         let ticker = moon_core::market::MeasuredTicker {
             last: 123_456.7,
@@ -189,6 +193,31 @@ impl gpui::Render for MiniProbe {
             cx,
         )
     }
+}
+
+/// The actual preset slot must leave at least 160 pixels of plot after both captions.
+#[gpui::test]
+fn btc_mini_two_hour_tape_is_centered(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let window = cx.open_window(size(px(338.), px(210.)), |_, _| MiniProbe(true));
+    let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+    view.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let plot = view.debug_bounds("btc-plot").expect("plot");
+    let last = view.debug_bounds("btc-last").expect("price");
+    assert!(plot.size.height >= px(160.), "{plot:?}");
+    assert!((last.center().y - plot.center().y).abs() <= plot.size.height / 6.);
+    let day = view
+        .debug_bounds("btc-day")
+        .expect("off-scale day reference");
+    assert!(day.bottom() <= last.top() && day.center().y <= plot.top() + px(1.));
 }
 
 /// At the preset minimum the plot and gutter are disjoint, and both captions are visible in full.
@@ -211,7 +240,7 @@ fn btc_mini_plot_at_300px(cx: &mut TestAppContext) {
         });
         for language in moon_core::config::Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            let window = cx.open_window(size(px(300.), px(118.)), |_, _| MiniProbe);
+            let window = cx.open_window(size(px(300.), px(118.)), |_, _| MiniProbe(false));
             let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
             view.update(|window, app| {
                 let _ = window.draw(app);

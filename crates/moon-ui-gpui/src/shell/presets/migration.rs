@@ -15,42 +15,6 @@ use super::{
 };
 use crate::persistence::dock_persist::DockMap;
 
-/// A new built-in revision supersedes all of its previous overrides. Active layouts
-/// also need a guarded reapply because the dock journal can outlive the old definition.
-fn upgrade_builtins(state: &mut PresetState, reapply: bool) -> bool {
-    let mut changed = false;
-    for preset in crate::presets::builtin::BUILTINS.iter() {
-        let id = &preset.id;
-        if state
-            .builtin_versions
-            .get(id)
-            .is_some_and(|version| *version >= preset.builtin_version)
-        {
-            continue;
-        }
-        state
-            .builtin_versions
-            .insert(id.clone(), preset.builtin_version);
-        changed = true;
-        state.auto_memory.remove(id);
-        state.profile_memory.remove(id);
-        if reapply && state.active_auto == *id {
-            state.pending_auto_apply = true;
-            state.applied_auto = None;
-            state.skip_auto_capture = false;
-        }
-        for entry in state.groups.values_mut() {
-            entry.memory.remove(id);
-            if reapply && entry.active_manual == *id {
-                entry.pending_manual_apply = true;
-                entry.applied_manual = None;
-                entry.skip_manual_capture = false;
-            }
-        }
-    }
-    changed
-}
-
 /// Return the state, whether it needs its initial write, and whether writes are permitted.
 pub(crate) fn boot_state(
     loaded: LoadResult,
@@ -76,15 +40,13 @@ pub(crate) fn boot_state(
                 }
             }
             if groups.iter().all(|g| state.groups.contains_key(g)) {
-                let changed =
-                    seed_origins(&mut state, groups, layout) | upgrade_builtins(&mut state, true);
+                let changed = seed_origins(&mut state, groups, layout);
                 return (*state, changed, true);
             }
             Some(*state)
         }
         LoadResult::Absent => None,
     };
-    let reapply = existing.is_some();
     let extent = |group: &str| window_size(layout, group).map(|px| px as f32);
     let shared = std::cell::OnceCell::new();
     let mut personal_tabs = Vec::new();
@@ -140,7 +102,6 @@ pub(crate) fn boot_state(
         state.group_mut(&group).personal_auto_tab = Some(name);
     }
     seed_origins(&mut state, groups, layout);
-    upgrade_builtins(&mut state, reapply);
     (state, true, true)
 }
 

@@ -312,14 +312,7 @@ impl Shell {
             if size.width <= px(0.) || size.height <= px(0.) {
                 size = window.viewport_size();
             }
-            let detached = self
-                .backend
-                .read(cx)
-                .detached_panel_windows
-                .keys()
-                .filter(|(owner, _)| owner == &self.group)
-                .map(|(_, name)| name.clone())
-                .collect::<Vec<_>>();
+            let detached = self.preset_detached(cx);
             let list = rows(
                 &state,
                 &self.group,

@@ -16,7 +16,7 @@ fn malformed_file_is_refused() {
 fn only_the_current_format_is_accepted() {
     for version in [0, 2] {
         let file = json!({
-            "format": version, "id": "builtin.lite", "name": {"key": "presets.name.lite"},
+            "format": version, "id": "builtin.scalping", "name": {"key": "presets.name.scalping"},
             "mode": "manual", "sections": {}
         });
         assert_eq!(
@@ -134,12 +134,36 @@ fn legacy_dock_accepts_additive_topology_fields() {
     let file = json!({
         "format": 1, "id": "user.a", "name": {"text": "Setup"}, "mode": "manual",
         "sections": {"manual_dock": {
-            "center": {"kind": "panel", "name": "ExchangeBooks"}, "future_option": true
+            "center": {"kind": "panel", "name": "ExchangeBooks", "future_node": 42}, "future_option": true
         }}
     });
     let preset = parse_preset(&file.to_string()).expect("compatible topology");
     let restored = parse_preset(&to_json(&preset)).expect("round trip");
     assert_eq!(restored.sections["manual_dock"]["future_option"], true);
+    assert_eq!(
+        restored.sections["manual_dock"]["center"]["future_node"],
+        42
+    );
+}
+
+/// A column keeps its width when its bottom panel moves to another window.
+#[test]
+fn collapsed_column_keeps_outer_dimension() {
+    let mut dock: PresetTopology = serde_json::from_value(json!({"center":{
+        "kind":"split","axis":"vertical","fixed_px":340,"children":[
+            [{"kind":"panel","name":"Coins"},null],
+            [{"kind":"panel","name":"BtcMini","fixed_px":152},0]
+        ]
+    }}))
+    .expect("dock");
+    for (removed, survivor) in [("Coins", "BtcMini"), ("BtcMini", "Coins")] {
+        let mut copy = dock.clone();
+        copy.retain_panels(|name| name != removed);
+        assert_eq!(copy.panel_names(), [survivor]);
+        assert_eq!(json!(copy.center)["fixed_px"], 340.0);
+    }
+    dock.retain_panels(|_| false);
+    assert_eq!(dock.center, PresetNode::Empty);
 }
 
 /// An old user definition has the same initial style as a new default panel.
@@ -342,7 +366,7 @@ fn first_run_queues_each_window_only_once() {
         assert!(state.pending_first_apply.remove(group));
     }
     state.group_mut("GROUP_A").active_manual = PresetId::builtin("full");
-    state.group_mut("GROUP_B").active_manual = PresetId::builtin("lite");
+    state.group_mut("GROUP_B").active_manual = PresetId::builtin("scalping");
     let existing = init_state(
         Some(state),
         ProfileAge::FirstRun,
@@ -355,7 +379,7 @@ fn first_run_queues_each_window_only_once() {
     assert!(existing.pending_first_apply.is_empty());
     assert_eq!(
         existing.active("GROUP_B", PresetMode::Manual).0,
-        "builtin.lite"
+        "builtin.scalping"
     );
     assert_eq!(
         existing.active("GROUP_A", PresetMode::Manual).0,
@@ -374,7 +398,7 @@ fn switching_restores_captured_edits_until_reset() {
     let mode = PresetMode::Manual;
     let group = "GROUP_A";
     let a = state.active(group, mode);
-    let b = PresetId::builtin("lite");
+    let b = PresetId::builtin("scalping");
     let x = Sections::from([("lite".into(), json!({"cfg": {"size_buttons": 5}}))]);
     let y = Sections::from([("lite".into(), json!({"cfg": {"size_buttons": 2}}))]);
     let defaults = Sections::from([("lite".into(), json!({"cfg": {"size_buttons": 3}}))]);
@@ -451,7 +475,7 @@ fn shared_auto_has_one_selection_and_dock() {
 fn columns_follow_each_window_independently() {
     let mut state = PresetState::default();
     let mode = PresetMode::Manual;
-    let a = PresetId::builtin("lite");
+    let a = PresetId::builtin("scalping");
     let b = PresetId::builtin("full");
     let capture = |column| {
         let table = json!({"visible": [column], "order": [column]});
@@ -655,10 +679,10 @@ fn phase_one_regression_description_round_trip() {
 #[test]
 fn imported_files_cannot_impersonate_builtins() {
     for (id, name) in [
-        ("builtin.lite", json!({"text":"Sample"})),
+        ("builtin.scalping", json!({"text":"Sample"})),
         ("mine.manual", json!({"text":"Sample"})),
         ("user.", json!({"text":"Sample"})),
-        ("user.sample", json!({"key":"presets.name.lite"})),
+        ("user.sample", json!({"key":"presets.name.scalping"})),
     ] {
         let file =
             json!({"format":1,"id":id,"name":name,"mode":"manual","sections":{}}).to_string();
@@ -682,7 +706,7 @@ fn reset_requires_the_current_notification() {
 /// Built-in descriptions may use a localized key on the trusted path.
 #[test]
 fn shipped_description_preserves_key() {
-    let source = json!({"format":1,"id":"builtin.lite","name":{"key":"presets.name.lite"},"description":{"key":"presets.description.lite"},"mode":"manual","sections":{}});
+    let source = json!({"format":1,"id":"builtin.scalping","name":{"key":"presets.name.scalping"},"description":{"key":"presets.description.scalping"},"mode":"manual","sections":{}});
     let preset = parse_local_preset(&source.to_string()).expect("trusted file");
     for text in [to_json(&preset), to_export_json(&preset)] {
         let saved: serde_json::Value = serde_json::from_str(&text).expect("serialized");

@@ -65,8 +65,7 @@ fn entry(
             let key_id = id.clone();
             el.tab_index(0)
                 .cursor_pointer()
-                .hover(|s| s.text_color(rgb(p.accent)))
-                .focus(|s| s.text_color(rgb(p.accent)).underline())
+                .focus(|s| s.bg(rgba_from(p.accent, 0.16)))
                 .on_click(move |_, window, cx| click(Action::Select(id.clone()), window, cx))
                 .on_key_down(move |e, window, cx| {
                     if matches!(e.keystroke.key.as_str(), "enter" | "space") {
@@ -130,6 +129,9 @@ fn entry(
         .py(design::ui_px(cx, 8.))
         .when(!first, |el| el.border_t_1().border_color(rgb(p.border)))
         .when(row.active, |el| el.bg(rgba_from(p.accent, 0.12)))
+        .when(!blocked, |el| {
+            el.hover(|s| s.bg(rgba_from(p.accent, if row.active { 0.18 } else { 0.08 })))
+        })
         .child(select)
         .when(reset || row.own, |el| {
             el.child(
