@@ -149,7 +149,10 @@ impl ExchangeBooksPanel {
         let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
         cx.subscribe(&panel.menu, |this, _, edit: &venues::Edit, cx| {
             let _ = this.backend.update(cx, |b, _| {
-                let prefs = b.layout.book_venues.get_or_insert_default();
+                let prefs = b
+                    .layout
+                    .book_venues
+                    .get_or_insert_with(|| this.model.chooser.prefs.clone());
                 venues::edit(prefs, edit.clone(), &this.model.venues);
                 b.layout_dirty = true;
             });

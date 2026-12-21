@@ -295,11 +295,13 @@ impl Catalog {
         let instrument = match instrument {
             Ok(instrument) => instrument,
             Err(state) => {
-                return BooksViewModel {
+                let mut model = BooksViewModel {
                     state,
                     venues: rows(None, &[]),
                     ..Default::default()
                 };
+                model.project(b.layout.book_venues.as_ref());
+                return model;
             }
         };
         let chart = &instrument.chart;
@@ -331,7 +333,7 @@ impl Catalog {
             }
         }
         let columns = select_columns(&specs, &facts, picks, venues);
-        BooksViewModel {
+        let mut model = BooksViewModel {
             state,
             venues: roster,
             chooser: Chooser::default(),
@@ -341,7 +343,10 @@ impl Catalog {
             instrument: Some(instrument),
             grid: None,
             columns,
-        }
+        };
+        // A press-time resolve must use exactly the same ordered grid inputs as a poll.
+        model.project(b.layout.book_venues.as_ref());
+        model
     }
 }
 
@@ -584,12 +589,12 @@ impl<'a> BookFeed<'a> {
     }
 }
 
-/// Main supplies the tick. Fit nearby displayed spreads together in core order.
+/// Main supplies the tick. Fit nearby visible spreads in the user's display order.
 /// A quiet venue keeps its own depth in view until a live book replaces it.
-fn chart_grid(
+fn chart_grid<'a>(
     feed: &BookFeed<'_>,
     instrument: &Instrument,
-    columns: &[BookColumn],
+    columns: impl Iterator<Item = &'a BookColumn>,
     previous: Option<&(Instrument, Grid)>,
     half_rows: i64,
     band: Option<Band>,
@@ -1027,15 +1032,14 @@ impl BooksViewModel {
     ) -> Option<OrderTarget> {
         let instrument = self.instrument.as_ref()?;
         let column = self
-            .columns
-            .iter()
+            .visible()
             .find(|c| c.selected.venue == press.target.venue)?;
         let core = column.selected.core;
         let market = column.market()?;
         let grid = chart_grid(
             &BookFeed::live(b, source),
             instrument,
-            &self.columns,
+            self.visible(),
             previous,
             previous?.1.half_rows,
             band,
@@ -1066,14 +1070,15 @@ impl BooksViewModel {
             return;
         };
         let previous = self.grid;
-        self.grid = chart_grid(
+        let grid = chart_grid(
             feed,
             instrument,
-            &self.columns,
+            self.visible(),
             last_grid.as_ref(),
             half_rows,
             band,
         );
+        self.grid = grid;
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
             if self.chooser.prefs.off.contains(&column.selected.venue)

@@ -1,6 +1,46 @@
 //! Snap the strip to complete venues, including when a long override changes the page size.
 
-use gpui::{Pixels, ScrollHandle, ScrollWheelEvent, point, px};
+use gpui::{Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, TouchPhase, point, px};
+
+/// Accumulate sub-column touchpad deltas across renders. A discrete wheel notch still
+/// advances immediately, while a zero-distance phase marker never advances the strip.
+#[derive(Default)]
+pub(super) struct Wheel(f32);
+
+impl Wheel {
+    /// Return the signed number of steps earned by this event, limited to a single venue.
+    fn advance(&mut self, event: &ScrollWheelEvent) -> isize {
+        if matches!(event.touch_phase, TouchPhase::Started | TouchPhase::Ended) {
+            self.0 = 0.;
+        }
+        let delta = event.delta.pixel_delta(px(super::view::COLUMN_W));
+        let distance = f32::from(if delta.x.abs() > delta.y.abs() {
+            delta.x
+        } else {
+            delta.y
+        });
+        if distance == 0. {
+            return 0;
+        }
+        if self.0 * distance < 0. {
+            self.0 = 0.;
+        }
+        self.0 += distance;
+        if self.0.abs() < super::view::COLUMN_W {
+            return 0;
+        }
+        let step = -self.0.signum() as isize;
+        self.0 = if matches!(event.delta, ScrollDelta::Lines(_)) {
+            0.
+        } else {
+            self.0 % super::view::COLUMN_W
+        };
+        step
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 /// Prefix boundaries in scroll coordinates and the fitted width of every column.
 pub(super) struct Strip {
@@ -54,8 +94,13 @@ impl Strip {
             available -= w;
             share = available / (minima.len() - i - 1) as f32;
         }
+        // Snap cumulative boundaries. Rounding each share independently can leave the
+        // last book half a pixel outside the viewport and make it non-actionable.
+        let mut edge = 0.0_f32;
         for width in visible {
-            *width = width.max(share);
+            let left = edge.round();
+            edge += width.max(share);
+            *width = edge.round() - left;
         }
         scroll.set_offset(point(-px(offsets[first]), px(0.)));
         Self {
@@ -67,21 +112,11 @@ impl Strip {
 
     /// Convert either wheel axis to one step. The MoonUI thumb uses the same offsets
     /// through the tracked scroll handle and snaps on the next render.
-    pub fn step(&self, event: &ScrollWheelEvent) -> Option<Pixels> {
+    pub fn step(&self, event: &ScrollWheelEvent, wheel: &mut Wheel) -> Option<Pixels> {
         if self.offsets.len() <= 1 {
             return None;
         }
-        let delta = event.delta.pixel_delta(px(17.));
-        let direction = if delta.x.abs() > delta.y.abs() {
-            delta.x
-        } else {
-            delta.y
-        };
-        let next = if direction < px(0.) {
-            self.first + 1
-        } else {
-            self.first.checked_sub(1)?
-        };
+        let next = self.first.checked_add_signed(wheel.advance(event))?;
         self.offsets.get(next).map(|w| -px(*w))
     }
 }

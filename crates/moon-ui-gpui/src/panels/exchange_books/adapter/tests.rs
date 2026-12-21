@@ -394,6 +394,38 @@ fn quiet_depth_stays_in_view_without_a_click_target() {
     );
 }
 
+/// Disjoint spreads use the first shown venue as the seed. A retained, hidden feed
+/// cannot pull the ladder away from the core the trader is watching.
+#[test]
+fn the_visible_order_alone_seeds_the_unaligned_grid() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let mut other = model(1, "XALPHA", Some(3)).columns.remove(0);
+    other.venue = CoreVenue::from_id(ExchangeId::new(3));
+    other.selected.venue = venue_key(&other.venue);
+    books.columns.push(other);
+    books.venues = books
+        .columns
+        .iter()
+        .map(|column| super::venues::VenueRow {
+            key: column.selected.venue.clone(),
+            venue: column.venue.clone(),
+            names: vec![],
+            availability: super::venues::Availability::Available,
+        })
+        .collect();
+    let mut prefs = super::Chooser::project(&books.venues, None).prefs;
+    prefs.order.reverse();
+    books.project(Some(&prefs));
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 5, now);
+    assert_eq!(books.grid.expect("reordered").center, 650);
+    prefs.off.push(prefs.order[0].clone());
+    books.project(Some(&prefs));
+    books.grid = None;
+    books.sample_fixture(&source, 5, now);
+    assert_eq!(books.grid.expect("visible").center, 630);
+}
+
 /// Two spreads twenty ticks apart fit together on a 29-row rail, even after a single book.
 #[test]
 fn neighboring_books_share_a_window_with_both_spreads() {
