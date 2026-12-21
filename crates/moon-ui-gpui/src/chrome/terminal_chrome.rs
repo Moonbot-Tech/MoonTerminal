@@ -25,7 +25,7 @@ use crate::{Backend, design};
 mod preview;
 mod update_button;
 
-pub(crate) use preview::lite_preview;
+pub(crate) use preview::{lite_preview, preview_balance_tip};
 
 /// The header gear's trigger, built once for both faces it can open.
 ///
@@ -218,24 +218,20 @@ pub fn header(
         )
         // Workspace mode is fixed chrome rather than dock content, so it remains reachable while
         // Auto independently controls which dock operations are allowed.
-        //
-        // The preset selector remains reachable even with the mode selector hidden.
         .child(
             design::chrome_section(cx)
-                .when(lite.shows(LiteControl::WorkspaceMode), |row| {
-                    row.child(lite.mark(
-                        LiteControl::WorkspaceMode,
-                        workspace_mode_selector(
-                            group,
-                            &backend,
-                            shell.clone(),
-                            workspace_mode_open,
-                            p,
-                            cx,
-                        ),
+                .child(lite.mark(
+                    LiteControl::WorkspaceMode,
+                    workspace_mode_selector(
+                        group,
+                        &backend,
+                        shell.clone(),
+                        workspace_mode_open,
+                        p,
                         cx,
-                    ))
-                })
+                    ),
+                    cx,
+                ))
                 .child(lite.mark_target(
                     crate::tour::TourTarget::Presets,
                     crate::chrome::lite::header_preset_picker(
@@ -655,12 +651,7 @@ fn header_trade_mode_tag(emu_mode: Option<bool>) -> Option<AnyElement> {
 
 /// Use the pill's own surface with a centered label and dropdown glyph in normal flow.
 /// Fixed caret offsets would move the glyph above the baseline as the control tier changes.
-pub(super) fn workspace_pill(
-    id: &'static str,
-    label: String,
-    p: MoonPalette,
-    cx: &App,
-) -> Div {
+pub(super) fn workspace_pill(id: &'static str, label: String, p: MoonPalette, cx: &App) -> Div {
     let metrics = design::CONTROL_TIER.control_metrics();
     h_flex()
         .debug_selector(move || id.into())
@@ -695,9 +686,11 @@ pub(super) fn workspace_pill(
             h_flex()
                 .debug_selector(move || format!("{id}-caret"))
                 .flex_none()
-                .child(moon_ui::MoonDisclosure::glyph(false)
-                    .direction(moon_ui::MoonDisclosureDirection::DownUp)
-                    .size(moon_ui::MoonButtonSize::tier_icon_size(MoonSize::Xs))),
+                .child(
+                    moon_ui::MoonDisclosure::glyph(false)
+                        .direction(moon_ui::MoonDisclosureDirection::DownUp)
+                        .size(moon_ui::MoonButtonSize::tier_icon_size(MoonSize::Xs)),
+                ),
         )
 }
 
@@ -778,12 +771,7 @@ fn workspace_mode_selector(
         },
     );
 
-    let pill = workspace_pill(
-        "header-workspace-mode-pill",
-        label,
-        p,
-        cx,
-    );
+    let pill = workspace_pill("header-workspace-mode-pill", label, p, cx);
 
     div()
         .id("header-workspace-mode-tip")

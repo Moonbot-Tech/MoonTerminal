@@ -44,7 +44,25 @@ pub(crate) fn lite_preview(
         }
         LiteControl::CoreGear => (!overview).then(|| gear_trigger().render().into_any_element()),
         LiteControl::Balance => (!overview).then(|| {
-            balance_label(group.to_string(), backend.clone(), balance, true, p, cx)
+            // The shield owns hover. Never show a clipped fraction of the total.
+            div()
+                .w_full()
+                .min_w_0()
+                .truncate()
+                .font_family(design::mono())
+                .text_size(design::t_body(cx))
+                .text_color(rgb(p.text_soft))
+                .child(
+                    balance
+                        .map(|(state, free, _)| {
+                            if state.is_current() {
+                                format!("{} USDT", fmt::usd_grouped(free))
+                            } else {
+                                t!("assets.balance_stale").to_string()
+                            }
+                        })
+                        .unwrap_or_else(|| "—".to_string()),
+                )
                 .into_any_element()
         }),
         LiteControl::ManualStrategy => (!overview)
@@ -73,4 +91,31 @@ pub(crate) fn lite_preview(
         LiteControl::Clock => Some(crate::chrome::clock::header_clock(backend, p, cx)),
         _ => None,
     }
+}
+
+/// A compact preview still exposes both complete amounts and the freshness marker on hover.
+pub(crate) fn preview_balance_tip(
+    ctx: &crate::chrome::lite::LitePreviewCtx<'_>,
+    cx: &App,
+) -> String {
+    let b = ctx.backend.read(cx);
+    let (balance, _) = scoped_readouts(b, b.active_trade_core(ctx.group));
+    balance_preview_text(balance)
+}
+
+/// Keep the same precision as the header for arbitrarily large totals.
+pub(super) fn balance_preview_text(balance: Option<(BalanceState, f64, f64)>) -> String {
+    let Some((state, free, total)) = balance else {
+        return t!("header.balance_tip").to_string();
+    };
+    let stale = if state.is_current() {
+        String::new()
+    } else {
+        format!(" {}", t!("assets.balance_stale"))
+    };
+    format!(
+        "{} / {} USDT{stale}",
+        fmt::usd_grouped(free),
+        fmt::usd_grouped(total)
+    )
 }

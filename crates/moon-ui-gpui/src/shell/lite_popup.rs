@@ -38,9 +38,9 @@ const HALF_W: f32 = CHECK_W + NAME_W + PREVIEW_W + 4.0 * COL_GAP;
 /// frame (`POPUP_GROUP_INSET`: its padding and border on both sides).
 pub(crate) const CONTENT_W: f32 = 2.0 * HALF_W + 1.0 + crate::panels::common::POPUP_GROUP_INSET;
 
-/// Leave space for the popover's viewport margin and its own border.
+/// Size the catalogue independently of the optional preview table.
 pub(crate) fn popup_width(viewport: f32, cx: &App) -> f32 {
-    (f32::from(design::font_w_px(cx, CONTENT_W)) + 28.).min((viewport - 24.).max(1.))
+    (design::ui_value(cx, 600.) + 28.).min((viewport - 24.).max(1.))
 }
 
 /// Stack the preview when preserving its width would leave no room for a readable label.
@@ -130,7 +130,9 @@ fn controls_section(
     let heading = h_flex()
         .id("preset-controls-toggle")
         .debug_selector(|| "preset-controls-heading".into())
-        .w_full().flex_none().items_center()
+        .w_full()
+        .flex_none()
+        .items_center()
         .gap(design::ui_px(cx, 6.))
         .py(design::ui_px(cx, 4.))
         .tab_index(0)
@@ -145,7 +147,12 @@ fn controls_section(
         })
         .on_click(move |_, window, app| toggle(window, app))
         .child(moon_ui::MoonDisclosure::glyph(expanded))
-        .child(div().min_w_0().flex_1().child(controls_heading(name, cfg, p, cx)));
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(controls_heading(name, cfg, p, cx)),
+        );
     v_flex()
         .flex_none()
         .w_full()
@@ -221,13 +228,13 @@ impl Shell {
                     .child(
                         div()
                             .min_w_0()
-                            .when(columns == 1, |el| el.w_full())
+                            .flex_1()
                             .when(columns == 2, |el| {
                                 el.border_r_1().border_color(rgb(p.border_hover))
                             })
                             .child(left),
                     )
-                    .children(right)
+                    .children(right.map(|half| div().flex_1().min_w_0().child(half)))
             });
             popup_group(
                 SharedString::from(format!("lite-section-{section:?}")),
@@ -313,7 +320,12 @@ impl Shell {
                             .focus(move |s| s.border_1().border_color(rgb(p.accent)))
                             // Not `occlude`: that blocks the wheel too, and the list could then be
                             // scrolled only with the pointer off every preview.
-                            .block_mouse_except_scroll();
+                            .block_mouse_except_scroll()
+                            .when(control == LiteControl::Balance, |shield| {
+                                let tip =
+                                    crate::chrome::terminal_chrome::preview_balance_tip(ctx, cx);
+                                shield.tooltip(crate::panels::common::text_tooltip(tip))
+                            });
                         let picture = div()
                             // Its own id: every element of the preview hangs under it, so the
                             // copy's state (a popover's focus, a toggle's animation) is keyed apart
@@ -389,8 +401,11 @@ impl Shell {
     fn lite_check(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
         let check = MoonCheckbox::new(SharedString::from(format!("lite-check-{}", control.key())));
         if control == LiteControl::WorkspaceMode {
-            return div().id("lite-mode-required")
-                .tooltip(crate::panels::common::text_tooltip(t!("lite.workspace_mode_required").to_string()))
+            return div()
+                .id("lite-mode-required")
+                .tooltip(crate::panels::common::text_tooltip(
+                    t!("lite.workspace_mode_required").to_string(),
+                ))
                 .child(check.checked(true).disabled(true))
                 .into_any_element();
         }
@@ -412,7 +427,8 @@ impl Shell {
                         cx,
                     )
                 });
-            }).into_any_element()
+            })
+            .into_any_element()
     }
 
     /// The stepper of a numbered strip: how many of its buttons Lite shows.
@@ -503,7 +519,7 @@ fn lite_columns(
     h_flex()
         .max_w_full()
         .min_w_0()
-        .w(design::font_w_px(cx, HALF_W))
+        .w_full()
         .min_h(px(
             design::action_control_h_value(cx) + 2.0 * design::ui_value(cx, ROW_PAD_Y)
         ))
@@ -518,7 +534,7 @@ fn lite_columns(
                 .justify_center()
                 .child(check),
         )
-        .child(div().w(design::font_w_px(cx, NAME_W)).min_w_0().child(name))
+        .child(div().flex_1().min_w_0().child(name))
         .child(
             div()
                 .flex_none()
