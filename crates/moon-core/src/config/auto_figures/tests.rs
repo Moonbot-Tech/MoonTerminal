@@ -371,6 +371,7 @@ fn hostile() -> AutoFiguresCfg {
         tolerance_pct: f32::NAN,
         tolerance_atr: f32::NAN,
         min_touches: 0,
+        keep_spikes: true,
         broken: BrokenPolicy::Keep { bars: u16::MAX },
     }));
     swing.name = format!("  {}  ", "x".repeat(200));
@@ -406,7 +407,10 @@ fn hostile() -> AutoFiguresCfg {
         trend_tolerance_pct: -3.0,
         trend_tolerance_atr: -1.0,
         pressed_pct: 1e9,
-        ..SqueezeParams::default()
+        level: SwingParams {
+            keep_spikes: true,
+            ..SwingParams::default()
+        },
     }));
 
     let profile = AutoFigureRow::new(DetectorParams::VolumeProfile(VolumeProfileParams {
@@ -522,6 +526,7 @@ fn sanitize_repairs_impossible_values() {
     assert_eq!(swing.lookback_bars, 22);
     assert_eq!(swing.tolerance_pct, 0.25);
     assert_eq!(swing.min_touches, 1);
+    assert!(swing.keep_spikes, "a level row's own choice stays");
     assert_eq!(swing.broken, BrokenPolicy::Keep { bars: 1_000 });
 
     let trend_row = &cfg.rows[1];
@@ -545,6 +550,8 @@ fn sanitize_repairs_impossible_values() {
     assert_eq!(squeeze.trend_tolerance_pct, 0.01);
     assert_eq!(squeeze.trend_tolerance_atr, AF_TOLERANCE_ATR_MIN);
     assert_eq!(squeeze.pressed_pct, 10.0);
+    // The squeeze editor has no switch for it, so nothing could turn it off again.
+    assert!(!squeeze.level.keep_spikes);
 }
 
 /// What `sanitize` repairs each impossible value of the fields added on 19.11.2026 TO: the ATR
@@ -657,6 +664,7 @@ tolerance_pct = 0.375
     assert_eq!(swing.tolerance_pct, 0.375);
     assert_eq!(swing.tolerance_unit, ToleranceUnit::Pct);
     assert_eq!(swing.tolerance_atr, 0.5);
+    assert!(!swing.keep_spikes, "an old row draws what it always drew");
 
     let (text, back) = round_trip(&doc.auto_figures);
     assert_eq!(back, doc.auto_figures);
@@ -716,6 +724,7 @@ fn the_new_kinds_and_options_round_trip() {
     let mut swing_atr = AutoFigureRow::new(DetectorParams::Swing(SwingParams {
         tolerance_unit: ToleranceUnit::Atr,
         tolerance_atr: 0.75,
+        keep_spikes: true,
         ..SwingParams::default()
     }));
     swing_atr.take.order = TakeOrder::Strongest;
@@ -771,7 +780,8 @@ fn the_new_kinds_and_options_round_trip() {
         table(
             r#"kind = "swing"
 tolerance_unit = "atr"
-tolerance_atr = 0.75"#
+tolerance_atr = 0.75
+keep_spikes = true"#
         )
     );
     assert_eq!(
@@ -1718,4 +1728,25 @@ fn rolling_windows_need_their_hours_and_stop_at_an_hour() {
     ] {
         assert_eq!(extreme(period).coarsest_tf(), TfId::H1, "{period:?}");
     }
+}
+
+/// Sharp spikes are off in everything the terminal ships: a new row of either level kind, and every
+/// preset, offered or default — so nobody's chart gains a line without a tick in the editor.
+///
+/// Breakage: the default flipped on, or a preset that switches it on.
+#[test]
+fn nothing_shipped_keeps_sharp_spikes() {
+    let kinds = DetectorKind::ALL.map(DetectorKind::default_params);
+    let presets = AutoFigurePreset::ALL.map(|p| *p.row().detector.known().expect("known"));
+    let mut level_rows = 0;
+    for params in kinds.into_iter().chain(presets) {
+        let level = match params {
+            DetectorParams::Swing(p) => p,
+            DetectorParams::Squeeze(p) => p.level,
+            _ => continue,
+        };
+        level_rows += 1;
+        assert!(!level.keep_spikes, "{params:?}");
+    }
+    assert!(level_rows > 2, "the presets hold level rows of their own");
 }

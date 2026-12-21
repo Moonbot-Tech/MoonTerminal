@@ -215,10 +215,13 @@ fn sanitize_trend(p: &mut TrendParams) {
     sanitize_broken(&mut p.broken);
 }
 
-/// The level half as a swing, plus the sloped half's touches and both distances.
+/// The level half as a swing, plus the sloped half's touches and both distances. Lone spikes are a
+/// level row's option: the squeeze editor does not offer it, so a hand-edited one is switched off
+/// rather than left acting where nobody can see it.
 fn sanitize_squeeze(p: &mut SqueezeParams) {
     let d = SqueezeParams::default();
     sanitize_swing(&mut p.level);
+    p.level.keep_spikes = false;
     p.min_trend_touches = p.min_trend_touches.clamp(2, AF_TOUCHES_MAX);
     p.trend_tolerance_pct = pct(
         p.trend_tolerance_pct,

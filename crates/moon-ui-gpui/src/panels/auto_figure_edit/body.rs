@@ -12,8 +12,8 @@ use moon_core::config::LabelColor;
 use moon_core::config::auto_figures::{
     AutoEvent, AutoFigureRow, BrokenPolicy, CaptionPart, CaptionPlace, CaptionShow, DetectorKind,
     DetectorParams, EventMarks, Extend, ExtremePeriod, ExtremeWhich, FormationParams,
-    ProfilePeriod, RoundGrid, RowDetector, StrengthBasis, TakeOrder, TakeSide, TfId, TfSource,
-    ToleranceUnit, TrendSide,
+    ProfilePeriod, RoundGrid, RowDetector, StrengthBasis, SwingParams, TakeOrder, TakeSide, TfId,
+    TfSource, ToleranceUnit, TrendSide,
 };
 use moon_core::figures::LineKind;
 use moon_ui::{
@@ -29,6 +29,7 @@ use super::{AutoFigureEditState, kind_key, reseed_inputs, switch_detector};
 use crate::chartdx::auto_figures_sync::caption::{event_key, tag_key, tf_key};
 use crate::design::{self, moon};
 use crate::mini_chart::MiniChart;
+use crate::panels::common::text_tooltip;
 use crate::panels::popup_group;
 
 /// Width the dialog asks for when the window has room: two panes side by side.
@@ -546,6 +547,36 @@ fn formation_kinds(
     )
 }
 
+/// A level row's "keep sharp spikes" switch, disabled while the minimum is one touch: every level is
+/// kept then, spike or not, and the switch would change nothing.
+fn keep_spikes_row(state: &Entity<AutoFigureEditState>, sp: &SwingParams) -> impl IntoElement {
+    let state = state.clone();
+    // Content-sized: the tooltip answers over the box and its caption, not the pane's empty width.
+    h_flex().child(
+        div()
+            .id("afe-keep-spikes-tip")
+            .tooltip(text_tooltip(
+                t!("auto_figures.edit.keep_spikes_tip").to_string(),
+            ))
+            .child(
+                MoonCheckbox::new("afe-keep-spikes")
+                    .label(t!("auto_figures.edit.keep_spikes").to_string())
+                    .checked(sp.keep_spikes)
+                    .disabled(sp.min_touches <= 1)
+                    .on_change(move |v: &bool, _window, cx| {
+                        let v = *v;
+                        write_row(&state, cx, |r| {
+                            edit_params(r, |d| {
+                                if let DetectorParams::Swing(x) = d {
+                                    x.keep_spikes = v;
+                                }
+                            })
+                        })
+                    }),
+            ),
+    )
+}
+
 /// What the row looks for: the detector and its numbers, the timeframe, which lines it keeps and
 /// what happens to a broken one.
 fn search_pane(
@@ -855,6 +886,12 @@ fn search_pane(
             && let Some(input) = input_of(field)
         {
             col = col.child(num_row(field, &input, p, cx));
+        }
+        // Beside the minimum it relaxes.
+        if field == NumField::MinTouches
+            && let DetectorParams::Swing(sp) = params
+        {
+            col = col.child(keep_spikes_row(state, &sp));
         }
     }
 
