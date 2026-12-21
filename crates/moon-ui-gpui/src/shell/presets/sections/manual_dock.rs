@@ -21,7 +21,8 @@ pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bo
         let known = if auto {
             crate::shell::workspace::topology::AUTO_PANEL_ORDER.contains(&name.as_str())
         } else {
-            matches!(name.as_str(), "Detects" | "ChartTabs") || detached::supports_panel(&name)
+            matches!(name.as_str(), "Detects" | "DetectsStrip" | "ChartTabs")
+                || detached::supports_panel(&name)
         };
         if !known {
             report.skipped.push(name);

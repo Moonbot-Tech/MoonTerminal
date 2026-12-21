@@ -64,7 +64,8 @@ fn new_panels_round_trip_v8_save_load() {
             left_dock: None,
             right_dock: None,
             bottom_dock: None,
-        },
+        }
+        .into(),
     );
     let path = std::env::temp_dir().join(format!(
         "moonterminal-docks-roundtrip-{}.json",

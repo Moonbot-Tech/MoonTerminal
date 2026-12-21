@@ -67,7 +67,7 @@ fn order_lifetimes_guard_switches() {
     assert!(!guards.blocked("GROUP_A"));
 }
 
-/// A switch must restore the moved panel, reset to factory and undo with the same live identity.
+/// A switch must capture and park opt-in panels, then restore them on return and reset undo.
 #[gpui::test]
 fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
     cx.update(|app| {
@@ -88,8 +88,10 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
         });
         let area = area.expect("live dock");
         cx.update_window(window.into(), |_, window, cx| {
+            let optional = ["Coins", "BtcMini", "DetectsStrip"];
             let mut hidden: Vec<Rc<dyn PanelView>> = ["ChartTabs", "Detects", "Orders"]
                 .into_iter()
+                .chain(optional)
                 .map(|name| {
                     Rc::new(MoonDockPanel::new(name, name, |_, _| {
                         div().into_any_element()
@@ -115,11 +117,16 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                 Sections::from([("manual_dock".into(), json!(tree))])
             };
             let mut apply = |sections: Sections, cx: &mut gpui::App| {
-                let tree =
+                let mut tree =
                     serde_json::from_value(sections["manual_dock"].clone()).expect("topology");
+                assert!(
+                    manual_dock::available(&mut tree, &[], false)
+                        .skipped
+                        .is_empty()
+                );
                 let installed = area.update(cx, |dock, app| {
                     manual_dock::install(dock, app, window, &tree, extent, &mut hidden, |name| {
-                        crate::persistence::dock_persist::panel_state_with_group(name, group)
+                        panic!("lost retained panel {name}")
                     })
                 });
                 assert!(
@@ -128,10 +135,16 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                 );
                 area.read(cx).topology_by_name(cx)
             };
-            let moved = apply(
-                Sections::from([("manual_dock".into(), json!(layout(0.5)))]),
-                cx,
-            );
+            let mut custom = layout(0.5);
+            custom.bottom = Some((
+                PresetNode::Tabs {
+                    panels: optional.map(String::from).into(),
+                    active: Some("DetectsStrip".into()),
+                },
+                0.3,
+            ));
+            let moved = apply(Sections::from([("manual_dock".into(), json!(custom))]), cx);
+            assert_eq!(moved.panel_names(), custom.panel_names());
             let captured = Sections::from([(
                 "manual_dock".into(),
                 json!(topology::raw(&area.read(cx).dump(cx), extent)),
@@ -419,7 +432,9 @@ fn personal_migration_seeds_policy_and_late_report_metadata() {
 /// Hidden payloads survive JSON but never count as a second live docked copy.
 #[test]
 fn hidden_panel_payload_survives_restart() {
-    use crate::persistence::dock_persist::{DockMap, StoredDock, docked_panels};
+    use crate::persistence::dock_persist::{
+        DockMap, StoredDock, docked_panels, panel_state_with_group,
+    };
     let dock = DockAreaState {
         version: Some(DOCK_VERSION),
         center: PanelState::new("ChartTabs"),
@@ -431,10 +446,20 @@ fn hidden_panel_payload_survives_restart() {
         json!({"group":"A","coin":"XALPHA","column_order":["price"]}),
     ));
     stored.hidden.insert("Orders".into(), orders.clone());
+    let optional = ["Coins", "BtcMini", "DetectsStrip"];
+    for name in optional {
+        stored
+            .hidden
+            .insert(name.into(), panel_state_with_group(name, "A"));
+    }
     let json = serde_json::to_string(&DockMap::from([("A".into(), stored)])).expect("saved");
     let read: DockMap = serde_json::from_str(&json).expect("restored");
     assert_eq!(read["A"].hidden["Orders"], orders);
     assert!(!docked_panels(&read).contains(&("A", "Orders")));
+    for name in optional {
+        assert_eq!(read["A"].hidden[name], panel_state_with_group(name, "A"));
+        assert!(!docked_panels(&read).contains(&("A", name)));
+    }
     assert!(docked_panels(&read).contains(&("A", "ChartTabs")));
 }
 
