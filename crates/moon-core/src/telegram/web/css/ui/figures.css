@@ -140,7 +140,7 @@
 .side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack .cmd-status {
     padding: var(--sp-1);
 }
-.side-nav:not(:has(.chart-screen:not([hidden]))) .cstack #fullscreen-status {
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack #fullscreen-status {
     font-size: var(--fs-small);
     padding-block: var(--sp-0-5);
 }
