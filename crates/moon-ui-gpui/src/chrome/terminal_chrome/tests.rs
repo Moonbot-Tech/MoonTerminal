@@ -16,6 +16,22 @@ fn header_core_trigger_follows_content_until_the_label_cap() {
     assert_eq!(capped, ("ABCDEFGHI…".to_string(), 14.0));
 }
 
+/// The preview's hit shield must expose the full currency and the stale marker.
+#[test]
+fn preview_balance_keeps_the_total_and_status() {
+    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
+    let total = 123_456_789_012.34;
+    let value =
+        super::preview::balance_preview_text(Some((super::BalanceState::Stale, 7654.32, total)));
+    assert!(value.contains(&format!(
+        "{} / {} USDT",
+        super::fmt::usd_grouped(7654.32),
+        super::fmt::usd_grouped(total)
+    )));
+    assert!(value.ends_with(&rust_i18n::t!("assets.balance_stale").to_string()));
+}
+
 /// `terminal_chrome.rs` must keep stale header callbacks passive in Auto and revalidate ticker
 /// navigation against the current rail-owned core.
 ///

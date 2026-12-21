@@ -31,6 +31,9 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "chrome::terminal_chrome::tests::preview_balance_keeps_the_total_and_status",
+    "shell::lite_popup::presets::tests::factory_books_share_chart_height_and_fit_three_venues",
+    "panels::exchange_books::tests::factory_exchange_books_have_no_price_rail",
     "chrome::lite::tests::preset_header_pills_fit_with_and_without_highlight",
     "shell::lite_popup::presets::tests::picker_orders_builtins_before_the_personal_snapshot",
     "shell::lite_popup::presets::tests::picker_regression_live_edits_replace_cached_rows",

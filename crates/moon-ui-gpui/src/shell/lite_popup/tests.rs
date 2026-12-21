@@ -68,7 +68,10 @@ impl Render for ControlsProbe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         super::controls_section(
             rust_i18n::t!("presets.name.mine").to_string(),
-            &editable(Default::default()), MoonPalette::active(cx), window, cx,
+            &editable(Default::default()),
+            MoonPalette::active(cx),
+            window,
+            cx,
             [div().debug_selector(|| "preview-probe".into()).h(px(32.))],
         )
     }
@@ -76,11 +79,17 @@ impl Render for ControlsProbe {
 
 /// Check the first opening separately from toggling an already mounted section.
 fn check_controls_disclosure(cx: &mut gpui::TestAppContext) {
-    let window = cx.open_window(gpui::size(px(GROUP_WINDOW_MIN_W / 2.), px(250.)), |_, _| ControlsProbe);
+    let window = cx.open_window(gpui::size(px(GROUP_WINDOW_MIN_W / 2.), px(250.)), |_, _| {
+        ControlsProbe
+    });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     for expanded in [false, true, false] {
-        visual.update(|w, c| { let _ = w.draw(c); });
-        let heading = visual.debug_bounds("preset-controls-heading").expect("summary");
+        visual.update(|w, c| {
+            let _ = w.draw(c);
+        });
+        let heading = visual
+            .debug_bounds("preset-controls-heading")
+            .expect("summary");
         assert_eq!(visual.debug_bounds("preview-probe").is_some(), expanded);
         visual.simulate_click(heading.center(), gpui::Modifiers::none());
     }
@@ -100,6 +109,7 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
             app,
         )
     });
+    assert!(cx.update(|app| popup_width(2090., app)) <= 630.);
     for language in Language::ALL {
         let _locale = crate::test_locale::force(language.code());
         check_controls_disclosure(cx);
