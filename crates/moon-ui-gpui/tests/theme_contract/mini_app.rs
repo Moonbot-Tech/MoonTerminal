@@ -676,7 +676,9 @@ fn mini_failed_background_read_keeps_data_but_not_on_auth_failure() {
         "401 and 403 must skip the stale branch so the session error is shown: {guard}"
     );
     assert!(
-        stale.contains("showStale(") && stale.contains("return;"),
+        stale.contains("syncStale(name, res);")
+            && stale.contains("return;")
+            && braced_body(&js, "function syncStale(").contains("showStale(stale[name],"),
         "a failed background read must show the stale bar and stop there"
     );
     assert!(
