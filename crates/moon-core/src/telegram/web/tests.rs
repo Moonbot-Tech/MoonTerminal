@@ -527,7 +527,12 @@ fn mini_report_response_carries_the_host_window_and_scope() {
             .unwrap();
     });
     let fresh = signed_at(stable_unix_now());
-    let (status, body) = post(&app, "/api/report", Some(&fresh), r#"{"period":"yesterday"}"#);
+    let (status, body) = post(
+        &app,
+        "/api/report",
+        Some(&fresh),
+        r#"{"period":"yesterday"}"#,
+    );
     consumer.join().unwrap();
     assert_eq!(status, 200);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();

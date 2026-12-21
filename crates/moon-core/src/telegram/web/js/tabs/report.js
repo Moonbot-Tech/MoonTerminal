@@ -11,6 +11,7 @@ import { forgetRead, hasData, lastRaw, payloads, setPayload, storeRead } from ".
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { applyMoney } from "../ui/money.js";
+import { setSpinning } from "../ui/pull.js";
 import { emptyState } from "../ui/state.js";
 import { selectClock } from "../ui/updated.js";
 import { splitPane } from "./report-split.js";
@@ -220,25 +221,34 @@ function paintReport(reset = false) {
     const data = payloads.report;
     const scroll = reset ? [] : Array.from(reportBody.querySelectorAll(".report-list, .hero"), node => node.scrollTop);
     const top = reset ? 0 : reportBody.scrollTop;
-    split?.stop();
-    clear(reportBody);
     if (!data.total?.orders) {
-        reportBody.appendChild(emptyState(tr("mini_empty_report")));
+        split?.stop();
+        reportBody.replaceChildren(emptyState(tr("mini_empty_report")));
         return;
     }
     const withYear = [data.from, data.to].some(date => yearOf(date) && yearOf(date) !== String(new Date().getFullYear()));
-    reportBody.appendChild(reportHero(data, withYear));
-    const lists = reportBody.appendChild(el("div", "report-lists"));
-    const groups = el("div", "report-list");
+    // Keep the separator mounted during a poll so focus and pointer capture survive.
+    const reuse = !reset && data.days?.length > 1 && reportBody.querySelector(".report-split");
+    const hero = reportHero(data, withYear);
+    const lists = reuse || el("div", "report-lists");
+    if (reuse) reportBody.firstChild.replaceWith(hero);
+    else {
+        split?.stop();
+        reportBody.replaceChildren(hero, lists);
+    }
+    const groups = reuse ? lists.lastChild : el("div", "report-list");
+    clear(groups);
     breakdown(groups, data);
     if (data.days?.length > 1) {
-        const days = el("div", "report-list");
+        const days = reuse ? lists.firstChild : el("div", "report-list");
+        clear(days);
         const body = reportTable(days, "report_days", "report_date", true, true);
         for (const day of data.days) {
             reportRow(body, "", day.trades, day);
             body.lastChild.cells[0].appendChild(el("span", "num", shortDate(day.start, withYear)));
         }
-        split = splitPane(lists, days, groups, "report", tr("report_days"), () => ({
+        if (reuse) split.fit();
+        else split = splitPane(lists, days, groups, "report", tr("report_days"), () => ({
             left: minimum(days, true), right: minimum(groups, false), start: 240
         }));
     } else lists.appendChild(groups);
@@ -250,6 +260,11 @@ function paintReport(reset = false) {
 // its body, under the period bar.
 export const REPORT_TAB = {
     paint: paintReport,
+    /** The shell checks window scroll. Here the report or either split list can own it. */
+    refresh() {
+        if (reportBody.scrollTop || Array.from(reportBody.querySelectorAll(".report-list")).some(node => node.scrollTop))
+            setSpinning(false);
+    },
     afterRead: remember,
     denied: clearReports,
     dropped: () => split?.stop(),

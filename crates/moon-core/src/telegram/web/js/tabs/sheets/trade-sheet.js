@@ -182,7 +182,11 @@ export function openTradeSheet(trade, inline, deny, deselect) {
             tickTip: values => trf("mini_chart_tip", values),
             onView: provenance
         });
-        if (!inline) setSheetChart(state.chart);
+        if (inline) {
+            // More can open over this canvas, so it cannot use the modal chart slot.
+            state.theme = new MutationObserver(() => state.chart.draw());
+            state.theme.observe(document.documentElement, { attributeFilter: ["data-scheme", "data-ui-scale"] });
+        } else setSheetChart(state.chart);
         if (state.chart.opts.noVolume) wrap.appendChild(el("div", "no-buckets", tr("mini_chart_no_buckets")));
         // No order levels across a closed deal: only its two arrows and their connector, as
         // in the terminal; the prices stay in the details under the chart.
@@ -281,6 +285,7 @@ export function openTradeSheet(trade, inline, deny, deselect) {
         stop() {
             state.stopped = true;
             clearTimeout(state.timer);
+            state.theme?.disconnect();
             state.chart?.destroy();
         },
         update(next) {

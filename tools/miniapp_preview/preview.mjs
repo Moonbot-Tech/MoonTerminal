@@ -237,6 +237,10 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
                 emit("fullscreenChanged");
             },
             fail(error) { emit("fullscreenFailed", { error }); },
+            theme(value) {
+                window.Telegram.WebApp.colorScheme = value;
+                emit("themeChanged");
+            },
         };
         window.Telegram = {
             WebApp: {
@@ -3061,7 +3065,7 @@ async function shellFrames(p, t) {
         throw new Error("A stale report needs its age, neutral reason and retry: " + stale);
     await shot("stale");
     if (!(await p.textContent(".stale-reason")).includes(" · " + t.mini_stale_auto)) throw new Error("Missing inline retry note");
-    await p.evaluate(() => window.scrollBy(0, 500));
+    await scrollReport(p, 500);
     await shot("scrolled-stale");
     if (!await p.evaluate(() => {
         const bar = document.querySelector(".stale-bar").getBoundingClientRect();
@@ -3069,7 +3073,7 @@ async function shellFrames(p, t) {
         const top = document.body.classList.contains("side-nav") ? 0 : document.querySelector(".app-header").getBoundingClientRect().bottom;
         return bar.top >= top - 1 && bar.bottom <= head.top + 1;
     })) throw new Error("Scrolled warning disappeared or covered the day header");
-    await p.evaluate(() => window.scrollTo(0, 0));
+    await scrollReport(p, 0);
     await p.unroute("**/api/report");
     await p.click(".stale-bar button");
     await p.waitForSelector(".stale-bar", { state: "detached" });
@@ -3499,6 +3503,17 @@ async function shellWrites(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Drive the real scroll owner in portrait, split landscape and folded landscape. */
+async function scrollReport(p, y) {
+    return p.evaluate(y => {
+        const node = document.querySelector(".side-nav .report-lists:not(.folded) .report-list") ||
+            document.getElementById("report-body");
+        if (y != null) node.scrollTop = y;
+        if (y && !node.scrollTop) throw new Error("The report did not scroll");
+        return node.scrollTop;
+    }, y);
+}
+
 /** Exercise clocks with and without cached data and measure the actual right pane. */
 async function shellReads(p, t) {
     const issues = [];
@@ -3540,7 +3555,7 @@ async function shellReads(p, t) {
     await p.waitForSelector(".pull-refresh.spinning");
     await settle(p);
     await shellShot(p, "retry-top");
-    await p.evaluate(() => window.scrollBy(0, 500));
+    await scrollReport(p, 500);
     await settle(p);
     await shellShot(p, "retry-scrolled-later");
     if (await p.evaluate(() => {
@@ -3564,7 +3579,7 @@ async function shellReads(p, t) {
         issues.push("warning disappeared behind More");
     await p.keyboard.press("Escape");
     await pending.fulfill({ status: 500, json: {} });
-    await p.evaluate(() => window.scrollTo(0, 0));
+    await scrollReport(p, 0);
     await p.route("**/api/report", r => r.fulfill({ status: 500, json: {} }));
     await p.click('[data-period="' + initialPeriod + '"]');
     await p.waitForSelector("#report-body .error");
@@ -3779,9 +3794,9 @@ const SCREENS = [
     { name: "shell-modal", run: async p => {
         await p.click('[data-period="month"]');
         await p.waitForSelector(".day-table");
-        await p.evaluate(() => window.scrollBy(0, 500));
+        await scrollReport(p, 500);
         await settle(p);
-        const before = await p.evaluate(() => scrollY);
+        const before = await scrollReport(p);
         await p.click("#app-more");
         await settle(p);
         const issues = [];
@@ -3794,7 +3809,7 @@ const SCREENS = [
         }
         await p.keyboard.press("Escape");
         await settle(p);
-        if (!await p.evaluate(y => document.activeElement.id === "app-more" && Math.abs(scrollY - y) < 1, before))
+        if (!await p.evaluate(() => document.activeElement.id === "app-more") || Math.abs(await scrollReport(p) - before) >= 1)
             issues.push("did not return to opener and scroll position");
         if (issues.length) throw new Error(issues.join(", "));
     } },
@@ -4010,6 +4025,10 @@ const SCREENS = [
             await shot("right");
             await p.locator(".report-grip").press("Home");
             await shot("left");
+            await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+            await p.waitForSelector("#app-updated.fresh");
+            if (!await p.evaluate(() => document.activeElement.matches(".report-grip")))
+                throw new Error("Background repaint replaced the focused divider");
         }
         const overflow = await p.evaluate(() => [...document.querySelectorAll("#report-period button, #report-body, .report-list, .report-section")]
             .filter(n => n.scrollWidth > n.clientWidth + 1).map(n => [n.className, n.scrollWidth, n.clientWidth]));
@@ -4163,9 +4182,16 @@ const SCREENS = [
         const inline = await p.evaluate(() => document.body.classList.contains("side-nav"));
         if (inline) {
             const refresh = () => p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+            const folded = await p.isVisible(".trade-panes.folded");
+            const before = await canvas.evaluate(node => node.toDataURL());
+            await p.evaluate(theme => window.previewScreen.theme(theme === "light" ? "dark" : "light"), theme);
+            await settle(p);
+            if (await canvas.evaluate(node => node.toDataURL()) === before) throw new Error("Tape kept the previous theme");
+            await p.evaluate(theme => window.previewScreen.theme(theme), theme);
             await refresh();
             const target = '.trade-row.selected[data-trade="1001:new:770001"]:nth-child(3)';
             await p.waitForSelector(target, { state: "attached" });
+            if (await p.isVisible(".trade-panes.folded") !== folded) throw new Error("Reordering changed the split");
             if (!await p.isVisible(target) && !await p.isVisible(".trade-panes.folded .sheet-close"))
                 throw new Error("An obscured selection must offer a way back to the list");
             if (!await p.$('.trade-detail [data-range="30"].on')) throw new Error("Poll reset the selected tape");
@@ -4190,6 +4216,7 @@ const SCREENS = [
         const days = await p.locator(".trade-day").allTextContents();
         if (days.length !== 3 || !days[0].startsWith("28.09") || !days[1].startsWith("27.09") ||
             days[2] !== t.mini_trades_no_close || await p.locator(".trade-row").first().locator("svg").count() ||
+            await p.locator(".trade-time").last().textContent() !== "—" ||
             !(await p.locator(".trade-row").first().textContent()).includes("00:17"))
             throw new Error("Expected report-zone days, then unknown closes: " + days);
     } },

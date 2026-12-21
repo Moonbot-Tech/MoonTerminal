@@ -59,7 +59,7 @@ function tradeRow(trade, grouped) {
     if (trade.core_name) fullName(left.appendChild(el("div", "sub trade-row-meta")), trade.core_name);
     applyMoney(row.appendChild(el("span")), "num trade-profit", trade.profit_text, trade.profit);
     row.appendChild(tradePct(trade, "num trade-percent"));
-    const time = grouped ? trade.closed_time_text : trade.closed_short_text || trade.closed_text;
+    const time = grouped ? trade.closed_time_text || "—" : trade.closed_short_text || trade.closed_text;
     row.appendChild(el("span", "num trade-time", time));
     row.addEventListener("click", () => selectTrade(trade));
     row.addEventListener("keydown", event => {
