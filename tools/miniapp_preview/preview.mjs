@@ -4818,8 +4818,16 @@ async function liveInteractions(browser, html) {
     // --- A history that ends before the tape's first print is asked for again at once, once. ---
     for (const staleAlways of [false, true]) {
         const history = coinHistory({ staleMs: 300000, staleAlways });
+        // Force a minute rollover on the second read while the delayed host is still behind.
+        const read = (raw) => {
+            const result = history(raw);
+            if (staleAlways && history.calls === 2) {
+                for (const bar of result.body.candles) bar[0] += 60000;
+            }
+            return result;
+        };
         const opened = await openPage(browser, html, { width: 360, height: 780 }, "dark",
-            Object.assign(defaultApi(), coinApi(coinFeed({ seedMs: 120000 })), { "/api/coin/history": history }), log, { hasTouch: true });
+            Object.assign(defaultApi(), coinApi(coinFeed({ seedMs: 120000 })), { "/api/coin/history": read }), log, { hasTouch: true });
         await opened.page.waitForSelector("#app-nav:not([hidden])");
         await openChartTab(opened.page);
         await opened.page.waitForTimeout(9000);

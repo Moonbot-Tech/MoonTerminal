@@ -902,7 +902,7 @@ export function mountCoinView(host, ref, hooks) {
      * nothing. A failed read leaves the chart the tape alone until the retry.
      * On a busy pair the held prints can span less than a minute: once the tape's first print
      * has moved past the last history candle's end, a gap would stand until the next refresh,
-     * so the history is asked again at once — once per answer, never inside a failed read's
+     * so the history is asked again at once — once per scheduled read, never inside a failed read's
      * backoff or a pending answer's wait.
      */
     function wantHistory() {
@@ -925,11 +925,11 @@ export function mountCoinView(host, ref, hooks) {
                 live.historyOkAt = 0;
                 return;
             }
-            var end = historyEnd();
             live.history = candleList(res.data.candles);
             live.historyOkAt = Date.now();
-            // A chase ends once an answer reaches further; one that does not waits its turn.
-            if (historyEnd() > end) live.historyChased = false;
+            // A still-lagging feed can cross a minute boundary during the early read.
+            // Only a scheduled refresh earns another chase, even if the answer advanced.
+            if (due) live.historyChased = false;
             if (finiteNumber(res.data.tf_ms) && res.data.tf_ms > 0) live.historyTf = res.data.tf_ms;
             live.historyDue = Date.now() + (res.data.pending === true ? HISTORY_PENDING_MS : HISTORY_REFRESH_MS);
             if (viewChart && live.data && live.mode === "ticks") drawChart(live.data);
