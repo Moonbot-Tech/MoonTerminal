@@ -436,7 +436,6 @@ fn body(
         .size_full()
         .overflow_hidden()
         .px_1p5()
-        .gap(px(1.))
         .child(caption_row(pair, price, d1h, d24h, p, window, cx))
         .child(plot::chart(line, tick, color, cx))
         .child(
