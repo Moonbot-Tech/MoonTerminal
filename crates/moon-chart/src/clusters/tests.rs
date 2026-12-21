@@ -626,6 +626,44 @@ fn covering_discs_of_one_price_merge_and_grow() {
     assert_eq!(out.len(), 4);
 }
 
+/// At wide zoom the same print can make a 300 or a 15K disc. The median visible burst
+/// controls which discs become dots even when one larger neighbour sits in the pan buffer.
+#[test]
+fn visible_bursts_set_dot_cutoff_and_logarithmic_radius_after_merging() {
+    let mut prints = Vec::new();
+    for (key, count) in [3, 4, 6, 30, 150, 300].into_iter().enumerate() {
+        prints.extend((0..count).map(|i| print(i as f64, key as i64, 100.0)));
+    }
+    let mut order = Vec::new();
+    price_time_order(&prints, &mut order);
+    let mut scratch = Vec::new();
+    let scale = print_scale(&prints, 50, &mut scratch).unwrap();
+    let radii = DiscRadii::at(1.0);
+    let mut discs = Vec::new();
+    merge_overlapping(
+        &prints,
+        &order,
+        0.01,
+        |v| print_radius(v, scale, radii),
+        &mut discs,
+    );
+    assert_eq!(discs.len(), 6);
+    let display = size_visible_discs(&mut discs, |d| d.key < 5, 50, None, radii, &mut scratch);
+    assert_eq!(
+        display,
+        Some(PrintScale {
+            small: 600.0,
+            big: 15_000.0
+        })
+    );
+    assert!(discs[..2].iter().all(|d| d.small && d.radius == radii.dot));
+    assert!(!discs[2].small);
+    assert_eq!(discs[2].radius, radii.min);
+    // 3K is the geometric mean of 600 and 15K.
+    assert!((discs[3].radius - (radii.min + radii.max) * 0.5).abs() < 1e-5);
+    assert_eq!(discs[4].radius, radii.max);
+}
+
 #[test]
 fn stored_settings_snap_onto_the_lists() {
     assert_eq!(snap_merge_ms(120), 100);
