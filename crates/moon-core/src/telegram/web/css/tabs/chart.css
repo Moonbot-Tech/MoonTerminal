@@ -1,11 +1,17 @@
 /* Chart owns its screen. Keep the two window status live regions above it without
    reserving the app header or changing the chrome of any other tab. */
 body:has(.chart-screen:not([hidden])) {
-    --chart-nav: calc(var(--chart-tap) + var(--sp-1-5));
+    --chart-nav: max(var(--chart-tap), calc(var(--chart-target) + var(--sp-1-5)));
     --tap: var(--chart-tap);
 }
 
 /* Short phones spend the available height on full-size targets before scaling margins. */
+@media (orientation: portrait) and (max-height: 800px) {
+    body:has(.chart-screen:not([hidden])) {
+        --chart-tap: var(--chart-target);
+    }
+}
+
 @media (orientation: landscape) and (max-height: 400px) {
     body:has(.chart-screen.rows-aside:not([hidden])) {
         --chart-tap: var(--chart-target);
