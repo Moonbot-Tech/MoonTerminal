@@ -25,7 +25,7 @@ import { landscape } from "../../ui/header.js";
 import { closeSheet } from "../../ui/sheet.js";
 import { emptyState } from "../../ui/state.js";
 import { tradeSay } from "../../ui/toast.js";
-import { markUpdated } from "../../ui/updated.js";
+import { chartRead } from "../../ui/updated.js";
 import { setMarketOpener } from "../market-link.js";
 import { sections, selectTab, syncBackButton } from "../shell.js";
 import { dropChartDetects, mountChartDetects, syncChartDetects } from "./detects.js";
@@ -108,12 +108,13 @@ function refreshChartMarket() {
             if (chartUnavailable) retry();
             return;
         }
+        if (res.status === 401 || res.status === 403) chartRead("market", res.status);
         if (res.ok && res.data && typeof res.data.futures === "boolean") {
             setChartMarket(res.data);
             if (viewLive) viewLive.refreshCards();
             reportRead("market", { core: t.c, market: t.m });
             setChartUnavailable(false);
-            if (current === "chart") markUpdated("chart");
+            chartRead("market", 200);
             if (t.f !== res.data.futures) {
                 setTabFutures(t, res.data.futures);
                 saveTabs();

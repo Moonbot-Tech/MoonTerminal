@@ -265,6 +265,6 @@ export function sendPanic(target) {
     cancelPending();
     var source = writeSource(target);
     api("/api/panic", { core: target.core, market: target.market, on: true }, true).then(function (res) {
-        tradeDone(res, source);
+        tradeDone(res, source, { action: tr("mini_panic_sell"), target: source.label });
     });
 }
