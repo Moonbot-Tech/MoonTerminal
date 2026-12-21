@@ -426,6 +426,13 @@ pub(super) fn press_count(
     screen: (f32, f32),
     closed: &mut Option<(f64, (f32, f32))>,
 ) -> Option<usize> {
+    // The axis validates the current order price, but a repaint alone does not
+    // change the clicked cell. Only normalize the private history copy.
+    if let Some(previous) = last
+        && previous.target.band != binding.target.band
+    {
+        std::rc::Rc::make_mut(&mut previous.target).band = binding.target.band;
+    }
     if last.as_ref() != Some(binding) {
         click.reset();
         *last = Some(binding.clone());

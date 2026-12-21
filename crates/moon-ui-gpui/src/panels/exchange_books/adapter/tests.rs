@@ -201,7 +201,7 @@ fn aligned_press_is_invalid_after_a_pan() {
     let before = books.columns[0].depth_binding().expect("target");
     let press = RowBinding::at_y(&before, band, 200.).expect("price");
     assert!(press.price(Some(&before), false).is_some());
-    band.axis.view_price0 += 1.;
+    band.axis.view_price0 += 0.1;
     books.sample(&feed, &mut previous, 14, true, Some(band));
     let after = books.columns[0].depth_binding().expect("same venue");
     let mut unchanged = (*after).clone();
@@ -209,6 +209,33 @@ fn aligned_press_is_invalid_after_a_pan() {
     assert_eq!(&unchanged, before.as_ref());
     assert!(press.price(Some(&after), false).is_none());
     assert!(press.price(Some(&after), true).is_none());
+
+    // A repaint can move a row by less than half a tick. The second press still
+    // addresses the same cell, but only its new axis may authorize the order.
+    let second = RowBinding::at_y(&after, band, 200.).expect("same price");
+    assert_eq!(press.price_ticks, second.price_ticks);
+    let mut series = ClickSeries::default();
+    let mut previous = None;
+    for (count, row) in [(1, &press), (2, &second)] {
+        let event = MouseDownEvent {
+            button: MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        };
+        assert_eq!(
+            press_count(
+                &mut series,
+                &mut previous,
+                row,
+                &event,
+                50.,
+                (10., 20.),
+                &mut None
+            ),
+            Some(count)
+        );
+    }
+    assert!(second.price(Some(&after), false).is_some());
 }
 
 /// Zoom must preserve native notionals without making rounded bucket labels actionable.

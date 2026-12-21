@@ -66,6 +66,8 @@ impl gpui::Render for PresetHeader {
             .children(crate::chrome::terminal_chrome::header_trade_mode_tag(Some(
                 false,
             )))
+            .child(crate::chrome::terminal_chrome::gear_trigger().render())
+            .child(gpui::div().flex_1().min_w_0())
             .child(
                 moon_ui::MoonWindowFrame::main("header-controls", 0.)
                     .show_controls(true)

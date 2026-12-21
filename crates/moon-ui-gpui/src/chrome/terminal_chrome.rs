@@ -34,7 +34,7 @@ pub(crate) use preview::{lite_preview, preview_balance_tip};
 /// preference would read as a different control rather than the same one behaving differently. The
 /// tooltip names the thing it opens (core settings), not the face it opens it in — that stays
 /// right whichever branch is live.
-fn gear_trigger() -> MoonButton {
+pub(super) fn gear_trigger() -> MoonButton {
     MoonButton::new("core-gear")
         .leading_icon(MoonButtonIconSlot::new("icons/settings-2.svg"))
         .variant(MoonButtonVariant::Panel)
@@ -162,7 +162,7 @@ pub fn header(
         .filter(|_| lite.shows(LiteControl::ManualStrategy))
         .map(|ms| lite.mark(LiteControl::ManualStrategy, ms, cx));
     let room_shell = shell.clone();
-    let show_gear = chrome_width >= design::font_w(cx, 520.) && lite.shows(LiteControl::CoreGear);
+    let show_gear = lite.shows(LiteControl::CoreGear);
     h_flex()
         .w_full()
         // Keep the drawn chrome on the same tier-derived height as the window drag overlay at all
@@ -266,7 +266,7 @@ pub fn header(
                 // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
                 // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
                 .children(
-                    (chrome_width >= design::font_w(cx, 640.)
+                    (LiteControl::MarketBadge.fits(chrome_width, cx)
                         && lite.shows(LiteControl::MarketBadge))
                     .then(|| {
                         crate::chrome::market_badge::market_badge(
@@ -349,7 +349,7 @@ pub fn header(
         // manual cluster below already makes.
         .when(
             !overview
-                && chrome_width >= design::font_w(cx, 760.)
+                && LiteControl::Balance.fits(chrome_width, cx)
                 && lite.shows(LiteControl::Balance),
             |row| {
                 row.child(design::chrome_divider(cx, p)).child(lite.mark(
@@ -465,7 +465,7 @@ fn scoped_readouts(
 pub(crate) struct AmbientShown {
     /// The rate ticker: fits the window AND Lite draws it.
     pub ticker: bool,
-    /// The sleep cluster: Lite draws it (width never takes it).
+    /// The sleep cluster fits the window and is enabled in the current layout.
     pub quiet: bool,
     /// The clock: fits the window AND Lite draws it.
     pub clock: bool,
@@ -481,7 +481,7 @@ impl AmbientShown {
     pub(crate) fn of(lite: &LiteView, chrome_width: f32, cx: &App) -> Self {
         Self {
             ticker: design::ticker_visible(cx, chrome_width) && lite.shows(LiteControl::Ticker),
-            quiet: chrome_width >= design::font_w(cx, 640.) && lite.shows(LiteControl::Quiet),
+            quiet: LiteControl::Quiet.fits(chrome_width, cx) && lite.shows(LiteControl::Quiet),
             clock: design::header_clock_visible(cx, chrome_width) && lite.shows(LiteControl::Clock),
         }
     }

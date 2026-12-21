@@ -395,12 +395,30 @@ fn automatic_restore_keeps_unreadable_auto_dock_locked() {
         (AutoDockLoad::InvalidOrUnreadable, false),
         (AutoDockLoad::Missing, true),
     ] {
-        let writable = load.into_startup_state().automatic_persistence_allowed;
-        assert_eq!(
-            super::automatic_dock_allowed(PresetMode::Auto, writable),
-            expected
+        let startup = load.into_startup_state();
+        let (state, _, _) = boot_state(
+            LoadResult::Absent,
+            ProfileAge::FirstRun,
+            &["A".into()],
+            &WindowLayout::default(),
+            &Default::default(),
+            startup.topology.as_ref(),
+            &DetectViewFile::default(),
         );
-        assert!(super::automatic_dock_allowed(PresetMode::Manual, writable));
+        let restore = |mode, with_dock| {
+            super::restored_sections(
+                &state,
+                "A",
+                mode,
+                with_dock,
+                startup.automatic_persistence_allowed,
+            )
+        };
+        let auto = restore(PresetMode::Auto, true);
+        assert!(auto.contains_key("lite") && auto.contains_key("chart_view"));
+        assert_eq!(auto.contains_key("auto_dock"), expected);
+        assert!(restore(PresetMode::Manual, true).contains_key("manual_dock"));
+        assert!(!restore(PresetMode::Auto, false).contains_key("auto_dock"));
     }
 }
 
