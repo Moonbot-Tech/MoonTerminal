@@ -64,9 +64,14 @@ const ROW_PAD: f32 = 6.0;
 const VALUE_STEP: f32 = -3.0;
 const DETAIL_STEP: f32 = -4.0;
 
+/// Poll the tracked strip, which shares the price rail's height even in a split dock.
+pub(super) fn half_rows(scroll: &ScrollHandle, cx: &App) -> i64 {
+    half_rows_for_height(scroll.bounds().size.height, cx)
+}
+
 /// Fit an odd number of rows around the anchor. Round up so partial edge rows reach
 /// both ends of the viewport, including after a dock resize or a UI scale change.
-pub(super) fn half_rows(height: Pixels, cx: &App) -> i64 {
+pub(super) fn half_rows_for_height(height: Pixels, cx: &App) -> i64 {
     let height = f32::from(height);
     if height <= 0.0 {
         // The first sample precedes layout. Start with the mockup's full ladder.
@@ -597,7 +602,7 @@ fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels) -> bool {
 }
 
 /// Use the actual Settings captions so the path follows renamed controls in every locale.
-pub(super) fn visibility_path() -> String {
+fn visibility_path() -> String {
     [
         t!("settings.title"),
         t!("settings.nav.group.connections"),
@@ -606,6 +611,31 @@ pub(super) fn visibility_path() -> String {
         t!("conn.card.preset"),
     ]
     .join(" → ")
+}
+
+/// The localized title and optional remedy displayed as a single empty state.
+type EmptyMessage = (Cow<'static, str>, Option<Cow<'static, str>>);
+
+/// A state with columns has no empty message. Keep the title and its remedy together.
+pub(super) fn empty_message(state: &PanelState) -> Option<EmptyMessage> {
+    Some(match state {
+        PanelState::Columns => return None,
+        PanelState::NoChart => (t!("exchange_books.no_chart"), None),
+        PanelState::Loading => (t!("exchange_books.loading"), None),
+        PanelState::OneCore => (t!("exchange_books.one_core"), None),
+        PanelState::HiddenByMode => (
+            t!("exchange_books.hidden_by_mode"),
+            Some(Cow::Owned(visibility_path())),
+        ),
+        PanelState::AllOnChartMarket => (
+            t!("exchange_books.same_market"),
+            Some(t!("exchange_books.same_market_help")),
+        ),
+        PanelState::NoneFit { .. } => (
+            t!("exchange_books.none_fit"),
+            Some(t!("exchange_books.none_fit_help")),
+        ),
+    })
 }
 
 /// The price rail is a sibling of the viewport. The scrollbar is a sibling of its moving content.
@@ -629,70 +659,53 @@ pub(super) fn books(
         .text_size(design::t_caption(cx))
         .text_color(rgb(p.text))
         .bg(rgb(p.table_body));
-    let (text, detail) = match &model.state {
-        PanelState::Columns => {
-            let strip = h_flex()
-                .debug_selector(|| "books-strip".into())
-                .id("exchange-books-scroll")
-                .size_full()
-                .overflow_x_scroll()
-                .track_scroll(scroll)
-                .children(model.columns.iter().enumerate().map(|(index, column)| {
-                    let scroll = scroll.clone();
-                    let press = press.clone();
-                    book(
-                        column,
-                        model,
-                        move |binding, event, window, cx| {
-                            if visible_book(&scroll, index, event.position.x) {
-                                press(binding, event, window, cx);
-                            }
-                        },
-                        pick.clone(),
-                        cx,
-                    )
-                }));
-            let bar = moon_scrollbar_overlay_with_palette(
-                "exchange-books-scrollbar",
-                scroll,
-                MoonScrollAxis::Horizontal,
-                MoonScrollbarVisibility::Always,
-                p,
-                window,
-                cx,
-            );
-            let rail = prices(model, cx);
-            // Reserve the same space below every row stack, even on the first frame when
-            // the scroll handle has yet to learn its range.
-            let track = design::ui_px(cx, MOON_SCROLLBAR_TRACK);
-            return root.child(rail.pb(track)).child(
-                div()
-                    .relative()
-                    .flex_1()
-                    // Even in a 112px split keep a visible part of the strip. A clipped
-                    // column stays painted, and the press guard requires its whole width.
-                    .min_w(design::micro_control_h(cx))
-                    .h_full()
-                    .overflow_hidden()
-                    .child(strip.pb(track))
-                    .children(bar),
-            );
-        }
-        PanelState::NoChart => (t!("exchange_books.no_chart"), None),
-        PanelState::Loading => (t!("exchange_books.loading"), None),
-        PanelState::OneCore => (t!("exchange_books.one_core"), None),
-        PanelState::HiddenByMode => (
-            t!("exchange_books.hidden_by_mode"),
-            Some(Cow::Owned(visibility_path())),
-        ),
-        PanelState::AllOnChartMarket => (
-            t!("exchange_books.same_market"),
-            Some(t!("exchange_books.same_market_help")),
-        ),
-        PanelState::NoneFit { .. } => (
-            t!("exchange_books.none_fit"),
-            Some(t!("exchange_books.none_fit_help")),
-        ),
+    let Some((text, detail)) = empty_message(&model.state) else {
+        let strip = h_flex()
+            .debug_selector(|| "books-strip".into())
+            .id("exchange-books-scroll")
+            .size_full()
+            .overflow_x_scroll()
+            .track_scroll(scroll)
+            .children(model.columns.iter().enumerate().map(|(index, column)| {
+                let scroll = scroll.clone();
+                let press = press.clone();
+                book(
+                    column,
+                    model,
+                    move |binding, event, window, cx| {
+                        if visible_book(&scroll, index, event.position.x) {
+                            press(binding, event, window, cx);
+                        }
+                    },
+                    pick.clone(),
+                    cx,
+                )
+            }));
+        let bar = moon_scrollbar_overlay_with_palette(
+            "exchange-books-scrollbar",
+            scroll,
+            MoonScrollAxis::Horizontal,
+            MoonScrollbarVisibility::Always,
+            p,
+            window,
+            cx,
+        );
+        let rail = prices(model, cx);
+        // Reserve the same space below every row stack, even on the first frame when
+        // the scroll handle has yet to learn its range.
+        let track = design::ui_px(cx, MOON_SCROLLBAR_TRACK);
+        return root.child(rail.pb(track)).child(
+            div()
+                .relative()
+                .flex_1()
+                // Even in a 112px split keep a visible part of the strip. A clipped
+                // column stays painted, and the press guard requires its whole width.
+                .min_w(design::micro_control_h(cx))
+                .h_full()
+                .overflow_hidden()
+                .child(strip.pb(track))
+                .children(bar),
+        );
     };
     let mut line = div()
         .max_w_full()

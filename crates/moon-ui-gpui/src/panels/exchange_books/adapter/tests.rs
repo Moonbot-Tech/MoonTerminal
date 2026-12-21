@@ -92,16 +92,20 @@ fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
 impl BooksViewModel {
     /// The chart is sixteen ticks above the only displayed venue. Read both through their
     /// provider routes so a chart-only window loses all the bids despite a two-sided feed.
-    pub(in crate::panels::exchange_books) fn routed_fixture(half_rows: i64) -> Self {
+    fn routed_source() -> (Self, MarketDataSource) {
         let store = MarketStore::shared(0.0);
         let source = MarketDataSource::new(store.clone());
-        source.set_provider_map(&HashMap::from([(1, 7), (2, 8)]));
+        source.set_provider_map(&HashMap::from([(1, 7), (2, 8), (3, 9)]));
         let mut books = model(1, "XALPHA", None);
         books.pair = "XALPHA-USDT".into();
         let instrument = books.instrument.as_ref().expect("chart");
         let column = &books.columns[0];
         let market = column.market().expect("listed");
-        for (provider, key, mid) in [(7, instrument.market.as_str(), 646), (8, market, 630)] {
+        for (provider, key, mid) in [
+            (7, instrument.market.as_str(), 646),
+            (8, market, 630),
+            (9, "XALPHA-3", 650),
+        ] {
             let side = |sign: i32| {
                 (1..=40)
                     .map(|i| Level {
@@ -121,12 +125,67 @@ impl BooksViewModel {
                 },
             );
         }
-        let mid = super::ladder_midpoint(&source, instrument, &books.columns);
-        let grid = Grid::resolve(instrument, None, Some(1.0), mid, half_rows).expect("chart grid");
-        let (_, _, levels) = read_levels(&source, 2, market, grid, 1.0).expect("routed book");
-        books.grid = Some(grid);
-        books.columns[0].rows = grid::align(&levels, 1.0, grid.tick, grid.rows(), Some(1.0));
+        (books, source)
+    }
+
+    /// Only client metadata and time are supplied locally. Run the entire production poll sample.
+    fn sample_fixture(&mut self, source: &MarketDataSource, half_rows: i64, now: i64) {
+        let store = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
+        let mut previous = self.instrument.clone().zip(self.grid);
+        self.sample(
+            &super::BookFeed {
+                store: &store,
+                source,
+                price_tick: |_, _, _| Some(1.0),
+                now,
+            },
+            &mut previous,
+            half_rows,
+            true,
+        );
+    }
+
+    /// Prepare a single displayed venue for native rendering and GPU capture.
+    pub(in crate::panels::exchange_books) fn routed_fixture(half_rows: i64) -> Self {
+        let (mut books, source) = Self::routed_source();
+        books.sample_fixture(&source, half_rows, super::now_unix_ms_i64());
         books
+    }
+}
+
+/// An expired snapshot must keep its two sides for context but lose its order bindings.
+#[test]
+fn quiet_depth_stays_in_view_without_a_click_target() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 14, now + 10_001);
+    let column = &books.columns[0];
+    assert!(column.offline() && column.rows.iter().all(|row| column.bind(row).is_none()));
+    assert!(column.rows.iter().any(|row| row.bid_value > 0.0));
+    assert!(column.rows.iter().any(|row| row.ask_value > 0.0));
+    books.sample_fixture(&source, 14, now);
+    assert!(
+        books.columns[0]
+            .rows
+            .iter()
+            .any(|row| books.columns[0].bind(row).is_some())
+    );
+}
+
+/// Two spreads twenty ticks apart fit together on a 29-row rail, even after a single book.
+#[test]
+fn neighboring_books_share_a_window_with_both_spreads() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 14, now);
+    let mut other = model(1, "XALPHA", Some(3)).columns.remove(0);
+    other.venue = CoreVenue::from_id(ExchangeId::new(3));
+    other.selected.venue = venue_key(&other.venue);
+    books.columns.push(other);
+    books.sample_fixture(&source, 14, now);
+    for column in &books.columns {
+        assert!(column.rows.iter().any(|row| row.bid_value > 0.0));
+        assert!(column.rows.iter().any(|row| row.ask_value > 0.0));
     }
 }
 

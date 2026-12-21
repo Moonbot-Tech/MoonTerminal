@@ -9,7 +9,7 @@ use moon_ui::{
 };
 
 use super::ExchangeBooksPanel;
-use super::adapter::{Feedback, RowBinding, known_uids};
+use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
 use super::lifecycle::{OrderStatus, SentOrder};
 use super::view;
 use crate::display_text::flatten_lines;
@@ -32,7 +32,7 @@ impl ExchangeBooksPanel {
     /// timer tick only ages feedback and samples visible depth, including its freshness.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
-        let half_rows = view::half_rows(self.scroll.bounds().size.height, cx);
+        let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
         let backend = self.backend.clone();
         let notify = backend.update(cx, |b, _| {
@@ -67,8 +67,7 @@ impl ExchangeBooksPanel {
             }
             if visible {
                 self.model.sample(
-                    b,
-                    &b.session.market_source(),
+                    &BookFeed::live(b, &b.session.market_source()),
                     &mut self.last_grid,
                     half_rows,
                     std::mem::take(&mut self.market_dirty),

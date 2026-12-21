@@ -334,7 +334,7 @@ impl Probe {
 
     /// Use the same price window as the live timer after layout.
     fn routed(cx: &App) -> Self {
-        Self::with_books(BooksViewModel::routed_fixture(view::half_rows(
+        Self::with_books(BooksViewModel::routed_fixture(view::half_rows_for_height(
             px(TALL_HEIGHT),
             cx,
         )))
@@ -467,8 +467,9 @@ fn minimum(cx: &App, order: &str) -> f32 {
 fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>) {
     let root = bounds(visual, "books-root");
     if case == Case::HiddenByMode {
-        let title = t!("exchange_books.hidden_by_mode");
-        let path = view::visibility_path();
+        let (title, hint) = view::empty_message(&PanelState::HiddenByMode).expect("hidden state");
+        let path = hint.expect("visibility path");
+        assert_eq!(title, t!("exchange_books.hidden_by_mode"));
         assert_ne!(title, "exchange_books.hidden_by_mode");
         assert_ne!(title, t!("exchange_books.none_fit"));
         // The sentence inflects "Settings" in Russian. The standalone path must use
@@ -926,7 +927,7 @@ fn check_routed_book() {
     draw(visual);
     let top = bounds(visual, "books-head-2").bottom();
     let bottom = bounds(visual, "books-col-2").bottom();
-    assert_eq!(scroll.bounds().size.height, px(TALL_HEIGHT));
+    assert_eq!(visual.update(|_, cx| view::half_rows(&scroll, cx)), 27);
     assert_eq!(bottom, px(TALL_HEIGHT - 8.0));
     let ask = visual.debug_bounds("books-value-2-633");
     let bid = visual.debug_bounds("books-value-2-629");
@@ -955,7 +956,7 @@ fn check_routed_book() {
     }
     visual.simulate_resize(size(px(420.0), px(220.0)));
     draw(visual);
-    let half_rows = visual.update(|_, cx| view::half_rows(scroll.bounds().size.height, cx));
+    let half_rows = visual.update(|_, cx| view::half_rows(&scroll, cx));
     let resized = BooksViewModel::routed_fixture(half_rows);
     assert_eq!(resized.grid.expect("short ladder").rows(), 625..=635);
     visual.update(|window, _| window.remove_window());

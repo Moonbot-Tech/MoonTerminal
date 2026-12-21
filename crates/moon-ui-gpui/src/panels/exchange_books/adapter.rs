@@ -88,9 +88,8 @@ pub(super) fn venue_key(venue: &CoreVenue) -> VenueKey {
 }
 
 /// Read the same account readiness that the connection indicator reports.
-fn connected(b: &Backend, core: CoreId) -> bool {
-    b.session
-        .store()
+fn connected(store: &CoreStore, core: CoreId) -> bool {
+    store
         .core(core)
         .is_some_and(|data| data.status == ConnStatus::Ready)
 }
@@ -276,7 +275,7 @@ impl Catalog {
                     name: name.to_owned(),
                     order: facts.len(),
                     venue,
-                    connected: connected(b, core),
+                    connected: connected(b.session.store(), core),
                     workspace_allowed: allowed,
                     listing,
                     size_usdt: if allowed {
@@ -338,9 +337,7 @@ fn has_hidden_book<'a>(
     sessions.any(|(core, owner)| {
         owner == group
             && core != chart.core
-            && store
-                .core(core)
-                .is_some_and(|data| data.status == ConnStatus::Ready)
+            && connected(store, core)
             && !displayed(core)
             && venues
                 .get(&core)
@@ -483,43 +480,51 @@ fn book_fresh(at_ms: i64, now_ms: i64) -> bool {
     at_ms > 0 && now_ms.saturating_sub(at_ms) <= 10_000
 }
 
-/// Both the Main anchor and the dispatch recheck need two current sides, read atomically
-/// with the time they were last updated.
+/// Read the spread and age atomically. Frozen depth remains useful for display only.
+fn timed_midpoint(source: &MarketDataSource, core: CoreId, market: &str) -> Option<(f64, i64)> {
+    source.with_timed_orderbook_view(core, market, |view| {
+        let (book, _, at_ms) = view?;
+        let (bid, ask) = book.best_bid_ask()?;
+        Some(((f64::from(bid) + f64::from(ask)) * 0.5, at_ms))
+    })
+}
+
+/// A price used for dispatch must still come from a current provider.
 fn fresh_midpoint(
     source: &MarketDataSource,
     core: CoreId,
     market: &str,
     now_ms: i64,
 ) -> Option<f64> {
-    source.with_timed_orderbook_view(core, market, |view| {
-        let (book, _, at_ms) = view?;
-        let (bid, ask) = book.best_bid_ask()?;
-        book_fresh(at_ms, now_ms).then(|| (f64::from(bid) + f64::from(ask)) * 0.5)
-    })
+    let (mid, at_ms) = timed_midpoint(source, core, market)?;
+    book_fresh(at_ms, now_ms).then_some(mid)
 }
 
-/// Main supplies the tick, but its own book is excluded from the panel. Centre on the
-/// first fresh displayed spread in core order, falling back to Main while books load.
-fn ladder_midpoint(
-    source: &MarketDataSource,
-    instrument: &Instrument,
-    columns: &[BookColumn],
-) -> Option<f64> {
-    let now = now_unix_ms_i64();
-    let core = instrument.chart.core;
-    let market = &instrument.market;
-    columns
-        .iter()
-        .filter(|column| column.selected.connected)
-        .find_map(|column| fresh_midpoint(source, column.selected.core, column.market()?, now))
-        .or_else(|| fresh_midpoint(source, core, market, now))
-        .or_else(|| source.latest_price(core, market).ok().map(f64::from))
+/// One sampling instant. Price precision comes from client metadata, independently
+/// of the routed depth store, so the latter can also be replayed with fixture ticks.
+pub(super) struct BookFeed<'a> {
+    store: &'a CoreStore,
+    source: &'a MarketDataSource,
+    price_tick: fn(&MarketDataSource, CoreId, &str) -> Option<f64>,
+    now: i64,
 }
 
-/// Sampling and press validation must use the same price window and chart precision.
+impl<'a> BookFeed<'a> {
+    /// Bind one set of live readers for a poll or a dispatch recheck.
+    pub(super) fn live(b: &'a Backend, source: &'a MarketDataSource) -> Self {
+        Self {
+            store: b.session.store(),
+            source,
+            price_tick: MarketDataSource::price_tick,
+            now: now_unix_ms_i64(),
+        }
+    }
+}
+
+/// Main supplies the tick. Fit nearby displayed spreads together in core order.
+/// A quiet venue keeps its own depth in view until a live book replaces it.
 fn chart_grid(
-    b: &Backend,
-    source: &MarketDataSource,
+    feed: &BookFeed<'_>,
     instrument: &Instrument,
     columns: &[BookColumn],
     previous: Option<&(Instrument, Grid)>,
@@ -527,12 +532,44 @@ fn chart_grid(
 ) -> Option<Grid> {
     let core = instrument.chart.core;
     let market = &instrument.market;
-    if !connected(b, core) {
+    if !connected(feed.store, core) {
         return Grid::resolve(instrument, previous, None, None, half_rows);
     }
-    let tick = source.price_tick(core, market);
-    let mid = ladder_midpoint(source, instrument, columns);
-    Grid::resolve(instrument, previous, tick, mid, half_rows)
+    let tick = (feed.price_tick)(feed.source, core, market);
+    let mut frozen = None;
+    let mut range: Option<(f64, f64)> = None;
+    for column in columns {
+        let Some((mid, at)) = column
+            .market()
+            .and_then(|market| timed_midpoint(feed.source, column.selected.core, market))
+        else {
+            continue;
+        };
+        if !column.selected.connected || !book_fresh(at, feed.now) {
+            frozen.get_or_insert(mid);
+            continue;
+        }
+        let (lo, hi) = range.get_or_insert((mid, mid));
+        let span = hi.max(mid) - lo.min(mid);
+        if tick.is_some_and(|tick| span <= 2.0 * (half_rows - 1) as f64 * tick) {
+            *lo = lo.min(mid);
+            *hi = hi.max(mid);
+        }
+    }
+    let mid = range
+        .map(|(lo, hi)| f64::midpoint(lo, hi))
+        .or(frozen)
+        .or_else(|| fresh_midpoint(feed.source, core, market, feed.now))
+        .or_else(|| feed.source.latest_price(core, market).ok().map(f64::from));
+    let mut grid = Grid::resolve(instrument, previous, tick, mid, half_rows)?;
+    if let Some((lo, hi)) = range {
+        // Anchor hysteresis must not push either outer spread off the shared rail.
+        let margin = half_rows - 1;
+        let min = (hi / grid.tick).round() as i64 - margin;
+        let max = ((lo / grid.tick).round() as i64).saturating_add(margin);
+        grid.center = grid.center.max(min).min(max);
+    }
+    Some(grid)
 }
 
 /// What the trader saw for this market. Volume changes alone do not invalidate a price.
@@ -654,14 +691,14 @@ impl BookColumn {
     /// Capture the address and exact sizing and precision inputs at render or dispatch time.
     fn target(
         &self,
-        b: &Backend,
+        store: &CoreStore,
         instrument: &Instrument,
         grid: Grid,
         col_tick: f64,
         revision: MarketRevisions,
     ) -> Option<OrderTarget> {
         let core = self.selected.core;
-        let data = b.session.store().core(core)?;
+        let data = store.core(core)?;
         if data.status != ConnStatus::Ready {
             return None;
         }
@@ -703,8 +740,7 @@ impl BookColumn {
     /// before a missing view or a stalled provider can leave an old price clickable.
     fn sample(
         &mut self,
-        b: &Backend,
-        source: &MarketDataSource,
+        feed: &BookFeed<'_>,
         instrument: &Instrument,
         grid: Option<Grid>,
         dirty: bool,
@@ -715,6 +751,7 @@ impl BookColumn {
             return;
         };
         let core = self.selected.core;
+        let source = feed.source;
         let revision = source.market_revisions(core, &market);
         if self.needs_pull(revision, dirty) {
             source.refresh_market(core, &market);
@@ -723,7 +760,7 @@ impl BookColumn {
         self.rows.clear();
         self.stale = false;
         let (Some(grid), Some(tick), Some(revision)) =
-            (grid, source.price_tick(core, &market), revision)
+            (grid, (feed.price_tick)(source, core, &market), revision)
         else {
             return;
         };
@@ -735,8 +772,8 @@ impl BookColumn {
             grid::align(&levels, tick, grid.tick, grid.rows(), rate),
             book_rev,
             at_ms,
-            now_unix_ms_i64(),
-            self.target(b, instrument, grid, tick, revision),
+            feed.now,
+            self.target(feed.store, instrument, grid, tick, revision),
         );
     }
 }
@@ -846,8 +883,7 @@ impl BooksViewModel {
         let core = column.selected.core;
         let market = column.market()?;
         let grid = chart_grid(
-            b,
-            source,
+            &BookFeed::live(b, source),
             instrument,
             &self.columns,
             previous,
@@ -859,14 +895,13 @@ impl BooksViewModel {
         let tick = source.price_tick(core, market)?;
         let revision = source.market_revisions(core, market)?;
         fresh_midpoint(source, core, market, now_unix_ms_i64())?;
-        column.target(b, instrument, grid, tick, revision)
+        column.target(b.session.store(), instrument, grid, tick, revision)
     }
 
     /// Refresh only visible depth. Hold the chart scale on a transient disconnection.
     pub(super) fn sample(
         &mut self,
-        b: &Backend,
-        source: &MarketDataSource,
+        feed: &BookFeed<'_>,
         last_grid: &mut Option<(Instrument, Grid)>,
         half_rows: i64,
         dirty: bool,
@@ -877,8 +912,7 @@ impl BooksViewModel {
         };
         let previous = self.grid;
         self.grid = chart_grid(
-            b,
-            source,
+            feed,
             instrument,
             &self.columns,
             last_grid.as_ref(),
@@ -890,7 +924,7 @@ impl BooksViewModel {
                 column.binding = None;
                 continue;
             }
-            column.sample(b, source, instrument, self.grid, dirty);
+            column.sample(feed, instrument, self.grid, dirty);
         }
     }
 
