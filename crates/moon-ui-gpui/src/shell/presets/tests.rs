@@ -84,6 +84,54 @@ fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
     }
 }
 
+/// A pre-revision journal must relinquish every shipped preset exactly once.
+#[test]
+fn factory_revision_replaces_stale_docks_once_and_preserves_personal_layouts() {
+    let group = "GROUP_A";
+    let mut state = PresetState::default();
+    let mine = PresetId::from(MINE_MANUAL);
+    let user = PresetId::user("custom");
+    let stale = Sections::from([("manual_dock".into(), json!({
+        "center":{"kind":"split","axis":"horizontal","children":[
+            [{"kind":"split","axis":"vertical","children":[
+                [{"kind":"panel","name":"DetectsStrip"},0.2],
+                [{"kind":"panel","name":"ChartTabs"},null]
+            ]},null],[{"kind":"panel","name":"ExchangeBooks"},0.3]
+        ]}
+    }))]);
+    let manual = PresetId::builtin("style_moonbot");
+    state.group_mut(group).active_manual = manual.clone();
+    let auto = PresetId::from(moon_core::config::presets::BUILTIN_FULL_AUTO);
+    state.active_auto = auto.clone();
+    for preset in crate::presets::builtin::BUILTINS.iter() {
+        state.group_mut(group).memory.insert(preset.id.clone(), stale.clone());
+        state.profile_memory.insert(preset.id.clone(), Sections::new());
+    }
+    for id in [&user, &mine] {
+        state.group_mut(group).memory.insert(id.clone(), stale.clone());
+    }
+    state.auto_memory.insert(auto.clone(), Sections::new());
+    state.auto_memory.insert(MINE_AUTO.into(), Sections::new());
+    let reload = |state: PresetState| {
+        let journal = serde_json::from_value(json!(state)).expect("saved state");
+        boot_state(LoadResult::Loaded(journal), ProfileAge::Established, &[group.into()],
+            &WindowLayout::default(), &Default::default(), None, &DetectViewFile::default()).0
+    };
+    let mut upgraded = reload(state);
+    let entry = &upgraded.groups[group];
+    assert_eq!(entry.memory.len(), 2);
+    assert_eq!(entry.memory[&user], stale);
+    assert_eq!(entry.memory[&mine], stale);
+    assert!(upgraded.profile_memory.is_empty());
+    assert!(upgraded.auto_memory.contains_key(&MINE_AUTO.into()));
+    assert!(!upgraded.auto_memory.contains_key(&auto));
+    assert!(entry.pending_manual_apply && upgraded.pending_auto_apply);
+    let mut dragged = super::factory(PresetMode::Manual, &manual);
+    dragged.get_mut("manual_dock").expect("dock")["center"]["children"][0][1] = json!(0.42);
+    upgraded.group_mut(group).memory.insert(manual.clone(), dragged.clone());
+    assert_eq!(reload(upgraded).groups[group].memory[&manual], dragged);
+}
+
 /// Migration sees a window rectangle, but both live hosts exclude the chrome.
 #[test]
 fn picker_upgrade_preserves_unmoved_splits() {
