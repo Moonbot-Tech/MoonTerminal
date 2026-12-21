@@ -545,6 +545,8 @@ impl ScanWork {
                         rows,
                         &bars,
                         &ring,
+                        // The column reads the 5-minute kinds only: no native candles.
+                        &[],
                         *now_ms as f64,
                         unit.price,
                         unit.tick,

@@ -30,11 +30,44 @@
 //! while it is short of 5-minute rows and its close is less than [`LAG_CAP_MS`] old: the recorder
 //! may not have written the bucket's last rows yet — the same rule, with the same cap, as the
 //! chart's own job (`chartdx/auto_figures_sync/job.rs::cache_bars`), so the two see the same bars.
-//! Every timeframe — `D1` included — is resampled from the 5-minute rows; the scanner has no other
-//! source, and it is resampled exactly as the chart's job resamples it ([`resample_5m`]): a bucket
-//! with short empty 5-minute slots is still the bar of what traded in it — a quiet market leaves
-//! such slots everywhere — while one holding more than an hour of nothing is a hole, judged by the
-//! same length the calendar detectors judge their periods by (`super::coverage`).
+//! Every timeframe — `D1` included — is resampled from the 5-minute rows, exactly as the chart's
+//! job resamples it ([`resample_5m`]): a bucket with short empty 5-minute slots is still the bar of
+//! what traded in it — a quiet market leaves such slots everywhere — while one holding more than an
+//! hour of nothing is a hole, judged by the same length the calendar detectors judge their periods
+//! by (`super::coverage`).
+//!
+//! # Where the 5-minute rows end: native bars
+//!
+//! The 5-minute rows reach back 15 days at most, 41 hours on a new install; the cache keeps the
+//! exchange's own hour, 4-hour and daily candles for years, where a chart or a venue top-up stored
+//! them (`moon_core::market::kline_cache`, `kline_fill`). A caller that has read them hands them in
+//! as [`NativeBars`], and a row on that timeframe takes them for the buckets the 5-minute rows make
+//! no bar for: everything before their first whole bucket, and their holes. A bucket the 5-minute
+//! rows DO make is theirs, and so is the newest stretch: only native candles older than the newest
+//! bar they make are read — or, where they make none (41 hours hold no whole UTC day at some hours
+//! of the day), older than the bucket their newest row is in. A candle older than the bars the row
+//! looks back over is not read either: history kept for years would otherwise stand in for a hole
+//! with candles of months ago.
+//!
+//! That is the opposite priority to the chart's own series, which puts a cached native candle over
+//! the finer rows — and can, because the core's live history goes on top of both. The scan has no
+//! live history, and the cache holds candles that were still FORMING when they were stored: a chart
+//! files its newest candle as the bucket opens and corrects it only with the next one, so the last
+//! native candle of a closed chart covers minutes of its hour. Under this order such a candle can
+//! only fill a bucket nothing else covers — nothing in the cache tells it from a settled one, and
+//! without it the row would have no bar there. What the order costs: an hour the terminal stopped in
+//! the middle of stays the bar of its recorded half. The order also keeps a row's answer, over the
+//! stretch the 5-minute rows cover, the one a chart on a finer timeframe gives — that chart builds
+//! the row from the same 5-minute rows — and the one the scan without native bars gives. The
+//! screener's column hands none in, so it reads and answers as it always has.
+//!
+//! # The lines themselves
+//!
+//! The answer names the best and the nearest line only. A caller that draws them asks
+//! [`ScanResult::market_lines`] after the scan of that market, and one that orders markets by how
+//! near a line is in the market's own volatility asks [`ScanResult::nearest_atr`]
+//! ([`super::rank`]). Both are read out of the scratch on request: a caller that does not ask
+//! computes and keeps nothing more.
 //!
 //! # Cost
 //!
@@ -47,16 +80,16 @@
 //! row, and the twin pass's selections.
 
 use moon_core::config::auto_figures::{
-    AutoEvent, AutoFigureRow, DetectorParams, EventMarks, Take, TfId, TfSource,
+    ATR_PERIOD, AutoEvent, AutoFigureRow, DetectorParams, EventMarks, Take, TfId, TfSource,
 };
-use moon_core::market::candles::ChartCandle;
+use moon_core::market::candles::{BasePart, ChartCandle, bucket_open_ms, merge_bases};
 use moon_core::market::kline_cache::KIND_5M_MS;
 
 use super::confluence::{PlacedLine, confluence};
 use super::events::{EventSet, bars_read, line_events};
 use super::history::history_full;
 use super::twins::{RowPick, TwinRow, select_rows};
-use super::{DetectCtx, Found, bar_ok, detect, price_of, resample_5m, take, with_ring_rows};
+use super::{DetectCtx, Found, atr, bar_ok, detect, price_of, resample_5m, take, with_ring_rows};
 
 /// The timeframe a `TfSource::Auto` row is scanned on.
 ///
@@ -168,6 +201,15 @@ impl ScanRow {
     }
 }
 
+/// A market's candles of one timeframe as the exchange itself cut them — the kline cache's rows of
+/// that kind — for the rows scanned on it (module doc, "Where the 5-minute rows end").
+#[derive(Debug, Clone, Copy)]
+pub struct NativeBars<'a> {
+    pub tf: TfId,
+    /// In any order; an unreadable one is left out.
+    pub bars: &'a [ChartCandle],
+}
+
 /// One kept line, placed against the market's last price.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScanLine {
@@ -181,6 +223,22 @@ pub struct ScanLine {
     /// `(price - last price) / last price × 100`: positive when the line is ABOVE the last price,
     /// negative below.
     pub distance_pct: f64,
+}
+
+/// One kept line whole: what a chart of the market draws it from ([`ScanResult::market_lines`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarketLine {
+    /// Its row, timeframe, price now and distance in percent.
+    pub line: ScanLine,
+    /// The same distance in ATRs of the row's timeframe, signed like [`ScanLine::distance_pct`].
+    /// `None` when the row's bars give no ATR: fewer than `ATR_PERIOD + 1` of them, or a flat
+    /// series.
+    pub distance_atr: Option<f64>,
+    /// The events the line shows, its row's marks applied.
+    pub events: EventSet,
+    /// The figure as the detector found it — shape, touches, first and last anchor, break,
+    /// tolerance: `super::draw::append_shapes` turns it into the chart's own lines.
+    pub found: Found,
 }
 
 /// The market's best event and the line it is on.
@@ -255,6 +313,9 @@ struct Kept {
     line: ScanLine,
     events: EventSet,
     marks: EventMarks,
+    /// Where its figure is: index into [`Scratch::runs`], and into that run's `found`.
+    run: usize,
+    found_ix: usize,
 }
 
 /// One scanned row's detector run, kept until the twin pass has seen every row.
@@ -325,6 +386,50 @@ impl ScanResult {
         }
     }
 
+    /// Every line the latest [`scan_market`] kept, whole, in row order and each row's own order —
+    /// the lines [`Self::lines`] counts, which are the ones a chart of the market draws.
+    ///
+    /// Copied out of the scratch on request, a [`Found`] with its touches each: for the markets a
+    /// caller draws, not for every market of a run (ranking needs [`Self::nearest_atr`] only). Empty
+    /// before the first scan.
+    pub fn market_lines(&self) -> Vec<MarketLine> {
+        let Scratch { kept, runs, .. } = &self.scratch;
+        let mut out = Vec::with_capacity(kept.len());
+        out.extend(kept.iter().filter_map(|k| {
+            Some(MarketLine {
+                line: k.line,
+                distance_atr: self.distance_atr(k),
+                events: k.events,
+                found: runs.get(k.run)?.found.get(k.found_ix)?.clone(),
+            })
+        }));
+        out
+    }
+
+    /// The distance to the kept line nearest in ATRs, each line measured by the ATR of its own row's
+    /// timeframe, signed like its percentage; `None` when no line was kept or none has an ATR
+    /// ([`MarketLine::distance_atr`]). What a grid of markets is ordered by ([`super::rank`]).
+    ///
+    /// Not always the line [`Self::nearest`] names, which is the nearest in percent: a 4-hour line
+    /// 1 % away can be half a bar's move, and a 15-minute one 0.9 % away five of them.
+    pub fn nearest_atr(&self) -> Option<f64> {
+        self.scratch
+            .kept
+            .iter()
+            .filter_map(|k| self.distance_atr(k))
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    }
+
+    /// The distance from the last price to `kept`, in ATRs over [`ATR_PERIOD`] bars of its row's
+    /// timeframe; `None` without an ATR.
+    ///
+    /// Read from the bars kept for the row's events: they are the newest of the row's bars, and
+    /// `events::bars_read` is always more than the `ATR_PERIOD + 1` the ATR reads.
+    fn distance_atr(&self, kept: &Kept) -> Option<f64> {
+        let atr = atr(&self.scratch.runs.get(kept.run)?.recent, ATR_PERIOD)?;
+        Some((kept.line.price - self.last_price?) / atr)
+    }
+
     /// Every public field back to "nothing"; the scratch keeps its capacity.
     fn reset(&mut self) {
         self.best = None;
@@ -374,8 +479,9 @@ pub fn matches(result: &ScanResult, filter: &ScanFilter) -> bool {
 /// Scan one market: every row of `rows` over its 5-minute base, written into `out`.
 ///
 /// The base is `bars_5m` with `ring_5m` in the buckets it leaves empty ([`with_ring_rows`]). Per
-/// row: its closed bars resampled from the base (see the module doc); fewer than [`history_full`]
-/// of `bars_needed` → counted short and skipped (the chart's own rule, so a row the chart calls
+/// row: its closed bars resampled from the base, with the `native` candles of its timeframe where
+/// the base makes no bar (see the module doc); fewer than [`history_full`] of `bars_needed` →
+/// counted short and skipped (the chart's own rule, so a row the chart calls
 /// short is never scanned here); otherwise the newest `bars_needed` of them go to `detect`. Then
 /// each row's `take` keeps its lines against the last price at `now_ms`, and a formation two rows
 /// both keep is one line ([`super::twins::select_rows`]): the survivor is the more precisely named,
@@ -392,6 +498,9 @@ pub fn matches(result: &ScanResult, filter: &ScanFilter) -> bool {
 ///         dropped; nothing in them can panic the scan.
 ///     ring_5m: The market's rows of the core's 5-minute ring (the cache's ring kind), likewise;
 ///         read for their high and low only, in buckets `bars_5m` leaves empty.
+///     native: The market's candles of the rows' own timeframes, one entry per timeframe the caller
+///         read; empty to scan on the 5-minute rows alone, as the screener's column does. They
+///         only add to a base: a market without 5-minute rows is short of history whatever is here.
 ///     now_ms: The reference time, Unix ms — what decides which bars are closed and where sloped
 ///         lines are projected to. Not a finite number: no bar is closed and every row is short.
 ///     live_price: The market's current price as the screener holds it, when it does; a value that
@@ -403,6 +512,7 @@ pub fn scan_market(
     rows: &[ScanRow],
     bars_5m: &[ChartCandle],
     ring_5m: &[ChartCandle],
+    native: &[NativeBars<'_>],
     now_ms: f64,
     live_price: Option<f64>,
     price_tick: Option<f64>,
@@ -426,7 +536,7 @@ pub fn scan_market(
         .or(cached_price);
     runs.clear();
     kept.clear();
-    let (scanned, short) = run_rows(rows, m5, now_ms, last_price, price_tick, bars, runs);
+    let (scanned, short) = run_rows(rows, m5, native, now_ms, last_price, price_tick, bars, runs);
     let picks = pick_rows(rows, runs, last_price, now_ms);
     keep_lines(rows, runs, &picks, last_price, now_ms, events, kept);
     mark_confluence(kept, placed, near);
@@ -453,6 +563,7 @@ pub fn scan_market(
 /// Args:
 ///     rows: The scan's rows.
 ///     m5: The base's valid closed 5-minute rows ([`closed_5m`]).
+///     native: The market's candles of the rows' own timeframes, where the caller has them.
 ///     now_ms: The reference time, Unix ms.
 ///     last_price: The price lines are placed against, when the market has one.
 ///     price_tick: The market's exchange tick, when known.
@@ -461,6 +572,7 @@ pub fn scan_market(
 fn run_rows(
     rows: &[ScanRow],
     m5: &[ChartCandle],
+    native: &[NativeBars<'_>],
     now_ms: f64,
     last_price: Option<f64>,
     price_tick: Option<f64>,
@@ -472,6 +584,14 @@ fn run_rows(
         let needed = row.params.bars_needed(row.tf);
         let tf_ms = row.tf.ms();
         closed_bars(m5, tf_ms, now_ms, bars);
+        // The events get their OWN tail, not the detector's: a row needing one bar (round prices,
+        // a period level) still judges a breakout by the closes before it. Every bar here is
+        // valid (the 5-minute rows and the native candles are filtered), so `bars_read` of them is
+        // exactly what `line_events` reads.
+        let events_tail = u32::try_from(bars_read(row.params.broken_policy())).unwrap_or(u32::MAX);
+        if let Some(own) = native.iter().find(|n| n.tf == row.tf) {
+            fill_from_native(own, m5, needed.max(events_tail), bars);
+        }
         let read = tail(bars, needed);
         if read.is_empty() || !history_full(read.len(), needed, &row.params) {
             short += 1;
@@ -487,11 +607,6 @@ fn run_rows(
             price_tick,
         };
         let found = detect(&row.params, read, &ctx);
-        // The events get their OWN tail, not the detector's: a row needing one bar (round prices,
-        // a period level) still judges a breakout by the closes before it. Every bar here is
-        // valid (the 5-minute rows were filtered), so `bars_read` of them is exactly what
-        // `line_events` reads.
-        let events_tail = u32::try_from(bars_read(row.params.broken_policy())).unwrap_or(u32::MAX);
         runs.push(RowRun {
             row: at,
             found,
@@ -557,7 +672,7 @@ fn keep_lines(
     events: &mut Vec<EventSet>,
     kept: &mut Vec<Kept>,
 ) {
-    for (run, pick) in runs.iter().zip(picks) {
+    for (run_ix, (run, pick)) in runs.iter().zip(picks).enumerate() {
         let row = &rows[run.row];
         let Some(price) = last_price else {
             continue;
@@ -590,6 +705,8 @@ fn keep_lines(
                 },
                 events: events.first().copied().unwrap_or_default(),
                 marks: line_marks,
+                run: run_ix,
+                found_ix: ix,
             });
         }
     }
@@ -717,6 +834,39 @@ fn closed_bars(m5: &[ChartCandle], tf_ms: i64, now_ms: f64, out: &mut Vec<ChartC
             out.pop();
         }
     }
+}
+
+/// Add `own`'s candles to `bars` (the closed bars `m5`, the closed 5-minute rows, make of the same
+/// timeframe) in the buckets that have none, older than the newest of them and at most `look_back`
+/// bars before it (module doc, "Where the 5-minute rows end").
+///
+/// Where `m5` makes no bar at all — 41 hours of it hold no whole UTC day at some hours of the day —
+/// the candles end before the bucket its newest row is in. Without a 5-minute row nothing is added.
+fn fill_from_native(
+    own: &NativeBars<'_>,
+    m5: &[ChartCandle],
+    look_back: u32,
+    bars: &mut Vec<ChartCandle>,
+) {
+    let tf_ms = own.tf.ms();
+    let made = bars.last().map(|b| b.t_open_ms);
+    let newest_row = || m5.last().map(|b| bucket_open_ms(b.t_open_ms, tf_ms));
+    let Some(before) = made.or_else(newest_row) else {
+        return;
+    };
+    let oldest = before - f64::from(look_back) * tf_ms as f64;
+    let mut native: Vec<ChartCandle> = own
+        .bars
+        .iter()
+        .copied()
+        .filter(|b| bar_ok(b) && b.t_open_ms >= oldest && b.t_open_ms < before)
+        .collect();
+    // `merge_bases` folds neighbouring rows of one bucket, so it wants them in order.
+    native.sort_by(|a, b| a.t_open_ms.total_cmp(&b.t_open_ms));
+    let base = std::mem::take(bars);
+    let part = |rows| BasePart { rows, tf_ms };
+    // The later part wins a bucket.
+    merge_bases(tf_ms, &[part(&native), part(&base)], bars);
 }
 
 /// The newest `n` bars of `bars`.

@@ -73,6 +73,7 @@ pub mod formations;
 pub mod history;
 pub mod period_levels;
 pub mod pivots;
+pub mod rank;
 pub mod round_levels;
 pub mod scan;
 pub mod squeeze;

@@ -1,8 +1,9 @@
 use super::super::test_bars::{MONDAY_2024_01_01_MS, ace, bar, range};
 use super::*;
 use moon_core::config::auto_figures::{
-    AutoFiguresCfg, ExtremePeriod, FormationParams, PeriodExtremeParams, ProfilePeriod, RoundGrid,
-    RoundLevelsParams, SwingParams, TakeSide, VolumeProfileParams,
+    AutoFigurePreset, AutoFiguresCfg, ExtremePeriod, FormationParams, PeriodExtremeParams,
+    ProfilePeriod, RoundGrid, RoundLevelsParams, SwingParams, TakeSide, ToleranceUnit,
+    VolumeProfileParams,
 };
 
 const HOUR_MS: f64 = 3_600_000.0;
@@ -105,12 +106,13 @@ fn the_market_tick_floors_the_scan_s_tolerances() {
         marks: EventMarks::default(),
     }];
     let mut plain = ScanResult::default();
-    scan_market(&rows, &bars, &[], now, None, None, &mut plain);
+    scan_market(&rows, &bars, &[], &[], now, None, None, &mut plain);
     let price = plain.last_price.expect("a price");
     let mut coarse = ScanResult::default();
     scan_market(
         &rows,
         &bars,
+        &[],
         &[],
         now,
         None,
@@ -132,7 +134,7 @@ fn scan_with_ring(
     now_ms: f64,
 ) -> ScanResult {
     let mut out = ScanResult::default();
-    scan_market(rows, bars, ring, now_ms, None, None, &mut out);
+    scan_market(rows, bars, ring, &[], now_ms, None, None, &mut out);
     out
 }
 
@@ -647,14 +649,15 @@ fn bench_scan_is_stable_and_auto_is_m15() {
         &[round_row(0, TfId::H1, EventMarks::default())],
         &other,
         &[],
+        &[],
         other_now,
         None,
         None,
         &mut reused,
     );
-    scan_market(&auto_rows, &bars, &[], now, None, None, &mut reused);
+    scan_market(&auto_rows, &bars, &[], &[], now, None, None, &mut reused);
     assert_eq!(answer(&reused), answer(&fresh));
-    scan_market(&auto_rows, &bars, &[], now, None, None, &mut reused);
+    scan_market(&auto_rows, &bars, &[], &[], now, None, None, &mut reused);
     assert_eq!(answer(&reused), answer(&fresh));
 
     let shipped = ScanRow::from_rows(&AutoFiguresCfg::shipped().rows);
@@ -879,10 +882,347 @@ fn a_live_price_is_the_reference() {
     let rows = [round_row(0, TfId::H1, EventMarks::default())];
     let (bars, now) = breakout_series();
     let mut out = ScanResult::default();
-    scan_market(&rows, &bars, &[], now, Some(3.6), None, &mut out);
+    scan_market(&rows, &bars, &[], &[], now, Some(3.6), None, &mut out);
     assert_eq!(out.last_price, Some(3.6));
     let d = out.nearest.expect("the 3.5 line").distance_pct;
     assert!((d + 2.777_78).abs() < 1e-4, "{d}");
-    scan_market(&rows, &bars, &[], now, Some(0.0), None, &mut out);
+    scan_market(&rows, &bars, &[], &[], now, Some(0.0), None, &mut out);
     assert_eq!(out.last_price, Some(f64::from(3.55f32)));
+}
+
+/// The screener's column answers as it did before the scan could hand out its lines or take native
+/// candles: eight moments of the `chart-ace` record, the four shipped hour and 15-minute rows, and
+/// the numbers printed by the build before that change (4ed846b7a, 21.12.2026).
+///
+/// Per moment (hours before the record's end): the best event with its row and line price, the
+/// nearest line with its row, price and distance, then lines, rows scanned, rows short, last price.
+/// The record has holes, so some moments stand past one: the lag is read off the bars themselves.
+///
+/// Breakage: anything that moves what the column shows — a native candle read without being handed
+/// in, a bar added or dropped, another line kept, another order of events.
+#[test]
+fn the_column_s_answers_are_unchanged() {
+    use AutoEvent::{Bounce, Breakout, RoleFlip, StopHunt};
+    type Best = Option<(AutoEvent, usize, f64)>;
+    type Nearest = Option<(usize, f64, f64)>;
+    #[rustfmt::skip]
+    let expected: [(f64, Best, Nearest, u32, u32, u32, f64); 8] = [
+        (0.0, Some((StopHunt, 0, 0.13226499408483505)), Some((0, 0.13226499408483505, -1.1472390642961718)), 4, 4, 0, 0.13379999995231628),
+        (9.0, None, Some((0, 0.15869000057379404, 12.354856810715438)), 2, 4, 0, 0.14124000072479248),
+        (21.0, None, Some((3, 0.13078999519348145, -1.9638793458367114)), 4, 4, 0, 0.1334100067615509),
+        (33.0, None, Some((0, 0.18620499968528748, 3.504721530934818)), 5, 4, 0, 0.17990000545978546),
+        (47.0, None, Some((3, 0.12086000293493271, -44.01778683285141)), 4, 4, 0, 0.21589000523090363),
+        (70.0, Some((Bounce, 3, 0.13510000705718994)), Some((3, 0.13510000705718994, 2.3252380850805205)), 3, 4, 0, 0.13202999532222748),
+        (101.0, Some((RoleFlip, 0, 0.10743999853730202)), Some((0, 0.11043250001966953, 0.22007747278786752)), 5, 4, 0, 0.1101899966597557),
+        (160.0, Some((Breakout, 1, 0.11788500845432281)), Some((1, 0.11788500845432281, -2.9193721779998465)), 3, 4, 0, 0.12143000215291977),
+    ];
+    let bars = ace(5);
+    let end = bars.last().map_or(0.0, |b| b.t_open_ms) + 5.0 * MIN_MS;
+    let rows = ScanRow::from_rows(
+        &[
+            AutoFigurePreset::Levels1h,
+            AutoFigurePreset::TrendLines1h,
+            AutoFigurePreset::Squeeze,
+            AutoFigurePreset::Extremes24h,
+        ]
+        .map(AutoFigurePreset::row),
+    );
+    for (back, best, nearest, lines, scanned, short, price) in expected {
+        let now = end - back * HOUR_MS;
+        let r = scan(&rows, &bars, now);
+        let closed = bars.iter().rev().map(|b| b.t_open_ms + 5.0 * MIN_MS);
+        let lag = now
+            - closed
+                .into_iter()
+                .find(|t| *t <= now)
+                .expect("a closed bar");
+        let lag = (lag > 15.0 * MIN_MS).then_some(lag as i64);
+        let got = (
+            r.best.map(|b| (b.event, b.line.row_ix, b.line.price)),
+            r.nearest.map(|n| (n.row_ix, n.price, n.distance_pct)),
+            (r.lines, r.rows_scanned, r.rows_short),
+            r.last_price,
+            r.cache_lag_ms,
+        );
+        let was = (best, nearest, (lines, scanned, short), Some(price), lag);
+        assert_eq!(got, was, "{back} h before the end");
+    }
+}
+
+/// The lines handed out are the figures the chart draws for these rows: the row's closed bars, its
+/// detector, its `take` (no formation among them, so no twin pass) — run here one by one — give the same figures, whole and in the same order,
+/// and the answer's count and nearest line are theirs.
+///
+/// Breakage: a line handed out with another line's figure (the index into the wrong run), a figure
+/// cut down to its price, or lines the answer did not count.
+#[test]
+fn the_lines_are_the_figures_the_chart_draws() {
+    let bars = ace(5);
+    let now = bars.last().map_or(0.0, |b| b.t_open_ms) + 5.0 * MIN_MS;
+    let rows = ScanRow::from_rows(
+        &[
+            AutoFigurePreset::Extremes24h,
+            AutoFigurePreset::Levels1h,
+            AutoFigurePreset::TrendLines1h,
+        ]
+        .map(AutoFigurePreset::row),
+    );
+    let mut r = scan(&rows, &bars, now);
+    let price = r.last_price.expect("a price");
+    let mut expected = Vec::new();
+    let mut own = Vec::new();
+    for row in &rows {
+        let tf = row.tf.ms() as f64;
+        resample_5m(&bars, row.tf.ms(), &mut own);
+        own.retain(|b| b.t_open_ms >= bars[0].t_open_ms && b.t_open_ms + tf <= now);
+        let needed = row.params.bars_needed(row.tf) as usize;
+        let ctx = DetectCtx {
+            tf_ms: row.tf.ms(),
+            now_ms: now,
+            price_tick: None,
+        };
+        let found = detect(&row.params, &own[own.len() - needed..], &ctx);
+        for ix in take::select(&found, &row.take, price, now) {
+            expected.push((row.row_ix, found[ix].clone()));
+        }
+    }
+    let lines = r.market_lines();
+    let got: Vec<_> = lines
+        .iter()
+        .map(|l| (l.line.row_ix, l.found.clone()))
+        .collect();
+    assert!(got.iter().any(|(row, _)| *row == 1), "no level to compare");
+    assert_eq!(got, expected);
+    assert_eq!(r.lines as usize, lines.len());
+    let near = lines
+        .iter()
+        .min_by(|a, b| {
+            a.line
+                .distance_pct
+                .abs()
+                .total_cmp(&b.line.distance_pct.abs())
+        })
+        .expect("a line");
+    assert_eq!(r.nearest, Some(near.line));
+    let atrs = lines.iter().filter_map(|l| l.distance_atr);
+    assert_eq!(
+        r.nearest_atr().map(f64::abs),
+        atrs.map(f64::abs).reduce(f64::min)
+    );
+
+    // Another market's scan replaces them, and one that keeps nothing leaves none behind.
+    scan_market(&rows, &[], &[], &[], now, None, None, &mut r);
+    assert_eq!((r.market_lines(), r.nearest_atr()), (Vec::new(), None));
+}
+
+/// `hours` hours of 5-minute rows walking 3.35 → 3.45 → 3.35 inside every hour: each 5-minute row
+/// spans 0.02 and closes in its middle, each hour spans 3.34..3.46 and closes at 3.4.
+fn swinging(hours: usize) -> Vec<ChartCandle> {
+    const MID: [f32; 12] = [
+        3.35, 3.37, 3.39, 3.41, 3.43, 3.45, 3.45, 3.44, 3.43, 3.42, 3.41, 3.40,
+    ];
+    (0..hours * 12)
+        .map(|i| {
+            let m = MID[i % 12];
+            bar(i, m, m + 0.01, m - 0.01, m)
+        })
+        .collect()
+}
+
+/// The distance in ATRs is measured by the ATR of the line's OWN timeframe: the 3.5 line 0.1 above
+/// a price of 3.4 is 0.1 / 0.12 = 0.8333 ATR on hours, each of which spans 0.12 around the close
+/// before it, and several ATRs on 5-minute rows. The nearest in ATRs is the hour row's line whichever
+/// row comes first — equal in percent, the first row is the nearest there — and a line below price is
+/// negative, like its percentage.
+///
+/// By hand, on 5-minute rows: the last 14 true ranges are the steps between the middles — 12 rows of
+/// the last hour and the last 2 of the one before. |step| + 0.01 where a row leaves its predecessor's
+/// close by 0.02, never less than the row's own 0.02: 0.02 for a step of 0.01 or none, 0.03 for one
+/// of 0.02, 0.06 for the 0.05 fall that opens an hour. That is 2 × 0.02 + 0.06 + 5 × 0.03 + 6 × 0.02
+/// = 0.37, a mean of 0.0264286, and 0.1 of price is 3.7838 of them.
+///
+/// Breakage: the ATR of the 5-minute rows, or of another row's timeframe, used for every line; the
+/// sign lost; the distance divided by price first.
+#[test]
+fn the_atr_distance_uses_the_line_s_own_timeframe() {
+    let bars = swinging(20);
+    let now = MONDAY_2024_01_01_MS + 20.0 * HOUR_MS;
+    let row = |ix, tf| round_row(ix, tf, EventMarks::default());
+    let close = |a: Option<f64>, b: f64| {
+        let a = a.expect("an ATR distance");
+        assert!((a - b).abs() < 1e-3, "{a} is not {b}");
+    };
+    let r = scan(&[row(0, TfId::H1), row(1, TfId::M5)], &bars, now);
+    let lines = r.market_lines();
+    assert_eq!(lines.len(), 2);
+    close(lines[0].distance_atr, 0.1 / 0.12);
+    close(lines[1].distance_atr, 0.1 / (0.37 / 14.0));
+    close(r.nearest_atr(), 0.1 / 0.12);
+    let r = scan(&[row(0, TfId::M5), row(1, TfId::H1)], &bars, now);
+    assert_eq!(r.nearest.map(|n| n.tf), Some(TfId::M5));
+    close(r.nearest_atr(), 0.1 / 0.12);
+
+    let mut out = ScanResult::default();
+    let hour = [row(0, TfId::H1)];
+    scan_market(&hour, &bars, &[], &[], now, Some(3.56), None, &mut out);
+    close(out.nearest_atr(), -0.06 / 0.12);
+}
+
+/// No ATR is `None`, not zero and not infinity, while the percentage is still there: fourteen hours
+/// are one bar short of fourteen true ranges, and a flat market has no range at all.
+///
+/// Breakage: a division by a zero ATR reaching a sort key, or an unknown distance read as "on the
+/// line".
+#[test]
+fn an_unknown_atr_is_no_distance() {
+    let row = [round_row(0, TfId::H1, EventMarks::default())];
+    for bars in [swinging(14), hourly(&[3.4; 20])] {
+        let now = bars.last().map_or(0.0, |b| b.t_open_ms) + 5.0 * MIN_MS;
+        let r = scan(&row, &bars, now);
+        assert!(r.nearest.is_some(), "the 3.5 line");
+        assert_eq!(r.nearest_atr(), None);
+        assert_eq!(r.market_lines()[0].distance_atr, None);
+    }
+}
+
+/// `scan_market` with one timeframe's native candles beside the 5-minute rows.
+fn scan_with_native(
+    rows: &[ScanRow],
+    bars: &[ChartCandle],
+    tf: TfId,
+    native: &[ChartCandle],
+    now_ms: f64,
+) -> ScanResult {
+    let mut out = ScanResult::default();
+    let native = [NativeBars { tf, bars: native }];
+    scan_market(rows, bars, &[], &native, now_ms, None, None, &mut out);
+    out
+}
+
+/// Levels over 90 hours, of which the last two days (from the middle of an hour, less a hole of
+/// five hours) are 5-minute rows and the rest the exchange's hour candles: the lines are the ones the
+/// whole record gives in 5-minute rows. Without the hour candles the row has too little history.
+///
+/// Breakage: native candles not read, the first partial bucket or the hole left out, a bucket
+/// counted twice, or the two sources out of time order.
+#[test]
+fn native_candles_stand_in_where_the_5_minute_rows_end() {
+    let bars = ace(5);
+    let end = bars.last().map_or(0.0, |b| b.t_open_ms) + 5.0 * MIN_MS;
+    let rows = [ScanRow {
+        row_ix: 0,
+        params: DetectorParams::Swing(SwingParams {
+            lookback_bars: 90,
+            pivot_left: 2,
+            pivot_right: 1,
+            tolerance_unit: ToleranceUnit::Atr,
+            ..SwingParams::default()
+        }),
+        tf: TfId::H1,
+        take: Take::default(),
+        marks: EventMarks::default(),
+    }];
+    let mut hours = Vec::new();
+    resample_5m(&bars, TfId::H1.ms(), &mut hours);
+    hours.reverse();
+    let mut compared = 0;
+    // Moments whose last 90 hours the record holds whole, and half past an hour: the newest whole
+    // hour no longer waits for the recorder.
+    for back in [21.0, 24.0, 27.0, 30.0] {
+        let now = (end / HOUR_MS).floor() * HOUR_MS - back * HOUR_MS + 30.0 * MIN_MS;
+        let newest = now - 90.0 * MIN_MS;
+        let read: Vec<ChartCandle> = bars
+            .iter()
+            .copied()
+            .filter(|b| b.t_open_ms >= newest - 89.0 * HOUR_MS)
+            .collect();
+        let whole = scan(&rows, &read, now);
+        let from = newest - 48.0 * HOUR_MS + 20.0 * MIN_MS;
+        let hole = newest - 30.0 * HOUR_MS..newest - 25.0 * HOUR_MS;
+        let recent: Vec<ChartCandle> = bars
+            .iter()
+            .copied()
+            .filter(|b| b.t_open_ms >= from && !hole.contains(&b.t_open_ms))
+            .collect();
+        assert!(scan(&rows, &recent, now).short_history);
+        // All the hours there are, older ones too: the row reads its own.
+        let r = scan_with_native(&rows, &recent, TfId::H1, &hours, now);
+        assert_eq!(answer(&r), answer(&whole));
+        assert_eq!(r.market_lines(), whole.market_lines());
+        compared += whole.lines;
+        // A timeframe no row runs on is not read.
+        assert!(scan_with_native(&rows, &recent, TfId::H4, &hours, now).short_history);
+    }
+    assert!(compared >= 4, "only {compared} lines to compare");
+}
+
+/// A bucket the 5-minute rows make is theirs, and nothing is added after their newest bar or before
+/// the row's look-back.
+///
+/// Sixteen hours at 3.4 with native candles that disagree: one inside them closing at 3.55 — the
+/// 3.5 line would show a break — and one of the newest, lagging hour, stored while it was forming.
+/// Neither changes the answer. A market with no 5-minute rows stays short of history whatever the
+/// native candles say, and so does a row whose missing bars exist only months back.
+///
+/// Breakage: the native candle put over the 5-minute rows, a stale forming candle read as a closed
+/// bar, or bars of another season counted as this row's history.
+#[test]
+fn native_candles_never_replace_the_5_minute_rows() {
+    let rows = [round_row(0, TfId::H1, EventMarks::default())];
+    let hour = |h: usize, price: f32| ChartCandle {
+        t_open_ms: MONDAY_2024_01_01_MS + h as f64 * HOUR_MS,
+        ..bar(0, price, price, price, price)
+    };
+    let mut bars = hourly(&[3.4; 16]);
+    bars.truncate(16 * 12 - 1);
+    let now = MONDAY_2024_01_01_MS + 16.0 * HOUR_MS + MIN_MS;
+    let plain = scan(&rows, &bars, now);
+    assert_eq!((plain.best, plain.lines), (None, 1));
+    let native = [hour(14, 3.55), hour(15, 3.55)];
+    let r = scan_with_native(&rows, &bars, TfId::H1, &native, now);
+    assert_eq!(answer(&r), answer(&plain));
+
+    let alone = scan_with_native(&rows, &[], TfId::H1, &native, now);
+    assert!(alone.short_history);
+
+    let swing = [ScanRow {
+        params: DetectorParams::Swing(SwingParams {
+            lookback_bars: 40,
+            ..SwingParams::default()
+        }),
+        ..rows[0]
+    }];
+    let season_ago: Vec<ChartCandle> = (0..100)
+        .map(|h| ChartCandle {
+            t_open_ms: MONDAY_2024_01_01_MS - (2_000.0 - h as f64) * HOUR_MS,
+            ..hour(0, 3.4)
+        })
+        .collect();
+    let r = scan_with_native(&swing, &bars, TfId::H1, &season_ago, now);
+    assert!(r.short_history);
+}
+
+/// Thirty hours of 5-minute rows ending at 22:00 hold no whole UTC day, and at 22:00 the day before
+/// is the newest closed one: a daily row reads it, and the days before it, from the exchange's daily
+/// candles. Today's, stored while it forms, is not one of them.
+///
+/// By hand: the closed days are at 3.4, so the 3.5 line is unbroken; the forming day's candle closes
+/// at 3.55, and read as a closed one it would be a breakout.
+///
+/// Breakage: a daily row short of history for a third of the day although the candles are there, or
+/// the forming day read as closed.
+#[test]
+fn daily_candles_serve_a_base_without_a_whole_day() {
+    let day = |d: f64, price: f32| ChartCandle {
+        t_open_ms: MONDAY_2024_01_01_MS + d * 24.0 * HOUR_MS,
+        ..bar(0, price, price, price, price)
+    };
+    // From 16:00 on the second day to 22:00 on the third.
+    let rows_5m = hourly(&[3.4; 70]).split_off(40 * 12);
+    let now = MONDAY_2024_01_01_MS + 70.0 * HOUR_MS;
+    let rows = [round_row(0, TfId::D1, EventMarks::default())];
+    assert!(scan(&rows, &rows_5m, now).short_history);
+    let days = [day(0.0, 3.4), day(1.0, 3.4), day(2.0, 3.55)];
+    let r = scan_with_native(&rows, &rows_5m, TfId::D1, &days, now);
+    assert_eq!((r.rows_scanned, r.lines, r.best), (1, 1, None), "{r:?}");
 }
