@@ -629,14 +629,19 @@ fn book(
 
 /// The tracked child bounds precede scrolling. Check the current offset at press time so
 /// a sliver of depth without its full identity and amount can never authorize an order.
-fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels) -> bool {
+fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels, scale: f32) -> bool {
     let viewport = scroll.bounds();
     let Some(book) = scroll.bounds_for_item(index) else {
         return false;
     };
     let left = book.origin.x + scroll.offset().x;
     let right = left + book.size.width;
-    left >= viewport.origin.x && right <= viewport.right() && x >= left && x < right
+    // Equal device edges need not survive a content-space addition bit for bit.
+    let device = |x: Pixels| (f32::from(x) * scale).round();
+    device(left) >= device(viewport.left())
+        && device(right) <= device(viewport.right())
+        && x >= left
+        && x < right
 }
 
 /// Use the actual Settings captions so the path follows renamed controls in every locale.
@@ -707,6 +712,7 @@ pub(super) fn books(
                 .map(|column| column_width(column, model.size, cx))
                 .collect(),
             width,
+            window.scale_factor(),
             scroll,
         );
         let wheel = scroll.clone();
@@ -727,7 +733,7 @@ pub(super) fn books(
                     detached,
                     model,
                     move |binding, event, window, cx| {
-                        if visible_book(&scroll, index, event.position.x) {
+                        if visible_book(&scroll, index, event.position.x, window.scale_factor()) {
                             press(binding, event, window, cx);
                         }
                     },

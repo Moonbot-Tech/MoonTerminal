@@ -195,9 +195,9 @@ impl ExchangeBooksPanel {
             });
         }
         if header_changed {
-            let header = Header::measure(&self.model, self.width, self.dock.is_none(), cx);
             self.menu.update(cx, |menu, cx| {
-                menu.tip = header.tip;
+                menu.pair.clone_from(&self.model.pair);
+                menu.size = self.model.size;
                 cx.notify();
             });
             self.refresh_toolbar(cx);

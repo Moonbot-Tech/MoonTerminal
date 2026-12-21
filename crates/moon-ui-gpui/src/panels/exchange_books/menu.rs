@@ -28,7 +28,8 @@ enum Stop {
 pub(super) struct Menu {
     pub list: Chooser,
     pub failed: bool,
-    pub tip: String,
+    pub pair: String,
+    pub size: Option<f64>,
     gear: FocusHandle,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -141,7 +142,8 @@ impl Menu {
         Self {
             list: Chooser::default(),
             failed: false,
-            tip: String::new(),
+            pair: String::new(),
+            size: None,
             gear: cx.focus_handle().tab_stop(true),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -388,8 +390,9 @@ impl Render for Menu {
         let open = self.keys.is_some();
         let p = MoonPalette::active(cx);
         let mut tip = t!("books.venues.gear").to_string();
-        if !self.tip.is_empty() {
-            tip.push_str(&format!(" · {}", self.tip));
+        if !self.pair.is_empty() {
+            let amount = t!("exchange_books.order", size = view::order_size(self.size));
+            tip.push_str(&format!(" · {} · {amount}", self.pair));
         }
         let trigger = div()
             .id("book-gear-focus")
