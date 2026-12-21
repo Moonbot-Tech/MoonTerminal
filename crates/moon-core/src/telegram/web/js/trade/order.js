@@ -48,6 +48,7 @@ const REFUSAL_KEYS = {
 
 /** The line a refused or unclear write leaves over the chart. */
 function tradeRefusal(res, minimum) {
+    if ([401, 403, 503, 504].includes(res.status)) return res.error;
     if (commandUnresolved(res)) return tr("mini_cmd_unknown");
     var d = res.data || {};
     if (d.error === "refused" && typeof d.refusal === "string" && Object.prototype.hasOwnProperty.call(REFUSAL_KEYS, d.refusal)) {
@@ -101,23 +102,24 @@ function writeSource(target) {
 }
 
 /** A receipt outside its chart must identify the original market and core. */
-function outcome(source, line, tone) {
+function outcome(source, line, tone, context) {
     orderView.closeDrawer();
-    tradeSay(function () {
+    return tradeSay(function () {
         return current === "chart" && chartActive === source.key ? line : source.label + " · " + line;
-    }, tone);
+    }, tone, context);
 }
 
 /** Show a write's outcome and read again without changing the host's receipt. */
-function tradeDone(res, source) {
+function tradeDone(res, source, context) {
     tradeBusy = false;
     orderView.paintBusy();
     if (res.ok && res.data && res.data.ok === true) {
         haptic("success");
-        outcome(source, tradeSentLine(res.data), "pos");
+        outcome(source, tradeSentLine(res.data), "pos", context);
     } else {
         haptic("error");
-        outcome(source, tradeRefusal(res, source.minimum), "neg");
+        if (commandUnresolved(res)) context = { ...context, ...waitForOrders(source.key) };
+        outcome(source, tradeRefusal(res, source.minimum), "neg", context);
     }
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -172,6 +174,12 @@ export function marketChecking() {
     });
 }
 
+/** Only this market or the full orders snapshot can settle an unknown trading result. */
+function waitForOrders(key) {
+    return { until: (pane, data) => (pane === "orders" && Array.isArray(data.orders))
+        || (pane === "market" && key === data.core + "|" + data.market) };
+}
+
 /** Keep the same source through every check of the write's intent. */
 function startIntentCheck(source, intent) {
     var check = { source: source, key: source.key, intent: intent, started: Date.now(), timer: null, deadline: null };
@@ -181,7 +189,7 @@ function startIntentCheck(source, intent) {
     // The last word even if the checks themselves never come back.
     check.deadline = setTimeout(function () { endIntentCheck(check, tr("mini_trade_unknown_check"), false); }, INTENT_WAIT_MS);
     // The active chart already displays a persistent checking status.
-    if (current !== "chart" || !marketChecking()) outcome(source, tr("mini_trade_checking"), "warn");
+    if (current !== "chart" || !marketChecking()) check.dismiss = outcome(source, tr("mini_trade_checking"), "warn", waitForOrders(source.key));
     orderView.paintPanel();
 }
 
@@ -218,7 +226,8 @@ function endIntentCheck(check, line, ok) {
     delete tradeChecks[check.key];
     if (ok) haptic("success");
     else haptic("error");
-    outcome(check.source, line, ok ? "pos" : "neg");
+    if (check.dismiss) check.dismiss();
+    outcome(check.source, line, ok ? "pos" : "neg", line === tr("mini_trade_unknown_check") ? waitForOrders(check.key) : null);
     orderView.paintPanel();
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();

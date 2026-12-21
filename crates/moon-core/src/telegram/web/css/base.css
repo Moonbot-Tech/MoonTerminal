@@ -53,32 +53,38 @@ button {
     position: sticky;
     top: 0;
     z-index: 6;
-    background: var(--page);
-    padding: calc(var(--sp-3) + var(--inset-top)) calc(var(--sp-4) + var(--inset-right)) var(--sp-2) calc(var(--sp-4) + var(--inset-left));
+    background: var(--shell-panel);
+    box-shadow: inset 0 -1px var(--shell-line);
+    padding: var(--inset-top) var(--inset-right) 0 calc(var(--sp-3-5) + var(--inset-left));
 }
 
 .app-header-row {
     display: flex;
     align-items: center;
-    flex-wrap: nowrap;
-    gap: var(--sp-2);
-    min-width: 0;
+    min-height: var(--tap);
 }
 
-.app-header h1 {
-    /* Keep both actions on the right, even before a tab has an update time. */
-    margin: 0 auto 0 0;
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--fs-title);
+#app-more {
+    margin-left: auto;
+    min-height: var(--tap);
+    min-width: var(--tap);
+    padding-inline: var(--sp-3-5);
+    border-left: 1px solid var(--shell-line);
+    font-size: var(--fs-caption);
     font-weight: 600;
-    line-height: 1.3;
+    color: var(--shell-text);
 }
 
-.updated,
+#app-more:is(.active, [aria-expanded="true"]) {
+    color: var(--shell-link);
+    background-color: color-mix(in srgb, var(--shell-link) 14%, transparent);
+}
+
+button:enabled:active {
+    background-image: linear-gradient(var(--press), var(--press));
+    --press: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
 .summary,
 .loading-label,
 .sub,
@@ -87,7 +93,6 @@ button {
     color: var(--hint);
 }
 
-.updated,
 .summary,
 .loading-label,
 .card-title,
@@ -97,40 +102,47 @@ button {
 }
 
 .updated {
-    margin: 0;
-    white-space: nowrap;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-}
-
-#app-updated {
-    flex: 1 1 0;
+    flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1-5);
+    margin: 0;
+    font-size: var(--fs-small);
+    color: var(--shell-muted);
+}
+
+.updated::before {
+    content: "";
+    flex: none;
+    width: var(--sp-2);
+    height: var(--sp-2);
+    border-radius: 50%;
+    background: var(--pill-on);
+}
+
+.updated b {
+    color: var(--shell-text);
+    font-weight: 500;
     white-space: nowrap;
 }
 
-.app-header .icon-btn[hidden],
+.updated.manual::before { background: var(--shell-muted); }
+.updated.manual b { color: var(--shell-muted); }
+.updated.failed, .updated.overdue b, .updated.overdue:not(.refreshing) { color: var(--shell-danger); }
+.updated.overdue::before { background: var(--shell-danger); }
+.updated.none::before, .updated.failed::before {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.updated.loading::before, .updated.refreshing::before { background: var(--shell-link); }
+.updated.refreshing { color: var(--shell-muted); }
+.updated.refreshing::before { box-shadow: 0 0 0 3px var(--tint); }
+
 #app-fullscreen[data-fullscreen] .enter-fullscreen,
 #app-fullscreen:not([data-fullscreen]) .exit-fullscreen {
     display: none;
-}
-
-/* Tint the gear while Settings is open. */
-.icon-btn.hdr-tab {
-    margin: calc(-1 * var(--sp-3)) 0;
-    color: var(--hint);
-    border-radius: 999px;
-}
-
-.icon-btn.hdr-tab.active {
-    color: var(--accent);
-    background: var(--tint);
-}
-
-.updated.updated-stale {
-    color: var(--danger);
 }
 
 .num {
@@ -139,15 +151,15 @@ button {
 }
 
 .startup {
-    margin: calc(24 * var(--px)) var(--sp-4);
-    padding-left: var(--inset-left);
-    padding-right: var(--inset-right);
-    text-align: center;
-    color: var(--hint);
+    padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+    color: var(--shell-muted);
+    background: var(--shell-bg);
+    min-height: var(--tg-viewport-stable-height, 100vh);
 }
 
-.startup p {
-    margin: 0 0 var(--sp-3);
+.startup > p {
+    margin: var(--sp-4-5) var(--sp-4) 0;
+    font-size: var(--fs-caption);
 }
 
 button:focus-visible,

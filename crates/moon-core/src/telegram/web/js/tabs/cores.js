@@ -18,7 +18,7 @@ import { balanceRevealed, eyeIcon, paintFigure, setBalanceRevealed } from "../ui
 import { emptyState } from "../ui/state.js";
 import { onOffPill } from "../ui/toggle.js";
 import { commandBusy, runCommand } from "./commands.js";
-import { refreshAction, restoreScroll, sections, syncBackButton } from "./shell.js";
+import { restoreScroll, sections, syncBackButton } from "./shell.js";
 
 // Which core ids have their coin list open. Survives a repaint; not persisted.
 const coinsOpen = {};
@@ -307,13 +307,14 @@ function paintCores() {
     }
     if (!cores.length) {
         coresTodayPending = false;
-        host.appendChild(emptyState(tr("mini_empty_cores"), refreshAction()));
+        host.appendChild(emptyState(tr("mini_empty_cores")));
         restoreScroll(y);
         return;
     }
     coresTodayPending = false;
     ensureCoresToday();
-    host.appendChild(coresHero(data));
+    var summary = host.appendChild(el("div", "pane-summary"));
+    summary.appendChild(coresHero(data));
     var strip = el("div", "stat-strip");
     strip.setAttribute("role", "group");
     strip.setAttribute(
@@ -325,7 +326,7 @@ function paintCores() {
     if (problems > 0) {
         strip.appendChild(el("span", "neg", tr("mini_cores_problems").replace("{n}", String(problems))));
     }
-    host.appendChild(strip);
+    summary.appendChild(strip);
     if (data.can_control) host.appendChild(massActions(cores));
     // Exchange groups start folded; the header summary says how many cores are online.
     ensureCollapse("cores", cores, null);

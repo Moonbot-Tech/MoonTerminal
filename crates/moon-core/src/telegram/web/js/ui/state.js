@@ -1,20 +1,20 @@
 // Pane states: loading skeleton, error, stale bar and empty state.
 //
 // Owns: what «Retry» runs (setRetry).
-// Exports: skeleton, showLoading, showError, sameError, showStale, clearStale, emptyState,
+// Exports: skeleton, showLoading, showError, showStale, clearStale, emptyState,
 //   setRetry.
 // Must not: decide when a state shows: the shell does.
 
 import { clear, el, svgEl } from "../core/dom.js";
 import { tr } from "../core/i18n.js";
-import { button } from "./button.js";
+import { button, chartIcon } from "./button.js";
 
 const paneStatus = document.getElementById("pane-status");
 
 // One generic skeleton for every tab: a hero bar and five rows.
 export function skeleton(host) {
     host.appendChild(el("p", "sr-only", tr("mini_loading")));
-    var card = el("div", "card");
+    var card = el("div", "skeleton");
     card.setAttribute("aria-hidden", "true");
     card.appendChild(el("div", "skel skel-hero"));
     var widths = ["72%", "48%", "64%", "40%", "56%"];
@@ -43,38 +43,54 @@ export function setRetry(run) {
     retryAction = run;
 }
 
-function retryButton(className) {
-    return button(className, tr("mini_retry"), retryAction);
-}
-
+/** Remove the previous pane's warning before mounting a new pane. */
 export function clearStale() {
-    if (paneStatus) clear(paneStatus);
+    clear(paneStatus);
 }
 
-export function showStale(message, allowRetry) {
-    if (!paneStatus) return;
-    clear(paneStatus);
+/** Keep the same Retry button across failed polls so a press in progress survives. */
+export function showStale(res, auto, held) {
+    var note = held ? tr("mini_stale_hold") : auto ? tr("mini_stale_auto") : "";
+    var retry = res.retry && !held;
+    var tag = JSON.stringify([res.error, note, retry]);
+    if (paneStatus.firstChild && paneStatus.firstChild.dataset.tag === tag) return;
+    clearStale();
     var bar = el("div", "stale-bar");
-    var text = tr("mini_stale_data");
-    var line = el("span", "stale-text", text);
-    if (message) line.appendChild(el("span", "stale-reason", message));
-    bar.appendChild(line);
-    if (allowRetry) bar.appendChild(retryButton(""));
+    bar.dataset.tag = tag;
+    var line = bar.appendChild(el("div", "stale-text", tr("mini_stale_short")));
+    line.appendChild(el("span", "stale-reason", res.error));
+    if (note) line.appendChild(el("span", "stale-reason", note));
+    if (retry) bar.appendChild(button("", tr("mini_retry"), retryAction));
     paneStatus.appendChild(bar);
 }
 
-export function showError(host, message, allowRetry) {
-    clear(host);
-    var box = el("div", "error");
-    box.appendChild(el("p", "", message || tr("mini_error_read")));
-    if (allowRetry) box.appendChild(retryButton("retry"));
-    host.appendChild(box);
+/** Session checks explain a failed connection without guessing why the host is unreachable. */
+function problem(res, startup) {
+    switch (res.kind) {
+    case "expired": return ["clock", "mini_error_expired", "mini_error_reopen"];
+    case "denied": return ["lock", "mini_error_denied", "mini_error_pair"];
+    case "busy": return ["gauge", "mini_error_busy_title", "mini_error_later"];
+    case "timeout": return ["hourglass", "mini_error_timeout", "mini_error_later"];
+    default:
+        if (startup) return ["noLink", "mini_shell_check_failed", "mini_shell_check_failed_note"];
+        if (res.kind === "unreadable") return ["noLink", "mini_error_unreadable", "mini_error_unreadable_note"];
+        return ["noLink", "mini_error_noreply", res.kind === "noreply" ? "mini_error_noreply_note" : "mini_error_read"];
+    }
 }
 
-/** True when `host` already shows the error box with `message`. */
-export function sameError(host, message) {
-    var box = host && host.querySelector(".error > p");
-    return !!box && box.textContent === (message || tr("mini_error_read"));
+/** Show the same panel at boot and in a pane, with a retry only for recoverable failures. */
+export function showError(host, res, auto, restart) {
+    var [icon, title, note] = problem(res, !!restart);
+    var tag = JSON.stringify([title, note, auto, res.retry]);
+    if (host.firstChild && host.firstChild.dataset && host.firstChild.dataset.tag === tag) return;
+    clear(host);
+    var box = host.appendChild(el("div", "error"));
+    box.dataset.tag = tag;
+    box.appendChild(chartIcon(icon));
+    box.appendChild(el("h3", "", tr(title)));
+    box.appendChild(el("p", "", tr(note)));
+    if (auto) box.appendChild(el("p", "auto-note", tr("mini_error_auto_note")));
+    if (res.retry) box.appendChild(button("retry", tr("mini_retry"), restart || retryAction));
 }
 
 // An optional action ({label, run}) gives the empty pane a way forward.

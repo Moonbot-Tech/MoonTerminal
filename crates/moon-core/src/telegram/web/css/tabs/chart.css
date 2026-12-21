@@ -19,7 +19,7 @@ body:has(.chart-screen:not([hidden])) {
     }
 }
 
-body:has(.chart-screen:not([hidden])) .app-header {
+body:has(.chart-screen:not([hidden])) .cstack {
     position: fixed;
     inset: calc(var(--inset-top) + 4 * var(--chart-tap)) auto auto var(--inset-left);
     width: var(--chart-plot-width, calc(100% - var(--inset-left) - var(--inset-right)));
@@ -29,28 +29,28 @@ body:has(.chart-screen:not([hidden])) .app-header {
     z-index: 3;
 }
 
-body:has(.chart-screen.watch-only:not(.rows-aside, [hidden])) .app-header {
+body:has(.chart-screen.watch-only:not(.rows-aside, [hidden])) .cstack {
     top: calc(var(--inset-top) + 2 * var(--chart-tap));
 }
 
-body:has(.chart-screen.rows-aside:not([hidden])) .app-header {
+body:has(.chart-screen.rows-aside:not([hidden])) .cstack {
     top: calc(var(--inset-top) + var(--chart-tap));
     left: calc(var(--inset-left) + var(--chart-side));
 }
 
-body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty) {
+body:has(.chart-screen:not([hidden])) .cstack .cmd-status:not(:empty) {
     width: fit-content;
     color: var(--ink);
     overflow-wrap: anywhere;
 }
 
-body:has(.chart-screen:not([hidden])) #fullscreen-status:not(:empty) {
+body:has(.chart-screen:not([hidden])) .cstack #fullscreen-status:not(:empty) {
     color: var(--neg);
     border-color: currentColor;
 }
 
 /* A short landscape plot must fit a window failure, a market warning and the order captions. */
-body:has(.chart-screen.rows-aside:not([hidden])) .cmd-status:not(:empty),
+body:has(.chart-screen.rows-aside:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty),
 .rows-aside .chart-notes .trade-note:is(.trade-unavailable, .neg) {
     font-size: var(--fs-micro);
     line-height: 1.15;
@@ -59,17 +59,17 @@ body:has(.chart-screen.rows-aside:not([hidden])) .cmd-status:not(:empty),
 
 /* Permanent market failures stack below window feedback. The waiting hint resumes after it. */
 body:has(.cmd-status:not(:empty)) .chart-notes-list:has(.trade-unavailable, .trade-note.neg):not(:has(.trade-checking)) {
-    padding-top: var(--header-h, 0px);
+    padding-top: var(--feedback-h, 0px);
 }
 
 /* A delayed window reply must yield to the price under the finger and the entire receipt. */
 body:has(.chart-screen:not([hidden]) :is(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking,
-    .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))) .app-header,
-body:has(.chart-screen:not([hidden])):has(#sheet:not([hidden]) .chart-more-grid) .app-header,
+    .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))):not(:has(#sheet:not([hidden]))) .cstack,
+body:has(.chart-screen:not([hidden])):has(#sheet:not([hidden]) .chart-more-grid) #fullscreen-status,
 body:has(.chart-screen:not([hidden])):has(.cmd-status:not(:empty)) .trade-stage :is(.trade-note[title], .coin-watch-note),
 .trade-stage:has(.chart-wrap[data-preview]:not([data-preview=""]), .trade-sending:not([hidden]), .trade-toast:not([hidden])) .coin-drawer,
 body:has(.chart-screen:not([hidden])) .app-header-row,
-body:has(.chart-screen:not([hidden])) .nav-label,
+body:has(.chart-screen:not([hidden])) .app-header,
 .chart-screen .coin-view > .sheet-head,
 .chart-screen .chart-follow,
 .chart-screen .chart-spacer,
@@ -100,6 +100,7 @@ body:has(.chart-screen:not([hidden])) #app-nav button {
 
 body:has(.chart-screen:not([hidden])) #app-nav .nav-icon {
     background: transparent;
+    height: var(--fs-stat);
 }
 
 body:has(.chart-screen:not([hidden])) #app-nav svg {
@@ -462,7 +463,6 @@ section.chart-screen:not([hidden]) {
     overflow-wrap: anywhere;
 }
 
-body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
 .chart-notes .trade-note, .trade-toast {
     padding: var(--sp-1-25) var(--sp-2-5);
     border: 1px solid var(--line);

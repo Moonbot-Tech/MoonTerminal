@@ -411,12 +411,16 @@ function searchReply(raw) {
 
 const settle = (page) => page.waitForTimeout(350);
 const nav = async (page, tab) => {
-    if (tab === "settings" && await page.isVisible(".chart-more")) {
-        await chartShortcut(page, "settings");
+    if (tab === "settings") {
+        if (await page.isVisible(".chart-more")) await chartShortcut(page, "settings");
+        else {
+            if (!await page.isVisible('#sheet [data-shortcut="settings"]')) await page.click("#app-more");
+            await page.click('#sheet [data-shortcut="settings"]');
+        }
         await settle(page);
         return;
     }
-    await page.click(`#app-nav button[data-tab="${tab}"], .app-header button[data-tab="${tab}"]`);
+    await page.click(`#app-nav button[data-tab="${tab}"]`);
     await settle(page);
 };
 /** Enter the notification category so legacy form checks still test the same controls. */
@@ -435,10 +439,15 @@ const openFirstGroup = async (page, tab) => {
 async function assertNav(page) {
     const state = await page.evaluate(() => {
         const buttons = [...document.querySelectorAll("#app-nav button")];
-        const header = [...document.querySelectorAll(".app-header button[data-tab]")];
+        const header = [...document.querySelectorAll(".app-header button")];
+        const keys = ["report", "trades", "cores", "detects", "strategies", "chart"];
         return {
             tabs: buttons.map((node) => node.getAttribute("data-tab")),
-            header: header.map((node) => node.getAttribute("data-tab")),
+            header: header.map((node) => node.id),
+            labels: buttons.every((node, i) => {
+                const text = window.telegramLabels["mini_tab_" + keys[i]];
+                return text && node.querySelector(".nav-label").textContent === text && node.getAttribute("aria-label") === text;
+            }),
             stray: !!document.querySelector('[data-tab="balances"]'),
             startup: !document.getElementById("startup").hidden,
             hidden: document.getElementById("app-nav").hidden,
@@ -446,9 +455,9 @@ async function assertNav(page) {
         };
     });
     const wanted = "report,deals,cores,detects,strategies,chart";
-    if (state.tabs.join(",") !== wanted || state.header.join(",") !== "settings" || state.stray
+    if (state.tabs.join(",") !== wanted || state.header.join(",") !== "app-more" || !state.labels || state.stray
         || state.startup !== state.hidden || (!state.hidden && !state.home)) {
-        throw new Error(`expected ${wanted} after startup, Settings in header, no balances: ${JSON.stringify(state)}`);
+        throw new Error(`expected labelled ${wanted} after startup, More in header, no balances: ${JSON.stringify(state)}`);
     }
 }
 
@@ -1344,7 +1353,7 @@ async function assertNoOverlays(page) {
             ...(d.times || []).map((b) => ["time", onPage(b)])];
         const rect = (n) => { const r = n.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
         const shown = (n) => !n.hidden && !!n.offsetParent && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0;
-        const notes = [...document.querySelectorAll(".chart-notes > :not(.chart-notes-list), .chart-notes-list > *, .trade-stage .coin-watch-note, .trade-stage .chart-provenance, .app-header .cmd-status:not(:empty)")].filter(shown).map((n) => [`note .${n.className.split(" ").join(".")}`, rect(n)]);
+        const notes = [...document.querySelectorAll(".chart-notes > :not(.chart-notes-list), .chart-notes-list > *, .trade-stage .coin-watch-note, .trade-stage .chart-provenance, .cstack .cmd-status:not(:empty)")].filter(shown).map((n) => [`note .${n.className.split(" ").join(".")}`, rect(n)]);
         const buttons = [...document.querySelectorAll("#coin-view .trade-btn, #coin-view .plot-live")].filter(shown).map((n) => [`button ${n.getAttribute("data-trade") || n.className}`, rect(n)]);
         const hit = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
         const out = [];
@@ -1610,7 +1619,7 @@ const TRADE_SCREENS = [
         if (sides.join(",") !== "false,false,true,false,false,true") throw new Error(`spot without a position shows Buy and Take alone: ${sides}`);
         await assertChartPans(p);
     } },
-    // Both header actions keep the same hit area and stay right-aligned before the first read.
+    // More stays in place across reads, and Back returns to the exact Deals segment.
     { name: "header-icons", run: async (p) => {
         const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
         const w = p.viewportSize().width;
@@ -1618,25 +1627,30 @@ const TRADE_SCREENS = [
             const box = await p.locator(".app-header").boundingBox();
             await p.screenshot({ path: path.join(SHOTS_OUT, `header-${name}-${w}-${theme}.png`), clip: { x: box.x, y: box.y, width: box.width, height: box.height } });
         };
-        const gear = await p.evaluate(() => {
-            const b = document.querySelector('.app-header [data-tab="settings"]');
+        const more = await p.evaluate(() => {
+            const b = document.querySelector("#app-more");
             const r = b.getBoundingClientRect();
-            const full = document.getElementById("app-fullscreen");
-            const ref = full.getBoundingClientRect();
-            if (ref.left < r.right || ref.right > innerWidth || !full.contains(document.elementFromPoint(ref.x + ref.width / 2, ref.y + ref.height / 2)))
-                throw new Error("the fullscreen target must fit beside Settings");
+            if (r.right > innerWidth || !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)))
+                throw new Error("More must be reachable");
             const age = document.getElementById("app-updated");
             age.hidden = true;
             const shift = b.getBoundingClientRect().right - r.right;
             age.hidden = false;
-            return { label: b.getAttribute("aria-label"), shift, w: r.width, h: r.height, refW: ref.width, refH: ref.height };
+            return { label: b.textContent, shift, w: r.width, h: r.height };
         });
-        if (!gear.label || Math.abs(gear.shift) > 0.5 || Math.abs(gear.w - gear.refW) > 0.5 || Math.abs(gear.h - gear.refH) > 0.5) {
-            throw new Error(`Settings must keep its label, position and fullscreen-sized hit area: ${JSON.stringify(gear)}`);
+        if (!more.label || Math.abs(more.shift) > 0.5 || more.w < 44 || more.h < 44) {
+            throw new Error(`More must keep its label, position and hit area: ${JSON.stringify(more)}`);
         }
         await crop("plain");
+        await nav(p, "deals");
+        await p.click('[data-seg="orders"]');
         await nav(p, "settings");
+        await p.waitForSelector(".settings-category");
         await crop("settings-on");
+        if (await p.locator("#app-nav .active").count() || !await p.evaluate(() => window.Telegram.WebApp.BackButton.isVisible))
+            throw new Error("Settings must offer Back and select no tab");
+        await p.evaluate(() => window.previewBack());
+        await checkDealsSelection(p, "orders");
     } },
     // The Chart tab on a host with the live channel: the tape streams over the socket.
     { name: "live-chart", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27, stream: true })), before: async (p) => { p.liveHost = await liveHost(p); }, run: async (p) => {
@@ -1933,7 +1947,7 @@ const TRADE_SCREENS = [
         await assertChartZoomKeepsLive(p);
         await assertChartDragLive(p);
     } },
-].map((screen) => ({ ...screen, viewports: screen.viewports || TRADE_VIEWPORTS }));
+].map((screen) => screen.name === "header-icons" ? screen : { ...screen, viewports: screen.viewports || TRADE_VIEWPORTS });
 
 /**
  * Wheel and pinch on a live chart, each measured inside one task so no poll or glide moves the
@@ -2948,7 +2962,202 @@ const HISTORY_SCREENS = [
 ].map((screen) => ({ ...screen, viewports: CHART_VIEWPORTS }));
 
 // Each screen starts from a fresh page; `api` overrides replace fixture routes.
+/** Exercise the shared shell against the served module graph, including late replies and reads. */
+async function shellFrames(p, t) {
+    const { width, height } = p.viewportSize();
+    const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
+    const shot = async (name) => {
+        await settle(p);
+        const bad = await p.evaluate(() => {
+            const issues = [];
+            for (const b of document.querySelectorAll('#app-nav button, #app-more, #sheet .sheet-close, #sheet .chart-shortcut, #sheet .chart-chip, #app-fullscreen, .stale-bar button, .error button, .order-actions button')) {
+                const r = b.getBoundingClientRect();
+                if (r.width && (r.width < 44 || r.height < 44 || r.left < 0 || r.right > innerWidth + 1 || b.scrollWidth > b.clientWidth + 1))
+                    issues.push(b.outerHTML.slice(0, 100));
+            }
+            for (const label of document.querySelectorAll(".nav-label")) {
+                if (!label.clientWidth || label.scrollWidth > label.clientWidth) issues.push(label.textContent);
+            }
+            return issues;
+        });
+        if (bad.length) throw new Error(name + " undersized or clipped " + bad);
+        await p.screenshot({ path: path.join(SHOTS_OUT, `shell-${name}-${width}x${height}-${theme}.png`) });
+    };
+    await p.waitForSelector("#report-body .hero");
+    await shot("report");
+    await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).paintPull(72), ASSET_BASE);
+    await shot("pull");
+    await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).paintPull(null), ASSET_BASE);
+    await p.click('[data-period="month"]');
+    await p.waitForSelector(".day-table");
+    await p.click("#app-more");
+    const clock = await p.textContent(".chart-updated");
+    if (!clock.includes(t.mini_period_month) || !clock.includes(await p.getAttribute("#app-updated", "title")))
+        throw new Error("More must use the active period’s clock");
+    await shot("more");
+    await p.click("#app-fullscreen");
+    await shot("pending");
+    await p.evaluate(() => window.previewScreen.fail("FAILED"));
+    await shot("fullscreen-error");
+    await p.keyboard.press("Escape");
+    await p.evaluate(async (base) => {
+        const { showCmdLine } = await import(base + "/js/ui/cmd-line.js");
+        showCmdLine(window.telegramLabels.mini_cmd_sent, "pos");
+    }, ASSET_BASE);
+    await shot("stack");
+    await nav(p, "settings");
+    await p.waitForSelector(".settings-category");
+    await p.clock.fastForward(181000);
+    if (!await p.isVisible(".updated.manual:not(.overdue) b")) throw new Error("Settings must stay neutral");
+    await shot("settings");
+    await p.route("**/api/notify", route => route.fulfill({ status: 500, json: {} }));
+    await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+    await p.waitForSelector(".stale-bar button");
+    await shot("manual");
+    await p.click('[data-settings-category="notifications"]');
+    await p.click('[data-settings-card="trades"] [data-settings="card-on"]');
+    if (await p.isVisible(".stale-bar button") || !(await p.innerText(".stale-bar")).includes(t.mini_stale_hold))
+        throw new Error("Draft must hold the stale retry");
+    await shot("draft");
+    await p.evaluate(() => { window.previewBack(); window.previewBack(); });
+    await p.waitForSelector("#report-period .active[data-period=month]");
+    await p.route("**/api/report", route => route.abort());
+    await p.clock.fastForward(46000);
+    await p.waitForSelector(".stale-bar button");
+    const stale = await p.innerText(".stale-bar");
+    if (!stale.includes(t.mini_error_noreply_note) || !stale.includes(t.mini_stale_auto) || !await p.isVisible(".updated.overdue"))
+        throw new Error("A stale report needs its age, neutral reason and retry: " + stale);
+    await shot("stale");
+    await p.unroute("**/api/report");
+    await p.click(".stale-bar button");
+    await p.waitForSelector(".stale-bar", { state: "detached" });
+    await p.route("**/api/detects", route => route.abort());
+    await nav(p, "detects");
+    await p.waitForSelector(".error .auto-note");
+    await shot("feed-error");
+    await p.click("#app-more");
+    if (await p.textContent(".chart-updated") !== t.mini_more_no_read) throw new Error("Clock leaked across tabs");
+    await shot("no-read");
+    await p.keyboard.press("Escape");
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    await openFirstGroup(p, "orders");
+    await p.click(".order-row .chev");
+    await p.waitForSelector(".chart-actions .cmd-cancel");
+    await shot("sheet");
+    // Delay the next complete snapshot. The lost reply must outlive unrelated reads and timers.
+    let abortCancel;
+    await p.route("**/api/order/cancel", route => { abortCancel = () => route.abort(); });
+    await p.route("**/api/orders", route => route.fulfill({ status: 500, json: {} }));
+    await p.click(".chart-actions .cmd-cancel");
+    await p.waitForSelector(".sheet-outcomes .pending");
+    await shot("sending");
+    await abortCancel();
+    await p.waitForSelector(".sheet-outcomes .neg");
+    await p.clock.fastForward(6000);
+    if (!(await p.textContent(".sheet-outcomes")).includes(t.mini_cmd_unknown)) throw new Error("unknown expired early");
+    await shot("unknown");
+    await p.keyboard.press("Escape");
+    await p.unroute("**/api/orders");
+    await nav(p, "cores");
+    await openFirstGroup(p, "cores");
+    await nav(p, "report");
+    if (await p.evaluate(() => window.Telegram.WebApp.BackButton.isVisible)) throw new Error("A hidden group owns Back");
+    await p.click("#app-more");
+    if (!(await p.textContent("#cmd-status")).includes(t.mini_cmd_cancel_order)) throw new Error("lost original target");
+    await shot("late");
+    await p.keyboard.press("Escape");
+    await nav(p, "deals");
+    await p.waitForSelector("#cmd-status:empty", { state: "attached" });
+    await p.route("**/api/orders", route => route.fulfill({ status: 401, json: {} }));
+    await p.clock.fastForward(3000);
+    await p.waitForSelector("section:not([hidden]) .error h3");
+    if (await p.isVisible("section:not([hidden]) .error button") || await p.getAttribute("#app-updated", "title") ||
+        await p.locator(".pane-summary:visible").count() || await p.textContent("section:not([hidden]) .error h3") !== t.mini_error_expired)
+        throw new Error("An expired session must lose its data, retry and clock");
+    await shot("expired");
+    if (width > height && height <= 540) {
+        const rail = await p.locator("#app-nav").boundingBox();
+        if (rail.width !== 176 || rail.height < 88 || rail.height > 112) throw new Error("wrong landscape rail");
+    }
+}
+
+/** Verify localized host reasons and scope arithmetic against independent cases. */
+async function shellOutcomes(page) {
+    await page.evaluate(async base => {
+        const { failure } = await import(base + "/js/core/api.js");
+        const { commandResult, orderNotice } = await import(base + "/js/tabs/outcomes.js");
+        const { reportRead } = await import(base + "/js/ui/cmd-line.js");
+        const t = window.telegramLabels;
+        for (const [status, error, expected] of [
+            [0, "", t.mini_error_noreply_note], [401, "", t.mini_error_stale_session],
+            [403, "", t.mini_shell_denied], [503, "busy", t.mini_error_busy],
+            [503, "unavailable", t.mini_cmd_failed], [503, "", t.mini_error_timeout], [504, "busy", t.mini_error_timeout],
+        ]) {
+            const result = failure(status, { error }, "/api/order/cancel");
+            if (!expected || !result.error.startsWith(expected) || result.retry !== ![401, 403].includes(status))
+                throw new Error("failure mapping " + status + " " + error + ": " + result.error);
+        }
+        const stack = document.getElementById("cmd-status");
+        const last = () => stack.lastElementChild.textContent;
+        for (const [reason, expected] of [["partial", t.mini_cancel_partial], ["gone", t.mini_order_gone],
+            ["denied", t.mini_no_rights], ["changed", t.mini_panic_changed], ["old", t.mini_orders_old.replace("{age}", "40 s")]]) {
+            orderNotice(reason, {}, "40 s");
+            if (!expected || last() !== expected) throw new Error(reason + ": " + last());
+        }
+        const scope = data => commandResult("/api/cores/switch", { cores: [1, 2, 3, 4, 5] }, { ok: true, data }, {});
+        scope({ ok: true, sent: 2, already: 3, requested: 5 });
+        if (last() !== t.mini_cmd_split.replace("{sent}", 2).replace("{already}", 3)) throw new Error(last());
+        scope({ ok: false, sent: 1, already: 2, requested: 5 });
+        if (last() !== t.mini_cmd_partial_split.replace("{sent}", 1).replace("{already}", 2).replace("{failed}", 2).replace("{n}", 5))
+            throw new Error(last());
+        scope({ ok: false, sent: 1, already: 2, requested: 4, offline: 1 });
+        if (!stack.textContent.includes(t.mini_cmd_vanished.replace("{k}", 1).replace("{n}", 5)) ||
+            last() !== t.mini_cmd_partial_offline.replace("{sent}", 3).replace("{n}", 4).replace("{offline}", 1))
+            throw new Error(last());
+        const body = { core: 8, switch: "trading", on: false };
+        const target = { target: "CORE_A", action: t.mini_trading };
+        const success = { ok: true, data: { ok: true } };
+        commandResult("/api/core/switch", body, success, target);
+        if (!last().includes(t.mini_cmd_wait_cores)) throw new Error(last());
+        reportRead("cores", { cores: [{ id: 8, trading: true }] });
+        if (last() !== t.mini_core_still.replace("{core}", "CORE_A").replace("{state}", t.mini_settings_on)) throw new Error(last());
+        reportRead("cores", { cores: [{ id: 8, trading: false }] });
+        if (!last().includes(t.mini_settings_off) || !last().includes("CORE_A") || !/\d\d:\d\d:\d\d/.test(last())) throw new Error(last());
+        commandResult("/api/core/reconnect", body, success, target);
+        if (!last().includes(t.mini_cmd_wait_core)) throw new Error(last());
+        commandResult("/api/core/switch", body, failure(0), target);
+        reportRead("cores", { cores: [{ id: 9 }] });
+        if (last() !== t.mini_cmd_unknown_core) throw new Error(last());
+        reportRead("cores", { cores: [{ id: 8 }] });
+        if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("fresh core did not settle unknown");
+        commandResult("/api/core/switch", body, success, target);
+    }, ASSET_BASE);
+    await page.clock.fastForward(11000);
+    await page.evaluate(async base => {
+        const { reportRead } = await import(base + "/js/ui/cmd-line.js");
+        reportRead("cores", { cores: [{ id: 8, trading: true }] });
+        const t = window.telegramLabels;
+        if (!document.querySelector("#cmd-status").textContent.includes(t.mini_core_timeout.replace("{state}", t.mini_settings_on)))
+            throw new Error("An unchanged switch needs a timeout after ten seconds");
+    }, ASSET_BASE);
+}
+
 const SCREENS = [
+    { name: "shell", clock: true, run: shellFrames },
+    { name: "shell-start", ready: "#startup .skeleton", api: { "/api/session": () => ({ delay: 5000, body: { ok: true } }) }, run: async () => {} },
+    { name: "shell-check-failed", ready: "#startup .error", api: { "/api/session": () => ({ status: 500 }) }, run: async (p, t) => {
+        if (!await p.isVisible("#startup .retry") || await p.textContent("#startup h3") !== t.mini_shell_check_failed)
+            throw new Error("unverified connection needs retry");
+    } },
+    { name: "shell-timeout", ready: "#startup .error", api: { "/api/session": () => ({ status: 504 }) }, run: async (p, t) => {
+        if (!await p.isVisible("#startup .retry") || await p.textContent("#startup h3") !== t.mini_error_timeout)
+            throw new Error("timeout must not claim the terminal is busy");
+    } },
+    { name: "session-expired", api: { "/api/session": () => ({ status: 401 }) }, ready: "#startup .error", run: async (p, t) => {
+        if (await p.isVisible("#startup .retry") || await p.isVisible(".app-header") || await p.textContent("#startup h3") !== t.mini_error_expired)
+            throw new Error("an expired session cannot be retried");
+    } },
     ...CHART_SCREENS,
     ...TRADE_SCREENS,
     ...HISTORY_SCREENS,
@@ -3573,7 +3782,10 @@ const SCREENS = [
     } },
     { name: "empty-strategies", api: { "/api/strategies": { cores: [], can_control: true } }, run: async (p) => { await nav(p, "strategies"); } },
     { name: "error-cores", api: { "/api/cores": () => ({ status: 500, body: {} }) }, run: async (p) => { await nav(p, "cores"); await p.waitForTimeout(600); } },
-    { name: "session-denied", api: { "/api/session": () => ({ status: 403, body: {} }) }, ready: "#startup", run: async () => {} },
+    { name: "session-denied", api: { "/api/session": () => ({ status: 403, body: {} }) }, ready: "#startup .error", run: async (p, t) => {
+        if (await p.isVisible("#startup .retry") || await p.textContent("#startup h3") !== t.mini_error_denied)
+            throw new Error("denied chat cannot retry");
+    } },
 ];
 
 // Detect cards: newest first, each tone and an alert distinct, ages shown, bars running, nothing
@@ -3659,7 +3871,8 @@ async function shoot(browser, html, opts, texts) {
         for (const viewport of screen.viewports || opts.viewports || VIEWPORTS) for (const theme of THEMES) for (const scale of screen.scales || [PREVIEW_SCALE]) {
             // A function builds fresh routes per page, so a stateful feed starts over each time.
             const api = Object.assign(defaultApi(), (typeof screen.api === "function" ? screen.api() : screen.api) || {});
-            const { page, context } = await openPage(browser, html, viewport, theme, api, log, { scale, beforeGoto: screen.before });
+            const errorsFrom = log.errors.length;
+            const { page, context } = await openPage(browser, html, viewport, theme, api, log, { scale, beforeGoto: screen.before, clock: screen.clock });
             await page.waitForSelector(screen.ready || "#app-nav:not([hidden])");
             await settle(page);
             await assertNav(page);
@@ -3674,6 +3887,11 @@ async function shoot(browser, html, opts, texts) {
                 throw error;
             }
             await page.screenshot({ path: file });
+            if (screen.name === "shell") await shellOutcomes(page);
+            if (screen.name === "shell" || screen.name === "session-expired") {
+                const actual = log.errors.splice(errorsFrom).filter(e => !/status of 401|net::ERR_FAILED/.test(e));
+                log.errors.push(...actual);
+            }
             shots.push(file);
             await context.close();
         }
@@ -3937,7 +4155,8 @@ async function touchDrag(page, selector, from, to, ms = 160, steps = 8) {
 }
 
 const activeTab = (p) => p.evaluate(() => {
-    const b = document.querySelector("#app-nav button.active, .app-header button.active");
+    if (document.querySelector('section[data-tab="settings"]:not([hidden])')) return "settings";
+    const b = document.querySelector("#app-nav button.active");
     return b ? b.getAttribute("data-tab") : null;
 });
 const sentTo = (log, route) => log.sent.filter((s) => s.path === route);
@@ -3991,8 +4210,9 @@ async function gestureInteractions(browser, html, texts) {
         await nav(page, "detects");
         await page.waitForSelector('section[data-tab="detects"] .error', { timeout: 3000 })
             .catch(() => failures.push(`detects ${fault.status || "network"}: the first failed read must show its state`));
-        const note = await page.locator('section[data-tab="detects"] .error > p').innerText().catch(() => "");
-        const wanted = fault.status ? texts.mini_error_busy : texts.mini_error_network;
+        const note = await page.locator('section[data-tab="detects"] .error > p').first().innerText().catch(() => "");
+        const wanted = fault.status ? texts.mini_error_later : texts.mini_error_noreply_note;
+        expect(await page.textContent(".auto-note") === texts.mini_error_auto_note, "Detects must explain automatic retry");
         expect(note === wanted, `detects ${fault.status || "network"}: the note must read "${wanted}", got "${note}"`);
         expect(tries === 1, `detects ${fault.status || "network"}: the failed read must not retry in the queue (${tries} reads)`);
         await page.waitForSelector(".detect-card", { timeout: 5000 })
@@ -4161,7 +4381,8 @@ async function gestureInteractions(browser, html, texts) {
     // Tabs: a sideways swipe moves one tab along the bar, a vertical one never does.
     ({ page, context } = await open());
     for (const tab of ["deals", "cores", "detects", "strategies", "chart", "settings"]) {
-        await page.click(`button[data-tab="${tab}"]`);
+        if (tab === "settings") await nav(page, tab);
+        else await page.click(`button[data-tab="${tab}"]`);
         expect(await activeTab(page) === tab, `tap must open ${tab}`);
         await page.click('#app-nav button[data-tab="report"]');
         expect(await activeTab(page) === "report" && await page.isVisible("#report-body"), `Report must reopen from ${tab}`);
@@ -5833,7 +6054,7 @@ async function chartLifecycle(browser, html) {
             await page.evaluate(async () => (await import("/v/preview/js/trade/order.js")).tradeReady()))
             errors.push("denial retained account values or permission to trade");
         if (await page.isVisible(".coin-drawer") || await page.locator(".coin-drawer .coin-core-row").count() ||
-            await page.locator(".app-header").evaluate(h => h.style.getPropertyValue("--chart-plot-width")))
+            await page.locator(".cstack").evaluate(h => h.style.getPropertyValue("--chart-plot-width")))
             errors.push("denied chart retained account rows or the old plot width");
         await page.click(".chart-more");
         if (await page.locator('[data-shortcut="cores"], [data-shortcut="positions"]').count())
@@ -6060,8 +6281,10 @@ async function checkFullscreen(browser, html, texts) {
         try {
             await page.waitForSelector("#app-nav:not([hidden])");
             const button = page.locator("#app-fullscreen");
-            if (await page.locator(".app-header button").count() !== 2)
-                throw new Error("the header should only contain Settings and the fullscreen action");
+            if (await page.locator(".app-header button").count() !== 1 || await button.isVisible())
+                throw new Error("fullscreen belongs only in More");
+            await page.click("#app-more");
+            await page.waitForSelector('#sheet [data-shortcut="settings"]');
             if (fullscreen === "legacy" || fullscreen === "missing") {
                 if (await button.isVisible()) throw new Error("a client without both fullscreen methods cannot toggle");
                 await nav(page, "settings");
@@ -6105,6 +6328,7 @@ async function checkFullscreen(browser, html, texts) {
                     throw new Error("missing localized fullscreen feedback");
                 continue;
             }
+            await page.keyboard.press("Escape");
             await openChartTab(page);
             await page.click(".chart-more");
             const market = page.locator(".market-tab.on");
@@ -6180,14 +6404,14 @@ async function checkAutoScale(browser, html, texts) {
                 const prices = cv.previewFrame.texts.filter((t) => t.x >= tags[0].x && /^\d+\.\d+$/.test(t.label));
                 return {
                     mode: document.documentElement.dataset.uiScale, stored: localStorage.getItem("mt_ui_scale"),
-                    writes: window.scaleWrites.length, title: size("#app-title"), preset: size(".trade-panel .preset-chip"),
+                    writes: window.scaleWrites.length, title: size("#app-more"), preset: size(".trade-panel .preset-chip"),
                     nav: size(".nav-label"), tag: tags[0].h, prices: prices.map((t) => t.font),
                     clipped: prices.some((t) => t.x + t.width > tags[0].x + tags[0].w),
                     overflow: document.documentElement.scrollWidth > innerWidth,
                 };
             });
             if (state.mode !== "auto" || state.stored !== null || state.writes || state.clipped || state.overflow ||
-                Math.abs(state.title - 17 * scale) > 0.01 || Math.abs(state.preset - 11 * scale) > 0.01 ||
+                Math.abs(state.title - 13 * scale) > 0.01 || Math.abs(state.preset - 11 * scale) > 0.01 ||
                 Math.abs(state.nav - 11 * scale) > 0.01 || state.tag !== 10 * scale + 6 ||
                 !state.prices.length || state.prices.some((font) => !font.includes((10 * scale) + "px")))
                 throw new Error("Auto at " + JSON.stringify(viewport) + " " + JSON.stringify(state));

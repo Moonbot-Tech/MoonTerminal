@@ -3,7 +3,7 @@
 // Owns: the sections and nav buttons, the load token, reads in flight, the tab registry, and the
 //   tab-change, visibility and Back hooks.
 // Exports: defineTab, onTabChange, onPageVisibility, addBackStop, selectTab, reloadPane,
-//   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, refreshAction,
+//   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, syncStale,
 //   syncBackButton, the nav order (NAV_ORDER, navTabOf) and, read-only, main, sections,
 //   dealsSegment and sessionOk.
 // Must not: import a tab: tabs register with it (app.js wires them).
@@ -15,15 +15,15 @@ import { tr } from "../core/i18n.js";
 import { current, setCurrent } from "../core/nav.js";
 import { forgetData, forgetRead, hasData, lastRaw, storeRead } from "../core/store.js";
 import { pageVisible, webapp } from "../core/telegram.js";
-import { button } from "../ui/button.js";
-import { showCmdLine } from "../ui/cmd-line.js";
+import { reportRead } from "../ui/cmd-line.js";
+import { openMore } from "../ui/more.js";
 import { bindFullscreen } from "../ui/fullscreen.js";
 import { anyGroupOpen, collapseOpenGroups } from "../ui/group.js";
-import { bindHeaderHeight, nav, syncHeaderHeight } from "../ui/header.js";
+import { bindHeaderHeight, header, nav, syncHeaderHeight } from "../ui/header.js";
 import { setSpinning } from "../ui/pull.js";
 import { closeSheet } from "../ui/sheet.js";
-import { clearStale, sameError, showError, showLoading, showStale, skeleton } from "../ui/state.js";
-import { markUpdated, paintUpdated, startUpdatedTimer, stopUpdatedTimer } from "../ui/updated.js";
+import { clearStale, showError, showLoading, showStale, skeleton } from "../ui/state.js";
+import { markUpdated, paintUpdated, readState, selectClock, startUpdatedTimer, stopUpdatedTimer } from "../ui/updated.js";
 
 const TAB_NAMES = ["report", "cores", "detects", "orders", "trades", "strategies", "chart", "settings"];
 
@@ -38,7 +38,9 @@ const TAB_KEYS = {
     settings: "mini_tab_settings"
 };
 
-const title = document.getElementById("app-title");
+const more = document.getElementById("app-more");
+let settingsSource = "report";
+const stale = {};
 
 const startup = document.getElementById("startup");
 
@@ -71,6 +73,8 @@ export function restoreScroll(y) {
  * - `load()` replaces the read for a tab that polls its own data;
  * - `holdReads()` true keeps a read from replacing local edits;
  * - `pane()` is the node loading and errors replace, when not the whole section;
+ * - `clock()` optionally supplies [key, caption] for subviews. Mark the tab's summary with
+ *   .pane-summary for the landscape rail. The shell owns age, More, Retry and stale feedback;
  * - `missing()` paints a host without the route (a 404 before any good read);
  * - `dropped()` runs when the pane loses its data; `liveFeed` keeps asking through a
  *   transient failure;
@@ -120,8 +124,26 @@ function schedulePoll(name, token) {
     }, spec.pollMs || POLL_MS);
 }
 
-export function refreshAction() {
-    return { label: tr("mini_refresh"), run: refreshCurrent };
+/** Re-evaluate the Retry affordance immediately when Settings starts or finishes editing. */
+export function syncStale(name, res) {
+    if (res !== undefined) stale[name] = res;
+    if (name !== current) return;
+    if (!stale[name]) return clearStale();
+    var spec = tabSpecs[name];
+    showStale(stale[name], !spec.manual, holdsReads(spec));
+}
+
+/** Each report period and Deals segment owns a distinct clock and a localized caption. */
+function selectPaneClock(name) {
+    var caption = tr(TAB_KEYS[navTabOf(name)]);
+    var clock = tabSpecs[name].clock;
+    if (clock) {
+        var [key, label] = clock();
+        selectClock(name + ":" + key, caption + " · " + label);
+    } else {
+        if (name === "orders" || name === "trades") caption += " · " + tr(name === "orders" ? "mini_deals_open" : "mini_deals_closed");
+        selectClock(name, caption);
+    }
 }
 
 // The node loading and errors replace: the tab's own pane (the Report's body, under its period
@@ -155,7 +177,11 @@ function loadTab(name, token, silent) {
     }
     if (holdsReads(spec)) return;
     clearPoll();
-    if (!silent) showLoading(paneBody(name));
+    if (!silent) {
+        syncStale(name, null);
+        showLoading(paneBody(name));
+    }
+    readState(true);
     var ticket = {};
     inFlight[name] = ticket;
     api(spec.path, spec.body ? spec.body() : {}).then(function (res) {
@@ -164,35 +190,46 @@ function loadTab(name, token, silent) {
             if (name === current) setSpinning(false);
         }
         if (res.cancelled || token !== loadToken || name !== current) return;
-        if (holdsReads(spec)) return;
+        if (holdsReads(spec) && res.status !== 401 && res.status !== 403) {
+            readState(false);
+            if (!res.ok && res.retry) syncStale(name, res);
+            return;
+        }
         if (!res.ok || !res.data) {
+            readState(false, res);
             // A host older than the tab's route (Detects) answers 404 on its first read: one
             // calm note, no poll storm. Selecting the tab again asks once more. A 404 after
             // good reads is a passing fault and takes the stale path below.
             if (spec.missing && res.status === 404 && !hasData[name]) {
                 forgetRead(name);
-                clearStale();
+                syncStale(name, null);
                 spec.missing();
                 return;
             }
             // A failed background read keeps the last good data on screen.
             if (silent && hasData[name] && res.status !== 401 && res.status !== 403) {
-                showStale(res.error, !!res.retry);
+                syncStale(name, res);
                 schedulePoll(name, token);
                 return;
             }
             forgetRead(name);
-            clearStale();
+            if (res.status === 401 || res.status === 403) {
+                if (!document.querySelector("#sheet .chart-more-grid")) closeSheet();
+                if (spec.denied) spec.denied();
+            }
+            syncStale(name, null);
             if (spec.dropped) spec.dropped();
             // A live feed outlives a busy channel or a dropped connection: the busy note stays
             // up, unrebuilt so a tap on Retry is not lost, and the 2 s timer keeps asking.
             var keepFeed = !!spec.liveFeed && transientFailure(res);
-            if (!keepFeed || !sameError(paneBody(name), res.error)) showError(paneBody(name), res.error, !!res.retry);
+            showError(paneBody(name), res, keepFeed);
+            syncBackButton();
             if (keepFeed) schedulePoll(name, token);
             return;
         }
-        clearStale();
+        syncStale(name, null);
         markUpdated(name);
+        reportRead(name, res.data);
         var same = !!(hasData[name] && res.raw && res.raw === lastRaw[name]);
         storeRead(name, res.data, res.raw || null);
         if (holdsReads(spec)) return;
@@ -202,11 +239,15 @@ function loadTab(name, token, silent) {
     });
 }
 
+/** A period change must select its own clock before starting the replacement read. */
 export function reloadPane(name, silent) {
     if (name !== current) return;
     cancelPending();
     loadToken += 1;
-    if (!silent) forgetData(name);
+    if (!silent) {
+        forgetData(name);
+        selectPaneClock(name);
+    }
     loadTab(name, loadToken, silent);
 }
 
@@ -214,7 +255,7 @@ export function reloadPane(name, silent) {
 export function selectTab(name) {
     if (!sections[name] || name === current) return;
     if (current) hapticSelection();
-    showCmdLine("");
+    if (name === "settings") settingsSource = current || "report";
     clearStale();
     setSpinning(false);
     cancelPending();
@@ -230,13 +271,20 @@ export function selectTab(name) {
     for (i = 0; i < TAB_NAMES.length; i++) {
         var tab = TAB_NAMES[i];
         sections[tab].hidden = tab !== name;
+        if (!buttons[tab]) continue;
         buttons[tab].classList.remove("active");
         buttons[tab].removeAttribute("aria-current");
     }
     slideIn(sections[name], from, name);
-    buttons[name].classList.add("active");
-    buttons[name].setAttribute("aria-current", "page");
-    paintUpdated();
+    if (buttons[name]) {
+        buttons[name].classList.add("active");
+        buttons[name].setAttribute("aria-current", "page");
+    }
+    more.classList.toggle("active", name === "settings");
+    selectPaneClock(name);
+    syncStale(name);
+    syncHeaderHeight();
+    fitNavLabels();
     syncBackButton();
     loadTab(name, loadToken, !!hasData[name]);
     if (tabSpecs[name].shown) tabSpecs[name].shown();
@@ -260,19 +308,12 @@ export function onVisible() {
     loadTab(current, loadToken, !!hasData[current]);
 }
 
-function showStartup(message, allowRetry) {
-    clear(startup);
-    startup.hidden = false;
-    startup.appendChild(el("p", "", message));
-    if (!allowRetry) return;
-    startup.appendChild(button("retry", tr("mini_retry"), function () {
-        startSession();
-    }));
-}
-
 /** Reveal navigation only after the session is confirmed and open Report as the first tab. */
 export function startSession() {
-    showStartup(tr("mini_shell_checking"), false);
+    clear(startup);
+    startup.hidden = false;
+    header.hidden = true;
+    startup.appendChild(el("p", "", tr("mini_shell_checking")));
     var skel = el("div", "startup-skel");
     skeleton(skel);
     startup.appendChild(skel);
@@ -287,19 +328,14 @@ export function startSession() {
             nav.hidden = false;
             sessionOk = true;
             bindFullscreen();
-            buttons.settings.hidden = false;
+            header.hidden = false;
             fitNavLabels();
             syncHeaderHeight();
             startUpdatedTimer();
             selectTab("report");
             return;
         }
-        if (res.status === 403) {
-            showStartup(tr("mini_shell_denied"), false);
-            return;
-        }
-        var busy = res.status === 503 || res.status === 504;
-        showStartup(busy ? (res.error || tr("mini_error_busy")) : tr("mini_shell_unreachable"), true);
+        showError(startup, res.ok ? { retry: true } : res, false, startSession);
     });
 }
 
@@ -314,9 +350,15 @@ function fitNavLabels() {
 }
 
 /** Bind the translated navigation controls and section hooks before session startup. */
-export function bindChrome() {
-    title.textContent = tr("mini_title");
-    var nodes = document.querySelectorAll("#app-nav button[data-tab], .app-header button[data-tab]");
+export function bindChrome(settingsNavigate) {
+    more.textContent = tr("mini_chart_more");
+    more.addEventListener("click", function () {
+        openMore(function () {
+            selectTab("settings");
+            settingsNavigate(null);
+        });
+    });
+    var nodes = nav.querySelectorAll("button[data-tab]");
     var i;
     for (i = 0; i < nodes.length; i++) {
         var button = nodes[i];
@@ -329,8 +371,7 @@ export function bindChrome() {
         }
         var label = tr(TAB_KEYS[name]);
         var span = button.querySelector(".nav-label");
-        if (span) span.textContent = label;
-        else button.title = label;
+        span.textContent = label;
         button.setAttribute("aria-label", label);
         button.addEventListener("click", function (ev) {
             var tab = ev.currentTarget.getAttribute("data-tab");
@@ -343,12 +384,12 @@ export function bindChrome() {
         found[i].addEventListener("animationend", endSlide);
     }
     window.addEventListener("resize", paintUpdated);
-    window.addEventListener("resize", fitNavLabels);
     bindHeaderHeight();
+    window.addEventListener("resize", fitNavLabels);
     bindBackButton();
 }
 
-// Swipes and slides follow the visible bar. Settings stays in the header, off the swipe path.
+// Swipes and slides follow the visible bar. Settings stays in More, off the swipe path.
 export const NAV_ORDER = Array.from(nav.querySelectorAll("button[data-tab]"), function (button) {
     return button.getAttribute("data-tab");
 });
@@ -391,16 +432,17 @@ function onBack() {
             return;
         }
     }
-    collapseOpenGroups();
-    if (current && tabSpecs[current]) tabSpecs[current].paint();
-    else syncBackButton();
+    if (current === "settings") return selectTab(settingsSource);
+    if (!anyGroupOpen(sections[current])) return;
+    collapseOpenGroups(current);
+    tabSpecs[current].paint();
 }
 
 /** Show Telegram's BackButton whenever the visible page has a local back destination. */
 export function syncBackButton() {
     var button = webapp && webapp.BackButton;
     if (!button) return;
-    var needed = anyGroupOpen() || backStops.some(function (stop) { return stop.open(); });
+    var needed = current === "settings" || anyGroupOpen(sections[current]) || backStops.some(function (stop) { return stop.open(); });
     if (typeof button.isVisible === "boolean" && button.isVisible === needed) return;
     if (needed && typeof button.show === "function") button.show();
     else if (!needed && typeof button.hide === "function") button.hide();

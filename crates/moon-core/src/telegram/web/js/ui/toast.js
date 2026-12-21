@@ -1,7 +1,7 @@
-// A trade's outcome where the trader looks: a toast over the chart, else the header line.
+// A trade's outcome where the trader looks: a toast over the chart, else the shared command stack.
 //
 // Owns: the toast node of the mounted trade stage and its timer.
-// Exports: tradeSay, setToastBox, setToastBusy, setToastCovered.
+// Exports: tradeSay, chartReceiptsActive, setToastBox, setToastBusy, setToastCovered.
 // Must not: word an outcome: the caller passes the text and its tone.
 
 import { current } from "../core/nav.js";
@@ -67,13 +67,17 @@ export function setToastBusy(on) {
     present();
 }
 
+/** A covered Chart queues its receipts until the trader returns. */
+export function chartReceiptsActive() {
+    return current === "chart" && tradeToastBox?.isConnected;
+}
+
 /** Final results queue in arrival order. Transient gesture hints can replace one another. */
-export function tradeSay(text, tone) {
+export function tradeSay(text, tone, context) {
     if (!text) return;
     var line = typeof text === "function" ? text : function () { return text; };
-    if (!tradeToastBox || !tradeToastBox.isConnected || current !== "chart") {
-        showCmdLine(line());
-        return;
+    if (context?.until || !chartReceiptsActive()) {
+        return showCmdLine(line(), tone, context);
     }
     var final = typeof text === "function" && tone !== "warn";
     if (receipts.length && !receipts[0].final) {

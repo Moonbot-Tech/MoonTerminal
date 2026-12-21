@@ -13,7 +13,7 @@ import { payloads } from "../core/store.js";
 import { button } from "../ui/button.js";
 import { applyMoney } from "../ui/money.js";
 import { emptyState } from "../ui/state.js";
-import { paneBody, refreshAction, reloadPane, restoreScroll } from "./shell.js";
+import { paneBody, reloadPane, restoreScroll } from "./shell.js";
 
 const PERIODS = [
     ["today", "mini_period_today"],
@@ -180,11 +180,11 @@ function paintReport() {
     var total = data.total || {};
     var orders = typeof total.orders === "number" ? total.orders : 0;
     if (!orders) {
-        host.appendChild(emptyState(tr("mini_empty_report"), refreshAction()));
+        host.appendChild(emptyState(tr("mini_empty_report")));
         restoreScroll(y);
         return;
     }
-    var hero = el("div", "card hero");
+    var hero = el("div", "card hero pane-summary");
     hero.appendChild(el("p", "label", tr("mini_report_total")));
     var big = el("p", "");
     applyMoney(big, "hero-value num", total.text, total.usdt);
@@ -216,6 +216,7 @@ export const REPORT_TAB = {
     paint: paintReport,
     path: "/api/report",
     body: function () { return { period: period }; },
+    clock: function () { return [period, tr(PERIODS.find(function (p) { return p[0] === period; })[1])]; },
     pollMs: REPORT_POLL_MS,
     pane: function () { return reportBody; }
 };

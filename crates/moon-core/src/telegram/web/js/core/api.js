@@ -31,7 +31,7 @@ let currentJob = null;
 
 let pollTimer = null;
 
-// One POST at a time. 503 and 504 retry three times (1s, 2s, 4s) before mini_error_busy.
+// One POST at a time. 503 and 504 retry three times (1s, 2s, 4s) before reporting the final failure.
 // /api/report retries six times, two seconds apart, so a slow month read can land in the cache.
 // The tick polls and /api/detects never retry here: they ask again on their own timers.
 export function api(path, body, keep) {
@@ -154,23 +154,9 @@ function runJob(job) {
                 }, wait);
                 return;
             }
-            finish(job, { ok: false, status: pack.status, error: tr("mini_error_busy"), retry: true });
-            return;
         }
-        if (pack.status === 401) {
-            finish(job, { ok: false, status: 401, error: tr("mini_error_stale_session"), retry: false });
-            return;
-        }
-        if (pack.status === 403) {
-            finish(job, { ok: false, status: 403, error: tr("mini_shell_denied"), retry: false });
-            return;
-        }
-        if (pack.status === 500) {
-            finish(job, { ok: false, status: 500, error: tr("mini_error_read"), retry: true });
-            return;
-        }
-        if (!pack.ok || !pack.parsed || typeof pack.parsed !== "object") {
-            finish(job, { ok: false, status: pack.status, error: tr("mini_error_read"), retry: true, data: pack.parsed || null });
+        if (!pack.ok || !pack.parsed || typeof pack.parsed !== "object" || Array.isArray(pack.parsed)) {
+            finish(job, failure(pack.status, pack.parsed, job.path));
             return;
         }
         finish(job, { ok: true, status: pack.status, data: pack.parsed, raw: pack.text });
@@ -180,8 +166,38 @@ function runJob(job) {
             finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
             return;
         }
-        finish(job, { ok: false, status: 0, error: tr("mini_error_network"), retry: true });
+        finish(job, failure(0, null, job.path));
     });
+}
+
+/** Only an explicit queue rejection means busy. Keep the final reason after retries. */
+export function failure(status, data, path) {
+    var reason = data && data.error;
+    var retry = status !== 401 && status !== 403;
+    var error = tr("mini_error_read");
+    var kind = "read";
+    if (status === 401) {
+        kind = "expired";
+        error = tr("mini_error_stale_session");
+    } else if (status === 403) {
+        kind = "denied";
+        error = tr("mini_shell_denied");
+    } else if (!status || (status === 503 && reason === "unavailable")) {
+        var write = TRADE_WRITES[path] || path === "/api/core/reconnect" ||
+            path === "/api/strategy/edit" || path === "/api/notify/save";
+        kind = status && write ? "rejected" : "noreply";
+        error = tr(kind === "rejected" ? "mini_cmd_failed" : "mini_error_noreply_note");
+    } else if (status === 503 && reason === "busy") {
+        kind = "busy";
+        error = tr("mini_error_busy");
+    } else if (status === 504 || status === 503) {
+        kind = "timeout";
+        error = tr("mini_error_timeout") + ". " + tr("mini_error_later") + ".";
+    } else if (status >= 200 && status < 300) {
+        kind = "unreadable";
+        error = tr("mini_error_unreadable");
+    }
+    return { ok: false, status, data, kind, error, retry };
 }
 
 // Database reads (report, trades) get the long retry so a slow read can land in the cache.

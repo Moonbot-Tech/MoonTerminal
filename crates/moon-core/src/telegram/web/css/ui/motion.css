@@ -30,8 +30,8 @@ section.enter-left {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: calc(40 * var(--px));
-    height: calc(40 * var(--px));
+    width: var(--tap);
+    height: var(--tap);
     border-radius: 50%;
     border: 1px solid var(--line);
     background: var(--card);

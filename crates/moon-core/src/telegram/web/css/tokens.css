@@ -23,11 +23,21 @@
     --ui-scale: 1;
     /* One scaled pixel, for a one-off size a component needs exactly: calc(58 * var(--px)). */
     --px: calc(1px * var(--ui-scale));
-    /* The tap target of buttons, rows and inputs a finger aims at: Apple's 44 pt at Medium,
-       smaller at Small because that is what the user chose. */
-    --tap: calc(44px * var(--ui-scale));
-    /* Bulk commands keep their minimum target even on the Small scale. */
-    --group-tap: calc(44px * max(1, var(--ui-scale)));
+    /* Text scales down on Small, but a finger still needs the full target. */
+    --tap: calc(44px * max(1, var(--ui-scale)));
+    --group-tap: var(--tap);
+    --shell-panel: #ffffff;
+    --shell-bg: #f6f7f9;
+    --shell-line: #d9dde3;
+    --shell-text: #1b1f24;
+    --shell-muted: #5f6773;
+    --shell-warn: #8a5a00;
+    --shell-danger: #c4313a;
+    --shell-link: #1d5fd1;
+    --shell-button: #2f6fe0;
+    --shell-inverse: #ffffff;
+    --shell-caution: rgba(224, 160, 58, 0.12);
+    --shell-side: calc(176 * var(--px) / var(--ui-scale));
     /* The type scale: three steps, caption, body and title, as the terminal's design.rs names
        them; then the named sizes outside the steps, each where the layout needs exactly it.
        No size is written anywhere else. */
@@ -178,6 +188,14 @@
 }
 
 :root[data-scheme="dark"] {
+    --shell-bg: #0f1216;
+    --shell-panel: #161a20;
+    --shell-line: #2a3039;
+    --shell-text: #e6e8eb;
+    --shell-muted: #8f97a3;
+    --shell-warn: #e0a03a;
+    --shell-danger: #ff7a80;
+    --shell-link: #4a8cf7;
     --page: #131416;
     --card: #1a1c1f;
     --card-high: #22252b;

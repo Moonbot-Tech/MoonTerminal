@@ -1,52 +1,96 @@
-// Short status messages in the Mini App header.
+// Command feedback shared by list tabs, sheets and the chart. No requests or retries here.
 //
-// Owns: a separate expiry timer for each line.
-// Exports: showCmdLine, showScreenStatus.
-// Must not: let a delayed window notification replace a command outcome.
+// showCmdLine(text, tone, context) returns a dismiss function. Use pos/warn/neg or pending.
+// For sheet actions use commandTarget(path, body, order) from tabs/outcomes before confirmation.
+// Pass its context to commandResult or orderNotice(partial/gone/denied/changed/old, context, age).
+// For custom lines pass {detail, action, target, token, identity, kind}, and optionally
+// {until(pane, data)} to keep a line until a matching fresh read. A true result removes it.
+// reportRead is for successful snapshots only. showScreenStatus has its own four-second timer.
 
-import { observesHeader, syncHeaderHeight } from "./header.js";
+import { el } from "../core/dom.js";
+import { trf } from "../core/i18n.js";
+import { onSheetToggle, sheet, sheetOpen, sheetToken } from "./sheet.js";
 
-/** Count visible time separately and discard window feedback once it is too old to help. */
-function statusLine(id, maxAge) {
-    var revealBy = null;
-    var node = document.getElementById(id);
+const stack = document.getElementById("cmd-status");
+const screen = document.getElementById("fullscreen-status");
+const lines = new Set();
+let stopScreenExpiry;
+
+/** Never put a delayed answer into a replacement sheet, even for the same market. */
+function place(line) {
+    var { node, text, context } = line;
+    var slot = sheetOpen && context.token === sheetToken && sheet.querySelector(".sheet-outcomes");
+    if (slot && slot.dataset[context.kind] !== context.identity) slot = null;
+    var late = !slot && context.action && context.target && (sheetOpen || context.token != null);
+    node.textContent = late ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
+    if (context.detail) node.appendChild(el("small", "", context.detail));
+    (slot || stack).appendChild(node);
+}
+
+onSheetToggle(function () { lines.forEach(place); });
+
+/** Expire ordinary results independently. Another command cannot dismiss an unresolved write. */
+export function showCmdLine(text, tone, context = {}) {
+    // Starting another action supersedes ordinary feedback, never a pending read or a native reply.
+    if (tone === "pending") {
+        for (var old of lines) {
+            if (!old.context.until) old.dismiss();
+        }
+    }
+    var node = el("div", "cmd-status " + (tone || "pos"));
+    var line = { node, text, context, dismiss };
+    lines.add(line);
+    place(line);
+    /** A timer and a matching read may race each other. */
+    function dismiss() {
+        if (stopExpiry) stopExpiry();
+        lines.delete(line);
+        node.remove();
+    }
+    var stopExpiry = context.until ? null : visibleExpiry(node, dismiss);
+    return dismiss;
+}
+
+/** The orders endpoint is a complete snapshot, including the absence of a cancelled order. */
+export function reportRead(pane, data) {
+    for (var line of Array.from(lines)) {
+        if (line.context.until && line.context.until(pane, data)) {
+            line.dismiss();
+        }
+    }
+}
+
+/** A window reply can arrive after More was dismissed or after a trading result. */
+export function showScreenStatus(text) {
+    if (stopScreenExpiry) stopScreenExpiry();
+    screen.textContent = text;
+    stopScreenExpiry = text ? visibleExpiry(screen, () => showScreenStatus(""), 10000) : null;
+}
+
+/** Trade receipts and price picks temporarily hide window feedback. Give each reply
+ * its full four seconds once visible, including browsers without ResizeObserver. */
+function visibleExpiry(node, expire, maxAge) {
+    var revealBy = maxAge ? Date.now() + maxAge : null;
     var timer = null;
     var visibility = typeof ResizeObserver === "function" ? new ResizeObserver(syncExpiry) : null;
-    /** A chart may temporarily hide the header during a price pick or a receipt. */
+    /** A resize that leaves the reply visible must not restart its timer. */
     function syncExpiry() {
-        if (!node.textContent || !node.getClientRects().length) {
+        if (!node.getClientRects().length) {
             clearTimeout(timer);
-            timer = !visibility && node.textContent ? setTimeout(syncExpiry, 500) : null;
+            timer = visibility ? null : setTimeout(syncExpiry, 500);
         } else if (timer === null || !visibility) {
-            // Age limits admission only. A fresh reveal gets its full four seconds.
-            if (revealBy !== null && Date.now() >= revealBy) {
-                show("");
-                return;
-            }
+            // Only expire stale window replies on admission, never during their visible interval.
+            if (revealBy !== null && Date.now() >= revealBy) return expire();
             timer = setTimeout(function () {
-                if (!node.getClientRects().length) syncExpiry();
-                else show("");
+                if (node.getClientRects().length) expire();
+                else syncExpiry();
             }, 4000);
         }
     }
-    /** Replace any deferred message and observe only while there is feedback to show. */
-    function show(text) {
+    if (visibility) visibility.observe(node);
+    syncExpiry();
+    return function () {
         clearTimeout(timer);
-        timer = null;
-        revealBy = text && maxAge ? Date.now() + maxAge : null;
-        node.textContent = text || "";
-        if (!observesHeader) syncHeaderHeight();
-        if (visibility) {
-            visibility.disconnect();
-            if (text) visibility.observe(node);
-        }
-        syncExpiry();
-    }
-    return show;
+        if (visibility) visibility.disconnect();
+    };
 }
-
-/** The latest command result, also used for trading feedback outside the chart. */
-export const showCmdLine = statusLine("cmd-status");
-
-/** Window feedback can arrive after the user has moved on to another action. */
-export const showScreenStatus = statusLine("fullscreen-status", 10000);

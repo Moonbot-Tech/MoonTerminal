@@ -20,7 +20,7 @@ import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { emptyState } from "../ui/state.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { coinTarget } from "./market-link.js";
-import { refreshAction, reloadPane, restoreScroll, sections } from "./shell.js";
+import { reloadPane, restoreScroll, sections } from "./shell.js";
 import { closeStrategyEditor, openStrategyEditor, refreshStrategyEditor, strategyEditorShown } from "./strategy-editor.js";
 
 // Most strategies one group edit may name; the host refuses more (dto::MAX_STRATEGY_TARGETS).
@@ -484,7 +484,7 @@ function paintStrategies() {
     if (data.can_control) prunePicking(withRows);
     else picking = null;
     if (!withRows.length) {
-        host.appendChild(emptyState(tr("mini_empty_strategies"), refreshAction()));
+        host.appendChild(emptyState(tr("mini_empty_strategies")));
         restoreScroll(y);
         return;
     }

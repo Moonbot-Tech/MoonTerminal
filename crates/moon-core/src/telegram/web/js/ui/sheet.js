@@ -10,6 +10,7 @@ import { sideClass, sideLabel } from "../core/format.js";
 import { hapticImpact } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
 import { button, chartIcon } from "./button.js";
+import { landscape } from "./header.js";
 import { fullName } from "./name.js";
 
 export const sheet = document.getElementById("sheet");
@@ -51,6 +52,7 @@ export function resetSheet() {
     return sheetToken;
 }
 
+/** Shared deal title, full core name and labelled close control. */
 export function sheetHead(coin, side, where) {
     var head = el("div", "sheet-head");
     var titleBox = el("div", "grow");
@@ -69,7 +71,7 @@ export function sheetHead(coin, side, where) {
     }
     titleBox.appendChild(meta);
     head.appendChild(titleBox);
-    var closeBtn = button("cmd text-btn sheet-close", tr("mini_close"), closeSheet);
+    var closeBtn = chartCloseButton(closeSheet);
     head.appendChild(closeBtn);
     sheet.appendChild(head);
     return closeBtn;
@@ -82,11 +84,22 @@ export function whereOf(item) {
     return where;
 }
 
+/** Keep the title and trading controls outside the scrolling detail body. */
 export function showSheet(focus) {
     if (!sheetBackdrop) {
         sheetBackdrop = el("div", "sheet-backdrop");
         sheetBackdrop.addEventListener("click", closeSheet);
         document.body.appendChild(sheetBackdrop);
+    }
+    var detail = !!sheet.querySelector(".sheet-result");
+    sheet.classList.toggle("side-sheet", detail);
+    if (detail && !sheet.querySelector(".sheet-scroll")) {
+        var scroll = el("div", "sheet-scroll");
+        var head = sheet.querySelector(".sheet-head");
+        while (head.nextElementSibling && !head.nextElementSibling.matches(".chart-actions")) {
+            scroll.appendChild(head.nextElementSibling);
+        }
+        head.after(scroll);
     }
     sheetBackdrop.hidden = false;
     sheet.setAttribute("aria-labelledby", "sheet-title");
@@ -97,13 +110,14 @@ export function showSheet(focus) {
     sheetToggled();
 }
 
+/** Stop sheet-owned work before returning control to the visible pane. */
 export function closeSheet() {
     if (!sheetOpen) return;
     sheetOpen = false;
     resetSheet();
     if (sheet) {
         sheet.hidden = true;
-        sheet.classList.remove("chart-sheet", "dragging");
+        sheet.classList.remove("chart-sheet", "dragging", "side-sheet");
         sheet.style.transform = "";
     }
     if (sheetBackdrop) sheetBackdrop.hidden = true;
@@ -143,7 +157,7 @@ const SHEET_FLICK = 0.6;
 const SHEET_FLICK_MIN_PX = 24;
 
 /**
- * Drag the open sheet down by its head or any spot outside the chart; far enough or a flick
+ * Drag the open sheet down (right in the landscape side panel) by its head or any spot outside the chart; far enough or a flick
  * closes it, anything less springs back. Only from the sheet's own top, so scrolling the
  * sheet's content up is never a close.
  */
@@ -152,20 +166,24 @@ export function bindSheetDrag() {
     var d = null;
     sheet.addEventListener("touchstart", function (e) {
         d = null;
-        if (e.touches.length !== 1 || sheet.scrollTop > 0) return;
+        var right = landscape.matches && sheet.classList.contains("side-sheet");
+        if (e.touches.length !== 1 || (!right && sheet.scrollTop > 0)) return;
         if (e.target.closest && e.target.closest(".chart-wrap")) return;
+        var scroll = e.target.closest(".sheet-scroll");
+        if (!right && scroll && scroll.scrollTop > 0) return;
         if (ownsHorizontalTouch(e.target, sheet)) return;
-        d = { y: e.touches[0].clientY, x: e.touches[0].clientX, at: Date.now(), dy: 0, axis: null };
+        d = { y: e.touches[0].clientY, x: e.touches[0].clientX, at: Date.now(), right, dy: 0, axis: null };
     }, { passive: true });
     sheet.addEventListener("touchmove", function (e) {
         if (!d) return;
         var dy = e.touches[0].clientY - d.y;
         var dx = e.touches[0].clientX - d.x;
+        if (d.right) [dx, dy] = [dy, dx];
         if (!d.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) d.axis = dy > 0 && Math.abs(dy) > Math.abs(dx) ? "down" : "other";
-        if (d.axis !== "down" || sheet.scrollTop > 0) return;
+        if (d.axis !== "down" || (!d.right && sheet.scrollTop > 0)) return;
         d.dy = Math.max(0, dy);
         sheet.classList.add("dragging");
-        sheet.style.transform = "translateY(" + d.dy.toFixed(1) + "px)";
+        sheet.style.transform = (d.right ? "translateX(" : "translateY(") + d.dy.toFixed(1) + "px)";
         if (e.cancelable) e.preventDefault();
     }, { passive: false });
     function end(ok) {

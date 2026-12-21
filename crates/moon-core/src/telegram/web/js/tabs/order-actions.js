@@ -11,6 +11,10 @@ import { commandBusy, runCommand } from "./commands.js";
 
 /** Keep the same sheet's label, confirmation and next target on the confirmed market state. */
 export function orderActions(host, order) {
+    var slot = host.appendChild(el("div", "sheet-outcomes"));
+    slot.setAttribute("role", "status");
+    slot.dataset.order = JSON.stringify([order.core, order.uid]);
+    slot.dataset.market = JSON.stringify([order.core, order.market]);
     var line = el("div", "order-actions");
     var cancel = document.createElement("button");
     cancel.type = "button";
@@ -32,7 +36,7 @@ export function orderActions(host, order) {
         runCommand(
             withCoin(tr("mini_cancel_confirm"), order.coin),
             "/api/order/cancel",
-            { core: order.core, uid: order.uid }
+            { core: order.core, uid: order.uid }, null, order
         );
     });
     panic.addEventListener("click", function () {
@@ -46,7 +50,7 @@ export function orderActions(host, order) {
                 if (typeof result.armed !== "boolean") return;
                 armed = result.armed;
                 paintPanic();
-            }
+            }, order
         );
     });
     line.appendChild(cancel);
