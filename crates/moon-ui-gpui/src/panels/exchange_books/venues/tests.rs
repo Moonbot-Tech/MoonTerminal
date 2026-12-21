@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The first identity to arrive cannot freeze the default order. After the first edit
+/// the same discovery must append, even if a venue sorts ahead of the previous ones.
+#[test]
+fn identity_arrival_order_only_matters_after_the_first_edit() {
+    let a = row(1, Availability::Available);
+    let b = row(2, Availability::Available);
+    let mut saved = None;
+    let initial = Chooser::project(std::slice::from_ref(&b), saved.as_ref());
+    assert!(!initial.remember_new(&mut saved));
+    let live = [a.clone(), b.clone()];
+    let both = Chooser::project(&live, saved.as_ref());
+    assert_eq!(both.prefs.order, [a.key.clone(), b.key.clone()]);
+    saved = Some(initial.prefs);
+    let appended = Chooser::project(&live, saved.as_ref());
+    assert!(appended.remember_new(&mut saved));
+    assert_eq!(saved.expect("explicit order").order, [b.key, a.key]);
+}
+
 /// Build distinct synthetic markets with directory identities.
 fn row(code: u8, availability: Availability) -> VenueRow {
     let venue = CoreVenue::from_id(ExchangeId::new(code));
@@ -65,7 +83,7 @@ fn arrow_midpoint_and_self_drop_preserve_ticks_until_reset() {
     );
     edit(p, Edit::Drop(a.clone(), a.clone(), true), &live);
     assert_eq!(p.order, [b.clone(), a.clone(), c.clone()]);
-    assert_eq!(p.off, [a.clone()]);
+    assert_eq!(p.off, std::slice::from_ref(&a));
     edit(p, Edit::Reset, &live);
     assert_eq!(p.order, [a, b, c]);
     assert!(p.off.is_empty());

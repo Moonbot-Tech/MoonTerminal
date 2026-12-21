@@ -104,7 +104,7 @@ pub(super) struct Header {
 impl Header {
     /// Try full then short amounts on each level. A detached host owns the entire first row.
     pub fn measure(model: &BooksViewModel, width: f32, detached: bool, cx: &App) -> Self {
-        let width = width.max(112.);
+        let width = width.max(1.);
         let measure = |s: &str, step, weight, mono| {
             design::ui_text_width_zoomed(cx, s, design::BODY_TEXT + step, weight, mono).ceil()
         };
@@ -125,7 +125,9 @@ impl Header {
         let budget = if detached {
             width - 40.
         } else {
-            width - 104. - tab.min(if width < 240. { 32. } else { 62. })
+            // Reserve the fixed overflow, gear, detach and close group before allowing
+            // the scrollable tab to contract. The wide group includes the zoom action.
+            width - if zoom_fits(width) { 144. } else { 116. } - tab.min(24.)
         };
         let fit = |room: f32| {
             [full.as_str(), short.as_str()]
@@ -201,6 +203,25 @@ impl Header {
             })
     }
 
+    /// Share the actual active-tab controls between the live panel and the synthetic dock.
+    pub fn toolbar(
+        &self,
+        pair: &str,
+        selector: impl FnOnce() -> Div,
+        gear: Entity<super::menu::Menu>,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let mut items = Vec::new();
+        if self.pair {
+            items.push(self.facts(pair, false, cx).into_any_element());
+        }
+        if !self.below {
+            items.push(selector().into_any_element());
+        }
+        items.push(gear.into_any_element());
+        items
+    }
+
     /// Place the detached controls or the spill row on a full line above the plot.
     pub fn line(&self, pair: &str, selector: Div, gear: Option<AnyElement>, cx: &App) -> Div {
         let detached = gear.is_some();
@@ -211,17 +232,23 @@ impl Header {
             .min_w_0()
             .h(px(28.))
             .items_center()
-            .justify_between()
+            .justify_end()
+            .gap(px(4.))
             .bg(rgb(p.head_row))
             .border_b_1()
             .border_color(rgb(p.border))
             .when(detached && self.pair, |row| {
-                row.pl(px(8.)).child(self.facts(pair, false, cx))
+                row.pl(px(8.)).child(self.facts(pair, false, cx).flex_1())
             })
             .when(!detached && self.lower_order.is_some(), |row| {
-                row.pl(px(4.)).child(self.facts(pair, true, cx))
+                row.pl(px(4.)).child(self.facts(pair, true, cx).flex_1())
             })
             .when(!detached || !self.below, |row| row.child(selector))
             .children(gear)
     }
+}
+
+/// Keep the dock's required overflow, gear, detach and close controls reachable at minimum width.
+pub fn zoom_fits(width: f32) -> bool {
+    width >= 240.
 }

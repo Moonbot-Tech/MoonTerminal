@@ -419,6 +419,75 @@ impl Probe {
     }
 }
 
+impl gpui::EventEmitter<moon_ui::PanelEvent> for Probe {}
+
+impl moon_ui::Panel for Probe {
+    /// The actual MoonUI tab must reserve the same controls as the live books panel.
+    fn panel_name(&self) -> &'static str {
+        "ExchangeBooks"
+    }
+
+    /// The overflow list and tab take the actual translated name.
+    fn tab_name(&self, _: &App) -> Option<gpui::SharedString> {
+        crate::persistence::panel_meta::tab_label("ExchangeBooks")
+    }
+
+    /// Exercise the native detach and close buttons even at minimum width.
+    fn detachable(&self, _: &App) -> bool {
+        true
+    }
+
+    /// Apply the same dock chrome budget as the live panel.
+    fn zoomable(&self, _: &App) -> bool {
+        self.selector
+            .as_ref()
+            .is_some_and(|(_, _, w)| header::zoom_fits(*w))
+    }
+
+    /// Use the same toolbar assembly and style entity as the standalone fixture.
+    fn toolbar_buttons(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<gpui::AnyElement>> {
+        let (menu, _) = self.controls.as_ref()?;
+        let (kind, _, width) = self.selector.as_ref()?;
+        let selected = kind.read(cx).unwrap_or(moon_core::config::BookKind::Ladder);
+        let plan = header::Header::measure(&self.books, *width, false, cx);
+        Some(plan.toolbar(
+            &self.books.pair,
+            || header::switch(kind, selected, plan.switch_width, cx),
+            menu.clone(),
+            cx,
+        ))
+    }
+}
+
+/// A real tab strip exercises MoonUI's overflow, detach, zoom and close controls.
+struct Host(gpui::Entity<Probe>);
+
+impl Render for Host {
+    /// MoonUI owns the one-pixel border on either side of the panel body.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui::{ParentElement, Styled};
+        let probe = self.0.read(cx);
+        if matches!(probe.controls, Some((_, false)))
+            && let Some((_, _, width)) = &probe.selector
+        {
+            gpui::div()
+                .w(px(*width + 2.))
+                .h_full()
+                .child(moon_ui::TabPanel::new(
+                    "book-dock",
+                    vec![Rc::new(self.0.clone())],
+                ))
+                .into_any_element()
+        } else {
+            self.0.clone().into_any_element()
+        }
+    }
+}
+
 impl Render for Probe {
     /// Keep synthetic input isolated from all live handlers.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -462,31 +531,6 @@ impl Render for Probe {
                         Some(menu.clone().into_any_element()),
                         cx,
                     ));
-                } else {
-                    use gpui::prelude::FluentBuilder;
-                    root = root.child(
-                        moon_ui::h_flex()
-                            .flex_none()
-                            .w_full()
-                            .h(px(30.))
-                            .items_center()
-                            .gap(px(4.))
-                            .child(
-                                gpui::div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_family(design::ui_font())
-                                    .text_size(design::t_body_step_px(cx, -3.))
-                                    .px(px(6.))
-                                    .child(t!("dock.tab.exchange_books").to_string()),
-                            )
-                            .when(plan.pair, |row| {
-                                row.child(plan.facts(&self.books.pair, false, cx))
-                            })
-                            .when(!plan.below, |row| row.child(switch()))
-                            .child(menu.clone()),
-                    );
                 }
                 if plan.below {
                     root = root.child(plan.line(&self.books.pair, switch(), None, cx));
@@ -1360,7 +1404,15 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
 /// A full switch and whole, equal-width venues must survive both dock minima and detaching.
 fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detached: bool) {
     let win = cx.open_window(size(px(width), px(420.)), |_, cx| {
-        Probe::with_controls(width, detached, mode, cx)
+        use gpui::AppContext;
+        Host(cx.new(|cx| {
+            Probe::with_controls(
+                if detached { width } else { width - 2. },
+                detached,
+                mode,
+                cx,
+            )
+        }))
     });
     let visual = &mut VisualTestContext::from_window(win.into(), cx);
     draw(visual);
@@ -1378,7 +1430,13 @@ fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detach
         "{width} {detached} {mode:?} {left:?} {right:?} {gear:?}"
     );
     assert!(strip.top() >= right.bottom() && strip.top() >= gear.bottom());
+    if !detached {
+        // Two trailing Xs controls and their gaps must remain inside the host.
+        assert!(gear.right() + px(48.) <= px(width), "{width} {gear:?}");
+        assert_eq!(strip.size.width, px(width - 2.));
+    }
     if detached {
+        assert!(gear.left() - right.right() <= px(10.));
         assert_eq!(
             bounds(visual, "books-row-2-644").top(),
             bounds(visual, "books-head-2").bottom()
@@ -1393,7 +1451,8 @@ fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detach
     }
     let columns = ["books-col-2", "books-col-3", "books-col-4"].map(|id| bounds(visual, id));
     for col in columns {
-        assert_eq!(col.size.width, px(if width == 420. { 140. } else { width }));
+        let share = strip.size.width / if width == 420. { 3. } else { 1. };
+        assert!((col.size.width - share).abs() <= px(1.));
     }
     assert_eq!(columns[0].left(), strip.left());
     assert_eq!(columns[0].right(), columns[1].left());

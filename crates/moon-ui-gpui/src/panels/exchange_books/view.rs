@@ -710,6 +710,8 @@ pub(super) fn books(
             scroll,
         );
         let wheel = scroll.clone();
+        let motion =
+            window.use_keyed_state("books-wheel", cx, |_, _| super::strip::Wheel::default());
         let strip = h_flex()
             .debug_selector(|| "books-strip".into())
             .id("exchange-books-scroll")
@@ -734,9 +736,11 @@ pub(super) fn books(
                 )
             }))
             .on_scroll_wheel(move |ev, window, cx| {
-                if let Some(x) = layout.step(ev) {
-                    wheel.set_offset(point(x, px(0.)));
-                    window.refresh();
+                if let Some(x) = motion.update(cx, |motion, _| layout.step(ev, motion)) {
+                    if x != wheel.offset().x {
+                        wheel.set_offset(point(x, px(0.)));
+                        window.refresh();
+                    }
                     cx.stop_propagation();
                 }
             });

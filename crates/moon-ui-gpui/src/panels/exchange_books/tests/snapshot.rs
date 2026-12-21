@@ -34,7 +34,7 @@ impl GpuCanvasDriver for Readback {
 }
 
 /// A hidden host for the same view that the layout assertions measured.
-struct Snapshot(Entity<Probe>, bool);
+struct Snapshot(Entity<super::Host>, bool);
 
 impl Render for Snapshot {
     /// Keep the readback overlay entirely outside the measured panel.
@@ -129,7 +129,7 @@ pub(super) fn capture_if_requested() {
                 window.resize(viewport);
                 let probe = app.new(|cx| {
                     if controls.is_some() {
-                        Probe::with_controls(width, false, mode, cx)
+                        Probe::with_controls(width - 2., false, mode, cx)
                     } else if depth {
                         let mut probe = Probe::routed(cx);
                         probe.selector = Some((
@@ -144,7 +144,8 @@ pub(super) fn capture_if_requested() {
                         Probe::new(case)
                     }
                 });
-                let host = app.new(|_| Snapshot(probe.clone(), false));
+                let panel = app.new(|_| super::Host(probe.clone()));
+                let host = app.new(|_| Snapshot(panel, false));
                 let ready = host.clone();
                 window.on_next_frame(move |window, app| {
                     if menu {

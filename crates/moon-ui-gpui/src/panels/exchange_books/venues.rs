@@ -138,6 +138,18 @@ impl Chooser {
         Self { rows, prefs }
     }
 
+    /// Only extend an explicit preference. Identities arrive independently at startup,
+    /// so writing a default order here would freeze the network's arrival order.
+    pub fn remember_new(&self, saved: &mut Option<BookVenues>) -> bool {
+        if let Some(prefs) = saved
+            && *prefs != self.prefs
+        {
+            prefs.clone_from(&self.prefs);
+            return true;
+        }
+        false
+    }
+
     /// Count only venues that can show a column on this instrument.
     pub fn count(&self) -> Option<(usize, usize)> {
         let mut shown = 0;

@@ -216,6 +216,7 @@ detects.view.core: vi
 detects.view.exchange: es
 detects.view.size_mini: es tr pt vi
 dialogs.no: es
+books.venues.gear: es
 dock.tab.generic: es tr
 dock.tab.log: pt
 general.sec.logs: pt

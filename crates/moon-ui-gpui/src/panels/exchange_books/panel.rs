@@ -153,11 +153,7 @@ impl ExchangeBooksPanel {
                 let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
                 rebuilt = true;
                 header_changed |= model.pair != self.model.pair || model.size != self.model.size;
-                model.project(b.layout.book_venues.as_ref());
-                if !model.chooser.prefs.order.is_empty()
-                    && b.layout.book_venues.as_ref() != Some(&model.chooser.prefs)
-                {
-                    b.layout.book_venues = Some(model.chooser.prefs.clone());
+                if model.chooser.remember_new(&mut b.layout.book_venues) {
                     b.layout_dirty = true;
                 }
                 model.retain_offline(&self.model);
@@ -527,7 +523,17 @@ impl Panel for ExchangeBooksPanel {
         Self::saved_state(&self.group, *self.kind.read(cx))
     }
 
-    /// The shared detach control uses this handle to remove its source tab.
+    /// Use the dock's compact native detach button and its existing guarded shell route.
+    fn detachable(&self, _: &App) -> bool {
+        true
+    }
+
+    /// Keep close and detach available when the dock cannot also fit zoom.
+    fn zoomable(&self, _: &App) -> bool {
+        header::zoom_fits(self.width)
+    }
+
+    /// The toolbar owner must repaint when its measured content changes.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
@@ -551,26 +557,13 @@ impl Panel for ExchangeBooksPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
-        let mut items = Vec::new();
-        let header = Header::measure(&self.model, self.width, false, cx);
-        if header.pair {
-            items.push(header.facts(&self.model.pair, false, cx).into_any_element());
-        }
-        if !header.below {
-            items.push(
-                header::switch(&self.kind, self.effective_kind(cx), header.switch_width, cx)
-                    .into_any_element(),
-            );
-        }
-        items.push(self.menu.clone().into_any_element());
-        items.push(crate::panels::detach_button(
-            self.panel_name(),
-            self.group.clone(),
-            self.backend.upgrade()?,
-            self.dock.clone(),
+        let plan = Header::measure(&self.model, self.width, false, cx);
+        Some(plan.toolbar(
+            &self.model.pair,
+            || header::switch(&self.kind, self.effective_kind(cx), plan.switch_width, cx),
+            self.menu.clone(),
             cx,
-        ));
-        Some(items)
+        ))
     }
 }
 
