@@ -21,6 +21,7 @@
             {
               "kind": "split",
               "axis": "vertical",
+              "fixed_px": 340,
               "children": [
                 [
                   {
@@ -39,7 +40,7 @@
                 ]
               ]
             },
-            0.265625
+            0
           ],
           [
             {

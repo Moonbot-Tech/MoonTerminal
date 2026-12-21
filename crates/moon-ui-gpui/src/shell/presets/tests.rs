@@ -132,6 +132,38 @@ fn factory_revision_replaces_stale_docks_once_and_preserves_personal_layouts() {
     assert_eq!(reload(upgraded).groups[group].memory[&manual], dragged);
 }
 
+/// Check the delivered dock geometry independently of the preset's representation.
+#[test]
+fn factory_manual_split_sizes_leave_room_for_the_chart() {
+    fn inspect(node: &DockTopologyNode, sizes: &mut Vec<(String, f32)>) {
+        if let DockTopologyNode::Split { items, sizes: lengths, .. } = node {
+            for (child, length) in items.iter().zip(lengths) {
+                if let Some(length) = length {
+                    let name = match child {
+                        DockTopologyNode::Panel { name } => name.as_str(),
+                        DockTopologyNode::Tabs { names } if names.iter().any(|n| n == "Orders") => "Orders",
+                        DockTopologyNode::Split { items, .. } if matches!(items.first(), Some(DockTopologyNode::Panel { name }) if name == "Coins") => "Coins",
+                        _ => "",
+                    };
+                    sizes.push((name.to_owned(), *length));
+                }
+                inspect(child, sizes);
+            }
+        }
+    }
+    for preset in crate::presets::builtin::BUILTINS.iter().filter(|p| p.mode == PresetMode::Manual) {
+        let tree = serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+        let layout = topology::pixels(tree, [2090., 1300.]);
+        let mut sizes = Vec::new();
+        inspect(&layout.center, &mut sizes);
+        let dimension = |name: &str| sizes.iter().find(|(key, _)| key == name).expect("sized slot").1;
+        assert!((0.18..=0.22).contains(&(dimension("Orders") / 1300.)), "{}", preset.id.0);
+        if layout.panel_names().iter().any(|n| n == "Coins") {
+            assert!((dimension("Coins") - 340.).abs() <= 2.);
+        }
+    }
+}
+
 /// Migration sees a window rectangle, but both live hosts exclude the chrome.
 #[test]
 fn picker_upgrade_preserves_unmoved_splits() {
@@ -314,6 +346,7 @@ fn panel(name: &str) -> PresetNode {
 fn layout(fraction: f32) -> PresetTopology {
     PresetTopology {
         center: PresetNode::Split {
+            fixed_px: None,
             axis: Axis::Horizontal,
             children: vec![
                 (panel("ChartTabs"), None),
@@ -938,7 +971,7 @@ fn migration_precedes_repair_and_pending_apply_uses_window_sync() {
 
 /// Check the installed pixel heights and the parent-relative fractions independently.
 fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f32; 2]) {
-    if let PresetNode::Split { axis, children } = node {
+    if let PresetNode::Split { axis, children, .. } = node {
         let DockTopologyNode::Split {
             horizontal,
             items,
@@ -961,8 +994,7 @@ fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f3
             if let PresetNode::Panel {
                 fixed_px: Some(height),
                 ..
-            } = child
-                && *axis == Axis::Vertical
+            } | PresetNode::Split { fixed_px: Some(height), .. } = child
             {
                 assert_eq!(*size, Some(*height));
                 slot[index] = *height;
@@ -1110,7 +1142,12 @@ fn builtins_match_the_shell_defaults() {
     let full = tree(PresetMode::Manual, BUILTIN_FULL, "manual_dock");
     let lite = tree(PresetMode::Manual, BUILTIN_LITE, "manual_dock");
     let detects = tree(PresetMode::Manual, BUILTIN_DETECTS, "manual_dock");
-    assert_eq!(full, super::migration::default_classic().normalized());
+    let mut classic = super::migration::default_classic().normalized();
+    let DockTopologyNode::Split { sizes, .. } = &mut classic.center else {
+        panic!("missing Classic split")
+    };
+    sizes[1] = Some(144.0_f32.max(crate::persistence::panel_meta::min_extent("Orders")));
+    assert_eq!(full, classic);
     assert_eq!(lite.panel_names(), ["ChartTabs", "Orders", "Report"]);
     assert!(detects.panel_names().contains(&"Detects".to_owned()));
     let auto = tree(PresetMode::Auto, BUILTIN_FULL_AUTO, "auto_dock");
@@ -1158,7 +1195,7 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
     );
     /// Keep a misplaced strip from passing just because panel traversal order is unchanged.
     fn split(node: &PresetNode, expected: Axis) -> &[(PresetNode, Option<f32>)] {
-        let PresetNode::Split { axis, children } = node else {
+        let PresetNode::Split { axis, children, .. } = node else {
             panic!("missing {expected:?} split");
         };
         assert_eq!(*axis, expected);

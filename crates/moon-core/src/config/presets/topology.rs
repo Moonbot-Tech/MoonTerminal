@@ -34,6 +34,9 @@ pub enum PresetNode {
     },
     Split {
         axis: Axis,
+        /// A nested split may itself be a fixed-width column in its parent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixed_px: Option<f32>,
         children: Vec<(PresetNode, Option<f32>)>,
     },
 }
@@ -141,10 +144,14 @@ impl PresetNode {
             Self::Tabs { panels, active } => {
                 active.as_ref().is_none_or(|name| panels.contains(name))
             }
-            Self::Split { children, .. } => {
-                children.iter().all(|(node, size)| {
-                    size.is_none_or(|f| (0.0..=1.0).contains(&f)) && node.valid_fractions()
-                }) && children.iter().filter_map(|(_, size)| *size).sum::<f32>() <= 1.0 + 1e-3
+            Self::Split {
+                children, fixed_px, ..
+            } => {
+                fixed_px.is_none_or(|px| px > 0.0 && px <= 4000.0)
+                    && children.iter().all(|(node, size)| {
+                        size.is_none_or(|f| (0.0..=1.0).contains(&f)) && node.valid_fractions()
+                    })
+                    && children.iter().filter_map(|(_, size)| *size).sum::<f32>() <= 1.0 + 1e-3
             }
         }
     }
