@@ -95,7 +95,7 @@ screener.level.change_tip: "Зміна ціни за 24 години"
 screener.level.distance_tip: "До найближчого рівня: у відсотках ціни та в ATR, середніх розмахах бара"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
 screener.level.alert_tip: "Поставити алерт на рівень, %{price}"
-screener.level.alert_set: "На %{price} вже стоїть алерт. Зняти — правим кліком по лінії"
+screener.level.alert_set: "На %{price} вже стоїть алерт. Перетягніть лінію, щоб пересунути, зняти — правим кліком по ній"
 screener.level.alert_place: "Алерт на %{price}"
 screener.level.alert_remove: "Видалити алерт на %{price}"
 screener.level.arrival_flash: "%{tab}: блимати рамкою нової монети"

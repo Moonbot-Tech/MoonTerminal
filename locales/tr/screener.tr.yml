@@ -95,7 +95,7 @@ screener.level.change_tip: "24 saatlik fiyat değişimi"
 screener.level.distance_tip: "En yakın seviyeye: fiyatın yüzdesi ve ATR, yani ortalama bar aralığı olarak"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
 screener.level.alert_tip: "Seviyeye uyarı koy, %{price}"
-screener.level.alert_set: "%{price} üzerinde zaten uyarı var. Kaldırmak için çizgiye sağ tıkla"
+screener.level.alert_set: "%{price} üzerinde zaten uyarı var. Taşımak için çizgiyi sürükle, kaldırmak için sağ tıkla"
 screener.level.alert_place: "%{price} için uyarı"
 screener.level.alert_remove: "%{price} uyarısını sil"
 screener.level.arrival_flash: "%{tab}: yeni coinin çerçevesi yanıp sönsün"

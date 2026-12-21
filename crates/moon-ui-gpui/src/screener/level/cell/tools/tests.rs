@@ -63,6 +63,22 @@ fn drag(x: f32, y: f32) -> MouseMoveEvent {
     }
 }
 
+/// Set an alert at the level the cell stands here for.
+///
+/// Returns:
+///     Its price, and how far down the window it is drawn.
+fn alert_at_the_level(cell: &Entity<LevelCell>, cx: &mut VisualTestContext) -> (f64, f32) {
+    let price = cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            cell.alert_at_level(cx);
+            cell.level_price().expect("a level")
+        })
+    });
+    draw(cx);
+    let y = cx.update(|_, cx| cell.read(cx).chart.scale().expect("painted").y(price));
+    (price, y)
+}
+
 /// A shifted drag measures: it neither pans the chart nor opens the coin, costs no new picture and
 /// leaves nothing behind. Without the modifier the same drag pans.
 ///
@@ -160,6 +176,87 @@ fn alerts_are_set_at_the_level_and_at_the_pointer(cx: &mut TestAppContext) {
     });
     assert_eq!(desk.prices("SOL"), [99.0]);
     assert!(desk.prices("DOGE").is_empty());
+}
+
+/// An alert line under the hand goes with it and its core is told once, where it is let go; the chart
+/// under it stands still and the coin is not opened. A press that went nowhere opens the coin.
+///
+/// Breakage: telling the core of every step; a drag that also pans; a line that cannot be clicked
+/// through.
+#[gpui::test]
+fn an_alert_line_is_dragged_to_another_price(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    let (was, y) = alert_at_the_level(&cell, &mut cx);
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            let view = cell.view;
+            cell.press_down(&press(100.0, y + 2.0, false), cx);
+            cell.press_up(cx);
+            assert_eq!(desk.opened.take(), ["SOL"], "a click on the line");
+            cell.press_down(&press(100.0, y + 2.0, false), cx);
+            for step in [10.0, 20.0, 30.0] {
+                cell.press_move(&drag(100.0, y + 2.0 + step), cx);
+            }
+            assert_eq!((desk.prices("SOL"), desk.moves.get()), (vec![was], 0));
+            cell.press_up(cx);
+            assert_eq!((cell.view, desk.moves.get()), (view, 1));
+            assert!(desk.opened.borrow().is_empty());
+            // Lower on the screen by the thirty pixels the hand went, not by the two it began beside.
+            let landed = cell.chart.scale().expect("painted").price_at(y + 30.0);
+            let now = desk.prices("SOL")[0];
+            assert!(now < was && (now - landed).abs() < 1e-3, "{now} {landed}");
+            assert!(cell.alerts.stand_at(now, None).is_some(), "seen at once");
+            // Pulled off the plot it stays where it is drawn, though it was taken above its stroke.
+            let scale = cell.chart.scale().expect("painted");
+            cell.press_down(&press(100.0, scale.y(now) - 4.0, false), cx);
+            cell.press_move(&drag(100.0, scale.plot().bottom + 15.0), cx);
+            cell.press_up(cx);
+            let (y, edge) = (scale.y(desk.prices("SOL")[0]), scale.plot().bottom);
+            assert!(y < edge && y > edge - 10.0, "{y} {edge}");
+        });
+    });
+}
+
+/// A line is not taken from a core that is away, and one in the hand is let go of with nothing sent
+/// when the core went meanwhile, the release was never seen or another coin came into the cell.
+///
+/// Breakage: a hold that outlives its press — the next release moves an alert nobody touched.
+#[gpui::test]
+fn a_line_that_was_not_let_go_here_stays(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    let (was, y) = alert_at_the_level(&cell, &mut cx);
+    let pull = |cell: &mut LevelCell, cx: &mut Context<LevelCell>| {
+        cell.press_down(&press(100.0, y, false), cx);
+        cell.press_move(&drag(100.0, y + 30.0), cx);
+    };
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            desk.core_ready.set(false);
+            pull(cell, cx);
+            assert!(cell.alerts.held.is_none(), "taken from a core that is away");
+            cell.press_up(cx);
+            desk.core_ready.set(true);
+            pull(cell, cx);
+            assert!(cell.alerts.held.is_some());
+            desk.core_ready.set(false);
+            cell.press_up(cx);
+            assert_eq!(desk.prices("SOL"), [was], "let go with the core gone");
+            desk.core_ready.set(true);
+            pull(cell, cx);
+            let let_go = MouseMoveEvent {
+                pressed_button: None,
+                ..drag(100.0, y + 40.0)
+            };
+            cell.press_move(&let_go, cx);
+            assert!(cell.alerts.held.is_none());
+            pull(cell, cx);
+            cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
+            cell.press_up(cx);
+        });
+    });
+    assert_eq!((desk.prices("SOL"), desk.moves.get()), (vec![was], 0));
 }
 
 /// With the core away nothing can be set or deleted, and the cell shows it with its next pulse.

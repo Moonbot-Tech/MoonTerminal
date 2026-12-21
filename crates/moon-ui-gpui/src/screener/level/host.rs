@@ -5,7 +5,7 @@
 
 use gpui::{App, Entity};
 use moon_core::config::RulerDrag;
-use moon_core::figures::Figure;
+use moon_core::figures::{Figure, Grab, drag_figure};
 use moon_core::session::CoreId;
 
 use super::select::MarketId;
@@ -42,6 +42,9 @@ pub(super) trait CellHost {
 
     /// Set an alert at `price`: everything or nothing (`Backend::place_alert_line`).
     fn place_alert(&self, core: CoreId, market: &str, price: f64, cx: &mut App);
+
+    /// Move the line of an alert by `(ms, price)`, and the alert with it.
+    fn move_alert(&self, line: &AlertLine, market: &str, by: (f64, f64), cx: &mut App);
 
     /// Delete the line of an alert, and the alert with it.
     fn remove_alert(&self, line: &AlertLine, market: &str, cx: &mut App);
@@ -90,6 +93,15 @@ impl CellHost for Entity<Backend> {
     fn place_alert(&self, core: CoreId, market: &str, price: f64, cx: &mut App) {
         self.update(cx, |b, cx| {
             b.place_alert_line(core, market, price);
+            cx.notify();
+        });
+    }
+
+    fn move_alert(&self, line: &AlertLine, market: &str, (ms, price): (f64, f64), cx: &mut App) {
+        self.update(cx, |b, cx| {
+            b.edit_figure(line.core, market, line.figure.id, |figure| {
+                drag_figure(figure, Grab::Body, ms, price)
+            });
             cx.notify();
         });
     }
