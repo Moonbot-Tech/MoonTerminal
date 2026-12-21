@@ -115,9 +115,14 @@ fn synchronous(r: Request, tape: &[ChartCross]) -> (Vec<PrintDisc>, Vec<MarkerGp
             small: at(f32::from(r.fold.small_pct)),
             big: at(99.0),
         };
+        let radii = DiscRadii::at(r.layout.ppp);
+        let top = *totals.last().unwrap();
         for disc in &mut discs {
-            (disc.radius, disc.small) =
-                clusters::print_radius(disc.total(), scale, DiscRadii::at(r.layout.ppp));
+            (disc.radius, disc.small) = if scale.small == top && disc.total() >= top {
+                (radii.max, false)
+            } else {
+                clusters::print_radius(disc.total(), scale, radii)
+            };
         }
     }
     let [buy, sell] = r.layout.colors.map(|c| [c[0], c[1], c[2], 0.85]);
@@ -173,9 +178,12 @@ fn zoomed_out_bubbles_distinguish_fiftyfold_labelled_totals() {
     assert_eq!(big.radius, clusters::MAX_RADIUS_PX);
     assert_eq!(result.markers[3].pos[2], small.radius);
     assert_eq!(result.markers[4].pos[2], big.radius);
-    println!("8 and 400 marker radii: {} and {}", small.radius, big.radius);
+    println!(
+        "8 and 400 marker radii: {} and {}",
+        small.radius, big.radius
+    );
     assert!(big.radius >= 2.0 * small.radius);
-    assert!(discs.iter().any(|d| d.radius < 0.9 * big.radius));
+    assert!(discs.iter().any(|d| fits(d) && d.radius < 0.9 * big.radius));
     assert!(!discs[..3].iter().any(fits));
 }
 

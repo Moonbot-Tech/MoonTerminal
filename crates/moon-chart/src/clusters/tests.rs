@@ -664,6 +664,25 @@ fn visible_bursts_set_dot_cutoff_and_logarithmic_radius_after_merging() {
     assert_eq!(discs[4].radius, radii.max);
 }
 
+/// A sparse viewport can select its largest disc at both ranks. A common fixed lot below
+/// the top 1% can also occupy both ranks, but must leave the outlier distinguishable.
+#[test]
+fn coincident_visible_ranks_only_fill_the_largest_discs() {
+    let radii = DiscRadii::at(1.0);
+    let mut scratch = Vec::new();
+    for (count, pct) in [(1, 50), (2, 50), (5, 90), (201, 50)] {
+        let mut prints: Vec<_> = (0..count).map(|i| print(i as f64, 1, 100.0)).collect();
+        prints[count - 1].buy = 10_000.0;
+        let mut order = Vec::new();
+        price_time_order(&prints, &mut order);
+        let mut discs = Vec::new();
+        merge_overlapping(&prints, &order, 100.0, |_| (radii.min, false), &mut discs);
+        size_visible_discs(&mut discs, |_| true, pct, None, radii, &mut scratch);
+        assert_eq!(discs[count - 1].radius, radii.max, "count={count}");
+        assert!(discs[..count - 1].iter().all(|d| d.radius < radii.max));
+    }
+}
+
 #[test]
 fn stored_settings_snap_onto_the_lists() {
     assert_eq!(snap_merge_ms(120), 100);

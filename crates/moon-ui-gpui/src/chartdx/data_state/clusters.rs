@@ -99,7 +99,8 @@ pub(in crate::chartdx) fn refold_due(pr: &PaneRender, now: Instant) -> bool {
         && update_due(pr, now)
         && (pr.cluster_dirty
             || pr.cluster_request.is_some_and(|old| {
-                old.visible.moved_to(Visible::from_view(&pr.view, pr.epoch_ms))
+                old.visible
+                    .moved_to(Visible::from_view(&pr.view, pr.epoch_ms))
             }))
 }
 

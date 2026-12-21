@@ -349,11 +349,19 @@ pub fn size_visible_discs(
 ) -> Option<PrintScale> {
     let totals = discs.iter().filter(|d| visible(d)).map(PrintDisc::total);
     let fresh = volume_scale(totals, small_pct, scratch)?;
+    // With just one or two discs both rounded ranks can select the maximum. Keep that
+    // maximum full-sized without promoting a common fixed lot below a rarer outlier.
+    let full_at_cutoff = fresh.small == fresh.big && scratch.iter().all(|&v| v <= fresh.big);
     let scale = previous
-        .filter(|old| old.holds_against(&fresh))
+        .filter(|old| old.small <= fresh.big && old.holds_against(&fresh))
         .unwrap_or(fresh);
     for disc in discs {
-        (disc.radius, disc.small) = print_radius(disc.total(), scale, radii);
+        let total = disc.total();
+        (disc.radius, disc.small) = if full_at_cutoff && total >= fresh.big {
+            (radii.max, false)
+        } else {
+            print_radius(total, scale, radii)
+        };
     }
     Some(scale)
 }
