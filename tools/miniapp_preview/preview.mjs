@@ -2328,6 +2328,15 @@ const ROWS_SCREENS = [
                 const cv = document.querySelector("#coin-view canvas");
                 if (cv.drawnBoxes.labels.length !== 3) throw new Error("missing waiting-state labels");
             });
+            await p.click(".chart-more");
+            await p.click("#app-fullscreen");
+            await p.evaluate(() => window.previewScreen.fail("FAILED"));
+            await p.keyboard.press("Escape");
+            await settle(p);
+            if (!await p.isVisible("#fullscreen-status")) throw new Error("no-tape state suppressed window feedback");
+            await assertNoOverlays(p);
+            await p.waitForSelector("#fullscreen-status", { state: "hidden", timeout: 5000 });
+            await p.waitForSelector(".coin-watch-note:visible");
         },
         viewports: [{ width: 390, height: 844 }, { width: 568, height: 320 }],
     })),
@@ -4509,19 +4518,30 @@ async function tradeInteractions(browser, html, texts) {
     await page.click("#app-fullscreen");
     await page.keyboard.press("Escape");
     await page.evaluate(() => window.previewScreen.fail("FAILED"));
-    expect(!await page.isVisible("#fullscreen-status") && await page.isVisible(".trade-unavailable"),
-        "market unavailable takes precedence over fullscreen feedback");
+    await settle(page);
+    expect(await page.isVisible("#fullscreen-status") && await page.isVisible(".trade-unavailable"),
+        "a persistent market warning must leave room for fullscreen feedback");
+    await assertNoOverlays(page);
     // The automatic retry must restore trading without another visit or a manual action.
     await page.clock.runFor(5200);
     await page.waitForSelector('#coin-view [data-trade="long"]:not([disabled])', { timeout: 5000 })
         .catch(() => failures.push("the next good read brings trading back"));
     expect(marketReads >= 3, "the unavailable market must be read again automatically");
-    expect(await page.isVisible("#fullscreen-status"), "the deferred notice should surface on recovery");
+    expect(!await page.isVisible("#fullscreen-status"), "the visible notice must expire normally");
+    await page.click(".chart-more");
+    await page.click("#app-fullscreen");
+    await page.evaluate(() => window.previewScreen.fail("FAILED"));
+    await page.clock.fastForward(9000);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#fullscreen-status:visible");
+    await page.clock.runFor(2000);
+    expect(await page.isVisible("#fullscreen-status"), "the notice lost visible time to its deferral");
     await page.click(".chart-more");
     await page.click("#app-fullscreen");
     await page.evaluate(() => window.previewScreen.fail("FAILED"));
     await page.clock.fastForward(11000);
     await page.keyboard.press("Escape");
+    await settle(page);
     expect(!await page.textContent("#fullscreen-status"), "a stale window error resurfaced");
     await context.close();
 
@@ -5641,17 +5661,26 @@ async function pureChecks() {
     ]);
     const fns = { liveScale, tickRadius, relaxLabels, mergeRing };
     const { candlePager, receivePage, wantPage, historyMethods } = await load("chart/history.js");
-    for (const status of [401, 403, 404]) {
+    for (const status of [401, 403, 404, 0, 503, 504]) {
         const live = { page: candlePager(), data: {}, candles: [] };
         const mode = { tf: 60000 };
         const chart = { follow: true, view: { from: 600000 } };
         receivePage(live, mode, 300000, { ok: true, data: { tf_ms: mode.tf, pending: true } });
-        for (let n = 0; n < (status === 404 ? 3 : 1); n++) receivePage(live, mode, 300000, { status });
+        receivePage(live, mode, 300000, { status });
         live.page.due = 0;
-        expect(wantPage(live, chart, mode.tf, 600000) === null, "pending history must stop after " + status);
+        expect(wantPage(live, chart, mode.tf, 600000) === null, "Live retried a failed pending page after " + status);
         chart.follow = false;
         chart.view.from = 0;
-        expect(wantPage(live, chart, mode.tf, 600000, true) === null, "failed page must be exhausted after " + status);
+        if (status !== 401 && status !== 403) {
+            expect(wantPage(live, chart, mode.tf, 600000) === 300000, "a first error must allow retry in history");
+            receivePage(live, mode, 300000, { status });
+            receivePage(live, mode, 300000, { status });
+            live.page.due = 0;
+        }
+        expect(wantPage(live, chart, mode.tf, 600000) === null, "automatic paging must stop after " + status);
+        const recoverable = status === 0 || status >= 500;
+        expect(wantPage(live, chart, mode.tf, 600000, true) === (recoverable ? 300000 : null),
+            "incorrect explicit history retry after " + status);
     }
     const detached = Object.assign({}, viewMethods, historyMethods, {
         follow: false, view: { from: 0, to: 60000 }, levels: [], marks: [],
@@ -6072,7 +6101,6 @@ async function main() {
         if (!opts.only || opts.only === "chart-tab") failures.push(...(await checkMarketRecovery(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-")) failures.push(...(await chartInteractions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("coin-")) failures.push(...(await coinInteractions(browser, html)), ...(await pureChecks()));
-        if (opts.only === "phone-guards") failures.push(...(await pureChecks()), ...(await chartLifecycle(browser, html)));
         if (!opts.only || opts.only.startsWith("detects")) failures.push(...(await gestureInteractions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-tab") || opts.only.startsWith("trade")) failures.push(...(await tradeInteractions(browser, html, texts)));
         if (!opts.only || opts.only.startsWith("chart-tab") || opts.only.startsWith("book")) failures.push(...(await bookInteractions(browser, html, texts)));

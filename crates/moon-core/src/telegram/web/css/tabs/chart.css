@@ -49,11 +49,24 @@ body:has(.chart-screen:not([hidden])) #fullscreen-status:not(:empty) {
     border-color: currentColor;
 }
 
+/* A short landscape plot must fit a window failure, a market warning and the order captions. */
+body:has(.chart-screen.rows-aside:not([hidden])) .cmd-status:not(:empty),
+.rows-aside .chart-notes .trade-note:is(.trade-unavailable, .neg) {
+    font-size: var(--fs-micro);
+    line-height: 1.15;
+    padding: var(--sp-1);
+}
+
+/* Permanent market failures stack below window feedback. The waiting hint resumes after it. */
+body:has(.cmd-status:not(:empty)) .chart-notes-list:has(.trade-unavailable, .trade-note.neg):not(:has(.trade-checking)) {
+    padding-top: var(--header-h, 0px);
+}
+
 /* A delayed window reply must yield to the price under the finger and the entire receipt. */
 body:has(.chart-screen:not([hidden]) :is(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking,
-    .trade-unavailable, .trade-note.neg, .coin-watch-note:not([hidden]), .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))) .app-header,
+    .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))) .app-header,
 body:has(.chart-screen:not([hidden])):has(#sheet:not([hidden]) .chart-more-grid) .app-header,
-body:has(.chart-screen:not([hidden])):has(.cmd-status:not(:empty)) .chart-notes .trade-note[title],
+body:has(.chart-screen:not([hidden])):has(.cmd-status:not(:empty)) .trade-stage :is(.trade-note[title], .coin-watch-note),
 .trade-stage:has(.chart-wrap[data-preview]:not([data-preview=""]), .trade-sending:not([hidden]), .trade-toast:not([hidden])) .coin-drawer,
 body:has(.chart-screen:not([hidden])) .app-header-row,
 body:has(.chart-screen:not([hidden])) .nav-label,
