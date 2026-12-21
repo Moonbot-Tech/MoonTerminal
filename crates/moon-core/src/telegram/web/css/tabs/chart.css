@@ -58,11 +58,10 @@ body:has(.chart-screen.no-market.rows-aside:not([hidden])) .cstack #fullscreen-s
 
 body:has(.chart-screen.no-market:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     bottom: calc(var(--chart-nav) + var(--inset-bottom) + var(--sp-1));
-    max-height: 30dvh;
-}
-
-.chart-screen.no-market:not(.rows-aside) .chart-tab-body {
-    margin-bottom: var(--feedback-h, 0px);
+    /* Leave four tap heights for the centered prompt and picker, plus the toolbar.
+       Only the feedback scrollport changes size when a message arrives or expires. */
+    max-height: min(30dvh, calc((100dvh - var(--inset-top) - var(--inset-bottom)
+        - var(--chart-nav) - 5 * var(--chart-tap)) / 2));
 }
 
 body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty) {
