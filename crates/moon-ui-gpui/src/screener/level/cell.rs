@@ -2,38 +2,46 @@
 //!
 //! A cell is an entity of its own so that it repaints alone. What makes it: its bars or its lines
 //! read anew ([`LevelCell::pulse`] starts that when a bar has closed or a top-up has landed), a live
-//! price that moved, and the pointer. The page's one-second pulse asks each cell and nothing else
-//! drives it, so a cell nobody shows costs nothing.
+//! price that moved, an alert set or taken off anywhere, and the pointer. The page's one-second pulse
+//! asks each cell and nothing else drives it, so a cell nobody shows costs nothing; the blink of a
+//! coin that has just come in ([`super::arrival`]) runs its own short timer and ends.
+//!
+//! The view opens on the level the coin stands here for, seen from its first touch
+//! (`moon_chart::mini_chart::focus_bars`), and stays so wide while the coin is in the cell: a level
+//! that comes nearer meanwhile must not zoom the chart under the trader's eyes.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_chart::mini_chart::{Viewport, series_slots};
+use moon_chart::auto_figures::FoundShape;
+use moon_chart::auto_figures::scan::MarketLine;
+use moon_chart::mini_chart::{FocusLevel, Viewport, focus_bars, series_slots};
 use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::market::kline_fill;
 use moon_core::market::{ChartCandle, MarketDataSource};
 use moon_core::session::CoreId;
-use moon_core::util::fmt;
 use moon_core::venue::Brand;
-use moon_ui::{MoonPalette, MoonSpinner, h_flex, v_flex};
+use moon_ui::{MoonPalette, MoonSpinner, v_flex};
 use rust_i18n::t;
 
-use super::lines::{NearLevel, dress};
+use super::alerts::Alerts;
+use super::arrival::Arrival;
+use super::host::CellHost;
+use super::lines::{NearLevel, any_swept, dress, main_line};
 use super::load::{Job, Loaded, load};
 use super::press::Press;
 use super::scan::TfRows;
 use super::select::MarketId;
-use crate::chartdx::auto_figures_sync::caption::tf_key;
 use crate::chartdx::input::notches::{notches, platform_line_scale};
 use crate::design;
 use crate::mini_chart::MiniChart;
-use crate::panels::common::text_tooltip;
 
-/// Bars a chart opens on.
-const SHOWN_BARS: f64 = 120.0;
+mod header;
+mod tools;
+
 /// Share of the plot left empty right of the newest bar.
 const BLANK_SHARE: f64 = 0.12;
 /// How far outside its bars a chart reaches for the nearest level, in ranges of those bars.
@@ -75,11 +83,8 @@ pub(super) struct Shown {
     pub(super) tf: TfId,
 }
 
-/// What a click on a coin does.
-pub(super) type OpenCoin = Rc<dyn Fn((CoreId, String), &mut App)>;
-
 pub(super) struct LevelCell {
-    open: OpenCoin,
+    host: Rc<dyn CellHost>,
     source: MarketDataSource,
     style: Rc<CellStyle>,
     shown: Option<Shown>,
@@ -94,19 +99,27 @@ pub(super) struct LevelCell {
     view: Viewport,
     /// The trader moved the view: new bars no longer reset it.
     moved: bool,
+    /// The bars the view opens on ([`focus_bars`]).
+    opening: f64,
+    /// `opening` was found with the coin's history in and stands until the coin leaves.
+    opened: bool,
     press: Option<Press<Shown>>,
+    /// The percent ruler while its button is held: the time and the price it was pressed at.
+    ruler: Option<(f64, f64)>,
+    alerts: Alerts,
+    pub(super) arrival: Arrival,
 }
 
 impl LevelCell {
     /// An empty cell.
     pub(super) fn new(
-        open: OpenCoin,
+        host: Rc<dyn CellHost>,
         source: MarketDataSource,
         style: Rc<CellStyle>,
         rows: Arc<TfRows>,
     ) -> Self {
         Self {
-            open,
+            host,
             source,
             style,
             shown: None,
@@ -118,7 +131,12 @@ impl LevelCell {
             chart: MiniChart::default(),
             view: Viewport::default(),
             moved: false,
+            opening: focus_bars(None),
+            opened: false,
             press: None,
+            ruler: None,
+            alerts: Alerts::default(),
+            arrival: Arrival::default(),
         }
     }
 
@@ -145,6 +163,11 @@ impl LevelCell {
             self.loaded = Loaded::default();
             self.near = None;
             self.moved = false;
+            self.opening = focus_bars(None);
+            self.opened = false;
+            self.alerts = Alerts::default();
+            self.arrival.stop();
+            self.drop_ruler(cx);
             self.redraw();
         } else if was.event != self.rows.event {
             // The coin may stand here for another of its lines now, and the lines read next may be
@@ -155,15 +178,43 @@ impl LevelCell {
         cx.notify();
     }
 
-    /// Drop the zoom and the shift the trader gave the chart: the grid starts over.
+    /// Open the chart anew, whatever zoom and shift the trader gave it: the grid starts over.
     pub(super) fn reset_view(&mut self, cx: &mut Context<Self>) {
         self.press = None;
-        if !std::mem::take(&mut self.moved) {
-            return;
+        self.drop_ruler(cx);
+        self.moved = false;
+        self.opening = self.focus();
+        // With a read still to come the level is judged once more, by what it brings.
+        self.opened = self.loaded.settled && self.loading.is_none() && self.due_ms > 0;
+        let view = Viewport::latest(self.opening, BLANK_SHARE, self.slots());
+        if view != self.view {
+            self.view = view;
+            self.redraw();
+            cx.notify();
         }
-        self.view = Viewport::latest(SHOWN_BARS, BLANK_SHARE, self.slots());
-        self.redraw();
-        cx.notify();
+    }
+
+    /// The line the coin stands on the grid for.
+    fn main(&self) -> Option<&MarketLine> {
+        main_line(&self.loaded.lines, &self.style.figures, self.rows.event)
+            .map(|ix| &self.loaded.lines[ix])
+    }
+
+    /// The bars that show the level the coin stands on the grid for.
+    fn focus(&self) -> f64 {
+        let newest = self.loaded.bars.bars.last().map(|bar| bar.t_open_ms);
+        let level = self.main().zip(newest).and_then(|(line, newest)| {
+            // An extreme of a period is drawn from the period's start and touched where it was set.
+            let touched_ms = match (line.found.shape, line.found.touches.first()) {
+                (FoundShape::Squeeze { .. }, _) | (_, None) => line.found.born_ms(),
+                (_, Some(first)) => first.t_ms,
+            };
+            Some(FocusLevel {
+                since: (newest - touched_ms) / self.rows.tf.ms() as f64 + 1.0,
+                ranked_atr: line.ranked_atr()?,
+            })
+        });
+        focus_bars(level)
     }
 
     /// Draw by another style.
@@ -177,12 +228,19 @@ impl LevelCell {
     pub(super) fn rest(&mut self) {
         self.loading = None;
         self.due_ms = 0;
+        // What is received meanwhile leaves memory unseen: what is missing then is asked for anew.
+        self.loaded.settled = false;
         self.press = None;
+        self.ruler = None;
+        self.chart.set_ruler(None);
+        self.arrival.stop();
     }
 
     /// Once a second while the grid is on screen: read the market when a bar has closed or bars
-    /// have landed, otherwise follow the live price.
+    /// have landed, otherwise follow the live price — and read it anew when that price is past a level
+    /// a wick ends ([`any_swept`]).
     pub(super) fn pulse(&mut self, cx: &mut Context<Self>) {
+        self.follow_alerts(cx);
         let Some(shown) = &self.shown else {
             return;
         };
@@ -203,6 +261,9 @@ impl LevelCell {
                 self.set_bars(bars);
             }
             cx.notify();
+            if any_swept(&self.loaded.lines, &self.rows.rows, price) {
+                self.load(now_ms, cx);
+            }
         }
     }
 
@@ -215,6 +276,7 @@ impl LevelCell {
             market: shown.id.market.clone(),
             rows: self.rows.clone(),
             ask: !self.loaded.settled,
+            held: self.loaded.bars.bars.clone(),
             now_ms,
         })
     }
@@ -244,11 +306,17 @@ impl LevelCell {
             false => closes_ms.min(read_ms + OWED_MS),
         };
         let first = self.loaded.bars.bars.is_empty();
-        let changed = first
+        let mut changed = first
             || loaded.bars.revision != self.loaded.bars.revision
             || loaded.lines != self.loaded.lines
             || loaded.price_a_day_ago(read_ms) != self.loaded.price_a_day_ago(read_ms);
         let bars = std::mem::replace(&mut self.loaded, loaded).bars;
+        if !self.opened {
+            let opening = self.focus();
+            changed |= opening != self.opening;
+            self.opening = opening;
+            self.opened = self.loaded.settled;
+        }
         if changed {
             self.follow(&bars.bars);
             self.redraw();
@@ -277,7 +345,7 @@ impl LevelCell {
     fn follow(&mut self, old: &[ChartCandle]) {
         let len = self.slots();
         if !self.moved {
-            self.view = Viewport::latest(SHOWN_BARS, BLANK_SHARE, len);
+            self.view = Viewport::latest(self.opening, BLANK_SHARE, len);
             return;
         }
         let newest = |bars: &[ChartCandle]| bars.last().map_or(0.0, |b| b.t_open_ms);
@@ -300,12 +368,15 @@ impl LevelCell {
         self.near = dressed.near;
         let price = f64::from(self.loaded.price.unwrap_or_default());
         let level = self.near.and_then(|near| near.price(price, now_ms));
+        let caption = t!("alerts.col.alert").into();
+        let mut lines = dressed.figures;
+        lines.extend(self.alerts.drawn(&caption));
         self.chart.edit(|spec| {
             spec.bars = self.loaded.bars.bars.clone();
             spec.tf_ms = self.rows.tf.ms();
             spec.view = self.view;
             spec.theme = style.theme.clone();
-            spec.lines = dressed.figures;
+            spec.lines = lines;
             spec.bands = dressed.bands;
             spec.keep_prices = level.into_iter().collect();
             spec.keep_reach = LEVEL_REACH;
@@ -343,7 +414,11 @@ impl LevelCell {
         self.look(view, cx);
     }
 
-    fn press_down(&mut self, event: &MouseDownEvent) {
+    fn press_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.press = None;
+        if self.press_ruler(event, cx) {
+            return;
+        }
         let slot_px = self
             .chart
             .scale()
@@ -358,6 +433,10 @@ impl LevelCell {
         // The button came up somewhere this cell was not told of.
         if event.pressed_button != Some(MouseButton::Left) {
             self.press = None;
+            self.drop_ruler(cx);
+            return;
+        }
+        if self.move_ruler(event, cx) {
             return;
         }
         let len = self.slots();
@@ -372,102 +451,16 @@ impl LevelCell {
     }
 
     fn press_up(&mut self, cx: &mut Context<Self>) {
+        self.drop_ruler(cx);
         if let Some(pressed) = self.press.take().and_then(Press::release) {
-            (self.open)((pressed.core, pressed.id.market), cx);
+            self.host.open(pressed.core, pressed.id.market, cx);
         }
-    }
-
-    /// The line over the chart: whose it is on the left, where its price stands on the right.
-    fn header(&self, shown: &Shown, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
-        let logo = self
-            .style
-            .logos_ready
-            .then_some(shown.brand)
-            .flatten()
-            .and_then(crate::media::exchange_logos::exchange_logo);
-        let venue = shown.venue.clone();
-        let edge = design::ui_px(cx, 12.0);
-        let now_ms = moon_core::util::time::now_unix_ms_i64();
-        let price = self.loaded.price.map(f64::from).filter(|p| *p > 0.0);
-        let change = price
-            .zip(self.loaded.price_a_day_ago(now_ms))
-            .and_then(|(price, before)| fmt::signed_pct((price / before - 1.0) * 100.0, 2));
-        let distance = price
-            .zip(self.near)
-            .and_then(|(price, near)| near.distance(price, now_ms as f64))
-            .and_then(distance_text);
-        h_flex()
-            .flex_none()
-            .w_full()
-            .h(design::fit_h_px(cx, 20.0, 14.0, 3.0))
-            .px(design::ui_px(cx, 6.0))
-            .gap(design::ui_px(cx, 6.0))
-            .items_center()
-            .child(
-                h_flex()
-                    .id("level-cell-coin")
-                    .min_w_0()
-                    .gap(design::ui_px(cx, 4.0))
-                    .items_center()
-                    .tooltip(text_tooltip(venue.clone()))
-                    .map(|name| match logo {
-                        Some(logo) => name.child(img(logo).flex_none().size(edge)),
-                        None => name.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(design::t_caption(cx))
-                                .text_color(design::moon(p.text_muted))
-                                .child(venue),
-                        ),
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(shown.coin.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(design::moon(p.text_muted))
-                            .child(t!(tf_key(shown.tf)).to_string()),
-                    ),
-            )
-            .child(div().flex_1())
-            .children(change.map(|(text, sign)| {
-                div()
-                    .id("level-cell-change")
-                    .flex_none()
-                    .text_color(design::moon(design::delta_tone(sign).color(p)))
-                    .tooltip(text_tooltip(t!("screener.level.change_tip").to_string()))
-                    .child(text)
-            }))
-            .children(distance.map(|text| {
-                div()
-                    .id("level-cell-distance")
-                    .flex_none()
-                    .tooltip(text_tooltip(t!("screener.level.distance_tip").to_string()))
-                    .child(text)
-            }))
     }
 }
 
 /// A pointer position as plain numbers.
 fn at(position: Point<Pixels>) -> (f32, f32) {
     (f32::from(position.x), f32::from(position.y))
-}
-
-/// The distance to a level as the header prints it: `0.42% · 1.30 ATR`, without the sign — which
-/// side it is on is on the chart below. ATR is written so in every language.
-fn distance_text((pct, atr): (f64, Option<f64>)) -> Option<String> {
-    let pct = fmt::signed_pct(pct.abs(), 2)?.0;
-    let pct = pct.trim_start_matches('+');
-    Some(match atr.map(f64::abs).filter(|atr| atr.is_finite()) {
-        Some(atr) => format!("{pct} · {atr:.2} ATR"),
-        None => pct.to_string(),
-    })
 }
 
 impl Render for LevelCell {
@@ -501,7 +494,7 @@ impl Render for LevelCell {
                     .on_scroll_wheel(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event, _, _| this.press_down(event)),
+                        cx.listener(|this, event, _, cx| this.press_down(event, cx)),
                     )
                     .on_mouse_move(cx.listener(|this, event, _, cx| this.press_move(event, cx)))
                     .on_mouse_up(
@@ -510,7 +503,14 @@ impl Render for LevelCell {
                     )
                     .on_mouse_up_out(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.press = None),
+                        cx.listener(|this, _, _, cx| {
+                            this.press = None;
+                            this.drop_ruler(cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event, window, cx| this.alert_menu(event, window, cx)),
                     )
                     .map(|plot| match empty {
                         false => plot.child(self.chart.element().size_full()),
@@ -527,6 +527,7 @@ impl Render for LevelCell {
                             }),
                     }),
             )
+            .children(self.arrival.frame(p, design::r_button(cx)))
     }
 }
 

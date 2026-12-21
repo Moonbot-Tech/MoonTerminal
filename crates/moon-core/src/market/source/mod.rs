@@ -30,6 +30,7 @@ pub(crate) use read::listed_names;
 pub use read::{ReplayAddress, ReplayAddressError};
 pub(super) use refresh::{aggregate_recorder_trade, ring_rows};
 pub use replay::{LiveMarks, LiveTicks};
+pub(super) use volume::copy_window;
 pub use volume::{
     LiqSpanReadout, PriceProfileRow, ProfileWindow, SIDE_BUCKET_MS, SideSlot, SideVolumeBucket,
     VolumeAt, VolumeSpan, VolumeSpanReadout, merge_side_slots, replay_sides, side_slots_of_ticks,

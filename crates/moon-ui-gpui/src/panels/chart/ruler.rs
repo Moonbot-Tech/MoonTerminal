@@ -34,10 +34,7 @@ impl ChartPanel {
         modifiers: Modifiers,
         cx: &App,
     ) -> bool {
-        let binding = {
-            let b = self.backend.read(cx);
-            b.preview.as_ref().unwrap_or(&b.config).hotkeys.ruler_drag
-        };
+        let binding = self.backend.read(cx).ruler_drag();
         if !binding.matches(modifiers.control, modifiers.shift, modifiers.alt) {
             return false;
         }

@@ -474,9 +474,9 @@ diag_counters!(
     // `level_*` is legitimately 0 while the tab is hidden or the window closed, `level_topup` on a
     // grid that has been open for a while too.
     //
-    //   * `level_scan` — rankings finished: one a minute while the tab is on screen, one more per
-    //     change of what it shows or of the connected exchanges, and one in five seconds while the
-    //     exchanges offer nothing yet.
+    //   * `level_scan` — rankings finished: one a minute while the tab is on screen, one in fifteen
+    //     seconds while `level_pool_topup` brings history, one more per change of what it shows or of
+    //     the connected exchanges, and one in five seconds while the exchanges offer nothing yet.
     //   * `level_scan_markets` — markets read and scanned for them, one per exchange and market
     //     that passed the volume floor: none for a sort that reads no level on a fixed timeframe,
     //     unless coins are picked by an event, which reads them all.
@@ -488,14 +488,23 @@ diag_counters!(
     //   * `mini_chart_picture` — pictures a mini chart built, wherever it stands. Read it beside
     //     `level_cell_render`: a cell repainted without a change must build none.
     //   * `level_topup` — history requests queued for the grid's cells: a burst on opening, one per
-    //     coin and timeframe that has a hole, and 0 from then on, but for a coin new to the grid and
-    //     for what the service had no room for or gave up on.
+    //     coin and timeframe that has a hole, and 0 from then on, but for a coin new to the grid, for
+    //     a minute chart back on screen after its trades left memory, and for what the service had no
+    //     room for or gave up on.
+    //   * `level_pool_topup` — the same for the coins the grid chooses from: one a second at most,
+    //     for some minutes after a first opening, and 0 from then on, but for a coin new among the
+    //     most volatile ones and for the hours the terminal was closed. Always 0 when all coins are
+    //     chosen from.
+    //   * `level_minutes_us` — microseconds of putting one-minute bars together from the trades in
+    //     memory, for the ranking and the cells: part of `level_scan_us` where it is the ranking's.
     LEVEL_SCAN => "level_scan",
     LEVEL_SCAN_MARKETS => "level_scan_markets",
     LEVEL_SCAN_US => "level_scan_us",
     LEVEL_CELL_RENDER => "level_cell_render",
     MINI_CHART_PICTURE => "mini_chart_picture",
     LEVEL_TOPUP => "level_topup",
+    LEVEL_POOL_TOPUP => "level_pool_topup",
+    LEVEL_MINUTES_US => "level_minutes_us",
     FIRETEST_MOUSE_SENT => "firetest_mouse_sent",
     FIRETEST_MOUSE_POST_FAIL => "firetest_mouse_post_fail",
     FIRETEST_TEXT_DRAW => "firetest_text_draw",

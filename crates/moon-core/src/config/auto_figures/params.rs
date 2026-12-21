@@ -141,17 +141,42 @@ pub enum ToleranceUnit {
     Atr,
 }
 
-/// `Swing`: horizontal levels from pivots — local highs and lows whose prices cluster within a
-/// tolerance and have been touched at least `min_touches` times.
+/// How a `Swing` row tells a level from any other turn of price, and what ends one.
+///
+/// Which of [`SwingParams`]' numbers a rule reads is said there, field by field; the row editor
+/// shows only those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelRule {
+    /// Turns that cluster within the tolerance and were touched often enough; a bar CLOSING beyond
+    /// the level breaks it (`moon_chart::auto_figures::swing`).
+    #[default]
+    Clusters,
+    /// Every turn price has not gone past since, not even with a wick; one touched once has to be a
+    /// sharp spike (`moon_chart::auto_figures::first_wick`).
+    FirstWick,
+}
+
+/// `Swing`: horizontal levels from pivots — local highs and lows, told from the rest by
+/// [`Self::rule`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SwingParams {
+    /// What makes a level, and what ends it. Added after the first files were written: an older row
+    /// loads as `Clusters`, its old behaviour.
+    pub rule: LevelRule,
     /// How many of the most recent closed bars are searched.
     pub lookback_bars: u32,
     /// Bars on each side a pivot must out-rank (a pivot high is the highest of
-    /// `pivot_left + 1 + pivot_right` bars).
+    /// `pivot_left + 1 + pivot_right` bars). Under [`LevelRule::FirstWick`] the left side only: a
+    /// turn nothing has gone past since is unbeaten on its right however many bars there are.
     pub pivot_left: u8,
     pub pivot_right: u8,
+    /// The tolerance is the timeframe's own (`moon_chart::auto_figures::tf::level_tolerance_pct`), and neither
+    /// of the two below nor their unit is read. A field rather than a third [`ToleranceUnit`]: an
+    /// older build would reset a value it does not know. A `Swing` row's own option: a squeeze's
+    /// `level` never has it, nor a `rule` of its own (`sanitize`).
+    pub tolerance_by_tf: bool,
     /// Which of the two tolerance fields below applies. Added after the first files were written:
     /// an older row loads as `Pct`, its old behaviour.
     pub tolerance_unit: ToleranceUnit,
@@ -161,35 +186,32 @@ pub struct SwingParams {
     /// The same distance as a share of the ATR (`0.5` = half an ATR over [`ATR_PERIOD`] bars).
     /// Read under [`ToleranceUnit::Atr`].
     pub tolerance_atr: f32,
-    /// Fewest pivots a level needs to be drawn, unless `keep_spikes` keeps it.
+    /// Fewest pivots a level needs to be drawn. Read under [`LevelRule::Clusters`].
     pub min_touches: u8,
-    /// Also keep a level SHORT of `min_touches` when one of its pivots is a sharp spike: price ran
-    /// to it and straight back (`moon_chart::auto_figures::swing::SPIKE_SHARE` says how sharp).
-    /// Off by default, so a row that never asked for it finds what it always found; an older build
-    /// ignores the field, and drops it when it saves the row. A `Swing` row's own option: a
-    /// squeeze's `level` never has it (`sanitize`).
-    pub keep_spikes: bool,
+    /// What happens to a level past its end: a close beyond it, or under [`LevelRule::FirstWick`]
+    /// the first bar whose wick went past it — `Keep` counts from that bar.
     pub broken: BrokenPolicy,
 }
 
 impl Default for SwingParams {
     fn default() -> Self {
         Self {
+            rule: LevelRule::default(),
             lookback_bars: 200,
             pivot_left: 3,
             pivot_right: 3,
+            tolerance_by_tf: false,
             tolerance_unit: ToleranceUnit::Pct,
             tolerance_pct: 0.25,
             tolerance_atr: 0.5,
             min_touches: 2,
-            keep_spikes: false,
             broken: BrokenPolicy::default(),
         }
     }
 }
 
-/// Which period a `PeriodExtreme` row reads: a UTC calendar day or week, or a rolling window of the
-/// last hours.
+/// Which period a `PeriodExtreme` row reads: a UTC calendar day, week, month or year, all history,
+/// or a rolling window of the last hours.
 ///
 /// The rolling windows are what crypto, which trades around the clock, reads by default (LinKvo,
 /// 20.11.2026): "the last 24 hours" is equally full at any moment, where "today" is one hour long
@@ -222,6 +244,23 @@ pub enum ExtremePeriod {
     /// The last 48 hours, like [`Self::Last4h`]. Longer than the core's ring: complete only once the
     /// candle cache holds the hours before it.
     Last48h,
+    /// The UTC calendar month of the reference time, from the 1st 00:00 UTC on, today included.
+    ///
+    /// Read from DAILY bars ([`Self::reads_days`]): the closed days, and today so far folded from
+    /// its 5-minute bars, so a new high made today counts today rather than tomorrow. A month whose
+    /// start the bars do not reach is nothing, unless the market was listed after that start.
+    ///
+    /// A value added after the first files were written: an older build reads a row holding it as
+    /// [`Self::Day`], its default (the contract at the top of this file), and writes that back. The
+    /// owner wanted every period in this one list all the same (21.12.2026).
+    Month,
+    /// The UTC calendar year of the reference time, from January 1st 00:00 UTC on, like
+    /// [`Self::Month`].
+    Year,
+    /// Everything the market has traded since it was listed, like [`Self::Month`] — the all-time
+    /// high and low (ATH, ATL). Nothing unless the bars are known to reach the listing: an archive cut
+    /// short must not pass for the market's whole history.
+    AllTime,
 }
 
 impl ExtremePeriod {
@@ -231,14 +270,31 @@ impl ExtremePeriod {
             ExtremePeriod::Day
             | ExtremePeriod::PrevDay
             | ExtremePeriod::Week
-            | ExtremePeriod::PrevWeek => None,
+            | ExtremePeriod::PrevWeek
+            | ExtremePeriod::Month
+            | ExtremePeriod::Year
+            | ExtremePeriod::AllTime => None,
             ExtremePeriod::Last4h => Some(4),
             ExtremePeriod::Last12h => Some(12),
             ExtremePeriod::Last24h => Some(24),
             ExtremePeriod::Last48h => Some(48),
         }
     }
+
+    /// Whether the period is read from daily bars: a month, a year, all history. Longer than the
+    /// 15 days the 5-minute cache keeps, so no finer bar covers it.
+    pub fn reads_days(self) -> bool {
+        matches!(
+            self,
+            ExtremePeriod::Month | ExtremePeriod::Year | ExtremePeriod::AllTime
+        )
+    }
 }
+
+/// Days of daily bars an [`ExtremePeriod::AllTime`] row reads: all the kline cache keeps of them
+/// (`market::kline_cache::retention_days`), one day short of it so a bar topped up today is not the
+/// one the next start prunes. Ten years reach back before every venue the terminal trades on opened.
+pub const ALL_TIME_DAYS: i64 = 3_649;
 
 /// Which side of the period's range a row draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -790,6 +846,31 @@ impl DetectorParams {
         }
     }
 
+    /// The finest timeframe on which this detector can answer: `D1` for a period extreme read from
+    /// daily bars ([`ExtremePeriod::reads_days`]) — a month of five-minute bars is twice what the
+    /// cache keeps, so the row would never have its history — and `M1` for every other.
+    pub fn finest_tf(&self) -> TfId {
+        match self {
+            DetectorParams::PeriodExtreme(p) if p.period.reads_days() => TfId::D1,
+            _ => TfId::M1,
+        }
+    }
+
+    /// The timeframe this detector runs on when `tf` is asked for: `tf` brought between
+    /// [`Self::finest_tf`] and [`Self::coarsest_tf`]. What every caller resolving a row's timeframe
+    /// applies — the chart, the screener's scan, `sanitize` and the row editor.
+    pub fn tf_for(&self, tf: TfId) -> TfId {
+        tf.min(self.coarsest_tf()).max(self.finest_tf())
+    }
+
+    /// Whether the detector reads today so far as the newest of its bars: a period extreme read from
+    /// daily bars, whose bar of today is still forming. The bar assembly folds today's closed
+    /// 5-minute bars into that bar (`moon_chart::auto_figures::extremes::with_day_so_far`), so the
+    /// row's answer moves with every closed 5-minute bar, not once a day.
+    pub fn reads_day_so_far(&self) -> bool {
+        matches!(self, DetectorParams::PeriodExtreme(p) if p.period.reads_days())
+    }
+
     /// How many closed bars of `tf` the detector needs to give a full answer — what the caller
     /// fetches, and what it compares against before saying "not enough history" instead of
     /// silently drawing nothing.
@@ -815,8 +896,8 @@ impl DetectorParams {
     /// `chartdx::auto_figures_sync::job`) fetches the larger of the two, hands the detector the
     /// newest `bars_needed` and keeps the newest `bars_read` (plus slack) for the events. A row
     /// whose detector needs one bar — round prices — still gets breakouts and bounces that way.
-    /// "Not enough history" is measured against this number alone: a short events tail costs a
-    /// mark, not a line.
+    /// "Not enough history" never counts that tail: it costs a mark, not a line. How much of this
+    /// number a row can do without is `moon_chart::auto_figures::history`'s to say.
     pub fn bars_needed(&self, tf: TfId) -> u32 {
         match self {
             DetectorParams::Swing(p) => with_atr(p.lookback_bars, p.tolerance_unit),
@@ -833,6 +914,12 @@ impl DetectorParams {
                     ExtremePeriod::Last12h => 12 * HOUR_MS,
                     ExtremePeriod::Last24h => 24 * HOUR_MS,
                     ExtremePeriod::Last48h => 48 * HOUR_MS,
+                    // The longest month and the longest year in full; all history as deep as the
+                    // daily cache keeps it. Fewer are enough once the market is known to have been
+                    // listed later (`moon_chart::auto_figures::history::needed_since_listing`).
+                    ExtremePeriod::Month => 31 * DAY_MS,
+                    ExtremePeriod::Year => 366 * DAY_MS,
+                    ExtremePeriod::AllTime => ALL_TIME_DAYS * DAY_MS,
                 };
                 bars_for_span(span, tf)
             }

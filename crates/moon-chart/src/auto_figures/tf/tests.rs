@@ -204,3 +204,11 @@ fn auto_m1_is_lifted_on_a_coarser_chart() {
     assert_eq!(lift_m1(TfId::H4, m5), TfId::H4);
     assert_eq!(lift_m1(TfId::M15, TfId::H1.ms()), TfId::M15);
 }
+
+/// The tolerance a level takes from its timeframe, as the screener it comes from has it; half an hour
+/// is held to the hour's, a day to the coarsest.
+#[test]
+fn every_timeframe_has_its_own_level_tolerance() {
+    let own = TfId::ALL.map(|tf| level_tolerance_pct(tf.ms()));
+    assert_eq!(own, [0.2, 0.3, 0.4, 0.6, 0.6, 0.9, 1.25]);
+}

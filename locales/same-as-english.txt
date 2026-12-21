@@ -407,6 +407,9 @@ auto_figures.edit.detector: es pt
 auto_figures.tag.poc: ru es uk tr pt vi zh
 auto_figures.tag.val: ru es uk tr pt vi zh
 auto_figures.tag.vah: ru es uk tr pt vi zh
+# Auto figures: ATH and ATL, the all-time high and low, are the market's own abbreviations.
+auto_figures_chart.extreme.all_time.high: ru es uk tr pt vi zh
+auto_figures_chart.extreme.all_time.low: ru es uk tr pt vi zh
 # Funding is Bybit's account name, written in Latin as Moonbot's own transfer window writes it.
 assets.wallet.kind.bybit_funding: ru es uk tr pt vi zh
 # Panic Sell is a Moonbot term, kept in every language (locales/README.md).

@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use moon_core::figures::Proj;
 use moon_core::market::ChartCandle;
 
 use crate::auto_figures::{bar_ok, positive};
@@ -29,6 +30,11 @@ impl PlotRect {
 
     pub fn height(self) -> f32 {
         self.bottom - self.top
+    }
+
+    /// Whether a pixel is on the plot, its edges included.
+    pub fn contains(self, (x, y): (f32, f32)) -> bool {
+        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
     }
 }
 
@@ -144,6 +150,25 @@ impl Scale {
     pub fn px_of(&self, ms: f64) -> f32 {
         let (from, to) = self.window;
         (ms / (to - from) * f64::from(self.plot.width())) as f32
+    }
+}
+
+/// A figure is hit-tested on a mini chart by the same code as on the main one.
+impl Proj for Scale {
+    fn x_of_time(&self, time_ms: f64) -> f32 {
+        self.x(time_ms)
+    }
+
+    fn y_of_price(&self, price: f64) -> f32 {
+        self.y(price)
+    }
+
+    fn time_at_x(&self, x: f32) -> f64 {
+        self.time_at(x)
+    }
+
+    fn price_at_y(&self, y: f32) -> f64 {
+        self.price_at(y)
     }
 }
 

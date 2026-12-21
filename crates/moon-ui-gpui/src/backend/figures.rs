@@ -6,8 +6,10 @@
 use std::collections::HashMap;
 
 use moon_core::alert_blob;
+use moon_core::config::RulerDrag;
 use moon_core::figures::{
-    DEFAULT_FILL_ALPHA, DrawStyle, Figure, FigureKey, FigureTool, ToolSetting, ToolSettings,
+    DEFAULT_FILL_ALPHA, DrawStyle, Figure, FigureKey, FigureKind, FigureTool, ToolSetting,
+    ToolSettings, tools::HLine,
 };
 use moon_core::session::CoreId;
 
@@ -326,6 +328,40 @@ impl Backend {
             return false;
         }
         true
+    }
+
+    /// The modifier that turns a left drag over a chart into the percent ruler, as the settings
+    /// window has it now while one is open.
+    pub(crate) fn ruler_drag(&self) -> RulerDrag {
+        self.preview
+            .as_ref()
+            .unwrap_or(&self.config)
+            .hotkeys
+            .ruler_drag
+    }
+
+    /// Draw a horizontal line at `price` and arm it, for a surface that asks for an alert rather than
+    /// for a figure: in the style the tool draws in, with everything [`Self::set_figure_alert`]
+    /// gives an armed line. A line whose alert was refused or not sent is taken back, so nothing is
+    /// left behind that looks like an alert and is none.
+    ///
+    /// Returns:
+    ///     Whether the alert was sent.
+    pub(crate) fn place_alert_line(&mut self, core: CoreId, market: &str, price: f64) -> bool {
+        if !(price.is_finite() && price > 0.0) || !self.core_can_command(core) {
+            return false;
+        }
+        let line = Figure::new(
+            FigureKind::HLine(HLine { price }),
+            self.fig_style(FigureTool::HLine),
+            moon_chart::paint::now_unix_ms(),
+        );
+        let id = self.figures.borrow_mut().add(core, market, line);
+        let sent = self.set_figure_alert(core, market, id, true);
+        if !sent {
+            self.remove_figure(core, market, id);
+        }
+        sent
     }
 
     /// Whether a core is in a state that can carry a command it will not be asked twice for.

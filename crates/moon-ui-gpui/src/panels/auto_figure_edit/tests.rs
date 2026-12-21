@@ -1,12 +1,12 @@
 //! The editor's field table, its kind switch and its preview calculation.
 
-use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{
     AutoFigurePreset, AutoFigureRow, BrokenPolicy, DetectorKind, DetectorParams, ExtremePeriod,
-    PeriodExtremeParams, RowDetector, TfId, TfSource, ToleranceUnit,
+    LevelRule, PeriodExtremeParams, RowDetector, TfId, TfSource,
 };
+use moon_core::config::{ChartTheme, WindowLayout};
 
-use super::fields::{NumField, parse_number, unit_of_mut};
+use super::fields::{NumField, StatedIn, parse_number, set_tolerance, tolerance_of};
 use super::preview::{
     MAX_BARS, MIN_BARS, compute, demo_bars, demo_formation_bars, demo_swing, preview_tf,
 };
@@ -23,10 +23,8 @@ fn row_of(kind: DetectorKind) -> AutoFigureRow {
 /// `kind`'s default row with its touch tolerance in ATR — the same row for a kind without one.
 fn atr_row_of(kind: DetectorKind) -> AutoFigureRow {
     let mut row = row_of(kind);
-    if let RowDetector::Known(d) = &mut row.detector
-        && let Some(unit) = unit_of_mut(d)
-    {
-        *unit = ToleranceUnit::Atr;
+    if let RowDetector::Known(d) = &mut row.detector {
+        set_tolerance(d, StatedIn::Atr);
     }
     row
 }
@@ -360,25 +358,51 @@ fn every_default_detector_finds_something_on_the_demo_candles() {
     }
 }
 
-/// Ticking "keep sharp spikes" on a level row shows on the preview: the demo candles hold turns that
-/// are touched once, so the reader sees lines appear.
+/// The rows the Levels tab picks coins by are edited in the same dialog, so each finds something on the
+/// demo candles too.
 ///
-/// Mutation: drop the option on the way to the detector, or a demo series with no lone turn in it.
+/// Mutation: a demo series whose turns stand no farther apart than the twenty bars these rows ask for.
 #[test]
-fn keeping_spikes_shows_on_the_preview() {
+fn the_levels_tab_s_rows_find_something_on_the_demo_candles() {
     let theme = ChartTheme::default();
-    let lines = |keep: bool| {
-        let mut row = row_of(DetectorKind::Swing);
-        if let RowDetector::Known(DetectorParams::Swing(p)) = &mut row.detector {
-            p.keep_spikes = keep;
-        }
-        row.sanitize();
+    for row in WindowLayout::default().picking_figures().rows {
         let data = compute(&row, NOON, &theme).expect("a known detector");
-        (data.summary.found, data.spec.lines.len())
+        assert!(data.summary.kept > 0, "{:?} drew nothing", row.detector);
+    }
+}
+
+/// A level that lives until the first wick reads no right side of a turn and no least number of touches,
+/// and one with its timeframe's own tolerance no number of its own: none of them is offered. Back at the
+/// other choices every number is there as it was.
+///
+/// Mutation: a field shown that changes nothing, or a tolerance lost on the way through "by timeframe".
+#[test]
+fn a_level_row_shows_the_numbers_its_rule_reads() {
+    use NumField::*;
+    let shown = |row: &AutoFigureRow| {
+        let fields = NumField::DETECTOR.into_iter();
+        fields.filter(|f| f.has(row)).collect::<Vec<_>>()
     };
-    let (off, on) = (lines(false), lines(true));
-    assert!(on.0 > off.0, "found {off:?} -> {on:?}");
-    assert!(on.1 > off.1, "drawn {off:?} -> {on:?}");
+    let mut row = atr_row_of(DetectorKind::Swing);
+    let before = row.clone();
+    let edit = |row: &mut AutoFigureRow, rule, tolerance| {
+        let RowDetector::Known(d) = &mut row.detector else {
+            panic!("a known row");
+        };
+        set_tolerance(d, tolerance);
+        assert_eq!(tolerance_of(d), Some(tolerance));
+        if let DetectorParams::Swing(p) = d {
+            p.rule = rule;
+        }
+    };
+    edit(&mut row, LevelRule::FirstWick, StatedIn::ByTf);
+    assert_eq!(shown(&row), [Lookback, PivotLeft]);
+    edit(&mut row, LevelRule::FirstWick, StatedIn::Pct);
+    assert_eq!(shown(&row), [Lookback, PivotLeft, Tolerance]);
+    edit(&mut row, LevelRule::Clusters, StatedIn::ByTf);
+    assert_eq!(shown(&row), [Lookback, PivotLeft, PivotRight, MinTouches]);
+    edit(&mut row, LevelRule::Clusters, StatedIn::Atr);
+    assert_eq!(row, before);
 }
 
 /// Each formation preset finds its OWN kind on the demo series it previews on — not merely
@@ -408,6 +432,7 @@ fn each_formation_preset_finds_its_own_kind_on_its_demo() {
             tf_ms: tf.ms(),
             now_ms: NOON,
             price_tick: None,
+            listed_ms: None,
         };
         let found = moon_chart::auto_figures::detect(&params, &bars, &ctx);
         assert!(

@@ -147,6 +147,9 @@ fn period_extreme_line_key(period: ExtremePeriod, tag: LineTag) -> Option<&'stat
             ExtremePeriod::Last12h => "auto_figures_chart.extreme.last12h.high",
             ExtremePeriod::Last24h => "auto_figures_chart.extreme.last24h.high",
             ExtremePeriod::Last48h => "auto_figures_chart.extreme.last48h.high",
+            ExtremePeriod::Month => "auto_figures_chart.extreme.month.high",
+            ExtremePeriod::Year => "auto_figures_chart.extreme.year.high",
+            ExtremePeriod::AllTime => "auto_figures_chart.extreme.all_time.high",
         }),
         LineTag::Low => Some(match period {
             ExtremePeriod::Day => "auto_figures_chart.extreme.day.low",
@@ -157,6 +160,9 @@ fn period_extreme_line_key(period: ExtremePeriod, tag: LineTag) -> Option<&'stat
             ExtremePeriod::Last12h => "auto_figures_chart.extreme.last12h.low",
             ExtremePeriod::Last24h => "auto_figures_chart.extreme.last24h.low",
             ExtremePeriod::Last48h => "auto_figures_chart.extreme.last48h.low",
+            ExtremePeriod::Month => "auto_figures_chart.extreme.month.low",
+            ExtremePeriod::Year => "auto_figures_chart.extreme.year.low",
+            ExtremePeriod::AllTime => "auto_figures_chart.extreme.all_time.low",
         }),
         _ => None,
     }

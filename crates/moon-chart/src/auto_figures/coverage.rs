@@ -34,6 +34,9 @@
 //! [`resample_5m`](super::resample_5m), which judges every such bucket by this same rule and leaves
 //! a holed one out: the hole then shows here as the gap between bars it is.
 
+use moon_core::config::auto_figures::{DetectorParams, LevelRule};
+use moon_core::market::candles::ChartCandle;
+
 /// The longest empty stretch, ms, between two neighbouring bars of a period that still counts as
 /// a market that did not trade rather than a hole in the record.
 ///
@@ -74,6 +77,41 @@ fn last_without_long_gap(opens: impl IntoIterator<Item = f64>, tf: f64) -> Optio
         last = Some(t);
     }
     last
+}
+
+/// The newest of `bars` (ascending, `tf` long) with no more than [`MAX_GAP_MS`] empty anywhere between
+/// them or before `reference`; none when the stretch before it is longer.
+pub(crate) fn since_long_gap(bars: &[ChartCandle], reference: f64, tf: f64) -> &[ChartCandle] {
+    let mut next = reference;
+    let gap = bars.iter().rposition(|b| {
+        let empty = next - (b.t_open_ms + tf);
+        next = b.t_open_ms;
+        empty > MAX_GAP_MS
+    });
+    &bars[gap.map_or(0, |at| at + 1)..]
+}
+
+/// The bars a row of `params` looks for its lines in, out of its closed `bars` (ascending, `tf_ms`
+/// long): for levels that live until the first wick, only those after the last empty stretch longer
+/// than [`MAX_GAP_MS`] ([`since_long_gap`], counted from the end of the newest bar) — price may have
+/// gone past a turn inside a hole, and a level it ended there would be drawn as alive; for every
+/// other row all of them, clusters being read across holes as ever.
+///
+/// The one cut the chart's job and the screener's scan both apply, so a coin's first-wick levels in a
+/// cell and on its chart are found in the same bars. Cost O(bars) for such a row, nothing otherwise.
+pub fn bars_to_search<'a>(
+    params: &DetectorParams,
+    bars: &'a [ChartCandle],
+    tf_ms: i64,
+) -> &'a [ChartCandle] {
+    if !matches!(params, DetectorParams::Swing(p) if p.rule == LevelRule::FirstWick) {
+        return bars;
+    }
+    let tf = tf_ms as f64;
+    match bars.last() {
+        Some(newest) => since_long_gap(bars, newest.t_open_ms + tf, tf),
+        None => bars,
+    }
 }
 
 /// Whether the valid bars of one period — their open times `opens`, ascending — cover the period

@@ -29,7 +29,7 @@ mod style;
 mod wire;
 
 pub use params::*;
-pub use presets::AutoFigurePreset;
+pub use presets::{AutoFigurePreset, LEVEL_TAB_LOOKBACK};
 pub use sanitize::*;
 pub use style::*;
 
@@ -151,9 +151,9 @@ pub struct AutoFigureRow {
     /// Whether the chart draws the row's lines. A hidden row keeps everything, and the chart does
     /// not run its detector.
     pub visible: bool,
-    /// Whether the Screener's Levels tab picks coins by the row: looks for its lines on every
-    /// market, ranks the coins by the distance to the nearest one, and draws them in the cells, so
-    /// that the trader sees what a coin is there for. Main's rows only, and independent of
+    /// Whether the Screener's Levels tab uses the row: draws its lines in the cells, and, if it is one
+    /// that chooses ([`AutoFiguresCfg::chooses_coins`]), looks for them on every market and ranks the
+    /// coins by the distance to the nearest one. Main's rows only, and independent of
     /// [`Self::visible`].
     pub picks_coins: bool,
     /// What the row looks for.

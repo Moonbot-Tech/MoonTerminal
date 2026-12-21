@@ -38,6 +38,7 @@ fn ctx() -> DetectCtx {
         tf_ms: M5_MS,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     }
 }
 
@@ -557,6 +558,7 @@ fn bench_formations_are_sound() {
             tf_ms,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         };
         let mut runs: Vec<(DetectorParams, usize)> = presets
             .iter()

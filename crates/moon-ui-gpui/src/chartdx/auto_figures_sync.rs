@@ -41,6 +41,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use moon_chart::auto_figures::first_wick::PriceSpan;
 use moon_core::config::ChartTheme;
 use moon_core::config::LabelColor;
 use moon_core::config::auto_figures::{BrokenPolicy, EventMarks, LineCaption, LineStyle, Take};
@@ -51,6 +52,7 @@ use super::ChartDataState;
 use super::types::CandleGpu;
 
 pub(crate) mod caption;
+pub(crate) mod daily;
 pub(crate) mod job;
 pub(crate) mod pane;
 pub(crate) mod select;
@@ -166,14 +168,21 @@ impl AutoPaneFigures {
     /// price pass ([`Self::reselect`]) repeats with one price for every row.
     ///
     /// For the panel's publication of a finished run, where a row without the chart's last price
-    /// is measured from its own last close.
-    pub(crate) fn select_all(&mut self, ref_prices: &[f64], at_ms: f64) {
+    /// is measured from its own last close. `since` is the pane's own
+    /// ([`ChartDataState::auto_pane_since`]).
+    pub(crate) fn select_all(
+        &mut self,
+        ref_prices: &[f64],
+        since: &dyn Fn(f64) -> PriceSpan,
+        at_ms: f64,
+    ) {
         let bufs = self.bufs.get_mut();
         let price = |i: usize| ref_prices.get(i).copied().unwrap_or(f64::NAN);
         let twins = select::select_pane(
             &self.rows,
             &self.hidden,
             &price,
+            since,
             at_ms,
             &mut bufs.events,
             &mut bufs.kept,
@@ -231,14 +240,29 @@ impl AutoPaneFigures {
     /// the new selections marked across the rows, and only then is the result compared, so a line
     /// that merely moved into or out of another timeframe's band, or a twin that changed hands,
     /// replaces the set too.
-    pub(crate) fn reselect(&self, price: f64, now_ms: f64) -> Option<Self> {
+    ///
+    /// `since` is what the pane's candles traded from a moment on ([`traded_since`]).
+    pub(crate) fn reselect(
+        &self,
+        price: f64,
+        since: &dyn Fn(f64) -> PriceSpan,
+        now_ms: f64,
+    ) -> Option<Self> {
         let mut guard = self.bufs.borrow_mut();
         let PassBufs {
             events,
             kept,
             confluence,
         } = &mut *guard;
-        let twins = select::select_pane(&self.rows, &self.hidden, &|_| price, now_ms, events, kept);
+        let twins = select::select_pane(
+            &self.rows,
+            &self.hidden,
+            &|_| price,
+            since,
+            now_ms,
+            events,
+            kept,
+        );
         select::mark_confluence(&self.rows, kept, &twins, now_ms, confluence);
         let same = self
             .rows
@@ -360,7 +384,8 @@ impl ChartDataState {
     /// pan or a zoom reaches it only as a camera sync with an UNCHANGED price, which the price gate
     /// turns away. Cost when the price did not move: one comparison per published target and one
     /// caption hash per pane. When it moved: `take::select_skipping` and the events of the kept
-    /// lines, O(found + kept) per row, then the confluence pass, O(kept log kept) over the pane.
+    /// lines, O(found + kept) per row — with the candles since its last closed bar for a row whose
+    /// levels a wick ends ([`traded_since`]) — then the confluence pass, O(kept log kept) over the pane.
     /// The twin pass, O(P²) in the found formations, is NOT part of it: it runs once per
     /// published result ([`AutoPaneFigures::new`]), and the price pass only reads its answer.
     /// Geometry is rebuilt only for a pane whose drawn lines actually changed, and only its auto
@@ -372,14 +397,17 @@ impl ChartDataState {
         let now_ms = super::now_unix_ms();
         let mut st = self.render.borrow_mut();
         for (target, set) in &mut self.auto_figures {
-            let price = st
+            let pane = st
                 .panes
                 .iter()
-                .find(|pr| pr.active && pr.core == Some(target.0) && pr.market == target.1)
-                .and_then(|pr| pr.cached_last_price)
-                .filter(|p| p.is_finite() && *p > 0.0);
+                .find(|pr| pr.active && pr.core == Some(target.0) && pr.market == target.1);
+            let Some(pr) = pane else {
+                continue;
+            };
+            let price = pr.cached_last_price.filter(|p| p.is_finite() && *p > 0.0);
             if let Some(price) = price {
-                price_step(set, price, now_ms);
+                let since = |from| traded_since(&pr.candle_rows, pr.candle_rows_epoch, from);
+                price_step(set, price, &since, now_ms);
             }
         }
         let mut base_changed = false;
@@ -473,6 +501,24 @@ impl ChartDataState {
         })
     }
 
+    /// What pane `idx` has traded from a moment on, for the selection of a finished run; nothing while
+    /// the pane is not the target named.
+    pub(crate) fn auto_pane_since(
+        &self,
+        idx: usize,
+        core: CoreId,
+        market: &str,
+        from_ms: f64,
+    ) -> PriceSpan {
+        let st = self.render.borrow();
+        st.panes
+            .get(idx)
+            .filter(|pr| pr.core == Some(core) && pr.market == market)
+            .map_or_else(PriceSpan::default, |pr| {
+                traded_since(&pr.candle_rows, pr.candle_rows_epoch, from_ms)
+            })
+    }
+
     /// The pane's CLOSED candles of the chart's own timeframe, in absolute time — the snapshot a
     /// detector job takes with it. Copied only when a job is about to run.
     pub(crate) fn auto_pane_candles(
@@ -518,12 +564,17 @@ pub(super) enum PriceStep {
 /// The gate is the price itself: the set remembers the price it was last evaluated at, so a
 /// market sync with an unchanged price — every camera sync of a mouse move, a pan or a zoom —
 /// costs one comparison and derives nothing.
-pub(super) fn price_step(set: &mut Rc<AutoPaneFigures>, price: f32, now_ms: f64) -> PriceStep {
+pub(super) fn price_step(
+    set: &mut Rc<AutoPaneFigures>,
+    price: f32,
+    since: &dyn Fn(f64) -> PriceSpan,
+    now_ms: f64,
+) -> PriceStep {
     if set.eval_price.get() == Some(price.to_bits()) {
         return PriceStep::Skipped;
     }
     set.eval_price.set(Some(price.to_bits()));
-    match set.reselect(f64::from(price), now_ms) {
+    match set.reselect(f64::from(price), since, now_ms) {
         Some(next) => {
             next.eval_price.set(Some(price.to_bits()));
             *set = Rc::new(next);
@@ -643,6 +694,23 @@ pub(crate) fn native_closed_candles(
     // The composed list is sorted, but a snapped duplicate would read as two touches of one bar.
     out.dedup_by(|b, a| a.t_open_ms == b.t_open_ms);
     out
+}
+
+/// The lowest and the highest price of the candles of `rows` that open at `from_ms` or after it, the one
+/// still forming included: what a row's lines are asked after its last closed bar
+/// (`moon_chart::auto_figures::first_wick::swept`).
+///
+/// A candle that opened before the moment is left out even when it is still forming — a 5-minute row
+/// on an hourly chart — since what it holds may have traded before it; the current price speaks for
+/// the rest. Read from the newest candle back, so it costs the candles since that moment and no
+/// more.
+pub(crate) fn traded_since(rows: &[CandleGpu], epoch_ms: f64, from_ms: f64) -> PriceSpan {
+    // A GPU row's time is off by up to a few hundred milliseconds over weeks (`native_closed_candles`).
+    const SLACK_MS: f64 = 1_000.0;
+    rows.iter()
+        .rev()
+        .take_while(|r| epoch_ms + f64::from(r.t_open_rel) >= from_ms - SLACK_MS)
+        .fold(PriceSpan::default(), |span, r| span.with(r.low, r.high))
 }
 
 /// Give the chart candles that are the core's range-only ring rows an UNKNOWN open and close

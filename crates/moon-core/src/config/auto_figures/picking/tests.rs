@@ -2,8 +2,8 @@
 //! reset and a copy leave alone, and what goes through the file.
 
 use super::super::{
-    AF_ROWS_MAX, AutoFigurePreset, AutoFigureRow, AutoFigureSet, AutoFiguresCfg, DetectorParams,
-    ExtremePeriod, PeriodExtremeParams, RowDetector, presets,
+    AF_ROWS_MAX, AutoFigurePreset, AutoFigureRow, AutoFigureSet, AutoFiguresCfg, DetectorKind,
+    DetectorParams, ExtremePeriod, LevelRule, PeriodExtremeParams, RowDetector, presets,
 };
 use crate::config::chart_defaults::ChartTabKind;
 use crate::config::layout::WindowLayout;
@@ -75,7 +75,8 @@ fn through_an_older_build(text: &str) -> String {
             let detector = row["detector"]
                 .as_table_mut()
                 .expect("and so is a detector");
-            detector.remove("keep_spikes");
+            detector.remove("rule");
+            detector.remove("tolerance_by_tf");
         }
     }
     doc.to_string()
@@ -89,7 +90,8 @@ fn own_row(name: &str) -> AutoFigureRow {
     }
 }
 
-/// A new user's list is the chart's shipped rows, then the Levels tab's; the 24-hour extremes are
+/// A new user's list is the chart's shipped rows, then the Levels tab's six others (levels, trend
+/// lines, the week's, the month's, the year's and all history's extremes); the 24-hour extremes are
 /// one row for both.
 #[test]
 fn a_new_profile_has_one_row_for_what_both_places_use() {
@@ -98,7 +100,16 @@ fn a_new_profile_has_one_row_for_what_both_places_use() {
     let marks: Vec<_> = rows.iter().map(|r| (r.visible, r.picks_coins)).collect();
     assert_eq!(
         marks,
-        [(true, false), (true, true), (false, true), (false, true)]
+        [
+            (true, false),
+            (true, true),
+            (false, true),
+            (false, true),
+            (false, true),
+            (false, true),
+            (false, true),
+            (false, true)
+        ]
     );
     assert_eq!(drawn(&layout), AutoFiguresCfg::shipped().rows);
     assert_eq!(rows[1].preset, Some(AutoFigurePreset::Extremes24h));
@@ -127,16 +138,17 @@ fn a_new_profile_has_one_row_for_what_both_places_use() {
 fn an_existing_list_keeps_every_row_and_gains_the_levels_tabs() {
     let mut hidden = own_row("Hidden");
     hidden.visible = false;
-    let mut spikeless = presets::level_rows().remove(0);
-    let RowDetector::Known(DetectorParams::Swing(params)) = &mut spikeless.detector else {
+    let mut clusters = presets::level_rows().remove(0);
+    let RowDetector::Known(DetectorParams::Swing(params)) = &mut clusters.detector else {
         panic!("the levels are a swing row");
     };
-    params.keep_spikes = false;
+    params.rule = LevelRule::Clusters;
+    params.tolerance_by_tf = false;
     let lists: [Vec<AutoFigureRow>; 4] = [
         Vec::new(),
         vec![own_row("Mine"), hidden, AutoFigurePreset::Extremes24h.row()],
-        // Drawn on the chart without the spikes, so it is not the Levels tab's row.
-        vec![spikeless],
+        // Drawn on the chart by the chart's own rule, so it is not the Levels tab's row.
+        vec![clusters],
         (0..64).map(|n| own_row(&n.to_string())).collect(),
     ];
     for old in lists {
@@ -146,7 +158,7 @@ fn an_existing_list_keeps_every_row_and_gains_the_levels_tabs() {
         assert_eq!(kept, old);
         assert!(list.rows[old.len()..].iter().all(|r| !r.visible));
         assert_eq!((list.enabled, list.opacity), (true, 0.6));
-        assert_eq!(picking(&layout).len(), 3);
+        assert_eq!(picking(&layout).len(), 7);
         // Both ways of using the list see the same thing on the next start.
         assert_eq!(loaded(&saved(&layout)).auto_figures, *list);
     }
@@ -180,7 +192,7 @@ fn removed_rows_do_not_come_back() {
 /// their marks; back here they are marked again, not doubled, and the chart never changes.
 ///
 /// Breakage: the rows added on top of the ones already in the list, one set per visit to the older
-/// build, or the levels losing their lone spikes there for good.
+/// build, or the levels losing their rule there for good.
 #[test]
 fn an_older_build_in_between_doubles_nothing() {
     let mut layout = WindowLayout::default();
@@ -233,7 +245,7 @@ fn rows_are_shared_and_the_switch_and_opacity_are_not() {
     assert!(!back.auto_figures.enabled);
     assert_eq!((levels.enabled, levels.opacity), (true, 0.8));
     // Both marks and neither are all kept, and what picks coins is drawn in the cell.
-    assert_eq!(levels.rows.len(), 4);
+    assert_eq!(levels.rows.len(), 8);
     assert!(levels.rows.iter().all(AutoFigureRow::is_drawn));
     // The other kinds of chart have lists of their own.
     assert_eq!(back.stored_auto_figures(ChartTabKind::AddTo), None);
@@ -307,7 +319,7 @@ fn a_copy_never_carries_the_levels_tabs_share() {
     assert_eq!(layout.auto_figures.opacity, 1.0);
     assert_eq!(drawn(&layout), other.rows);
     assert_eq!(picking(&layout), picked);
-    assert_eq!(layout.auto_figures.rows.len(), 4);
+    assert_eq!(layout.auto_figures.rows.len(), 8);
 }
 
 /// The list never grows past the limit, whatever is put into it: a row over it would be cut on the
@@ -321,4 +333,88 @@ fn a_full_list_takes_no_more() {
     full.reset_picking();
     assert_eq!(full.rows.len(), AF_ROWS_MAX);
     assert!(full.rows.iter().all(|row| row.visible));
+}
+
+/// Of the rows marked for the tab the horizontal levels choose the coins, whichever rule finds them;
+/// the trend lines and the extremes — of 24 hours, the week, the month, the year, all history — are
+/// drawn. A trader who marked no levels still gets a grid,
+/// by what he did mark — a level row he only draws on the chart does not take it from him.
+///
+/// Breakage: every marked row ranking again — a trend line is nearer on most coins and picks the grid;
+/// or a grid with nothing to rank by once the levels are unmarked.
+#[test]
+fn levels_choose_the_coins_and_the_rest_is_drawn() {
+    let choosing = |cfg: &AutoFiguresCfg| -> Vec<usize> {
+        let marked = (0..cfg.rows.len()).filter(|&ix| cfg.rows[ix].picks_coins);
+        marked.filter(|&ix| cfg.chooses_coins(ix)).collect()
+    };
+    let mut cfg = WindowLayout::default().auto_figures_of(LEVELS);
+    let levels = cfg
+        .rows
+        .iter()
+        .position(|row| {
+            row.picks_coins && (row.detector.known().unwrap().kind() == DetectorKind::Swing)
+        })
+        .expect("the tab ships with levels");
+    assert_eq!(choosing(&cfg), [levels]);
+    let mut second = AutoFigurePreset::Levels1h.row();
+    second.picks_coins = true;
+    cfg.rows.push(second);
+    assert_eq!(choosing(&cfg), [levels, cfg.rows.len() - 1]);
+
+    for row in &mut cfg.rows {
+        row.picks_coins &= !(row.detector.known().unwrap().kind() == DetectorKind::Swing);
+    }
+    let marked = cfg.rows.iter().filter(|row| row.picks_coins).count();
+    assert_eq!((choosing(&cfg).len(), marked), (6, 6));
+    assert!(!cfg.chooses_coins(cfg.rows.len()));
+}
+
+/// The Levels tab's calendar highs and lows — week, month, year, all history — are drawn in its
+/// cells and choose no coin, while its levels still do.
+///
+/// Breakage: a calendar row ranking the grid — the month's high stands near price on many coins
+/// and would decide it, which the owner ruled out (only levels rank).
+#[test]
+fn the_calendar_rows_are_drawn_and_choose_nothing() {
+    let layout = WindowLayout::default();
+    assert!(
+        layout
+            .picking_figures()
+            .rows
+            .iter()
+            .all(AutoFigureRow::is_drawn)
+    );
+    let cfg = layout.auto_figures_of(LEVELS);
+    let periods: Vec<ExtremePeriod> = cfg
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.picks_coins)
+        .filter_map(|(ix, row)| match row.detector.known() {
+            Some(DetectorParams::PeriodExtreme(p)) => {
+                assert!(!cfg.chooses_coins(ix), "{:?}", p.period);
+                Some(p.period)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        periods,
+        [
+            ExtremePeriod::Last24h,
+            ExtremePeriod::Week,
+            ExtremePeriod::Month,
+            ExtremePeriod::Year,
+            ExtremePeriod::AllTime
+        ]
+    );
+    let main = AutoFiguresCfg::shipped();
+    assert!(
+        main.rows.iter().all(|row| !matches!(
+            row.detector.known(),
+            Some(DetectorParams::PeriodExtreme(p)) if p.period.reads_days()
+        )),
+        "the chart ships without them"
+    );
 }

@@ -6,12 +6,24 @@
 //! whether the row in front of it has one at all. Answering that once, in `get`, is what keeps a
 //! field from showing on a detector that ignores it — the same rule the captions editor follows
 //! when it offers a setting only on the fields that read it. A tolerance is the clearest case: a
-//! row reads either its `%` or its ATR field, by its `tolerance_unit`, so only that one is shown.
+//! row reads either its `%` or its ATR field, by its [`StatedIn`], so only that one is shown — or
+//! neither, where the tolerance is the timeframe's own. A level row's rule is another: a level that
+//! lives until the first wick reads no right side of a turn and no least number of touches.
 
 use moon_core::config::auto_figures::{
-    AutoFigureRow, BrokenPolicy, DetectorParams, FormationParams, RowDetector, SwingParams,
-    ToleranceUnit,
+    AutoFigureRow, BrokenPolicy, DetectorParams, FormationParams, LevelRule, RowDetector,
+    SwingParams, ToleranceUnit,
 };
+
+/// What a row's touch tolerance is stated in, as the editor offers it: the model's unit and its "by
+/// timeframe" switch are one choice there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StatedIn {
+    Pct,
+    Atr,
+    /// The timeframe's own number, for levels only.
+    ByTf,
+}
 
 /// One number of a row, as the editor shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,9 +34,9 @@ pub(super) enum NumField {
     PivotLeft,
     /// Bars a pivot must out-rank on its right.
     PivotRight,
-    /// Touch tolerance, % of price — while the row's tolerance unit is `Pct`.
+    /// Touch tolerance, % of price — while the row's tolerance is stated in it.
     Tolerance,
-    /// Touch tolerance as a share of the ATR — while the row's tolerance unit is `Atr`.
+    /// Touch tolerance as a share of the ATR — while the row's tolerance is stated in it.
     ToleranceAtr,
     /// Fewest pivots a level or line needs.
     MinTouches,
@@ -251,10 +263,10 @@ impl NumField {
             NumField::PivotRight => known.and_then(|d| match d {
                 DetectorParams::Trend(p) => Some(f64::from(p.pivot_right)),
                 DetectorParams::Formation(p) => Some(f64::from(p.pivot_right)),
-                d => swing_like(d).map(|p| f64::from(p.pivot_right)),
+                d => clusters(d).map(|p| f64::from(p.pivot_right)),
             }),
             NumField::Tolerance => known
-                .filter(|d| unit_of(d) == Some(ToleranceUnit::Pct))
+                .filter(|d| tolerance_of(d) == Some(StatedIn::Pct))
                 .and_then(|d| match d {
                     DetectorParams::Trend(p) => Some(f64::from(p.tolerance_pct)),
                     DetectorParams::Formation(p) => {
@@ -263,7 +275,7 @@ impl NumField {
                     d => swing_like(d).map(|p| f64::from(p.tolerance_pct)),
                 }),
             NumField::ToleranceAtr => known
-                .filter(|d| unit_of(d) == Some(ToleranceUnit::Atr))
+                .filter(|d| tolerance_of(d) == Some(StatedIn::Atr))
                 .and_then(|d| match d {
                     DetectorParams::Trend(p) => Some(f64::from(p.tolerance_atr)),
                     DetectorParams::Formation(p) => {
@@ -273,7 +285,7 @@ impl NumField {
                 }),
             NumField::MinTouches => known.and_then(|d| match d {
                 DetectorParams::Trend(p) => Some(f64::from(p.min_touches)),
-                d => swing_like(d).map(|p| f64::from(p.min_touches)),
+                d => clusters(d).map(|p| f64::from(p.min_touches)),
             }),
             NumField::SideTouches => known
                 .and_then(formation_of)
@@ -508,6 +520,11 @@ fn swing_like(d: &DetectorParams) -> Option<SwingParams> {
     }
 }
 
+/// [`swing_like`] of a level looked for as a cluster of touches: what reads the numbers of that rule.
+fn clusters(d: &DetectorParams) -> Option<SwingParams> {
+    swing_like(d).filter(|p| p.rule == LevelRule::Clusters)
+}
+
 /// A formation row's parameters.
 fn formation_of(d: &DetectorParams) -> Option<&FormationParams> {
     match d {
@@ -522,33 +539,55 @@ fn two_line(p: &FormationParams) -> bool {
     p.triangle || p.wedge || p.channel || p.flag
 }
 
-/// The unit a pivot detector's tolerance is read in — a squeeze's one unit for both halves, a
+/// What a pivot detector's tolerance is stated in — a squeeze's one unit for both halves, a
 /// formation's for its touches and its doubles' equality alike — or `None` for a detector without
 /// a touch tolerance.
-pub(super) fn unit_of(d: &DetectorParams) -> Option<ToleranceUnit> {
-    match d {
-        DetectorParams::Swing(p) => Some(p.tolerance_unit),
-        DetectorParams::Trend(p) => Some(p.tolerance_unit),
-        DetectorParams::Squeeze(p) => Some(p.level.tolerance_unit),
-        DetectorParams::Formation(p) => Some(p.tolerance_unit),
+pub(super) fn tolerance_of(d: &DetectorParams) -> Option<StatedIn> {
+    let unit = match d {
+        DetectorParams::Swing(p) if p.tolerance_by_tf => return Some(StatedIn::ByTf),
+        DetectorParams::Swing(p) => p.tolerance_unit,
+        DetectorParams::Trend(p) => p.tolerance_unit,
+        DetectorParams::Squeeze(p) => p.level.tolerance_unit,
+        DetectorParams::Formation(p) => p.tolerance_unit,
         DetectorParams::PeriodExtreme(_)
         | DetectorParams::VolumeProfile(_)
         | DetectorParams::PeriodLevel(_)
-        | DetectorParams::RoundLevels(_) => None,
+        | DetectorParams::RoundLevels(_) => return None,
+    };
+    Some(match unit {
+        ToleranceUnit::Pct => StatedIn::Pct,
+        ToleranceUnit::Atr => StatedIn::Atr,
+    })
+}
+
+/// The choices [`tolerance_of`] can be given on a row of `d`.
+pub(super) fn tolerances(d: &DetectorParams) -> &'static [StatedIn] {
+    match d {
+        DetectorParams::Swing(_) => &[StatedIn::Pct, StatedIn::Atr, StatedIn::ByTf],
+        _ => &[StatedIn::Pct, StatedIn::Atr],
     }
 }
 
-/// Mutable twin of [`unit_of`]: where the unit a row's tolerance is read in is stored.
-pub(super) fn unit_of_mut(d: &mut DetectorParams) -> Option<&mut ToleranceUnit> {
+/// State the tolerance of a row in `to`, one of its [`tolerances`]. Nothing for a detector without one.
+pub(super) fn set_tolerance(d: &mut DetectorParams, to: StatedIn) {
+    if let DetectorParams::Swing(p) = d {
+        p.tolerance_by_tf = to == StatedIn::ByTf;
+    }
+    let unit = match to {
+        StatedIn::Pct => ToleranceUnit::Pct,
+        StatedIn::Atr => ToleranceUnit::Atr,
+        // The unit under it stays, for the way back.
+        StatedIn::ByTf => return,
+    };
     match d {
-        DetectorParams::Swing(p) => Some(&mut p.tolerance_unit),
-        DetectorParams::Trend(p) => Some(&mut p.tolerance_unit),
-        DetectorParams::Squeeze(p) => Some(&mut p.level.tolerance_unit),
-        DetectorParams::Formation(p) => Some(&mut p.tolerance_unit),
+        DetectorParams::Swing(p) => p.tolerance_unit = unit,
+        DetectorParams::Trend(p) => p.tolerance_unit = unit,
+        DetectorParams::Squeeze(p) => p.level.tolerance_unit = unit,
+        DetectorParams::Formation(p) => p.tolerance_unit = unit,
         DetectorParams::PeriodExtreme(_)
         | DetectorParams::VolumeProfile(_)
         | DetectorParams::PeriodLevel(_)
-        | DetectorParams::RoundLevels(_) => None,
+        | DetectorParams::RoundLevels(_) => {}
     }
 }
 

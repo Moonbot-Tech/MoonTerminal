@@ -159,3 +159,48 @@ fn a_cell_changes_timeframe_only_for_a_clearly_nearer_line() {
     assert_eq!(nearest_tf(&none, Some(TfId::H4)), Some(TfId::H4));
     assert_eq!(nearest_tf(&none, None), None);
 }
+
+/// A level price turned at once ranks behind one it turned at twice unless it is much nearer; a line that
+/// is no level — sloped, a period's high, a round price — stands where it is.
+///
+/// Breakage: the weight on every line, which would only rescale the ranking, or lost with the sign for a
+/// level below price.
+#[test]
+fn a_level_of_one_touch_ranks_farther_away() {
+    let line = |shape, touches: usize, tag| Found {
+        shape,
+        touches: vec![
+            super::super::Touch {
+                t_ms: 1.0,
+                price: 1.0
+            };
+            touches
+        ],
+        strength: 1.0,
+        first_ms: 1.0,
+        last_ms: 1.0,
+        broken: None,
+        touch_volume: 0.0,
+        tolerance_frac: 0.0,
+        tag,
+        origin: None,
+    };
+    let level = FoundShape::Horizontal { price: 1.0 };
+    let sloped = FoundShape::Sloped {
+        t0_ms: 0.0,
+        p0: 1.0,
+        t1_ms: 1.0,
+        p1: 1.0,
+    };
+    let lone = line(level, 1, None);
+    assert_eq!([0.5, -0.5].map(|d| ranked_at(&lone, d)), [2.0, -2.0]);
+    let high = Some(super::super::LineTag::High);
+    for other in [
+        line(level, 2, None),
+        line(level, 1, high),
+        line(level, 0, None),
+        line(sloped, 1, None),
+    ] {
+        assert_eq!(ranked_at(&other, -0.5), -0.5, "{other:?}");
+    }
+}

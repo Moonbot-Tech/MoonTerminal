@@ -288,7 +288,9 @@ const ARRIVAL_HIGHLIGHT: Duration = Duration::from_millis(2600);
 
 /// Returns the three-pulse opacity, then — with `hold` — a calmer persistent stroke.
 /// `None` means no arrival is armed, or the pulses ended and nothing asked the border to stay.
-fn arrival_alpha(elapsed: Option<Duration>, hold: bool) -> Option<f32> {
+///
+/// The cells of the Levels grid blink by it too: an arrival is one signal wherever it is shown.
+pub(crate) fn arrival_alpha(elapsed: Option<Duration>, hold: bool) -> Option<f32> {
     let elapsed = elapsed?;
     if elapsed < ARRIVAL_HIGHLIGHT {
         let delta = elapsed.as_secs_f32() / ARRIVAL_HIGHLIGHT.as_secs_f32();
@@ -320,7 +322,7 @@ fn arrival_present_due(at: Instant, last: Option<Instant>, now: Instant) -> bool
 const ARRIVAL_PULSE_TICK: Duration = crate::pulse::PULSE_TICK;
 
 /// Stroke width of the arrival border, in logical px before the DPI scale is applied.
-const ARRIVAL_BORDER_PX: f32 = 2.0;
+pub(crate) const ARRIVAL_BORDER_PX: f32 = 2.0;
 
 /// Whether the arrival border flash runs at all.
 ///

@@ -191,6 +191,19 @@ impl ChartEngine {
         self.data.borrow().auto_pane_view(idx, core, market)
     }
 
+    /// See [`ChartDataState::auto_pane_since`].
+    pub(crate) fn auto_pane_since(
+        &self,
+        idx: usize,
+        core: CoreId,
+        market: &str,
+        from_ms: f64,
+    ) -> moon_chart::auto_figures::first_wick::PriceSpan {
+        self.data
+            .borrow()
+            .auto_pane_since(idx, core, market, from_ms)
+    }
+
     /// Pane `idx`'s closed candles of the chart's own timeframe — the snapshot a detector job
     /// takes with it.
     pub(crate) fn auto_pane_candles(

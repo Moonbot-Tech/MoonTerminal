@@ -18,6 +18,7 @@ fn run(bars: &[ChartCandle], period: ExtremePeriod, which: ExtremeWhich) -> Vec<
             tf_ms: 3_600_000,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     )
 }
@@ -142,6 +143,7 @@ fn real_candles_match_an_independent_scan() {
                 tf_ms: 300_000,
                 now_ms,
                 price_tick: None,
+                listed_ms: None,
             },
         ))
     };
@@ -197,6 +199,7 @@ fn today_follows_the_reference_time() {
                 tf_ms: 3_600_000,
                 now_ms,
                 price_tick: None,
+                listed_ms: None,
             },
         )
     };
@@ -248,6 +251,7 @@ fn run_5m(bars: &[ChartCandle], period: ExtremePeriod, now: f64) -> Vec<f64> {
             tf_ms: M5 as i64,
             now_ms: MONDAY_2024_01_01_MS + now,
             price_tick: None,
+            listed_ms: None,
         },
     ))
 }
@@ -448,4 +452,195 @@ fn a_rolling_window_reads_its_last_hours() {
         vec![110.0, 100.0]
     );
     assert!(run_5m(&bars, ExtremePeriod::Last48h, h(30.0)).is_empty());
+}
+
+/// Day numbers of known dates, computed outside the code (Python's `datetime`): the UTC month and
+/// year edges, a leap February, and the century rule both ways.
+///
+/// Breakage: a month cut at the 0th day, a year starting in March (the civil algorithm's own era
+/// start), 2100 taken for a leap year or 2000 for a common one.
+#[test]
+fn months_and_years_are_cut_in_utc() {
+    const FEB_29_2024: i64 = 19_782;
+    assert_eq!(
+        month_of(FEB_29_2024),
+        (19_754, 29),
+        "2024-02-01, leap February"
+    );
+    assert_eq!(month_of(19_783), (19_783, 31), "2024-03-01 opens March");
+    assert_eq!(month_of(20_088), (20_058, 31), "2024-12-31 is in December");
+    assert_eq!(
+        year_of(FEB_29_2024),
+        (19_723, 366),
+        "2024-01-01, a leap year"
+    );
+    assert_eq!(year_of(20_088), (19_723, 366), "the last day of 2024");
+    assert_eq!(year_of(20_089), (20_089, 365), "2025-01-01 opens 2025");
+    assert_eq!(
+        month_of(47_513),
+        (47_513, 28),
+        "February 2100 is not a leap one"
+    );
+    assert_eq!(month_of(10_988), (10_988, 29), "February 2000 is");
+    let (start, end) = period_bounds(ExtremePeriod::Month, (20_808 * DAY_MS) as f64 + 1.0);
+    assert_eq!(
+        (start, end),
+        ((20_788 * DAY_MS) as f64, (20_819 * DAY_MS) as f64)
+    );
+}
+
+/// Daily bars of days `days`, each with its own `(high, low)`.
+fn daily(days: impl IntoIterator<Item = (i64, f32, f32)>) -> Vec<ChartCandle> {
+    days.into_iter()
+        .map(|(d, high, low)| at((d * DAY_MS) as f64, high, low, (high + low) / 2.0))
+        .collect()
+}
+
+/// A daily row's answer at `now` (Unix ms), with the listing `listed` when the caller knows it.
+fn run_days(
+    bars: &[ChartCandle],
+    period: ExtremePeriod,
+    now: f64,
+    listed: Option<f64>,
+) -> Vec<f64> {
+    prices(&PeriodExtreme.detect(
+        bars,
+        &DetectorParams::PeriodExtreme(PeriodExtremeParams {
+            period,
+            which: ExtremeWhich::Both,
+        }),
+        &DetectCtx {
+            tf_ms: DAY_MS,
+            now_ms: now,
+            price_tick: None,
+            listed_ms: listed,
+        },
+    ))
+}
+
+/// 2026-12-21, a day number outside the code.
+const DEC_21_2026: i64 = 20_808;
+/// 2026-12-01.
+const DEC_1_2026: i64 = 20_788;
+
+/// The archive reaches back to November but misses December 1st–4th: the month is nothing, however
+/// high the days after the hole. Told that the market was listed on the 5th, the same bars ARE the
+/// month, from the listing.
+///
+/// Breakage: a month taken from whatever days it has (the hole may hold its real high), or a listing
+/// the detector does not believe.
+#[test]
+fn a_month_across_a_missing_start() {
+    let mut bars = daily((DEC_1_2026 - 10..DEC_1_2026).map(|d| (d, 150.0, 90.0)));
+    bars.extend(daily(
+        (DEC_1_2026 + 4..=DEC_21_2026).map(|d| (d, 110.0, 100.0)),
+    ));
+    let now = (DEC_21_2026 * DAY_MS) as f64 + 10.0 * HOUR_MS;
+    assert!(run_days(&bars, ExtremePeriod::Month, now, None).is_empty());
+    let from_listing: Vec<ChartCandle> = bars
+        .iter()
+        .copied()
+        .filter(|b| b.t_open_ms >= ((DEC_1_2026 + 4) * DAY_MS) as f64)
+        .collect();
+    let listed = Some(((DEC_1_2026 + 4) * DAY_MS) as f64);
+    assert_eq!(
+        run_days(&from_listing, ExtremePeriod::Month, now, listed),
+        vec![110.0, 100.0]
+    );
+    assert!(
+        run_days(&from_listing, ExtremePeriod::Month, now, None).is_empty(),
+        "without the listing the 5th is a hole, not a start"
+    );
+}
+
+/// A coin listed on 2024-03-10: its year runs from the listing, and its days of 2024 are all of it.
+/// The same bars with no listing known are an archive cut short, and draw nothing.
+///
+/// Breakage: the year refused for its missing January, or January assumed from the first bar.
+#[test]
+fn a_year_of_a_coin_listed_in_march() {
+    const MARCH_10_2024: i64 = 19_792;
+    const DEC_31_2024: i64 = 20_088;
+    let bars = daily((MARCH_10_2024..=DEC_31_2024).map(|d| match d {
+        19_800 => (d, 300.0, 100.0),
+        19_900 => (d, 200.0, 50.0),
+        _ => (d, 150.0, 100.0),
+    }));
+    let now = (DEC_31_2024 * DAY_MS) as f64 + 30.0 * 60_000.0;
+    let listed = Some((MARCH_10_2024 * DAY_MS) as f64);
+    assert_eq!(
+        run_days(&bars, ExtremePeriod::Year, now, listed),
+        vec![300.0, 50.0]
+    );
+    assert!(run_days(&bars, ExtremePeriod::Year, now, None).is_empty());
+}
+
+/// All history is nothing until the listing is known, then the extreme of every bar from it.
+///
+/// Breakage: an all-time high read off whatever the cache happens to hold.
+#[test]
+fn all_time_waits_for_the_listing() {
+    let first = DEC_21_2026 - 400;
+    let bars = daily((first..=DEC_21_2026).map(|d| match d {
+        d if d == first + 3 => (d, 900.0, 100.0),
+        d if d == DEC_21_2026 - 1 => (d, 150.0, 20.0),
+        _ => (d, 150.0, 100.0),
+    }));
+    let now = (DEC_21_2026 * DAY_MS) as f64 + HOUR_MS;
+    assert!(run_days(&bars, ExtremePeriod::AllTime, now, None).is_empty());
+    let listed = Some((first * DAY_MS) as f64);
+    assert_eq!(
+        run_days(&bars, ExtremePeriod::AllTime, now, listed),
+        vec![900.0, 20.0]
+    );
+}
+
+/// Today's high is made of today's closed 5-minute bars: a new high at 10:00 is the month's high at
+/// 10:05, not tomorrow. Without today's bars, past the first hour of the day, the month is nothing —
+/// its real high may be today's.
+///
+/// Breakage: the forming day left out until it closes, a chart-filed partial daily candle of today
+/// kept beside the fold, or a month drawn from days that end yesterday.
+#[test]
+fn today_counts_today() {
+    let today = (DEC_21_2026 * DAY_MS) as f64;
+    let mut days = daily((DEC_1_2026..DEC_21_2026).map(|d| (d, 110.0, 100.0)));
+    // A daily candle of today filed by a chart while it formed: it covers only its first minutes.
+    days.push(at(today, 105.0, 104.0, 104.5));
+    let now = today + 10.0 * HOUR_MS + 6.0 * 60_000.0;
+    let m5: Vec<ChartCandle> = (0..121)
+        .map(|i| {
+            let high = if i == 120 { 125.0 } else { 108.0 };
+            at(today + f64::from(i) * 300_000.0, high, 102.0, 105.0)
+        })
+        .collect();
+    let mut bars = days.clone();
+    with_day_so_far(&mut bars, &m5, now);
+    assert_eq!(
+        bars.len(),
+        days.len(),
+        "today's filed candle replaced by the fold"
+    );
+    let last = bars.last().copied().expect("today");
+    assert_eq!((last.t_open_ms, last.high, last.low), (today, 125.0, 102.0));
+    assert_eq!(
+        run_days(&bars, ExtremePeriod::Month, now, None),
+        vec![125.0, 100.0]
+    );
+
+    let mut no_today = days.clone();
+    with_day_so_far(&mut no_today, &[], now);
+    assert!(
+        run_days(&no_today, ExtremePeriod::Month, now, None).is_empty(),
+        "past the first hour, a month without today is not covered"
+    );
+    // Holed today: 3 hours without a 5-minute bar is not today so far.
+    let holed: Vec<ChartCandle> = m5
+        .iter()
+        .copied()
+        .filter(|b| !(b.t_open_ms >= today + 3.0 * HOUR_MS && b.t_open_ms < today + 6.0 * HOUR_MS))
+        .collect();
+    let mut bars = days.clone();
+    with_day_so_far(&mut bars, &holed, now);
+    assert!(run_days(&bars, ExtremePeriod::Month, now, None).is_empty());
 }

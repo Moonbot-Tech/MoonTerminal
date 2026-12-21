@@ -463,7 +463,7 @@ fn unreadable_rows_are_skipped() {
 }
 
 /// From a set row: `Auto` follows the timeframe asked for, `Fixed` is kept, both capped by the
-/// detector's coarsest timeframe; hidden rows and M1 rows are skipped, and the set index is carried.
+/// detector's coarsest timeframe; hidden rows are skipped, and the set index is carried.
 ///
 /// Breakage: the cap missed (a `Day` extreme on D1 never sees a closed day), a pinned row moved with
 /// the cell, or `from_rows_on` renumbering past a skipped row.
@@ -488,7 +488,7 @@ fn rows_resolve_their_timeframe() {
         tf: TfSource::Fixed(TfId::M1),
         ..swing.clone()
     };
-    assert_eq!(on_m15(&m1), None);
+    assert_eq!(on_m15(&m1), Some(TfId::M1));
 
     let hidden = AutoFigureRow {
         visible: false,
@@ -846,6 +846,7 @@ fn the_lines_are_the_figures_the_chart_draws() {
             tf_ms: row.tf.ms(),
             now_ms: now,
             price_tick: None,
+            listed_ms: None,
         };
         let found = detect(&row.params, &own[own.len() - needed..], &ctx);
         for ix in take::select(&found, &row.take, price, now) {
@@ -961,7 +962,11 @@ fn scan_with_native(
     now_ms: f64,
 ) -> ScanResult {
     let mut out = ScanResult::default();
-    let native = [NativeBars { tf, bars: native }];
+    let native = [NativeBars {
+        tf,
+        bars: native,
+        listed_ms: None,
+    }];
     scan_market(rows, bars, &[], &native, now_ms, None, None, &mut out);
     out
 }
@@ -1120,9 +1125,13 @@ fn a_dropped_line_is_kept_for_the_event_looked_for() {
         take: Take::default(),
         marks: only(&[]),
     };
-    let mut keeps_none = row;
+    let (mut keeps_none, mut by_wick) = (row, row);
     if let DetectorParams::Swing(p) = &mut keeps_none.params {
         p.broken = BrokenPolicy::Keep { bars: 0 };
+    }
+    // Ended by the first wick, a level is kept for the event the same way.
+    if let DetectorParams::Swing(p) = &mut by_wick.params {
+        p.rule = moon_core::config::auto_figures::LevelRule::FirstWick;
     }
     let spike = [3.4, 3.4, 3.4, 3.4, 3.6, 3.4, 3.4, 3.4, 3.4, 3.7];
     let mut back = spike.to_vec();
@@ -1133,13 +1142,15 @@ fn a_dropped_line_is_kept_for_the_event_looked_for() {
     ] {
         let now = MONDAY_2024_01_01_MS + closes.len() as f64 * HOUR_MS;
         let bars = hourly(&closes);
-        for row in [row, keeps_none] {
+        for row in [row, keeps_none, by_wick] {
             let found = scan(&[row.looking_for(sought)], &bars, now);
             assert_eq!(rows_showing(&found, sought.event()), [0], "{sought:?}");
         }
-        let plain = scan(&[row], &bars, now);
         let at_level = |l: &MarketLine| (l.line.price - 3.6).abs() < 0.01;
-        assert!(!plain.market_lines().iter().any(at_level), "{sought:?}");
+        for row in [row, by_wick] {
+            let plain = scan(&[row], &bars, now);
+            assert!(!plain.market_lines().iter().any(at_level), "{sought:?}");
+        }
     }
 }
 
@@ -1157,4 +1168,270 @@ fn a_row_with_a_window_of_its_own_keeps_it() {
     });
     let looking = row.looking_for(Sought::FalseBreak);
     assert_eq!(looking.params.broken_policy(), own);
+}
+
+/// A row on one minute reads the minutes handed to it, the closed ones, and only beside a 5-minute
+/// base: five-minute rows make no minute, and without them nothing says how old the data is.
+///
+/// By hand: the base closes at 3.4 throughout; the minutes close at 3.4 and the last closed one at
+/// 3.55, over the round 3.5 — the breakout is of that minute. The forming one is back at 3.4 and is
+/// not read.
+///
+/// Breakage: the 5-minute rows taken for minutes, or the forming minute read as closed.
+#[test]
+fn a_minute_row_reads_the_minutes_alone() {
+    let marks = only(&[AutoEvent::Breakout]);
+    let rows = [round_row(0, TfId::M1, marks)];
+    let base = hourly(&[3.4; 3]);
+    let now = MONDAY_2024_01_01_MS + 3.0 * HOUR_MS + 30_000.0;
+    let minutes: Vec<ChartCandle> = (0..=180)
+        .map(|n| {
+            let price = if n == 179 { 3.55 } else { 3.4 };
+            ChartCandle {
+                t_open_ms: MONDAY_2024_01_01_MS + f64::from(n) * MIN_MS,
+                ..bar(0, price, price, price, price)
+            }
+        })
+        .collect();
+    let r = scan_with_native(&rows, &base, TfId::M1, &minutes, now);
+    assert_eq!(rows_showing(&r, AutoEvent::Breakout), [0]);
+    assert!(scan(&rows, &base, now).market_lines().is_empty());
+    let alone = scan_with_native(&rows, &[], TfId::M1, &minutes, now);
+    assert!(alone.market_lines().is_empty());
+}
+
+/// Minutes stored yesterday are not the minutes before the ones in memory. A spike is a level when
+/// fifty-five of the minutes since are empty, a quiet market, and none when sixty-five are: price may
+/// have been beyond it there. Nor is anything found in minutes that stopped so long ago.
+///
+/// Breakage: a coin ranked by a level of the night before, on a terminal that was just started and
+/// asks for nothing because the grid chooses from all coins.
+#[test]
+fn minutes_before_a_hole_are_not_read() {
+    let row = ScanRow {
+        params: DetectorParams::Swing(SwingParams {
+            lookback_bars: 700,
+            pivot_left: 3,
+            pivot_right: 3,
+            min_touches: 1,
+            ..SwingParams::default()
+        }),
+        ..round_row(0, TfId::M1, only(&[]))
+    };
+    let base = hourly(&[3.4; 12]);
+    let now = MONDAY_2024_01_01_MS + 700.0 * MIN_MS;
+    let finds_the_spike = |empty: std::ops::Range<i32>| {
+        let minutes: Vec<ChartCandle> = (0..700)
+            .filter(|n| !empty.contains(n))
+            .map(|n| {
+                let price = if n == 100 { 3.6 } else { 3.4 };
+                ChartCandle {
+                    t_open_ms: MONDAY_2024_01_01_MS + f64::from(n) * MIN_MS,
+                    ..bar(0, price, price, price, price)
+                }
+            })
+            .collect();
+        scan_with_native(&[row], &base, TfId::M1, &minutes, now)
+            .market_lines()
+            .iter()
+            .any(|l| (l.line.price - 3.6).abs() < 0.01)
+    };
+    assert!(finds_the_spike(200..255));
+    assert!(!finds_the_spike(200..265));
+    assert!(finds_the_spike(645..700));
+    assert!(!finds_the_spike(635..700));
+}
+
+/// A level that lives until the first wick is gone from the scan while the bar that went past it is still
+/// forming, and the next one takes its place; it stays under a price that only reaches it. A row that
+/// drops its lines on a close keeps it, as the chart does.
+///
+/// By hand: hours at 3.4 with a spike to 3.8 in the fourth and one to 3.6 in the eighth, twelve of them
+/// closed; ten minutes into the thirteenth.
+///
+/// Breakage: only closed bars asked — on four hours the level would stand, and rank the coin, for as long
+/// as the bar takes — or the level dropped after the row's `take`, which leaves its place empty.
+#[test]
+fn a_level_goes_with_the_wick_of_the_forming_bar() {
+    let row = |rule| ScanRow {
+        row_ix: 0,
+        params: DetectorParams::Swing(SwingParams {
+            rule,
+            pivot_left: 3,
+            pivot_right: 3,
+            lookback_bars: 12,
+            min_touches: 1,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        }),
+        tf: TfId::H1,
+        take: Take {
+            count: 1,
+            side: TakeSide::Above,
+            ..Take::default()
+        },
+        marks: EventMarks::default(),
+    };
+    let mut closes = [3.4; 12];
+    (closes[3], closes[7]) = (3.8, 3.6);
+    let closed = hourly(&closes);
+    let now = MONDAY_2024_01_01_MS + 12.0 * HOUR_MS + 10.0 * MIN_MS;
+    let level = |rule, forming: &[ChartCandle], live| {
+        let mut out = ScanResult::default();
+        let bars = [&closed, forming].concat();
+        scan_market(&[row(rule)], &bars, &[], &[], now, live, None, &mut out);
+        let [line] = &out.market_lines()[..] else {
+            panic!("one line above, got {:?}", out.market_lines());
+        };
+        (line.line.price * 100.0).round() as i64
+    };
+    let quiet = [bar(144, 3.4, 3.6, 3.4, 3.4)];
+    // The wick is in the five minutes that have closed, then in the ones that have not.
+    let past = [145, 146].map(|i| {
+        let mut forming = quiet.to_vec();
+        forming.push(bar(i, 3.4, 3.65, 3.4, 3.4));
+        forming
+    });
+    use moon_core::config::auto_figures::LevelRule::{Clusters, FirstWick};
+    assert_eq!(level(FirstWick, &quiet, Some(3.59)), 360);
+    assert_eq!(level(FirstWick, &quiet, Some(3.61)), 380);
+    for forming in &past {
+        assert_eq!(level(FirstWick, forming, None), 380);
+        assert_eq!(level(Clusters, forming, None), 360);
+    }
+}
+
+/// The ranking measures a level touched once by twice its distance and one ATR more, and hands out the
+/// plain distance to print.
+#[test]
+fn a_lone_level_is_ranked_and_not_printed_farther() {
+    let mut closes = [3.4; 20];
+    closes[4] = 3.6;
+    let row = ScanRow {
+        row_ix: 0,
+        params: DetectorParams::Swing(SwingParams {
+            rule: moon_core::config::auto_figures::LevelRule::FirstWick,
+            pivot_left: 3,
+            ..SwingParams::default()
+        }),
+        tf: TfId::H1,
+        take: Take::default(),
+        marks: EventMarks::default(),
+    };
+    let mut bars = hourly(&closes);
+    // An hour from 3.3 to 3.5, so there is a range to measure in.
+    for b in &mut bars {
+        (b.high, b.low) = (b.high.max(3.5), b.low.min(3.3));
+    }
+    let now = MONDAY_2024_01_01_MS + 20.0 * HOUR_MS;
+    let r = scan(&[row], &bars, now);
+    let lines = r.market_lines();
+    let [line] = &lines[..] else {
+        panic!("one level, got {lines:?}");
+    };
+    let away = line.distance_atr.expect("an ATR");
+    assert!((away - 1.0).abs() < 1e-3, "{away}");
+    assert_eq!(r.nearest_atr(|_, _| true), Some(away * 2.0 + 1.0));
+    assert_eq!(line.ranked_atr(), r.nearest_atr(|_, _| true));
+}
+
+/// On one minute it is the minute still forming that ends a level: it is in the minutes handed in, and
+/// in no 5-minute row after the last closed minute.
+///
+/// By hand: minutes at 3.4 with a spike to 3.8 in the fourth and one to 3.6 in the eighth, twelve of
+/// them closed, thirty seconds into the thirteenth, whose high is 3.65 or 3.5.
+///
+/// Breakage: the 5-minute rows alone asked after the last closed minute — the level stands for as long
+/// as the live price is not over it at the moment of the scan.
+#[test]
+fn a_minute_level_goes_with_the_wick_of_the_forming_minute() {
+    let row = ScanRow {
+        row_ix: 0,
+        params: DetectorParams::Swing(SwingParams {
+            rule: moon_core::config::auto_figures::LevelRule::FirstWick,
+            pivot_left: 3,
+            pivot_right: 3,
+            lookback_bars: 12,
+            min_touches: 1,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        }),
+        tf: TfId::M1,
+        take: Take {
+            count: 1,
+            side: TakeSide::Above,
+            ..Take::default()
+        },
+        marks: EventMarks::default(),
+    };
+    let minute = |n: usize, high: f32| ChartCandle {
+        t_open_ms: MONDAY_2024_01_01_MS + n as f64 * MIN_MS,
+        ..bar(0, 3.4, high, 3.4, 3.4)
+    };
+    let base = hourly(&[3.4]);
+    let now = MONDAY_2024_01_01_MS + 12.0 * MIN_MS + 30_000.0;
+    let level = |forming: f32| {
+        let mut minutes: Vec<ChartCandle> = (0..12)
+            .map(|n| {
+                let high = match n {
+                    3 => 3.8,
+                    7 => 3.6,
+                    _ => 3.4,
+                };
+                minute(n, high)
+            })
+            .collect();
+        minutes.push(minute(12, forming));
+        let r = scan_with_native(&[row], &base, TfId::M1, &minutes, now);
+        let [line] = &r.market_lines()[..] else {
+            panic!("one line above, got {:?}", r.market_lines());
+        };
+        (line.line.price * 100.0).round() as i64
+    };
+    assert_eq!(level(3.5), 360);
+    assert_eq!(level(3.65), 380);
+}
+
+/// A hole of three hours in the cache may hold the wick that ended a level of the hours before it: a
+/// level that ends at the first wick is not looked for before the hole.
+///
+/// By hand: hours at 3.4 with a spike to 3.8 in the fourth, twenty of them; the seventh to ninth
+/// missing.
+///
+/// Breakage: the level of before the hole ranked as one price never went past.
+#[test]
+fn a_hole_may_hide_the_wick_that_ended_a_level() {
+    let row = |rule| ScanRow {
+        row_ix: 0,
+        params: DetectorParams::Swing(SwingParams {
+            rule,
+            pivot_left: 3,
+            pivot_right: 3,
+            lookback_bars: 20,
+            min_touches: 1,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        }),
+        tf: TfId::H1,
+        take: Take::default(),
+        marks: EventMarks::default(),
+    };
+    let mut closes = [3.4; 20];
+    closes[3] = 3.8;
+    let whole = hourly(&closes);
+    let holed: Vec<ChartCandle> = whole
+        .iter()
+        .filter(|b| !(6.0 * HOUR_MS..9.0 * HOUR_MS).contains(&(b.t_open_ms - MONDAY_2024_01_01_MS)))
+        .copied()
+        .collect();
+    let now = MONDAY_2024_01_01_MS + 20.0 * HOUR_MS;
+    let at_spike = |rule, bars: &[ChartCandle]| {
+        scan(&[row(rule)], bars, now)
+            .market_lines()
+            .iter()
+            .any(|l| (l.line.price - 3.8).abs() < 0.01)
+    };
+    use moon_core::config::auto_figures::LevelRule::FirstWick;
+    assert!(at_spike(FirstWick, &whole));
+    assert!(!at_spike(FirstWick, &holed));
 }

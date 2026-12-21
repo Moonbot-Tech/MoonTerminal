@@ -24,6 +24,16 @@
 //! A market with no cache address at all gets a definitive empty answer for its cache rows
 //! ([`without_cache`]), which is never retried; only a read that did not happen is.
 //!
+//! ## Rows read from daily bars
+//!
+//! A month's, a year's or all history's high and low (`DetectorParams::reads_day_so_far`) always
+//! reads the cache, whatever the chart shows, through the screener's own assembly ([`day_bars`]):
+//! whole days of the 5-minute rows, the daily candles before them, today so far last. Its key moves
+//! with every closed 5-minute bar. Such a row is the one thing here that asks for history: the days
+//! its market's cache lacks, from the VENUE's public klines through the charts' shared top-up service
+//! (`super::daily`) — never the core — each stretch once per run of the terminal. What lands is read
+//! at the row's next key, five minutes later at most.
+//!
 //! ## The core's ring beside the 5-minute cache
 //!
 //! The cache keeps the core's own 5-minute ring under a kind of its own
@@ -50,7 +60,10 @@
 
 use std::sync::Arc;
 
+use moon_chart::auto_figures::coverage::bars_to_search;
 use moon_chart::auto_figures::events;
+use moon_chart::auto_figures::history::needed_since_listing;
+use moon_chart::auto_figures::scan::{NativeBars, assemble_bars, closed_5m_rows};
 use moon_chart::auto_figures::tf::{self, BarSource};
 use moon_chart::auto_figures::{self, DetectCtx, Found};
 use moon_core::config::auto_figures::{DetectorParams, TfId};
@@ -84,9 +97,10 @@ pub(crate) fn next_key_change_ms(now_ms: f64, tf: TfId) -> i64 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RowKey {
     pub detector: DetectorParams,
-    /// The resolved timeframe, already capped by the detector's coarsest one.
+    /// The resolved timeframe, already brought within the detector's bounds (`tf_for`).
     pub tf: TfId,
-    /// Open time of the last closed bar of `tf`.
+    /// Open time of the last closed bar of `tf` — of five minutes for a row that reads today so far
+    /// (`DetectorParams::reads_day_so_far`), whose answer moves with every closed 5-minute bar.
     pub last_closed_ms: i64,
     /// Whether the chart held candles of its own when the key was taken. A chart opened before
     /// its history arrived recomputes once when it does, instead of keeping an answer computed on
@@ -98,6 +112,24 @@ pub(crate) struct RowKey {
     /// the row recomputes on real closes, instead of keeping the ring's answer until its next bar
     /// closes. A pan or a zoom does not move it.
     pub chart_deep_history: bool,
+}
+
+/// The timeframe a row's key moves on: five minutes for a row that reads today so far
+/// (`DetectorParams::reads_day_so_far`), its own `tf` for every other.
+pub(crate) fn key_tf(detector: &DetectorParams, tf: TfId) -> TfId {
+    if detector.reads_day_so_far() {
+        TfId::M5
+    } else {
+        tf
+    }
+}
+
+impl RowKey {
+    /// When the newest bar the key was taken for closed, Unix ms: where the row's bar events are
+    /// marked on the time axis.
+    pub(crate) fn closed_until_ms(&self) -> i64 {
+        self.last_closed_ms + key_tf(&self.detector, self.tf).ms()
+    }
 }
 
 /// Where the cache rows of one market are read from.
@@ -113,12 +145,32 @@ pub(crate) trait BarCache {
     /// Rows of `kind_min` with an open time in `[from_ms, to_ms]`; `None` when the read did not
     /// happen (worker busy or gone), as opposed to an empty answer.
     fn read(&self, kind_min: u32, from_ms: i64, to_ms: i64) -> Option<Vec<ChartCandle>>;
+
+    /// Ask the venue for the closed days `days` lack from `from_ms` on, and say where the market's
+    /// history begins when that is known (`super::daily`). A cache with no venue behind it — the
+    /// tests' — asks nothing and knows nothing.
+    fn days_from(&self, _days: &[ChartCandle], _from_ms: i64, _now_ms: i64) -> Option<f64> {
+        None
+    }
 }
 
 impl BarCache for CacheAddr {
     fn read(&self, kind_min: u32, from_ms: i64, to_ms: i64) -> Option<Vec<ChartCandle>> {
         self.cache
             .read_range(&self.exchange, &self.market, kind_min, from_ms, to_ms)
+    }
+
+    fn days_from(&self, days: &[ChartCandle], from_ms: i64, now_ms: i64) -> Option<f64> {
+        super::daily::ask_missing(
+            &self.cache,
+            &self.exchange,
+            &self.market,
+            days,
+            from_ms,
+            now_ms,
+        );
+        let first = days.first().map(|b| b.t_open_ms);
+        super::daily::listed_ms(&self.exchange, &self.market, first, from_ms)
     }
 }
 
@@ -193,7 +245,8 @@ pub(crate) struct AutoRowOutcome {
 impl AutoRowOutcome {
     /// Whether the row ran on less history than it asks for — "not enough history" in the popup:
     /// short of `moon_chart::auto_figures::history::history_full` (90 % of `needed` bars for a
-    /// row that samples its bars, all of them for a calendar row — the rule the screener's scan
+    /// row that samples its bars, all of them for a calendar row, a single turn's worth for levels
+    /// that live until the first wick — the rule the screener's scan
     /// reads too), measured against the DETECTOR's need only (the events tail fetched beside it is
     /// not history the answer lacks).
     pub fn short_history(&self) -> bool {
@@ -234,10 +287,14 @@ pub(crate) fn plan_row(
     has_cache: bool,
 ) -> (BarSource, u32) {
     let needed = key.detector.bars_needed(key.tf);
-    (
-        tf::bar_source(key.tf, chart_tf_ms, chart_history_ms, needed, has_cache),
-        needed,
-    )
+    // Today so far is folded from 5-minute rows, and the days before it come from the cache: the
+    // chart's own daily series, if it is one, has neither.
+    let source = match (key.detector.reads_day_so_far(), has_cache) {
+        (true, true) => BarSource::CacheDaily,
+        (true, false) => BarSource::Unavailable,
+        (false, _) => tf::bar_source(key.tf, chart_tf_ms, chart_history_ms, needed, has_cache),
+    };
+    (source, needed)
 }
 
 /// Whether a source reads the local kline cache.
@@ -330,11 +387,17 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
             (ix, key, needed, source)
         })
         .collect();
-    // One read per kind, spanning every row that wants it.
+    // One read per kind, spanning every row that wants it. A row that reads today so far wants the
+    // 5-minute rows too: today is folded from them, and the recent days the daily kind lacks.
     let span = |want: BarSource| {
         plans
             .iter()
-            .filter(|p| p.3 == want)
+            .filter(|p| {
+                p.3 == want
+                    || (want == BarSource::Cache5m
+                        && p.3 == BarSource::CacheDaily
+                        && p.1.detector.reads_day_so_far())
+            })
             .map(|&(_, key, needed, _)| read_window(key, fetch_len(&key.detector, needed)))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     };
@@ -361,6 +424,7 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
                 return (ix, without_cache(key, source, needed));
             }
             let row_ms = key.tf.ms();
+            let mut listed_ms = None;
             let (bars, read_failed, lagging) = match source {
                 BarSource::ChartSeries | BarSource::ChartResampled => (
                     closed_bars(&job.chart, chart_tf_ms, row_ms, key.last_closed_ms),
@@ -377,6 +441,23 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
                     }
                     None => (Vec::new(), true, false),
                 },
+                BarSource::CacheDaily if key.detector.reads_day_so_far() => {
+                    match (
+                        d1.as_ref().and_then(Option::as_ref),
+                        m5.as_ref().and_then(Option::as_ref),
+                    ) {
+                        (Some(days), Some(rows)) => {
+                            let tail_closed = last_closed_open_ms(job.now_ms, TfId::M5);
+                            let rows = with_chart_tail(rows, &job.chart, chart_tf_ms, tail_closed);
+                            let bars = day_bars(&key, needed, days, &rows, job.now_ms);
+                            let from = super::daily::history_from_ms(needed, job.now_ms as i64);
+                            listed_ms =
+                                cache.and_then(|c| c.days_from(&bars, from, job.now_ms as i64));
+                            (bars, false, false)
+                        }
+                        _ => (Vec::new(), true, false),
+                    }
+                }
                 BarSource::CacheDaily => match d1.as_ref().and_then(Option::as_ref) {
                     Some(rows) => (
                         closed_bars(rows, TfId::D1.ms(), row_ms, key.last_closed_ms),
@@ -402,7 +483,10 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
                 u32::try_from(events_tail(&key.detector)).unwrap_or(u32::MAX),
             )
             .to_vec();
-            let bars = tail(&bars, needed);
+            // Levels that end at the first wick are looked for after the last hole only, as the
+            // screener's scan looks for them.
+            let bars = bars_to_search(&key.detector, tail(&bars, needed), row_ms);
+            let needed = needed_since_listing(needed, &key.detector, listed_ms, job.now_ms);
             let found = if bars.is_empty() {
                 Vec::new()
             } else {
@@ -414,6 +498,7 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
                         tf_ms: row_ms,
                         now_ms: job.now_ms,
                         price_tick: job.price_tick,
+                        listed_ms,
                     },
                 )
             };
@@ -455,6 +540,38 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
         diag::write(&diag::job_line(d, job, base), &diag_lines);
     }
     outcomes
+}
+
+/// The bars of a row read from daily bars (`DetectorParams::reads_day_so_far`): the screener's own
+/// assembly (`moon_chart::auto_figures::scan::assemble_bars`) over the 5-minute rows (cache plus
+/// chart tail) and the cache's daily candles — whole days of the 5-minute rows, the daily candles
+/// before them and in their holes, and today so far as the newest bar.
+fn day_bars(
+    key: &RowKey,
+    needed: u32,
+    days: &[ChartCandle],
+    rows: &[ChartCandle],
+    now_ms: f64,
+) -> Vec<ChartCandle> {
+    let mut m5 = Vec::new();
+    closed_5m_rows(rows, now_ms, &mut m5);
+    let native = NativeBars {
+        tf: TfId::D1,
+        bars: days,
+        listed_ms: None,
+    };
+    let mut out = Vec::new();
+    let look_back = fetch_len(&key.detector, needed);
+    assemble_bars(
+        &key.detector,
+        key.tf,
+        &m5,
+        Some(&native),
+        now_ms,
+        look_back,
+        &mut out,
+    );
+    out
 }
 
 /// The 5-minute rows (cache plus chart tail) as closed bars of `row_ms`, and whether the newest

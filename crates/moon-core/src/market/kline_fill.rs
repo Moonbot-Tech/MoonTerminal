@@ -2,5 +2,5 @@
 
 pub use moon_market_record::kline::fill::{
     FillWindow, RECENT_5M_DAYS, RECENT_GUARD_MS, RETRY_AFTER, holes_in, market_key, plan_fill,
-    shared,
+    shared, windows_of,
 };

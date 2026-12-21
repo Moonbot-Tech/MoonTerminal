@@ -12,6 +12,10 @@
 //! ([`select_pane`]) and then run the same cross-row pass over the selections,
 //! [`mark_confluence`].
 //!
+//! A level that lives until the first wick is gone the moment price goes past it, not when the bar
+//! that did closes: every selection asks what price has done since the row's newest closed bar
+//! ([`swept_lines`]).
+//!
 //! One formation two rows both KEEP is drawn once, and that is decided among the rows' selections
 //! ([`select_pane`]): each row's `take` first, then the twin under the less precise name leaves
 //! its row, which takes its next line in the slot. Twins follow the selections, so they are
@@ -19,6 +23,7 @@
 
 use moon_chart::auto_figures::confluence::{ConfluenceScratch, PlacedLine, confluence_in};
 use moon_chart::auto_figures::events::{EventSet, line_events};
+use moon_chart::auto_figures::first_wick::{PriceSpan, closed_until, ends_at_once, swept};
 use moon_chart::auto_figures::twins::{TwinRow, select_rows};
 use moon_chart::auto_figures::{Found, FoundShape, LineTag, PairSide, take};
 use moon_core::config::auto_figures::{AutoEvent, BrokenPolicy, EventMarks, Take};
@@ -274,6 +279,31 @@ pub(crate) fn kept_lines(
     out
 }
 
+/// Which found lines of `outcome` price has gone past since the row's newest closed bar
+/// (`first_wick::swept`), a flag each; empty for a row whose lines only a closed bar ends.
+///
+/// Args:
+///     outcome: The row's last accepted detector run.
+///     price: The current price.
+///     since: What the pane's candles traded from a moment on.
+fn swept_lines(
+    outcome: &AutoRowOutcome,
+    price: f64,
+    since: &dyn Fn(f64) -> PriceSpan,
+) -> Vec<bool> {
+    let params = &outcome.key.detector;
+    let from = closed_until(&outcome.recent, outcome.key.tf.ms());
+    let Some(from) = from.filter(|_| ends_at_once(params)) else {
+        return Vec::new();
+    };
+    let span = since(from).with(price as f32, price as f32);
+    outcome
+        .found
+        .iter()
+        .map(|line| swept(params, line, span))
+        .collect()
+}
+
 /// Every row of one pane selected at once, into `kept` (one list per row, overwritten), with one
 /// formation two rows both KEEP drawn once; returns what the twin pass decided for each row.
 ///
@@ -298,6 +328,7 @@ pub(crate) fn kept_lines(
 ///     rows: The pane's rows, in their published order.
 ///     hidden: Lines the user hid on this pane.
 ///     ref_price: The reference price of row `i` (the price pass hands every row the same one).
+///     since: What the pane's candles traded from a moment on, the one still forming included.
 ///     at_ms: The moment sloped lines are projected to, Unix ms.
 ///     scratch: Reused event buffer.
 ///     kept: Each row's drawn lines, parallel to `rows`.
@@ -305,6 +336,7 @@ pub(crate) fn select_pane(
     rows: &[AutoRowDrawn],
     hidden: &[LineKey],
     ref_price: &dyn Fn(usize) -> f64,
+    since: &dyn Fn(f64) -> PriceSpan,
     at_ms: f64,
     scratch: &mut Vec<EventSet>,
     kept: &mut Vec<Vec<KeptLine>>,
@@ -354,8 +386,15 @@ pub(crate) fn select_pane(
             marks: &row.marks,
         })
         .collect();
+    let swept: Vec<Vec<bool>> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| swept_lines(&row.outcome, ref_price(i), since))
+        .collect();
     let picks = select_rows(&twin_rows, |i, skip| {
         let rules = rules(&rows[i], hidden, &hidden_twins[i], &no_twins);
+        // Never both: a row that loses a twin draws formations, and those only a closed bar ends.
+        let skip = if swept[i].is_empty() { skip } else { &swept[i] };
         pick(&rows[i].outcome, &rules, ref_price(i), at_ms, skip)
     });
     kept.clear();

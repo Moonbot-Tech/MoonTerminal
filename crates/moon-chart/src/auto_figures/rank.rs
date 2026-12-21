@@ -15,6 +15,24 @@ use std::hash::Hash;
 
 use moon_core::config::auto_figures::TfId;
 
+use super::{Found, FoundShape};
+
+/// The distance `line`, `distance_atr` away, stands at when lines are ranked by how near they are: a
+/// horizontal level price turned at once is taken for `2·d + 1` ATRs away, so that it comes before a
+/// level of more touches only when it is much nearer. The sign stays.
+///
+/// For ranking alone: a distance that is printed is the plain one.
+pub fn ranked_at(line: &Found, distance_atr: f64) -> f64 {
+    // Untagged and touched: a level of a `Swing` row. A period's extreme says what it is
+    // (`super::LineTag`), and a round price has no touch.
+    let level = matches!(line.shape, FoundShape::Horizontal { .. }) && line.tag.is_none();
+    if level && line.touches.len() == 1 {
+        distance_atr * 2.0 + 1f64.copysign(distance_atr)
+    } else {
+        distance_atr
+    }
+}
+
 /// One market offered to the grid.
 ///
 /// `M` names the market (an exchange and its symbol), `C` the coin across exchanges: `1000PEPE` on
@@ -23,8 +41,8 @@ use moon_core::config::auto_figures::TfId;
 pub struct Candidate<M, C> {
     pub market: M,
     pub coin: C,
-    /// Distance from the last price to the market's nearest line, in ATRs of the line's timeframe,
-    /// either sign. `None` when there is no line or no ATR — and what a caller gives for a market
+    /// Distance from the last price to the market's nearest line, in ATRs of the line's timeframe
+    /// ([`ranked_at`]), either sign. `None` when there is no line or no ATR — and what a caller gives for a market
     /// whose cache lags (`ScanResult::cache_lag_ms`), whose distance is of the moment it stops.
     pub distance_atr: Option<f64>,
 }

@@ -93,6 +93,13 @@ screener.level.volume_bars: "Barras de volume"
 screener.level.figures: "Figuras automáticas: as linhas pelas quais as moedas são escolhidas"
 screener.level.change_tip: "Variação do preço em 24 horas"
 screener.level.distance_tip: "Até o nível mais próximo: em porcentagem do preço e em ATR, a amplitude média de uma barra"
+# An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
+screener.level.alert_tip: "Colocar um alerta no nível, %{price}"
+screener.level.alert_set: "Já há um alerta em %{price}. Remova com um clique direito na linha"
+screener.level.alert_place: "Alerta em %{price}"
+screener.level.alert_remove: "Excluir o alerta em %{price}"
+screener.level.arrival_flash: "%{tab}: piscar a moldura da moeda nova"
+screener.level.arrival_flash_tip: "Quando a busca coloca outra moeda na grade, o gráfico dela pisca por um momento, como um recém-aberto"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Configurações do Screener"

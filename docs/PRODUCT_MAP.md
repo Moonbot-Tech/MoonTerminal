@@ -115,8 +115,11 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - **«Автофигуры»** (“Auto figures”) — lines the chart finds by
   itself, not drawn by hand: levels, period high/low, sloped trend lines, squeezes (#1408), the
   volume profile's POC / VAH / VAL, round prices and formations (channels, triangles, flags,
-  double tops). High/low and the profile read a rolling window of the last 4 / 12 / 24 / 48 hours
-  (24 by default) or a UTC calendar day or week. Not the user's Figures: nothing is saved to the
+  double tops). A level row states what ends a level: a close beyond it, or the first wick past it
+  (then every turn price has not gone past since is one). High/low and the profile read a rolling window of the last 4 / 12 / 24 / 48 hours
+  (24 by default) or a UTC calendar day or week; high/low also a UTC month, a UTC year and all
+  history (ATH / ATL), read from daily candles topped up from the exchange, with today counted as
+  it trades; all history only once the exchange's archive is known to reach the listing. Not the user's Figures: nothing is saved to the
   figure store unless a line is pinned as a figure.
 - **«Линейка %»** (“percent ruler”) — Shift + left drag on the chart plot shows the move in
   percent, how long it took and the Bv/Sv traded over the stretch; release and nothing is
@@ -162,7 +165,8 @@ Ctrl shows its card, its
 right-click menu pins it as a figure, hides it or opens its row; an eye in
 the chart's captions shows or hides the auto figures on that coin until the coin changes; on by default on Main, shipped
 switched off on the other kinds; Main's list is one for the chart and the Screener, each row with two
-marks — on the chart, and the coins in the Screener's Levels tab picked by it —, and the same popup
+marks — on the chart, and the coins in the Screener's Levels tab picked by it: the "Levels" rows choose
+the coins, other marked rows are only drawn in the cells —, and the same popup
 opens from both, with an opacity of each place's own; the master switch is the chart's alone), liquidation count, news marks (gems by
 tags, Ctrl-hover card), own-trade markers, chart stacks/columns,
 detach into separate windows, chart screenshot to the clipboard (with the header baked in), favourite
@@ -259,9 +263,9 @@ the selection is remembered, and what a click on a coin opens: that coin alone o
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
 the cores of the clicked core's group. The Levels tab is a grid of mini charts of the coins
 nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
-turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
-figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
-coin is there, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are the
+turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest
+horizontal level in ATRs (a level touched once stands farther back), of the auto-figure rows marked for
+picking coins; the other marked rows are drawn in the cell and rank a coin only when no level row is marked, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are the
 N most volatile over 24 hours (50 as shipped, over a floor of $5M a day; 0 for all), or only those with a line that shows a chosen event now — a
 breakout, a false break, a squeeze — on the timeframe the event is on, its line emphasised and named
 in the cell, the coin gone from the grid once the event is over, and an empty grid saying why; a coin
@@ -269,12 +273,15 @@ once however many
 exchanges list it, a chart keeping its cell while the coin still ranks close, the whole grid laid out
 anew in the ranking's order once a filter, the order, the timeframe, the grid or what coins are
 picked by is changed; timeframe Auto (each
-coin on the one its level is nearest on), 5m, 15m, 1h or 4h; the nearest level stands out, the cell's
+coin on the one its level is nearest on), 1m, 5m, 15m, 1h or 4h, a thousand bars of each; the nearest level stands out, the cell's
 head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
-click opens the coin; candles come from the local cache and what the grid's window lacks from the
-exchange, once per coin and timeframe; 2x2 to 6x4 charts, fewer where the window has no room. All of
-it is set in the tab's own row, turnover bars and the auto-figures button included; coins are picked
-as shipped by levels with lone sharp spikes, trend lines and the 24-hour high and low. The Coins tab is the market table: deltas in Moonbot ranges,
+click opens the coin; candles come from the local cache, minutes from the trades in memory too, and
+what is missing from the exchange, once per coin and timeframe: for the charts at once, for the coins
+the grid chooses from one request after another while the tab is on screen, for the 100 most volatile
+at most and never when it chooses from all; 2x2 to 6x4 charts, fewer where the window has no room. All of
+it is set in the tab's own row, turnover bars and the auto-figures button included; as shipped
+coins are picked by the levels no wick has gone past since, over 1000 candles, with trend lines and the 24-hour
+high and low drawn beside them; a level is gone the moment price goes past it. The Coins tab is the market table: deltas in Moonbot ranges,
 the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each

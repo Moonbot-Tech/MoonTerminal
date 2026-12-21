@@ -73,6 +73,7 @@ pub mod coverage;
 pub mod draw;
 pub mod events;
 pub mod extremes;
+pub mod first_wick;
 pub mod formations;
 pub mod history;
 pub mod period_levels;
@@ -103,7 +104,8 @@ pub struct Touch {
 /// A figure — a horizontal level, a squeeze's level, a sloped trend line or a side of a two-line
 /// formation (`FoundShape::Pair`: a close above its upper side or below its lower one) — that a
 /// bar has CLOSED beyond after its last touch, by more than the break buffer
-/// ([`BREAK_BUFFER_SHARE`] of the figure's touch tolerance).
+/// ([`BREAK_BUFFER_SHARE`] of the figure's touch tolerance). A level that lives until the first wick
+/// is broken by the bar that went past it at all, and stays broken ([`first_wick`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Broken {
     /// Open time of the first bar of the LATEST break episode: a close back on the original side
@@ -440,6 +442,13 @@ pub struct DetectCtx {
     /// (1000BTTUSDT, tick 0.32 % of price, 21.11.2026). `None` (no core, a demo preview) leaves
     /// the tolerance as the row sets it.
     pub price_tick: Option<f64>,
+    /// The open time of the market's first bar on its venue, ms, when the caller KNOWS the venue
+    /// holds nothing older — it asked the venue for the stretch before the first bar it has, and the
+    /// venue answered with none. Only the period extremes read from daily bars read it
+    /// ([`moon_core::config::auto_figures::ExtremePeriod::reads_days`]): all history begins there,
+    /// and a month or year that began before the listing begins there too. `None` when the caller
+    /// does not know, and a missing start is then a hole in the record rather than the listing.
+    pub listed_ms: Option<f64>,
 }
 
 /// Fewest price ticks a touch tolerance spans ([`DetectCtx::price_tick`]): two, so that pivots on
@@ -767,18 +776,24 @@ pub(crate) fn tolerance_frac(
             frac
         }
     };
+    Some(tick_floor(frac, bars, price_tick))
+}
+
+/// `frac`, a touch tolerance as a fraction of price, raised to [`TICK_FLOOR_STEPS`] of `price_tick` over
+/// [`last_price`] of `bars`; see [`tolerance_frac`] for what is left as it is.
+pub(crate) fn tick_floor(frac: f64, bars: &[ChartCandle], price_tick: Option<f64>) -> f64 {
     if !(frac > 0.0) {
-        return Some(frac);
+        return frac;
     }
     let floor = price_tick
         .and_then(positive)
         .zip(last_price(bars))
         .map_or(0.0, |(tick, price)| TICK_FLOOR_STEPS * tick / price);
-    Some(if floor.is_finite() {
+    if floor.is_finite() {
         frac.max(floor)
     } else {
         frac
-    })
+    }
 }
 
 /// `price` lies within `frac` of `line`, measured as a fraction of the LINE's price.

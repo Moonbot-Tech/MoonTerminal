@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AutoFigureRow, BrokenPolicy, CaptionShow, DetectorParams, ExtremePeriod, ExtremeWhich,
-    FormationParams, LineCaption, LineStyle, PeriodExtremeParams, PeriodLevelParams, ProfilePeriod,
-    RoundLevelsParams, RowDetector, SqueezeParams, SwingParams, TfId, TfSource, ToleranceUnit,
-    TrendParams, VolumeProfileParams,
+    FormationParams, LevelRule, LineCaption, LineStyle, PeriodExtremeParams, PeriodLevelParams,
+    ProfilePeriod, RoundLevelsParams, RowDetector, SqueezeParams, SwingParams, TfId, TfSource,
+    ToleranceUnit, TrendParams, VolumeProfileParams,
 };
 use crate::config::chart_labels::LabelColor;
 use crate::figures::LineKind;
@@ -131,18 +131,32 @@ pub enum AutoFigurePreset {
     Flags,
     /// Double tops and double bottoms. Offered, not shipped.
     DoubleTops,
+    /// This week's high and low (UTC, from Monday). Offered, and drawn in the Levels tab's cells
+    /// ([`level_rows`]); not on a chart as shipped.
+    WeekExtremes,
+    /// This month's high and low (UTC), from daily bars and today so far. Offered and drawn in the
+    /// Levels tab like [`Self::WeekExtremes`].
+    MonthExtremes,
+    /// This year's high and low (UTC), like [`Self::MonthExtremes`].
+    YearExtremes,
+    /// The all-time high and low since the market was listed, like [`Self::MonthExtremes`].
+    AllTimeExtremes,
 }
 
 impl AutoFigurePreset {
     /// Every preset the "Add" menu offers, in its order. [`Self::NakedPoc`] is not offered (its
     /// doc says why).
-    pub const ALL: [AutoFigurePreset; 14] = [
+    pub const ALL: [AutoFigurePreset; 18] = [
         AutoFigurePreset::Levels1h,
         AutoFigurePreset::TrendLines1h,
         AutoFigurePreset::Squeeze,
         AutoFigurePreset::Extremes24h,
         AutoFigurePreset::Levels4h,
         AutoFigurePreset::PrevDayExtremes,
+        AutoFigurePreset::WeekExtremes,
+        AutoFigurePreset::MonthExtremes,
+        AutoFigurePreset::YearExtremes,
+        AutoFigurePreset::AllTimeExtremes,
         AutoFigurePreset::TrendLines,
         AutoFigurePreset::Profile24h,
         AutoFigurePreset::PeriodLevels,
@@ -185,6 +199,10 @@ impl AutoFigurePreset {
             AutoFigurePreset::Channels => "auto_figures.preset.channels",
             AutoFigurePreset::Flags => "auto_figures.preset.flags",
             AutoFigurePreset::DoubleTops => "auto_figures.preset.double_tops",
+            AutoFigurePreset::WeekExtremes => "auto_figures.preset.week_extremes",
+            AutoFigurePreset::MonthExtremes => "auto_figures.preset.month_extremes",
+            AutoFigurePreset::YearExtremes => "auto_figures.preset.year_extremes",
+            AutoFigurePreset::AllTimeExtremes => "auto_figures.preset.all_time_extremes",
         }
     }
 
@@ -218,7 +236,12 @@ impl AutoFigurePreset {
         };
         Some(match (self, params) {
             (
-                AutoFigurePreset::Extremes24h | AutoFigurePreset::PrevDayExtremes,
+                AutoFigurePreset::Extremes24h
+                | AutoFigurePreset::PrevDayExtremes
+                | AutoFigurePreset::WeekExtremes
+                | AutoFigurePreset::MonthExtremes
+                | AutoFigurePreset::YearExtremes
+                | AutoFigurePreset::AllTimeExtremes,
                 DetectorParams::PeriodExtreme(p),
             ) => match p.period {
                 ExtremePeriod::Day => "auto_figures.preset.day_extremes",
@@ -229,6 +252,9 @@ impl AutoFigurePreset {
                 ExtremePeriod::Last12h => "auto_figures.preset.extremes_last12h",
                 ExtremePeriod::Last24h => "auto_figures.preset.extremes_last24h",
                 ExtremePeriod::Last48h => "auto_figures.preset.extremes_last48h",
+                ExtremePeriod::Month => "auto_figures.preset.month_extremes",
+                ExtremePeriod::Year => "auto_figures.preset.year_extremes",
+                ExtremePeriod::AllTime => "auto_figures.preset.all_time_extremes",
             },
             (AutoFigurePreset::Profile24h, DetectorParams::VolumeProfile(p)) => match p.period {
                 ProfilePeriod::Day => "auto_figures.preset.day_profile",
@@ -346,6 +372,46 @@ impl AutoFigurePreset {
                 TfSource::Fixed(TfId::M5),
                 LineStyle {
                     line_kind: LineKind::DashDot,
+                    ..LineStyle::default()
+                },
+            ),
+            // The week on five-minute bars like the day: 2 017 of them fit the 15-day cache, and a new
+            // high shows up five minutes after it was made.
+            AutoFigurePreset::WeekExtremes => (
+                extremes(ExtremePeriod::Week),
+                TfSource::Fixed(TfId::M5),
+                LineStyle {
+                    line_kind: LineKind::Dash,
+                    thickness: 1.5,
+                    ..LineStyle::default()
+                },
+            ),
+            // The longer periods are read from daily bars and today so far: their own timeframe is
+            // the only one they answer on (`DetectorParams::finest_tf`).
+            AutoFigurePreset::MonthExtremes => (
+                extremes(ExtremePeriod::Month),
+                TfSource::Fixed(TfId::D1),
+                LineStyle {
+                    line_kind: LineKind::Dash,
+                    thickness: 1.5,
+                    ..LineStyle::default()
+                },
+            ),
+            AutoFigurePreset::YearExtremes => (
+                extremes(ExtremePeriod::Year),
+                TfSource::Fixed(TfId::D1),
+                LineStyle {
+                    line_kind: LineKind::Dash,
+                    thickness: 2.0,
+                    ..LineStyle::default()
+                },
+            ),
+            AutoFigurePreset::AllTimeExtremes => (
+                extremes(ExtremePeriod::AllTime),
+                TfSource::Fixed(TfId::D1),
+                LineStyle {
+                    line_kind: LineKind::Solid,
+                    thickness: 2.0,
                     ..LineStyle::default()
                 },
             ),
@@ -496,35 +562,44 @@ impl AutoFigurePreset {
     }
 }
 
+/// The high and low of `period`.
+fn extremes(period: ExtremePeriod) -> DetectorParams {
+    DetectorParams::PeriodExtreme(PeriodExtremeParams {
+        period,
+        which: ExtremeWhich::Both,
+    })
+}
+
 /// Construct the shipped rows of a chart kind in their preset order.
 pub(super) fn shipped_rows(presets: &[AutoFigurePreset]) -> Vec<AutoFigureRow> {
     presets.iter().copied().map(AutoFigurePreset::row).collect()
 }
 
-/// Lookback of the Levels tab's levels and trend lines, in bars of whatever timeframe a cell shows.
+/// Bars the Levels tab's levels and trend lines are looked for in, of whatever timeframe a cell shows.
 ///
-/// One number for four timeframes, so it is bounded by the coarsest: four-hour bars come from the
-/// 5-minute cache, which holds 15 days of them, and a row counts as complete at 90 % of its bars.
-/// On fifteen minutes it is 22 hours, inside the ring a new installation starts with.
-const LEVEL_TAB_LOOKBACK: u32 = 90;
+/// For the levels a depth, not a need: they are complete on fewer (`moon_chart::auto_figures::history`),
+/// so one number serves five minutes, where the cache holds four times as many, and four hours, where
+/// it holds ninety. The trend lines do need them: a coin has none until its history has arrived.
+/// The tab's cells hold as many bars, so the level a coin was picked for is on its chart.
+pub const LEVEL_TAB_LOOKBACK: u32 = 1_000;
 
-/// How close two touches of a level are, % of price, in the Levels tab's levels.
-///
-/// Percent, not ATR, unlike the 1h levels: with lone spikes kept a level is often one price, and
-/// half an ATR of a volatile coin joined it with a turn far from its tip and drew the line between
-/// the two. Measured on 20 liquid Binance coins at 5m, 15m and 1h against a reference set
-/// (21.12.2026): 132 of 174 spikes found instead of 127, 120 of 136 levels of two touches and more
-/// instead of 113.
-const LEVEL_TAB_TOLERANCE_PCT: f32 = 0.4;
+/// Bars before it, and for a trend line's also after it, that a turn has to stand out from in the
+/// Levels tab's rows: the few large turns of a chart, not every one.
+const LEVEL_TAB_PIVOT: u8 = 20;
 
-/// The rows the Screener's Levels tab picks coins by as shipped: levels and trend lines on the
-/// timeframe of the cell, and the high and low of the last 24 hours.
+/// The rows the Screener's Levels tab came with: levels and trend lines on the timeframe of the cell,
+/// the high and low of the last 24 hours, and those of the week, the month, the year and all history.
+/// The levels choose the coins, the rest is drawn
+/// ([`AutoFiguresCfg::chooses_coins`](super::AutoFiguresCfg::chooses_coins)): the
+/// calendar highs and lows are the strongest levels to look at, but one of them is near on many coins.
 ///
-/// A lone spike counts as a level here and nowhere else by default: the grid is read for the next
-/// price that may matter, and a price the market was thrown back from once is one. Lines are kept
-/// nearest first, so such a level is not outranked by an older one farther away. A line price has
-/// closed beyond is gone at once: the grid is about the next price to be met, and a broken line a
-/// coin happens to stand on is not one.
+/// Both rows look for what the reference level screener draws. Its levels: turns of twenty bars that no
+/// wick has gone past since, within the timeframe's own tolerance. Its trend lines: three turns of
+/// twenty bars on one line — on the same bars of 249 markets the row draws 207 of its 590 on
+/// five minutes and 210 of 494 on fifteen, where turns of three bars over ninety drew 1 and 16
+/// (21.12.2026). A line price is through with is gone at once,
+/// of either row: the grid is about the next price to be met, and a broken line a coin happens to stand
+/// on is not one.
 pub(super) fn level_rows() -> Vec<AutoFigureRow> {
     let levels = AutoFigureRow {
         tf: TfSource::Auto,
@@ -533,10 +608,10 @@ pub(super) fn level_rows() -> Vec<AutoFigureRow> {
             ..LineCaption::default()
         },
         ..AutoFigureRow::new(DetectorParams::Swing(SwingParams {
+            rule: LevelRule::FirstWick,
             lookback_bars: LEVEL_TAB_LOOKBACK,
-            tolerance_unit: ToleranceUnit::Pct,
-            tolerance_pct: LEVEL_TAB_TOLERANCE_PCT,
-            keep_spikes: true,
+            pivot_left: LEVEL_TAB_PIVOT,
+            tolerance_by_tf: true,
             broken: BrokenPolicy::Remove,
             ..SwingParams::default()
         }))
@@ -544,11 +619,24 @@ pub(super) fn level_rows() -> Vec<AutoFigureRow> {
     let mut trends = AutoFigurePreset::TrendLines.row();
     trends.detector = RowDetector::Known(DetectorParams::Trend(TrendParams {
         lookback_bars: LEVEL_TAB_LOOKBACK,
+        pivot_left: LEVEL_TAB_PIVOT,
+        pivot_right: LEVEL_TAB_PIVOT,
         tolerance_unit: ToleranceUnit::Atr,
         broken: BrokenPolicy::Remove,
         ..TrendParams::default()
     }));
-    vec![levels, trends, AutoFigurePreset::Extremes24h.row()]
+    let mut rows = vec![levels, trends];
+    rows.extend(
+        [
+            AutoFigurePreset::Extremes24h,
+            AutoFigurePreset::WeekExtremes,
+            AutoFigurePreset::MonthExtremes,
+            AutoFigurePreset::YearExtremes,
+            AutoFigurePreset::AllTimeExtremes,
+        ]
+        .map(AutoFigurePreset::row),
+    );
+    rows
 }
 
 /// A palette colour as the `0xRRGGBB` a [`LabelColor::Fixed`] holds.

@@ -4,7 +4,7 @@
 //! same dense plates the cursor's own values get, because the ruler sits over candles.
 
 use super::*;
-use crate::chartdx::ruler::{RulerReadout, point_px};
+use crate::chartdx::ruler::{RulerReadout, point_px, text_corner};
 
 /// Vertical room between the two lines' plates, in logical pixels.
 const LINE_GAP: f32 = 1.0;
@@ -80,27 +80,11 @@ impl RenderState {
         let block_w = sizes.iter().map(|(w, _)| *w).fold(0.0f32, f32::max);
         let step = |h: f32| h + 2.0 * READOUT_PAD_Y + LINE_GAP;
         let block_h: f32 = sizes.iter().map(|(_, h)| step(*h)).sum::<f32>() - LINE_GAP;
-        // Beyond the pointer end, on the side the drag is heading: the text never sits on the span
-        // it describes, and never under the crosshair the user is aiming with.
-        let x = if span.t1_ms >= span.t0_ms {
-            x1 + CURSOR_BADGE_DX
-        } else {
-            x1 - CURSOR_BADGE_DX - block_w
-        };
-        let y = if span.up() {
-            y1 - CURSOR_BADGE_DY - block_h
-        } else {
-            y1 + CURSOR_BADGE_DY
-        };
-        let x = clamp_anchor(
-            x,
-            plot_left + READOUT_PAD_X,
-            plot_right - block_w - READOUT_PAD_X,
-        );
-        let mut y = clamp_anchor(
-            y,
-            plot_top + READOUT_PAD_Y,
-            plot_bottom - block_h - READOUT_PAD_Y,
+        let (x, mut y) = text_corner(
+            &span,
+            (x1, y1),
+            (block_w, block_h),
+            [plot_left, plot_top, plot_right, plot_bottom],
         );
         for ((text, ink), (w, h)) in lines.into_iter().zip(sizes) {
             self.draw_readout_text(ctx, text, x, y, 0.0, 0.0, ink)?;

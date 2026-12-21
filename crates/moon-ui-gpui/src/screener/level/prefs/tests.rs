@@ -74,7 +74,7 @@ fn an_unusable_setting_is_the_shipped_one() {
     assert_eq!(shipped.most_volatile, 50);
     assert!(shipped.volume_bars);
     let odd = Prefs::saved(&layout(ScreenerLevels {
-        timeframe: Some("1".into()),
+        timeframe: Some("2".into()),
         sort: Some("NEAR".into()),
         event: Some("retest".into()),
         grid: Some("9x9".into()),
@@ -134,7 +134,7 @@ fn a_small_window_drops_charts_instead_of_shrinking_them() {
 fn coins_are_picked_by_the_marked_rows_of_the_one_list() {
     let mut layout = WindowLayout::default();
     let shipped = Prefs::saved(&layout);
-    assert_eq!(shipped.figures.rows.len(), 3);
+    assert_eq!(shipped.figures.rows.len(), 7);
     let main = AutoFigureSet::Chart(ChartTabKind::Main);
 
     let mut on_chart = layout.auto_figures_of(main);

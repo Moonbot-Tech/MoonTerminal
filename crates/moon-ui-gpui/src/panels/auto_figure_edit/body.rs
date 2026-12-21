@@ -8,12 +8,13 @@
 
 use gpui::*;
 use moon_chart::auto_figures::LineTag;
+use moon_chart::auto_figures::tf::level_tolerance_pct;
 use moon_core::config::LabelColor;
 use moon_core::config::auto_figures::{
     AutoEvent, AutoFigureRow, BrokenPolicy, CaptionPart, CaptionPlace, CaptionShow, DetectorKind,
-    DetectorParams, EventMarks, Extend, ExtremePeriod, ExtremeWhich, FormationParams,
-    ProfilePeriod, RoundGrid, RowDetector, StrengthBasis, SwingParams, TakeOrder, TakeSide, TfId,
-    TfSource, ToleranceUnit, TrendSide,
+    DetectorParams, EventMarks, Extend, ExtremePeriod, ExtremeWhich, FormationParams, LevelRule,
+    ProfilePeriod, RoundGrid, RowDetector, StrengthBasis, TakeOrder, TakeSide, TfId, TfSource,
+    TrendSide,
 };
 use moon_core::figures::LineKind;
 use moon_ui::{
@@ -23,7 +24,9 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::fields::{NumField, broken_of, broken_of_mut, unit_of, unit_of_mut};
+use super::fields::{
+    NumField, StatedIn, broken_of, broken_of_mut, set_tolerance, tolerance_of, tolerances,
+};
 use super::preview::PreviewSummary;
 use super::{AutoFigureEditState, kind_key, reseed_inputs, switch_detector};
 use crate::chartdx::auto_figures_sync::caption::{event_key, tag_key, tf_key};
@@ -133,12 +136,15 @@ fn period_key(period: ExtremePeriod) -> &'static str {
         ExtremePeriod::Last12h => "auto_figures.edit.period.last12h",
         ExtremePeriod::Last24h => "auto_figures.edit.period.last24h",
         ExtremePeriod::Last48h => "auto_figures.edit.period.last48h",
+        ExtremePeriod::Month => "auto_figures.edit.period.month",
+        ExtremePeriod::Year => "auto_figures.edit.period.year",
+        ExtremePeriod::AllTime => "auto_figures.edit.period.all_time",
     }
 }
 
 /// The extremes periods the editor offers, rolling windows first — the default reading for a
-/// market that trades around the clock — then the UTC calendar ones.
-const EXTREME_PERIODS: [ExtremePeriod; 8] = [
+/// market that trades around the clock — then the UTC calendar ones, shortest first, and all history.
+const EXTREME_PERIODS: [ExtremePeriod; 11] = [
     ExtremePeriod::Last4h,
     ExtremePeriod::Last12h,
     ExtremePeriod::Last24h,
@@ -147,6 +153,9 @@ const EXTREME_PERIODS: [ExtremePeriod; 8] = [
     ExtremePeriod::PrevDay,
     ExtremePeriod::Week,
     ExtremePeriod::PrevWeek,
+    ExtremePeriod::Month,
+    ExtremePeriod::Year,
+    ExtremePeriod::AllTime,
 ];
 
 /// The profile periods the editor offers, in the same order as [`EXTREME_PERIODS`].
@@ -166,12 +175,12 @@ fn edit_params(r: &mut AutoFigureRow, f: impl FnOnce(&mut DetectorParams)) {
     }
 }
 
-/// Pull a pinned timeframe under the coarsest one the row's detector can answer on — after an edit
-/// that may have lowered it (a day's open needs intraday bars), now rather than at OK, so the
-/// timeframe dropdown never shows a choice the row refuses.
+/// Bring a pinned timeframe within the ones the row's detector can answer on — after an edit that
+/// may have moved them (a day's open needs intraday bars, a month's high daily ones), now rather
+/// than at OK, so the timeframe dropdown never shows a choice the row refuses.
 fn cap_tf(r: &mut AutoFigureRow) {
     if let (Some(d), TfSource::Fixed(tf)) = (r.detector.known(), &mut r.tf) {
-        *tf = (*tf).min(d.coarsest_tf());
+        *tf = d.tf_for(*tf);
     }
 }
 
@@ -547,34 +556,57 @@ fn formation_kinds(
     )
 }
 
-/// A level row's "keep sharp spikes" switch, disabled while the minimum is one touch: every level is
-/// kept then, spike or not, and the switch would change nothing.
-fn keep_spikes_row(state: &Entity<AutoFigureEditState>, sp: &SwingParams) -> impl IntoElement {
+/// A level row's rule: what makes a level and what ends it. A pick reseeds the inputs: which numbers
+/// the row has depends on it.
+fn level_rule_row(
+    state: &Entity<AutoFigureEditState>,
+    rule: LevelRule,
+    p: MoonPalette,
+    cx: &App,
+) -> impl IntoElement {
     let state = state.clone();
-    // Content-sized: the tooltip answers over the box and its caption, not the pane's empty width.
-    h_flex().child(
-        div()
-            .id("afe-keep-spikes-tip")
-            .tooltip(text_tooltip(
-                t!("auto_figures.edit.keep_spikes_tip").to_string(),
-            ))
-            .child(
-                MoonCheckbox::new("afe-keep-spikes")
-                    .label(t!("auto_figures.edit.keep_spikes").to_string())
-                    .checked(sp.keep_spikes)
-                    .disabled(sp.min_touches <= 1)
-                    .on_change(move |v: &bool, _window, cx| {
-                        let v = *v;
-                        write_row(&state, cx, |r| {
-                            edit_params(r, |d| {
-                                if let DetectorParams::Swing(x) = d {
-                                    x.keep_spikes = v;
-                                }
-                            })
+    let rules = [LevelRule::Clusters, LevelRule::FirstWick];
+    let labels = rules
+        .iter()
+        .map(|r| {
+            let key = match r {
+                LevelRule::Clusters => "auto_figures.edit.level_rule.clusters",
+                LevelRule::FirstWick => "auto_figures.edit.level_rule.first_wick",
+            };
+            (t!(key).to_string(), *r == rule)
+        })
+        .collect();
+    div()
+        .id("afe-level-rule-tip")
+        .w_full()
+        .tooltip(text_tooltip(
+            t!("auto_figures.edit.level_rule_tip").to_string(),
+        ))
+        .child(seg_row(
+            "afe-level-rule",
+            t!("auto_figures.edit.level_rule").to_string(),
+            labels,
+            p,
+            cx,
+            move |ix, window, cx| {
+                if let Some(v) = rules.get(ix).copied() {
+                    write_row_reseed(&state, window, cx, |r| {
+                        edit_params(r, |d| {
+                            if let DetectorParams::Swing(x) = d {
+                                x.rule = v;
+                            }
                         })
-                    }),
-            ),
-    )
+                    });
+                }
+            },
+        ))
+}
+
+/// The tolerances a row that takes its timeframe's own is given, each beside its timeframe.
+fn own_tolerances() -> String {
+    TfId::ALL
+        .map(|tf| format!("{} {}%", t!(tf_key(tf)), level_tolerance_pct(tf.ms())))
+        .join(" · ")
 }
 
 /// What the row looks for: the detector and its numbers, the timeframe, which lines it keeps and
@@ -632,12 +664,9 @@ fn search_pane(
                             {
                                 x.period = v;
                             }
-                            // A day row cannot answer on daily bars; pull a pinned timeframe down
-                            // now rather than at OK.
-                            if let (Some(d), TfSource::Fixed(tf)) = (r.detector.known(), &mut r.tf)
-                            {
-                                *tf = (*tf).min(d.coarsest_tf());
-                            }
+                            // A day row cannot answer on daily bars, a month row only on them; move
+                            // a pinned timeframe now rather than at OK.
+                            cap_tf(r);
                         })
                     },
                 ),
@@ -846,40 +875,49 @@ fn search_pane(
         DetectorParams::Formation(fp) => {
             col = col.child(formation_kinds(state, &fp, p, cx));
         }
-        DetectorParams::Swing(_) | DetectorParams::Squeeze(_) => {}
+        DetectorParams::Swing(sp) => {
+            col = col.child(level_rule_row(state, sp.rule, p, cx));
+        }
+        DetectorParams::Squeeze(_) => {}
     }
-    // The unit of a pivot detector's touch tolerance — one for both halves of a squeeze. It
+    // What a pivot detector's touch tolerance is stated in — one for both halves of a squeeze. It
     // decides WHICH tolerance fields exist below, so a pick reseeds the inputs.
-    if let Some(unit) = unit_of(&params) {
+    if let Some(stated) = tolerance_of(&params) {
         let state_u = state.clone();
-        let units = [ToleranceUnit::Pct, ToleranceUnit::Atr];
+        let choices = tolerances(&params);
         col = col.child(seg_row(
             "afe-tolerance-unit",
             t!("auto_figures.edit.tolerance_unit").to_string(),
-            units
+            choices
                 .iter()
                 .map(|u| {
                     let key = match u {
-                        ToleranceUnit::Pct => "auto_figures.edit.tolerance_unit.pct",
-                        ToleranceUnit::Atr => "auto_figures.edit.tolerance_unit.atr",
+                        StatedIn::Pct => "auto_figures.edit.tolerance_unit.pct",
+                        StatedIn::Atr => "auto_figures.edit.tolerance_unit.atr",
+                        StatedIn::ByTf => "auto_figures.edit.tolerance_unit.by_tf",
                     };
-                    (t!(key).to_string(), *u == unit)
+                    (t!(key).to_string(), *u == stated)
                 })
                 .collect(),
             p,
             cx,
             move |ix, window, cx| {
-                if let Some(v) = units.get(ix).copied() {
+                if let Some(v) = choices.get(ix).copied() {
                     write_row_reseed(&state_u, window, cx, |r| {
-                        edit_params(r, |d| {
-                            if let Some(u) = unit_of_mut(d) {
-                                *u = v;
-                            }
-                        })
+                        edit_params(r, |d| set_tolerance(d, v));
                     });
                 }
             },
         ));
+        if stated == StatedIn::ByTf {
+            col = col.child(
+                div()
+                    .w_full()
+                    .text_size(design::t_caption(cx))
+                    .text_color(moon(p.text_muted))
+                    .child(own_tolerances()),
+            );
+        }
     }
     for field in NumField::DETECTOR {
         if field.has(row)
@@ -887,21 +925,14 @@ fn search_pane(
         {
             col = col.child(num_row(field, &input, p, cx));
         }
-        // Beside the minimum it relaxes.
-        if field == NumField::MinTouches
-            && let DetectorParams::Swing(sp) = params
-        {
-            col = col.child(keep_spikes_row(state, &sp));
-        }
     }
 
     // Which bars: Auto, or a pinned timeframe the detector can answer on.
-    let coarsest = params.coarsest_tf();
     let mut tf_options = vec![(TfSource::Auto, tf_source_label(TfSource::Auto))];
     tf_options.extend(
         TfId::ALL
             .into_iter()
-            .filter(|tf| *tf <= coarsest)
+            .filter(|tf| params.tf_for(*tf) == *tf)
             .map(|tf| (TfSource::Fixed(tf), tf_source_label(TfSource::Fixed(tf)))),
     );
     col = col.child({
@@ -1007,14 +1038,21 @@ fn search_pane(
         .child(popup_group("afe-search", t!("auto_figures.edit.frame_search")).child(col))
         .child(popup_group("afe-take", t!("auto_figures.edit.frame_take")).child(take));
 
-    // What happens to a line once a bar closed beyond it — offered only by the kinds that have a
+    // What happens to a line once a bar closed beyond it, or a wick went past it — offered only by the kinds that have a
     // policy; a period's extreme is a fact of the calendar and is never dropped.
     if let Some(policy) = broken_of(&params) {
         let state = state.clone();
         let keep = matches!(policy, BrokenPolicy::Keep { .. });
+        let by_wick =
+            matches!(&params, DetectorParams::Swing(sp) if sp.rule == LevelRule::FirstWick);
         let mut broken = v_flex().w_full().gap(design::ui_px(cx, 6.0)).child(seg_row(
             "afe-broken",
-            t!("auto_figures.edit.broken").to_string(),
+            t!(if by_wick {
+                "auto_figures.edit.broken_by_wick"
+            } else {
+                "auto_figures.edit.broken"
+            })
+            .to_string(),
             vec![
                 (t!("auto_figures.edit.broken.remove").to_string(), !keep),
                 (t!("auto_figures.edit.broken.keep").to_string(), keep),
