@@ -696,10 +696,15 @@ impl Render for TooltipFace {
             "Inter" => false,
             _ => self.mono,
         };
-        MoonTooltip::new(self.text.clone())
+        let tooltip = MoonTooltip::new(self.text.clone())
             .mono(mono)
             .when_some(self.detail.clone(), MoonTooltip::detail)
-            .render(window, cx)
+            .render(window, cx);
+        #[cfg(test)]
+        let tooltip = div()
+            .debug_selector(|| format!("value-tooltip:{}", self.text))
+            .child(tooltip);
+        tooltip
     }
 }
 

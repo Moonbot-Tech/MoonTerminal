@@ -413,7 +413,7 @@ impl Render for Probe {
                 cx,
             ));
         }
-        if !self.books.pair.is_empty() && self.books.grid.is_some_and(|grid| grid.band.is_none()) {
+        if !self.books.pair.is_empty() {
             root = root.child(view::market_header(&self.books, cx));
         }
         root.child(gpui::div().w_full().flex_1().min_h_0().child(body))
@@ -954,42 +954,34 @@ fn check_wide_price(cx: &mut TestAppContext) {
     for (index, column) in probe.books.columns.iter_mut().enumerate() {
         column.rows = levels(index, grid);
     }
+    let clock = cx.background_executor.clone();
     let window = cx.open_window(size(px(420.0), px(HEIGHT + 20.)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
     assert!(visual.debug_bounds("books-prices").is_none());
-    bounds(visual, "books-row-2-1234567890123456");
-    assert_eq!(
-        view::row_price(grid, 1_234_567_890_123_456),
-        "1234567890.123456"
-    );
+    let row = bounds(visual, "books-row-2-1234567890123456");
+    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
+    draw(visual);
+    clock.advance_clock(std::time::Duration::from_millis(900));
+    draw(visual);
+    bounds(visual, "value-tooltip:1234567890.123456");
     visual.update(|window, _| window.remove_window());
 }
 
 /// The panel may be destroyed without a dock removal event during a layout replacement.
 #[gpui::test]
-fn exchange_books_release_clears_the_chart_reservation(cx: &mut TestAppContext) {
-    use super::alignment::{Band, watch_release};
+fn exchange_books_release_relinquishes_the_band(cx: &mut TestAppContext) {
+    use super::{ExchangeBooksPanel, alignment::Band};
     use gpui::AppContext;
-
-    /// Isolate the panel lifetime from the live session and order subscription ledger.
-    struct Panel {
-        band: Option<Band>,
-        chart: gpui::Entity<[f32; 2]>,
-    }
-    let chart = cx.new(|_| [32., 8.]);
+    let released = Rc::new(Cell::new(false));
+    let observed = released.clone();
+    let kind = cx.new(|_| None);
     let panel = cx.new(|cx| {
-        watch_release(
-            cx,
-            |panel: &mut Panel| &mut panel.band,
-            |panel, app| {
-                panel.chart.update(app, |insets, _| *insets = [0.; 2]);
-            },
-        );
-        Panel {
-            band: None,
-            chart: chart.clone(),
-        }
+        let panel =
+            ExchangeBooksPanel::reader(gpui::WeakEntity::new_invalid(), "A".into(), kind, cx);
+        cx.on_release(move |panel, _| observed.set(panel.band.is_none()))
+            .detach();
+        panel
     });
     let band = Band {
         axis: moon_chart::price_level::PriceRows {
@@ -1006,13 +998,13 @@ fn exchange_books_release_clears_the_chart_reservation(cx: &mut TestAppContext) 
     panel.update(cx, |panel, _| panel.band = Some(band));
     let retained = panel.clone();
     drop(panel);
-    assert_eq!(cx.update(|app| *chart.read(app)), [32., 8.]);
-    // GPUI drains the dropped entities at the end of the outermost app update.
+    cx.update(|_| {});
+    assert!(!released.get());
     cx.update(|_| drop(retained));
-    assert_eq!(cx.update(|app| *chart.read(app)), [0.; 2]);
-    // The test double handles the chart update. Pin both ends of the live binding too.
-    assert!(include_str!("../exchange_books.rs").contains("alignment::watch_release("));
-    assert!(include_str!("alignment.rs").contains("chart.align_book(None, cx)"));
+    assert!(
+        released.get(),
+        "the real reader did not relinquish its band"
+    );
 }
 
 /// GPUI requests a new frame for every queued callback, even on an idle market.
@@ -1076,12 +1068,12 @@ fn exchange_books_track_chart_pixels_and_clicks() {
         for (zoom, bottom_price) in [(33., 619.), (8., 604.)] {
             let mut view = moon_chart::view::ChartView::new(0.);
             view.px_per_price = zoom;
-            view.render_center = bottom_price + 360. / zoom;
+            view.render_center = bottom_price + 345. / zoom;
             let plot = moon_chart::view::Rect {
                 x: 0.,
-                y: 75.,
+                y: 105.,
                 w: 600.,
-                h: 720.,
+                h: 690.,
             };
             let uniform =
                 crate::chartdx::view::view_gpu(&view, plot, [1600., 900.], 1., Default::default());
@@ -1091,8 +1083,9 @@ fn exchange_books_track_chart_pixels_and_clicks() {
                 view_price0: uniform.view_price0,
                 price_to_px: uniform.price_to_px,
             };
-            let slot = Bounds::new(point(px(-405.), px(50.)), size(px(400.), px(490.)));
-            let strip = Bounds::new(point(px(0.), px(0.)), size(px(420.), px(550.)));
+            let slot = Bounds::new(point(px(-405.), px(70.)), size(px(400.), px(490.)));
+            let header = cx.update(|app| design::micro_control_h(app));
+            let strip = Bounds::new(point(px(0.), header), size(px(420.), px(550.) - header));
             let band = cx.update(|app| {
                 assert!(super::alignment::Band::beside(strip, strip, axis, 1.5, app).is_none());
                 super::alignment::Band::beside(slot, strip, axis, 1.5, app).expect("adjacent")
@@ -1104,7 +1097,15 @@ fn exchange_books_track_chart_pixels_and_clicks() {
             let visual = &mut VisualTestContext::from_window(window.into(), &cx);
             draw(visual);
             let plot = bounds(visual, "books-plot-2");
-            assert_eq!(plot.top(), px(50.));
+            assert_eq!(plot.top(), px(70.));
+            for id in ["books-row-2-619", "books-row-2-604"] {
+                if let Some(row) = visual.debug_bounds(id) {
+                    assert!(
+                        row.bottom() <= plot.bottom(),
+                        "{row:?} extends below {plot:?}"
+                    );
+                }
+            }
             assert_eq!(plot.bottom(), px(530.));
             let y = axis.row(636., 0.) / 1.5;
             {

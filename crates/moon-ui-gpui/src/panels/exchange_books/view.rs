@@ -186,7 +186,9 @@ fn plot(grid: Option<Grid>) -> Div {
     rows()
         .relative()
         .when_some(grid.and_then(|grid| grid.band), |body, band| {
-            body.mt(px(band.top.max(0.))).mb(px(band.bottom.max(0.)))
+            body.flex_none()
+                .mt(px(band.top.max(0.)))
+                .h(px((band.axis.bottom - band.axis.top) / band.scale))
         })
 }
 
@@ -663,23 +665,29 @@ fn book(
                 }))
             }
         } else {
-            body.children(column.rows.iter().map(|row| {
-                let line = depth_cell(
-                    column,
-                    row,
-                    &instrument.chart.quote,
-                    peak,
-                    mid,
-                    press.clone(),
-                    cx,
-                );
-                price_on_hover(
-                    place(line, grid, row.price_ticks),
-                    grid,
-                    row.price_ticks,
-                    core,
-                )
-            }))
+            body.children(
+                column
+                    .rows
+                    .iter()
+                    .filter(|row| grid.full_row(row.price_ticks))
+                    .map(|row| {
+                        let line = depth_cell(
+                            column,
+                            row,
+                            &instrument.chart.quote,
+                            peak,
+                            mid,
+                            press.clone(),
+                            cx,
+                        );
+                        price_on_hover(
+                            place(line, grid, row.price_ticks),
+                            grid,
+                            row.price_ticks,
+                            core,
+                        )
+                    }),
+            )
         }
     } else {
         empty_book(column, &model.pair, cx)
