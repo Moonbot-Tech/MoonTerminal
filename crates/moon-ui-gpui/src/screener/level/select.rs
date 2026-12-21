@@ -164,6 +164,13 @@ impl Ranking {
         }
     }
 
+    /// What is known of the levels of `ids`.
+    pub(super) fn near_of(&self, ids: &[MarketId]) -> HashMap<MarketId, Near> {
+        ids.iter()
+            .filter_map(|id| Some((id.clone(), self.near.get(id)?.clone())))
+            .collect()
+    }
+
     pub(super) fn offer(&self, id: &MarketId) -> Option<&Offer> {
         self.offers.get(id)
     }

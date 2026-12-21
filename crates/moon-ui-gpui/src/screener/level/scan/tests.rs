@@ -1,8 +1,10 @@
 //! What the grid's scan reads and what it says of a market.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::Duration;
 
+use moon_chart::auto_figures::rank::fill_cells;
 use moon_core::config::auto_figures::{
     AutoFigureRow, AutoFiguresCfg, DetectorParams, RoundGrid, RoundLevelsParams, TfId, TfSource,
 };
@@ -12,7 +14,8 @@ use moon_core::market::{ChartCandle, ScreenerRow};
 use moon_core::session::CoreId;
 
 use super::super::super::auto_figures::ScanSource;
-use super::super::select::Offer;
+use super::super::prefs::SortBy;
+use super::super::select::{MarketId, Near, Offer, Ranking};
 use super::{LevelScan, TfRows};
 
 /// 2024-01-01 00:00 UTC.
@@ -99,6 +102,7 @@ fn offers(markets: &[&str]) -> Vec<Offer> {
         .map(|market| {
             let row = ScreenerRow {
                 market: market.to_string(),
+                identity: market.to_string(),
                 ask: 3.45,
                 vol_24h: 1.0,
                 ..ScreenerRow::default()
@@ -113,7 +117,18 @@ fn on(cfg: &AutoFiguresCfg, tfs: &[TfId]) -> Vec<TfRows> {
 }
 
 fn run(source: &Fake, markets: &[&str], sets: Vec<TfRows>, now_ms: i64) -> LevelScan {
-    let mut scan = LevelScan::new(offers(markets), sets, now_ms);
+    run_after(source, markets, sets, HashMap::new(), now_ms)
+}
+
+/// A scan after a ranking that found `held`.
+fn run_after(
+    source: &Fake,
+    markets: &[&str],
+    sets: Vec<TfRows>,
+    held: HashMap<MarketId, Near>,
+    now_ms: i64,
+) -> LevelScan {
+    let mut scan = LevelScan::new(offers(markets), sets, held, now_ms);
     while !scan.finished() {
         scan.step(source, Duration::ZERO);
     }
@@ -188,6 +203,11 @@ fn no_figures_no_reads() {
     for cfg in [off, set(Vec::new())] {
         let scan = run(&source, &["AUSDT"], on(&cfg, &[TfId::M15]), T0);
         assert!(scan.into_near().is_empty());
+        // Nor does what an earlier set found stand under this one.
+        let id = offers(&["AUSDT"]).remove(0).id;
+        let held = HashMap::from([(id, Near::default())]);
+        let scan = run_after(&source, &["AUSDT"], on(&cfg, &[TfId::M15]), held, T0);
+        assert!(scan.into_near().is_empty());
     }
     assert!(source.reads.borrow().is_empty());
 }
@@ -213,4 +233,27 @@ fn a_restyled_set_finds_the_same_lines() {
     for other in [hidden, pinned, off] {
         assert_ne!(rows(&other), rows(&shipped));
     }
+}
+
+/// The cache was busy for a moment when the coin on screen was read: it keeps the distance of a
+/// minute ago, and with it its cell.
+///
+/// Breakage: a failed read counted as "no level" — the coin falls behind every coin that has one,
+/// and another takes its cell and the zoom in it.
+#[test]
+fn a_failed_read_does_not_cost_a_coin_its_cell() {
+    let markets = ["AUSDT", "BUSDT", "CUSDT", "DUSDT"];
+    let cfg = set(vec![round_row(TfSource::Auto)]);
+    let ranked = |scan: LevelScan| Ranking::new(offers(&markets), scan.into_near(), SortBy::Level);
+    let mut source = Fake::until(T0);
+    let before = ranked(run(&source, &markets, on(&cfg, &[TfId::M15]), T0));
+    let shown = offers(&["BUSDT"]).remove(0).id;
+    source.lost = Some("BUSDT");
+    let held = before.near_of(std::slice::from_ref(&shown));
+    let sets = on(&cfg, &[TfId::M15]);
+    let after = ranked(run_after(&source, &markets, sets, held, T0));
+    // One cell keeps a coin within the best two of the ranking; the four are equally near.
+    let picked = fill_cells(&after.order, &[Some(shown.clone())], 1);
+    let market = picked[0].map(|ix| after.order[ix].market.clone());
+    assert_eq!(market, Some(shown));
 }

@@ -63,6 +63,8 @@
 use moon_core::config::auto_figures::{BrokenPolicy, DetectorKind, DetectorParams, ToleranceUnit};
 use moon_core::market::candles::{ChartCandle, bucket_open_ms, resample};
 use moon_core::market::kline_cache::KIND_5M_MS;
+/// One valid bar's [`last_price`]: its close when known, else the middle of its range.
+pub(crate) use moon_core::market::mini_bars::price_of;
 /// The first step of the bar assembly (see the module doc), shared with the mini charts' bars.
 pub use moon_core::market::mini_bars::with_ring_rows;
 
@@ -611,11 +613,6 @@ pub(crate) fn line_side(
 /// range is a guess, never a side.
 pub fn last_price(bars: &[ChartCandle]) -> Option<f64> {
     bars.iter().rev().find(|b| bar_ok(b)).and_then(price_of)
-}
-
-/// One valid bar's [`last_price`]: its close when known, else the middle of its range.
-pub(crate) fn price_of(b: &ChartCandle) -> Option<f64> {
-    close_of(b).or_else(|| positive((f64::from(b.high) + f64::from(b.low)) / 2.0))
 }
 
 /// `m5` (5-minute rows, ascending — the bar assembly's base, [`with_ring_rows`], real candles and

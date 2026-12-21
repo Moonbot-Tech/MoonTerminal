@@ -1,5 +1,5 @@
 //! What one cell shows, read off the UI thread: its bars, its lines, the price a day ago — and the
-//! one request for the history its bars lack.
+//! request for the history its bars lack.
 
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ pub(super) struct Job {
     pub(super) core: CoreId,
     pub(super) market: String,
     pub(super) rows: Arc<TfRows>,
-    /// Ask for the history the bars lack. Once per coin and timeframe; the page keeps count.
+    /// Ask for the history the bars lack: until the service has answered for all of it.
     pub(super) ask: bool,
     pub(super) now_ms: i64,
 }
@@ -48,6 +48,9 @@ pub(super) struct Loaded {
     /// `kline_fill::market_key` of the market, and its landing count before the rows were read: a
     /// later count means there is more to read.
     pub(super) topup: (u64, u64),
+    /// The history the bars lacked when the coin came into the cell has been answered for; what
+    /// comes after that the terminal receives itself, and a quiet hour in it is not asked about.
+    pub(super) settled: bool,
 }
 
 impl Loaded {
@@ -89,11 +92,12 @@ pub(super) fn load(job: &Job) -> Option<Loaded> {
     let mut result = ScanResult::default();
     job.rows
         .scan(&rows, now_ms, price.map(f64::from), tick, &mut result);
-    if job.ask {
+    let settled = !job.ask || {
         let windows = rows.missing(&base, tf_ms, series_from, now_ms);
-        let asked = request_missing(&cache, &exchange, &job.market, &windows);
-        crate::diag::bump_by(&crate::diag::LEVEL_TOPUP, asked as u64);
-    }
+        let topup = request_missing(&cache, &exchange, &job.market, &windows);
+        crate::diag::bump_by(&crate::diag::LEVEL_TOPUP, topup.queued as u64);
+        topup.settled
+    };
     let bars = rows.bars(&base, tf_ms, series_from, now_ms);
     Some(Loaded {
         // A price from the tape moves the forming bar; one read out of the bars is in them.
@@ -113,5 +117,6 @@ pub(super) fn load(job: &Job) -> Option<Loaded> {
         price,
         tick,
         topup: (key, landed),
+        settled,
     })
 }

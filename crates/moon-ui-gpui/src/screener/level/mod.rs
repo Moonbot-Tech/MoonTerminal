@@ -21,8 +21,8 @@
 //!
 //! # What it asks of the network
 //!
-//! Only the chart's own top-up service, only for a coin in a cell, once per coin and timeframe for
-//! as long as the window is open ([`load`]).
+//! Only the chart's own top-up service, only for the history a coin lacks when it comes into a cell
+//! ([`load`]). The service remembers what was asked and answered; the grid keeps no record beside it.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -55,7 +55,7 @@ mod press;
 mod scan;
 mod select;
 
-use cell::{Asked, CellStyle, LevelCell, OpenCoin, Shown};
+use cell::{CellStyle, LevelCell, OpenCoin, Shown};
 use prefs::{Grid, Prefs};
 use scan::{LevelScan, TfRows};
 use select::{MarketId, Offer, Ranking, to_scan};
@@ -106,7 +106,6 @@ pub(super) struct LevelView {
     rank_due_ms: i64,
     rank_task: Option<Task<()>>,
     pulse_task: Option<Task<()>>,
-    asked: Asked,
     shown: bool,
 }
 
@@ -148,7 +147,6 @@ impl LevelView {
             rank_due_ms: 0,
             rank_task: None,
             pulse_task: None,
-            asked: Asked::default(),
             shown: true,
         };
         this.start(cx);
@@ -208,6 +206,7 @@ impl LevelView {
             .iter()
             .filter_map(|cell| Some(cell.read(cx).holds()?.0.clone()))
             .collect();
+        let held = self.ranking.near_of(&shown);
         self.progress = None;
         self.rank_task = Some(cx.spawn(async move |this, cx| {
             let (offers, listed, mut scan, mut reader) = cx
@@ -221,7 +220,7 @@ impl LevelView {
                         .map(|&tf| TfRows::new(&prefs.figures, tf))
                         .collect();
                     let now_ms = moon_core::util::time::now_unix_ms_i64();
-                    let scan = LevelScan::new(wanted, sets, now_ms);
+                    let scan = LevelScan::new(wanted, sets, held, now_ms);
                     (offers, listed, scan, CacheSource::new(source))
                 })
                 .await;
@@ -307,10 +306,10 @@ impl LevelView {
         let open: OpenCoin = Rc::new(move |target, app| open_coin(&backend, target, app));
         self.cells.truncate(count);
         while self.cells.len() < count {
-            let (open, source, asked) = (open.clone(), source.clone(), self.asked.clone());
+            let (open, source) = (open.clone(), source.clone());
             let (style, rows) = (self.style.clone(), self.rows_on(TfId::M15));
             self.cells
-                .push(cx.new(|_| LevelCell::new(open, source, style, rows, asked)));
+                .push(cx.new(|_| LevelCell::new(open, source, style, rows)));
         }
         for (ix, pick) in picked.into_iter().enumerate() {
             let next = pick

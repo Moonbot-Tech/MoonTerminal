@@ -93,7 +93,16 @@ pub(super) struct LevelScan {
 
 impl LevelScan {
     /// The scan of `offers` with one set of rows per timeframe judged.
-    pub(super) fn new(offers: Vec<Offer>, sets: Vec<TfRows>, now_ms: i64) -> Self {
+    ///
+    /// Args:
+    ///     held: What the last ranking found of the markets on screen. One that cannot be read this
+    ///         time — the cache's worker was busy for a moment — keeps it, and with it its cell.
+    pub(super) fn new(
+        offers: Vec<Offer>,
+        sets: Vec<TfRows>,
+        held: HashMap<MarketId, Near>,
+        now_ms: i64,
+    ) -> Self {
         let mut native_kinds: Vec<u32> = sets.iter().flat_map(TfRows::native_kinds).collect();
         native_kinds.sort_unstable();
         native_kinds.dedup();
@@ -102,16 +111,20 @@ impl LevelScan {
             .map(|s| read_span_ms(&s.rows))
             .max()
             .unwrap_or(0);
+        // No row to run finds no line: nothing is read for it, and nothing found before stands.
+        let (offers, near) = match span_ms > 0 {
+            true => (offers, held),
+            false => Default::default(),
+        };
         Self {
-            // No row to run finds no line: nothing is read for it.
-            offers: if span_ms > 0 { offers } else { Vec::new() },
+            offers,
             next: 0,
             sets,
             native_kinds,
             span_ms,
             now_ms,
             result: ScanResult::default(),
-            near: HashMap::new(),
+            near,
         }
     }
 
@@ -124,7 +137,7 @@ impl LevelScan {
         self.next >= self.offers.len()
     }
 
-    /// Everything found.
+    /// Everything known: found now, or held from before.
     pub(super) fn into_near(self) -> HashMap<MarketId, Near> {
         self.near
     }

@@ -15,7 +15,9 @@ use moon_core::market::{MarketDataSource, MarketStore};
 use super::super::load::Loaded;
 use super::super::scan::TfRows;
 use super::super::select::MarketId;
-use super::{Asked, CellStyle, LevelCell, RETRY_MS, SHOWN_BARS, Shown, distance_text};
+use super::{
+    CLOSE_LAG_MS, CellStyle, LevelCell, OWED_MS, RETRY_MS, SHOWN_BARS, Shown, distance_text,
+};
 use crate::test_locale;
 
 const M5: i64 = 300_000;
@@ -78,9 +80,7 @@ fn cell(cx: &mut VisualTestContext) -> (Entity<LevelCell>, Rc<RefCell<usize>>, O
         locale: "en".into(),
     });
     let source = MarketDataSource::new(MarketStore::shared(0.0));
-    let cell = cx.update(|_, cx| {
-        cx.new(|_| LevelCell::new(open, source, style, rows(TfId::M5), Asked::default()))
-    });
+    let cell = cx.update(|_, cx| cx.new(|_| LevelCell::new(open, source, style, rows(TfId::M5))));
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
             cell.show(Some(shown("SOL", TfId::M5)), rows(TfId::M5), cx);
@@ -115,31 +115,43 @@ fn a_read_that_brought_nothing_new_repaints_nothing(cx: &mut TestAppContext) {
     assert_eq!(take(201, cx), 1);
 }
 
-/// A coin counts as asked about once a read has happened, not when it is put in the cell: a read
-/// that did not happen, or was dropped for another coin, asked nothing and leaves it to the next.
-/// From then on neither the cell nor another one of the page asks again.
+/// The cell asks until the service has answered: a read that did not happen, a queue without room
+/// and a request that was given up leave the history owed, and the cell looks again in the
+/// service's own time, not at the end of a four-hour bar. Answered, it asks no more — the quiet
+/// hours of the coin that come later are not holes.
 ///
-/// Breakage: marking it early — a coin put in while its exchange is still connecting would keep
-/// bars without bodies for as long as the window is open.
+/// Breakage: taking the first read that happened for the answer. A grid of twenty-four that switched
+/// timeframes beside open charts then kept bars without bodies until the window was reopened.
 #[gpui::test]
-fn a_coin_is_asked_about_by_a_read_that_happened(cx: &mut TestAppContext) {
+fn a_coin_is_asked_about_until_it_is_answered(cx: &mut TestAppContext) {
     let _locale = test_locale::force("en");
     let cx = cx.add_empty_window();
     let (cell, _, _) = cell(cx);
+    let read = |settled| {
+        Some(Loaded {
+            settled,
+            ..loaded(10)
+        })
+    };
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
+            let asks = |cell: &LevelCell| cell.job(T0).expect("a coin in the cell").ask;
             cell.take(None, T0, cx);
-            assert!(cell.asked.borrow().is_empty());
+            assert!(asks(cell));
             assert_eq!(cell.due_ms, T0 + RETRY_MS);
+            for _ in 0..3 {
+                cell.take(read(false), T0, cx);
+                assert!(asks(cell));
+                assert_eq!(cell.due_ms, T0 + OWED_MS);
+            }
+            cell.take(read(true), T0, cx);
+            assert!(!asks(cell));
+            assert_eq!(cell.due_ms, T0 + M5 + CLOSE_LAG_MS);
+            // The same coin put in again by the next ranking owes nothing; another one does.
+            cell.show(Some(shown("SOL", TfId::M5)), cell.rows.clone(), cx);
+            assert!(!asks(cell));
             cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
-            cell.take(Some(loaded(10)), T0, cx);
-            assert!(
-                cell.due_ms > T0 + M5,
-                "the next read waits for the bar to close"
-            );
-            let asked = cell.asked.borrow();
-            assert_eq!(asked.len(), 1);
-            assert!(asked.contains(&(shown("DOGE", TfId::M5).id, TfId::M5)));
+            assert!(asks(cell));
         });
     });
 }

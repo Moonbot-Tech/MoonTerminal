@@ -5,8 +5,6 @@
 //! price that moved, and the pointer. The page's one-second pulse asks each cell and nothing else
 //! drives it, so a cell nobody shows costs nothing.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -48,6 +46,9 @@ const NOTCH_PX: f32 = 40.0;
 const CLOSE_LAG_MS: i64 = 3_000;
 /// Before a read that did not happen is tried again.
 const RETRY_MS: i64 = 2_000;
+/// Between two looks at history the top-up service has not answered for yet: as long as it waits
+/// itself before it takes up again what it gave up on. An answer that brought bars is read at once.
+const OWED_MS: i64 = kline_fill::RETRY_AFTER.as_millis() as i64;
 
 /// What the cells have in common.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,10 +75,6 @@ pub(super) struct Shown {
     pub(super) tf: TfId,
 }
 
-/// The coins and timeframes whose missing history was asked for, shared by the cells of one page: a
-/// coin that leaves the grid and comes back is not asked about again.
-pub(super) type Asked = Rc<RefCell<HashSet<(MarketId, TfId)>>>;
-
 /// What a click on a coin does.
 pub(super) type OpenCoin = Rc<dyn Fn((CoreId, String), &mut App)>;
 
@@ -87,7 +84,6 @@ pub(super) struct LevelCell {
     style: Rc<CellStyle>,
     shown: Option<Shown>,
     rows: Arc<TfRows>,
-    asked: Asked,
     loaded: Loaded,
     near: Option<NearLevel>,
     /// A read in flight; dropping it cancels its result.
@@ -108,7 +104,6 @@ impl LevelCell {
         source: MarketDataSource,
         style: Rc<CellStyle>,
         rows: Arc<TfRows>,
-        asked: Asked,
     ) -> Self {
         Self {
             open,
@@ -116,7 +111,6 @@ impl LevelCell {
             style,
             shown: None,
             rows,
-            asked,
             loaded: Loaded::default(),
             near: None,
             loading: None,
@@ -197,18 +191,23 @@ impl LevelCell {
         }
     }
 
-    /// Read the market in the background.
-    fn load(&mut self, now_ms: i64, cx: &mut Context<Self>) {
-        let Some(shown) = &self.shown else {
-            return;
-        };
-        let job = Job {
+    /// The next read of the coin in the cell.
+    fn job(&self, now_ms: i64) -> Option<Job> {
+        let shown = self.shown.as_ref()?;
+        Some(Job {
             source: self.source.clone(),
             core: shown.core,
             market: shown.id.market.clone(),
             rows: self.rows.clone(),
-            ask: !self.asked.borrow().contains(&(shown.id.clone(), shown.tf)),
+            ask: !self.loaded.settled,
             now_ms,
+        })
+    }
+
+    /// Read the market in the background.
+    fn load(&mut self, now_ms: i64, cx: &mut Context<Self>) {
+        let Some(job) = self.job(now_ms) else {
+            return;
         };
         self.loading = Some(cx.spawn(async move |this, cx| {
             let loaded = cx.background_spawn(async move { load(&job) }).await;
@@ -224,11 +223,11 @@ impl LevelCell {
             return;
         };
         let tf_ms = self.rows.tf.ms();
-        self.due_ms = (read_ms.div_euclid(tf_ms) + 1) * tf_ms + CLOSE_LAG_MS;
-        // The read that happened is the one that asked.
-        if let Some(shown) = &self.shown {
-            self.asked.borrow_mut().insert((shown.id.clone(), shown.tf));
-        }
+        let closes_ms = (read_ms.div_euclid(tf_ms) + 1) * tf_ms + CLOSE_LAG_MS;
+        self.due_ms = match loaded.settled {
+            true => closes_ms,
+            false => closes_ms.min(read_ms + OWED_MS),
+        };
         let first = self.loaded.bars.bars.is_empty();
         let changed = first
             || loaded.bars.revision != self.loaded.bars.revision

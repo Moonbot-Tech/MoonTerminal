@@ -501,7 +501,8 @@ diag_counters!(
     //   * `mini_chart_picture` — pictures a mini chart built, wherever it stands. Read it beside
     //     `level_cell_render`: a cell repainted without a change must build none.
     //   * `level_topup` — history requests queued for the grid's cells: a burst on opening, one per
-    //     coin and timeframe that has a hole, and 0 from then on.
+    //     coin and timeframe that has a hole, and 0 from then on, but for a coin new to the grid and
+    //     for what the service had no room for or gave up on.
     LEVEL_SCAN => "level_scan",
     LEVEL_SCAN_MARKETS => "level_scan_markets",
     LEVEL_SCAN_US => "level_scan_us",

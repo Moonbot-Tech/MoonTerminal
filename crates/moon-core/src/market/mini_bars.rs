@@ -290,15 +290,13 @@ fn holds_a_hole(base: &[ChartCandle], open_ms: f64, len_ms: i64, now_ms: i64) ->
     end - covered > QUIET_MS as f64
 }
 
-/// The price a bar left the market at: its close, or the middle of its range when it has none — a
-/// ring bar's placeholder close is its low and its open its high, and either would misstate a change
+/// The price a bar left the market at: its close when known, or the middle of its range — a ring
+/// bar's placeholder close is its low and its open its high, and either would misstate a change
 /// measured from it. `None` for a bar without a usable price.
 pub fn price_of(bar: &ChartCandle) -> Option<f64> {
-    let price = match has_open_and_close(bar) {
-        true => f64::from(bar.close),
-        false => (f64::from(bar.high) + f64::from(bar.low)) / 2.0,
-    };
-    (price.is_finite() && price > 0.0).then_some(price)
+    let usable = |price: f64| (price.is_finite() && price > 0.0).then_some(price);
+    usable(f64::from(bar.close))
+        .or_else(|| usable((f64::from(bar.high) + f64::from(bar.low)) / 2.0))
 }
 
 /// The price a market stood at `at_ms`, from its 5-minute `base`: that of the last bar that had
@@ -422,6 +420,16 @@ impl MarketDataSource {
     }
 }
 
+/// What came of handing missing stretches to the top-up service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TopUp {
+    /// Requests queued by this call.
+    pub queued: usize,
+    /// Every stretch has its answer, bars or none. Until then the caller hands them over again now
+    /// and then: the service takes what it had no room for or gave up on, and nothing twice.
+    pub settled: bool,
+}
+
 /// Hand `windows` of one market to the top-up service the charts use.
 ///
 /// The service asks each stretch of a market once per run of the terminal, whoever wants it, and
@@ -430,27 +438,30 @@ impl MarketDataSource {
 ///
 /// Args:
 ///     exchange: The cache's exchange key, whose platform code names the venue to ask.
-///
-/// Returns:
-///     How many requests were queued.
 pub fn request_missing(
     cache: &KlineCache,
     exchange: &str,
     market: &str,
     windows: &[FillWindow],
-) -> usize {
+) -> TopUp {
     let venue = exchange
         .split(':')
         .next()
         .and_then(|code| code.parse().ok())
         .and_then(crate::venue::venue);
-    let Some(venue) = venue.filter(|_| crate::fixture::active().is_none()) else {
-        return 0;
+    let mut out = TopUp {
+        queued: 0,
+        settled: true,
     };
-    windows
-        .iter()
-        .map(|&window| kline_fill::shared().request(cache, exchange, venue, market, window))
-        .sum()
+    let Some(venue) = venue.filter(|_| crate::fixture::active().is_none()) else {
+        return out;
+    };
+    let service = kline_fill::shared();
+    for &window in windows {
+        out.queued += service.request(cache, exchange, venue, market, window);
+        out.settled &= service.settled(exchange, venue, market, window);
+    }
+    out
 }
 
 #[cfg(test)]
