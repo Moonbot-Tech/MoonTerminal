@@ -41,6 +41,7 @@ fn raw_node(state: &PanelState) -> Node {
             active: None,
         },
         PanelInfo::Stack { sizes, axis } => Node::Split {
+            fixed_px: None,
             axis: if *axis == 0 {
                 Axis::Horizontal
             } else {
@@ -142,8 +143,8 @@ pub(in crate::shell) fn snapshot(
     tree
 }
 
-/// Only matching panel paths inherit the sizing policy. A dragged divider replaces the
-/// preset height with the live pixel basis so that switching presets preserves the edit.
+/// Only matching paths inherit the sizing policy. A dragged divider replaces the
+/// preset extent with the live pixel basis so that switching presets preserves the edit.
 fn inherit_options(live: &mut Node, saved: &Node) {
     match (live, saved) {
         (
@@ -162,19 +163,28 @@ fn inherit_options(live: &mut Node, saved: &Node) {
             *bare = *headerless;
         }
         (
-            Node::Split { axis, children },
+            Node::Split {
+                axis,
+                children,
+                fixed_px,
+            },
             Node::Split {
                 axis: original,
                 children: slots,
+                fixed_px: saved_size,
             },
         ) if axis == original => {
+            *fixed_px = *saved_size;
             for ((child, size), (slot, _)) in children.iter_mut().zip(slots) {
                 inherit_options(child, slot);
-                if *axis == Axis::Vertical
-                    && let Node::Panel {
-                        fixed_px: Some(height),
-                        ..
-                    } = child
+                if let Node::Panel {
+                    fixed_px: Some(height),
+                    ..
+                }
+                | Node::Split {
+                    fixed_px: Some(height),
+                    ..
+                } = child
                     && let Some(live) = size
                 {
                     *height = *live;
@@ -226,6 +236,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
                 items,
                 sizes,
             } => Node::Split {
+                fixed_px: None,
                 axis: if *horizontal {
                     Axis::Horizontal
                 } else {
@@ -289,7 +300,7 @@ pub(super) fn pixels(mut tree: PresetTopology, extent: Extent) -> DockTopologyBy
             Node::Empty => Live::Empty,
             Node::Panel { name, .. } => Live::Panel { name },
             Node::Tabs { panels, .. } => Live::Tabs { names: panels },
-            Node::Split { axis, children } => {
+            Node::Split { axis, children, .. } => {
                 let (items, sizes) = children
                     .into_iter()
                     .map(|(child, size)| (node(child), size))
@@ -346,10 +357,10 @@ fn convert(size: &mut f32, extent: f32, node: &Node, capturing: bool) -> f32 {
     }
 }
 
-/// Resolve vertical panel heights before dividing the remaining space among flexible children.
+/// Resolve fixed children along the split axis before dividing the remaining space.
 /// MoonUI accepts a pixel basis on a split child even below the usual panel minimum.
 fn split(node: &mut Node, extent: Extent, capturing: bool) {
-    let Node::Split { axis, children } = node else {
+    let Node::Split { axis, children, .. } = node else {
         return;
     };
     let i = usize::from(*axis == Axis::Vertical);
@@ -363,8 +374,11 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
         .iter_mut()
         .map(|(child, size)| {
             if !capturing
-                && *axis == Axis::Vertical
                 && let Node::Panel {
+                    fixed_px: Some(height),
+                    ..
+                }
+                | Node::Split {
                     fixed_px: Some(height),
                     ..
                 } = child

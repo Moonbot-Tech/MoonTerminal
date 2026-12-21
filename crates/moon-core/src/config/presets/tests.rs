@@ -237,6 +237,7 @@ fn missing_panels_collapse_empty_docks_and_single_child_splits() {
     };
     let mut topology = PresetTopology {
         center: PresetNode::Split {
+            fixed_px: None,
             axis: Axis::Horizontal,
             children: vec![
                 (unknown, Some(0.25)),
