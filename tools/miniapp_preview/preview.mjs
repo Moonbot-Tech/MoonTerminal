@@ -3364,7 +3364,61 @@ async function shellStack(p) {
     }
 }
 
+/** Release chart writes after navigation. A market read has no order state. */
+async function shellWrites(p, t) {
+    await openChartTab(p);
+    const issues = [];
+    for (const kind of ["minimum", "cancel", "checked", "unknown"]) {
+        const panic = kind === "unknown";
+        const order = kind === "minimum";
+        const route = "**/api/" + (panic ? "panic" : order ? "chart/order" : "chart/cancel_buys");
+        let pending;
+        await p.route(route, r => { pending = r; }, { times: 1 });
+        const sent = p.waitForRequest(route);
+        if (order) {
+            await p.evaluate(async base => {
+                const { sendChartWrite } = await import(base + "/js/trade/order.js");
+                sendChartWrite("/api/chart/order", { core: 2001, market: "XALPHAUSDT", side: "long", price: "0.07", usd: 1 });
+            }, ASSET_BASE);
+        } else {
+            const control = panic ? '[data-trade="panic"]' : '[data-trade="cancel"]';
+            await pointerAt(p, control, "pointerdown", 7);
+            await sent;
+            await pointerAt(p, control, "pointerup", 7);
+        }
+        await sent;
+        await nav(p, "report");
+        if (!order) await p.click("#app-more");
+        const metadata = p.waitForResponse(r => r.url().endsWith("/api/chart/market") && r.ok(), { timeout: 8000 });
+        if (panic) await pending.abort();
+        else if (kind === "checked") {
+            let check;
+            await p.route("**/api/chart/intent", r => { check = r; }, { times: 1 });
+            const poll = p.waitForRequest("**/api/chart/intent");
+            await pending.fulfill({ status: 504, json: {} });
+            await poll;
+            await settle(p);
+            await shellShot(p, "checking");
+            const line = await p.innerText("#cmd-status");
+            if (!line.includes("Cancel Buy") || !line.includes(t.mini_trade_checking)) issues.push("checking context");
+            await check.fulfill({ json: { state: "done", result: { ok: true } } });
+        } else await pending.fulfill({ json: order ? { ok: false, error: "refused", refusal: "below_minimum" } : { ok: true } });
+        await metadata;
+        await settle(p);
+        await shellShot(p, "write-" + kind);
+        const line = await p.innerText("#cmd-status");
+        const required = [panic ? t.mini_panic_sell : "Cancel Buy", "XALPHAUSDT", "BinF1", panic ? t.mini_cmd_unknown : t.mini_cmd_sent];
+        if (order ? line !== t.mini_cmd_below_minimum : required.some(word => !line.includes(word))) issues.push(kind + " -> " + line);
+        if (!order) await p.keyboard.press("Escape");
+        if (!panic) await nav(p, "chart");
+    }
+    await nav(p, "deals");
+    await p.waitForSelector("#cmd-status:empty", { state: "attached", timeout: 4000 });
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "shell-writes", api: () => coinApi(coinFeed()), run: shellWrites },
     { name: "shell-stack", run: shellStack },
     { name: "shell-trade", api: () => coinApi(coinFeed()), run: shellTrade },
     { name: "shell", clock: true, run: shellFrames },
@@ -4111,9 +4165,9 @@ async function shoot(browser, html, opts, texts) {
             }
             await page.screenshot({ path: file });
             if (screen.name === "shell") await shellOutcomes(page);
-            if (screen.name === "shell-stack") {
+            if (screen.name === "shell-stack" || screen.name === "shell-writes") {
                 const actual = log.errors.splice(errorsFrom);
-                for (let n = 0; n < 2; n++) {
+                for (let n = 0; n < (screen.name === "shell-stack" ? 2 : 1); n++) {
                     const lost = actual.findIndex(e => e.includes("net::ERR_FAILED"));
                     if (lost !== -1) actual.splice(lost, 1);
                 }

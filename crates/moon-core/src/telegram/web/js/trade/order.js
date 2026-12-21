@@ -11,7 +11,7 @@ import { finiteNumber, shortNumber } from "../core/format.js";
 import { haptic } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
-import { tradeSay } from "../ui/toast.js";
+import { tradeSay, chartReceiptsActive } from "../ui/toast.js";
 import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName } from "./market.js";
 import { activeTab, chartActive } from "./prefs.js";
 
@@ -46,12 +46,13 @@ const REFUSAL_KEYS = {
     no_such_line: "mini_refusal_no_such_line"
 };
 
-/** The line a refused or unclear write leaves over the chart. */
+/** The shell must not attach a cached market minimum to a refusal from the host. */
 function tradeRefusal(res, minimum) {
     if ([401, 403, 503, 504].includes(res.status)) return res.error;
     if (commandUnresolved(res)) return tr("mini_cmd_unknown");
     var d = res.data || {};
     if (d.error === "refused" && typeof d.refusal === "string" && Object.prototype.hasOwnProperty.call(REFUSAL_KEYS, d.refusal)) {
+        if (d.refusal === "below_minimum" && !chartReceiptsActive()) return tr("mini_cmd_below_minimum");
         var reason = tr(REFUSAL_KEYS[d.refusal]);
         if (d.refusal === "below_minimum" && finiteNumber(minimum)) reason += " (" + shortNumber(minimum) + "$)";
         return trf("mini_trade_refused", { reason: reason });
@@ -62,13 +63,45 @@ function tradeRefusal(res, minimum) {
     return tr("mini_cmd_failed");
 }
 
+const sides = { long: "Long", short: "Short", buy: "Buy" };
+
+/** Snapshot the chart's action and target separately from the request. Dragged lines
+ * can belong to a different core from the one selected on the chart. */
+function writeContext(path, body, lineCore) {
+    var action = {
+        "/api/chart/order": sides[body.side],
+        "/api/chart/take": tr("mini_trade_take_btn"),
+        "/api/chart/move": tr("mini_cmd_move_order"),
+        "/api/chart/join": "Join",
+        "/api/chart/split": "Split",
+        "/api/chart/cancel_buys": "Cancel Buy",
+        "/api/chart/leverage": tr("mini_trade_lev"),
+        "/api/panic": tr("mini_panic_sell")
+    }[path];
+    var key = body.core + "|" + body.market;
+    var d = viewLive && viewLive.data;
+    var own = key === chartActive;
+    var position = d && Array.isArray(d.positions) && d.positions.find(p => Number(p.core) === body.core);
+    var name = displayCoreName(lineCore) || displayCoreName(own && d?.chart_core?.name)
+        || displayCoreName(position?.core_name) || displayCoreName(own && chartMarket?.core);
+    var suffix = name ? " · " + name : "";
+    return { action, key, target: body.market + suffix, label: (d?.market_display || body.market) + suffix };
+}
+
+/** Re-evaluate the source on remount. The shared stack handles its own late-action prefix. */
+function outcome(context, line, tone) {
+    orderView.closeDrawer();
+    return tradeSay(function () {
+        return current === "chart" && chartActive !== context.key ? context.label + " · " + line : line;
+    }, tone, context);
+}
+
 /**
  * The success line: what the host says went to the core ("Long 50$ @ 64000"), never a figure
  * the page worked out; without that report, the plain "sent".
  */
 function tradeSentLine(data) {
     var sent = data && data.sent;
-    var sides = { long: "Long", short: "Short", buy: "Buy" };
     if (!sent || !sides[sent.side] || sent.usd == null || sent.price == null) return tr("mini_cmd_sent");
     return trf("mini_trade_sent", { side: sides[sent.side], usd: String(sent.usd), price: String(sent.price) });
 }
@@ -89,37 +122,17 @@ export function setOrderView(view) {
     orderView = view;
 }
 
-/** Freeze the displayed source before another market can replace the mounted view. */
-function writeSource(target) {
-    var key = target.core + "|" + target.market;
-    var d = viewLive && viewLive.data;
-    var own = key === chartActive;
-    var position = d && Array.isArray(d.positions) && d.positions.find(function (p) { return Number(p.core) === target.core; });
-    var name = displayCoreName(own && d && d.chart_core && d.chart_core.name) || displayCoreName(position && position.core_name)
-        || displayCoreName(own && chartMarket && chartMarket.core);
-    var market = d && d.market_display || target.market;
-    return { key: key, label: market + (name ? " · " + name : ""), minimum: own && chartMarket ? chartMarket.min_order_usd : null };
-}
-
-/** A receipt outside its chart must identify the original market and core. */
-function outcome(source, line, tone, context) {
-    orderView.closeDrawer();
-    return tradeSay(function () {
-        return current === "chart" && chartActive === source.key ? line : source.label + " · " + line;
-    }, tone, context);
-}
-
-/** Show a write's outcome and read again without changing the host's receipt. */
-function tradeDone(res, source, context) {
+/** Show a write's outcome: a haptic and the host's report, or the refusal; then read again. */
+function tradeDone(res, minimum, context) {
     tradeBusy = false;
     orderView.paintBusy();
     if (res.ok && res.data && res.data.ok === true) {
         haptic("success");
-        outcome(source, tradeSentLine(res.data), "pos", context);
+        outcome(context, tradeSentLine(res.data), "pos");
     } else {
         haptic("error");
-        if (commandUnresolved(res)) context = { ...context, ...waitForOrders(source.key) };
-        outcome(source, tradeRefusal(res, source.minimum), "neg", context);
+        if (commandUnresolved(res)) context = waitForOrders(context);
+        outcome(context, tradeRefusal(res, minimum), "neg");
     }
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -130,7 +143,7 @@ function tradeDone(res, source, context) {
  * resent, as a repeat could place a second order. A lost reply locks the market and checks
  * that intent instead.
  */
-export function sendChartWrite(path, body) {
+export function sendChartWrite(path, body, lineCore) {
     if (tradeBusy) return;
     if (!tradeReady() || writeLocked(body.core, body.market)) {
         // The market locked or went away while a sheet or a drag was open.
@@ -138,7 +151,10 @@ export function sendChartWrite(path, body) {
         tradeSay(tr("mini_trade_not_sent"), "neg");
         return;
     }
-    var source = writeSource(body);
+    var context = writeContext(path, body, lineCore);
+    var key = context.key;
+    // Keep the displayed minimum with the request even if another tab opens before the reply.
+    var minimum = key === chartActive ? chartMarket.min_order_usd : null;
     tradeBusy = true;
     // Every order needs its own hold: a button disabled under the finger may never see the
     // finger lift, and must not stay armed for the next tap.
@@ -152,8 +168,8 @@ export function sendChartWrite(path, body) {
     // A write must not wait behind a background read.
     cancelPending();
     api(path, wire, true).then(function (res) {
-        if (commandUnresolved(res)) startIntentCheck(source, body.intent);
-        else tradeDone(res, source);
+        if (commandUnresolved(res)) startIntentCheck(key, body.intent, minimum, context);
+        else tradeDone(res, minimum, context);
     });
 }
 
@@ -174,22 +190,21 @@ export function marketChecking() {
     });
 }
 
-/** Only this market or the full orders snapshot can settle an unknown trading result. */
-function waitForOrders(key) {
-    return { until: (pane, data) => (pane === "orders" && Array.isArray(data.orders))
-        || (pane === "market" && key === data.core + "|" + data.market) };
+/** Market metadata cannot confirm an order or Panic. Only Orders covers all markets. */
+function waitForOrders(context) {
+    return { ...context, until: (pane, data) => pane === "orders" && Array.isArray(data.orders) };
 }
 
-/** Keep the same source through every check of the write's intent. */
-function startIntentCheck(source, intent) {
-    var check = { source: source, key: source.key, intent: intent, started: Date.now(), timer: null, deadline: null };
-    tradeChecks[check.key] = check;
+/** Lock `key`'s trading and ask the host about `intent` until it answers or time runs out. */
+function startIntentCheck(key, intent, minimum, context) {
+    var check = { minimum, key, intent, context, started: Date.now(), timer: null, deadline: null };
+    tradeChecks[key] = check;
     tradeBusy = false;
     check.timer = setTimeout(function () { pollIntent(check); }, INTENT_POLL_MS);
     // The last word even if the checks themselves never come back.
     check.deadline = setTimeout(function () { endIntentCheck(check, tr("mini_trade_unknown_check"), false); }, INTENT_WAIT_MS);
     // The active chart already displays a persistent checking status.
-    if (current !== "chart" || !marketChecking()) check.dismiss = outcome(source, tr("mini_trade_checking"), "warn", waitForOrders(source.key));
+    if (current !== "chart" || !marketChecking()) check.dismiss = tradeSay(tr("mini_trade_checking"), "warn", waitForOrders(context));
     orderView.paintPanel();
 }
 
@@ -203,7 +218,7 @@ function pollIntent(check) {
         var age = Date.now() - check.started;
         if (d && d.state === "done" && d.result && typeof d.result === "object") {
             var ok = d.result.ok === true;
-            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.source.minimum), ok);
+            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.minimum), ok);
             return;
         }
         if (d && d.state === "absent" && age >= INTENT_ABSENT_AFTER_MS) {
@@ -227,7 +242,7 @@ function endIntentCheck(check, line, ok) {
     if (ok) haptic("success");
     else haptic("error");
     if (check.dismiss) check.dismiss();
-    outcome(check.source, line, ok ? "pos" : "neg", line === tr("mini_trade_unknown_check") ? waitForOrders(check.key) : null);
+    outcome(line === tr("mini_trade_unknown_check") ? waitForOrders(check.context) : check.context, line, ok ? "pos" : "neg");
     orderView.paintPanel();
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -259,12 +274,12 @@ export function tradeReady() {
 /** Arm Panic Sell only on the core and market captured by the completed hold. */
 export function sendPanic(target) {
     if (tradeBusy || chartViewOnly() || !chartMarket || typeof chartMarket !== "object") return;
+    var context = writeContext("/api/panic", target);
     tradeBusy = true;
     orderView.disarm();
     orderView.paintBusy();
     cancelPending();
-    var source = writeSource(target);
     api("/api/panic", { core: target.core, market: target.market, on: true }, true).then(function (res) {
-        tradeDone(res, source, { action: tr("mini_panic_sell"), target: source.label });
+        tradeDone(res, null, context);
     });
 }

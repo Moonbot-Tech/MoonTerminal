@@ -20,7 +20,6 @@ import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName, setChart
 import { priceText, setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
 import { activeTab, chartActive, chartLayers, chartTabs, chartView, closeChartTab, openChartTab, saveTabs, scaleOf, sessionFromMs, setChartActive, setChartScale, setTabFutures, tabKey } from "../../trade/prefs.js";
 import { button, chartIcon } from "../../ui/button.js";
-import { reportRead } from "../../ui/cmd-line.js";
 import { landscape } from "../../ui/header.js";
 import { closeSheet } from "../../ui/sheet.js";
 import { emptyState } from "../../ui/state.js";
@@ -112,7 +111,6 @@ function refreshChartMarket() {
         if (res.ok && res.data && typeof res.data.futures === "boolean") {
             setChartMarket(res.data);
             if (viewLive) viewLive.refreshCards();
-            reportRead("market", { core: t.c, market: t.m });
             setChartUnavailable(false);
             chartRead("market", 200);
             if (t.f !== res.data.futures) {
