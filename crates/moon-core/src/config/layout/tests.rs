@@ -4,6 +4,42 @@ use crate::config::ProfileAge;
 
 use super::*;
 
+/// An upgrade shows all venues. Turning every known one off survives a restart and does
+/// not suppress a new venue, even when an old one is absent during discovery.
+#[test]
+fn exchange_books_keep_global_order_and_explicit_empty_selection() {
+    let a = VenueKey {
+        exchange: "1:0".into(),
+        spot: true,
+    };
+    let b = VenueKey {
+        exchange: "2:0".into(),
+        spot: false,
+    };
+    let c = VenueKey {
+        exchange: "2:3".into(),
+        spot: false,
+    };
+    let mut layout: WindowLayout = toml::from_str("").expect("old layout");
+    assert!(layout.book_venues.is_none());
+    layout.book_venues = Some(BookVenues {
+        order: vec![b.clone(), a.clone()],
+        off: vec![a.clone(), b.clone()],
+    });
+    let text = toml::to_string(&layout).expect("save");
+    let restored: WindowLayout = toml::from_str(&text).expect("restart");
+    let mut prefs = restored.book_venues.expect("explicit choice");
+    assert!(prefs.order.iter().all(|key| prefs.off.contains(key)));
+    assert!(prefs.discover([c.clone(), a.clone()]));
+    assert!(!prefs.discover([b.clone(), c.clone()]));
+    assert_eq!(prefs.order, [b, a, c.clone()]);
+    assert!(!prefs.off.contains(&c));
+    let bad: WindowLayout =
+        toml::from_str("book_venues = 7\nscreener_columns = ['test']").expect("isolated damage");
+    assert_eq!(bad.screener_columns.expect("sibling"), ["test"]);
+    assert!(bad.book_venues.is_none());
+}
+
 /// Missing zones follow the shipped widths and explicit global or per-kind widths survive loading.
 #[test]
 fn candle_zone_defaults_preserve_explicit_saved_views() {

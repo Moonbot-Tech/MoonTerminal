@@ -76,9 +76,7 @@ impl ExchangeBooksPanel {
     /// Use the same live geometry at dispatch as at paint, including scale and scroll bounds.
     pub(super) fn current_band(&self, cx: &App) -> Option<Band> {
         self.dock.as_ref()?;
-        if self.model.columns.is_empty() {
-            return None;
-        }
+        self.model.visible().next()?;
         let instrument = self.model.instrument.as_ref()?;
         let (slot, scale, axis) =
             self.charts(cx)?

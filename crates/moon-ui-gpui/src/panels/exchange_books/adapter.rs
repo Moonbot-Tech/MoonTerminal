@@ -20,6 +20,7 @@ use super::columns::{
 use super::depth::Depth;
 use super::grid::{self, BookLevel, GridRow};
 use super::lifecycle::{Candidate, OrderStatus};
+use super::venues::{self, Chooser, VenueRow};
 use crate::Backend;
 use crate::controls::{coin_search::COIN_MATCH_LIMIT, core_menu_sections};
 
@@ -208,16 +209,8 @@ impl Catalog {
         group: &str,
         picks: &HashMap<VenueKey, CoreId>,
     ) -> BooksViewModel {
-        let instrument = match self.main(b, source, group) {
-            Ok(instrument) => instrument,
-            Err(state) => {
-                return BooksViewModel {
-                    state,
-                    ..Default::default()
-                };
-            }
-        };
-        let chart = &instrument.chart;
+        let instrument = self.main(b, source, group);
+        let chart = instrument.as_ref().ok().map(|i| &i.chart);
         let mut ordered: Vec<_> = b
             .config
             .servers
@@ -233,7 +226,7 @@ impl Catalog {
             for (core, name) in members {
                 let allowed = b.workspace_action_allows_core(Some(group), core);
                 let Some(venue) = venues.get(&core).map(venue_key) else {
-                    if core != chart.core {
+                    if chart.is_some_and(|chart| core != chart.core) {
                         if allowed {
                             awaiting_venue |= venue_pending(
                                 b.session.store().core(core).map(|data| &data.status),
@@ -244,7 +237,9 @@ impl Catalog {
                     }
                     continue;
                 };
-                let listing = if allowed && core != chart.core && venue != chart.venue {
+                let listing = if let Some(chart) =
+                    chart.filter(|chart| allowed && core != chart.core && venue != chart.venue)
+                {
                     let listing = self.listing(source, core);
                     // Catalogs may be shared by provider. A Compact core's own whitelist is
                     // consumer-specific, just as it is for the manual-order guard.
@@ -288,7 +283,28 @@ impl Catalog {
                 });
             }
         }
+        let rows = |chart: Option<&ChartMarket>, specs: &[ColumnSpec]| {
+            venues::roster(chart, &facts, specs, venues, |id| {
+                b.config
+                    .servers
+                    .iter()
+                    .any(|s| s.id == id && s.group == group)
+                    && !b.core_displayed_in_group(group, id)
+            })
+        };
+        let instrument = match instrument {
+            Ok(instrument) => instrument,
+            Err(state) => {
+                return BooksViewModel {
+                    state,
+                    venues: rows(None, &[]),
+                    ..Default::default()
+                };
+            }
+        };
+        let chart = &instrument.chart;
         let (specs, mut state) = columns::build_columns(chart, &facts);
+        let roster = rows(Some(chart), &specs);
         if specs.is_empty() {
             if awaiting_venue {
                 state = PanelState::Loading;
@@ -317,6 +333,8 @@ impl Catalog {
         let columns = select_columns(&specs, &facts, picks, venues);
         BooksViewModel {
             state,
+            venues: roster,
+            chooser: Chooser::default(),
             pair: self.label.pair(),
             depth_theme: None,
             size: b.prospective_order_usd(chart.core),
@@ -901,6 +919,8 @@ fn read_levels(
 /// A render never reads the backend or takes the source lock.
 #[derive(Default)]
 pub(super) struct BooksViewModel {
+    pub(super) venues: Vec<VenueRow>,
+    pub(super) chooser: Chooser,
     pub(super) depth_theme: Option<moon_core::config::ChartTheme>,
     pub(super) state: PanelState,
     pub(super) pair: String,
@@ -911,6 +931,35 @@ pub(super) struct BooksViewModel {
 }
 
 impl BooksViewModel {
+    /// Keep hidden columns in the feedback ledger so a toggle cannot release an order lock.
+    pub fn project(&mut self, saved: Option<&moon_core::config::layout::BookVenues>) {
+        self.chooser = Chooser::project(&self.venues, saved);
+        // A selected core can lack the coin while its sibling carries it. In that case
+        // retain the column and its picker. Only a wholly absent market disappears.
+        self.columns.retain(|col| {
+            self.venues
+                .iter()
+                .any(|row| row.key == col.selected.venue && row.available())
+        });
+        let order = &self.chooser.prefs.order;
+        self.columns
+            .sort_by_key(|col| order.iter().position(|key| key == &col.selected.venue));
+        if self.state == PanelState::Columns && self.visible().next().is_none() {
+            self.state = if self.columns.is_empty() {
+                PanelState::Nowhere
+            } else {
+                PanelState::AllOff
+            };
+        }
+    }
+
+    /// The view and subscriptions always see the same visible venues.
+    pub fn visible(&self) -> impl Iterator<Item = &BookColumn> {
+        self.columns
+            .iter()
+            .filter(|col| !self.chooser.prefs.off.contains(&col.selected.venue))
+    }
+
     /// Only depth uses the chart's wall palette. An unpinned panel follows the chart.
     pub(super) fn apply_kind(
         &mut self,
@@ -962,8 +1011,7 @@ impl BooksViewModel {
 
     /// The registry of desired pairs is independent of whether the tab may repaint.
     pub(super) fn desired(&self) -> HashSet<Pair> {
-        self.columns
-            .iter()
+        self.visible()
             .filter_map(|column| Some((column.selected.core, column.market()?.to_owned())))
             .collect()
     }
@@ -1028,7 +1076,9 @@ impl BooksViewModel {
         );
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
-            if !column.selected.connected && self.grid == previous {
+            if self.chooser.prefs.off.contains(&column.selected.venue)
+                || (!column.selected.connected && self.grid == previous)
+            {
                 column.binding = None;
                 continue;
             }
@@ -1103,6 +1153,7 @@ impl BooksViewModel {
     pub(super) fn signature(&self, b: &Backend) -> u64 {
         let mut sig = DefaultHasher::new();
         self.state.hash(&mut sig);
+        self.chooser.prefs.off.hash(&mut sig);
         self.instrument.hash(&mut sig);
         self.pair.hash(&mut sig);
         self.size.map(f64::to_bits).hash(&mut sig);

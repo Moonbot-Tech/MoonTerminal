@@ -22,56 +22,22 @@ use crate::design;
 use crate::display_text::flatten_lines;
 use crate::panels::common::text_tooltip;
 
-/// Leave the title, drag affordance, detach and close usable on short tab strips.
-pub(super) const TOOLBAR_W: f32 = 360.;
-
-/// The same compact switch fits a stand-alone header and the dock toolbar.
-pub(super) fn switch(
-    style: &Entity<Option<moon_core::config::BookKind>>,
-    kind: moon_core::config::BookKind,
-    width: f32,
-    cx: &App,
-) -> Div {
-    use moon_core::config::BookKind;
-    use moon_ui::{
-        MoonSegmentDensity, MoonSegmentItem, MoonSegmentSelection, MoonSegmentedControl,
-    };
-    let style = style.clone();
-    let options = [BookKind::Ladder, BookKind::Bars];
-    let labels = [t!("exchange_books.ladder"), t!("exchange_books.depth")];
-    // fit_width takes design units. The measured dock budget is already in content pixels.
-    let probe = MoonSegmentItem::new("", "X").fit_width(cx, 64., 64.);
-    let budget = (width.max(112.) - 6.).min(200.);
-    let max_width = (budget * 0.5 * 64. / probe.resolved_width().max(1.)).floor();
-    let items = options.into_iter().zip(labels).map(|(value, label)| {
-        MoonSegmentItem::new("", label.to_string())
-            .density(MoonSegmentDensity::Compact)
-            .fit_width(cx, 0., max_width)
-            .tooltip(label.to_string())
-            .selected(value == kind)
-    });
-    h_flex()
-        .flex_none()
-        .items_center()
-        .overflow_hidden()
-        .debug_selector(|| "books-switch".into())
-        .child(
-            MoonSegmentedControl::new("exchange-book-kind")
-                .density(MoonSegmentDensity::Compact)
-                .selection(MoonSegmentSelection::Filled)
-                .items(items)
-                .on_click(move |index, _, _, cx| {
-                    super::ExchangeBooksPanel::select_kind(&style, Some(options[index]), cx)
-                }),
-        )
-}
-
 /// Use the shared venue formatter for the brand, unknown ordinals and DEX suffix.
-fn market_kind(key: &str) -> Cow<'_, str> {
+pub(super) fn market_kind(key: &str) -> Cow<'_, str> {
     match key {
         "common.exchange_spot" => t!("exchange_books.spot"),
         "common.exchange_futures" => t!("exchange_books.futures"),
         _ => t!(key),
+    }
+}
+
+/// Use the same reason in the chooser and the no-match tooltip.
+pub(super) fn reason_text(reason: Exclusion) -> Cow<'static, str> {
+    match reason {
+        Exclusion::Workspace => t!("exchange_books.workspace"),
+        Exclusion::Quote => t!("exchange_books.quote"),
+        Exclusion::Scale => t!("exchange_books.scale"),
+        Exclusion::Instrument => t!("exchange_books.instrument"),
     }
 }
 
@@ -80,12 +46,7 @@ fn exclusions(excluded: &[(String, Exclusion)]) -> String {
     excluded
         .iter()
         .map(|(name, reason)| {
-            let why = match reason {
-                Exclusion::Workspace => t!("exchange_books.workspace"),
-                Exclusion::Quote => t!("exchange_books.quote"),
-                Exclusion::Scale => t!("exchange_books.scale"),
-                Exclusion::Instrument => t!("exchange_books.instrument"),
-            };
+            let why = reason_text(*reason);
             format!("{} — {why}", flatten_lines(name))
         })
         .collect::<Vec<_>>()
@@ -93,7 +54,7 @@ fn exclusions(excluded: &[(String, Exclusion)]) -> String {
 }
 
 /// A missing preset size stays visibly unknown.
-fn order_size(size: Option<f64>) -> String {
+pub(super) fn order_size(size: Option<f64>) -> String {
     size.map(|size| t!("report.valuation_total", amount = fmt::compact(size, 8)).to_string())
         .unwrap_or_else(|| "—".into())
 }
@@ -222,49 +183,6 @@ fn cell(cx: &App) -> Div {
         .overflow_hidden()
 }
 
-/// Keep market identity and size above all venues, outside the horizontal scroll area.
-pub(super) fn market_header(model: &BooksViewModel, cx: &App) -> Div {
-    let order = t!("exchange_books.order", size = order_size(model.size)).to_string();
-    h_flex()
-        .debug_selector(|| "books-market".into())
-        .w_full()
-        .flex_none()
-        .min_w_0()
-        .items_center()
-        .justify_between()
-        .flex_wrap()
-        .px(design::ui_px(cx, HEADER_PAD))
-        .bg(rgb(MoonPalette::active(cx).head_row))
-        .text_color(rgb(MoonPalette::active(cx).text))
-        .child(
-            div()
-                .debug_selector(|| "books-pair".into())
-                .id("books-pair")
-                .max_w_full()
-                .truncate()
-                .font_family(design::mono())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(design::t_caption(cx))
-                .line_height(design::micro_control_h(cx))
-                .tooltip(crate::panels::common::text_tooltip_value(
-                    model.pair.clone(),
-                ))
-                .child(model.pair.clone()),
-        )
-        .child(
-            div()
-                .debug_selector(|| "books-order-size".into())
-                .id("books-order-size")
-                .max_w_full()
-                .truncate()
-                .font_family(design::ui_font())
-                .text_size(design::t_body_step_px(cx, DETAIL_STEP))
-                .line_height(design::micro_control_h(cx))
-                .tooltip(text_tooltip(order.clone()))
-                .child(order),
-        )
-}
-
 /// The tooltip and click binding use the same native tick even on an empty spread row.
 pub(super) fn row_price(grid: Grid, ticks: i64) -> String {
     let decimals = tick_decimals(grid.tick);
@@ -326,7 +244,7 @@ fn core_line(
     let picker = column.cores.len() > 1 && !column.feedback.locked();
     let suffix = if has_status {
         None
-    } else if column.offline() && !picker {
+    } else if column.offline() && !column.rows.is_empty() && !picker {
         Some(t!("exchange_books.offline").to_string())
     } else if selected.size_usdt != size {
         Some(format!("· {}", order_size(selected.size_usdt)))
@@ -346,7 +264,11 @@ fn core_line(
     } else {
         0.0
     };
-    let remaining = width - 2.0 - tail - chrome;
+    // Narrow splits can fit the amount or the picker, but not both. The full value
+    // remains in the header tooltip when the picker needs the entire second line.
+    let compact = picker && tail + PICKER_MIN_W + 10. > width;
+    let suffix = if compact { None } else { suffix };
+    let remaining = width - 2.0 - if compact { 0. } else { tail } - chrome;
     // Reclaim the outer padding before shortening a name beside a long translated status.
     let pad = if suffix.is_some()
         && (picker || measure(&full, true) > remaining - design::ui_value(cx, 2.0 * HEADER_PAD))
@@ -436,7 +358,7 @@ fn book_header(
     }
     if column.feedback == Feedback::NotPlaced {
         tip.push('\n');
-        tip.push_str(&t!("exchange_books.timeout", core = name));
+        tip.push_str(&t!("exchange_books.timeout"));
     }
     if column.rows.first().is_some_and(|row| row.in_usd) {
         tip.push('\n');
@@ -444,7 +366,10 @@ fn book_header(
     }
     // Give the connection indicator its own slot when line two belongs to a result or picker.
     let mut heading = title(caption, cx).debug_selector(|| format!("books-title-{core}"));
-    if column.offline() && (column.feedback != Feedback::Idle || column.cores.len() > 1) {
+    if column.offline()
+        && !column.rows.is_empty()
+        && (column.feedback != Feedback::Idle || column.cores.len() > 1)
+    {
         heading = h_flex().w_full().flex_none().child(heading.flex_1()).child(
             div()
                 .debug_selector(|| format!("books-offline-{core}"))
@@ -574,8 +499,8 @@ fn depth_cell(
         })
 }
 
-/// Preserve the place of a missing venue, including the pair whose listing is absent.
-fn empty_book(column: &BookColumn, pair: &str, cx: &App) -> Div {
+/// Show the reason once when an explicitly chosen core lacks the current coin.
+fn empty_book(column: &BookColumn, cx: &App) -> Div {
     let core = column.selected.core;
     let absent = !column.offline() && matches!(column.selected.listing, Listing::NotListed);
     let label = if column.offline() {
@@ -602,21 +527,13 @@ fn empty_book(column: &BookColumn, pair: &str, cx: &App) -> Div {
                 })
                 .child(label.to_string()),
         )
-        .when(absent, |body| {
-            body.child(
-                div()
-                    .max_w_full()
-                    .truncate()
-                    .debug_selector(|| format!("books-empty-pair-{core}"))
-                    .font_family(design::mono())
-                    .child(pair.to_owned()),
-            )
-        })
 }
 
 /// Each exchange scales its bars independently and retains its own spread and empty ticks.
 fn book(
     column: &BookColumn,
+    width: f32,
+    detached: bool,
     model: &BooksViewModel,
     press: impl Fn(&RowBinding, &MouseDownEvent, &mut Window, &mut App) + Clone + 'static,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + 'static,
@@ -633,6 +550,12 @@ fn book(
             .fold(0.0_f64, |peak, r| peak.max(r.bid_value).max(r.ask_value));
         let mid = below_mid(&column.rows);
         let body = plot(Some(grid))
+            .when(detached && grid.band.is_none(), |body| {
+                // Give canvas and hit cells the same whole-row extent. The column clips
+                // any excess at the bottom instead of cutting the first row in half.
+                body.flex_none()
+                    .h(px(column.rows.len() as f32 * row_height(cx)))
+            })
             .debug_selector(|| format!("books-plot-{core}"))
             .when(column.offline(), |body| body.opacity(0.4));
         if let Some(theme) = &model.depth_theme {
@@ -690,13 +613,11 @@ fn book(
             )
         }
     } else {
-        empty_book(column, &model.pair, cx)
+        empty_book(column, cx)
     };
-    let width = column_width(column, model.size, cx);
     v_flex()
         .debug_selector(|| format!("books-col-{core}"))
-        .flex_shrink_0()
-        .flex_grow_1()
+        .flex_none()
         .h_full()
         .w(px(width))
         .overflow_hidden()
@@ -737,6 +658,8 @@ type EmptyMessage = (Cow<'static, str>, Option<Cow<'static, str>>);
 pub(super) fn empty_message(state: &PanelState) -> Option<EmptyMessage> {
     Some(match state {
         PanelState::Columns => return None,
+        PanelState::AllOff => (t!("books.venues.all_off"), None),
+        PanelState::Nowhere => (t!("books.venues.nowhere"), None),
         PanelState::NoChart => (t!("exchange_books.no_chart"), None),
         PanelState::Loading => (t!("exchange_books.loading"), None),
         PanelState::OneCore => (t!("exchange_books.one_core"), None),
@@ -758,13 +681,14 @@ pub(super) fn empty_message(state: &PanelState) -> Option<EmptyMessage> {
 /// The viewport spans all venues. The scrollbar overlays their moving content.
 pub(super) fn books(
     model: &BooksViewModel,
-    scroll: &ScrollHandle,
+    strip: (&ScrollHandle, f32, bool),
     press: impl Fn(&RowBinding, &MouseDownEvent, &mut Window, &mut App) + Clone + 'static,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
     connect: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    let (scroll, width, detached) = strip;
     let p = MoonPalette::active(cx);
     let root = h_flex()
         .debug_selector(|| "books-root".into())
@@ -777,17 +701,28 @@ pub(super) fn books(
         .text_color(rgb(p.text))
         .bg(rgb(p.table_body));
     let Some((text, detail)) = empty_message(&model.state) else {
+        let layout = super::strip::Strip::fit(
+            model
+                .visible()
+                .map(|column| column_width(column, model.size, cx))
+                .collect(),
+            width,
+            scroll,
+        );
+        let wheel = scroll.clone();
         let strip = h_flex()
             .debug_selector(|| "books-strip".into())
             .id("exchange-books-scroll")
             .size_full()
             .overflow_x_scroll()
             .track_scroll(scroll)
-            .children(model.columns.iter().enumerate().map(|(index, column)| {
+            .children(model.visible().enumerate().map(|(index, column)| {
                 let scroll = scroll.clone();
                 let press = press.clone();
                 book(
                     column,
+                    layout.widths[index],
+                    detached,
                     model,
                     move |binding, event, window, cx| {
                         if visible_book(&scroll, index, event.position.x) {
@@ -797,7 +732,14 @@ pub(super) fn books(
                     pick.clone(),
                     cx,
                 )
-            }));
+            }))
+            .on_scroll_wheel(move |ev, window, cx| {
+                if let Some(x) = layout.step(ev) {
+                    wheel.set_offset(point(x, px(0.)));
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            });
         let bar = moon_scrollbar_overlay_with_palette(
             "exchange-books-scrollbar",
             scroll,
@@ -850,19 +792,29 @@ pub(super) fn books(
                         .child(hint.to_string()),
                 )
             })
-            .when(model.state == PanelState::OneCore, |column| {
-                column.child(
-                    div()
-                        .mt(design::ui_px(cx, 6.0))
-                        .debug_selector(|| "books-connect".into())
-                        .child(
-                            MoonButton::new("exchange-books-connect")
-                                .variant(MoonButtonVariant::Solid)
-                                .label(t!("exchange_books.connect").to_string())
-                                .on_click(connect)
-                                .render(),
-                        ),
-                )
-            }),
+            .when(
+                matches!(model.state, PanelState::OneCore | PanelState::AllOff),
+                |column| {
+                    column.child(
+                        div()
+                            .mt(design::ui_px(cx, 6.0))
+                            .debug_selector(|| "books-connect".into())
+                            .child(
+                                MoonButton::new("exchange-books-connect")
+                                    .variant(MoonButtonVariant::Solid)
+                                    .label(
+                                        if model.state == PanelState::AllOff {
+                                            t!("books.venues.pick")
+                                        } else {
+                                            t!("exchange_books.connect")
+                                        }
+                                        .to_string(),
+                                    )
+                                    .on_click(connect)
+                                    .render(),
+                            ),
+                    )
+                },
+            ),
     )
 }
