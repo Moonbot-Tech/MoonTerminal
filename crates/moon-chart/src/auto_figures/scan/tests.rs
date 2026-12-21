@@ -376,9 +376,11 @@ fn a_calendar_row_needs_its_whole_period() {
     let short = hourly(&[3.4; 23]);
     let r = scan(&[day], &short, MONDAY_2024_01_01_MS + 23.0 * HOUR_MS);
     assert!(r.market_lines().is_empty(), "{r:?}");
+    assert_eq!(r.rows_run().count(), 0);
     let full = hourly(&[3.4; 26]);
     let r = scan(&[day], &full, MONDAY_2024_01_01_MS + 26.0 * HOUR_MS);
     assert!(!r.market_lines().is_empty(), "{r:?}");
+    assert_eq!(r.rows_run().collect::<Vec<_>>(), [0]);
 }
 
 /// A cache that ends more than [`STALE_CACHE_MS`] before now is marked with its lag; it still finds the
@@ -859,13 +861,16 @@ fn the_lines_are_the_figures_the_chart_draws() {
     assert_eq!(got, expected);
     let atrs = lines.iter().filter_map(|l| l.distance_atr);
     assert_eq!(
-        r.nearest_atr().map(f64::abs),
+        r.nearest_atr(|_, _| true).map(f64::abs),
         atrs.map(f64::abs).reduce(f64::min)
     );
 
     // Another market's scan replaces them, and one that keeps nothing leaves none behind.
     scan_market(&rows, &[], &[], &[], now, None, None, &mut r);
-    assert_eq!((r.market_lines(), r.nearest_atr()), (Vec::new(), None));
+    assert_eq!(
+        (r.market_lines(), r.nearest_atr(|_, _| true)),
+        (Vec::new(), None)
+    );
 }
 
 /// `hours` hours of 5-minute rows walking 3.35 → 3.45 → 3.35 inside every hour: each 5-minute row
@@ -910,25 +915,25 @@ fn the_atr_distance_uses_the_line_s_own_timeframe() {
     assert_eq!(lines.len(), 2);
     close(lines[0].distance_atr, 0.1 / 0.12);
     close(lines[1].distance_atr, 0.1 / (0.37 / 14.0));
-    close(r.nearest_atr(), 0.1 / 0.12);
+    close(r.nearest_atr(|_, _| true), 0.1 / 0.12);
     let r = scan(&[row(0, TfId::M5), row(1, TfId::H1)], &bars, now);
     assert_eq!(nearest(&r).map(|n| n.tf), Some(TfId::M5));
-    close(r.nearest_atr(), 0.1 / 0.12);
+    close(r.nearest_atr(|_, _| true), 0.1 / 0.12);
 
     let mut out = ScanResult::default();
     let hour = [row(0, TfId::H1)];
     scan_market(&hour, &bars, &[], &[], now, Some(3.56), None, &mut out);
-    close(out.nearest_atr(), -0.06 / 0.12);
+    close(out.nearest_atr(|_, _| true), -0.06 / 0.12);
     // The ATR itself goes with the line, for a price that moves before the next scan.
     close(out.market_lines()[0].atr, 0.12);
 
     // Over some of the rows only: the hour line is the nearer one, and it is not asked about.
     let both = scan(&[row(0, TfId::H1), row(1, TfId::M5)], &bars, now);
     close(
-        both.nearest_atr_of(|line| line.row_ix == 1),
+        both.nearest_atr(|line, _| line.row_ix == 1),
         0.1 / (0.37 / 14.0),
     );
-    assert_eq!(both.nearest_atr_of(|_| false), None);
+    assert_eq!(both.nearest_atr(|_, _| false), None);
 }
 
 /// No ATR is `None`, not zero and not infinity, while the percentage is still there: fourteen hours
@@ -942,7 +947,7 @@ fn an_unknown_atr_is_no_distance() {
     for bars in [swinging(14), hourly(&[3.4; 20])] {
         let now = bars.last().map_or(0.0, |b| b.t_open_ms) + 5.0 * MIN_MS;
         let r = scan(&row, &bars, now);
-        assert_eq!(r.nearest_atr(), None);
+        assert_eq!(r.nearest_atr(|_, _| true), None);
         assert_eq!(r.market_lines()[0].distance_atr, None);
     }
 }
@@ -1088,4 +1093,68 @@ fn daily_candles_serve_a_base_without_a_whole_day() {
     let days = [day(0.0, 3.4), day(1.0, 3.4), day(2.0, 3.55)];
     let r = scan_with_native(&rows, &rows_5m, TfId::D1, &days, now);
     assert!(is_quiet(&r), "{r:?}");
+}
+
+/// A level row that drops a broken line at once still shows a breakout, and a false break, to a scan
+/// that looks for it, whatever events the row marks — and to no other scan.
+///
+/// By hand: hours at 3.4 with one spike to 3.6, a level held from below. Closing at 3.7 on the last
+/// hour breaks it out; closing there for an hour and back at 3.4 is the false break. Under `Remove`
+/// the level is gone in both.
+///
+/// Breakage: the stored policy read by the scan for an event, which then finds none on any market; or
+/// the kept lines leaking into the scan that looks for nothing.
+#[test]
+fn a_dropped_line_is_kept_for_the_event_looked_for() {
+    let row = ScanRow {
+        row_ix: 0,
+        params: DetectorParams::Swing(SwingParams {
+            lookback_bars: 10,
+            pivot_left: 3,
+            pivot_right: 3,
+            min_touches: 1,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        }),
+        tf: TfId::H1,
+        take: Take::default(),
+        marks: only(&[]),
+    };
+    let mut keeps_none = row;
+    if let DetectorParams::Swing(p) = &mut keeps_none.params {
+        p.broken = BrokenPolicy::Keep { bars: 0 };
+    }
+    let spike = [3.4, 3.4, 3.4, 3.4, 3.6, 3.4, 3.4, 3.4, 3.4, 3.7];
+    let mut back = spike.to_vec();
+    back.push(3.4);
+    for (closes, sought) in [
+        (spike.to_vec(), Sought::Breakout),
+        (back, Sought::FalseBreak),
+    ] {
+        let now = MONDAY_2024_01_01_MS + closes.len() as f64 * HOUR_MS;
+        let bars = hourly(&closes);
+        for row in [row, keeps_none] {
+            let found = scan(&[row.looking_for(sought)], &bars, now);
+            assert_eq!(rows_showing(&found, sought.event()), [0], "{sought:?}");
+        }
+        let plain = scan(&[row], &bars, now);
+        let at_level = |l: &MarketLine| (l.line.price - 3.6).abs() < 0.01;
+        assert!(!plain.market_lines().iter().any(at_level), "{sought:?}");
+    }
+}
+
+/// A row that keeps its broken lines longer is read as it is, and every row but a squeeze is
+/// one no squeeze can be found by.
+#[test]
+fn a_row_with_a_window_of_its_own_keeps_it() {
+    let own = BrokenPolicy::Keep { bars: 12 };
+    let mut row = round_row(0, TfId::H1, EventMarks::default());
+    assert_eq!(row.looking_for(Sought::Breakout), row);
+    assert!(row.can_show(Sought::FalseBreak) && !row.can_show(Sought::Squeeze));
+    row.params = DetectorParams::Swing(SwingParams {
+        broken: own,
+        ..SwingParams::default()
+    });
+    let looking = row.looking_for(Sought::FalseBreak);
+    assert_eq!(looking.params.broken_policy(), own);
 }

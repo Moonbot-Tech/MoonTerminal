@@ -2,7 +2,8 @@
 //! stands in place of an empty grid.
 
 use gpui::*;
-use moon_core::config::auto_figures::TfSource;
+use moon_chart::auto_figures::scan::Sought;
+use moon_core::config::auto_figures::{AutoFigurePreset, TfSource};
 use moon_core::util::fmt;
 use moon_ui::{
     MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput, MoonMenuItem,
@@ -12,11 +13,13 @@ use rust_i18n::t;
 
 use super::LevelView;
 use super::prefs::{
-    CellTf, Grid, MIN_VOLUMES, SortBy, store_exchange, store_grid, store_sort, store_timeframe,
+    CellTf, EVENTS, Grid, MIN_VOLUMES, SortBy, store_event, store_exchange, store_grid, store_sort,
+    store_timeframe,
 };
 use crate::chart_tabs::auto_figures_popup::{
     PICK_GLYPH, auto_figures_button, auto_figures_popup_host,
 };
+use crate::chartdx::auto_figures_sync::caption::event_key;
 use crate::design;
 use crate::panels::common::text_tooltip;
 use crate::panels::tf_source_label;
@@ -43,6 +46,14 @@ fn volume_text(volume: f64) -> String {
     match volume > 0.0 {
         true => format!("≥ ${}", fmt::short(volume, fmt::Form::Label)),
         false => t!("screener.level.any_volume").to_string(),
+    }
+}
+
+/// An entry of the "Event" list, in the words the lines are captioned with.
+fn event_text(event: Option<Sought>) -> String {
+    match event {
+        Some(event) => t!(event_key(event.event())).to_string(),
+        None => t!("screener.level.any_event").to_string(),
     }
 }
 
@@ -116,6 +127,16 @@ impl LevelView {
                 )
             })
             .collect();
+        let events = EVENTS
+            .into_iter()
+            .map(|event| -> Entry {
+                (
+                    event_text(event),
+                    event == prefs.event,
+                    Box::new(move |this, cx| this.choose(|levels| store_event(levels, event), cx)),
+                )
+            })
+            .collect();
         let volumes = MIN_VOLUMES
             .into_iter()
             .map(|volume| -> Entry {
@@ -183,6 +204,13 @@ impl LevelView {
                 cx,
             ))
             .child(self.choice(
+                "screener-level-event",
+                t!("screener.level.event").to_string(),
+                event_text(prefs.event),
+                events,
+                cx,
+            ))
+            .child(self.choice(
                 "screener-level-volume",
                 t!("screener.level.min_volume").to_string(),
                 volume_text(prefs.min_volume),
@@ -219,11 +247,16 @@ impl LevelView {
             .into_any_element()
     }
 
-    /// The line over the grid that says why its coins are not the ones near a level.
+    /// Whether any row of the list can find what coins are picked by now.
+    fn has_picking_row(&self) -> bool {
+        self.rows.values().any(|rows| rows.has_picking())
+    }
+
+    /// The line over the grid that says why its coins are not the ones near a level. Coins picked by
+    /// an event are not there at all then, and the empty grid says why ([`Self::nothing`]).
     pub(super) fn nothing_to_pick_by(&self, p: MoonPalette, cx: &Context<Self>) -> Option<Div> {
-        let idle =
-            self.prefs.sort == SortBy::Level && self.rows.values().all(|r| r.rows.is_empty());
-        idle.then(|| {
+        let by_level = self.prefs.sort == SortBy::Level && self.prefs.event.is_none();
+        (by_level && !self.has_picking_row()).then(|| {
             div()
                 .flex_none()
                 .w_full()
@@ -295,6 +328,26 @@ impl LevelView {
             t!("screener.level.no_exchanges")
         } else if waits {
             t!("screener.level.scanning")
+        } else if let Some(event) = self.prefs.event.filter(|_| self.ranking.has_offers()) {
+            let named = event_text(Some(event));
+            match event {
+                _ if self.has_picking_row() => match self.ranking.has_history() {
+                    true => t!("screener.level.event_nowhere", event = named),
+                    false => t!("screener.level.event_no_history", event = named),
+                },
+                // A row of its own kind, which is not among the shipped ones.
+                Sought::Squeeze => {
+                    let row = t!(AutoFigurePreset::Squeeze.locale_key());
+                    t!("screener.level.event_no_kind", row = row, mark = PICK_GLYPH)
+                }
+                Sought::Breakout | Sought::FalseBreak => {
+                    t!(
+                        "screener.level.event_no_rows",
+                        event = named,
+                        mark = PICK_GLYPH
+                    )
+                }
+            }
         } else {
             t!("screener.level.nothing")
         };

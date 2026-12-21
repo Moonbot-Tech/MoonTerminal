@@ -1,12 +1,14 @@
 //! Which line a coin stands on the grid for, and how it is told from the others.
 
 use moon_chart::auto_figures::events::EventSet;
-use moon_chart::auto_figures::scan::{MarketLine, ScanLine};
+use moon_chart::auto_figures::scan::{MarketLine, ScanLine, Sought};
 use moon_chart::auto_figures::{Found, FoundShape};
-use moon_core::config::auto_figures::{AutoFigureRow, CaptionShow, TfId};
+use moon_core::config::auto_figures::{
+    AutoEvent, AutoFigurePreset, AutoFigureRow, CaptionPart, CaptionShow, TfId,
+};
 use moon_core::config::{ChartTheme, WindowLayout};
 
-use super::{NearLevel, dress, nearest};
+use super::{NearLevel, dress, main_line};
 use crate::test_locale;
 
 /// A level at `price` of row `row_ix`, on a market at 100, its row's ATR being `atr`.
@@ -41,10 +43,10 @@ fn level(row_ix: usize, price: f64, atr: Option<f64>) -> MarketLine {
 #[test]
 fn the_nearest_line_is_the_one_the_grid_ranks_by() {
     let far_in_pct = [level(0, 100.5, Some(0.5)), level(1, 99.0, Some(2.0))];
-    assert_eq!(nearest(&far_in_pct), Some(1));
+    assert_eq!(main_line(&far_in_pct, None), Some(1));
     let no_atr = [level(0, 101.0, None), level(1, 99.5, None)];
-    assert_eq!(nearest(&no_atr), Some(1));
-    assert_eq!(nearest(&[]), None);
+    assert_eq!(main_line(&no_atr, None), Some(1));
+    assert_eq!(main_line(&[], None), None);
 }
 
 /// Percent and ATR are of one line, measured again from the price as it is now.
@@ -88,7 +90,7 @@ fn the_nearest_line_stands_out() {
     let row = cfg.rows.iter().position(on_hover).expect("one is shipped");
     cfg.opacity = 0.4;
     let lines = [level(row, 105.0, Some(1.0)), level(row, 99.0, Some(1.0))];
-    let dressed = dress(&lines, &cfg, &ChartTheme::default(), 10.0, None);
+    let dressed = dress(&lines, &cfg, None, &ChartTheme::default(), 10.0, None);
     assert_eq!(
         dressed.near.and_then(|near| near.price(100.0, 10.0)),
         Some(99.0)
@@ -109,6 +111,51 @@ fn the_nearest_line_stands_out() {
 fn a_line_without_its_row_is_not_drawn() {
     let cfg = WindowLayout::default().picking_figures();
     let gone = [level(7, 99.0, Some(1.0))];
-    let dressed = dress(&gone, &cfg, &ChartTheme::default(), 10.0, None);
+    let dressed = dress(&gone, &cfg, None, &ChartTheme::default(), 10.0, None);
     assert!(dressed.figures.is_empty());
+}
+
+/// A coin picked by an event stands on the grid for the line that shows it, however near another one
+/// is, and the caption says which event it is; once it is over, for the nearest line again. A row that
+/// writes events itself is left to its own words.
+///
+/// Breakage: the nearest line drawn heavier than the one the coin was picked for.
+#[test]
+fn a_coin_picked_by_an_event_stands_for_its_line() {
+    let _locale = test_locale::force("en");
+    let mut cfg = WindowLayout::default().picking_figures();
+    let mut lines = [level(0, 100.1, Some(1.0)), level(0, 98.0, Some(1.0))];
+    lines[1].events.insert(AutoEvent::Breakout);
+    lines[1].events.insert(AutoEvent::Approach);
+    let caption = |cfg: &_, event| {
+        let dressed = dress(&lines, cfg, event, &ChartTheme::default(), 10.0, None);
+        let level = dressed.near.and_then(|near| near.price(100.0, 10.0));
+        let text = dressed.figures[0].caption.clone().expect("captioned");
+        (level, text.to_string())
+    };
+    let (level, text) = caption(&cfg, Some(Sought::Breakout));
+    assert_eq!(level, Some(98.0));
+    assert!(text.starts_with("Breakout · "), "{text}");
+    for event in [None, Some(Sought::FalseBreak)] {
+        let (level, text) = caption(&cfg, event);
+        assert_eq!(level, Some(100.1));
+        assert!(!text.contains("reak"), "{text}");
+    }
+    cfg.rows[0].caption.parts.push(CaptionPart::Event);
+    let (_, text) = caption(&cfg, Some(Sought::Breakout));
+    assert!(text.ends_with("Approach, Breakout"), "{text}");
+
+    // The shipped squeeze row is named as its event is.
+    cfg.rows[0] = AutoFigurePreset::Squeeze.row();
+    lines[1].events.insert(AutoEvent::Squeeze);
+    let squeezed = dress(
+        &lines,
+        &cfg,
+        Some(Sought::Squeeze),
+        &ChartTheme::default(),
+        10.0,
+        None,
+    );
+    let text = squeezed.figures[0].caption.clone().expect("captioned");
+    assert_eq!(text.matches("Squeeze").count(), 1, "{text}");
 }

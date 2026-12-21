@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use moon_chart::auto_figures::rank::fill_cells;
+use moon_chart::auto_figures::scan::Sought;
 use moon_core::config::WindowLayout;
 use moon_core::config::auto_figures::{
     AutoFigureRow, AutoFiguresCfg, DetectorParams, RoundGrid, RoundLevelsParams, TfId, TfSource,
@@ -43,9 +44,12 @@ fn set(rows: Vec<AutoFigureRow>) -> AutoFiguresCfg {
     }
 }
 
-/// Every market trades 3.4 .. 3.6 up to `until_ms`; a market in `lost` cannot be read.
+/// Every market trades 3.4 .. 3.6 up to `until_ms`, closing at 3.45 before `crossed_ms` and at 3.55
+/// from then on; a market in `lost` cannot be read.
 struct Fake {
+    from_ms: i64,
     until_ms: i64,
+    crossed_ms: i64,
     lost: Option<&'static str>,
     reads: RefCell<Vec<(String, Vec<u32>)>>,
 }
@@ -53,7 +57,9 @@ struct Fake {
 impl Fake {
     fn until(until_ms: i64) -> Self {
         Self {
+            from_ms: 0,
             until_ms,
+            crossed_ms: i64::MAX,
             lost: None,
             reads: RefCell::default(),
         }
@@ -79,7 +85,7 @@ impl ScanSource for Fake {
         if self.lost == Some(market) {
             return None;
         }
-        let first = from_ms.div_euclid(M5) + 1;
+        let first = from_ms.max(self.from_ms).div_euclid(M5) + 1;
         Some(MarketRows {
             real: (first..self.until_ms / M5)
                 .map(|n| ChartCandle {
@@ -87,7 +93,10 @@ impl ScanSource for Fake {
                     open: 3.45,
                     high: 3.6,
                     low: 3.4,
-                    close: 3.45,
+                    close: match n * M5 < self.crossed_ms {
+                        true => 3.45,
+                        false => 3.55,
+                    },
                     volume: 1.0,
                     quote_volume: 1.0,
                 })
@@ -114,7 +123,11 @@ fn offers(markets: &[&str]) -> Vec<Offer> {
 }
 
 fn on(cfg: &AutoFiguresCfg, tfs: &[TfId]) -> Vec<TfRows> {
-    tfs.iter().map(|&tf| TfRows::new(cfg, tf)).collect()
+    looking_for(cfg, tfs, None)
+}
+
+fn looking_for(cfg: &AutoFiguresCfg, tfs: &[TfId], event: Option<Sought>) -> Vec<TfRows> {
+    tfs.iter().map(|&tf| TfRows::new(cfg, tf, event)).collect()
 }
 
 fn run(source: &Fake, markets: &[&str], sets: Vec<TfRows>, now_ms: i64) -> LevelScan {
@@ -219,7 +232,7 @@ fn no_figures_no_reads() {
 #[test]
 fn a_restyled_set_finds_the_same_lines() {
     let shipped = WindowLayout::default().picking_figures();
-    let rows = |cfg: &AutoFiguresCfg| TfRows::new(cfg, TfId::M15);
+    let rows = |cfg: &AutoFiguresCfg| TfRows::new(cfg, TfId::M15, None);
     let mut restyled = shipped.clone();
     restyled.opacity = 1.0;
     restyled.rows[0].style.thickness += 1.0;
@@ -239,7 +252,7 @@ fn ranked(source: &Fake, held: HashMap<MarketId, Near>) -> Ranking {
     let markets = ["AUSDT", "BUSDT", "CUSDT", "DUSDT"];
     let cfg = set(vec![round_row(TfSource::Auto)]);
     let scan = run_after(source, &markets, on(&cfg, &[TfId::M15]), held, T0);
-    Ranking::new(offers(&markets), scan.into_near(), SortBy::Level)
+    Ranking::new(offers(&markets), scan.into_near(), SortBy::Level, false)
 }
 
 /// The one market on screen, and whether `ranking` leaves it in the grid's one cell: it does while
@@ -295,4 +308,82 @@ fn a_scan_of_nothing_holds_nothing() {
     let cfg = set(vec![round_row(TfSource::Auto)]);
     let scan = run_after(&Fake::until(T0), &[], on(&cfg, &[TfId::H1]), held, T0);
     assert!(scan.into_near().is_empty());
+}
+
+/// Price closed over 3.5 for good fifteen minutes ago: a breakout on the fifteen-minute bar that just
+/// closed, already over on five minutes and not there yet on an hour. The coin is one of a breakout,
+/// shown on fifteen minutes, and not one of a false break — by a row that follows the cell and by one
+/// pinned to thirty minutes alike, which no cell shows: it goes to the next finer one a cell has.
+///
+/// Breakage: the event of a pinned row counted on every timeframe, or on none, so that the coin is
+/// shown where its line shows nothing.
+#[test]
+fn a_coin_is_shown_where_its_event_is() {
+    let now = T0 + 6 * M5;
+    let mut source = Fake::until(now);
+    source.crossed_ms = now - 3 * M5;
+    let tfs = [TfId::M5, TfId::M15, TfId::H1, TfId::H4];
+    let near_of = |tf: TfSource, event| {
+        let sets = looking_for(&set(vec![round_row(tf)]), &tfs, Some(event));
+        let scan = run(&source, &["AUSDT"], sets, now);
+        scan.into_near().into_values().next().expect("one market")
+    };
+    for tf in [TfSource::Auto, TfSource::Fixed(TfId::M30)] {
+        let near = near_of(tf, Sought::Breakout);
+        let on: Vec<TfId> = near
+            .by_tf
+            .iter()
+            .filter_map(|(tf, d)| d.map(|_| *tf))
+            .collect();
+        assert_eq!(on, [TfId::M15], "{tf:?}");
+        assert!(near.distance.is_some(), "{tf:?}");
+        let quiet = near_of(tf, Sought::FalseBreak);
+        assert_eq!((quiet.distance, quiet.judged), (None, true), "{tf:?}");
+    }
+}
+
+/// Four-hour levels need two weeks of bars. A coin with ten days of them is not one without a
+/// breakout but one nobody can tell about, and so is a coin whose cache stopped.
+#[test]
+fn a_coin_without_history_is_not_judged() {
+    let near_of = |tf, until_ms| {
+        let cfg = WindowLayout::default().picking_figures();
+        let sets = looking_for(&cfg, &[tf], Some(Sought::Breakout));
+        let mut source = Fake::until(until_ms);
+        source.from_ms = T0 - 10 * DAY;
+        let scan = run(&source, &["AUSDT"], sets, T0);
+        scan.into_near().into_values().next().expect("one market")
+    };
+    assert!(near_of(TfId::H1, T0).judged);
+    assert!(!near_of(TfId::H4, T0).judged);
+    assert!(!near_of(TfId::H1, T0 - DAY).judged);
+}
+
+/// A squeeze is looked for by squeeze rows alone, and there is none among these: no market is read
+/// for it. The page says so instead of "nothing right now".
+#[test]
+fn an_event_no_row_can_show_reads_nothing() {
+    let source = Fake::until(T0);
+    let cfg = set(vec![round_row(TfSource::Auto)]);
+    let sets = looking_for(&cfg, &[TfId::M5, TfId::H1], Some(Sought::Squeeze));
+    assert!(sets.iter().all(|set| !set.has_picking()));
+    assert!(
+        sets.iter().all(|set| set.rows.len() == 1),
+        "the cell draws them"
+    );
+    assert!(run(&source, &["AUSDT"], sets, T0).into_near().is_empty());
+    assert!(source.reads.borrow().is_empty());
+    let squeeze = AutoFigureRow::new(DetectorParams::Squeeze(Default::default()));
+    let sets = looking_for(&set(vec![squeeze]), &[TfId::M15], Some(Sought::Squeeze));
+    assert!(sets[0].has_picking());
+}
+
+/// Rows that look for another event are other rows, even when a scan by them finds the same lines —
+/// a list that already keeps its broken lines: the ranking and the cells are both told by them.
+#[test]
+fn rows_differ_by_the_event_they_look_for() {
+    let cfg = set(vec![round_row(TfSource::Auto)]);
+    let [any, broken] = [None, Some(Sought::Breakout)].map(|e| TfRows::new(&cfg, TfId::M15, e));
+    assert_eq!(any.rows, broken.rows);
+    assert_ne!(any, broken);
 }

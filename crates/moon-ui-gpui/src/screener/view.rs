@@ -96,8 +96,8 @@ const LISTED_CHOICES: [Listing; 4] = [
     Listing::Unknown,
 ];
 
-/// Smallest window height accepted by the Screener's native host. The smallest width is measured
-/// from the bottom bar instead ([`min_window_size`]).
+/// Smallest window height accepted by the Screener's native host. The smallest width is worked out
+/// from the bottom bar and the shipped columns instead ([`min_window_size`]).
 const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
 
 /// Design-unit horizontal inset of the bottom bar, on each side.

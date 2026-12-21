@@ -138,13 +138,17 @@ impl LevelCell {
             return;
         }
         self.shown = shown;
-        self.rows = rows;
+        let was = std::mem::replace(&mut self.rows, rows);
         self.loading = None;
         self.due_ms = 0;
         if !same {
             self.loaded = Loaded::default();
             self.near = None;
             self.moved = false;
+            self.redraw();
+        } else if was.event != self.rows.event {
+            // The coin may stand here for another of its lines now, and the lines read next may be
+            // the ones it has.
             self.redraw();
         }
         self.pulse(cx);
@@ -288,6 +292,7 @@ impl LevelCell {
         let dressed = dress(
             &self.loaded.lines,
             &style.figures,
+            self.rows.event,
             &style.theme,
             now_ms,
             self.loaded.tick,

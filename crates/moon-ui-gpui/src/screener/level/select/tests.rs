@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 
 use moon_chart::auto_figures::rank::fill_cells;
+use moon_chart::auto_figures::scan::Sought;
+use moon_core::config::WindowLayout;
 use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::market::ScreenerRow;
 
-use super::super::prefs::{CellTf, SortBy};
+use super::super::prefs::{CellTf, Grid, Prefs, SortBy};
 use super::{MarketId, Near, Offer, Ranking, most_volatile, to_scan};
 
 const BINANCE: ExchangeId = ExchangeId { code: 4, dex: 0 };
@@ -91,7 +93,7 @@ fn coins_without_a_known_level_follow_by_turnover() {
     let (a, b) = (offer(BINANCE, "AAA", 1e6), offer(BINANCE, "BBB", 2e6));
     let (c, d) = (offer(BINANCE, "CCC", 5e6), offer(BINANCE, "DDD", 9e6));
     let known = near(&[(&a, -0.4), (&b, 1.5)]);
-    let ranking = Ranking::new(vec![c, b, d, a], known, SortBy::Level);
+    let ranking = Ranking::new(vec![c, b, d, a], known, SortBy::Level, false);
     assert_eq!(
         markets(&ranking),
         ["AAAUSDT", "BBBUSDT", "DDDUSDT", "CCCUSDT"]
@@ -107,7 +109,7 @@ fn the_other_orders_read_no_level() {
     (wild.range_24h, wild.range_1h) = (40.0, 0.3);
     let known = near(&[(&wild, 0.0)]);
     let by = |sort| {
-        let ranking = Ranking::new(vec![calm.clone(), wild.clone()], known.clone(), sort);
+        let ranking = Ranking::new(vec![calm.clone(), wild.clone()], known.clone(), sort, false);
         ranking.order[0].market.market.clone()
     };
     assert_eq!(by(SortBy::Volume), "CALMUSDT");
@@ -124,7 +126,12 @@ fn a_coin_listed_twice_is_on_the_grid_once() {
     on_bybit.identity = "PEPE".into();
     let other = offer(BINANCE, "AAA", 1e6);
     let known = near(&[(&on_binance, 0.3), (&on_bybit, 0.2), (&other, 0.9)]);
-    let ranking = Ranking::new(vec![on_binance, on_bybit, other], known, SortBy::Level);
+    let ranking = Ranking::new(
+        vec![on_binance, on_bybit, other],
+        known,
+        SortBy::Level,
+        false,
+    );
     let cells = fill_cells(&ranking.order, &[], 3);
     let shown: Vec<_> = cells
         .into_iter()
@@ -148,12 +155,13 @@ fn the_timeframe_of_a_cell() {
                 (TfId::H1, Some(0.40)),
                 (TfId::H4, Some(3.0)),
             ],
+            judged: true,
             held: false,
         },
     )]);
     let unknown = offer(BINANCE, "BBB", 1e6);
     let ids = (coin.id.clone(), unknown.id.clone());
-    let ranking = Ranking::new(vec![coin, unknown], known, SortBy::Level);
+    let ranking = Ranking::new(vec![coin, unknown], known, SortBy::Level, false);
     assert_eq!(ranking.tf(&ids.0, CellTf::Auto, None), TfId::H1);
     assert_eq!(ranking.tf(&ids.0, CellTf::Auto, Some(TfId::M15)), TfId::M15);
     assert_eq!(ranking.tf(&ids.0, CellTf::Auto, Some(TfId::H4)), TfId::H1);
@@ -171,8 +179,15 @@ fn an_order_that_reads_no_level_scans_only_what_it_shows() {
     let offers: Vec<Offer> = (0..50)
         .map(|n| offer(BINANCE, &format!("C{n:02}"), f64::from(100 - n)))
         .collect();
+    let shipped = Prefs::saved(&WindowLayout::default());
+    let prefs = |sort, tf| Prefs {
+        sort,
+        tf,
+        grid: Grid::ALL[0],
+        ..shipped.clone()
+    };
     let scanned = |sort, tf, shown: &[MarketId]| -> Vec<String> {
-        to_scan(&offers, sort, tf, 4, shown)
+        to_scan(&offers, &prefs(sort, tf), shown)
             .into_iter()
             .map(|o| o.coin)
             .collect()
@@ -188,6 +203,46 @@ fn an_order_that_reads_no_level_scans_only_what_it_shows() {
             "C00", "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C30"
         ]
     );
+    // An event is looked for on every market, whatever the order.
+    let sought = Prefs {
+        event: Some(Sought::Breakout),
+        ..prefs(SortBy::Volume, fixed)
+    };
+    assert_eq!(to_scan(&offers, &sought, &[]).len(), 50);
+}
+
+/// With an event chosen only the coins that show it are ranked, in the order chosen; one whose event
+/// is over has no distance and gives its cell up although it is still the most traded. None showing
+/// it is an answer, not an exchange without markets.
+#[test]
+fn an_event_leaves_only_the_coins_that_show_it() {
+    let [a, b, c] = [("AAA", 9e6), ("BBB", 5e6), ("CCC", 1e6)].map(|(n, v)| offer(BINANCE, n, v));
+    let offers = vec![a.clone(), b.clone(), c.clone()];
+    let mut shown = near(&[(&b, 2.0), (&c, -0.5)]);
+    shown.insert(a.id.clone(), Near::default());
+    let by = |sort| Ranking::new(offers.clone(), shown.clone(), sort, true);
+    assert_eq!(markets(&by(SortBy::Volume)), ["BBBUSDT", "CCCUSDT"]);
+    assert_eq!(markets(&by(SortBy::Level)), ["CCCUSDT", "BBBUSDT"]);
+    let held = [Some((a.id.clone(), TfId::M15)), None, None, None];
+    let laid = by(SortBy::Volume);
+    let laid = laid.lay_out(&held, CellTf::Auto, 4);
+    let coins: Vec<_> = laid
+        .iter()
+        .flatten()
+        .map(|(o, _)| o.coin.as_str())
+        .collect();
+    assert_eq!(coins, ["BBB", "CCC"]);
+
+    let nowhere = Ranking::new(offers.clone(), HashMap::new(), SortBy::Level, true);
+    assert!(nowhere.order.is_empty() && nowhere.has_offers() && !nowhere.has_history());
+    let quiet = Near {
+        judged: true,
+        ..Near::default()
+    };
+    let quiet = HashMap::from([(a.id.clone(), quiet), (b.id.clone(), Near::default())]);
+    let nowhere = Ranking::new(offers, quiet, SortBy::Level, true);
+    assert!(nowhere.order.is_empty() && nowhere.has_history());
+    assert!(!Ranking::new(Vec::new(), HashMap::new(), SortBy::Level, true).has_offers());
 }
 
 /// The coins of `offers`, each once, in name order.
@@ -228,7 +283,7 @@ fn the_limit_takes_the_most_volatile_coins() {
     assert_eq!(coins(&pick(&offers, 3)), ["A", "B", "C"]);
 
     // Fewer coins than the grid has cells: the rest of it is empty, whatever the order.
-    let ranking = Ranking::new(pick(&offers, 2), HashMap::new(), SortBy::Volume);
+    let ranking = Ranking::new(pick(&offers, 2), HashMap::new(), SortBy::Volume, false);
     let laid = ranking.lay_out(&[], CellTf::Auto, 4);
     assert_eq!(laid.iter().filter(|cell| cell.is_some()).count(), 2);
     assert!(laid[2].is_none() && laid[3].is_none());
@@ -241,7 +296,7 @@ fn a_grid_that_starts_over_is_in_order() {
     let offers: Vec<Offer> = (0..6)
         .map(|n| offer(BINANCE, &format!("C{n}"), f64::from(100 - n)))
         .collect();
-    let ranking = Ranking::new(offers.clone(), HashMap::new(), SortBy::Volume);
+    let ranking = Ranking::new(offers.clone(), HashMap::new(), SortBy::Volume, false);
     let laid = |held: &[Option<(MarketId, TfId)>]| -> Vec<(String, TfId)> {
         let cells = ranking.lay_out(held, CellTf::Auto, 4);
         cells

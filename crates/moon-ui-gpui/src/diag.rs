@@ -478,7 +478,8 @@ diag_counters!(
     //     change of what it shows or of the connected exchanges, and one in five seconds while the
     //     exchanges offer nothing yet.
     //   * `level_scan_markets` — markets read and scanned for them, one per exchange and market
-    //     that passed the volume floor: none for a sort that reads no level on a fixed timeframe.
+    //     that passed the volume floor: none for a sort that reads no level on a fixed timeframe,
+    //     unless coins are picked by an event, which reads them all.
     //   * `level_scan_us` — microseconds of those slices on the background executor, the wait on
     //     the kline-cache worker included.
     //   * `level_cell_render` — cells that built their elements. One per cell and second at most

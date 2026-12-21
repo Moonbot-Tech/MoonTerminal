@@ -179,6 +179,9 @@ pub struct ScreenerLevels {
     pub timeframe: Option<String>,
     #[serde(deserialize_with = "de_lenient")]
     pub sort: Option<String>,
+    /// The event coins are picked by; `None` for coins with any line.
+    #[serde(deserialize_with = "de_lenient")]
+    pub event: Option<String>,
     /// The least 24-hour turnover, USD.
     #[serde(deserialize_with = "de_lenient")]
     pub min_volume: Option<f64>,

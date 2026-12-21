@@ -1,6 +1,7 @@
 //! What the Levels tab was told to show: its choices, the keys they are stored by, and the settings
 //! as one value the tab compares to know what a change asks of it.
 
+use moon_chart::auto_figures::scan::Sought;
 use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
@@ -85,6 +86,23 @@ impl SortBy {
     }
 }
 
+/// What the "Event" control offers, in its order; `None` is any coin, event or not.
+pub(super) const EVENTS: [Option<Sought>; 4] = [
+    None,
+    Some(Sought::Breakout),
+    Some(Sought::FalseBreak),
+    Some(Sought::Squeeze),
+];
+
+/// What the layout stores for an event.
+fn event_key(event: Sought) -> &'static str {
+    match event {
+        Sought::Breakout => "breakout",
+        Sought::FalseBreak => "false_break",
+        Sought::Squeeze => "squeeze",
+    }
+}
+
 /// How many charts the grid holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::screener) struct Grid {
@@ -154,6 +172,8 @@ pub(super) struct Prefs {
     pub(super) exchange: Option<String>,
     pub(super) tf: CellTf,
     pub(super) sort: SortBy,
+    /// Only the coins with a line that shows this now.
+    pub(super) event: Option<Sought>,
     /// Least 24-hour turnover, USD.
     pub(super) min_volume: f64,
     /// How many of the most volatile coins are chosen from, zero for all.
@@ -183,6 +203,10 @@ impl Prefs {
                 .into_iter()
                 .find(|sort| named(&saved.sort, &|key| key == sort.key()))
                 .unwrap_or_default(),
+            event: EVENTS
+                .into_iter()
+                .flatten()
+                .find(|event| named(&saved.event, &|key| key == event_key(*event))),
             min_volume: saved
                 .min_volume
                 .filter(|v| v.is_finite() && *v >= 0.0)
@@ -197,17 +221,28 @@ impl Prefs {
         }
     }
 
+    /// Whether the same coins, in whatever order, are on offer under `self` and under `next`. Under an
+    /// event any change may move them: the rows, the timeframe and the number of coins decide which
+    /// of them show it.
+    pub(super) fn offers_alike(&self, next: &Self) -> bool {
+        self.exchange == next.exchange
+            && self.min_volume == next.min_volume
+            && self.event.is_none()
+            && next.event.is_none()
+    }
+
     /// Whether a change from `self` to `next` moves which coins the grid shows, or on which
     /// timeframe — the changes a new ranking answers. The figures are not judged here: most edits of
     /// a set change how its lines look (`LevelView::adopt`).
     ///
     /// A larger grid does under Auto when the order reads no level: only the coins that had a place
-    /// were given a timeframe (`select::to_scan`).
+    /// were given a timeframe (`select::to_scan`). Under an event every coin was.
     pub(super) fn reranks(&self, next: &Self) -> bool {
-        let unread = next.sort != SortBy::Level && next.tf == CellTf::Auto;
+        let unread = next.sort != SortBy::Level && next.tf == CellTf::Auto && next.event.is_none();
         self.exchange != next.exchange
             || self.tf != next.tf
             || self.sort != next.sort
+            || self.event != next.event
             || self.min_volume != next.min_volume
             || self.most_volatile != next.most_volatile
             || (unread && self.grid.cells() < next.grid.cells())
@@ -225,6 +260,10 @@ pub(super) fn store_timeframe(levels: &mut ScreenerLevels, tf: CellTf) {
 
 pub(super) fn store_sort(levels: &mut ScreenerLevels, sort: SortBy) {
     levels.sort = Some(sort.key().to_string());
+}
+
+pub(super) fn store_event(levels: &mut ScreenerLevels, event: Option<Sought>) {
+    levels.event = event.map(|event| event_key(event).to_string());
 }
 
 pub(super) fn store_most_volatile(levels: &mut ScreenerLevels, coins: u32) {

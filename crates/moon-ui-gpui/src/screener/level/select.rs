@@ -13,7 +13,7 @@ use moon_core::feed::ExchangeId;
 use moon_core::market::{MarketLabel, ScreenerRow};
 use moon_core::session::CoreId;
 
-use super::prefs::{CellTf, SortBy};
+use super::prefs::{CellTf, Prefs, SortBy};
 
 /// One market of one exchange. Ordered, so equal ranks always come out the same way.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -111,13 +111,16 @@ impl Offer {
     }
 }
 
-/// What the scan of one market says about its levels.
+/// What the scan of one market says about its levels. Where coins are picked by an event, only the
+/// lines that show it count: a market without one has no distance.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Near {
     /// The distance to the nearest line of all, in ATRs.
     pub(super) distance: Option<f64>,
-    /// The nearest line of the rows that follow the cell, per timeframe judged.
+    /// Per timeframe judged, the nearest line that speaks for it (`TfRows::places`).
     pub(super) by_tf: Vec<(TfId, Option<f64>)>,
+    /// Whether the market had the history to look for lines in, up to now.
+    pub(super) judged: bool,
     /// Found by the ranking before this one, for a market that could not be read this time. It
     /// stands in for one failed read and goes no further.
     pub(super) held: bool,
@@ -141,7 +144,16 @@ impl Ranking {
     /// A market whose level is not known comes after every one whose is, the most traded first —
     /// four-hour levels need two weeks of history, and a fresh installation has none for any coin:
     /// its grid shows the largest ones while their history is on its way.
-    pub(super) fn new(mut offers: Vec<Offer>, near: HashMap<MarketId, Near>, sort: SortBy) -> Self {
+    ///
+    /// Args:
+    ///     by_event: Coins are picked by an event, which `near` was scanned for: a market without a
+    ///         distance shows none and is not ranked at all.
+    pub(super) fn new(
+        mut offers: Vec<Offer>,
+        near: HashMap<MarketId, Near>,
+        sort: SortBy,
+        by_event: bool,
+    ) -> Self {
         offers.sort_by(|a, b| {
             let by = |o: &Offer| o.weight(sort).unwrap_or(o.volume);
             by(b).total_cmp(&by(a)).then_with(|| a.id.cmp(&b.id))
@@ -151,7 +163,11 @@ impl Ranking {
             coin: offer.identity.clone(),
             distance_atr: near.get(&offer.id).and_then(|n| n.distance),
         };
-        let mut order: Vec<_> = offers.iter().map(candidate).collect();
+        let mut order: Vec<_> = offers
+            .iter()
+            .map(candidate)
+            .filter(|c| !by_event || c.distance_atr.is_some())
+            .collect();
         if sort == SortBy::Level {
             let (mut known, unknown): (Vec<_>, Vec<_>) =
                 order.into_iter().partition(|c| c.distance_atr.is_some());
@@ -189,6 +205,17 @@ impl Ranking {
 
     pub(super) fn offer(&self, id: &MarketId) -> Option<&Offer> {
         self.offers.get(id)
+    }
+
+    /// Whether any market was there to choose from. An empty order with some is an event that has
+    /// happened nowhere.
+    pub(super) fn has_offers(&self) -> bool {
+        !self.offers.is_empty()
+    }
+
+    /// Whether any market had the history to be judged by.
+    pub(super) fn has_history(&self) -> bool {
+        self.near.values().any(|near| near.judged)
     }
 
     /// What each of `cells` cells shows, and on which timeframe.
@@ -265,23 +292,18 @@ pub(super) fn most_volatile(mut offers: Vec<Offer>, coins: usize) -> Vec<Offer> 
     offers
 }
 
-/// The offers whose levels have to be read before they are ranked by `sort` and shown on `tf`: all
-/// of them for the order by level; for another order only those that can end up on a grid of `cells`
-/// — `shown` are there now — and only when a timeframe has to be found for each.
-pub(super) fn to_scan(
-    offers: &[Offer],
-    sort: SortBy,
-    tf: CellTf,
-    cells: usize,
-    shown: &[MarketId],
-) -> Vec<Offer> {
-    if sort == SortBy::Level {
+/// The offers whose levels have to be read before they are ranked and shown as `prefs` say: all of
+/// them for the order by level and where coins are picked by an event; otherwise only those that can
+/// end up on the grid — `shown` are there now — and only when a timeframe has to be found for each.
+pub(super) fn to_scan(offers: &[Offer], prefs: &Prefs, shown: &[MarketId]) -> Vec<Offer> {
+    if prefs.sort == SortBy::Level || prefs.event.is_some() {
         return offers.to_vec();
     }
-    if tf != CellTf::Auto {
+    if prefs.tf != CellTf::Auto {
         return Vec::new();
     }
-    let ranking = Ranking::new(offers.to_vec(), HashMap::new(), sort);
+    let cells = prefs.grid.cells();
+    let ranking = Ranking::new(offers.to_vec(), HashMap::new(), prefs.sort, false);
     // Two places per cell: a coin on two exchanges takes two of them and one cell.
     let ahead = ranking.order.iter().take(2 * cells).map(|c| &c.market);
     let mut seen = HashSet::new();

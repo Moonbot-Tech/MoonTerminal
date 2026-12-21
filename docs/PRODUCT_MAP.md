@@ -163,8 +163,7 @@ right-click menu pins it as a figure, hides it or opens its row; an eye in
 the chart's captions shows or hides the auto figures on that coin until the coin changes; on by default on Main, shipped
 switched off on the other kinds; Main's list is one for the chart and the Screener, each row with two
 marks — on the chart, and the coins in the Screener's Levels tab picked by it —, and the same popup
-opens from both, with an opacity of each place's own; the master switch is the chart's alone; the Screener also scans every
-market with the rows of Main's chart on a button press and filters by the event found), liquidation count, news marks (gems by
+opens from both, with an opacity of each place's own; the master switch is the chart's alone), liquidation count, news marks (gems by
 tags, Ctrl-hover card), own-trade markers, chart stacks/columns,
 detach into separate windows, chart screenshot to the clipboard (with the header baked in), favourite
 coins and a temporary coin ban (as in MB), coin search with tabs, where a coin is blacklisted
@@ -263,7 +262,10 @@ nearest to a level: every market of the connected exchanges, or of one, over a m
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
 figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
 coin is there, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are all of them or
-the N most volatile over 24 hours, a coin once however many
+the N most volatile over 24 hours, or only those with a line that shows a chosen event now — a
+breakout, a false break, a squeeze — on the timeframe the event is on, its line emphasised and named
+in the cell, the coin gone from the grid once the event is over, and an empty grid saying why; a coin
+once however many
 exchanges list it, a chart keeping its cell while the coin still ranks close, the whole grid laid out
 anew in the ranking's order once a filter, the order, the timeframe, the grid or what coins are
 picked by is changed; timeframe Auto (each

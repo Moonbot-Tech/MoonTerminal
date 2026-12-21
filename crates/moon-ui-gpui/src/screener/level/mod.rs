@@ -20,6 +20,13 @@
 //! it starts over: the coins are laid out in their order from the first cell, in their first zoom.
 //! What stood there stays on screen until the ranking he asked for is in.
 //!
+//! # Coins picked by an event
+//!
+//! With an event chosen ([`Prefs::event`]) only the coins with a line that shows it are ranked, by the
+//! distance to that line, and a coin whose event is over leaves its cell with the next ranking. The
+//! ranking and the cells look for it by the same rows ([`scan::TfRows`]), so a cell draws the line its
+//! coin was picked for, whatever the stored rows do with a broken line.
+//!
 //! # What repaints
 //!
 //! A cell repaints for its own change only. The page repaints when its controls, its exchanges or
@@ -74,7 +81,7 @@ use source::CacheSource;
 const PULSE: Duration = Duration::from_secs(1);
 /// From the end of one ranking to the start of the next, ms.
 const RANK_EVERY_MS: i64 = 60_000;
-/// The same after a ranking that had nothing to offer: the cores are still connecting.
+/// The same after a ranking that had no market to choose from: the cores are still connecting.
 const RANK_AGAIN_MS: i64 = 5_000;
 /// From the last keystroke in a box of the row to its number taking effect.
 const TYPING_PAUSE: Duration = Duration::from_millis(700);
@@ -122,8 +129,8 @@ pub(super) struct LevelView {
     /// The cells, row by row; as many as `grid` holds once there is something to show.
     cells: Vec<Entity<LevelCell>>,
     ranking: Ranking,
-    /// Whether a ranking has answered the exchanges and the volume floor chosen now: until one has,
-    /// an empty grid is being worked on, not empty.
+    /// Whether a ranking has answered what decides that a coin is on the grid at all, as it is chosen
+    /// now: until one has, an empty grid is being worked on, not empty.
     ranked: bool,
     /// `(scanned, total)` of the ranking being worked on.
     progress: Option<(usize, usize)>,
@@ -230,10 +237,7 @@ impl LevelView {
         let chosen: Vec<Exchange> = self.chosen().cloned().collect();
         let source = self.source(cx);
         let prefs = self.prefs.clone();
-        let sort = prefs.sort;
-        // The chosen size, not what the window has room for now: a window made larger shows the rest
-        // at once, each on a timeframe that was found for it.
-        let cells = self.prefs.grid.cells();
+        let (sort, by_event) = (prefs.sort, prefs.event.is_some());
         let shown: Vec<MarketId> = self
             .cells
             .iter()
@@ -246,12 +250,14 @@ impl LevelView {
                 .background_spawn(async move {
                     let (offers, listed) = offers_of(&source, &chosen, prefs.min_volume);
                     let offers = most_volatile(offers, prefs.most_volatile);
-                    let wanted = to_scan(&offers, prefs.sort, prefs.tf, cells, &shown);
+                    // For the chosen grid, not for what the window has room for now: a window made
+                    // larger shows the rest at once, each on a timeframe that was found for it.
+                    let wanted = to_scan(&offers, &prefs, &shown);
                     let sets = prefs
                         .tf
                         .judged()
                         .iter()
-                        .map(|&tf| TfRows::new(&prefs.figures, tf))
+                        .map(|&tf| TfRows::new(&prefs.figures, tf, prefs.event))
                         .collect();
                     let now_ms = moon_core::util::time::now_unix_ms_i64();
                     let scan = LevelScan::new(wanted, sets, held, now_ms);
@@ -273,7 +279,9 @@ impl LevelView {
             }
             crate::diag::bump(&crate::diag::LEVEL_SCAN);
             let mut ranking = cx
-                .background_spawn(async move { Ranking::new(offers, scan.into_near(), sort) })
+                .background_spawn(
+                    async move { Ranking::new(offers, scan.into_near(), sort, by_event) },
+                )
                 .await;
             ranking.listed = listed;
             let _ = this.update(cx, |this, cx| this.take_ranking(ranking, cx));
@@ -305,9 +313,15 @@ impl LevelView {
         let empty = ranking.order.is_empty();
         // Over a listing that has not arrived it is still the first one.
         let listed = ranking.listed;
-        let looks_other = self.ranked != listed || empty != self.ranking.order.is_empty();
+        // An empty grid says why, and one empty ranking may have another reason than the last.
+        let looks_other = empty || self.ranked != listed || self.ranking.order.is_empty();
+        // An event that has happened nowhere is an answer, and is asked again in its turn: the whole
+        // market would otherwise be scanned every few seconds.
         self.rank_due_ms = moon_core::util::time::now_unix_ms_i64()
-            + if empty { RANK_AGAIN_MS } else { RANK_EVERY_MS };
+            + match ranking.has_offers() {
+                true => RANK_EVERY_MS,
+                false => RANK_AGAIN_MS,
+            };
         self.rank_task = None;
         self.progress = None;
         // A core that reconnects has no listing for a moment: the coins stay, zooms and all.
@@ -377,7 +391,7 @@ impl LevelView {
     fn rows_on(&self, tf: TfId) -> Arc<TfRows> {
         match self.rows.get(&tf) {
             Some(rows) => rows.clone(),
-            None => Arc::new(TfRows::new(&self.prefs.figures, tf)),
+            None => Arc::new(TfRows::new(&self.prefs.figures, tf, self.prefs.event)),
         }
     }
 
@@ -434,7 +448,8 @@ impl LevelView {
             return;
         }
         let was = std::mem::replace(&mut self.prefs, next);
-        // Only what the detectors read: a line drawn in another colour is found just the same.
+        // Only what the detectors read and the event looked for: a line drawn in another colour is
+        // found just the same.
         let mut figures = false;
         for (tf, rows) in rows_of(&self.prefs) {
             if self.rows.get(&tf).is_none_or(|held| *held != rows) {
@@ -453,8 +468,7 @@ impl LevelView {
         self.lay_out_anew |= was.grid != self.prefs.grid;
         if figures || was.reranks(&self.prefs) {
             self.start_over = true;
-            self.ranked &=
-                was.exchange == self.prefs.exchange && was.min_volume == self.prefs.min_volume;
+            self.ranked &= was.offers_alike(&self.prefs);
             self.rank_task = None;
             self.rank(cx);
         }
@@ -522,7 +536,7 @@ fn fitting(grid: Grid, window: &Window, cx: &App) -> Grid {
 fn rows_of(prefs: &Prefs) -> HashMap<TfId, Arc<TfRows>> {
     prefs::TIMEFRAMES
         .into_iter()
-        .map(|tf| (tf, Arc::new(TfRows::new(&prefs.figures, tf))))
+        .map(|tf| (tf, Arc::new(TfRows::new(&prefs.figures, tf, prefs.event))))
         .collect()
 }
 

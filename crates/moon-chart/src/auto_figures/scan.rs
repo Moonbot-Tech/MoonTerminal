@@ -67,6 +67,13 @@
 //! [`ScanResult::nearest_atr`] ([`super::rank`]). Both are read out of the scratch on request: a
 //! caller that does not ask computes and keeps nothing more.
 //!
+//! # Looking for an event
+//!
+//! A caller that picks markets by an event ([`Sought`]) scans with [`ScanRow::looking_for`] and reads
+//! the lines that show it. A row that drops a line on the first close beyond it can show neither a
+//! breakout nor a false break, so for those two it is scanned as if it kept the line for the few bars
+//! the event layer reads; the row itself, and every scan that looks for nothing, stays as it was.
+//!
 //! # Cost
 //!
 //! One market is O(rows × (resample of the input + the row's detector)), plus O(K²) for the twin
@@ -78,13 +85,14 @@
 //! row, and the twin pass's selections.
 
 use moon_core::config::auto_figures::{
-    ATR_PERIOD, AutoEvent, AutoFigureRow, DetectorParams, EventMarks, Take, TfId, TfSource,
+    ATR_PERIOD, AutoEvent, AutoFigureRow, BrokenPolicy, DetectorParams, EventMarks, Take, TfId,
+    TfSource,
 };
 use moon_core::market::candles::{BasePart, ChartCandle, bucket_open_ms, merge_bases};
 use moon_core::market::kline_cache::KIND_5M_MS;
 
 use super::confluence::{PlacedLine, confluence};
-use super::events::{EventSet, bars_read, line_events};
+use super::events::{EventSet, bars_read, false_break_window, line_events};
 use super::history::history_full;
 use super::twins::{RowPick, TwinRow, select_rows};
 use super::{DetectCtx, Found, atr, bar_ok, detect, price_of, resample_5m, take, with_ring_rows};
@@ -109,6 +117,26 @@ pub const LAG_CAP_MS: i64 = 5 * 60_000;
 /// Fifteen minutes is three bars: a live recorder's newest row closed at most five minutes ago plus
 /// its write delay, and an illiquid market can miss a row or two, but not an hour of them.
 pub const STALE_CACHE_MS: i64 = 15 * 60_000;
+
+/// An event markets can be picked by. It is over when the next bar of its timeframe closes, or, for a
+/// squeeze, when a bar closes with the line no longer pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sought {
+    Breakout,
+    FalseBreak,
+    Squeeze,
+}
+
+impl Sought {
+    /// The event as the lines show it.
+    pub fn event(self) -> AutoEvent {
+        match self {
+            Self::Breakout => AutoEvent::Breakout,
+            Self::FalseBreak => AutoEvent::FalseBreak,
+            Self::Squeeze => AutoEvent::Squeeze,
+        }
+    }
+}
 
 /// What the scan needs from one row of the auto-figure set, with its timeframe already resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +190,44 @@ impl ScanRow {
             .enumerate()
             .filter_map(|(ix, row)| Self::from_row_on(ix, row, auto))
             .collect()
+    }
+
+    /// Whether a line of this row can show `sought` at all: a squeeze is a figure of its own kind,
+    /// any line can be broken.
+    pub fn can_show(&self, sought: Sought) -> bool {
+        match sought {
+            Sought::Breakout | Sought::FalseBreak => true,
+            Sought::Squeeze => matches!(self.params, DetectorParams::Squeeze(_)),
+        }
+    }
+
+    /// The row as a scan that looks for `sought` reads it (module doc): the event is marked whatever
+    /// the row's own marks say — they choose what is written on its lines — and for the two events of
+    /// a broken line, a row that gives a return no time keeps its lines for the default few bars.
+    pub fn looking_for(mut self, sought: Sought) -> Self {
+        match sought {
+            Sought::Breakout => self.marks.breakout = true,
+            Sought::FalseBreak => self.marks.false_break = true,
+            Sought::Squeeze => {
+                self.marks.squeeze = true;
+                return self;
+            }
+        }
+        let policy = match &mut self.params {
+            DetectorParams::Swing(p) => &mut p.broken,
+            DetectorParams::Trend(p) => &mut p.broken,
+            DetectorParams::Squeeze(p) => &mut p.level.broken,
+            DetectorParams::Formation(p) => &mut p.broken,
+            // Lines a break never drops.
+            DetectorParams::PeriodExtreme(_)
+            | DetectorParams::VolumeProfile(_)
+            | DetectorParams::PeriodLevel(_)
+            | DetectorParams::RoundLevels(_) => return self,
+        };
+        if false_break_window(*policy) == 0 {
+            *policy = BrokenPolicy::default();
+        }
+        self
     }
 }
 
@@ -271,6 +337,13 @@ struct RowRun {
 }
 
 impl ScanResult {
+    /// The rows that had the history they need ([`history_full`]), as indices into the ones handed to
+    /// [`scan_market`]. No line of any other row says that there was nothing to look at, not that
+    /// nothing was found.
+    pub fn rows_run(&self) -> impl Iterator<Item = usize> + '_ {
+        self.scratch.runs.iter().map(|run| run.row)
+    }
+
     /// Every line the latest [`scan_market`] kept, whole, in row order and each row's own order: the
     /// ones a chart of the market draws.
     ///
@@ -293,22 +366,21 @@ impl ScanResult {
     }
 
     /// The distance to the kept line nearest in ATRs, each line measured by the ATR of its own row's
-    /// timeframe, signed like its percentage; `None` when no line was kept or none has an ATR
+    /// timeframe, signed like its percentage; `None` when no line counts or none has an ATR
     /// ([`MarketLine::distance_atr`]). What a grid of markets is ordered by ([`super::rank`]).
     ///
     /// Not always the line nearest in percent: a 4-hour line 1 % away can be half a bar's move, and a
     /// 15-minute one 0.9 % away five of them.
-    pub fn nearest_atr(&self) -> Option<f64> {
-        self.nearest_atr_of(|_| true)
-    }
-
-    /// [`Self::nearest_atr`] over the kept lines `counts` admits only — those of the rows that
-    /// follow a cell's timeframe, when the question is which timeframe to show.
-    pub fn nearest_atr_of(&self, counts: impl Fn(&ScanLine) -> bool) -> Option<f64> {
+    ///
+    /// Args:
+    ///     counts: Which lines are asked about, by the line and the events it shows: those of the rows
+    ///         that follow a cell's timeframe, when the question is which timeframe to show, or those
+    ///         with the event markets are picked by.
+    pub fn nearest_atr(&self, counts: impl Fn(&ScanLine, EventSet) -> bool) -> Option<f64> {
         self.scratch
             .kept
             .iter()
-            .filter(|k| counts(&k.line))
+            .filter(|k| counts(&k.line, k.events))
             .filter_map(|k| self.distance_atr(k))
             .min_by(|a, b| a.abs().total_cmp(&b.abs()))
     }

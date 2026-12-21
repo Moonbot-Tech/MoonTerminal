@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use moon_chart::auto_figures::scan::{ScanResult, Sought};
 use moon_core::config::auto_figures::TfId;
 use moon_core::config::{ChartTheme, WindowLayout};
 use moon_core::feed::ExchangeId;
@@ -36,7 +37,12 @@ fn shown(market: &str, tf: TfId) -> Shown {
 }
 
 fn rows(tf: TfId) -> Arc<TfRows> {
-    Arc::new(TfRows::new(&WindowLayout::default().picking_figures(), tf))
+    looking_for(tf, None)
+}
+
+fn looking_for(tf: TfId, event: Option<Sought>) -> Arc<TfRows> {
+    let figures = WindowLayout::default().picking_figures();
+    Arc::new(TfRows::new(&figures, tf, event))
 }
 
 /// `n` five-minute bars read at the end of the last one.
@@ -259,4 +265,49 @@ fn the_distance_is_printed_without_a_sign() {
     );
     assert_eq!(distance_text((0.0, None)).as_deref(), Some("0.00%"));
     assert_eq!(distance_text((f64::NAN, None)), None);
+}
+
+/// Another event is asked for and the coin keeps its cell: the line it stands there for is told by
+/// the new event at once. The lines read next may be the ones it has — its rows kept broken lines
+/// before — and a read that brings nothing new draws nothing.
+#[gpui::test]
+fn another_event_is_another_line_at_once(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let cx = cx.add_empty_window();
+    let (cell, _, _) = cell(cx);
+    // Bars at 100.5 under two spikes, then one that closes above the lower and near the higher.
+    let mut read = loaded(201);
+    let mut real: Vec<ChartCandle> = read.bars.bars.to_vec();
+    (real[150].high, real[170].high) = (105.0, 106.2);
+    (real[200].close, real[200].high) = (106.0, 106.1);
+    let rows = MarketRows {
+        real,
+        ..MarketRows::default()
+    };
+    let now_ms = T0 + 201 * M5;
+    let mut result = ScanResult::default();
+    looking_for(TfId::M5, Some(Sought::Breakout)).scan(
+        &rows,
+        now_ms,
+        Some(106.0),
+        None,
+        &mut result,
+    );
+    read.lines = result.market_lines();
+    read.price = Some(106.0);
+    let broken = |l: &moon_chart::auto_figures::scan::MarketLine| {
+        l.events
+            .contains(moon_core::config::auto_figures::AutoEvent::Breakout)
+    };
+    assert!(read.lines.iter().any(broken), "{:?}", read.lines);
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            cell.take(Some(read), T0, cx);
+            let stands_for = |cell: &LevelCell| cell.near.and_then(|n| n.price(106.0, 0.0));
+            assert_eq!(stands_for(cell).map(|p| p.round()), Some(106.0));
+            let rows = looking_for(TfId::M5, Some(Sought::Breakout));
+            cell.show(Some(shown("SOL", TfId::M5)), rows, cx);
+            assert_eq!(stands_for(cell), Some(105.0));
+        });
+    });
 }
