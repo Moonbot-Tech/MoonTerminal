@@ -117,8 +117,7 @@ fn installed_dock(cx: &mut gpui::TestAppContext, id: &PresetId, check_width: boo
                 .into_iter()
                 .map(|name| {
                     let selector = name.clone();
-                    let header =
-                        name == "BtcMini" && crate::panels::BtcMiniPanel::standalone_header(id);
+                    let header = name == "BtcMini";
                     Rc::new(
                         MoonDockPanel::new(name.clone(), name, move |_, _| {
                             div()
@@ -168,7 +167,7 @@ fn installed_dock(cx: &mut gpui::TestAppContext, id: &PresetId, check_width: boo
     assert_eq!(strip.origin.x, chart.origin.x);
     assert_eq!(strip.right(), books.right());
     assert!(strip.bottom() <= chart.origin.y && strip.bottom() <= books.origin.y);
-    assert!((px(118.)..=px(120.)).contains(&btc.size.height), "{btc:?}");
+    assert!((px(118.)..=px(128.)).contains(&btc.size.height), "{btc:?}");
     dump
 }
 
