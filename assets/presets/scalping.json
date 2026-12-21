@@ -32,9 +32,10 @@
                 [
                   {
                     "kind": "panel",
-                    "name": "ExchangeBooks"
+                    "name": "ExchangeBooks",
+                    "fixed_px": 398
                   },
-                  0.328125
+                  0
                 ]
               ]
             },

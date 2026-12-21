@@ -1219,7 +1219,7 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
     let chart = split(&rows[1].0, Axis::Horizontal);
     assert_eq!(chart.len(), 2);
     assert_eq!(chart[0].0, panel("ChartTabs"));
-    assert_eq!(chart[1].0, panel("ExchangeBooks"));
+    assert_eq!(chart[1].0, PresetNode::Panel { name: "ExchangeBooks".into(), fixed_px: Some(398.), bare: false });
     assert_eq!(rows[0].1, Some(0.0));
     assert_eq!(
         rows[0].0,

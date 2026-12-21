@@ -109,7 +109,7 @@ fn row_height(cx: &App) -> f32 {
     design::ui_value(cx, ROW_H).round().max(1.)
 }
 
-/// Poll the tracked strip, which shares the price rail's height even in a split dock.
+/// Poll the venue strip after the header has taken its space.
 pub(super) fn half_rows(scroll: &ScrollHandle, cx: &App) -> i64 {
     half_rows_for_height(scroll.bounds().size.height, cx)
 }
@@ -127,7 +127,7 @@ pub(super) fn half_rows_for_height(height: Pixels, cx: &App) -> i64 {
     ((rows - 1.0) * 0.5).ceil().max(1.0) as i64
 }
 
-/// The price rail and every book have identical two-line header and row geometry.
+/// All venues share the same two-line header and row geometry.
 fn header(cx: &App) -> Div {
     v_flex()
         .w_full()
@@ -177,7 +177,7 @@ fn rows() -> Div {
         .overflow_hidden()
 }
 
-/// Align both the rail and the exchange columns to the very same clipped plot.
+/// Align the exchange columns to the very same clipped plot.
 fn plot(grid: Option<Grid>) -> Div {
     rows()
         .relative()
@@ -216,68 +216,41 @@ fn cell(cx: &App) -> Div {
         .overflow_hidden()
 }
 
-/// Measure every displayed price at its actual precision and include both header lines.
-fn prices(model: &BooksViewModel, cx: &App) -> Div {
-    let p = MoonPalette::active(cx);
-    let subtitle = t!("exchange_books.order", size = order_size(model.size)).to_string();
-    let mut width = design::mono_caption_text_width(cx, &model.pair, 600.0).max(
-        design::ui_text_width_zoomed(cx, &subtitle, design::BODY_TEXT + DETAIL_STEP, 400.0, false),
-    ) + design::ui_value(cx, HEADER_PAD * 2.0);
-    let mut body = plot(model.grid);
-    if let Some(grid) = model.grid {
-        let decimals = tick_decimals(grid.tick);
-        for bucket in grid.rows().rev() {
-            let row = bucket * grid.step;
-            let price = format!("{:.decimals$}", row as f64 * grid.tick);
-            width = width.max(
-                design::ui_text_width_zoomed(
-                    cx,
-                    &price,
-                    design::BODY_TEXT + VALUE_STEP,
-                    400.0,
-                    true,
-                ) + design::ui_value(cx, ROW_PAD * 2.0),
-            );
-            body = body.child(
-                place(cell(cx), grid, row)
-                    .debug_selector(|| format!("books-price-{row}"))
-                    .child(
-                        div()
-                            .flex_none()
-                            .debug_selector(|| format!("books-price-text-{row}"))
-                            .child(price),
-                    ),
-            );
-        }
+/// Keep market identity and size above all venues, outside the horizontal scroll area.
+pub(super) fn market_header(model: &BooksViewModel, cx: &App) -> Div {
+    let order = t!("exchange_books.order", size = order_size(model.size)).to_string();
+    h_flex()
+        .debug_selector(|| "books-market".into())
+        .w_full().flex_none().min_w_0()
+        .items_center().justify_between().flex_wrap()
+        .px(design::ui_px(cx, HEADER_PAD))
+        .bg(rgb(MoonPalette::active(cx).head_row))
+        .text_color(rgb(MoonPalette::active(cx).text))
+        .child(div().debug_selector(|| "books-pair".into()).id("books-pair")
+            .max_w_full().truncate().font_family(design::mono()).font_weight(FontWeight::SEMIBOLD)
+            .text_size(design::t_caption(cx)).line_height(design::micro_control_h(cx))
+            .tooltip(crate::panels::common::text_tooltip_value(model.pair.clone()))
+            .child(model.pair.clone()))
+        .child(div().debug_selector(|| "books-order-size".into()).id("books-order-size")
+            .max_w_full().truncate().font_family(design::ui_font())
+            .text_size(design::t_body_step_px(cx, DETAIL_STEP)).line_height(design::micro_control_h(cx))
+            .tooltip(text_tooltip(order.clone())).child(order))
+}
+
+/// The tooltip and click binding use the same native tick even on an empty spread row.
+pub(super) fn row_price(grid: Grid, ticks: i64) -> String {
+    let decimals = tick_decimals(grid.tick);
+    format!("{:.decimals$}", ticks as f64 * grid.tick)
+}
+
+/// The neighboring chart already supplies prices for aligned rows.
+fn price_on_hover(line: Div, grid: Grid, ticks: i64, core: CoreId) -> AnyElement {
+    if grid.band.is_some() {
+        return line.into_any_element();
     }
-    v_flex()
-        .debug_selector(|| "books-prices".into())
-        .h_full()
-        .min_w_0()
-        .flex_shrink_1()
-        .overflow_hidden()
-        .w(px(width.ceil() + 2.0))
-        .bg(rgb(p.head_row))
-        .border_r_1()
-        .border_color(rgb(p.border))
-        .child(
-            header(cx)
-                .debug_selector(|| "books-price-header".into())
-                .child(
-                    title(model.pair.clone(), cx)
-                        .font_family(design::mono())
-                        .debug_selector(|| "books-pair".into()),
-                )
-                .child(
-                    detail(cx).child(
-                        div()
-                            .flex_none()
-                            .debug_selector(|| "books-order-size".into())
-                            .child(subtitle),
-                    ),
-                ),
-        )
-        .child(body)
+    line.id(SharedString::from(format!("book-price-{core}-{ticks}")))
+        .tooltip(crate::panels::common::text_tooltip_value(row_price(grid, ticks)))
+        .into_any_element()
 }
 
 /// Reserve a usable core control beside the exact override. Measuring the amount even during
@@ -650,12 +623,13 @@ fn book(
             } else {
                 body.children(column.rows.iter().map(|row| {
                     let press = press.clone();
-                    cell(cx).when_some(column.bind(row), |line, binding| {
+                    let line = cell(cx).debug_selector(|| format!("books-depth-row-{core}-{}", row.price_ticks)).when_some(column.bind(row), |line, binding| {
                         line.cursor_pointer()
                             .on_any_mouse_down(move |event, window, cx| {
                                 press(&binding, event, window, cx)
                             })
-                    })
+                    });
+                    price_on_hover(line, grid, row.price_ticks, core)
                 }))
             }
         } else {
@@ -669,7 +643,7 @@ fn book(
                     press.clone(),
                     cx,
                 );
-                place(line, grid, row.price_ticks)
+                price_on_hover(place(line, grid, row.price_ticks), grid, row.price_ticks, core)
             }))
         }
     } else {
@@ -678,7 +652,8 @@ fn book(
     let width = column_width(column, model.size, cx);
     v_flex()
         .debug_selector(|| format!("books-col-{core}"))
-        .flex_none()
+        .flex_shrink_0()
+        .flex_grow_1()
         .h_full()
         .w(px(width))
         .overflow_hidden()
@@ -737,7 +712,7 @@ pub(super) fn empty_message(state: &PanelState) -> Option<EmptyMessage> {
     })
 }
 
-/// The price rail is a sibling of the viewport. The scrollbar is a sibling of its moving content.
+/// The viewport spans all venues. The scrollbar overlays their moving content.
 pub(super) fn books(
     model: &BooksViewModel,
     scroll: &ScrollHandle,
@@ -789,17 +764,14 @@ pub(super) fn books(
             window,
             cx,
         );
-        let rail = prices(model, cx);
         // Reserve the same space below every row stack, even on the first frame when
         // the scroll handle has yet to learn its range.
         let track = design::ui_px(cx, MOON_SCROLLBAR_TRACK);
-        return root.child(rail.pb(track)).child(
+        return root.child(
             div()
                 .relative()
                 .flex_1()
-                // Even in a 112px split keep a visible part of the strip. A clipped
-                // column stays painted, and the press guard requires its whole width.
-                .min_w(design::micro_control_h(cx))
+                .min_w_0()
                 .h_full()
                 .overflow_hidden()
                 .child(strip.pb(track))
