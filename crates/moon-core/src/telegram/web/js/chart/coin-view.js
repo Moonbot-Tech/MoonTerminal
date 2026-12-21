@@ -426,6 +426,7 @@ export function mountCoinView(host, ref, hooks) {
             clear(price);
             price.textContent = "—";
             change.textContent = "";
+            change.removeAttribute("title");
             tag.hidden = true;
             chartState(area, tr("mini_chart_error"), res.error || tr("mini_chart_error_note"), live.stopped ? null : function () {
                 live.transient = 0;
@@ -575,6 +576,7 @@ export function mountCoinView(host, ref, hooks) {
             price.textContent = "—";
             var ref0 = refPrice(d);
             change.className = "coin-change sub";
+            change.removeAttribute("title");
             change.textContent = ref0 != null ? trf("mini_coin_order_price", { price: ref0.toFixed(dp) }) : "";
             return;
         }
@@ -587,6 +589,7 @@ export function mountCoinView(host, ref, hooks) {
         } else {
             change.className = "coin-change num";
             change.textContent = "";
+            change.removeAttribute("title");
         }
     }
     function paintLegend(d, watching) {

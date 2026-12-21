@@ -2,15 +2,30 @@
    reserving the app header or changing the chrome of any other tab. */
 body:has(.chart-screen:not([hidden])) {
     --chart-nav: calc(var(--chart-tap) + var(--sp-1-5));
+    --chart-short-actions: calc(120 * var(--px));
     --tap: var(--chart-tap);
 }
 
 body:has(.chart-screen:not([hidden])) .app-header {
     position: fixed;
-    inset: var(--inset-top) var(--inset-right) auto var(--inset-left);
-    padding: 0;
+    inset: calc(var(--inset-top) + 4 * var(--chart-tap)) var(--inset-right) auto var(--inset-left);
+    padding: 0 var(--sp-1-5);
+    background: transparent;
     pointer-events: none;
     z-index: 7;
+}
+
+/* Leave room for either action column, including the paired holds on a short phone. */
+body:has(.chart-screen.rows-aside:not([hidden])) .app-header {
+    top: calc(var(--inset-top) + var(--chart-tap));
+    left: calc(var(--inset-left) + var(--chart-side));
+    right: calc(var(--inset-right) + var(--chart-short-actions));
+}
+
+body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty) {
+    width: fit-content;
+    color: var(--ink);
+    overflow-wrap: anywhere;
 }
 
 body:has(.chart-screen:not([hidden])) .app-header-row,
@@ -381,6 +396,7 @@ section.chart-screen:not([hidden]) {
     overflow-wrap: anywhere;
 }
 
+body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
 .chart-notes .trade-note, .trade-toast {
     padding: var(--sp-1-25) var(--sp-2-5);
     border: 1px solid var(--line);
@@ -761,7 +777,7 @@ section.chart-screen.rows-aside:not([hidden]) {
 @container (height < 280px) {
     .rows-aside:not(.watch-only) .trade-actions {
         display: grid;
-        width: calc(120 * var(--px));
+        width: var(--chart-short-actions);
         padding-left: var(--sp-3-5);
         grid-template-columns: 1fr 1fr;
         grid-template-rows: auto 1fr auto auto auto;

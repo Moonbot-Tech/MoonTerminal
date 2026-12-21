@@ -2218,6 +2218,32 @@ const ROWS_SCREENS = [
         if (await p.isVisible(".trade-sending") || JSON.stringify(before) !== JSON.stringify(await canvas.boundingBox()))
             throw new Error("a receipt replaces the sending notice without changing geometry");
     }, viewports: [{ width: 390, height: 844 }] },
+    { name: "phone-feedback", api: () => coinApi(coinFeed()), run: async (p, t) => {
+        await openChartTab(p);
+        for (const viewport of [{ width: 390, height: 844 }, { width: 568, height: 320 }, { width: 844, height: 390 }]) {
+            await p.setViewportSize(viewport);
+            await settle(p);
+            await p.click(".chart-more");
+            await p.click("#app-fullscreen");
+            await p.keyboard.press("Escape");
+            await p.evaluate(([command, failure]) => {
+                document.getElementById("cmd-status").textContent = command;
+                window.previewScreen.fail("FAILED");
+                const plot = document.querySelector("#coin-view canvas").getBoundingClientRect();
+                for (const [id, message] of [["cmd-status", command], ["fullscreen-status", failure]]) {
+                    const status = document.getElementById(id);
+                    const r = status.getBoundingClientRect();
+                    if (status.textContent !== message || !r.height || r.top < plot.top || r.left < plot.left ||
+                        r.right > plot.right || r.bottom > plot.bottom) throw new Error(id + " must stay over the plot");
+                }
+            }, [t.mini_cmd_unknown, t.mini_fullscreen_failed]);
+        }
+        await p.waitForSelector(".coin-change[title]");
+        const silent = coinFeed({ mode: "no_tape" });
+        await p.route("**/api/coin/ticks", (route) => route.fulfill({ json: silent(route.request().postData()).body }));
+        await p.waitForSelector(".coin-change.sub", { state: "attached" });
+        if (await p.getAttribute(".coin-change", "title")) throw new Error("old change tooltip survived loss of tape");
+    }, viewports: [{ width: 390, height: 844 }] },
     // The safe areas model Telegram chrome. A turn must reuse the live view and its controls.
     { name: "phone-layout", api: () => coinApi(coinFeed({ book: true, session: 3.27 })), run: async (p) => {
         await openChartTab(p);
