@@ -13,7 +13,7 @@ use moon_core::config::UiThemeMode;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
 
-use super::{CASES, Case, HEIGHT, Probe, TALL_HEIGHT, minimum};
+use super::{CASES, Case, HEIGHT, Probe, TALL_HEIGHT, TWO_BOOKS};
 
 /// The pinned Windows platform cannot render_to_image. Copy the completed GPUI target instead.
 struct Readback;
@@ -87,23 +87,22 @@ pub(super) fn capture_if_requested() {
                 crate::startup::moon_theme_config_for_presentation(mode, 1.0),
                 app,
             );
-            let order = t!("exchange_books.order", size = "250 USDT");
             let width = match case {
                 Case::Many => 560.0,
-                Case::Two => minimum(app, &order),
-                Case::Routed => minimum(app, &order) - 132.0,
+                Case::Two => TWO_BOOKS,
+                Case::Routed => TWO_BOOKS - 132.0,
                 Case::OneCore
                 | Case::SameMarket
                 | Case::HiddenByMode
                 | Case::NoneFit
                 | Case::NoChart
                 | Case::WaitingForChart => 420.0,
-                _ => minimum(app, &order) + 132.0,
+                _ => TWO_BOOKS + 132.0,
             };
             let height = if case == Case::Routed {
                 TALL_HEIGHT
             } else {
-                HEIGHT
+                HEIGHT + 20.
             };
             let viewport = size(px(width), px(height));
             let mut options = crate::window::windowing::detached_panel_window_options(

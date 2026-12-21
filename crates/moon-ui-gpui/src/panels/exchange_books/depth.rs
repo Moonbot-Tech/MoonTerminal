@@ -33,8 +33,13 @@ impl Depth {
         book.build_instances(lo as f32, hi as f32, Rc::make_mut(&mut self.levels));
     }
 
-    /// Without a chart the canvas shares the rail's scaled row height and centered origin.
-    pub(super) fn canvas(&self, grid: Grid, theme: &ChartTheme, row_h: f32) -> impl IntoElement + use<> {
+    /// Without a chart the canvas shares the hit targets' scaled row height and centered origin.
+    pub(super) fn canvas(
+        &self,
+        grid: Grid,
+        theme: &ChartTheme,
+        row_h: f32,
+    ) -> impl IntoElement + use<> {
         let levels = self.levels.clone();
         #[cfg(test)]
         let painted_axis = self.painted_axis.clone();

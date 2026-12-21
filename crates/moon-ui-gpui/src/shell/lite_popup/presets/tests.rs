@@ -60,8 +60,28 @@ fn picker_refusal_precedes_any_action() {
     assert!(picker.problem(true, false).is_none());
 }
 
+/// Both shipped books must share the chart's vertical span, including under the strip.
+#[gpui::test]
+fn factory_books_share_chart_height_and_fit_three_venues(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    for preset in crate::presets::builtin::BUILTINS.iter() {
+        if let Some(value) = preset.sections.get("manual_dock") {
+            let tree: moon_core::config::presets::PresetTopology =
+                serde_json::from_value(value.clone()).expect("manual dock");
+            if tree.panel_names().iter().any(|name| name == "ExchangeBooks") {
+                installed_dock(cx, &preset.id, true);
+            }
+        }
+    }
+}
+
 /// Exercise the same installation and dump that supply the picker and Save As.
 fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
+    installed_dock(cx, &PresetId::builtin("style_moonbot"), false)
+}
+
+/// Measure real content bounds including the dock's own border.
+fn installed_dock(cx: &mut gpui::TestAppContext, id: &PresetId, check_width: bool) -> moon_ui::DockAreaState {
     use crate::persistence::dock_persist::DOCK_VERSION;
     use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
     use moon_ui::{DockArea, MoonDockPanel, PanelView};
@@ -85,8 +105,7 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
     let area = area.expect("dock");
     let dump = cx
         .update_window(window.into(), |_, window, cx| {
-            let id = PresetId::builtin("style_moonbot");
-            let preset = super::factory(PresetMode::Manual, &id);
+            let preset = super::factory(PresetMode::Manual, id);
             let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
             assert!(
                 super::manual_dock::available(&mut tree, &[], false)
@@ -99,7 +118,7 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
                 .map(|name| {
                     let selector = name.clone();
                     let header =
-                        name == "BtcMini" && crate::panels::BtcMiniPanel::standalone_header(&id);
+                        name == "BtcMini" && crate::panels::BtcMiniPanel::standalone_header(id);
                     Rc::new(
                         MoonDockPanel::new(name.clone(), name, move |_, _| {
                             div()
@@ -129,9 +148,17 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
     visual.update(|window, app| {
         let _ = window.draw(app);
     });
-    let strip = visual.debug_bounds("DetectsStrip").expect("strip");
     let chart = visual.debug_bounds("ChartTabs").expect("chart");
     let books = visual.debug_bounds("ExchangeBooks").expect("books");
+    assert_eq!(books.top(), chart.top());
+    assert_eq!(books.bottom(), chart.bottom());
+    if check_width {
+        assert!((px(396.)..=px(398.)).contains(&books.size.width), "{books:?}");
+    }
+    if id == &PresetId::builtin("scalping") {
+        return dump;
+    }
+    let strip = visual.debug_bounds("DetectsStrip").expect("strip");
     let btc = visual.debug_bounds("BtcMini").expect("BTC");
     // The flat dock spends one pixel per side on its frame.
     assert!(

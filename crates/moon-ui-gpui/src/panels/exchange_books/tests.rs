@@ -179,7 +179,7 @@ const CASES: [Case; 16] = [
     Case::WaitingForChart,
 ];
 const HEIGHT: f32 = 537.0;
-const TALL_HEIGHT: f32 = 979.0;
+const TALL_HEIGHT: f32 = 999.0;
 const PAIR: &str = "XALPHA-USDT";
 
 /// A one-tick spread, a shifted spread, then a coarse book with blank odd ticks.
@@ -329,7 +329,7 @@ struct Probe {
 }
 
 impl Probe {
-    /// Each state starts with its first exchange beside the stationary rail.
+    /// Each state starts with its first exchange at the left edge.
     fn new(case: Case) -> Self {
         Self::with_books(model(case))
     }
@@ -337,7 +337,7 @@ impl Probe {
     /// Use the same price window as the live timer after layout.
     fn routed(cx: &App) -> Self {
         Self::with_books(BooksViewModel::routed_fixture(view::half_rows_for_height(
-            px(TALL_HEIGHT),
+            px(TALL_HEIGHT - 20.),
             cx,
         )))
     }
@@ -380,6 +380,9 @@ impl Render for Probe {
         let mut root = moon_ui::v_flex().size_full();
         if let Some((kind, _, width)) = &self.selector {
             root = root.child(view::switch(kind, *width, cx));
+        }
+        if !self.books.pair.is_empty() && self.books.grid.is_some_and(|grid| grid.band.is_none()) {
+            root = root.child(view::market_header(&self.books, cx));
         }
         root.child(gpui::div().w_full().flex_1().min_h_0().child(body))
     }
@@ -433,26 +436,20 @@ fn check_header(visual: &mut VisualTestContext, column: Bounds<Pixels>, ids: [&'
     assert!(title.bottom() <= detail.origin.y, "header lines overlap");
 }
 
-/// Below the rail plus two books, clip fixed-width books. At 112px even the longest rail
-/// must leave a visible strip, but that fraction of an exchange cannot accept an order.
+/// A partially visible venue must remain non-actionable even without a price rail.
 fn check_short_host(
     visual: &mut VisualTestContext,
-    rail: Bounds<Pixels>,
     pressed: &Cell<Option<(CoreId, i64)>>,
 ) {
     visual.simulate_resize(size(px(112.0), px(220.0)));
     draw(visual);
     let root = bounds(visual, "books-root");
-    let narrow = bounds(visual, "books-prices");
+    assert!(visual.debug_bounds("books-prices").is_none());
     let first = bounds(visual, "books-col-2");
     assert_eq!(root.size.width, px(112.0));
     let strip = bounds(visual, "books-strip");
-    assert!(narrow.size.width <= rail.size.width);
-    assert_eq!(narrow.origin.x, rail.origin.x);
-    assert!(strip.size.width >= px(20.0));
-    assert_eq!(strip.right(), root.right());
-    assert_eq!(strip.origin.x, narrow.right());
-    assert_eq!(first.origin.x, narrow.right());
+    assert_eq!(strip.size.width, root.size.width);
+    assert_eq!(first.origin.x, root.origin.x);
     assert!(first.right() > root.right());
     assert_eq!(first.size.width, px(132.0));
     let y = bounds(visual, "books-row-2-626").center().y;
@@ -469,14 +466,8 @@ fn draw(visual: &mut VisualTestContext) {
     });
 }
 
-/// This width comes from the full pair and order line plus two independent 132px books.
-/// With GPUI's deterministic test font it is 366px in English and Russian (102 + 264)
-/// and 384px in Spanish and Portuguese (120 + 264). The rail can grow with price precision.
-fn minimum(cx: &App, order: &str) -> f32 {
-    let pair = design::ui_text_width_zoomed(cx, PAIR, 12.0, 600.0, true);
-    let order = design::ui_text_width_zoomed(cx, order, 10.0, 400.0, false);
-    pair.max(order).ceil() + 18.0 + 2.0 * 132.0
-}
+/// Two standard venue columns fit without a price rail.
+const TWO_BOOKS: f32 = 264.;
 
 /// Empty states must show their own text and expose the connect button only for one core.
 fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>) {
@@ -538,17 +529,12 @@ fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>)
 
 /// A changed spread on another exchange must not shift the row under the same price.
 fn check_rows(visual: &mut VisualTestContext, case: Case) {
-    let price = bounds(visual, "books-price-626");
-    let value = fits(visual, "books-price-text-626", "0.0626", 11.0, true);
-    inside(price, value);
     let row = bounds(visual, "books-row-2-626");
-    assert_eq!(price.origin.y, row.origin.y);
-    assert_eq!(price.size.height, px(17.0));
-    assert_eq!(row.size.height, price.size.height);
+    assert_eq!(row.size.height, px(17.0));
     let first_mid = bounds(visual, "books-mid-2");
     assert_eq!(
         first_mid.origin.y,
-        bounds(visual, "books-price-629").origin.y
+        bounds(visual, "books-row-2-629").origin.y
     );
     if case == Case::Unlisted {
         let empty = fits(
@@ -568,7 +554,7 @@ fn check_rows(visual: &mut VisualTestContext, case: Case) {
         let second_mid = bounds(visual, "books-mid-3");
         assert_eq!(
             second_mid.origin.y,
-            bounds(visual, "books-price-630").origin.y
+            bounds(visual, "books-row-3-630").origin.y
         );
         assert_eq!(first_mid.origin.y - second_mid.origin.y, px(17.0));
         assert_eq!(bounds(visual, "books-row-3-626").origin.y, row.origin.y);
@@ -661,7 +647,6 @@ fn check_scroll(
     visual: &mut VisualTestContext,
     case: Case,
     scroll: &ScrollHandle,
-    rail: Bounds<Pixels>,
     pressed: &Cell<Option<(CoreId, i64)>>,
 ) {
     let strip = bounds(visual, "books-strip");
@@ -698,7 +683,7 @@ fn check_scroll(
     }
     scroll.set_offset(point(-px(132.0), px(0.0)));
     draw(visual);
-    assert_eq!(bounds(visual, "books-prices"), rail);
+    assert_eq!(bounds(visual, "books-strip"), strip);
     let second = bounds(visual, "books-col-3");
     let third = bounds(visual, "books-col-4");
     assert_eq!(second.origin.x, strip.origin.x);
@@ -729,7 +714,7 @@ fn check_scroll(
         assert!(visual.debug_bounds("books-value-4-626").is_some());
         assert_eq!(
             bounds(visual, "books-row-4-627").origin.y,
-            bounds(visual, "books-price-627").origin.y
+            bounds(visual, "books-row-3-627").origin.y
         );
     }
     if case == Case::Many {
@@ -737,24 +722,25 @@ fn check_scroll(
         draw(visual);
         let penultimate = bounds(visual, "books-col-6");
         let last = bounds(visual, "books-col-7");
-        assert_eq!(bounds(visual, "books-prices"), rail);
+        assert_eq!(bounds(visual, "books-strip"), strip);
         assert_eq!(penultimate.origin.x, strip.origin.x);
         assert_eq!(penultimate.right(), last.origin.x);
         assert_eq!(last.right(), strip.right());
         inside(last, bounds(visual, "books-name-7"));
         scroll.set_offset(point(px(0.0), px(0.0)));
-        check_short_host(visual, rail, pressed);
+        check_short_host(visual, pressed);
     }
 }
 
-/// A full frame at the measured lower bound must show the entire rail and two whole books.
+/// A full frame at the measured lower bound must show the market header and two whole venues.
 fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
     let probe = Probe::new(case);
     let pressed = probe.pressed.clone();
     let picked = probe.picked.clone();
     let connect = probe.connect.clone();
     let scroll = probe.scroll.clone();
-    let window = cx.open_window(size(px(width), px(HEIGHT)), |_, _| probe);
+    let width = if probe.books.columns.is_empty() { width.max(400.) } else { width };
+    let window = cx.open_window(size(px(width), px(HEIGHT + 20.)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
     let root = bounds(visual, "books-root");
@@ -762,23 +748,23 @@ fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
     if visual.debug_bounds("books-strip").is_none() {
         check_state(visual, case, &connect);
     } else {
-        let rail = bounds(visual, "books-prices");
-        let header = bounds(visual, "books-price-header");
+        assert!(visual.debug_bounds("books-prices").is_none());
+        let header = bounds(visual, "books-market");
         let strip = bounds(visual, "books-strip");
         let first = bounds(visual, "books-col-2");
         let second = bounds(visual, "books-col-3");
-        inside(root, rail);
+        assert!(header.bottom() <= strip.top());
         inside(root, strip);
         inside(strip, first);
         inside(strip, second);
-        assert_eq!(header.size.height, px(36.0));
+        assert_eq!(header.size.height, px(20.0));
         let pair = fits(visual, "books-pair", PAIR, 12.0, true);
         let size = fits(visual, "books-order-size", order, 10.0, false);
         inside(header, pair);
         inside(header, size);
-        assert!(pair.bottom() <= size.origin.y);
+        assert!(pair.right() <= size.left());
         assert_eq!(strip.size.width, px(264.0));
-        assert_eq!(rail.right(), strip.origin.x);
+        assert_eq!(root.left(), strip.origin.x);
         assert_eq!(strip.origin.x, first.origin.x);
         assert_eq!(first.size.width, px(132.0));
         assert_eq!(first.right(), second.origin.x);
@@ -795,8 +781,42 @@ fn check_case(cx: &mut TestAppContext, case: Case, width: f32, order: &str) {
         );
         check_rows(visual, case);
         check_detail(visual, case, &picked);
-        check_scroll(visual, case, &scroll, rail, &pressed);
+        check_scroll(visual, case, &scroll, &pressed);
     }
+    visual.update(|window, _| window.remove_window());
+}
+
+/// Price labels must not take horizontal space away from venue columns.
+#[test]
+fn factory_exchange_books_have_no_price_rail() {
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let _locale = crate::test_locale::force("en");
+        let mut cx = TestAppContext::single();
+        cx.update(moon_ui::init);
+        let window = cx.open_window(size(px(396.), px(HEIGHT)), |_, _| Probe::new(Case::Three));
+        let visual = &mut VisualTestContext::from_window(window.into(), &cx);
+        draw(visual);
+        assert!(visual.debug_bounds("books-prices").is_none());
+        assert_eq!(bounds(visual, "books-col-2").left(), px(0.));
+        assert_eq!(bounds(visual, "books-col-4").right(), px(396.));
+        visual.update(|window, _| window.remove_window());
+        cx.quit();
+    });
+}
+
+/// A wide saved split divides spare space equally without a blank tail past the last venue.
+fn check_wide_columns(cx: &mut TestAppContext) {
+    let probe = Probe::new(Case::Two);
+    let window = cx.open_window(size(px(680.), px(HEIGHT + 20.)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let strip = bounds(visual, "books-strip");
+    let first = bounds(visual, "books-col-2");
+    let second = bounds(visual, "books-col-3");
+    assert_eq!(strip.left(), first.left());
+    assert_eq!(first.right(), second.left());
+    assert_eq!(second.right(), strip.right());
+    assert!((first.size.width - second.size.width).abs() <= px(1.));
     visual.update(|window, _| window.remove_window());
 }
 
@@ -805,7 +825,7 @@ fn check_long_override(cx: &mut TestAppContext) {
     let mut probe = Probe::new(Case::Many);
     probe.books.columns[0].selected.size_usdt = Some(88_888.888_888_88);
     let picked = probe.picked.clone();
-    let window = cx.open_window(size(px(480.0), px(HEIGHT)), |_, _| probe);
+    let window = cx.open_window(size(px(480.0), px(HEIGHT + 20.)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
     let first = bounds(visual, "books-col-2");
@@ -885,7 +905,7 @@ fn check_result_header(cx: &mut TestAppContext) {
     }
 }
 
-/// A rail sized only from its titles would cut off the leading digits of a precise price.
+/// A local row's tooltip keeps the exact native precision without an always-visible price column.
 fn check_wide_price(cx: &mut TestAppContext) {
     let mut probe = Probe::new(Case::Two);
     let instrument = probe.books.instrument.as_ref().expect("chart");
@@ -901,20 +921,12 @@ fn check_wide_price(cx: &mut TestAppContext) {
     for (index, column) in probe.books.columns.iter_mut().enumerate() {
         column.rows = levels(index, grid);
     }
-    let window = cx.open_window(size(px(420.0), px(HEIGHT)), |_, _| probe);
+    let window = cx.open_window(size(px(420.0), px(HEIGHT + 20.)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
-    let rail = bounds(visual, "books-prices");
-    let value = fits(
-        visual,
-        "books-price-text-1234567890123456",
-        "1234567890.123456",
-        11.0,
-        true,
-    );
-    inside(rail, value);
-    assert!(rail.size.width >= value.size.width + px(12.0));
-    assert_eq!(rail.right(), bounds(visual, "books-col-2").origin.x);
+    assert!(visual.debug_bounds("books-prices").is_none());
+    bounds(visual, "books-row-2-1234567890123456");
+    assert_eq!(view::row_price(grid, 1_234_567_890_123_456), "1234567890.123456");
     visual.update(|window, _| window.remove_window());
 }
 
@@ -939,7 +951,7 @@ fn exchange_books_plot_callback_does_not_schedule_itself() {
     assert!(!callback.contains(".on_next_frame("));
 }
 
-/// The local canvas, the rail and the price actually clicked must agree at geometry zoom.
+/// The local canvas, the hit boxes and the price actually clicked must agree at geometry zoom.
 fn check_scaled_depth(cx: &mut TestAppContext) {
         cx.update(|app| {
             MoonTheme::install_config(
@@ -957,10 +969,10 @@ fn check_scaled_depth(cx: &mut TestAppContext) {
         draw(visual);
         let plot = bounds(visual, "books-depth-2");
         let axis = painted.get().expect("painted depth");
-        for (price, name) in [(622, "books-price-622"), (638, "books-price-638")] {
+        for (price, name) in [(622, "books-depth-row-2-622"), (638, "books-depth-row-2-638")] {
             let y = plot.top() + px(axis.row(price as f32, 0.));
-            let rail = bounds(visual, name).center().y;
-            assert!((y - rail).abs() <= px(1.), "{price}: {y:?} vs {rail:?}");
+            let center = bounds(visual, name).center().y;
+            assert!((y - center).abs() <= px(1.), "{price}: {y:?} vs {center:?}");
             visual.simulate_click(point(plot.center().x, y), Modifiers::default());
             assert_eq!(pressed.take(), Some((2, price)));
         }
@@ -1014,7 +1026,9 @@ fn exchange_books_track_chart_pixels_and_clicks() {
             assert_eq!(plot.top(), px(50.));
             assert_eq!(plot.bottom(), px(530.));
             let y = axis.row(636., 0.) / 1.5;
-            for name in ["books-price-636", "books-row-2-636"] {
+            {
+                assert!(visual.debug_bounds("books-prices").is_none());
+                let name = "books-row-2-636";
                 let row = bounds(visual, name);
                 assert!(
                     (f32::from(row.center().y) - y).abs() <= 1.,
@@ -1074,27 +1088,24 @@ fn check_routed_book() {
     assert!(ask.is_some() && bid.is_some(), "ask {ask:?}, bid {bid:?}");
     assert_eq!(
         bounds(visual, "books-mid-2").origin.y,
-        bounds(visual, "books-price-629").origin.y
+        bounds(visual, "books-row-2-629").origin.y
     );
-    for (price, row, value, edge) in [
+    for (row, value, edge) in [
         (
-            "books-price-657",
             "books-row-2-657",
             "books-value-2-657",
             top,
         ),
         (
-            "books-price-603",
             "books-row-2-603",
             "books-value-2-603",
             bottom - px(17.0),
         ),
     ] {
-        assert_eq!(bounds(visual, price).origin.y, edge);
         assert_eq!(bounds(visual, row).origin.y, edge);
         inside(bounds(visual, row), bounds(visual, value));
     }
-    visual.simulate_resize(size(px(420.0), px(220.0)));
+    visual.simulate_resize(size(px(420.0), px(240.0)));
     draw(visual);
     let half_rows = visual.update(|_, cx| view::half_rows(&scroll, cx));
     let resized = BooksViewModel::routed_fixture(half_rows);
@@ -1111,7 +1122,7 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     let mut probe = cx.update(|app| Probe::routed(app));
     let style = cx.new(|_| BookKind::Ladder);
     probe.selector = Some((style.clone(), mode, width));
-    let window = cx.open_window(size(px(width), px(HEIGHT)), |_, _| probe);
+    let window = cx.open_window(size(px(width), px(HEIGHT + 20.)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
     let first = bounds(visual, "moon-segment-cell:0");
@@ -1167,17 +1178,12 @@ fn run_layout() {
         for language in Language::ALL {
             let _guard = crate::test_locale::force(language.code());
             let order = t!("exchange_books.order", size = "250 USDT").to_string();
-            let width = cx.update(|app| minimum(app, &order));
+            let width = TWO_BOOKS;
             check_switch(&mut cx, mode, 112.);
             check_switch(&mut cx, mode, width);
+            check_wide_columns(&mut cx);
             if !matches!(mode, UiThemeMode::Light | UiThemeMode::Dark) {
                 continue;
-            }
-            if matches!(language.code(), "en" | "ru") {
-                assert_eq!(width, 366.0);
-            }
-            if matches!(language.code(), "es" | "pt") {
-                assert_eq!(width, 384.0);
             }
             for case in CASES {
                 check_case(&mut cx, case, width, &order);
@@ -1190,7 +1196,7 @@ fn run_layout() {
     cx.quit();
 }
 
-/// Moving the rail into the scroller or replacing the fixed header with wrapping lines
+/// Moving the market header into the scroller or replacing fixed rows with wrapping lines
 /// would misalign a click and its price. Exercise the real render path in every mockup state.
 #[test]
 fn books_fit_two_columns_and_scroll_in_every_locale() {

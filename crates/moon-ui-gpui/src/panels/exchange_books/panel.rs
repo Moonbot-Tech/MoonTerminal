@@ -514,6 +514,9 @@ impl Render for ExchangeBooksPanel {
         if self.dock.is_none() || self.width < view::TOOLBAR_W {
             root = root.child(self.switch(cx));
         }
+        if !self.model.pair.is_empty() {
+            root = root.child(view::market_header(&self.model, cx));
+        }
         let width = self.width;
         let content = view::books(
             &self.model,
