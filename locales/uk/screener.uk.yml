@@ -75,7 +75,7 @@ screener.level.sort_range_1h: "Розмах 1г"
 # The list's events are named by `auto_figures.event.*`.
 screener.level.event: "Подія"
 screener.level.any_event: "будь-яка"
-screener.level.event_nowhere: "Зараз події «%{event}» немає в жодної монети. Події видно за закритими барами, пошук іде раз на хвилину"
+screener.level.event_nowhere: "Зараз події «%{event}» немає в жодної монети з відбору. Події видно за закритими барами, пошук іде раз на хвилину"
 screener.level.event_no_history: "Шукати «%{event}» поки немає в чому: у монет мало історії на вибраному таймфреймі. Вона накопичується, поки термінал працює"
 screener.level.event_no_rows: "«%{event}» немає за чим шукати: жоден рядок автофігур не має позначки %{mark}"
 screener.level.event_no_kind: "Підтиск немає за чим шукати: серед автофігур немає рядка «%{row}» з позначкою %{mark}. Його можна додати кнопкою автофігур вище"

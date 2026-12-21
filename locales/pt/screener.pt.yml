@@ -75,7 +75,7 @@ screener.level.sort_range_1h: "Amplitude 1h"
 # The list's events are named by `auto_figures.event.*`.
 screener.level.event: "Evento"
 screener.level.any_event: "qualquer"
-screener.level.event_nowhere: "Nenhuma moeda mostra “%{event}” agora. Os eventos aparecem em barras fechadas, e a busca roda uma vez por minuto"
+screener.level.event_nowhere: "Nenhuma das moedas entre as quais se escolhe mostra “%{event}” agora. Os eventos aparecem em barras fechadas, e a busca roda uma vez por minuto"
 screener.level.event_no_history: "Ainda não há onde procurar “%{event}”: as moedas têm pouco histórico no timeframe escolhido. Ele se acumula enquanto o terminal funciona"
 screener.level.event_no_rows: "“%{event}” não tem pelo que buscar: nenhuma linha de figuras automáticas tem a marca %{mark}"
 screener.level.event_no_kind: "A compressão não tem pelo que buscar: entre as figuras automáticas não há uma linha “%{row}” com a marca %{mark}. Dá para adicioná-la pelo botão de figuras automáticas acima"

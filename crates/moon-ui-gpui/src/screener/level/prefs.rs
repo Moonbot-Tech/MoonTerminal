@@ -162,8 +162,12 @@ impl Grid {
 /// The least 24-hour turnovers offered, USD.
 pub(super) const MIN_VOLUMES: [f64; 5] = [0.0, 5e6, 20e6, 50e6, 100e6];
 
-/// The floor the tab ships with: the coins a trader can leave as well as enter.
-const DEFAULT_MIN_VOLUME: f64 = 20e6;
+/// The floor the tab ships with. The most volatile coins of all the exchanges are not worth showing
+/// without one: on 20.12.2026 43 of the first 50 turned over less than a million dollars a day.
+const DEFAULT_MIN_VOLUME: f64 = 5e6;
+/// How many of the most volatile coins the tab ships choosing from: the ones that move enough to
+/// trade, not every quiet coin that happens to stand at a line.
+const DEFAULT_MOST_VOLATILE: u32 = 50;
 
 /// Everything the tab is told by its settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -211,7 +215,7 @@ impl Prefs {
                 .min_volume
                 .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(DEFAULT_MIN_VOLUME),
-            most_volatile: saved.most_volatile.unwrap_or(0) as usize,
+            most_volatile: saved.most_volatile.unwrap_or(DEFAULT_MOST_VOLATILE) as usize,
             grid: Grid::ALL
                 .into_iter()
                 .find(|grid| named(&saved.grid, &|key| key == grid.key()))
@@ -266,8 +270,9 @@ pub(super) fn store_event(levels: &mut ScreenerLevels, event: Option<Sought>) {
     levels.event = event.map(|event| event_key(event).to_string());
 }
 
+/// Zero is stored too: it is the choice of all coins, not the absence of one.
 pub(super) fn store_most_volatile(levels: &mut ScreenerLevels, coins: u32) {
-    levels.most_volatile = (coins > 0).then_some(coins);
+    levels.most_volatile = Some(coins);
 }
 
 pub(super) fn store_grid(levels: &mut ScreenerLevels, grid: Grid) {

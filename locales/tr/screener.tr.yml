@@ -75,7 +75,7 @@ screener.level.sort_range_1h: "1s aralık"
 # The list's events are named by `auto_figures.event.*`.
 screener.level.event: "Olay"
 screener.level.any_event: "herhangi"
-screener.level.event_nowhere: "Şu anda hiçbir coin “%{event}” göstermiyor. Olaylar kapanmış barlarda görünür, arama dakikada bir yapılır"
+screener.level.event_nowhere: "Şu anda seçime alınan coinlerin hiçbiri “%{event}” göstermiyor. Olaylar kapanmış barlarda görünür, arama dakikada bir yapılır"
 screener.level.event_no_history: "“%{event}” aramak için henüz veri yok: coinlerin seçilen zaman diliminde geçmişi az. Terminal çalıştıkça birikir"
 screener.level.event_no_rows: "“%{event}” için arayacak bir şey yok: hiçbir otomatik şekil satırında %{mark} işareti yok"
 screener.level.event_no_kind: "Sıkışma için arayacak bir şey yok: otomatik şekiller arasında %{mark} işaretli “%{row}” satırı yok. Yukarıdaki otomatik şekiller düğmesiyle eklenebilir"

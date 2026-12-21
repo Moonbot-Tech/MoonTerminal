@@ -75,7 +75,7 @@ screener.level.sort_range_1h: "1h 振幅"
 # The list's events are named by `auto_figures.event.*`.
 screener.level.event: "事件"
 screener.level.any_event: "不限"
-screener.level.event_nowhere: "目前没有币种出现“%{event}”。事件以已收盘的K线为准，每分钟查找一次"
+screener.level.event_nowhere: "目前参与筛选的币种中没有出现“%{event}”。事件以已收盘的K线为准，每分钟查找一次"
 screener.level.event_no_history: "暂时没有可供查找“%{event}”的数据：币种在所选周期上的历史太少。终端运行期间会逐渐积累"
 screener.level.event_no_rows: "“%{event}”没有可依据的线：没有任何自动图形行带有 %{mark} 标记"
 screener.level.event_no_kind: "挤压没有可依据的线：自动图形中没有带 %{mark} 标记的“%{row}”行。可用上方的自动图形按钮添加"

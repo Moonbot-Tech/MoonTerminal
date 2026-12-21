@@ -261,8 +261,8 @@ the cores of the clicked core's group. The Levels tab is a grid of mini charts o
 nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
 figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
-coin is there, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are all of them or
-the N most volatile over 24 hours, or only those with a line that shows a chosen event now — a
+coin is there, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are the
+N most volatile over 24 hours (50 as shipped, over a floor of $5M a day; 0 for all), or only those with a line that shows a chosen event now — a
 breakout, a false break, a squeeze — on the timeframe the event is on, its line emphasised and named
 in the cell, the coin gone from the grid once the event is over, and an empty grid saying why; a coin
 once however many

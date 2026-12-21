@@ -185,7 +185,8 @@ pub struct ScreenerLevels {
     /// The least 24-hour turnover, USD.
     #[serde(deserialize_with = "de_lenient")]
     pub min_volume: Option<f64>,
-    /// How many of the most volatile coins the tab chooses from; `None` or zero for all.
+    /// How many of the most volatile coins the tab chooses from, zero for all; `None` for the number
+    /// the tab ships with.
     #[serde(deserialize_with = "de_lenient")]
     pub most_volatile: Option<u32>,
     /// Columns by rows, as the tab spells it.

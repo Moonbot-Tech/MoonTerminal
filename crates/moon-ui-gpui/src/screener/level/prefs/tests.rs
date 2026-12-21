@@ -36,7 +36,8 @@ fn every_choice_reads_back_as_it_was_stored() {
     for event in EVENTS {
         assert_eq!(read(&|levels| store_event(levels, event)).event, event);
     }
-    for coins in [0, 50] {
+    // Zero is a choice of its own, all coins, and not the number the tab ships with.
+    for coins in [0, 30] {
         let read = read(&|levels| store_most_volatile(levels, coins));
         assert_eq!(read.most_volatile, coins as usize);
     }
@@ -69,7 +70,8 @@ fn an_unusable_setting_is_the_shipped_one() {
     assert_eq!(shipped.sort, SortBy::Level);
     assert_eq!(shipped.event, None);
     assert_eq!(shipped.grid.key(), "3x3");
-    assert_eq!(shipped.min_volume, 20e6);
+    assert_eq!(shipped.min_volume, 5e6);
+    assert_eq!(shipped.most_volatile, 50);
     assert!(shipped.volume_bars);
     let odd = Prefs::saved(&layout(ScreenerLevels {
         timeframe: Some("1".into()),
