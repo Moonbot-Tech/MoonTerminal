@@ -10,6 +10,7 @@ use moon_chart::auto_figures::scan::{ScanAnswer, ScanFilter, ScanHit, ScanLine, 
 use moon_core::config::auto_figures::{
     AutoEvent, DetectorParams, EventMarks, RoundGrid, RoundLevelsParams, Take, TfId,
 };
+use moon_core::market::mini_bars::MarketRows;
 use moon_core::market::{ChartCandle, ScreenerRow};
 use moon_core::session::CoreId;
 
@@ -225,43 +226,33 @@ impl ScanSource for Fake {
         self.exchanges.get(&(core, market.to_string())).cloned()
     }
 
-    fn read_5m(
+    fn read_rows(
         &self,
         exchange: &str,
         market: &str,
+        _native_kinds: &[u32],
         from_ms: i64,
         to_ms: i64,
-    ) -> Option<Vec<ChartCandle>> {
+    ) -> Option<MarketRows> {
         self.reads
             .borrow_mut()
             .push((exchange.to_string(), market.to_string(), from_ms, to_ms));
-        let rows = self.bars.get(&(exchange.to_string(), market.to_string()))?;
-        Some(
+        let key = (exchange.to_string(), market.to_string());
+        let within = |rows: &Vec<ChartCandle>| -> Vec<ChartCandle> {
             rows.iter()
                 .filter(|b| (from_ms as f64..=to_ms as f64).contains(&b.t_open_ms))
                 .copied()
-                .collect(),
-        )
-    }
-
-    fn read_ring_5m(
-        &self,
-        exchange: &str,
-        market: &str,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Option<Vec<ChartCandle>> {
+                .collect()
+        };
+        let real = within(self.bars.get(&key)?);
         if self.ring_lost {
             return None;
         }
-        let rows = self.ring.get(&(exchange.to_string(), market.to_string()));
-        Some(
-            rows.into_iter()
-                .flatten()
-                .filter(|b| (from_ms as f64..=to_ms as f64).contains(&b.t_open_ms))
-                .copied()
-                .collect(),
-        )
+        Some(MarketRows {
+            real,
+            ring: self.ring.get(&key).map(within).unwrap_or_default(),
+            native: Vec::new(),
+        })
     }
 }
 

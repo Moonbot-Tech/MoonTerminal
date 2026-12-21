@@ -1,0 +1,93 @@
+//! Which line a coin stands on the grid for, and how it is told from the others.
+
+use moon_chart::auto_figures::events::EventSet;
+use moon_chart::auto_figures::scan::{MarketLine, ScanLine};
+use moon_chart::auto_figures::{Found, FoundShape};
+use moon_core::config::ChartTheme;
+use moon_core::config::auto_figures::{AutoFiguresCfg, CaptionShow, TfId};
+
+use super::{NearLevel, dress, nearest};
+use crate::test_locale;
+
+/// A level at `price` of row `row_ix`, on a market at 100, its row's ATR being `atr`.
+fn level(row_ix: usize, price: f64, atr: Option<f64>) -> MarketLine {
+    MarketLine {
+        line: ScanLine {
+            row_ix,
+            tf: TfId::M15,
+            price,
+            distance_pct: price - 100.0,
+        },
+        distance_atr: atr.map(|atr| (price - 100.0) / atr),
+        atr,
+        events: EventSet::default(),
+        found: Found {
+            shape: FoundShape::Horizontal { price },
+            touches: Vec::new(),
+            strength: 1.0,
+            first_ms: 1.0,
+            last_ms: 2.0,
+            broken: None,
+            touch_volume: 0.0,
+            tolerance_frac: 0.0,
+            tag: None,
+            origin: None,
+        },
+    }
+}
+
+/// The nearest is the nearest in ATRs, the measure of the ranking: a level 1 % away is nearer than
+/// one 0.5 % away where the bars are four times as large. Percent decides only without any ATR.
+#[test]
+fn the_nearest_line_is_the_one_the_grid_ranks_by() {
+    let far_in_pct = [level(0, 100.5, Some(0.5)), level(1, 99.0, Some(2.0))];
+    assert_eq!(nearest(&far_in_pct), Some(1));
+    let no_atr = [level(0, 101.0, None), level(1, 99.5, None)];
+    assert_eq!(nearest(&no_atr), Some(1));
+    assert_eq!(nearest(&[]), None);
+}
+
+/// Percent and ATR are of one line, measured again from the price as it is now.
+#[test]
+fn both_distances_are_of_the_same_line() {
+    let near = NearLevel {
+        price: 99.0,
+        atr: Some(2.0),
+    };
+    assert_eq!(near.distance(100.0), (-1.0, Some(-0.5)));
+    let (pct, atr) = near.distance(98.0);
+    assert!((pct - 100.0 / 98.0).abs() < 1e-9);
+    assert_eq!(atr, Some(0.5));
+}
+
+/// The nearest line is drawn first — of two captions that would overlap the chart keeps the first —
+/// with its caption although its row hides captions until a hover, at full strength and heavier;
+/// the others keep their row's look at the set's opacity.
+#[test]
+fn the_nearest_line_stands_out() {
+    let _locale = test_locale::force("en");
+    let mut cfg = AutoFiguresCfg::shipped_level_grid();
+    assert!(cfg.rows[0].caption.show == CaptionShow::OnHover);
+    cfg.opacity = 0.4;
+    let lines = [level(0, 105.0, Some(1.0)), level(0, 99.0, Some(1.0))];
+    let dressed = dress(&lines, &cfg, &ChartTheme::default(), 10.0, None);
+    assert_eq!(dressed.near.map(|near| near.price), Some(99.0));
+    let [main, other] = &dressed.figures[..] else {
+        panic!("two lines, got {}", dressed.figures.len());
+    };
+    let caption = main.caption.as_deref().expect("the nearest is captioned");
+    assert!(caption.contains("99"), "{caption}");
+    assert!(other.caption.is_none());
+    assert!(main.figure.thickness > other.figure.thickness);
+    assert_eq!((main.figure.color[3], other.figure.color[3]), (255, 102));
+}
+
+/// A line of a row that is not in the set any more — the set was edited a moment ago — is left out
+/// rather than drawn in a neighbour's style.
+#[test]
+fn a_line_without_its_row_is_not_drawn() {
+    let cfg = AutoFiguresCfg::shipped_level_grid();
+    let gone = [level(7, 99.0, Some(1.0))];
+    let dressed = dress(&gone, &cfg, &ChartTheme::default(), 10.0, None);
+    assert!(dressed.figures.is_empty());
+}

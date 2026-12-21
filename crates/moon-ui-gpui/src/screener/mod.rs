@@ -3,7 +3,8 @@
 //! [`window`] is a separate singleton OS window, following the Strategies-window pattern: the frame,
 //! the tab strip and the entry point the toolbar opens. [`tabs`] lists the tabs and keeps their
 //! pages, [`settings`] is the popup of the gear beside them, and `open` opens a clicked coin as
-//! those settings say. [`level`] is the Level tab; the rest of this folder is the Coin tab.
+//! those settings say. [`level`] is the Levels tab; the rest of this folder is the Coins tab, whose
+//! scan source ([`auto_figures`]) the Levels tab reads through as well.
 //!
 //! The Coin tab hosts a Moonbot-style `MoonDataTable` of every market. Headers control sorting, while Market and Vol. filters
 //! sit in the footer. Multi-core data is grouped by the market-data provider returned by

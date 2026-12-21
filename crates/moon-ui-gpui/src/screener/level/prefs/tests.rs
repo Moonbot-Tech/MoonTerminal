@@ -1,0 +1,92 @@
+//! The stored keys, what stands for one that is not there, and how much of a grid fits a window.
+
+use moon_core::config::auto_figures::{AutoFigureSet, TfId};
+use moon_core::config::{ScreenerLevels, WindowLayout};
+
+use super::{CellTf, Grid, Prefs, SortBy, store_grid, store_sort, store_timeframe};
+
+fn layout(levels: ScreenerLevels) -> WindowLayout {
+    let mut layout = WindowLayout::default();
+    layout.screener_levels = Some(Box::new(levels));
+    layout
+}
+
+/// Every choice comes back as it was made, so no two share a key.
+#[test]
+fn every_choice_reads_back_as_it_was_stored() {
+    let read = |change: &dyn Fn(&mut ScreenerLevels)| {
+        let mut levels = ScreenerLevels::default();
+        change(&mut levels);
+        Prefs::saved(&layout(levels))
+    };
+    for tf in CellTf::ALL {
+        assert_eq!(read(&|levels| store_timeframe(levels, tf)).tf, tf);
+    }
+    for sort in SortBy::ALL {
+        assert_eq!(read(&|levels| store_sort(levels, sort)).sort, sort);
+    }
+    for grid in Grid::ALL {
+        assert_eq!(read(&|levels| store_grid(levels, grid)).grid, grid);
+    }
+}
+
+/// The keys are pinned: renaming one forgets every trader's choice.
+#[test]
+fn the_stored_keys_are_these() {
+    let mut levels = ScreenerLevels::default();
+    store_timeframe(&mut levels, CellTf::One(TfId::H4));
+    store_sort(&mut levels, SortBy::Range24h);
+    store_grid(&mut levels, Grid::ALL[2]);
+    assert_eq!(levels.timeframe.as_deref(), Some("240"));
+    assert_eq!(levels.sort.as_deref(), Some("range_24h"));
+    assert_eq!(levels.grid.as_deref(), Some("4x3"));
+}
+
+/// Nothing stored, or nothing usable, is the tab as shipped — never an error, and never a floor of
+/// "not a number" that no coin passes.
+#[test]
+fn an_unusable_setting_is_the_shipped_one() {
+    let shipped = Prefs::saved(&WindowLayout::default());
+    assert_eq!(shipped.tf, CellTf::Auto);
+    assert_eq!(shipped.sort, SortBy::Level);
+    assert_eq!(shipped.grid.key(), "3x3");
+    assert_eq!(shipped.min_volume, 20e6);
+    assert!(shipped.volume_bars);
+    let odd = Prefs::saved(&layout(ScreenerLevels {
+        timeframe: Some("1".into()),
+        sort: Some("NEAR".into()),
+        grid: Some("9x9".into()),
+        min_volume: Some(f64::NAN),
+        ..ScreenerLevels::default()
+    }));
+    assert_eq!(odd, shipped);
+}
+
+/// Changing how a cell looks ranks nothing anew; changing the figures does, since the lines are
+/// what the coins are ranked by.
+#[test]
+fn only_what_moves_the_coins_asks_for_a_ranking() {
+    let shipped = Prefs::saved(&WindowLayout::default());
+    let mut looks = shipped.clone();
+    looks.volume_bars = false;
+    looks.grid = Grid::ALL[5];
+    assert!(!shipped.reranks(&looks));
+    let mut edited = WindowLayout::default();
+    let mut figures = edited.auto_figures_of(AutoFigureSet::LevelGrid).clone();
+    figures.rows.pop();
+    assert!(edited.set_auto_figures_of(AutoFigureSet::LevelGrid, figures));
+    assert!(shipped.reranks(&Prefs::saved(&edited)));
+}
+
+/// A window too small for the grid shows fewer charts, columns and rows on their own, and at least
+/// one; a large one never shows more than was chosen.
+#[test]
+fn a_small_window_drops_charts_instead_of_shrinking_them() {
+    let grid = Grid::ALL[4];
+    let fit = |w, h| grid.fitting((w, h), (250.0, 130.0)).key();
+    assert_eq!(fit(1250.0, 520.0), "5x4");
+    assert_eq!(fit(9999.0, 9999.0), "5x4");
+    assert_eq!(fit(1249.0, 520.0), "4x4");
+    assert_eq!(fit(800.0, 300.0), "3x2");
+    assert_eq!(fit(10.0, 0.0), "1x1");
+}

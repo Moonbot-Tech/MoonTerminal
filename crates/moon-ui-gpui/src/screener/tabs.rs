@@ -67,7 +67,10 @@ impl ScreenerTab {
             Self::Level => TabSpec {
                 key: "level",
                 caption: "screener.tab.level",
-                build: |_, _, cx| TabPage::new(cx.new(LevelView::new), cx),
+                build: |backend, window, cx| {
+                    let backend = backend.clone();
+                    TabPage::new(cx.new(|cx| LevelView::new(backend, window, cx)), cx)
+                },
             },
         }
     }

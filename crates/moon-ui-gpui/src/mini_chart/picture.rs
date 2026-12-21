@@ -64,9 +64,16 @@ pub(super) struct Picture {
     strokes: Vec<(Path<Pixels>, Rgba)>,
     texts: Vec<(ShapedLine, Point<Pixels>)>,
     line_h: Pixels,
+    /// What prices and times were turned into pixels by; `None` when there was nothing to scale.
+    scale: Option<Scale>,
 }
 
 impl Picture {
+    /// See [`super::MiniChart::scale`].
+    pub(super) fn scale(&self) -> Option<Scale> {
+        self.scale
+    }
+
     /// Paint the picture where it was built for.
     pub(super) fn paint(&self, window: &mut Window, cx: &mut App) {
         if let Some(background) = &self.background {
@@ -156,6 +163,7 @@ impl Picture {
         let mut picture = Self {
             plot: bounds_of(plot),
             line_h: px(line_h),
+            scale: Some(scale),
             ..Self::default()
         };
         picture.grid(spec, price_plot, price_labels, line_h);

@@ -1,0 +1,209 @@
+//! Which markets the grid may show, and in which order: the listing of the chosen exchanges turned
+//! into offers, and the offers ranked. Decisions over plain values: no market lookup, no view.
+//!
+//! The near-a-level order is `moon_chart::auto_figures::rank`'s, and so is the rule that keeps a
+//! chart in its cell; what is here is what the grid asks before it, and the orders that read no
+//! level.
+
+use std::collections::HashMap;
+
+use moon_chart::auto_figures::rank::{Candidate, nearest_tf, sort_by_distance};
+use moon_core::config::auto_figures::TfId;
+use moon_core::feed::ExchangeId;
+use moon_core::market::{MarketLabel, ScreenerRow};
+use moon_core::session::CoreId;
+
+use super::prefs::{CellTf, SortBy};
+
+/// One market of one exchange. Ordered, so equal ranks always come out the same way.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct MarketId {
+    code: u8,
+    dex: u32,
+    pub(super) market: String,
+}
+
+impl MarketId {
+    pub(super) fn new(exchange: ExchangeId, market: String) -> Self {
+        Self {
+            code: exchange.code,
+            dex: exchange.dex,
+            market,
+        }
+    }
+
+    pub(super) fn exchange(&self) -> ExchangeId {
+        ExchangeId {
+            code: self.code,
+            dex: self.dex,
+        }
+    }
+}
+
+/// A market the grid may show.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Offer {
+    pub(super) id: MarketId,
+    /// The core a click opens it on, and its data is read through.
+    pub(super) core: CoreId,
+    /// The coin as this exchange spells it.
+    pub(super) coin: String,
+    /// The coin across exchanges (`ScreenerRow::identity`): one of these is on the grid once.
+    pub(super) identity: String,
+    /// 24-hour turnover, USD; zero when it cannot be valued.
+    pub(super) volume: f64,
+    /// Range of the last 24 hours and of the last hour, percent.
+    pub(super) range_24h: f64,
+    pub(super) range_1h: f64,
+    /// The market's ask, when it has one.
+    pub(super) price: Option<f64>,
+}
+
+impl Offer {
+    /// The offer `row` makes on `exchange`, or `None` for a market the grid never shows: one that
+    /// expires, or that trades less than `min_volume` USD a day.
+    ///
+    /// An expiry is the contract's own, read as the terminal reads it everywhere
+    /// ([`MarketLabel::expiry`]): an underscore in a name says nothing — Gate writes every one of its
+    /// perpetuals with one.
+    ///
+    /// Args:
+    ///     usd: What one unit of the market's quote currency is worth, `None` when unknown.
+    pub(super) fn of(
+        row: ScreenerRow,
+        exchange: ExchangeId,
+        core: CoreId,
+        usd: Option<f64>,
+        min_volume: f64,
+    ) -> Option<Self> {
+        let label = MarketLabel {
+            coin: row.coin,
+            canonic: String::new(),
+            quote: String::new(),
+            contract: None,
+        };
+        let volume = Some(row.vol_24h * usd.unwrap_or(0.0))
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0);
+        if label.expiry().is_some() || volume < min_volume {
+            return None;
+        }
+        Some(Self {
+            id: MarketId::new(exchange, row.market),
+            core,
+            coin: label.display_coin().to_string(),
+            identity: row.identity,
+            volume,
+            range_24h: row.d_24h,
+            range_1h: row.d_1h,
+            price: Some(row.ask).filter(|p| p.is_finite() && *p > 0.0),
+        })
+    }
+
+    /// What `sort` ranks the market by, larger first; `None` for the order that reads levels.
+    fn weight(&self, sort: SortBy) -> Option<f64> {
+        match sort {
+            SortBy::Level => None,
+            SortBy::Volume => Some(self.volume),
+            SortBy::Range24h => Some(self.range_24h),
+            SortBy::Range1h => Some(self.range_1h),
+        }
+    }
+}
+
+/// What the scan of one market says about its levels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Near {
+    /// The distance to the nearest line of all, in ATRs.
+    pub(super) distance: Option<f64>,
+    /// The nearest line of the rows that follow the cell, per timeframe judged.
+    pub(super) by_tf: Vec<(TfId, Option<f64>)>,
+}
+
+/// The offers best first, and what is known of their levels.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Ranking {
+    pub(super) order: Vec<Candidate<MarketId, String>>,
+    offers: HashMap<MarketId, Offer>,
+    near: HashMap<MarketId, Near>,
+}
+
+impl Ranking {
+    /// Rank `offers` by `sort`. `near` holds the markets that were scanned: all of them for the
+    /// order by level, at most the ones about to be shown for the others.
+    ///
+    /// A market whose level is not known comes after every one whose is, the most traded first —
+    /// four-hour levels need two weeks of history, and a fresh installation has none for any coin:
+    /// its grid shows the largest ones while their history is on its way.
+    pub(super) fn new(mut offers: Vec<Offer>, near: HashMap<MarketId, Near>, sort: SortBy) -> Self {
+        offers.sort_by(|a, b| {
+            let by = |o: &Offer| o.weight(sort).unwrap_or(o.volume);
+            by(b).total_cmp(&by(a)).then_with(|| a.id.cmp(&b.id))
+        });
+        let candidate = |offer: &Offer| Candidate {
+            market: offer.id.clone(),
+            coin: offer.identity.clone(),
+            distance_atr: near.get(&offer.id).and_then(|n| n.distance),
+        };
+        let mut order: Vec<_> = offers.iter().map(candidate).collect();
+        if sort == SortBy::Level {
+            let (mut known, unknown): (Vec<_>, Vec<_>) =
+                order.into_iter().partition(|c| c.distance_atr.is_some());
+            sort_by_distance(&mut known);
+            known.extend(unknown);
+            order = known;
+        }
+        Self {
+            order,
+            offers: offers.into_iter().map(|o| (o.id.clone(), o)).collect(),
+            near,
+        }
+    }
+
+    pub(super) fn offer(&self, id: &MarketId) -> Option<&Offer> {
+        self.offers.get(id)
+    }
+
+    /// The timeframe `id` is shown on: the chosen one, or under Auto the one its level is nearest
+    /// on, `held` keeping its place against a slightly nearer one. Fifteen minutes for a market
+    /// nothing is known of: the timeframe a fresh installation has the most history for.
+    pub(super) fn tf(&self, id: &MarketId, tf: CellTf, held: Option<TfId>) -> TfId {
+        match tf {
+            CellTf::One(tf) => tf,
+            CellTf::Auto => {
+                let by_tf = self.near.get(id).map_or(&[][..], |n| &n.by_tf);
+                nearest_tf(by_tf, held).unwrap_or(TfId::M15)
+            }
+        }
+    }
+}
+
+/// The offers whose levels have to be read before they are ranked by `sort` and shown on `tf`: all
+/// of them for the order by level; for another order only those that can end up on a grid of `cells`
+/// — `shown` are there now — and only when a timeframe has to be found for each.
+pub(super) fn to_scan(
+    offers: &[Offer],
+    sort: SortBy,
+    tf: CellTf,
+    cells: usize,
+    shown: &[MarketId],
+) -> Vec<Offer> {
+    if sort == SortBy::Level {
+        return offers.to_vec();
+    }
+    if tf != CellTf::Auto {
+        return Vec::new();
+    }
+    let ranking = Ranking::new(offers.to_vec(), HashMap::new(), sort);
+    // Two places per cell: a coin on two exchanges takes two of them and one cell.
+    let ahead = ranking.order.iter().take(2 * cells).map(|c| &c.market);
+    let mut seen = std::collections::HashSet::new();
+    ahead
+        .chain(shown)
+        .filter(|id| seen.insert(*id))
+        .filter_map(|id| ranking.offer(id).cloned())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -170,13 +170,19 @@ impl ScanRow {
     /// The cap by [`DetectorParams::coarsest_tf`] is the one the chart applies, so a `Day` extreme
     /// pinned to D1 by a hand-edited file is scanned on H4 here too.
     pub fn from_row(row_ix: usize, row: &AutoFigureRow) -> Option<Self> {
+        Self::from_row_on(row_ix, row, AUTO_TF)
+    }
+
+    /// [`Self::from_row`] with an `Auto` row scanned on `auto` instead of [`AUTO_TF`] — the
+    /// timeframe of the chart its lines are drawn on. A pinned row stays on its own.
+    pub fn from_row_on(row_ix: usize, row: &AutoFigureRow, auto: TfId) -> Option<Self> {
         if !row.is_drawn() {
             return None;
         }
         let params = *row.detector.known()?;
         let tf = match row.tf {
             TfSource::Fixed(tf) => tf,
-            TfSource::Auto => AUTO_TF,
+            TfSource::Auto => auto,
         }
         .min(params.coarsest_tf());
         if tf.ms() % KIND_5M_MS != 0 {
@@ -194,9 +200,14 @@ impl ScanRow {
     /// The scan rows of a whole set, in set order — what the UI builds once per button press from
     /// Main's rows, so the skip rules live here and not in the caller.
     pub fn from_rows(rows: &[AutoFigureRow]) -> Vec<Self> {
+        Self::from_rows_on(rows, AUTO_TF)
+    }
+
+    /// [`Self::from_rows`] with every `Auto` row on `auto` ([`Self::from_row_on`]).
+    pub fn from_rows_on(rows: &[AutoFigureRow], auto: TfId) -> Vec<Self> {
         rows.iter()
             .enumerate()
-            .filter_map(|(ix, row)| Self::from_row(ix, row))
+            .filter_map(|(ix, row)| Self::from_row_on(ix, row, auto))
             .collect()
     }
 }
@@ -234,6 +245,9 @@ pub struct MarketLine {
     /// `None` when the row's bars give no ATR: fewer than `ATR_PERIOD + 1` of them, or a flat
     /// series.
     pub distance_atr: Option<f64>,
+    /// The ATR that distance is counted in, in price: what the distance is measured again with when
+    /// the price moves before the next scan.
+    pub atr: Option<f64>,
     /// The events the line shows, its row's marks applied.
     pub events: EventSet,
     /// The figure as the detector found it — shape, touches, first and last anchor, break,
@@ -399,6 +413,7 @@ impl ScanResult {
             Some(MarketLine {
                 line: k.line,
                 distance_atr: self.distance_atr(k),
+                atr: self.atr_of(k),
                 events: k.events,
                 found: runs.get(k.run)?.found.get(k.found_ix)?.clone(),
             })
@@ -413,21 +428,32 @@ impl ScanResult {
     /// Not always the line [`Self::nearest`] names, which is the nearest in percent: a 4-hour line
     /// 1 % away can be half a bar's move, and a 15-minute one 0.9 % away five of them.
     pub fn nearest_atr(&self) -> Option<f64> {
+        self.nearest_atr_of(|_| true)
+    }
+
+    /// [`Self::nearest_atr`] over the kept lines `counts` admits only — those of the rows that
+    /// follow a cell's timeframe, when the question is which timeframe to show.
+    pub fn nearest_atr_of(&self, counts: impl Fn(&ScanLine) -> bool) -> Option<f64> {
         self.scratch
             .kept
             .iter()
+            .filter(|k| counts(&k.line))
             .filter_map(|k| self.distance_atr(k))
             .min_by(|a, b| a.abs().total_cmp(&b.abs()))
     }
 
-    /// The distance from the last price to `kept`, in ATRs over [`ATR_PERIOD`] bars of its row's
-    /// timeframe; `None` without an ATR.
+    /// The distance from the last price to `kept`, in ATRs of its row's timeframe; `None` without
+    /// an ATR.
+    fn distance_atr(&self, kept: &Kept) -> Option<f64> {
+        Some((kept.line.price - self.last_price?) / self.atr_of(kept)?)
+    }
+
+    /// The ATR over [`ATR_PERIOD`] bars of the timeframe of `kept`'s row.
     ///
     /// Read from the bars kept for the row's events: they are the newest of the row's bars, and
     /// `events::bars_read` is always more than the `ATR_PERIOD + 1` the ATR reads.
-    fn distance_atr(&self, kept: &Kept) -> Option<f64> {
-        let atr = atr(&self.scratch.runs.get(kept.run)?.recent, ATR_PERIOD)?;
-        Some((kept.line.price - self.last_price?) / atr)
+    fn atr_of(&self, kept: &Kept) -> Option<f64> {
+        atr(&self.scratch.runs.get(kept.run)?.recent, ATR_PERIOD)
     }
 
     /// Every public field back to "nothing"; the scratch keeps its capacity.

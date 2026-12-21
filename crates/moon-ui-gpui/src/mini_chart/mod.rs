@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use gpui::*;
 use moon_chart::figures::FigureBand;
-use moon_chart::mini_chart::Viewport;
+use moon_chart::mini_chart::{Scale, Viewport};
 use moon_core::config::ChartTheme;
 use moon_core::figures::Figure;
 use moon_core::market::ChartCandle;
@@ -81,6 +81,8 @@ struct Inner {
     spec: MiniChartSpec,
     /// The picture of `spec` and what else it was built for. `None` after an edit.
     picture: Option<(PictureKey, Rc<Picture>)>,
+    /// See [`MiniChart::scale`].
+    scale: Option<Scale>,
 }
 
 impl MiniChart {
@@ -89,6 +91,13 @@ impl MiniChart {
         let mut inner = self.0.borrow_mut();
         f(&mut inner.spec);
         inner.picture = None;
+    }
+
+    /// The mapping of the picture on screen, for turning a pointer into an instant and a price;
+    /// `None` before the first paint and for a chart with nothing on it. An edit keeps it until the
+    /// next paint: until then the pointer is still over the old picture.
+    pub(crate) fn scale(&self) -> Option<Scale> {
+        self.0.borrow().scale
     }
 
     /// The chart as an element of the size its caller gives it.
@@ -109,7 +118,9 @@ impl MiniChart {
         {
             return picture.clone();
         }
+        crate::diag::bump(&crate::diag::MINI_CHART_PICTURE);
         let picture = Rc::new(Picture::build(&inner.spec, &key, window));
+        inner.scale = picture.scale();
         inner.picture = Some((key, picture.clone()));
         picture
     }

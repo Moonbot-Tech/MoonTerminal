@@ -52,9 +52,9 @@ use moon_chart::auto_figures::events::bars_read;
 use moon_chart::auto_figures::scan::{
     BEST_ORDER, ScanAnswer, ScanFilter, ScanResult, ScanRow, event_rank, scan_market,
 };
-use moon_core::market::ChartCandle;
 use moon_core::market::MarketDataSource;
 use moon_core::market::kline_cache::KlineCache;
+use moon_core::market::mini_bars::MarketRows;
 use moon_core::session::CoreId;
 use moon_core::util::fmt;
 use moon_ui::{MoonDataCell, MoonTone};
@@ -73,9 +73,6 @@ pub(super) const AUTO_FIGURES_KEY: &str = "auto_figures";
 /// not wait for it — the new run starts at once, and the old one stops at this boundary.
 pub(super) const SLICE: Duration = Duration::from_millis(100);
 
-/// The cache kind the scan reads: 5-minute rows, the only kind recorded for every market.
-const BASE_MIN: u32 = 5;
-
 /// One market's answer as the column keeps it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum MarketScan {
@@ -93,10 +90,9 @@ pub(super) type Answer = (CoreId, String, MarketScan);
 
 /// The answers of the latest press, by provider and market.
 ///
-/// Lives on the Screener window for its session and is never written to disk; with the column
-/// menu's "Remember selection" on, a finished book is handed to the next window of the same run
-/// (`view::remember`). A press starts a
-/// new run ([`Self::begin`]), which drops every earlier answer, and only the slices of THAT run land
+/// Lives on the Screener window for its session and is never written to disk; with "Remember
+/// selection" on in the window's gear, a finished book is handed to the next window of the same run
+/// (`view::remember`). A press starts a new run ([`Self::begin`]), which drops every earlier answer, and only the slices of THAT run land
 /// ([`Self::apply`]): a late slice of a run the user restarted is recognised by its number and
 /// dropped.
 #[derive(Debug, Clone, Default)]
@@ -373,31 +369,25 @@ pub(super) fn scan_targets(entries: &[Entry]) -> Vec<ScanTarget> {
         .collect()
 }
 
-/// Where the scan reads its rows: the kline cache in the terminal, a map in the tests.
+/// Where a scan of the Screener's markets reads its rows — the Calculate button's and the Levels
+/// grid's: the kline cache in the terminal, a map in the tests.
 pub(super) trait ScanSource {
     /// The exchange key `market`'s cache rows are filed under, as the chart of `core` reads them;
     /// `None` when the terminal has no cache address for it.
     fn exchange(&self, core: CoreId, market: &str) -> Option<String>;
 
-    /// The real 5-minute rows (kind 5) of `market` with an open time in `[from_ms, to_ms]`; `None`
-    /// when the read did not happen, as opposed to an empty answer.
-    fn read_5m(
+    /// `market`'s cached rows with an open time in `[from_ms, to_ms]`: the real 5-minute candles,
+    /// the rows of the core's 5-minute ring, and the exchange's own candles of every kind in
+    /// `native_kinds`. All or nothing: `None` when a read did not happen, as opposed to an empty
+    /// answer — half a base would scan on less history than the market has.
+    fn read_rows(
         &self,
         exchange: &str,
         market: &str,
+        native_kinds: &[u32],
         from_ms: i64,
         to_ms: i64,
-    ) -> Option<Vec<ChartCandle>>;
-
-    /// The rows of the core's 5-minute ring (`kline_cache::RING_5M_KIND`) of `market` over the same
-    /// window; `None` when the read did not happen.
-    fn read_ring_5m(
-        &self,
-        exchange: &str,
-        market: &str,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Option<Vec<ChartCandle>>;
+    ) -> Option<MarketRows>;
 
     /// The exchange's price tick of `market` as `core` knows it, the floor of every row's
     /// tolerance (`moon_chart::auto_figures::DetectCtx::price_tick`); `None` when it has not
@@ -427,29 +417,19 @@ impl ScanSource for CacheSource {
             .map(|(_, exchange)| exchange)
     }
 
-    fn read_5m(
+    fn read_rows(
         &self,
         exchange: &str,
         market: &str,
+        native_kinds: &[u32],
         from_ms: i64,
         to_ms: i64,
-    ) -> Option<Vec<ChartCandle>> {
-        self.cache
-            .as_ref()?
-            .read_range(exchange, market, BASE_MIN, from_ms, to_ms)
-    }
-
-    fn read_ring_5m(
-        &self,
-        exchange: &str,
-        market: &str,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Option<Vec<ChartCandle>> {
-        self.cache.as_ref()?.read_range(
+    ) -> Option<MarketRows> {
+        MarketRows::read(
+            self.cache.as_ref()?,
             exchange,
             market,
-            moon_core::market::kline_cache::RING_5M_KIND,
+            native_kinds,
             from_ms,
             to_ms,
         )
@@ -530,22 +510,15 @@ impl ScanWork {
         while let Some(unit) = units.get(*next) {
             *next += 1;
             let from_ms = now_ms.saturating_sub(*span_ms);
-            // Both kinds or neither: half a base would scan on less history than the market has.
-            let read = source
-                .read_5m(&unit.exchange, &unit.market, from_ms, *now_ms)
-                .and_then(|bars| {
-                    let ring =
-                        source.read_ring_5m(&unit.exchange, &unit.market, from_ms, *now_ms)?;
-                    Some((bars, ring))
-                });
+            // The column reads the 5-minute kinds only: no native candles.
+            let read = source.read_rows(&unit.exchange, &unit.market, &[], from_ms, *now_ms);
             let scan = match read {
                 None => MarketScan::Unread,
-                Some((bars, ring)) => {
+                Some(read) => {
                     scan_market(
                         rows,
-                        &bars,
-                        &ring,
-                        // The column reads the 5-minute kinds only: no native candles.
+                        &read.real,
+                        &read.ring,
                         &[],
                         *now_ms as f64,
                         unit.price,

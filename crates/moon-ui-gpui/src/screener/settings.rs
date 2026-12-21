@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::config::WindowLayout;
+use moon_core::config::auto_figures::AutoFigureSet;
 use moon_core::config::trade_sounds::exchange_key;
 use moon_core::feed::ExchangeId;
 use moon_ui::{
@@ -19,7 +20,9 @@ use rust_i18n::t;
 use super::open::OpenMode;
 use super::tabs::ScreenerTab;
 use super::view::{remembers, set_remembers};
-use super::window::ScreenerWindow;
+use super::window::{ScreenerWindow, WindowPopup};
+use crate::Backend;
+use crate::chart_tabs::auto_figures_popup::{FigureSetHost, auto_figures_popup_host};
 use crate::controls::venue_label;
 use crate::design;
 use crate::panels::common::{popup_gear_trigger_dense, text_tooltip};
@@ -33,16 +36,30 @@ const CONTENT_WIDTH: f32 = 340.0;
 const EXCHANGES_MAX_H: f32 = 200.0;
 
 impl ScreenerWindow {
-    /// Open or close the popup.
-    fn set_settings_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.settings_open != open {
-            self.settings_open = open;
+    /// Put a popup of the gear up, or take down the one there.
+    pub(super) fn show_popup(&mut self, popup: Option<WindowPopup>, cx: &mut Context<Self>) {
+        if self.popup != popup {
+            self.popup = popup;
             cx.notify();
         }
     }
 
+    /// `popup` was opened or closed by itself. A close reported after another took its place
+    /// closes nothing.
+    fn report_popup(&mut self, popup: WindowPopup, open: bool, cx: &mut Context<Self>) {
+        match open {
+            true => self.show_popup(Some(popup), cx),
+            false if self.popup == Some(popup) => self.show_popup(None, cx),
+            false => {}
+        }
+    }
+
     /// Change the saved settings, tell the window's pages, and redraw the popup.
-    fn edit_settings(&mut self, edit: impl FnOnce(&mut WindowLayout), cx: &mut Context<Self>) {
+    pub(super) fn edit_settings(
+        &mut self,
+        edit: impl FnOnce(&mut WindowLayout),
+        cx: &mut Context<Self>,
+    ) {
         self.backend.update(cx, |b, _| {
             edit(&mut b.layout);
             b.layout_dirty = true;
@@ -51,9 +68,19 @@ impl ScreenerWindow {
         cx.notify();
     }
 
-    /// The gear with its popup.
-    pub(super) fn settings_popover(&self, p: MoonPalette, cx: &Context<Self>) -> MoonPopover {
-        let open = self.settings_open;
+    /// The gear with the popup that hangs under it.
+    pub(super) fn gear(&self, p: MoonPalette, cx: &mut Context<Self>) -> MoonPopover {
+        let trigger = popup_gear_trigger_dense(
+            "screener-settings",
+            t!("screener.settings.title").to_string(),
+            self.popup.is_some(),
+        );
+        // The popups are built only while open: a popover takes its content eagerly, and both read
+        // `Backend`, which a closed one must not make the window follow.
+        if self.popup == Some(WindowPopup::Figures) {
+            return auto_figures_popup_host(self, "screener-level-af", trigger, cx);
+        }
+        let open = self.popup == Some(WindowPopup::Settings);
         let view = cx.entity();
         let popover = MoonPopover::new("screener-settings-popover")
             .placement(MoonPopoverPlacement::BottomEnd)
@@ -61,15 +88,11 @@ impl ScreenerWindow {
             .close_on_content_click(false)
             .open(open)
             .on_open_change(move |open, _window, app| {
-                view.update(app, |this, cx| this.set_settings_open(open, cx));
+                view.update(app, |this, cx| {
+                    this.report_popup(WindowPopup::Settings, open, cx);
+                });
             })
-            .trigger(popup_gear_trigger_dense(
-                "screener-settings",
-                t!("screener.settings.title").to_string(),
-                open,
-            ));
-        // Built only while open: the popover takes its content eagerly, and the content reads
-        // `Backend`, which a closed popup must not make the window follow.
+            .trigger(trigger);
         if !open {
             return popover;
         }
@@ -90,10 +113,11 @@ impl ScreenerWindow {
                     .child(popup_title(t!("screener.settings.title"), p, cx))
                     .child(popup_close_button(
                         "screener-settings-close",
-                        cx.listener(|this, _, _, cx| this.set_settings_open(false, cx)),
+                        cx.listener(|this, _, _, cx| this.show_popup(None, cx)),
                     )),
             )
             .child(self.open_section(p, cx))
+            .child(self.level_section(CONTENT_WIDTH, p, cx))
             .child(self.remember_section(cx))
             .into_any_element()
     }
@@ -199,6 +223,33 @@ impl ScreenerWindow {
                     })
                     .into_any_element()
             }))
+    }
+}
+
+impl FigureSetHost for ScreenerWindow {
+    fn figure_backend(&self) -> &Entity<Backend> {
+        &self.backend
+    }
+
+    fn figure_set(&self, _cx: &App) -> AutoFigureSet {
+        AutoFigureSet::LevelGrid
+    }
+
+    fn figure_popup_open(&self) -> bool {
+        self.popup == Some(WindowPopup::Figures)
+    }
+
+    fn report_figure_popup(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.report_popup(WindowPopup::Figures, open, cx);
+    }
+
+    fn show_figure_popup(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_popup(show.then_some(WindowPopup::Figures), cx);
+    }
+
+    /// The grid draws from the set itself.
+    fn figure_set_written(&mut self, cx: &mut Context<Self>) {
+        self.deck.settings_changed(cx);
     }
 }
 

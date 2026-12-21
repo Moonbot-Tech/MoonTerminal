@@ -484,6 +484,29 @@ diag_counters!(
     //     so this is CPU and cache wait, not frame time.
     AUTOFIGURES_SCAN_MARKETS => "autofigures_scan_markets",
     AUTOFIGURES_SCAN_US => "autofigures_scan_us",
+    // The Screener's Levels grid (`screener::level`) and the mini charts it is made of. Every one of
+    // them is legitimately 0 while the tab is hidden or the window closed, `level_topup` on a grid
+    // that has been open for a while too.
+    //
+    //   * `level_scan` — rankings finished: at most one a minute while the tab is on screen, one
+    //     more per change of what it shows.
+    //   * `level_scan_markets` — markets read and scanned for them, one per exchange and market
+    //     that passed the volume floor: none for a sort that reads no level on a fixed timeframe.
+    //   * `level_scan_us` — microseconds of those slices on the background executor, the wait on
+    //     the kline-cache worker included.
+    //   * `level_cell_render` — cells that built their elements. One per cell and second at most
+    //     from the live price, plus the pointer's own on the cell it is over; all cells at once
+    //     every second means the page repaints instead of the cell.
+    //   * `mini_chart_picture` — pictures a mini chart built, wherever it stands. Read it beside
+    //     `level_cell_render`: a cell repainted without a change must build none.
+    //   * `level_topup` — history requests queued for the grid's cells: a burst on opening, one per
+    //     coin and timeframe that has a hole, and 0 from then on.
+    LEVEL_SCAN => "level_scan",
+    LEVEL_SCAN_MARKETS => "level_scan_markets",
+    LEVEL_SCAN_US => "level_scan_us",
+    LEVEL_CELL_RENDER => "level_cell_render",
+    MINI_CHART_PICTURE => "mini_chart_picture",
+    LEVEL_TOPUP => "level_topup",
     FIRETEST_MOUSE_SENT => "firetest_mouse_sent",
     FIRETEST_MOUSE_POST_FAIL => "firetest_mouse_post_fail",
     FIRETEST_TEXT_DRAW => "firetest_text_draw",

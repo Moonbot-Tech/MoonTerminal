@@ -600,6 +600,19 @@ fn rows_resolve_their_timeframe() {
     let set = [swing.clone(), hidden, m15];
     let ix: Vec<usize> = ScanRow::from_rows(&set).iter().map(|r| r.row_ix).collect();
     assert_eq!(ix, [0, 2]);
+
+    // On a cell of another timeframe: `Auto` follows it, under the detector's own cap, and a pinned
+    // row stays where it is pinned.
+    let rolling = AutoFigureRow::new(DetectorParams::PeriodExtreme(PeriodExtremeParams {
+        period: ExtremePeriod::Last24h,
+        ..PeriodExtremeParams::default()
+    }));
+    let on_h4: Vec<TfId> =
+        ScanRow::from_rows_on(&[set[0].clone(), rolling, set[2].clone()], TfId::H4)
+            .iter()
+            .map(|row| row.tf)
+            .collect();
+    assert_eq!(on_h4, [TfId::H4, TfId::H1, TfId::M15]);
 }
 
 /// On the real `chart-ace` 5-minute candles an `Auto` swing row scans exactly as the same row
@@ -1066,6 +1079,16 @@ fn the_atr_distance_uses_the_line_s_own_timeframe() {
     let hour = [row(0, TfId::H1)];
     scan_market(&hour, &bars, &[], &[], now, Some(3.56), None, &mut out);
     close(out.nearest_atr(), -0.06 / 0.12);
+    // The ATR itself goes with the line, for a price that moves before the next scan.
+    close(out.market_lines()[0].atr, 0.12);
+
+    // Over some of the rows only: the hour line is the nearer one, and it is not asked about.
+    let both = scan(&[row(0, TfId::H1), row(1, TfId::M5)], &bars, now);
+    close(
+        both.nearest_atr_of(|line| line.row_ix == 1),
+        0.1 / (0.37 / 14.0),
+    );
+    assert_eq!(both.nearest_atr_of(|_| false), None);
 }
 
 /// No ATR is `None`, not zero and not infinity, while the percentage is still there: fourteen hours

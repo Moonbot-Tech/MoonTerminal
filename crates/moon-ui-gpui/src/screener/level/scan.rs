@@ -1,0 +1,186 @@
+//! The grid's scan: how near each offered market is to a level, on every timeframe judged.
+//!
+//! The detectors, the rules and the read path are the auto-figures column's ([`ScanSource`],
+//! `moon_chart::auto_figures::scan`): this file only runs them over the grid's own rows, once per
+//! timeframe — two rows that follow the cell draw other lines on each — and keeps the distances. It
+//! reads the local cache, never a core and never the network.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use moon_chart::auto_figures::scan::{NativeBars, ScanResult, ScanRow, scan_market};
+use moon_core::config::auto_figures::{AutoFigureRow, TfId, TfSource};
+use moon_core::market::mini_bars::MarketRows;
+
+use super::super::auto_figures::{ScanSource, read_span_ms};
+use super::select::{MarketId, Near, Offer};
+
+/// The scan rows of one timeframe, and which of them follow it.
+pub(super) struct TfRows {
+    pub(super) tf: TfId,
+    pub(super) rows: Vec<ScanRow>,
+    follows: Vec<bool>,
+}
+
+impl TfRows {
+    /// The drawn rows of `figures` for a cell on `tf`; none while the set's switch is off.
+    pub(super) fn new(figures: &moon_core::config::auto_figures::AutoFiguresCfg, tf: TfId) -> Self {
+        let set: &[AutoFigureRow] = if figures.enabled { &figures.rows } else { &[] };
+        Self {
+            tf,
+            rows: ScanRow::from_rows_on(set, tf),
+            follows: set.iter().map(|row| row.tf == TfSource::Auto).collect(),
+        }
+    }
+
+    /// The timeframes these rows read whose own candles the cache may hold, as its kinds.
+    pub(super) fn native_kinds(&self) -> Vec<u32> {
+        let mut kinds: Vec<u32> = std::iter::once(self.tf)
+            .chain(self.rows.iter().map(|row| row.tf))
+            .filter(|tf| *tf >= TfId::M30)
+            .map(|tf| (tf.ms() / 60_000) as u32)
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    }
+
+    /// Run the rows over one market's stored rows.
+    pub(super) fn scan(
+        &self,
+        read: &MarketRows,
+        now_ms: i64,
+        price: Option<f64>,
+        tick: Option<f64>,
+        out: &mut ScanResult,
+    ) {
+        let native: Vec<NativeBars<'_>> = read
+            .native
+            .iter()
+            .filter_map(|own| {
+                Some(NativeBars {
+                    tf: TfId::from_ms(i64::from(own.kind_min) * 60_000)?,
+                    bars: &own.rows,
+                })
+            })
+            .collect();
+        scan_market(
+            &self.rows,
+            &read.real,
+            &read.ring,
+            &native,
+            now_ms as f64,
+            price,
+            tick,
+            out,
+        );
+    }
+}
+
+/// One ranking's scan, carried from slice to slice on the background executor.
+pub(super) struct LevelScan {
+    offers: Vec<Offer>,
+    next: usize,
+    sets: Vec<TfRows>,
+    native_kinds: Vec<u32>,
+    span_ms: i64,
+    now_ms: i64,
+    result: ScanResult,
+    near: HashMap<MarketId, Near>,
+}
+
+impl LevelScan {
+    /// The scan of `offers` with one set of rows per timeframe judged.
+    pub(super) fn new(offers: Vec<Offer>, sets: Vec<TfRows>, now_ms: i64) -> Self {
+        let mut native_kinds: Vec<u32> = sets.iter().flat_map(TfRows::native_kinds).collect();
+        native_kinds.sort_unstable();
+        native_kinds.dedup();
+        let span_ms = sets
+            .iter()
+            .map(|s| read_span_ms(&s.rows))
+            .max()
+            .unwrap_or(0);
+        Self {
+            // No row to run finds no line: nothing is read for it.
+            offers: if span_ms > 0 { offers } else { Vec::new() },
+            next: 0,
+            sets,
+            native_kinds,
+            span_ms,
+            now_ms,
+            result: ScanResult::default(),
+            near: HashMap::new(),
+        }
+    }
+
+    /// `(scanned, total)`.
+    pub(super) fn progress(&self) -> (usize, usize) {
+        (self.next, self.offers.len())
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        self.next >= self.offers.len()
+    }
+
+    /// Everything found.
+    pub(super) fn into_near(self) -> HashMap<MarketId, Near> {
+        self.near
+    }
+
+    /// Scan markets until `budget` is spent, at least one.
+    pub(super) fn step(&mut self, source: &dyn ScanSource, budget: Duration) {
+        let timer = crate::diag::timer();
+        let started = Instant::now();
+        while let Some(offer) = self.offers.get(self.next) {
+            self.next += 1;
+            if let Some(near) = scan_offer(
+                source,
+                offer,
+                &self.sets,
+                &self.native_kinds,
+                (self.now_ms - self.span_ms, self.now_ms),
+                &mut self.result,
+            ) {
+                crate::diag::bump(&crate::diag::LEVEL_SCAN_MARKETS);
+                self.near.insert(offer.id.clone(), near);
+            }
+            if started.elapsed() >= budget {
+                break;
+            }
+        }
+        crate::diag::record_us(&crate::diag::LEVEL_SCAN_US, timer);
+    }
+}
+
+/// Scan one market over `window`; `None` when its rows could not be read. A market whose cache
+/// lags has no distance: whatever it found is of the moment the cache stops.
+fn scan_offer(
+    source: &dyn ScanSource,
+    offer: &Offer,
+    sets: &[TfRows],
+    native_kinds: &[u32],
+    (from_ms, now_ms): (i64, i64),
+    result: &mut ScanResult,
+) -> Option<Near> {
+    let exchange = source.exchange(offer.core, &offer.id.market)?;
+    let read = source.read_rows(&exchange, &offer.id.market, native_kinds, from_ms, now_ms)?;
+    let tick = source.price_tick(offer.core, &offer.id.market);
+    let mut near = Near::default();
+    for set in sets {
+        set.scan(&read, now_ms, offer.price, tick, result);
+        let current = result.cache_lag_ms.is_none();
+        let follows = |ix: usize| set.follows.get(ix).copied().unwrap_or(false);
+        let own = result.nearest_atr_of(|line| follows(line.row_ix));
+        near.by_tf.push((set.tf, own.filter(|_| current)));
+        let any = result.nearest_atr().filter(|_| current);
+        if let Some(d) = any
+            && near.distance.is_none_or(|held| d.abs() < held.abs())
+        {
+            near.distance = Some(d);
+        }
+    }
+    Some(near)
+}
+
+#[cfg(test)]
+mod tests;

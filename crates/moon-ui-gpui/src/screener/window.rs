@@ -5,7 +5,7 @@
 //! it is hidden, and it stops following the feed until it is chosen again. Closing the window drops
 //! every page with it.
 //!
-//! The window's own render reads no `Backend` while the settings popup is closed. Reading an entity
+//! The window's own render reads no `Backend` while no popup of the gear is up. Reading an entity
 //! during a draw makes every later notification of it repaint the window, and `Backend` notifies on
 //! any order or status change — a tab that shows none of that would repaint for all of it.
 
@@ -29,8 +29,17 @@ const HEADER_H: f32 = 32.0;
 pub(super) struct ScreenerWindow {
     pub(super) backend: Entity<Backend>,
     pub(super) deck: TabDeck,
-    /// Whether the gear's popup is up.
-    pub(super) settings_open: bool,
+    /// Which popup hangs under the gear.
+    pub(super) popup: Option<WindowPopup>,
+}
+
+/// A popup of the gear. One at a time: the second is reached from the first and takes its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WindowPopup {
+    /// The window's settings.
+    Settings,
+    /// The auto figures of the Levels grid.
+    Figures,
 }
 
 impl ScreenerWindow {
@@ -54,7 +63,7 @@ impl ScreenerWindow {
         Self {
             backend,
             deck: TabDeck::new(tab, page),
-            settings_open: false,
+            popup: None,
         }
     }
 
@@ -131,7 +140,7 @@ impl ScreenerWindow {
                 div()
                     .flex_none()
                     .px(design::ui_px(cx, 8.0))
-                    .child(self.settings_popover(p, cx)),
+                    .child(self.gear(p, cx)),
             )
             .into_any_element()
     }
