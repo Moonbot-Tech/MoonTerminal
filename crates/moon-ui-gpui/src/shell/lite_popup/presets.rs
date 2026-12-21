@@ -32,6 +32,7 @@ enum Undo {
 /// Import, version and write errors stay in the popup for the next attempt.
 #[derive(Clone, Copy)]
 pub(super) enum Problem {
+    Blocked,
     File,
     Version,
     Write,
@@ -46,11 +47,20 @@ pub(in crate::shell) struct Picker {
     message: Option<String>,
     undo: Option<Undo>,
     timer: Option<Task<()>>,
+    info: Option<String>,
+    info_timer: Option<Task<()>>,
+    cached: Option<(u64, PresetMode, bool, Vec<Row>)>,
 }
 
 impl Picker {
+    /// A live change may affect the edited marker before the next persisted revision.
+    pub(in crate::shell) fn invalidate(&mut self) {
+        self.cached = None;
+    }
+
     /// An outside click cancels the draft without touching the live settings.
     pub(in crate::shell) fn close_editor(&mut self) {
+        self.invalidate();
         self.editor = None;
         self.error = None;
     }
@@ -101,7 +111,13 @@ pub(super) struct Row {
 }
 
 /// Display the current mode's built-ins, optional upgrade snapshot and local definitions.
-fn rows(state: &PresetState, group: &str, mode: PresetMode) -> Vec<Row> {
+pub(super) fn rows(
+    state: &PresetState,
+    group: &str,
+    mode: PresetMode,
+    extent: [f32; 2],
+    detached: &[String],
+) -> Vec<Row> {
     let active = state.active(group, mode);
     let mut list = Vec::new();
     let mut append = |id: &PresetId, name: String, description: String, own: bool| {
@@ -110,7 +126,21 @@ fn rows(state: &PresetState, group: &str, mode: PresetMode) -> Vec<Row> {
             name,
             description,
             active: id == &active,
-            edited: state.is_edited(group, id, |id| factory(mode, id)),
+            edited: state.edited_with(
+                group,
+                id,
+                |id| factory(mode, id),
+                |key, value| {
+                    if matches!(key, "manual_dock" | "auto_dock") {
+                        crate::shell::presets::topology::effective(
+                            value,
+                            extent,
+                            detached,
+                            mode == PresetMode::Auto,
+                        );
+                    }
+                },
+            ),
             own,
         });
     };
@@ -118,10 +148,11 @@ fn rows(state: &PresetState, group: &str, mode: PresetMode) -> Vec<Row> {
         append(&p.id, label(&p.name), label(&p.description), false);
     }
     let personal = mine(mode);
-    if state
-        .baselines
-        .get(group)
-        .is_some_and(|items| items.contains_key(&personal))
+    if active == personal
+        || state
+            .baselines
+            .get(group)
+            .is_some_and(|items| items.contains_key(&personal))
     {
         append(
             &personal,
@@ -161,6 +192,7 @@ fn button(
     text: String,
     action: fn() -> Action,
     dispatch: &Dispatch,
+    blocked: bool,
 ) -> AnyElement {
     let send = dispatch.clone();
     div()
@@ -168,6 +200,7 @@ fn button(
         .debug_selector(move || id.into())
         .child(
             MoonButton::new(id)
+                .disabled(blocked)
                 .label(text)
                 .variant(if id == "preset-save" {
                     MoonButtonVariant::Solid
@@ -188,10 +221,13 @@ pub(super) fn catalogue(
     editor: Option<&Entity<MoonInputState>>,
     error: Option<Problem>,
     dispatch: Dispatch,
+    width: f32,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
+    let blocked = matches!(error, Some(Problem::Blocked));
     let mut group = v_flex()
+        .when(blocked, |g| g.opacity(0.55))
         .flex_none()
         .w_full()
         .border_1()
@@ -237,7 +273,7 @@ pub(super) fn catalogue(
                 h_flex()
                     .id(("preset-select", index))
                     .tab_index(0)
-                    .cursor_pointer()
+                    .when(!blocked, |el| el.cursor_pointer())
                     .flex_1()
                     .min_w_0()
                     .items_center()
@@ -289,6 +325,7 @@ pub(super) fn catalogue(
                     .when(row.own, |el| {
                         el.child(
                             MoonButton::new(("preset-delete", index))
+                                .disabled(blocked)
                                 .icon("icons/close.svg")
                                 .ghost()
                                 .xsmall()
@@ -305,6 +342,7 @@ pub(super) fn catalogue(
     if let Some(editor) = editor {
         group = group.child(
             h_flex()
+                .flex_wrap()
                 .w_full()
                 .items_center()
                 .gap(design::ui_px(cx, 6.))
@@ -314,7 +352,8 @@ pub(super) fn catalogue(
                 .py(design::ui_px(cx, 6.))
                 .child(
                     div()
-                        .flex_1()
+                        .when(width < 350., |el| el.w_full().flex_none())
+                        .when(width >= 350., |el| el.flex_1())
                         .min_w_0()
                         .rounded(design::ui_px(cx, 5.))
                         .border_1()
@@ -331,12 +370,14 @@ pub(super) fn catalogue(
                     t!("presets.save").to_string(),
                     || Action::Save,
                     &dispatch,
+                    blocked,
                 ))
                 .child(button(
                     "preset-cancel",
                     t!("presets.cancel").to_string(),
                     || Action::Cancel,
                     &dispatch,
+                    false,
                 )),
         );
     }
@@ -351,31 +392,36 @@ pub(super) fn catalogue(
             t!("presets.import").to_string(),
             || Action::Import,
             &dispatch,
+            false,
         ))
         .child(button(
             "preset-export",
             t!("presets.export").to_string(),
             || Action::Export,
             &dispatch,
+            blocked,
         ));
     if let Some(current) = list.iter().find(|r| r.active && r.edited) {
         let id = current.id.clone();
         let send = dispatch.clone();
-        let mut name = current.name.chars().take(18).collect::<String>();
-        if name != current.name {
-            name.push('…');
-        }
+        let caption = t!("presets.reset", name = current.name.clone()).to_string();
+        let (fitted, _) = design::fit_text(
+            &caption,
+            (width - design::ui_value(cx, 42.)).max(0.),
+            |text| design::ui_text_width(cx, text, design::BODY_TEXT, 600., false),
+        );
         actions = actions.child(
             div()
                 .flex_none()
                 .debug_selector(|| "preset-reset".into())
                 .child(
                     MoonButton::new("preset-reset")
-                        .label(t!("presets.reset", name = name).to_string())
+                        .label(fitted)
+                        .disabled(blocked)
                         .variant(MoonButtonVariant::Soft)
                         .rounded(5.)
                         .padding_x(12.)
-                        .tooltip(current.name.clone())
+                        .tooltip(caption)
                         .on_click(move |_, w, c| send(Action::Reset(id.clone()), w, c))
                         .render(),
                 ),
@@ -386,6 +432,7 @@ pub(super) fn catalogue(
         t!("presets.save_as").to_string(),
         || Action::SaveAs,
         &dispatch,
+        blocked,
     ));
     v_flex()
         .w_full()
@@ -396,6 +443,7 @@ pub(super) fn catalogue(
         .child(group)
         .when_some(error, |el, error| {
             let (title, details) = match error {
+                Problem::Blocked => (t!("presets.blocked"), t!("presets.finish_edit")),
                 Problem::Version => (t!("presets.future"), t!("presets.update")),
                 Problem::File => (t!("presets.corrupt"), t!("presets.damaged")),
                 Problem::Write => (t!("presets.write_error"), t!("presets.retry")),
@@ -465,12 +513,46 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> (AnyElement, String) {
         let mode = self.applied_workspace_mode.into();
-        let mut state = self.backend.read(cx).presets.clone();
-        let active = state.active(&self.group, mode);
-        if let Some(snapshot) = self.preset_snapshot(window, cx) {
-            state.remember(&self.group, &active, snapshot);
+        let revision = self.backend.read(cx).presets.revision;
+        let blocked = self.preset_blocked(mode, cx);
+        if self
+            .picker
+            .cached
+            .as_ref()
+            .is_none_or(|(r, m, guarded, _)| *r != revision || *m != mode || *guarded != blocked)
+        {
+            let mut state = self.backend.read(cx).presets.clone();
+            let active = state.active(&self.group, mode);
+            if let Some(snapshot) = self.preset_snapshot(window, cx) {
+                state.remember(&self.group, &active, snapshot);
+            }
+            let mut size = self.dock_extent.get();
+            if size.width <= px(0.) || size.height <= px(0.) {
+                size = window.viewport_size();
+            }
+            let detached = self
+                .backend
+                .read(cx)
+                .detached_panel_windows
+                .keys()
+                .filter(|(owner, _)| owner == &self.group)
+                .map(|(_, name)| name.clone())
+                .collect::<Vec<_>>();
+            let list = rows(
+                &state,
+                &self.group,
+                mode,
+                [size.width.into(), size.height.into()],
+                &detached,
+            );
+            self.picker.cached = Some((revision, mode, blocked, list));
         }
-        let list = rows(&state, &self.group, mode);
+        let list = self
+            .picker
+            .cached
+            .as_ref()
+            .map(|(_, _, _, list)| list.as_slice())
+            .unwrap_or_default();
         let name = active_name(self.backend.read(cx), &self.group);
         let shell = cx.entity().downgrade();
         let send = Rc::new(move |action, w: &mut Window, c: &mut App| {
@@ -482,10 +564,17 @@ impl Shell {
         });
         (
             catalogue(
-                &list,
+                list,
                 self.picker.editor.as_ref(),
-                self.picker.error,
+                if blocked {
+                    Some(Problem::Blocked)
+                } else {
+                    self.picker
+                        .error
+                        .filter(|error| !matches!(error, Problem::Blocked))
+                },
                 send,
+                super::popup_width(window.viewport_size().width.into(), cx) - 26.,
                 p,
                 cx,
             ),
@@ -508,11 +597,23 @@ impl Shell {
         let active = b.presets.active(&self.group, mode);
         let name = active_name(b, &self.group);
         self.picker.error = None;
+        if !matches!(action, Action::Cancel | Action::Import) && self.preset_blocked(mode, cx) {
+            self.picker.error = Some(Problem::Blocked);
+            self.picker.invalidate();
+            cx.notify();
+            return;
+        }
         match action {
             Action::Select(id) => {
-                if rows(&b.presets, &self.group, mode)
-                    .iter()
-                    .any(|r| r.id == id)
+                if self
+                    .picker
+                    .cached
+                    .as_ref()
+                    .is_some_and(|(revision, m, _, list)| {
+                        *revision == b.presets.revision
+                            && *m == mode
+                            && list.iter().any(|r| r.id == id)
+                    })
                     && self.switch_preset(mode, &id, window, cx)
                 {
                     self.picker.close_editor();
@@ -548,15 +649,19 @@ impl Shell {
                 };
                 let deleted = label(&preset.name);
                 let was_active = active == id;
-                if was_active && !self.switch_preset(mode, &mode_default(mode), window, cx) {
-                    return;
-                }
-                let result = self.backend.update(cx, |b, app| {
-                    let removed = b.presets.remove_user(&paths::user_presets_dir(), &id)?;
-                    b.presets_dirty = true;
-                    app.notify();
-                    Ok::<_, PresetError>(removed)
-                });
+                let result = if was_active {
+                    self.transition(mode, &mode_default(mode), true, window, cx)
+                        .and_then(|removed| {
+                            removed.ok_or_else(|| PresetError::Malformed("missing deletion".into()))
+                        })
+                } else {
+                    self.backend.update(cx, |b, app| {
+                        let removed = b.presets.remove_user(&paths::user_presets_dir(), &id)?;
+                        b.presets_dirty = true;
+                        app.notify();
+                        Ok::<_, PresetError>(removed)
+                    })
+                };
                 match result {
                     Ok(removed) => {
                         let text = if was_active {
@@ -572,9 +677,6 @@ impl Shell {
                         );
                     }
                     Err(_) => {
-                        if was_active {
-                            self.switch_preset(mode, &id, window, cx);
-                        }
                         self.picker.error = Some(Problem::Write);
                     }
                 }
@@ -621,11 +723,18 @@ impl Shell {
             if !b.presets_writable || !b.persist_allowed {
                 return None;
             }
-            let reserved = rows(&b.presets, &self.group, mode)
-                .into_iter()
-                .filter(|r| !r.own)
-                .map(|r| r.name)
+            let mut reserved = builtin::BUILTINS
+                .iter()
+                .filter(|p| p.mode == mode)
+                .map(|p| label(&p.name))
                 .collect::<Vec<_>>();
+            if b.presets
+                .baselines
+                .values()
+                .any(|items| items.contains_key(&mine(mode)))
+            {
+                reserved.push(t!("presets.name.mine").to_string());
+            }
             let id = b
                 .presets
                 .add_user(&paths::user_presets_dir(), preset, &reserved, imported)
@@ -661,9 +770,10 @@ impl Shell {
                 t!("presets.skipped", names = unavailable.join(", ")).to_string()
             };
             self.picker_notice(text, cx);
-        } else {
-            self.switch_preset(mode, &id, window, cx);
+        } else if !self.adopt_copy(mode, &id, window, cx) {
+            self.picker.error = Some(Problem::Blocked);
         }
+
         cx.notify();
     }
 
@@ -705,10 +815,7 @@ impl Shell {
 
     /// Export the snapshot taken at click time even if a different preset is selected later.
     fn export_preset(&mut self, preset: Preset, window: &mut Window, cx: &mut Context<Self>) {
-        let home = std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default();
+        let home = paths::preset_export_home().unwrap_or_default();
         let destination = cx.prompt_for_new_path(&home, Some("preset.json"));
         cx.spawn_in(window, async move |view, cx| {
             let failed = match destination.await {
@@ -732,11 +839,24 @@ impl Shell {
 
     /// Share the same notification surface for partial apply and import.
     pub(in crate::shell) fn picker_notice(&mut self, text: String, cx: &mut Context<Self>) {
-        self.show_notice(text, None, cx);
+        // Keep the original Undo action and deadline when a file arrives during its lifetime.
+        self.lite_settings_open = false;
+        self.picker.close_editor();
+        self.picker.info = Some(text);
+        self.picker.info_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(8)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.picker.info = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     /// Replacing the task cancels the previous expiry so an older message cannot dismiss a new one.
     fn show_notice(&mut self, text: String, undo: Option<Undo>, cx: &mut Context<Self>) {
+        self.lite_settings_open = false;
+        self.picker.close_editor();
         self.picker.message = Some(text);
         self.picker.undo = undo;
         self.picker.timer = Some(cx.spawn(async move |this, cx| {
@@ -755,6 +875,11 @@ impl Shell {
         let Some(undo) = self.picker.undo.take() else {
             return;
         };
+        if self.preset_blocked(self.applied_workspace_mode.into(), cx) {
+            self.picker.undo = Some(undo);
+            self.picker_notice(t!("presets.finish_edit").to_string(), cx);
+            return;
+        }
         let done = match &undo {
             Undo::Reset(generation) => self.undo_preset_reset(*generation, window, cx),
             Undo::Delete(removed, selected) => {
@@ -763,10 +888,7 @@ impl Shell {
                 let switch = *selected
                     && PresetMode::from(self.applied_workspace_mode) == mode
                     && b.presets.active(&self.group, mode) == mode_default(mode);
-                if switch && self.preset_snapshot(window, cx).is_none() {
-                    self.picker.undo = Some(undo);
-                    return;
-                }
+
                 let restored = self.backend.update(cx, |b, app| {
                     if !b.presets_writable
                         || !b.persist_allowed
@@ -780,13 +902,19 @@ impl Shell {
                     app.notify();
                     true
                 });
-                restored && (!switch || self.switch_preset(mode, &removed.preset.id, window, cx))
+                if restored && switch && !self.switch_preset(mode, &removed.preset.id, window, cx) {
+                    self.picker_notice(t!("presets.restored_only").to_string(), cx);
+                }
+                restored
             }
         };
         if done {
             self.picker.message = None;
-        } else {
+        } else if matches!(undo, Undo::Delete(..)) {
             self.picker.undo = Some(undo);
+            self.picker_notice(t!("presets.write_error").to_string(), cx);
+        } else {
+            self.picker.message = None;
         }
         cx.notify();
     }
@@ -797,37 +925,74 @@ impl Shell {
         p: MoonPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let message = self.picker.message.clone()?;
-        Some(
-            h_flex()
-                .absolute()
-                .left(px(12.))
-                .bottom(px(12.))
-                .max_w(relative(0.94))
-                .occlude()
-                .rounded(design::ui_px(cx, 6.))
-                .bg(rgb(p.text))
-                .text_color(rgb(p.panel))
-                .font_family(design::ui_font())
-                .text_size(design::t_body(cx))
-                .px(design::ui_px(cx, 10.))
-                .py(design::ui_px(cx, 6.))
-                .gap(design::ui_px(cx, 10.))
-                .child(div().min_w_0().truncate().child(message))
-                .when(self.picker.undo.is_some(), |el| {
-                    el.child(
-                        div()
-                            .id("preset-undo")
-                            .tab_index(0)
-                            .cursor_pointer()
-                            .flex_none()
-                            .underline()
-                            .font_weight(FontWeight::BOLD)
-                            .child(t!("presets.undo").to_string())
-                            .on_click(cx.listener(|this, _, w, cx| this.undo_picker(w, cx))),
-                    )
-                })
-                .into_any_element(),
-        )
+        let undo_valid = match &self.picker.undo {
+            Some(Undo::Reset(generation)) => self
+                .backend
+                .read(cx)
+                .presets
+                .undo
+                .as_ref()
+                .is_some_and(|u| u.generation == *generation && u.group == self.group),
+            Some(Undo::Delete(..)) => true,
+            None => false,
+        };
+        let message = self.picker.message.as_ref().filter(|_| undo_valid);
+        if message.is_none() && self.picker.info.is_none() {
+            return None;
+        }
+        let undo = div()
+            .id("preset-undo")
+            .tab_index(0)
+            .cursor_pointer()
+            .flex_none()
+            .underline()
+            .font_weight(FontWeight::BOLD)
+            .child(t!("presets.undo").to_string())
+            .on_click(cx.listener(|this, _, w, cx| this.undo_picker(w, cx)))
+            .into_any_element();
+        Some(notices(
+            self.picker.info.as_deref(),
+            message.map(|text| (text.as_str(), undo)),
+            p,
+            cx,
+        ))
     }
+}
+
+/// Constrain both messages to one line each. The tooltip keeps the full name, suffix and mode.
+pub(super) fn notices(
+    info: Option<&str>,
+    action: Option<(&str, AnyElement)>,
+    p: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let line = |id: &'static str, text: &str| {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        h_flex()
+            .id(id)
+            .occlude()
+            .max_w_full()
+            .rounded(design::ui_px(cx, 6.))
+            .bg(rgb(p.text))
+            .text_color(rgb(p.panel))
+            .font_family(design::ui_font())
+            .text_size(design::t_body(cx))
+            .px(design::ui_px(cx, 10.))
+            .py(design::ui_px(cx, 6.))
+            .gap(design::ui_px(cx, 10.))
+            .tooltip(crate::panels::common::text_tooltip(text.clone()))
+            .child(div().min_w_0().truncate().child(text))
+    };
+    v_flex()
+        .absolute()
+        .left(px(12.))
+        .bottom(px(12.))
+        .right(px(12.))
+        .items_start()
+        .gap(px(4.))
+        .when_some(info, |el, text| el.child(line("preset-info", text)))
+        .when_some(action, |el, (text, undo)| {
+            el.child(line("preset-notice", text).child(undo))
+        })
+        .into_any_element()
 }

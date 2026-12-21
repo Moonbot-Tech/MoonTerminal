@@ -1199,3 +1199,66 @@ fn p2_fix_first_apply_is_coalesced_until_the_callback() {
             .contains("shell.first_preset_scheduled = false")
     );
 }
+
+/// User-originated LayoutChanged must disarm recovery before storing the new Classic dump.
+#[test]
+fn p3_fix_manual_drag_refreshes_signature() {
+    let init = include_str!("../init.rs");
+    let branch = init
+        .split_once("DockEvent::LayoutChanged =>")
+        .expect("layout event")
+        .1
+        .split_once("cx.observe_window_bounds")
+        .expect("bounds")
+        .0;
+    assert!(branch.contains("manual_edit"));
+}
+
+/// At 600 px Lite's minimum forces the lower panel beyond its ideal fractional size.
+#[test]
+fn p3_fix_effective_dock_comparison() {
+    let id = PresetId::from(moon_core::config::presets::BUILTIN_LITE);
+    let mode = PresetMode::Manual;
+    let extent = [900., 600.];
+    let base = super::factory(mode, &id);
+    let tree: PresetTopology = serde_json::from_value(base["manual_dock"].clone()).expect("tree");
+    let installed = topology::pixels(tree.clone(), extent);
+    let mut captured = topology::capture(&installed, extent);
+    if let (PresetNode::Split { children: a, .. }, PresetNode::Split { children: b, .. }) =
+        (&tree.center, &mut captured.center)
+    {
+        for ((orig, _), (now, _)) in a.iter().zip(b) {
+            if matches!(orig, PresetNode::Tabs { .. }) {
+                *now = orig.clone();
+            }
+        }
+    }
+    let mut state = PresetState::default();
+    state.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([("manual_dock".into(), json!(captured))]),
+    );
+    assert!(state.is_edited("GROUP_A", &id, |_| base.clone()));
+    assert!(!state.edited_with(
+        "GROUP_A",
+        &id,
+        |_| base.clone(),
+        |key, v| if key == "manual_dock" {
+            topology::effective(v, extent, &[], false)
+        }
+    ));
+}
+
+/// Export must follow the actual control and order registries as new options ship.
+#[test]
+fn p3_fix_portable_keys_track_live_registries() {
+    use crate::chrome::lite::LiteControl;
+    use moon_core::config::presets::sections::{columns::ORDER_KEYS, lite::CONTROL_KEYS};
+    let controls = LiteControl::ALL.map(LiteControl::key);
+    assert_eq!(controls.len(), CONTROL_KEYS.len());
+    assert!(controls.iter().all(|key| CONTROL_KEYS.contains(key)));
+    let orders = crate::panels::OrdersPanel::preset_columns(None).order;
+    assert_eq!(orders.len(), ORDER_KEYS.len());
+    assert!(orders.iter().all(|key| ORDER_KEYS.contains(&key.as_str())));
+}

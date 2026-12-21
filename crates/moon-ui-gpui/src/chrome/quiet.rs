@@ -98,7 +98,7 @@ pub(crate) fn header_quiet_cluster(
                         .label(toggle_label())
                         .label_side(MoonToggleLabelSide::Left)
                         .mono(false)
-                        .label_color(design::chrome_toggle_label_color(p, sleeping, true))
+                        .label_color(design::chrome_toggle_label_color(p, sleeping))
                         .checked(sleeping)
                         // Amber while asleep, matching the label: the switch is the larger target
                         // for the eye, so both have to carry the state or it reads as decoration.

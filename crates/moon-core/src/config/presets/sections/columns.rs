@@ -6,6 +6,26 @@ use serde_json::Value;
 use super::{decode, default_value};
 use crate::config::presets::{PresetMode, SectionCodec};
 
+/// Stable Orders keys, checked against the live column registry by the UI contract.
+pub const ORDER_KEYS: &[&str] = &[
+    "core",
+    "side",
+    "token",
+    "size",
+    "sl",
+    "ts",
+    "vstop",
+    "buy",
+    "cur.p",
+    "tp.p",
+    "fill",
+    "pnl",
+    "pnl.pct",
+    "pnl.tp",
+    "strat",
+    "strat_name",
+];
+
 /// Empty lists leave the corresponding table preference unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +56,20 @@ impl SectionCodec for ColumnsCodec {
     /// Require a compatible workspace and a valid ColumnsSection payload.
     fn validate(&self, v: &Value, mode: PresetMode) -> Result<(), String> {
         decode::<ColumnsSection>(self, v, mode).map(|_| ())
+    }
+
+    /// Arbitrary strings in older local preferences must not appear in a shared file.
+    fn sanitize(&self, value: &mut Value) {
+        if let Ok(mut columns) = ColumnsSection::deserialize(&*value) {
+            for (table, keys) in [
+                (&mut columns.orders, ORDER_KEYS),
+                (&mut columns.report, crate::db::DISPLAY_COLUMNS),
+            ] {
+                table.order.retain(|key| keys.contains(&key.as_str()));
+                table.visible.retain(|key| keys.contains(&key.as_str()));
+            }
+            *value = serde_json::json!(columns);
+        }
     }
 
     /// Visibility follows the profile while order belongs to each window.

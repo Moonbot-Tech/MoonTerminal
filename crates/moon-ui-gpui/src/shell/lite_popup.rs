@@ -45,6 +45,15 @@ pub(crate) fn popup_width(viewport: f32, cx: &App) -> f32 {
     (f32::from(design::font_w_px(cx, CONTENT_W)) + 28.).min((viewport - 24.).max(1.))
 }
 
+/// Stack the preview when preserving its width would leave no room for a readable label.
+fn stack_preview(inner: f32, cx: &App) -> bool {
+    inner
+        < f32::from(design::font_w_px(
+            cx,
+            CHECK_W + PREVIEW_W + 4. * COL_GAP + 44.,
+        ))
+}
+
 /// In Full, start editing from every visible control and the complete button strips.
 /// Enabling overrides must not hide unrelated controls or change the shortcut policy.
 fn editable(mut cfg: moon_core::config::LiteCfg) -> moon_core::config::LiteCfg {
@@ -85,6 +94,15 @@ impl Shell {
         } else {
             1
         };
+        let available = width - 26.;
+        let stack = stack_preview(
+            available
+                - f32::from(design::font_w_px(
+                    cx,
+                    crate::panels::common::POPUP_GROUP_INSET,
+                )),
+            cx,
+        );
         let (picker, name) = self.preset_picker(p, window, cx);
         let cfg = editable(self.backend.read(cx).lite_cfg(&self.group));
         let (max_order, quote) = self.lite_max_order(cx);
@@ -105,9 +123,9 @@ impl Shell {
             let rows = controls.len().div_ceil(columns);
             // Row-major pairs, so the table reads left to right in the strip's own order.
             let table = controls.chunks(columns).enumerate().map(|(row, pair)| {
-                let left = self.lite_half(pair[0], &cfg, &ctx, p, cx);
+                let left = self.lite_half(pair[0], &cfg, &ctx, p, stack, cx);
                 let right = (columns == 2).then(|| match pair.get(1) {
-                    Some(&control) => self.lite_half(control, &cfg, &ctx, p, cx),
+                    Some(&control) => self.lite_half(control, &cfg, &ctx, p, stack, cx),
                     None => lite_empty_half(cx),
                 });
                 h_flex()
@@ -118,7 +136,8 @@ impl Shell {
                     })
                     .child(
                         div()
-                            .flex_none()
+                            .min_w_0()
+                            .when(columns == 1, |el| el.w_full())
                             .when(columns == 2, |el| {
                                 el.border_r_1().border_color(rgb(p.border_hover))
                             })
@@ -213,6 +232,7 @@ impl Shell {
         cfg: &moon_core::config::LiteCfg,
         ctx: &LitePreviewCtx<'_>,
         p: MoonPalette,
+        stack: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = control.key();
@@ -295,7 +315,7 @@ impl Shell {
         }
         .tooltip(crate::panels::common::text_tooltip(name.clone()))
         .child(name);
-        lite_columns(check, name_cell.into_any_element(), picture, cx)
+        lite_columns(check, name_cell.into_any_element(), picture, stack, cx)
     }
 
     /// Make `el` reveal `control` on a click, or on Enter / Space while it holds the focus.
@@ -386,8 +406,37 @@ impl Shell {
 }
 
 /// Lay one half of a row out in the three fixed columns, the same widths in every section.
-fn lite_columns(check: AnyElement, name: AnyElement, preview: AnyElement, cx: &App) -> AnyElement {
+fn lite_columns(
+    check: AnyElement,
+    name: AnyElement,
+    preview: AnyElement,
+    stack: bool,
+    cx: &App,
+) -> AnyElement {
+    if stack {
+        return v_flex()
+            .w_full()
+            .min_w_0()
+            .py(design::ui_px(cx, ROW_PAD_Y))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(design::ui_px(cx, COL_GAP))
+                    .child(check)
+                    .child(div().min_w_0().flex_1().child(name)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(design::action_control_h_value(cx)))
+                    .overflow_hidden()
+                    .child(preview),
+            )
+            .into_any_element();
+    }
     h_flex()
+        .max_w_full()
         .min_w_0()
         .w(design::font_w_px(cx, HALF_W))
         .min_h(px(

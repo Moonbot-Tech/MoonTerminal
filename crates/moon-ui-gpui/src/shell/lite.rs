@@ -113,6 +113,7 @@ impl Shell {
     /// React to a change on the Lite channel: repaint, and drive the flash when it is in this
     /// window.
     pub(super) fn on_lite_bus(&mut self, cx: &mut Context<Self>) {
+        self.picker.invalidate();
         cx.notify();
         if lite::reveal_in(self.window_handle, cx).is_some() {
             lite::arm_reveal_repaint(self, cx, |shell| &mut shell.lite_reveal_armed);

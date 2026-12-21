@@ -148,6 +148,21 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
     tree
 }
 
+/// Compare the layout the window can install, preserving tab choices through the size round trip.
+pub(in crate::shell) fn effective(
+    value: &mut serde_json::Value,
+    extent: Extent,
+    detached: &[String],
+    auto: bool,
+) {
+    if let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) {
+        super::sections::manual_dock::available(&mut tree, detached, auto);
+        scale(&mut tree, extent, false);
+        scale(&mut tree, extent, true);
+        *value = serde_json::json!(tree);
+    }
+}
+
 /// Resolve every split and side to logical pixels after omitted children have been removed.
 pub(super) fn pixels(mut tree: PresetTopology, extent: Extent) -> DockTopologyByName {
     /// Transfer one resolved node to MoonUI.

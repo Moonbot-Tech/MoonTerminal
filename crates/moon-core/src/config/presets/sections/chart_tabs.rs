@@ -24,7 +24,7 @@ pub fn split(value: &Value) -> Result<(Vec<TabKind>, Vec<String>), String> {
     for item in items {
         let name = item
             .as_str()
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| super::valid_identifier(s))
             .ok_or("invalid chart tab name")?;
         if !seen.insert(name) {
             return Err("duplicate chart tab kind".into());

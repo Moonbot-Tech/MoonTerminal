@@ -61,11 +61,18 @@ pub fn parse_local_preset(text: &str) -> Result<Preset, PresetError> {
     if text.len() > MAX_PRESET_BYTES {
         return Err(PresetError::Malformed("preset exceeds 1 MiB".into()));
     }
+    // A later format may replace the entire payload, including the mode enum.
+    #[derive(Deserialize)]
+    struct Version {
+        format: u32,
+    }
+    let version: Version =
+        serde_json::from_str(text).map_err(|e| PresetError::Malformed(e.to_string()))?;
+    if version.format != PRESET_FORMAT_VERSION {
+        return Err(PresetError::UnsupportedFormat(version.format));
+    }
     let file: PresetFile =
         serde_json::from_str(text).map_err(|e| PresetError::Malformed(e.to_string()))?;
-    if file.format != PRESET_FORMAT_VERSION {
-        return Err(PresetError::UnsupportedFormat(file.format));
-    }
     let (PresetName::Text(name) | PresetName::Key(name)) = &file.preset.name;
     if name.chars().count() > 64 {
         return Err(PresetError::Malformed("name exceeds 64 characters".into()));

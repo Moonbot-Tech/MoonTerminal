@@ -233,6 +233,32 @@ fn starts_after_wizard(origin: WizardOrigin, stored: Option<&TourCfg>) -> bool {
     origin == WizardOrigin::Startup && moon_core::config::tour::auto_start(stored)
 }
 
+/// Count and navigation use the same stored visibility even while the tour highlights a control.
+fn visible(target: TourTarget, stored: Option<&moon_core::config::LiteCfg>) -> bool {
+    match target {
+        TourTarget::Lite(LiteControl::SellButtons) => {
+            !stored.is_some_and(|cfg| cfg.on && cfg.sell_buttons() == 0)
+        }
+        TourTarget::Lite(control) => !lite::stored_hides(stored, control),
+        _ => true,
+    }
+}
+
+/// One-based progress excludes hidden steps on both sides of the current target.
+fn progress(step: usize, stored: Option<&moon_core::config::LiteCfg>) -> (usize, usize) {
+    let mut ordinal = 0;
+    let mut total = 0;
+    for (i, item) in STEPS.iter().enumerate() {
+        if i == step || visible(item.target, stored) {
+            total += 1;
+            if i <= step {
+                ordinal += 1;
+            }
+        }
+    }
+    (ordinal, total)
+}
+
 /// Resolve the destination before the hold itself can temporarily reveal a hidden control.
 fn visible_step(
     mut step: usize,
@@ -240,15 +266,7 @@ fn visible_step(
     stored: Option<&moon_core::config::LiteCfg>,
 ) -> Option<(usize, Dir)> {
     loop {
-        let target = STEPS.get(step)?.target;
-        let hidden = match target {
-            TourTarget::Lite(LiteControl::SellButtons) => {
-                stored.is_some_and(|cfg| cfg.on && cfg.sell_buttons() == 0)
-            }
-            TourTarget::Lite(control) => lite::stored_hides(stored, control),
-            _ => false,
-        };
-        if !hidden {
+        if visible(STEPS.get(step)?.target, stored) {
             return Some((step, dir));
         }
         (step, dir) = skip(step, dir, STEPS.len())?;
@@ -375,6 +393,7 @@ fn go(dir: Dir, window: &mut Window, cx: &mut App) {
 
 /// Where the open step's control was painted, and whether to queue its presence check.
 struct Shown {
+    progress: (usize, usize),
     /// Index into [`STEPS`].
     step: usize,
     /// The control's painted bounds; `None` before its first paint.
@@ -394,7 +413,14 @@ fn shown(window: &Window, cx: &App) -> Option<Shown> {
         .active
         .as_ref()
         .filter(|active| active.window == window.window_handle())?;
+    let b = active.backend.read(cx);
+    let stored = b
+        .group_windows
+        .iter()
+        .find(|(_, handle)| handle.window_id() == active.window.window_id())
+        .and_then(|(group, _)| b.layout.lite_for(group));
     Some(Shown {
+        progress: progress(active.step, stored),
         step: active.step,
         bounds: active.bounds.get(),
         probed: active.probed.clone(),

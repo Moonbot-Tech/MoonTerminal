@@ -78,10 +78,17 @@ fn decode<T: DeserializeOwned>(
     T::deserialize(value).map_err(|error| error.to_string())
 }
 
+/// Unavailable names are shown in a one-line notice, never as unbounded rich content.
+pub(super) fn valid_identifier(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.contains(char::is_control)
+        && !name.contains(['\u{2028}', '\u{2029}'])
+}
+
 /// Both docks share the same size units and differ only in mode.
 fn validate_dock(codec: &dyn SectionCodec, value: &Value, mode: PresetMode) -> Result<(), String> {
     let topology: PresetTopology = decode(codec, value, mode)?;
-    if !topology.valid_fractions() {
+    if !topology.valid_fractions() || !topology.panel_names().iter().all(|n| valid_identifier(n)) {
         return Err("invalid dock sizes, duplicate panel or active tab".into());
     }
     Ok(())

@@ -19,7 +19,19 @@ impl SectionCodec for DetectsSection {
 
     /// Require a compatible workspace and a valid DetectViewCfg payload.
     fn validate(&self, v: &Value, mode: PresetMode) -> Result<(), String> {
-        validate_settings::<DetectViewCfg>(self, v, mode).map(|_| ())
+        let view = validate_settings::<DetectViewCfg>(self, v, mode)?;
+        if view.size != view.size_clamped()
+            || usize::from(view.delta_decimals) != view.delta_decimals_clamped()
+            || [view.mini, view.medium, view.large].iter().any(|card| {
+                !(20..=320).contains(&card.w)
+                    || !(20..=320).contains(&card.h)
+                    || card.rail_w != card.rail_w_clamped()
+                    || card.rail_grad > 320
+            })
+        {
+            return Err("unsupported detection card settings".into());
+        }
+        Ok(())
     }
 
     /// Use the same defaults as the live configuration.

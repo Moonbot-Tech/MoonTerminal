@@ -7,6 +7,42 @@ use super::{default_value, validate_settings};
 use crate::config::LiteCfg;
 use crate::config::presets::{PresetMode, SectionCodec};
 
+/// Only keys exposed by the UI registry can cross a profile boundary.
+pub const CONTROL_KEYS: &[&str] = &[
+    "header.workspace_mode",
+    "header.market_badge",
+    "header.core_gear",
+    "header.balance",
+    "header.manual_strategy",
+    "header.ticker",
+    "header.quiet",
+    "header.clock",
+    "toolbar.own_trade",
+    "toolbar.size_buttons",
+    "toolbar.leverage",
+    "toolbar.take_profit",
+    "toolbar.sell_buttons",
+    "toolbar.live",
+    "toolbar.profit_monitor",
+    "toolbar.screener",
+    "toolbar.strategies",
+    "toolbar.analytics",
+    "toolbar.settings",
+    "chart.fig_tools",
+    "chart.coin_search",
+    "chart.history_all_cores",
+    "chart.scale",
+    "chart.gather_windows",
+    "chart.candles",
+    "chart.graphics",
+    "chart.history",
+    "chart.labels",
+    "chart.auto_figures",
+    "chart.volumes",
+    "chart.layout",
+    "panels.detects_gear",
+];
+
 /// Visibility and the independent hotkey policy travel together in a preset.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +75,17 @@ impl SectionCodec for LiteSection {
     /// Captures expand the compact defaults in shipped files.
     fn equivalent(&self, base: &Value, captured: &Value) -> bool {
         super::equivalent::<LiteSectionPayload>(base, captured)
+    }
+
+    /// Local settings may retain future controls. Portable files must not leak arbitrary keys.
+    fn sanitize(&self, value: &mut Value) {
+        if let Some(keys) = value
+            .get_mut("cfg")
+            .and_then(|cfg| cfg.get_mut("controls"))
+            .and_then(Value::as_object_mut)
+        {
+            keys.retain(|key, _| CONTROL_KEYS.contains(&key.as_str()));
+        }
     }
 
     /// Use the same defaults as the live configuration.

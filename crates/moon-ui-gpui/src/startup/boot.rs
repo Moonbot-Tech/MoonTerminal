@@ -105,14 +105,13 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         &detects_view,
     );
 
-    if presets_writable {
-        presets.load_users(&moon_core::config::paths::user_presets_dir());
-    }
+    let reconciled =
+        presets_writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
     let charts_migrated = presets_writable
         && crate::shell::presets::seed_charts(&mut presets, &layout, &saved_chart_specs);
     // Freeze original dock data before building any Shell. The worker retries a failed save.
     // FireTest uses throwaway session state and must never freeze it into the saved profile.
-    let presets_dirty = (presets_dirty || charts_migrated)
+    let presets_dirty = (presets_dirty || charts_migrated || reconciled)
         && presets_writable
         && firetest_config.is_none()
         && !presets.save();

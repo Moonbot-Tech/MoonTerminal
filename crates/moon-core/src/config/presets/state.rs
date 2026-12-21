@@ -22,6 +22,9 @@ pub struct GroupPresets {
     pub pending_auto_add: bool,
     /// Another window deleted this group's selected Manual preset.
     pub pending_manual_apply: bool,
+    /// Preserve the live Manual departure for another window's delete undo, until its next choice.
+    #[serde(skip)]
+    pub deleted_manual: Option<(PresetId, Option<Sections>)>,
     /// The Auto tree is shared but the upgrade-time top tab belongs to this window.
     pub personal_auto_tab: Option<String>,
     #[serde(skip)]
@@ -37,6 +40,7 @@ impl Default for GroupPresets {
             applied_manual: None,
             pending_auto_add: false,
             pending_manual_apply: false,
+            deleted_manual: None,
             personal_auto_tab: None,
             skip_manual_capture: false,
             memory: HashMap::new(),
@@ -74,7 +78,12 @@ pub struct PresetState {
     pub users: Vec<super::Preset>,
     pub imported: HashSet<PresetId>,
     pub highlight_picker: bool,
+    /// Rebuild the transient picker projection only when shared authorities change.
+    #[serde(skip)]
+    pub revision: u64,
     pub active_auto: PresetId,
+    /// A missing Auto definition needs one shared layout installation on the next Auto visit.
+    pub pending_auto_apply: bool,
     pub applied_auto: Option<u64>,
     #[serde(skip)]
     pub skip_auto_capture: bool,
@@ -98,7 +107,9 @@ impl Default for PresetState {
             users: Vec::new(),
             imported: HashSet::new(),
             highlight_picker: false,
+            revision: 0,
             active_auto: MINE_AUTO.into(),
+            pending_auto_apply: false,
             applied_auto: None,
             skip_auto_capture: false,
             auto_memory: HashMap::new(),
@@ -122,6 +133,11 @@ pub struct SwitchPlan {
 }
 
 impl PresetState {
+    /// Invalidate cached catalogue rows across windows without serializing a UI counter.
+    pub fn invalidate_rows(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Distinguish an absent profile from an unreadable or unsupported one.
     pub fn load() -> LoadResult {
         Self::load_from(&paths::presets_state_path())
@@ -312,8 +328,19 @@ impl PresetState {
         captured: Sections,
         factory: impl Fn(&PresetId) -> Sections,
     ) -> SwitchPlan {
-        self.undo = None;
         let capture_into = self.active(group, mode);
+        if self.undo.as_ref().is_some_and(|undo| {
+            undo.group == group || (mode == PresetMode::Auto && undo.preset == capture_into)
+        }) {
+            self.undo = None;
+        }
+        if mode == PresetMode::Manual {
+            let entry = self.group_mut(group);
+            entry.deleted_manual = None;
+            entry.pending_manual_apply = false;
+        } else {
+            self.pending_auto_apply = false;
+        }
         self.remember(group, &capture_into, captured);
         match mode {
             PresetMode::Manual => self.group_mut(group).active_manual = to.clone(),
@@ -337,13 +364,27 @@ impl PresetState {
         id: &PresetId,
         factory: impl Fn(&PresetId) -> Sections,
     ) -> bool {
-        let defaults = self.defaults(group, id, factory);
+        self.edited_with(group, id, factory, |_, _| {})
+    }
+
+    /// The window can account for detached panels and its actual minimum extents before comparing.
+    pub fn edited_with(
+        &self,
+        group: &str,
+        id: &PresetId,
+        factory: impl Fn(&PresetId) -> Sections,
+        adjust: impl Fn(&str, &mut serde_json::Value),
+    ) -> bool {
+        let mut defaults = self.defaults(group, id, factory);
+        for (key, value) in &mut defaults {
+            adjust(key, value);
+        }
         self.remembered(group, id, &defaults)
             .iter()
             .any(|(key, value)| match defaults.get(key) {
                 Some(base) => codec(key).is_some_and(|c| !c.equivalent(base, value)),
-                // Shipped definitions can deliberately leave unrelated sections untouched.
-                None => defaults.is_empty() || !id.0.starts_with("builtin."),
+                // Reset cannot change a section omitted by a partial definition.
+                None => defaults.is_empty() && !self.users.iter().any(|p| &p.id == id),
             })
     }
 

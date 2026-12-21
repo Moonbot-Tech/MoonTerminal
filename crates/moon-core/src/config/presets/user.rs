@@ -16,6 +16,15 @@ fn invalid(error: impl std::fmt::Display) -> PresetError {
     PresetError::Malformed(error.to_string())
 }
 
+/// Every catalogue entry must fit on one line, independent of how it arrived.
+fn valid_name(name: &str) -> Result<&str, PresetError> {
+    let trimmed = name.trim();
+    if !super::sections::valid_identifier(name) || name.chars().count() > 64 {
+        return Err(invalid("invalid preset name"));
+    }
+    Ok(trimmed)
+}
+
 /// Read at most one byte past the wire limit, even if a selected file grows during the read.
 pub fn read(path: &Path) -> Result<Preset, PresetError> {
     let mut text = String::new();
@@ -25,10 +34,10 @@ pub fn read(path: &Path) -> Result<Preset, PresetError> {
         .read_to_string(&mut text)
         .map_err(invalid)?;
     let preset = parse_preset(&text)?;
-    if !matches!(&preset.name, PresetName::Text(name) if !name.trim().is_empty() && !name.contains(char::is_control))
-    {
-        return Err(invalid("invalid preset name"));
-    }
+    let PresetName::Text(name) = &preset.name else {
+        return Err(invalid("expected a plain name"));
+    };
+    valid_name(name)?;
     Ok(preset)
 }
 
@@ -53,10 +62,7 @@ fn new_id() -> Result<PresetId, PresetError> {
 
 /// Capture a new definition independently of the source's reserved ID and translated label.
 pub fn snapshot(name: &str, mode: PresetMode, sections: Sections) -> Result<Preset, PresetError> {
-    let name = name.trim();
-    if name.is_empty() || name.contains(char::is_control) || name.chars().count() > 64 {
-        return Err(invalid("invalid preset name"));
-    }
+    let name = valid_name(name)?;
     Ok(Preset {
         id: new_id()?,
         name: PresetName::Text(name.to_owned()),
@@ -87,11 +93,18 @@ pub struct Removed {
 
 impl PresetState {
     /// Load each valid file independently. Ignore foreign names and links, including duplicate aliases.
-    pub fn load_users(&mut self, root: &Path) {
-        let Ok(entries) = fs::read_dir(root) else {
-            return;
+    pub fn load_users(&mut self, root: &Path) -> bool {
+        let entries = match fs::read_dir(root) {
+            Ok(entries) => Some(entries),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                log::warn!("could not read preset catalogue: {error}");
+                return false;
+            }
         };
         self.users = entries
+            .into_iter()
+            .flatten()
             .flatten()
             .filter_map(|e| {
                 if !e.file_type().ok()?.is_file() || e.path().extension()? != "json" {
@@ -102,6 +115,23 @@ impl PresetState {
             })
             .collect();
         self.users.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+        let missing = |id: &PresetId, mode| {
+            id.0.starts_with("user.") && !self.users.iter().any(|p| p.mode == mode && p.id == *id)
+        };
+        let mut repaired = false;
+        for g in self.groups.values_mut() {
+            if missing(&g.active_manual, PresetMode::Manual) {
+                g.active_manual = mode_default(PresetMode::Manual);
+                g.pending_manual_apply = true;
+                repaired = true;
+            }
+        }
+        if missing(&self.active_auto, PresetMode::Auto) {
+            self.active_auto = mode_default(PresetMode::Auto);
+            self.pending_auto_apply = true;
+            repaired = true;
+        }
+        repaired
     }
 
     /// Disambiguate names in the destination mode, including localized shipped names.
@@ -112,13 +142,29 @@ impl PresetState {
         reserved: &[String],
         imported: bool,
     ) -> Result<PresetId, PresetError> {
+        self.resolve_name(&mut preset, reserved)?;
+        if file(root, &preset.id).is_err()
+            || self.users.iter().any(|p| p.id == preset.id)
+            || file(root, &preset.id)?.exists()
+        {
+            preset.id = new_id()?;
+        }
+        self.write_new(root, &preset)?;
+        let id = preset.id.clone();
+        if imported {
+            self.imported.insert(id.clone());
+        }
+        self.users.push(preset);
+        self.invalidate_rows();
+        Ok(id)
+    }
+
+    /// Reuse the same suffix and character limit on add, import and undo.
+    fn resolve_name(&self, preset: &mut Preset, reserved: &[String]) -> Result<(), PresetError> {
         let PresetName::Text(name) = &preset.name else {
             return Err(invalid("expected a plain name"));
         };
-        let base = name.trim();
-        if base.is_empty() || base.contains(char::is_control) || base.chars().count() > 64 {
-            return Err(invalid("invalid preset name"));
-        }
+        let base = valid_name(name)?;
         let used = |candidate: &str| {
             reserved.iter().any(|s| s == candidate)
                 || self.users.iter().any(|p| {
@@ -133,19 +179,7 @@ impl PresetState {
             suffix += 1;
         }
         preset.name = PresetName::Text(candidate);
-        if file(root, &preset.id).is_err()
-            || self.users.iter().any(|p| p.id == preset.id)
-            || file(root, &preset.id)?.exists()
-        {
-            preset.id = new_id()?;
-        }
-        self.write_new(root, &preset)?;
-        let id = preset.id.clone();
-        if imported {
-            self.imported.insert(id.clone());
-        }
-        self.users.push(preset);
-        Ok(id)
+        Ok(())
     }
 
     /// Validate before touching disk. Never overwrite an existing definition on undo.
@@ -159,7 +193,7 @@ impl PresetState {
         toml_io::write_atomic(&path, text.as_bytes(), "user preset").map_err(invalid)
     }
 
-    /// The caller switches the current workspace first so the undo captures its latest edits.
+    /// Only commit the catalogue change once the file is absent. Never remove a foreign edit.
     pub fn remove_user(&mut self, root: &Path, id: &PresetId) -> Result<Removed, PresetError> {
         let index = self
             .users
@@ -167,11 +201,22 @@ impl PresetState {
             .position(|p| &p.id == id)
             .ok_or_else(|| invalid("not a user preset"))?;
         let path = file(root, id)?;
-        if read(&path)? != self.users[index] {
-            return Err(invalid("definition changed on disk"));
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(invalid(e)),
+            Ok(meta) => {
+                if !meta.is_file() || read(&path)? != self.users[index] {
+                    return Err(invalid("definition changed on disk"));
+                }
+                if let Err(e) = fs::remove_file(path) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(invalid(e));
+                    }
+                }
+            }
         }
-        fs::remove_file(path).map_err(invalid)?;
         let preset = self.users.remove(index);
+        self.invalidate_rows();
         let mut local = Vec::new();
         let mut other_windows = Vec::new();
         for (group, g) in &mut self.groups {
@@ -181,13 +226,16 @@ impl PresetState {
             if g.active_manual == *id {
                 g.active_manual = mode_default(PresetMode::Manual);
                 g.pending_manual_apply = true;
+                g.deleted_manual = Some((id.clone(), None));
                 other_windows.push(group.clone());
             }
         }
         if self.active_auto == *id {
             self.active_auto = mode_default(PresetMode::Auto);
         }
-        self.undo = None;
+        if self.undo.as_ref().is_some_and(|entry| entry.preset == *id) {
+            self.undo = None;
+        }
         Ok(Removed {
             preset,
             imported: self.imported.remove(id),
@@ -198,11 +246,14 @@ impl PresetState {
         })
     }
 
-    /// Only restore other windows that still await the fallback, never overwrite a later choice.
+    /// Restore an unchanged fallback whether it is still pending or was already displayed.
     pub fn restore_user(&mut self, root: &Path, removed: &Removed) -> Result<(), PresetError> {
-        self.write_new(root, &removed.preset)?;
+        let mut preset = removed.preset.clone();
+        self.resolve_name(&mut preset, &[])?;
+        self.write_new(root, &preset)?;
         let id = &removed.preset.id;
-        self.users.push(removed.preset.clone());
+        self.users.push(preset);
+        self.invalidate_rows();
         if removed.imported {
             self.imported.insert(id.clone());
         }
@@ -211,18 +262,27 @@ impl PresetState {
                 .memory
                 .insert(id.clone(), fields.clone());
         }
-        for group in &removed.other_windows {
-            let g = self.group_mut(group);
-            if g.pending_manual_apply {
-                g.active_manual = id.clone();
-                g.pending_manual_apply = false;
-            }
-        }
         if let Some(fields) = &removed.shared {
             self.profile_memory.insert(id.clone(), fields.clone());
         }
         if let Some(fields) = &removed.auto {
             self.auto_memory.insert(id.clone(), fields.clone());
+        }
+        for group in &removed.other_windows {
+            let g = self.group_mut(group);
+            if g.active_manual != mode_default(PresetMode::Manual)
+                || g.deleted_manual
+                    .as_ref()
+                    .is_none_or(|(previous, _)| previous != id)
+            {
+                continue;
+            }
+            let live = g.deleted_manual.take().and_then(|(_, fields)| fields);
+            g.active_manual = id.clone();
+            g.pending_manual_apply = !g.pending_manual_apply;
+            if let Some(fields) = live {
+                self.remember(group, id, fields);
+            }
         }
         Ok(())
     }

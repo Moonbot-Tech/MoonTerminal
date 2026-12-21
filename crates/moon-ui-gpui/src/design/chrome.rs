@@ -206,8 +206,8 @@ pub fn theme_installs_roles(cx: &App) -> bool {
 /// ordinary affordance.
 ///
 /// Mirrors `chrome/quiet.rs`'s own toggle label exactly; see [`chrome_toggle_tone`].
-pub fn chrome_toggle_label_color(p: MoonPalette, on: bool, caution: bool) -> u32 {
-    if on && caution { p.amber } else { p.text_soft }
+pub fn chrome_toggle_label_color(p: MoonPalette, on: bool) -> u32 {
+    if on { p.amber } else { p.text_soft }
 }
 
 /// Foreground for a SECONDARY chrome label that still has to be read at a glance: an inactive tab

@@ -336,7 +336,9 @@ impl Shell {
                         );
                         return;
                     }
-                    DockEvent::LayoutChanged => {}
+                    DockEvent::LayoutChanged => {
+                        this.picker.invalidate();
+                    }
                 }
                 if auto {
                     if !super::workspace::auto_workspace_topology_is_persistable(
@@ -356,13 +358,14 @@ impl Shell {
                 let state = dock.read(cx).dump(cx);
                 let group = this.group.clone();
                 this.backend.update(cx, |b, _| {
-                    b.store_classic_dock_state(group, state);
+                    b.store_manual_edit(group, state);
                 });
             },
         )
         .detach();
 
         cx.observe_window_bounds(window, |this, window, cx| {
+            this.picker.invalidate();
             this.persist_group_geometry(window, cx);
             // MoonUI proportionally repairs live panel sizes when the native viewport changes.
             // Reapply the global preference with this window's fit clamp after that local repair.

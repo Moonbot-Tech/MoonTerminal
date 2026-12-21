@@ -667,7 +667,7 @@ fn toolbar_unset_readouts_resolve_their_colour_through_readout_color() {
     );
 }
 
-/// The chrome toggles — the header's Sleep and Lite toggles, the toolbar's own-trade toggle, and
+/// The chrome toggles — the header's Sleep toggle, the toolbar's own-trade toggle, and
 /// the SL toggle beside it — must resolve their tone through `design::chrome_toggle_tone` rather than
 /// naming a `MoonTone` inline, so "amber" keeps meaning "this one is a caution state" everywhere
 /// it appears (the whole of acceptance item A3).

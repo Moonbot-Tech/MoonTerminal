@@ -677,6 +677,11 @@ pub fn presets_state_path() -> PathBuf {
     cfg_dir().join("presets.json")
 }
 
+/// Default directory for native preset export prompts, if the OS has a user home.
+pub fn preset_export_home() -> Option<PathBuf> {
+    dirs::home_dir()
+}
+
 /// Independent user definitions live next to the selection and edit journal.
 pub fn user_presets_dir() -> PathBuf {
     cfg_dir().join("presets")

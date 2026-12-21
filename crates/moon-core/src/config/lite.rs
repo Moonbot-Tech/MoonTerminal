@@ -1,4 +1,4 @@
-//! Lite mode: a terminal-wide switch between the full main window and a trimmed one for newcomers.
+//! Each window's active preset chooses the visible controls and button counts.
 //!
 //! Full mode is the terminal exactly as it always was. Lite shows only the header and toolbar
 //! controls the operator ticked in the "Controls display" popup, plus a chosen number of order-size
@@ -8,7 +8,7 @@
 //! Visibility is stored as OVERRIDES over a per-control default the UI registry owns
 //! (`moon-ui-gpui` `chrome::lite`), keyed by a stable control id. A control added in a later build
 //! is therefore absent from every saved map and resolves to its own newcomer default, with no
-//! migration; resetting to the newcomer set is clearing the map.
+//! migration. Reset restores the definition or this group's original personal snapshot.
 //!
 //! Persisted in `layout.toml` as an `Option` on purpose: an ABSENT section is a profile that
 //! predates Lite and resolves to Full, so an upgrade never hides what an existing user reads,

@@ -45,7 +45,7 @@
 //! ([`RevealScope`]) and since when. Two things start one: a click on a control's picture in the
 //! popup — «Show», as the views' comments call it — flashes that control in the popup's window;
 //! the switch from Lite to Full when selecting a preset flashes every control Lite kept off screen, in
-//! every window. Any view can read it through
+//! the initiating window. Any view can read it through
 //! [`LiteView`], observe it with `cx.observe_global::<LiteBus>()`, and drive its repaint for the
 //! flash with [`arm_reveal_repaint`] — the 10 Hz [`crate::pulse::PULSE_TICK`] chain, never a vblank
 //! animation, and nothing at all once the flash is over. A control hidden in Lite is drawn while

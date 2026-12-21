@@ -2,7 +2,7 @@
 
 mod migration;
 pub(crate) mod sections;
-mod topology;
+pub(super) mod topology;
 
 #[cfg(test)]
 mod tests;
@@ -35,13 +35,9 @@ impl OrderGuards {
 
     /// An editor without a group owns global authority.
     pub(crate) fn blocked(&self, group: &str) -> bool {
-        let held = self.0.iter().any(|(owner, token)| {
+        self.0.iter().any(|(owner, token)| {
             owner.as_deref().is_none_or(|name| name == group) && token.strong_count() != 0
-        });
-        if held {
-            log::warn!("workspace change refused while an order interaction is active");
-        }
-        held
+        })
     }
 }
 
@@ -176,9 +172,12 @@ impl PresetCx<'_, '_> {
                 state.applied_auto = b.auto_dock_topology().map(auto_fingerprint);
                 state.skip_auto_capture = false;
             }
+            state.invalidate_rows();
             b.presets = state;
             b.presets_dirty = b.presets_writable;
             b.preset_switch_pending = b.presets_writable;
+            // Wake sibling windows even when no market tick or Lite change follows a deletion.
+            app.notify();
         });
         // Auto siblings can encounter the same unknown tab on one switch.
         let skipped = &mut self.skipped;
@@ -219,6 +218,16 @@ fn other_auto_groups(
 }
 
 impl Shell {
+    /// Rendering a disabled picker must not acquire an order guard or log every frame.
+    pub(super) fn preset_blocked(&self, mode: PresetMode, cx: &gpui::App) -> bool {
+        let b = self.backend.read(cx);
+        b.preset_guards.blocked(&self.group)
+            || (mode == PresetMode::Auto
+                && b.group_windows.keys().any(|g| {
+                    b.workspace_mode(g) == WorkspaceMode::AutoTrading && b.preset_guards.blocked(g)
+                }))
+    }
+
     /// Prepare a guarded gesture, including every live Auto group sharing the changed layout.
     fn preset_context<'a, 'app>(
         &'a mut self,
@@ -231,12 +240,7 @@ impl Shell {
             || !b.presets.groups.contains_key(&self.group)
             || PresetMode::from(self.applied_workspace_mode) != mode
             || b.workspace_mode(&self.group) != self.applied_workspace_mode
-            || b.preset_guards.blocked(&self.group)
-            || (mode == PresetMode::Auto
-                && b.group_windows.keys().any(|group| {
-                    b.workspace_mode(group) == WorkspaceMode::AutoTrading
-                        && b.preset_guards.blocked(group)
-                }))
+            || self.preset_blocked(mode, cx)
         {
             return None;
         }
@@ -262,8 +266,8 @@ impl Shell {
             .map(|mut ctx| ctx.capture(mode, true))
     }
 
-    /// Capture local edits, switch the active selection and restore the target view.
-    pub(crate) fn switch_preset(
+    /// Activate a copy without replaying its representative chart settings onto live stacks.
+    pub(super) fn adopt_copy(
         &mut self,
         mode: PresetMode,
         id: &PresetId,
@@ -274,9 +278,59 @@ impl Shell {
             return false;
         };
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+        let group = ctx.group.clone();
+        let leaving = state.active(&group, mode);
+        if mode == PresetMode::Auto {
+            let b = ctx.shell.backend.read(ctx.app);
+            for other in other_auto_groups(&state, &group, |g| b.workspace_mode(g)) {
+                if state.pending_first_apply.contains(&other) {
+                    continue;
+                }
+                ctx.group = other;
+                let local = ctx.capture(mode, false);
+                state.remember(&ctx.group, &leaving, local.clone());
+                state.remember(&ctx.group, id, local);
+            }
+            ctx.group.clone_from(&group);
+        }
+        state.switch_plan(&group, mode, id, ctx.capture(mode, true), |_| {
+            Sections::new()
+        });
+        ctx.publish(state);
+        true
+    }
+
+    /// Capture local edits, switch the active selection and restore the target view.
+    pub(crate) fn switch_preset(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.transition(mode, id, false, window, cx).is_ok()
+    }
+
+    /// Plan in a private copy. A refused unlink never reaches an adapter or publishes a selection.
+    pub(super) fn transition(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        delete: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<
+        Option<moon_core::config::presets::user::Removed>,
+        moon_core::config::presets::PresetError,
+    > {
+        use moon_core::config::presets::PresetError;
+        let mut ctx = self
+            .preset_context(mode, window, cx)
+            .ok_or_else(|| PresetError::Malformed("blocked preset".into()))?;
+        let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
         let leaving = state.active(&ctx.group, mode);
         if leaving == *id {
-            return false;
+            return Err(PresetError::Malformed("already selected".into()));
         }
         let group = ctx.group.clone();
         let others = if mode == PresetMode::Auto {
@@ -295,6 +349,9 @@ impl Shell {
         let plan = state.switch_plan(&group, mode, id, ctx.capture(mode, true), |id| {
             factory(mode, id)
         });
+        let removed = delete
+            .then(|| state.remove_user(&moon_core::config::paths::user_presets_dir(), &leaving))
+            .transpose()?;
         let appearing = crate::chrome::lite::hidden_mask(
             ctx.shell.backend.read(ctx.app).layout.lite_for(&group),
         );
@@ -314,7 +371,7 @@ impl Shell {
             ctx.apply(mode, &destination, false);
         }
         ctx.publish(state);
-        true
+        Ok(removed)
     }
 
     /// Capture unswitched changes before reset so undo includes the most recent drag.
@@ -395,7 +452,9 @@ impl Shell {
             auto_applied: false,
             skipped: Vec::new(),
         };
-        state.undo = None;
+        if state.undo.as_ref().is_some_and(|u| u.group == group) {
+            state.undo = None;
+        }
         let id = state.active(&group, previous);
         state.remember(&group, &id, ctx.capture(previous, false));
         let mode = next.into();
@@ -409,7 +468,10 @@ impl Shell {
         // live topology already established by another group's first visit.
         let pending_manual = mode == PresetMode::Manual
             && std::mem::take(&mut state.group_mut(&group).pending_manual_apply);
-        let with_dock = pending_manual
+        let pending_auto =
+            mode == PresetMode::Auto && std::mem::take(&mut state.pending_auto_apply);
+        let with_dock = pending_auto
+            || pending_manual
             || first
                 && (mode == PresetMode::Manual
                     || (!state.auto_memory.contains_key(&id)
@@ -440,8 +502,10 @@ impl Shell {
                 .groups
                 .get(&self.group)
                 .is_some_and(|g| g.pending_manual_apply);
+        let pending_auto =
+            self.applied_workspace_mode == WorkspaceMode::AutoTrading && state.pending_auto_apply;
         if self.first_preset_scheduled
-            || !(pending_manual || state.pending_first_apply.contains(&self.group))
+            || !(pending_auto || pending_manual || state.pending_first_apply.contains(&self.group))
         {
             return;
         }
@@ -458,7 +522,14 @@ impl Shell {
                 let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
                 let pending_manual = mode == PresetMode::Manual
                     && std::mem::take(&mut state.group_mut(&ctx.group).pending_manual_apply);
-                if state.pending_first_apply.remove(&ctx.group) || pending_manual {
+                let pending_auto =
+                    mode == PresetMode::Auto && std::mem::take(&mut state.pending_auto_apply);
+                if pending_manual
+                    && let Some((_, live)) = &mut state.group_mut(&ctx.group).deleted_manual
+                {
+                    *live = Some(ctx.capture(mode, true));
+                }
+                if state.pending_first_apply.remove(&ctx.group) || pending_manual || pending_auto {
                     let id = state.active(&ctx.group, mode);
                     ctx.apply(
                         mode,

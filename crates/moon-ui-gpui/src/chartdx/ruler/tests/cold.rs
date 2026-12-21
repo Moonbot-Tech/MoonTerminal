@@ -32,6 +32,7 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
     "shell::lite_popup::tests::narrow_picker_has_single_line_rows_and_disjoint_actions",
+    "shell::lite_popup::tests::p3_fix_shared_personal_selection_is_listed",
     "strategies::triggers::tests::free_keys_leave_a_scrollable_matrix_in_a_short_window",
     "strategies::tree::moon::tests::core_row_layout::trigger_headings_keep_the_run_button_in_bounds",
     "strategies::tree::pane_cache::tests::footer_folds_before_stop_is_clipped",

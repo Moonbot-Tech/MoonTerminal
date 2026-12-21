@@ -213,6 +213,17 @@ impl Backend {
         true
     }
 
+    /// Only a user layout event supersedes a mismatched boot dump. Panel payload writes do not.
+    pub(crate) fn store_manual_edit(&mut self, group: String, state: DockAreaState) {
+        if self.presets_writable
+            && self.workspace_mode(&group) == WorkspaceMode::Classic
+            && let Some(entry) = self.presets.groups.get_mut(&group)
+        {
+            entry.skip_manual_capture = false;
+        }
+        self.store_classic_dock_state(group, state);
+    }
+
     /// Reconcile topology produced by a programmatic Auto install or name-based repair.
     ///
     /// Missing first-run state and valid loaded state may persist this automatic transition.

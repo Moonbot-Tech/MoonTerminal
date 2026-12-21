@@ -81,3 +81,33 @@ fn preset_skips_hidden_controls_in_both_directions() {
         Some((mode, Dir::Forward))
     );
 }
+
+/// Ordinals and the final button must follow the same filtered steps as navigation.
+#[test]
+fn p3_fix_progress_uses_visible_steps() {
+    use crate::chrome::lite::LiteControl;
+    let mut cfg = moon_core::config::LiteCfg {
+        on: true,
+        ..Default::default()
+    };
+    cfg.set_shown(
+        LiteControl::Settings.key(),
+        LiteControl::Settings.lite_default(),
+        false,
+    );
+    cfg.set_shown(
+        LiteControl::Screener.key(),
+        LiteControl::Screener.lite_default(),
+        true,
+    );
+    let (n, total) = super::progress(STEPS.len() - 2, Some(&cfg));
+    assert_eq!(n, total);
+    assert!(total < STEPS.len());
+    let first = super::visible_step(1, Dir::Forward, Some(&cfg))
+        .expect("second visible")
+        .0;
+    assert_eq!(super::progress(first, Some(&cfg)).0, 2);
+    let view = include_str!("view.rs");
+    assert!(!view.contains("step + 1 == STEPS.len()"));
+    assert!(!view.contains("m = STEPS.len()"));
+}
