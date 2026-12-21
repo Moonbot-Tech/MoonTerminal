@@ -15,8 +15,8 @@ pub use format::{
 };
 pub use migrate::init_state;
 pub use model::{
-    BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, BUILTIN_LITE, MINE_AUTO, MINE_MANUAL, Preset,
-    PresetId, PresetMode, PresetName, Sections, mode_default,
+    BUILTIN_FULL, BUILTIN_FULL_AUTO, MINE_AUTO, MINE_MANUAL, Preset, PresetId, PresetMode,
+    PresetName, Sections, mode_default,
 };
 pub use state::{GroupPresets, LoadResult, PresetState, SwitchPlan, UndoEntry};
 pub use topology::{Axis, PresetNode, PresetTopology, frac_from_px, px_from_frac};

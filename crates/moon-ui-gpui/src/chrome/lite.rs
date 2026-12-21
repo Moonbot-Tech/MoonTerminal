@@ -614,11 +614,19 @@ impl LiteView {
 }
 
 /// Bound only the preset name. The shared pill supplies padding and the dropdown glyph.
-fn preset_trigger(name: String, highlight: bool, open: bool, cx: &App) -> impl IntoElement {
+fn preset_trigger(
+    name: String,
+    highlight: bool,
+    open: bool,
+    width: f32,
+    cx: &App,
+) -> impl IntoElement {
     let p = MoonPalette::active(cx);
-    let (label, _) = design::fit_text(&name, design::font_w(cx, 120.).max(120.), |text| {
-        design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., true)
-    });
+    let (label, _) = design::fit_text(
+        &name,
+        crate::chrome::terminal_chrome::header_label_cap(width, 120., cx),
+        |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., true),
+    );
     crate::chrome::terminal_chrome::workspace_pill("header-preset-pill", label, p, cx)
         .id("header-preset-tip")
         .tooltip(crate::panels::common::text_tooltip(
@@ -650,19 +658,20 @@ pub(crate) fn header_preset_picker(
     width: f32,
     cx: &App,
 ) -> AnyElement {
+    let content_width = crate::shell::lite_popup::popup_width(width, cx) - 14.;
     crate::chrome::terminal_chrome::header_gear_popover(
         "header-presets",
         MoonPopoverPlacement::BottomStart,
-        crate::shell::lite_popup::CONTENT_W,
+        content_width,
         open,
         content,
-        preset_trigger(name, highlight, open, cx),
+        preset_trigger(name, highlight, open, width, cx),
         move |open, window, cx| {
             shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx))
         },
     )
     .chrome(MoonPopoverChrome::Picker)
-    .content_width(crate::shell::lite_popup::popup_width(width, cx) - 14.)
+    .content_width(content_width)
     .close_on_content_click(false)
     .into_any_element()
 }

@@ -346,15 +346,46 @@ fn minimum(node: &Node) -> f32 {
 }
 
 /// Convert the stored size and return its actual pixel extent for recursion.
-fn convert(size: &mut f32, extent: f32, node: &Node, capturing: bool) -> f32 {
+fn convert(size: &mut f32, extent: f32, node: &Node, vertical: bool, capturing: bool) -> f32 {
     if capturing {
         let px = *size;
         *size = frac_from_px(px, extent);
         px
     } else {
-        *size = px_from_frac(*size, extent, minimum(node));
+        *size = px_from_frac(*size, extent, if vertical { 112. } else { minimum(node) });
         *size
     }
+}
+
+/// A nested flexible column needs room for its chart plus at least one visible venue
+/// in each neighboring book. Vertical stacks share the same width.
+fn flexible_width(node: &Node) -> f32 {
+    match node {
+        Node::Split {
+            axis: Axis::Horizontal,
+            children,
+            ..
+        } => {
+            children
+                .iter()
+                .map(|(child, _)| flexible_width(child))
+                .sum::<f32>()
+                + dividers(children.len())
+        }
+        Node::Split { children, .. } => children
+            .iter()
+            .map(|(child, _)| flexible_width(child))
+            .fold(0., f32::max),
+        Node::Panel { name, .. } if name == "ExchangeBooks" => {
+            crate::panels::ExchangeBooksPanel::MIN_WIDTH
+        }
+        _ => minimum(node),
+    }
+}
+
+/// MoonUI reserves a six-pixel drag handle between adjacent panes.
+fn dividers(count: usize) -> f32 {
+    6. * count.saturating_sub(1) as f32
 }
 
 /// Resolve fixed children along the split axis before dividing the remaining space.
@@ -370,7 +401,7 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
     } else {
         extent[i]
     };
-    let sizes: Vec<_> = children
+    let mut sizes: Vec<_> = children
         .iter_mut()
         .map(|(child, size)| {
             if !capturing
@@ -387,11 +418,45 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
                 return *size;
             }
             size.as_mut()
-                .map(|value| convert(value, length, child, capturing))
+                .map(|value| convert(value, length, child, i == 1, capturing))
         })
         .collect();
     let flexible = sizes.iter().filter(|s| s.is_none()).count().max(1);
-    let remaining = (length - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible as f32;
+    let available = (length - dividers(children.len())).max(0.);
+    if !capturing && sizes.iter().any(Option::is_none) {
+        let reserve = if i == 0 {
+            children
+                .iter()
+                .filter(|(_, s)| s.is_none())
+                .map(|(child, _)| flexible_width(child))
+                .fold(0., f32::max)
+        } else {
+            112.
+        };
+        let fixed = sizes.iter().flatten().sum::<f32>();
+        // If even the minimum cannot fit, share the space instead of starving a slot.
+        let budget = (available - reserve * flexible as f32).max(available * 0.25);
+        if fixed > budget {
+            for ((child, size), resolved) in children.iter_mut().zip(&mut sizes) {
+                if let Some(px) = resolved {
+                    *px *= budget / fixed;
+                    *size = Some(*px);
+                    if let Node::Panel {
+                        fixed_px: Some(base),
+                        ..
+                    }
+                    | Node::Split {
+                        fixed_px: Some(base),
+                        ..
+                    } = child
+                    {
+                        *base = *px;
+                    }
+                }
+            }
+        }
+    }
+    let remaining = (available - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible as f32;
     for ((child, _), size) in children.iter_mut().zip(sizes) {
         let mut slot = extent;
         slot[i] = size.unwrap_or(remaining);
@@ -403,7 +468,7 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
 fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
     let mut center = extent;
     if let Some((node, size)) = &mut tree.bottom {
-        let height = convert(size, extent[1], node, capturing);
+        let height = convert(size, extent[1], node, true, capturing);
         split(node, [extent[0], height], capturing);
         if !tree.bottom_closed {
             center[1] = (center[1] - height).max(0.);
@@ -414,7 +479,7 @@ fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
         (&mut tree.right, tree.right_closed),
     ] {
         let Some((node, size)) = side else { continue };
-        let width = convert(size, extent[0], node, capturing);
+        let width = convert(size, extent[0], node, false, capturing);
         split(node, [width, center[1]], capturing);
         if !closed {
             center[0] = (center[0] - width).max(0.);

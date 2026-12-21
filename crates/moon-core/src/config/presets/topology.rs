@@ -17,7 +17,7 @@ fn is_false(value: &bool) -> bool {
 
 /// Fixed children carry fractions of their parent and flexible children omit the size.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum PresetNode {
     #[default]
     Empty,
@@ -42,7 +42,7 @@ pub enum PresetNode {
 }
 
 /// Each side consumes a fraction of the window's width or height. Additive display
-/// options are optional across versions, while individual nodes remain strict.
+/// options may occur both on the layout and on individual nodes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PresetTopology {
     /// One ExchangeBooks per dock, including when it lives in a named tab strip.
@@ -187,14 +187,25 @@ impl PresetNode {
                     *active = None;
                 }
             }
-            Self::Split { children, .. } => {
+            Self::Split {
+                children, fixed_px, ..
+            } => {
                 children.retain_mut(|(child, _)| {
                     child.retain(keep);
                     !matches!(child, Self::Empty)
                 });
                 match children.as_mut_slice() {
                     [] => *self = Self::Empty,
-                    [(only, _)] => *self = std::mem::take(only),
+                    [(only, _)] => {
+                        // A child's former dimension was relative to the disappearing split.
+                        // The remaining panel now occupies the outer column or row.
+                        if let Self::Panel { fixed_px: size, .. }
+                        | Self::Split { fixed_px: size, .. } = only
+                        {
+                            *size = *fixed_px;
+                        }
+                        *self = std::mem::take(only);
+                    }
                     _ => {}
                 }
             }

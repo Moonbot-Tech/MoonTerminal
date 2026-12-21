@@ -3,17 +3,17 @@
 use super::{Action, Picker, PresetRefusal, Problem, RowKey, restore_notice, rows};
 use moon_core::config::presets::sections::lite::LiteSectionPayload;
 use moon_core::config::presets::{
-    BUILTIN_LITE, PresetId, PresetMode, PresetName, PresetState, Sections,
+    BUILTIN_FULL, PresetId, PresetMode, PresetName, PresetState, Sections,
 };
 
 /// Only personal rows follow display names, including the translated migration snapshot.
 #[test]
 fn picker_orders_builtins_before_the_personal_snapshot() {
-    use moon_core::config::presets::{BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, MINE_AUTO};
+    use moon_core::config::presets::{BUILTIN_FULL_AUTO, MINE_AUTO};
 
     let _locale = crate::test_locale::force("en");
     let mut state = PresetState::default();
-    state.group_mut("GROUP_A").active_manual = BUILTIN_LITE.into();
+    state.group_mut("GROUP_A").active_manual = BUILTIN_FULL.into();
     let ids = |mode| {
         rows(&state, "GROUP_A", mode, [1280., 720.], &[])
             .into_iter()
@@ -24,11 +24,10 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
     assert_eq!(
         ids(PresetMode::Manual),
         [
-            BUILTIN_FULL,
-            BUILTIN_LITE,
-            BUILTIN_DETECTS,
-            "builtin.scalping",
             "builtin.style_moonbot",
+            "builtin.arbitrage",
+            "builtin.scalping",
+            BUILTIN_FULL,
         ]
     );
     for name in ["Zulu", "alpha"] {
@@ -73,22 +72,24 @@ fn factory_books_share_chart_height_and_fit_three_venues(cx: &mut gpui::TestAppC
                 .iter()
                 .any(|name| name == "ExchangeBooks")
             {
-                installed_dock(cx, &preset.id, true);
+                for width in [520., 800., 1280.] {
+                    installed_dock(cx, &preset.id, width);
+                }
             }
         }
     }
 }
 
 /// Exercise the same installation and dump that supply the picker and Save As.
-fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
-    installed_dock(cx, &PresetId::builtin("style_moonbot"), false)
+fn arbitrage_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
+    installed_dock(cx, &PresetId::builtin("arbitrage"), 1280.)
 }
 
 /// Measure real content bounds including the dock's own border.
 fn installed_dock(
     cx: &mut gpui::TestAppContext,
     id: &PresetId,
-    check_width: bool,
+    width: f32,
 ) -> moon_ui::DockAreaState {
     use crate::persistence::dock_persist::DOCK_VERSION;
     use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
@@ -105,7 +106,7 @@ fn installed_dock(
         )
     });
     let mut area = None;
-    let window = cx.open_window(size(px(1280.), px(720.)), |window, cx| {
+    let window = cx.open_window(size(px(width), px(720.)), |window, cx| {
         let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));
         area = Some(dock.clone());
         moon_ui::Root::new(dock, window, cx)
@@ -143,7 +144,7 @@ fn installed_dock(
                     app,
                     window,
                     &tree,
-                    [1280., 720.],
+                    [width, 720.],
                     &mut hidden,
                     |_| panic!("missing stand-in")
                 ));
@@ -159,7 +160,9 @@ fn installed_dock(
     let books = visual.debug_bounds("ExchangeBooks").expect("books");
     assert_eq!(books.top(), chart.top());
     assert_eq!(books.bottom(), chart.bottom());
-    if check_width {
+    assert!(chart.size.width >= px(180.), "{width} {chart:?}");
+    assert!(books.size.width >= px(120.), "{width} {books:?}");
+    if width >= 1280. {
         assert!(
             (px(396.)..=px(398.)).contains(&books.size.width),
             "{books:?}"
@@ -178,7 +181,7 @@ fn installed_dock(
     assert_eq!(strip.origin.x, chart.origin.x);
     assert_eq!(strip.right(), books.right());
     assert!(strip.bottom() <= chart.origin.y && strip.bottom() <= books.origin.y);
-    assert!((px(118.)..=px(128.)).contains(&btc.size.height), "{btc:?}");
+    assert!((px(200.)..=px(212.)).contains(&btc.size.height), "{btc:?}");
     dump
 }
 
@@ -202,10 +205,10 @@ fn chart_slots(sections: &Sections) -> &serde_json::Value {
 
 /// A fresh installation is clean, while a move or a closed panel still enables Reset.
 #[gpui::test]
-fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
+fn arbitrage_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     crate::test_locale::warm();
-    let dump = moonbot_dock(cx);
-    let id = PresetId::builtin("style_moonbot");
+    let dump = arbitrage_dock(cx);
+    let id = PresetId::builtin("arbitrage");
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = id.clone();
     let mut edited = |dock: &moon_ui::DockAreaState| {
@@ -264,9 +267,9 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         node.children.iter_mut().find_map(find_books)
     }
 
-    let mut dump = moonbot_dock(cx);
+    let mut dump = arbitrage_dock(cx);
     let mut state = PresetState::default();
-    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
     let books = find_books(&mut dump.center)
         .or_else(|| {
             [
@@ -278,7 +281,7 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
             .flatten()
             .find_map(|side| find_books(&mut side.panel))
         })
-        .expect("Moonbot preset must contain ExchangeBooks");
+        .expect("Arbitrage preset must contain ExchangeBooks");
     let style = cx.new(|_| Some(BookKind::Bars));
     cx.update(|app| ExchangeBooksPanel::select_kind(&style, Some(BookKind::Ladder), app));
     *books = ExchangeBooksPanel::saved_state("GROUP_A", cx.update(|app| *style.read(app)));
@@ -319,17 +322,17 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     assert!(!row.edited);
 
     // A retained ladder must return to following the chart even with pre-upgrade memory.
-    let moonbot = PresetId::builtin("style_moonbot");
+    let arbitrage = PresetId::builtin("arbitrage");
     let factory = |id: &PresetId| super::factory(PresetMode::Manual, id);
-    let mut remembered = factory(&moonbot);
+    let mut remembered = factory(&arbitrage);
     let dock = remembered.get_mut("manual_dock").expect("dock");
     assert!(dock.get("exchange_books").is_none());
     dock["center"]["children"][0][0]["fixed_px"] = serde_json::json!(375);
-    state.remember("GROUP_A", &moonbot, remembered.clone());
+    state.remember("GROUP_A", &arbitrage, remembered.clone());
     let plan = state.switch_plan(
         "GROUP_A",
         PresetMode::Manual,
-        &moonbot,
+        &arbitrage,
         Sections::new(),
         factory,
     );
@@ -344,7 +347,7 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     });
 
     // A saved copy can have a pinned default even though today's built-ins follow the chart.
-    let mut definition = factory(&moonbot);
+    let mut definition = factory(&arbitrage);
     definition.get_mut("manual_dock").expect("dock")["exchange_books"] = serde_json::json!("bars");
     let copy = user::snapshot("Pinned", PresetMode::Manual, definition).expect("copy");
     let copy_id = copy.id.clone();
@@ -371,11 +374,11 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
 
 /// The saved definition and subsequent captures from it retain the strip's presentation.
 #[gpui::test]
-fn moonbot_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
+fn arbitrage_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
     use moon_core::config::presets::{parse_preset, to_json, user};
-    let dump = moonbot_dock(cx);
+    let dump = arbitrage_dock(cx);
     let mut state = PresetState::default();
-    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
     let saved =
         user::snapshot("Copy", PresetMode::Manual, capture_dock(&dump, &state)).expect("snapshot");
     let copy = parse_preset(&to_json(&saved)).expect("saved preset");
@@ -400,7 +403,7 @@ fn picker_regression_click_survives_eviction_but_not_catalogue_changes() {
         cached: Some((key, Vec::new())),
         ..Default::default()
     };
-    let click = Action::Select(PresetId::from(BUILTIN_LITE));
+    let click = Action::Select(PresetId::from(BUILTIN_FULL));
     assert!(picker.invalidate());
     assert!(!picker.invalidate());
     assert!(key.accepts(&click, PresetMode::Manual, 7));
@@ -413,7 +416,7 @@ fn picker_regression_click_survives_eviction_but_not_catalogue_changes() {
 fn picker_regression_live_edits_replace_cached_rows() {
     crate::test_locale::warm();
     let group = "GROUP_A";
-    let id = PresetId::from(BUILTIN_LITE);
+    let id = PresetId::builtin("scalping");
     let mut state = PresetState::default();
     state.group_mut(group).active_manual = id.clone();
     let key = RowKey {

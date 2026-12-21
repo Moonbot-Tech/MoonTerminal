@@ -111,8 +111,6 @@ pub enum LoadResult {
 #[serde(default)]
 pub struct PresetState {
     pub format: u32,
-    /// Last installed revision of each shipped preset. Personal presets have no entry.
-    pub builtin_versions: HashMap<PresetId, u32>,
     pub groups: HashMap<String, GroupPresets>,
     /// Definitions are separate files. The journal stores only edits and selections.
     #[serde(skip)]
@@ -146,7 +144,6 @@ impl Default for PresetState {
     fn default() -> Self {
         Self {
             format: PRESET_FORMAT_VERSION,
-            builtin_versions: HashMap::new(),
             groups: HashMap::new(),
             users: Vec::new(),
             imported: HashSet::new(),

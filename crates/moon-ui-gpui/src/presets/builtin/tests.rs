@@ -1,11 +1,8 @@
 //! File-level checks discover new shipped definitions without a hardcoded test list.
 
 use super::*;
-use moon_core::config::LiteCfg;
 use moon_core::config::presets::sections::{chart_view::ChartViews, lite::LiteSectionPayload};
-use moon_core::config::presets::{
-    BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, BUILTIN_LITE, PresetName, codec,
-};
+use moon_core::config::presets::{PresetName, codec};
 
 /// No preset or legacy visibility override may strand the operator in one mode.
 #[test]
@@ -44,7 +41,7 @@ fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppCon
     let style = cx.new(|_| Some(BookKind::Bars));
     for (id, kind) in [
         ("scalping", BookKind::Ladder),
-        ("style_moonbot", BookKind::Bars),
+        ("arbitrage", BookKind::Bars),
     ] {
         let preset = find(PresetMode::Manual, &PresetId::builtin(id)).expect("built-in");
         let mut tree: PresetTopology =
@@ -91,7 +88,24 @@ fn every_embedded_definition_has_valid_sections_and_translations() {
     for file in FILES.files() {
         let preset = parse_local_preset(file.contents_utf8().expect("UTF-8 definition"))
             .expect("shipped preset");
-        assert!(preset.builtin_version >= 1);
+        let dock = if preset.mode == PresetMode::Manual {
+            "manual_dock"
+        } else {
+            "auto_dock"
+        };
+        let tree: moon_core::config::presets::PresetTopology =
+            serde_json::from_value(preset.sections[dock].clone()).expect("dock");
+        assert_eq!(
+            tree.panel_names()
+                .iter()
+                .any(|name| name == "ExchangeBooks"),
+            matches!(
+                preset.id.0.as_str(),
+                "builtin.scalping" | "builtin.arbitrage"
+            ),
+            "{}",
+            preset.id.0
+        );
         assert!(preset.id.0.starts_with("builtin.") && ids.insert(preset.id.clone()));
         for (key, value) in &preset.sections {
             codec(key)
@@ -106,14 +120,6 @@ fn every_embedded_definition_has_valid_sections_and_translations() {
             };
             keys.push(key);
         }
-    }
-    for id in [
-        BUILTIN_FULL,
-        BUILTIN_FULL_AUTO,
-        BUILTIN_DETECTS,
-        BUILTIN_LITE,
-    ] {
-        assert!(ids.contains(&PresetId::from(id)), "missing {id}");
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
     for locale in std::fs::read_dir(root)
@@ -137,48 +143,6 @@ fn every_embedded_definition_has_valid_sections_and_translations() {
             );
         }
     }
-}
-
-/// The file remains the newcomer reset, with only candles and own orders on Main.
-#[test]
-fn lite_is_the_newcomer_and_detects_streams_to_main() {
-    let manual = |id: &str| find(PresetMode::Manual, &PresetId::from(id)).expect("manual");
-    let lite = |id: &str| {
-        serde_json::from_value::<LiteSectionPayload>(manual(id).sections["lite"].clone())
-            .expect("lite")
-    };
-    let view = |id: &str| {
-        serde_json::from_value::<ChartViews>(manual(id).sections["chart_view"].clone())
-            .expect("view")
-    };
-    let newcomer = LiteCfg {
-        on: true,
-        ..Default::default()
-    };
-    assert_eq!(lite(BUILTIN_LITE).cfg, newcomer);
-    assert!(lite(BUILTIN_LITE).silence_hidden_hotkeys);
-    let main = view(BUILTIN_LITE).main.expect("Main");
-    assert_eq!(
-        main.candle_view.mode,
-        moon_core::market::candles::CANDLE_MODE_FILLED
-    );
-    assert_eq!(
-        (
-            main.candle_view.hide_candles,
-            main.candle_view.trade_candles
-        ),
-        (0, 0)
-    );
-    assert!(main.chart_graphics.core_order_lines && !main.chart_graphics.last_price_line);
-    assert_eq!(main.chart_labels.used_rows(), 0);
-    assert_eq!(view(BUILTIN_DETECTS).main_detects, Some(true));
-    let detects = lite(BUILTIN_DETECTS);
-    assert!(
-        detects.cfg.shows("header.manual_strategy", false)
-            && detects.cfg.shows("header.core_gear", false)
-    );
-    assert!(!detects.silence_hidden_hotkeys);
-    assert!(!lite(BUILTIN_FULL).cfg.on);
 }
 
 /// Resolve the actual chrome defaults so Lite trims only the header and trade row.

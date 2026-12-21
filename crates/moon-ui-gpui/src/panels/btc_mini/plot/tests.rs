@@ -19,15 +19,18 @@ fn flat_and_sub_tick_prices_keep_their_grid() {
     }
 }
 
-/// A reference outside the two-hour range must land on the same transform as the line.
+/// A distant day close pins to either edge without pulling the tape off center.
 #[test]
-fn reference_is_not_clipped_to_the_intraday_range() {
-    let line = Line {
-        samples: vec![(0, 101.), (1, 103.)],
-        day: Some(93.),
-    };
-    let axis = Scale::new(&line, None);
-    assert!(axis.high >= 103. && axis.high - 3. * axis.step <= 93.);
-    let distance = axis.y(93.) - axis.y(103.);
-    assert!(distance > 0.6 && ((axis.y(101.) - axis.y(103.)) / distance - 0.2).abs() < 0.001);
+fn only_visible_ticks_set_the_range() {
+    for day in [Some(3.), Some(500.), None] {
+        let line = Line {
+            samples: vec![(0, 101.), (7_200_000, 103.)],
+            day,
+        };
+        let axis = Scale::new(&line, Some(0.1));
+        assert!((axis.y(101.) + axis.y(103.) - 1.).abs() < 0.001);
+        assert!(axis.y(101.) - axis.y(103.) > 0.5);
+        assert!(axis.y(103.) > 0. && axis.y(101.) < 1.);
+        assert_eq!((axis.y(3.), axis.y(500.)), (1., 0.));
+    }
 }

@@ -23,9 +23,9 @@ impl Render for LabelProbe {
             ));
         let palette = MoonPalette::active(cx);
         let row = presets::Row {
-            id: PresetId::builtin("detects"),
-            name: rust_i18n::t!("presets.name.detects").to_string(),
-            description: rust_i18n::t!("presets.description.detects").to_string(),
+            id: PresetId::builtin("style_moonbot"),
+            name: rust_i18n::t!("presets.name.style_moonbot").to_string(),
+            description: rust_i18n::t!("presets.description.style_moonbot").to_string(),
             active: true,
             edited: true,
             own: false,
@@ -146,7 +146,7 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
             } else {
                 assert!(visual.debug_bounds("preset-warning").is_none());
                 assert!(matches!(actions.borrow().as_slice(),
-                    [presets::Action::Reset(id)] if *id == PresetId::builtin("detects")));
+                    [presets::Action::Reset(id)] if *id == PresetId::builtin("style_moonbot")));
             }
             let name = visual.debug_bounds("preset-name-0").expect("name");
             let desc = visual
@@ -154,8 +154,8 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
                 .expect("description");
             assert!(name.right() <= desc.left() || name.bottom() <= desc.top());
             for (id, key) in [
-                ("preset-name-0", "presets.name.detects"),
-                ("preset-description-0", "presets.description.detects"),
+                ("preset-name-0", "presets.name.style_moonbot"),
+                ("preset-description-0", "presets.description.style_moonbot"),
                 (
                     "lite-name-toolbar.size_buttons",
                     LiteControl::SizeButtons.label_key(),
@@ -616,15 +616,19 @@ fn p3_fix_native_home() {
     assert!(!picker_source().contains("USERPROFILE"));
 }
 
-/// The two modes share the approved Full name in every dictionary.
+/// Each mode has a distinct name, including in the approved Russian catalogue.
 #[test]
-fn p3_fix_locale_names_and_aggregate_notices() {
+fn workspace_modes_have_distinct_catalogue_names() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
     for code in ["ru", "en", "tr", "es", "pt", "vi", "zh", "uk"] {
         let text = std::fs::read_to_string(root.join(code).join(format!("presets.{code}.yml")))
             .expect("locale");
         let value = |key: &str| text.lines().find_map(|s| s.strip_prefix(key)).expect("key");
-        assert_eq!(
+        if code == "ru" {
+            assert_eq!(value("presets.name.full: "), r#""Всё на экране""#);
+            assert_eq!(value("presets.name.full_auto: "), r#""Автопилот""#);
+        }
+        assert_ne!(
             value("presets.name.full: "),
             value("presets.name.full_auto: ")
         );
