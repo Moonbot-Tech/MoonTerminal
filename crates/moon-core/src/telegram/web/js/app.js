@@ -20,7 +20,7 @@ import { DETECTS_TAB, syncDetectsTicker } from "./tabs/detects.js";
 import { bindPaneGestures } from "./tabs/gestures.js";
 import { ORDERS_TAB } from "./tabs/orders.js";
 import { REPORT_TAB, mountReportChrome } from "./tabs/report.js";
-import { SETTINGS_TAB, leaveSettingsCategory, loadChartPrefs, loadDetectsPrefFromCloud, settingsCategoryOpen, syncScaleChoices } from "./tabs/settings.js";
+import { SETTINGS_TAB, leaveSettingsCategory, loadChartPrefs, loadDetectsPrefFromCloud, settingsCategoryOpen, settingsNavigate, syncScaleChoices } from "./tabs/settings.js";
 import { sheetChart, stopSheetChart, syncLiveSheet } from "./tabs/sheets/chart-slot.js";
 import { addBackStop, bindChrome, defineTab, onPageVisibility, onTabChange, onVisible, refreshCurrent, startSession, syncBackButton } from "./tabs/shell.js";
 import { STRATEGIES_TAB } from "./tabs/strategies.js";
@@ -74,7 +74,7 @@ defineTab("trades", TRADES_TAB);
 defineTab("strategies", STRATEGIES_TAB);
 defineTab("chart", CHART_TAB);
 defineTab("settings", SETTINGS_TAB);
-initChartTab();
+initChartTab(settingsNavigate);
 // A tab change: the core detail closes, and the detects ticker, the market view's poll and the
 // deals switch follow the shown tab.
 onTabChange(dropCoreDetail);

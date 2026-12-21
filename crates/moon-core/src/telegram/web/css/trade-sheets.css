@@ -37,6 +37,7 @@
 
 .stop-slider {
     flex: 1;
+    min-width: 0;
     min-height: var(--tap);
     accent-color: var(--accent);
 }
@@ -51,4 +52,93 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(calc(64 * var(--px)), 1fr));
     gap: var(--sp-2);
+}
+
+/* The chart shortcuts share one sheet with the native fullscreen action. */
+.chart-sheet-body.chart-more-grid {
+    gap: 0 var(--sp-4);
+    padding-block: 0 var(--sp-2);
+    font-size: var(--fs-caption);
+}
+
+.chart-more-grid #app-fullscreen,
+.chart-shortcut, .mode-choices {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-1);
+    min-height: var(--chart-tap);
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
+    text-align: left;
+    box-shadow: inset 0 -1px var(--line);
+}
+
+.chart-shortcut .num {
+    margin-left: auto;
+}
+
+.chart-shortcut svg, .chart-more-grid #app-fullscreen svg {
+    color: var(--accent);
+}
+
+.chart-more-grid #app-fullscreen {
+    height: auto;
+    color: inherit;
+    font: inherit;
+}
+
+.chart-more-grid #app-fullscreen::before {
+    content: attr(aria-label);
+}
+
+.chart-more-grid #app-fullscreen[aria-disabled]::before {
+    content: attr(data-pending);
+}
+
+.mode-choices, .chart-sheet-body .bar-group {
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.mode-options {
+    display: flex;
+    max-width: 100%;
+}
+
+.mode-option {
+    min-height: var(--chart-tap);
+    min-width: var(--chart-tap);
+    padding-inline: var(--sp-1-5);
+    color: var(--sub);
+    font-size: var(--fs-small);
+    border-radius: var(--sp-2);
+    overflow-wrap: anywhere;
+}
+
+.mode-option.on {
+    color: var(--accent);
+    background: var(--tint);
+}
+
+.spot-taps, .chart-updated {
+    grid-column: 1 / -1;
+}
+
+.chart-updated {
+    color: var(--sub);
+    font-size: var(--fs-small);
+    padding-block: var(--sp-2);
+}
+
+.chart-sheet-body .bar-group .preset-chip {
+    padding-inline: var(--sp-1-5);
+}
+
+@media (orientation: landscape) and (min-width: 500px) {
+    .chart-sheet-body.chart-more-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
 }

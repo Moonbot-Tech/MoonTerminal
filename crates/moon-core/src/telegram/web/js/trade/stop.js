@@ -107,6 +107,7 @@ export function openStopEditor(repaint) {
             pill.textContent = chartStop.on ? "ON" : "OFF";
             pill.setAttribute("aria-pressed", chartStop.on ? "true" : "false");
             slider.disabled = !chartStop.on;
+            line.hidden = !chartStop.on;
             caption.hidden = chartStop.on;
             repaint();
         });
@@ -116,6 +117,7 @@ export function openStopEditor(repaint) {
         row.appendChild(pill);
         body.appendChild(row);
         var line = el("div", "stop-line");
+        line.hidden = !chartStop.on;
         slider.type = "range";
         slider.min = String(STOP_MIN);
         slider.max = String(STOP_MAX);
@@ -154,8 +156,16 @@ export function openStopEditor(repaint) {
         fine.setAttribute("data-take-fine", "");
         var fineValue = el("span", "stop-value num", take != null ? pctText(take) : "—");
         bindTakeFine(fine, fineValue, repaint);
-        fineLine.appendChild(fine);
-        fineLine.appendChild(fineValue);
+        // The same input path handles dragging and single 0.01% adjustments.
+        function step(delta) {
+            return button("preset-chip", delta < 0 ? "−" : "+", function () {
+                if (delta < 0) fine.stepDown();
+                else fine.stepUp();
+                fine.dispatchEvent(new Event("input"));
+                fine.dispatchEvent(new Event("change"));
+            });
+        }
+        fineLine.append(fine, fineValue, step(-1), step(1));
         body.appendChild(fineLine);
     });
 }

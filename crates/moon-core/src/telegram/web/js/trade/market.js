@@ -8,7 +8,7 @@ import { payloads } from "../core/store.js";
 
 // The /api/chart/market reply for the active tab: null while unknown, "missing" on a host
 // without the trading routes, "forbidden" for a chat that may only watch, "error" when the
-// first read failed.
+// first read failed transiently, "rejected" for a failed read without a retry.
 export let chartMarket = null;
 
 /** Replace what is known of the active tab's market. */

@@ -259,7 +259,7 @@ export function mountCoinView(host, ref, hooks) {
     var change = el("span", "coin-change num");
     var tag = el("span", "live-tag");
     // «Сес:» — this core's result on the market since the session began (the host's figure).
-    var session = el("span", "coin-session num");
+    var session = el("span", "trade-session num");
     session.hidden = true;
     // The core's ping, as the cores read reports it.
     var ping = el("span", "coin-ping num");
@@ -582,7 +582,8 @@ export function mountCoinView(host, ref, hooks) {
         if (finiteNumber(live.open) && live.open > 0) {
             var pct = (p / live.open - 1) * 100;
             change.className = "coin-change num " + (pct >= 0 ? "pos" : "neg");
-            change.textContent = trf("mini_coin_since_open", { pct: signedPct(pct) });
+            change.textContent = signedPct(pct);
+            change.title = trf("mini_coin_since_open", { pct: signedPct(pct) });
         } else {
             change.className = "coin-change num";
             change.textContent = "";
@@ -794,6 +795,7 @@ export function mountCoinView(host, ref, hooks) {
             note.appendChild(el("span", "live-dot"));
             note.appendChild(el("span", "coin-watch-more", tr("mini_coin_watch_note")));
             setLiveTag(tag, tr("mini_coin_connecting"), false);
+            tag.classList.add("connecting");
             source.textContent = tr("mini_coin_watch_scale");
         } else if (d.state === "live") {
             setLiveTag(tag, tr("mini_chart_live"), false);
@@ -1033,7 +1035,7 @@ export function mountCoinView(host, ref, hooks) {
         var usd = d && finiteNumber(d.session_usd) ? d.session_usd : null;
         session.hidden = usd == null;
         if (usd == null) return;
-        session.className = "coin-session num " + signClass(usd);
+        session.className = "trade-session num " + signClass(usd);
         session.textContent = trf("mini_coin_session", { usd: signedDollars(usd) });
     }
     /** Draw again after a Settings → Chart change: the layers, the grid, the background. */

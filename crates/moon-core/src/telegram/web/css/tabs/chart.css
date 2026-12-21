@@ -1,465 +1,450 @@
-/* The Chart tab: the screen layout, market tabs, the price row, the trade stage (side and hold
-   buttons, notes, the position, the toast), the drawer, the side panel and the detect column.
-   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
-   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
+/* Chart owns its screen. Keep the two window status live regions above it without
+   reserving the app header or changing the chrome of any other tab. */
+body:has(.chart-screen:not([hidden])) {
+    --chart-nav: calc(var(--chart-tap) + var(--sp-1-5));
+    --tap: var(--chart-tap);
+}
 
-/* Keep the title and both controls on one compact line while Chart is open.
-   The header observer publishes its actual height including Telegram's safe area. */
 body:has(.chart-screen:not([hidden])) .app-header {
-    padding: var(--inset-top) calc(var(--sp-2) + var(--inset-right)) 0 calc(var(--sp-2) + var(--inset-left));
-}
-
-body:has(.chart-screen:not([hidden])) .app-header h1 {
-    font-size: var(--fs-label);
-}
-
-body:has(.chart-screen:not([hidden])) .app-header .icon-btn {
-    /* Extra hit area below the row would intercept the timeframe buttons. */
-    width: var(--group-tap);
-    height: calc(var(--tap) / var(--ui-scale));
-    border-radius: 0;
-    margin: 0;
-}
-
-body:has(.chart-screen:not([hidden])) .app-header .icon-btn svg {
-    height: var(--sp-4-5);
-}
-
-/* The plot takes the height left between the captions and the action row. */
-section[data-tab="chart"].chart-screen:not([hidden]) {
     position: fixed;
-    z-index: 1;
-    top: var(--header-h, 52px);
-    bottom: var(--nav-h, 59px);
-    left: var(--inset-left);
-    right: var(--inset-right);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    background: var(--page);
+    inset: var(--inset-top) var(--inset-right) auto var(--inset-left);
+    padding: 0;
+    pointer-events: none;
+    z-index: 7;
 }
 
-/* Only the list of open markets scrolls. Its tools and the timeframes stay accessible. */
-.market-row,
-.chart-screen .trade-panel {
-    container-type: inline-size;
-    font-size: var(--fs-body);
-}
-
-.market-row {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1);
-    padding: 0 var(--sp-2);
-}
-
-.market-tab-tool {
-    flex: none;
-    min-width: calc(28 * var(--px));
-    min-height: var(--dense-ctl-h);
-    padding: 0 var(--sp-1-75);
-    border: 1px solid var(--line);
-    border-radius: var(--sp-1-25);
-    background: transparent;
-    color: var(--ink);
-    font-size: var(--fs-small);
-    font-weight: 700;
-    white-space: nowrap;
-}
-
-.market-tab-tool.on {
-    border-color: var(--accent);
-    background: var(--tint);
-    color: var(--accent);
-}
-
-.market-tabs {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    gap: var(--sp-1);
-}
-
-.market-list {
-    position: relative;
-    display: flex;
-    gap: var(--sp-1);
-    overflow-x: auto;
-    scrollbar-width: none;
-}
-
-.market-list:empty {
+body:has(.chart-screen:not([hidden])) .app-header-row,
+body:has(.chart-screen:not([hidden])) .nav-label,
+.chart-screen .coin-view > .sheet-head,
+.chart-screen .chart-follow,
+.chart-screen .chart-spacer,
+.chart-screen .empty-icon,
+.chart-screen.watch-only :is(.chart-status, .trade-actions, .trade-details, .trade-min, .coin-ping),
+.chart-screen:not(.rows-aside) :is(.coin-change, .coin-ping, .market-pick span),
+.chart-screen:not(.rows-aside):is(.watch-only, .no-market) .trade-panel,
+.chart-screen.rows-aside :is(.market-row, .chart-detects, .chart-core-name),
+.chart-screen:not(.rows-aside) .coin-hero:has(.live-tag.stale) .chart-core-balance,
+.chart-screen .live-tag:is(.stale, .connecting) .live-dot,
+.chart-screen .coin-hero:has(.stale.live-tag) .coin-change,
+.chart-screen .coin-change.sub {
     display: none;
 }
 
-.market-row .market-tab {
-    max-width: 100%;
+body:has(.chart-screen:not([hidden])) #app-nav {
+    inset: auto var(--inset-right) var(--inset-bottom) var(--inset-left);
+    height: var(--chart-nav);
+    padding: 0;
+    border: 0;
+    box-shadow: inset 0 1px var(--line);
 }
 
-.market-row .market-tab-open {
+body:has(.chart-screen:not([hidden])) #app-nav button {
+    min-height: var(--chart-tap);
+    padding: 0;
+}
+
+body:has(.chart-screen:not([hidden])) #app-nav .nav-icon {
+    background: transparent;
+}
+
+body:has(.chart-screen:not([hidden])) #app-nav svg {
+    width: var(--fs-stat);
+    height: var(--fs-stat);
+}
+
+body:has(.chart-screen.rows-aside:not([hidden])) #app-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    height: calc(2 * var(--chart-tap));
+    width: var(--chart-side);
+    right: auto;
+}
+
+body:has(.chart-screen:not([hidden])) :is(.chart-screen, #app-nav, #sheet) button:enabled:active {
+    filter: brightness(0.82);
+    box-shadow: inset 0 0 0 2px currentColor;
+}
+
+section.chart-screen:not([hidden]) {
+    position: fixed;
+    z-index: 1;
+    inset: var(--inset-top) var(--inset-right) calc(var(--chart-nav) + var(--inset-bottom)) var(--inset-left);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: var(--chart-tap) auto minmax(0, 1fr);
+    overflow: hidden;
+    background: var(--page);
+}
+
+.chart-screen > .market-row {
+    grid-area: 1 / 1;
     min-width: 0;
 }
 
-.market-row .market-tab-coin {
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.market-row .market-tab-close {
-    flex: none;
-}
-
-.market-tab {
-    flex: none;
-    display: flex;
-    align-items: center;
-    min-height: var(--dense-ctl-h);
-    border: 1px solid var(--line);
-    border-radius: var(--sp-1-25);
-    background: var(--card);
-}
-
-.market-tab.on {
-    border-color: var(--accent);
-    background: var(--tint);
-}
-
-.market-tab-open {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1-25);
-    min-height: var(--dense-ctl-h);
-    padding: 0 var(--sp-0-5) 0 var(--sp-2);
+.chart-more {
+    grid-area: 1 / 2;
+    z-index: 1;
+    min-width: var(--chart-tap);
+    padding-inline: var(--sp-3);
     font-size: var(--fs-small);
-    font-weight: 600;
-    white-space: nowrap;
+    color: var(--accent);
 }
 
-.market-tab-kind {
-    padding: 0 var(--sp-1);
-    border-radius: var(--sp-0-75);
-    background: var(--page);
-    color: var(--sub);
-    font-family: var(--font-mono);
-    font-size: var(--fs-micro);
-    font-weight: 600;
-}
-
-.market-tab-close {
-    width: calc(26 * var(--px));
-    min-height: var(--dense-ctl-h);
-    color: var(--hint);
-    font-size: var(--fs-body);
+.chart-screen > .trade-panel {
+    grid-area: 2 / 1 / 3 / -1;
+    min-width: 0;
+    height: var(--chart-tap);
+    container-type: inline-size;
 }
 
 .chart-tab-body {
-    flex: 1;
+    grid-area: 3 / 1 / 4 / -1;
+    min-width: 0;
     min-height: 0;
     position: relative;
 }
 
 .chart-tab-body > .empty {
-    margin-top: calc(48 * var(--px));
+    display: flex;
+    height: 100%;
+    margin: 0;
+    padding: var(--sp-4);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow-y: auto;
 }
 
+.chart-close, .chart-screen :is(.market-pick, .empty .retry, .market-tab-close, .mode-chip) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-1);
+}
+
+.chart-screen :is(.market-pick, .empty .retry, .market-tab-close, .mode-chip) svg,
+.chart-shortcut svg, .chart-close svg {
+    width: var(--sp-4-5);
+    height: var(--sp-4-5);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+}
+
+.market-tabs, .market-list, .market-tab, .market-tab-open {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    font: var(--fs-small) var(--font-mono);
+}
+
+.market-list {
+    flex: 1;
+    position: relative;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.market-tab {
+    flex: none;
+    max-width: 100%;
+}
+
+.market-tab.on {
+    box-shadow: inset 0 -2px var(--accent);
+    color: var(--accent);
+}
+
+.market-tab-open {
+    min-width: var(--chart-tap);
+    height: var(--chart-tap);
+    padding-left: var(--sp-2);
+    gap: var(--sp-1);
+}
+
+.market-tab-coin, .chart-core-name, .bar-market {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.market-tab-kind, .market-tab-close {
+    color: var(--sub);
+}
+
+.market-pick, .market-tab-close {
+    flex: none;
+    min-width: var(--chart-tap);
+    min-height: var(--chart-tap);
+}
+
+.market-pick {
+    color: var(--accent);
+}
+
+/* Captions keep their height during refresh, reconnect and position changes. */
 .chart-screen .coin-view {
     position: relative;
     height: 100%;
     display: flex;
     flex-direction: column;
+    container-type: size;
 }
 
-.chart-screen .coin-view > .sheet-head,
-.chart-screen .chart-follow,
-.chart-screen .chart-spacer {
-    display: none;
-}
-
-.chart-screen .coin-view > .coin-hero {
-    flex: none;
-    padding: 0 var(--sp-2);
-    gap: var(--sp-1-5);
+.chart-screen .coin-hero, .chart-status, .trade-details, .chart-core {
+    display: flex;
+    align-items: center;
     flex-wrap: nowrap;
-    line-height: 1.15;
-    overflow: hidden;
+    gap: var(--sp-1-5);
+    min-width: 0;
+    font: var(--fs-mini)/1.2 var(--font-mono);
 }
 
-.chart-screen .coin-view .coin-price {
-    font-size: var(--fs-label);
-}
-
-.chart-screen .coin-view .coin-change,
-.chart-screen .coin-view .live-tag {
-    font-size: var(--fs-mini);
-    white-space: nowrap;
-}
-
-.chart-screen .coin-view .coin-hero .live-tag {
-    margin-left: 0;
-}
-
-/* The position line already shows the session result to traders. */
-.chart-screen:has(.trade-session) .coin-session {
-    display: none;
-}
-
-@media (max-width: 480px) {
-    .chart-screen .coin-view .coin-hero .coin-change,
-    .chart-screen .coin-view .coin-hero .coin-session,
-    .chart-screen .coin-view .coin-hero .coin-ping {
-        display: none;
-    }
-
-    .chart-screen .coin-view .coin-hero .live-tag {
-        font-size: 0;
-    }
-}
-
-.market-row .coin-modes {
+.chart-screen .coin-hero, .chart-status {
     flex: none;
+    height: var(--chart-tap);
+    padding: 0 0 0 var(--sp-2);
+    white-space: nowrap;
+    box-shadow: inset 0 -1px var(--line);
+}
+
+.chart-status {
+    padding-right: var(--sp-1-5);
+}
+
+.chart-screen .coin-price {
+    font-size: var(--fs-label);
+    font-weight: 500;
+}
+
+.chart-screen .chart-retry {
+    min-height: var(--chart-tap);
+}
+
+.chart-screen .coin-change, .chart-screen .live-tag {
+    margin: 0;
+    font-size: var(--fs-mini);
+}
+
+.chart-screen .live-tag:not(.stale, .connecting) {
+    font-size: 0;
+}
+
+.chart-screen .live-dot {
+    margin-right: 0;
+}
+
+.chart-screen .live-tag.stale {
+    color: var(--warn);
+}
+
+.chart-screen .coin-change {
+    order: 1;
+}
+
+.chart-core-balance, .trade-session {
+    flex: none;
+    text-align: right;
+}
+
+.chart-core.stale, .trade-min, .coin-ping {
+    color: var(--sub);
+}
+
+.chart-screen .coin-modes {
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(4, var(--chart-tap));
     margin-left: auto;
     padding: 0;
     gap: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--sp-1-5);
-    overflow: hidden;
+    overflow: visible;
 }
 
-.market-row .chart-chip {
-    min-width: 0;
-    min-height: var(--dense-ctl-h);
-    padding: 0 var(--sp-1-25);
-    border: 0;
-    border-radius: 0;
-    font-size: var(--fs-mini);
+.chart-screen .coin-modes .chart-chip {
+    padding: 0;
+    min-width: var(--chart-tap);
+    height: var(--chart-tap);
+    border: none;
+    background: transparent;
+    font: var(--fs-mini) var(--font-mono);
 }
 
-/* Measure the room left by safe areas in scaled em. Give up padding before the symbol,
-   then shorten the picker caption, keeping its accessible name and the timeframe labels. */
-@container (width < 22em) {
-    .market-row .chart-chip,
-    .market-row .market-tab-kind {
-        padding-inline: var(--sp-0-5);
-    }
-
-    .market-row .market-tab-tool {
-        padding-inline: var(--sp-0-75);
-    }
-
-    .market-row .market-tab-open {
-        padding-left: var(--sp-1);
-        gap: var(--sp-0-5);
-    }
-
-    .market-row .market-pick {
-        max-width: calc(100% - 118 * var(--px));
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    /* Leave room for both size and take choices on a narrow, scaled bar. */
-    .trade-panel .bar-scroll,
-    .trade-panel .bar-tools {
-        gap: var(--sp-0-5);
-    }
-
-    .trade-panel .preset-chip,
-    .trade-panel .bar-chip {
-        padding-inline: var(--sp-0-25);
-    }
+.chart-screen .chart-chip.on {
+    font-weight: 700;
 }
 
-/* On the chart the "not watched yet" notice is one caption line: its title and the live dot. */
-.chart-screen .coin-watch-note {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1-5);
-    margin: 0;
-    padding: var(--sp-0-5) var(--sp-1-5);
-    border-radius: var(--r-ctl);
-    font-size: var(--fs-mini);
-    white-space: nowrap;
-    overflow: hidden;
+.trade-details {
+    flex: 1;
 }
 
-.chart-screen .coin-watch-note b {
-    display: inline;
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: var(--fs-mini);
-}
-
-.chart-screen .coin-watch-more {
-    display: none;
-}
-
-.coin-session,
-.coin-ping {
-    font-size: var(--fs-mini);
-    white-space: nowrap;
-}
-
-.coin-ping {
-    color: var(--hint);
-}
-
-/* The filled position in the caption: side, size, entry and PnL. */
 .trade-position {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: var(--sp-0-5);
-    line-height: 1.1;
+    flex: 1;
     min-width: 0;
-    padding: 0 var(--sp-1);
-    border-left: 3px solid var(--pill-on);
-    border-radius: var(--r-ctl);
-    background: color-mix(in srgb, var(--card) 85%, transparent);
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-size: var(--fs-mini);
-    font-weight: 600;
+    white-space: normal;
     overflow-wrap: anywhere;
 }
 
-.trade-position.short {
-    border-left-color: var(--neg);
+.chart-status .trade-details:has(.trade-position[hidden]),
+.chart-status .trade-details:has(.trade-position:not([hidden])) + .trade-min {
+    display: none;
 }
 
-/* A trade's outcome over the chart's top: it cannot be missed, and never takes a tap. */
-.trade-toast {
-    position: absolute;
-    z-index: 6;
-    top: var(--sp-1);
-    left: var(--sp-1-5);
-    right: calc(var(--plot-right, 58px) + var(--sp-1-5));
-    padding: var(--sp-2) var(--sp-2-5);
-    border-radius: var(--sp-2);
-    background: var(--card-high);
-    box-shadow: 0 4px 14px var(--shadow-pop);
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-size: var(--fs-caption);
-    font-weight: 700;
-    text-align: center;
-    pointer-events: none;
+/* A long balance with a precise price may use both halves of the same 44px band. */
+@container (max-width: 440px) {
+    .coin-view .coin-hero {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        grid-template-rows: repeat(2, 1fr);
+        row-gap: 0;
+        column-gap: var(--sp-1);
+    }
+
+    .coin-view .coin-price, .coin-view .live-tag {
+        grid-row: 1 / 3;
+    }
+
+    .coin-view .coin-modes {
+        grid-area: 1 / 4 / 3 / 5;
+    }
+
+    .coin-view .chart-core {
+        grid-area: 1 / 3 / 3 / 4;
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
+    .coin-view .coin-hero:has(.connecting) .chart-core,
+    .coin-view .coin-hero:has(.chart-core.wide) .chart-core {
+        grid-area: 2 / 1 / 3 / 4;
+        justify-content: flex-start;
+    }
+
+    .coin-view .coin-hero:has(.connecting, .chart-core.wide) :is(.live-tag, .coin-price) {
+        grid-row: 1;
+    }
+
+    .coin-view .coin-hero:has(.live-tag.stale) .chart-core {
+        grid-area: 1 / 3 / 3 / 4;
+    }
+
+    .coin-view .coin-hero:has(.live-tag.stale) :is(.live-tag, .coin-price) {
+        grid-row: 1 / 3;
+    }
+
+    .chart-status .trade-position {
+        font-size: min(var(--fs-mini), 2.85vw);
+    }
 }
 
-.trade-toast.pos {
-    background: var(--pill-on);
-    color: var(--toast-ink);
-}
-
-.trade-toast.neg {
-    background: var(--neg);
-    color: var(--toast-ink);
-}
-
-.trade-toast.warn {
-    background: var(--warn);
-    color: var(--toast-warn-ink);
-}
-
-.chart-notes-list {
-    display: grid;
-    gap: var(--sp-0-5);
-}
-
-.chart-screen .trade-stage {
+.trade-stage {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     position: relative;
+    overflow: hidden;
 }
 
-.chart-screen .chart-area,
-.chart-screen .chart-wrap,
-.chart-screen .chart-state {
+.chart-screen :is(.chart-area, .chart-wrap, .chart-state) {
     height: 100%;
     margin: 0;
 }
 
-/* Notes in rows above the plot (position, "not watched yet", hints), never over it. */
+.chart-notes, .trade-stage .coin-watch-note, .trade-stage .chart-provenance {
+    position: absolute;
+    z-index: 4;
+    left: var(--sp-1-5);
+    right: calc(var(--plot-right, 58px) + var(--sp-1-5));
+    pointer-events: none;
+    overflow-wrap: anywhere;
+    margin: 0;
+}
+
 .chart-notes {
-    flex: none;
-    min-width: 0;
+    top: var(--sp-1-5);
+}
+
+.chart-notes-list, .chart-notes {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--sp-0-25);
-    padding: 0 var(--sp-2) var(--sp-0-25);
+    gap: var(--sp-1);
+    justify-items: start;
 }
 
-.chart-notes:not(:has(> :not([hidden]):not(:empty))) {
-    padding: 0;
-}
-
-/* One line each: a long note ends in an ellipsis and keeps its whole text in its title. */
-.chart-notes .trade-note,
-.chart-notes .coin-watch-note {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.trade-note {
+.trade-note, .trade-toast {
     margin: 0;
-    color: var(--hint);
-    font-size: var(--fs-mini);
-    line-height: 1.3;
+    font-size: var(--fs-small);
+    color: var(--sub);
     overflow-wrap: anywhere;
 }
 
-.chart-notes .trade-note {
-    padding: 0 var(--sp-1-5);
-    border-radius: var(--r-ctl);
-    background: color-mix(in srgb, var(--card) 80%, transparent);
+.chart-notes .trade-note, .trade-toast {
+    padding: var(--sp-1-25) var(--sp-2-5);
+    border: 1px solid var(--line);
+    background: var(--card);
+    border-radius: var(--sp-2-5);
+    max-width: 100%;
 }
 
-.trade-note.neg {
+.trade-stage:has(.chart-state) .chart-notes .trade-note[title],
+.trade-stage:has(.coin-watch-note:not([hidden])) .chart-notes .trade-note[title],
+.chart-notes:has(.trade-sending:not([hidden])) :is(.trade-toast, .chart-notes-list),
+.chart-notes:has(.trade-toast:not([hidden])) .chart-notes-list {
+    display: none;
+}
+
+.trade-checking, .trade-unavailable, .trade-sending, .trade-toast.warn {
+    color: var(--warn);
+}
+
+.trade-note.neg, .trade-toast.neg {
     color: var(--neg);
 }
 
-/* A lost write being checked: the market is locked until the host answers. */
-.trade-checking {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    color: var(--warn);
-    font-weight: 600;
+.trade-toast.pos {
+    color: var(--pos);
 }
 
-.trade-checking::before {
-    content: "";
-    flex: none;
-    width: var(--sp-2-5);
-    height: var(--sp-2-5);
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: spin 0.9s linear infinite;
+.chart-notes :is(.trade-checking, .trade-sending, .trade-unavailable, .trade-toast) {
+    border-color: currentColor;
 }
 
-.trade-unavailable {
-    color: var(--warn);
+.trade-stage .coin-watch-note {
+    top: 20%;
+    padding: 0;
+    text-align: center;
+    font-size: var(--fs-small);
+    background: transparent;
+    border: 0;
 }
 
-/* Hidden actions give their share to the remaining buttons, including Buy on spot. */
-.trade-actions {
-    flex: none;
-    display: flex;
-    gap: var(--sp-0-75);
-    padding: var(--sp-1) var(--sp-1-25);
+.trade-stage .chart-provenance {
+    background: color-mix(in srgb, var(--page) 90%, transparent);
+    bottom: var(--fs-stat);
+    font-size: var(--fs-micro);
+    padding: 0;
 }
 
-.trade-actions:not(:has(> :not([hidden]))) {
+.chart-screen:not(:has(.live-tag.stale, .coin-watch-note:not([hidden]))) .trade-stage .chart-provenance {
     display: none;
+}
+
+/* The five actions occupy a single row or one right-hand column. */
+.trade-actions {
+    display: flex;
+    flex: none;
+    gap: var(--sp-1-5);
+    padding: var(--sp-1-5) var(--sp-2);
+    box-shadow: inset 0 1px var(--line);
 }
 
 .trade-btn {
     position: relative;
-    flex: 1 1 0;
-    min-width: 0;
-    height: var(--tap);
+    min-width: var(--chart-tap);
+    height: var(--chart-tap);
     touch-action: none;
     -webkit-touch-callout: none;
     user-select: none;
@@ -467,14 +452,18 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     white-space: nowrap;
     font-size: var(--fs-trade-action);
     font-weight: 600;
+    line-height: 1.05;
     border: 1px solid var(--line);
-    border-radius: var(--sp-2);
+    border-radius: var(--sp-2-5);
     background: var(--card);
     color: var(--ink);
 }
 
-.trade-btn[data-trade="long"],
-.trade-btn[data-trade="buy"] {
+.trade-actions .trade-btn {
+    flex: 1 1 0;
+}
+
+.trade-btn[data-trade="long"], .trade-btn[data-trade="buy"] {
     background: var(--pos);
     color: var(--toast-ink);
 }
@@ -484,17 +473,52 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     color: var(--toast-ink);
 }
 
-.trade-btn[data-trade="split"],
-.trade-btn[data-trade="join"] {
-    color: var(--accent);
+.trade-actions:has([data-trade="short"][hidden]) :is([data-trade="buy"], [data-trade="long"]) {
+    flex-grow: 2;
 }
 
 .trade-btn.armed {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
+    outline: 3px solid var(--ink);
+    outline-offset: -4px;
 }
 
-/* The time labels end at the price axis. Its empty foot fits LIVE even without volume. */
+.trade-btn:disabled {
+    opacity: 0.45;
+}
+
+.hold-btn {
+    --hold: 0;
+    border-color: currentColor;
+}
+
+.hold-btn small {
+    display: block;
+    font: 500 var(--fs-micro) var(--font-ui);
+}
+
+.hold-btn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: var(--sp-0-75);
+    border-radius: inherit;
+    background: conic-gradient(currentColor calc(var(--hold) * 360deg), transparent 0);
+    mask: linear-gradient(currentColor 0 0) content-box, linear-gradient(currentColor 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+}
+
+.trade-btn[data-trade="cancel"] {
+    color: var(--warn);
+    margin-right: var(--sp-2);
+}
+
+.trade-btn[data-trade="panic"] {
+    color: var(--neg);
+    margin-right: var(--sp-3-5);
+}
+
+/* Grow the tap target upwards without covering the time labels with the pill. */
 .plot-live {
     position: absolute;
     z-index: 4;
@@ -502,7 +526,7 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     right: var(--sp-1);
     padding: 0 var(--sp-1-5);
     border: 1px solid currentColor;
-    border-radius: 999px;
+    border-radius: var(--sp-2);
     background: var(--card);
     color: var(--accent);
     font-size: var(--chart-fs-mini);
@@ -510,51 +534,13 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     line-height: 1.35;
 }
 
-/* Grow into the chart from the axis corner, never down into the trading row. */
 .plot-live::after {
     content: "";
     position: absolute;
     bottom: -1px;
     right: -1px;
-    width: var(--group-tap);
-    height: var(--group-tap);
-}
-
-.trade-btn:disabled {
-    opacity: 0.45;
-}
-
-/* While a side button is armed the chart says it is waiting for the price tap. */
-.trade-stage.arming .chart-wrap {
-    outline: 2px dashed var(--accent);
-    outline-offset: -2px;
-}
-
-/* Cancel Buy and Panic Sell: a ring fills over the hold; only a full ring fires. */
-.hold-btn {
-    border: 1px dashed currentColor;
-    overflow: hidden;
-    --hold: 0;
-}
-
-.hold-btn::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: conic-gradient(currentColor calc(var(--hold) * 360deg), transparent 0);
-    opacity: 0.3;
-    pointer-events: none;
-}
-
-.trade-btn[data-trade="cancel"] {
-    flex-grow: 1.25;
-    color: var(--warn);
-}
-
-.trade-btn[data-trade="panic"] {
-    flex-grow: 1.15;
-    color: var(--neg);
+    width: var(--chart-tap);
+    height: var(--chart-tap);
 }
 
 /* The cores holding this market, the legend and the source: a panel over the chart. */
@@ -562,13 +548,13 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     position: absolute;
     z-index: 5;
     left: 0;
-    right: 0;
-    bottom: 0;
-    max-height: 70%;
+    right: min(var(--plot-right, 58px), 32%);
+    top: 0;
+    max-height: 100%;
     overflow-y: auto;
     padding-bottom: var(--sp-2);
     border-top: 1px solid var(--line);
-    border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+    border-radius: 0 0 var(--r-sheet) 0;
     background: var(--card);
     box-shadow: 0 -6px 18px var(--shadow-soft);
 }
@@ -584,12 +570,33 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     background: var(--card);
 }
 
+.coin-drawer .coin-core-card {
+    margin: 0;
+    border-radius: 0;
+    border: 0;
+}
+
+.coin-drawer :is(.coin-core-row, .coin-here-title) {
+    padding: var(--sp-1) var(--sp-2);
+    min-height: var(--chart-tap);
+    align-items: center;
+}
+
+.coin-drawer :is(.coin-core-pnl, .coin-core-name, .coin-here-title h2) {
+    font-size: var(--fs-small);
+}
+
+.coin-drawer .coin-bit {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .coin-drawer-head .coin-here-title {
     flex: 1;
     min-width: 0;
 }
 
-/* П shows the open positions in the same panel; the cores' parts step aside meanwhile. */
+/* More shows the open positions in the same panel; the cores' parts step aside meanwhile. */
 .coin-drawer[data-kind="cores"] > .drawer-positions,
 .coin-drawer[data-kind="positions"] > :not(.drawer-positions) {
     display: none;
@@ -610,174 +617,187 @@ section[data-tab="chart"].chart-screen:not([hidden]) {
     padding: var(--sp-2) var(--sp-3);
 }
 
-/* The core the chart trades on, in the price row: its name, then its free / total balance. */
-.chart-core {
-    display: inline-flex;
-    align-items: baseline;
-    gap: var(--sp-1-25);
-    min-width: 0;
-    font-size: var(--fs-mini);
-    white-space: nowrap;
+/* One toolbar above three regions. The canvas stays mounted between the two rails. */
+section.chart-screen.rows-aside:not([hidden]) {
+    bottom: var(--inset-bottom);
+    grid-template-columns: var(--chart-side) minmax(0, 1fr) auto;
+    grid-template-rows: var(--chart-tap) minmax(0, 1fr);
 }
 
-.chart-core-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--ink);
-    font-weight: 700;
+.rows-aside > .chart-more {
+    grid-column: 3;
 }
 
-.chart-core-balance {
-    flex: none;
-    color: var(--sub);
-    font-family: var(--font-mono);
-    font-weight: 600;
+.rows-aside > .trade-panel {
+    grid-area: 1 / 1 / 2 / 3;
 }
 
-.chart-core.stale .chart-core-balance {
-    color: var(--hint);
-}
-
-/* The core gives way first in the top band: its name ends in an ellipsis, the balance stays. */
-.chart-screen .coin-view > .coin-hero > .chart-core {
-    flex: 0 1 auto;
-    overflow: hidden;
-}
-
-/* A phone's price row: the price, the live dot and the core; the total waits for more room. */
-.chart-screen .coin-view .coin-hero .chart-core-total {
-    display: none;
-}
-
-@media (min-width: 600px) {
-    .chart-screen .coin-view .coin-hero .chart-core-total {
-        display: inline;
-    }
-}
-
-/* A short Chart tab (placeChartRows): the trade bar stays on top, the chart takes all the height
-   under it, and the market row and the price row stand in a panel right of the detects. */
-section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto minmax(0, 1fr);
-}
-
-.chart-screen.rows-aside > .trade-panel {
-    grid-column: 1 / -1;
-    grid-row: 1;
-}
-
-.chart-screen.rows-aside > .chart-tab-body {
-    grid-column: 1;
-    grid-row: 2;
-    min-width: 0;
-}
-
-.chart-screen.rows-aside .market-row {
-    display: none;
+.rows-aside > .chart-tab-body {
+    grid-area: 2 / 2 / 3 / -1;
 }
 
 .chart-side {
-    grid-column: 2;
-    grid-row: 2;
-    width: calc(148 * var(--px));
-    min-height: 0;
+    grid-area: 2 / 1;
     display: flex;
     flex-direction: column;
-    gap: var(--sp-2);
-    padding: var(--sp-1) var(--sp-1-5) var(--sp-1-5);
-    overflow-x: hidden;
-    overflow-y: auto;
-    border-left: 1px solid var(--line);
+    padding-bottom: calc(2 * var(--chart-tap));
+    box-shadow: inset -1px 0 var(--line);
     background: var(--card);
-    scrollbar-width: none;
+    min-height: 0;
 }
 
-.chart-side::-webkit-scrollbar {
-    display: none;
-}
-
-/* In the panel, put the tools together, followed by one market per line. */
-.chart-side .market-tabs {
-    flex: none;
+.chart-side .chart-status {
+    height: calc(30 * var(--px));
+    justify-content: space-between;
+    font-size: var(--fs-micro);
     flex-wrap: wrap;
+    row-gap: 0;
+    column-gap: var(--sp-0-5);
 }
 
-.chart-side .market-list {
-    order: 1;
-    flex: 1 1 100%;
-    flex-direction: column;
-    min-width: 0;
+.chart-side .chart-core {
+    font-size: inherit;
+}
+
+.chart-scroll {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+    color: var(--sub);
+    font: var(--fs-mini)/1.35 var(--font-mono);
+}
+
+.chart-side :is(.market-tabs, .market-list) {
+    display: block;
     overflow: visible;
 }
 
-.chart-side .market-tab {
-    flex: 1 1 100%;
-    min-width: 0;
+.chart-side .market-tab, .chart-side .coin-modes {
+    box-shadow: inset 0 -1px var(--line);
+}
+
+.chart-side .market-tab.on {
+    box-shadow: inset 3px 0 var(--accent);
 }
 
 .chart-side .market-tab-open {
     flex: 1;
-    min-width: 0;
-    overflow: hidden;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 0;
+    font-size: var(--fs-mini);
 }
 
-.chart-side .market-tab-coin {
-    min-width: 0;
+.chart-side .market-tab-coin, .chart-side .market-tab-kind {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.chart-side .market-pick {
-    flex: 1;
-}
-
-/* The price row in the panel: the price and the live tag, the core on its own line, the
-   change, the session and the ping where they fit, and the timeframes two by two. */
-.chart-side .coin-hero {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--sp-0-5) var(--sp-2);
-    padding: 0;
-}
-
-.chart-side .coin-price {
-    font-size: var(--fs-body);
-}
-
-.chart-side .coin-change,
-.chart-side .live-tag {
-    font-size: var(--fs-mini);
     white-space: nowrap;
 }
 
-.chart-side .chart-core {
-    flex: 1 1 100%;
+.chart-screen:not(.rows-aside) .market-tab-core {
+    display: none;
+}
+
+.chart-side .market-pick {
+    justify-content: flex-start;
+    padding-left: var(--sp-2);
+    width: 100%;
+}
+
+.chart-side .trade-details {
+    display: flex;
     flex-wrap: wrap;
-    gap: 0 var(--sp-1-25);
+    margin-inline: var(--sp-2);
+}
+
+.chart-side .trade-position {
+    flex: 1 0 100%;
+    color: var(--ink);
+    padding-block: var(--sp-1);
+}
+
+.chart-side .trade-btn {
+    flex: 1;
 }
 
 .chart-side .chart-core-balance {
-    flex: 1 1 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
-.chart-side .coin-modes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--sp-1);
-    padding: 0;
-    overflow: visible;
+.chart-side :is(.trade-min, .coin-ping) {
+    margin-left: var(--sp-2);
+    font-size: var(--fs-mini);
 }
 
-.chart-side .coin-modes .chart-chip {
-    min-width: 0;
-    min-height: calc(28 * var(--px));
-    padding: 0 var(--sp-1);
-    border-radius: var(--r-ctl);
-    font-size: var(--fs-small);
+.rows-aside .coin-view {
+    flex-direction: row;
+}
+
+.rows-aside .trade-actions {
+    display: flex;
+    flex-direction: column;
+    width: calc(84 * var(--px));
+    padding: var(--sp-1-5) 0 var(--sp-1-5) var(--sp-1-5);
+    box-shadow: inset 1px 0 var(--line);
+}
+
+.rows-aside .trade-actions .trade-btn {
+    flex: none;
+    margin: 0;
+}
+
+.rows-aside .trade-actions [data-trade="panic"] {
+    margin-bottom: var(--sp-3-5);
+}
+
+.rows-aside .trade-actions [data-trade="take"] {
+    margin-top: auto;
+}
+
+/* A shorter plot cannot fit five targets and the guarded hold gap. */
+@container (height < 280px) {
+    .rows-aside:not(.watch-only) .trade-actions {
+        display: grid;
+        width: calc(120 * var(--px));
+        padding-left: var(--sp-3-5);
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: auto 1fr auto auto auto;
+        column-gap: var(--sp-3);
+    }
+
+    .rows-aside .trade-actions .trade-btn {
+        grid-column: 1 / -1;
+    }
+
+    .rows-aside .trade-actions .hold-btn {
+        grid-row: 1;
+        grid-column: 1;
+        font-size: var(--fs-mini);
+    }
+
+    .rows-aside .trade-actions .hold-btn small {
+        font-size: var(--fs-tiny);
+    }
+
+    .rows-aside .trade-actions [data-trade="panic"] {
+        grid-column: 2;
+        margin: 0;
+    }
+
+    .rows-aside .trade-actions [data-trade="take"] {
+        grid-row: 3;
+    }
+
+    .rows-aside .trade-actions [data-trade="short"] {
+        grid-row: 4;
+    }
+
+    .rows-aside .trade-actions :is([data-trade="long"], [data-trade="buy"]) {
+        grid-row: 5;
+    }
 }
 
 /* Detects beside the chart (moon-mobile's 136 px column), on a screen with room for them. */
@@ -874,10 +894,4 @@ section[data-tab="chart"].chart-screen.rows-aside:not([hidden]) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .trade-checking::before {
-        animation: none;
-    }
 }

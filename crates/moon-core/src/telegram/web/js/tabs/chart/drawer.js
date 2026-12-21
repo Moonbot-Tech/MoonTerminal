@@ -1,8 +1,8 @@
-// The panel over the chart: the cores on this market, or every open position (П).
+// The panel over the chart: the cores on this market, or every open position.
 //
 // Owns: whether it is open, what it shows, and its nodes.
 // Exports: mountChartDrawer, toggleChartDrawer, closeChartDrawer, resetChartDrawer,
-//   paintPositionsPanel, chartDrawerShown, chartDrawerOpen / chartDrawerKind (read-only).
+//   paintPositionsPanel, chartDrawerShown.
 // Must not: open a market itself: market-link.js does.
 
 import { api } from "../../core/api.js";
@@ -12,10 +12,10 @@ import { hapticSelection } from "../../core/haptics.js";
 import { tr } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
 import { payloads, setPayload } from "../../core/store.js";
-import { tradePanelBox } from "../../trade/bar.js";
 import { button } from "../../ui/button.js";
+import { chartCloseButton } from "../../ui/sheet.js";
 import { openMarketTab } from "../market-link.js";
-import { sections, syncBackButton } from "../shell.js";
+import { syncBackButton } from "../shell.js";
 
 /** True while the Chart tab shows its panel over the chart: Back closes it. */
 export function chartDrawerShown() {
@@ -23,11 +23,11 @@ export function chartDrawerShown() {
 }
 
 // The cores-on-this-market panel over the chart: open or not, and its box.
-export let chartDrawerOpen = false;
+let chartDrawerOpen = false;
 
-// What the panel shows: "cores" (the cores on this market) or "positions" (П, every open
+// What the panel shows: "cores" (the cores on this market) or "positions" (every open
 // position across the cores).
-export let chartDrawerKind = "cores";
+let chartDrawerKind = "cores";
 
 let chartDrawer = null;
 
@@ -56,13 +56,12 @@ function openChartDrawer(kind) {
         readPositions();
     }
     hapticSelection();
-    paintDrawerButton();
     syncBackButton();
 }
 
 let positionsSeq = 0;
 
-/** Read the open orders for П (the Orders tab's own read); the panel repaints with them. */
+/** Read the open orders for Positions (the Orders tab's own read); the panel repaints with them. */
 function readPositions() {
     positionsSeq += 1;
     var seq = positionsSeq;
@@ -73,14 +72,14 @@ function readPositions() {
     });
 }
 
-/** П: every open order across the cores (read when it opens), each opening its market. */
+/** Positions: every open order across the cores (read when it opens), each opening its market. */
 export function paintPositionsPanel() {
     var box = chartPositionsBox;
     if (!box || !chartDrawerOpen || chartDrawerKind !== "positions") return;
     clear(box);
     var head = box.appendChild(el("div", "coin-drawer-head"));
     head.appendChild(el("h2", "grow", tr("mini_chart_positions")));
-    head.appendChild(button("cmd text-btn sheet-close", tr("mini_close"), closeChartDrawer));
+    head.appendChild(chartCloseButton(closeChartDrawer));
     var list = payloads.orders && Array.isArray(payloads.orders.orders) ? payloads.orders.orders : [];
     if (!list.length) {
         box.appendChild(el("p", "trade-note positions-empty", tr("mini_chart_positions_empty")));
@@ -112,39 +111,22 @@ export function closeChartDrawer() {
     if (!chartDrawerOpen) return;
     chartDrawerOpen = false;
     if (chartDrawer) chartDrawer.hidden = true;
-    paintDrawerButton();
     syncBackButton();
 }
 
-function paintDrawerButton() {
-    var b = tradePanelBox && tradePanelBox.querySelector('[data-trade="cores"]');
-    var cores = chartDrawerOpen && chartDrawerKind === "cores";
-    if (b) {
-        b.setAttribute("aria-expanded", cores ? "true" : "false");
-        b.classList.toggle("on", cores);
-    }
-    // П sits in the market strip, on top or in the side panel: both inside the Chart tab.
-    var p = sections.chart && sections.chart.querySelector('.market-tabs [data-trade="positions"]');
-    var held = chartDrawerOpen && chartDrawerKind === "positions";
-    if (p) {
-        p.setAttribute("aria-expanded", held ? "true" : "false");
-        p.classList.toggle("on", held);
-    }
-}
-
 /**
- * The cores holding this market, the legend and the source: a panel over the chart of a
- * freshly mounted view. П shows every open position in the same place.
+ * The cores holding this market, and the legend: a panel over the chart of a
+ * freshly mounted view. Positions shows every open position in the same place.
  */
 export function mountChartDrawer(view) {
-    chartDrawer = view.root.appendChild(el("div", "coin-drawer"));
+    chartDrawer = view.root.querySelector(".trade-stage").appendChild(el("div", "coin-drawer"));
     chartDrawer.setAttribute("data-no-gestures", "");
     chartDrawer.setAttribute("data-kind", chartDrawerKind);
     chartDrawer.hidden = true;
     chartPositionsBox = chartDrawer.appendChild(el("div", "drawer-positions"));
     var drawerHead = chartDrawer.appendChild(el("div", "coin-drawer-head"));
-    var drawerClose = button("cmd text-btn sheet-close", tr("mini_close"), closeChartDrawer);
-    [".coin-here-title", ".coin-here-hint", ".coin-cards", ".chart-legend", ".chart-provenance"].forEach(function (sel, n) {
+    var drawerClose = chartCloseButton(closeChartDrawer);
+    [".coin-here-title", ".coin-here-hint", ".coin-cards", ".chart-legend"].forEach(function (sel, n) {
         var node = view.root.querySelector(sel);
         if (!node) return;
         if (n === 0) {

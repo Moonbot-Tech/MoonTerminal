@@ -47,7 +47,9 @@ export const drawMethods = {
         var v = this.view;
         var dp = this.opts.dp;
         var plotW;
-        var volH = chartVolH(H, this.opts.shortVolume);
+        // An unwatched market has order prices but no sampled time or volume yet.
+        var waiting = this.opts.shortVolume && !this.opts.live;
+        var volH = waiting ? 0 : chartVolH(H, this.opts.shortVolume);
         var plotH = H - volH - 18;
         // The band's height this frame, for the cursor's time tag.
         this.volH = volH;
@@ -220,6 +222,7 @@ export const drawMethods = {
             }
             g.globalAlpha = 1;
             g.fillStyle = color("--hint");
+            if (waiting) continue;
             var timeLabel = columns[i].label;
             var halfTime = g.measureText(timeLabel).width / 2;
             var lx = Math.max(halfTime, Math.min(plotW - halfTime, tx));
@@ -721,8 +724,11 @@ export const drawMethods = {
         g.fillText(p.text || p.price.toFixed(this.opts.dp), plotW + 4, tagY);
         if (!p.label) return;
         g.font = "600 " + font.mini + " " + mono;
-        var tw = g.measureText(p.label).width + 12;
-        var lx = Math.max(uiPx(64), plotW - tw - 4);
+        // The axis already carries the price. Keep the distance on the plot even on short phones.
+        var label = p.label;
+        if (g.measureText(label).width + 20 > plotW && label.includes(" · ")) label = label.slice(label.indexOf(" · ") + 3);
+        var tw = Math.min(Math.max(13, plotW - 8), g.measureText(label).width + 12);
+        var lx = Math.max(4, plotW - tw - 4);
         var ly = y - tagH - 6 < 2 ? y + 6 : y - tagH - 6;
         g.fillStyle = color("--card");
         g.globalAlpha = 0.92;
@@ -732,7 +738,7 @@ export const drawMethods = {
         g.lineWidth = 1;
         g.strokeRect(lx + 0.5, ly + 0.5, tw - 1, tagH - 1);
         g.fillStyle = tone;
-        g.fillText(p.label, lx + 6, ly + tagH / 2);
+        g.fillText(label, lx + 6, ly + tagH / 2, tw - 12);
     },
 
     // Cursor mode: thin lines from the cursor; the price on the axis, the book's size up to that
