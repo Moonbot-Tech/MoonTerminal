@@ -2,7 +2,7 @@
 
 use super::{
     GroupPresets, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode, PresetState, SectionScope,
-    Sections, codec, mode_default,
+    Sections, codec, model::initial_preset,
 };
 use crate::config::ProfileAge;
 
@@ -17,7 +17,7 @@ pub fn init_state(
     let mut state = existing.unwrap_or_default();
     if first_run {
         state.highlight_picker = true;
-        state.active_auto = mode_default(PresetMode::Auto);
+        state.active_auto = initial_preset(PresetMode::Auto);
     }
     for group in groups {
         if state.groups.contains_key(group) {
@@ -26,7 +26,7 @@ pub fn init_state(
         let mut selection = GroupPresets::default();
         if first_run {
             state.pending_first_apply.insert(group.clone());
-            selection.active_manual = mode_default(PresetMode::Manual);
+            selection.active_manual = initial_preset(PresetMode::Manual);
         } else {
             for mode in [PresetMode::Manual, PresetMode::Auto] {
                 let id = PresetId::from(match mode {

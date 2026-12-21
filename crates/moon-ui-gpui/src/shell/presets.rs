@@ -516,7 +516,9 @@ impl Shell {
         state.remember(&group, &id, ctx.capture(previous, false));
         let mode = next.into();
         let id = state.active(&group, mode);
-        let first = id == moon_core::config::presets::mode_default(mode)
+        // Older profiles may still have an unvisited Lite selection from their first launch.
+        let first = (id == moon_core::config::presets::model::initial_preset(mode)
+            || id == moon_core::config::presets::mode_default(mode))
             && !state
                 .groups
                 .get(&group)

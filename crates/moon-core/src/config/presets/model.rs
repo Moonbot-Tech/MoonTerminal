@@ -45,7 +45,15 @@ pub enum PresetMode {
     Auto,
 }
 
-/// Select the initial preset or the replacement for a deleted user preset.
+/// A new profile opens in the familiar Moonbot layout without changing deletion recovery.
+pub fn initial_preset(mode: PresetMode) -> PresetId {
+    match mode {
+        PresetMode::Manual => PresetId::builtin("style_moonbot"),
+        PresetMode::Auto => BUILTIN_FULL_AUTO.into(),
+    }
+}
+
+/// Select the replacement for a deleted or missing user preset.
 pub fn mode_default(mode: PresetMode) -> PresetId {
     match mode {
         PresetMode::Manual => BUILTIN_LITE.into(),

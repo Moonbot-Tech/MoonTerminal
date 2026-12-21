@@ -451,7 +451,7 @@ fn boot_preserves_upgrade_and_queues_only_fresh_profiles() {
     assert_eq!(fresh.pending_first_apply.len(), 2);
     assert_eq!(
         fresh.active(&groups[0], PresetMode::Manual).0,
-        "builtin.lite"
+        "builtin.style_moonbot"
     );
     assert_eq!(fresh.active_auto.0, "builtin.full_auto");
     let (fallback, dirty, writable) = boot(LoadResult::Unreadable, ProfileAge::FirstRun);
@@ -1052,9 +1052,9 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
 
 /// First-run selection and remembered edits live in presets, never an old layout-wide Lite seed.
 #[test]
-fn first_run_round_trip_preserves_lite_and_full_auto_trade_row() {
+fn first_run_round_trip_preserves_moonbot_edits_and_full_auto_trade_row() {
     use moon_core::config::presets::sections::lite::LiteSectionPayload;
-    use moon_core::config::presets::{BUILTIN_FULL_AUTO, BUILTIN_LITE};
+    use moon_core::config::presets::BUILTIN_FULL_AUTO;
     let group = "GROUP_A";
     let (mut state, _, _) = boot_state(
         LoadResult::Absent,
@@ -1074,8 +1074,9 @@ fn first_run_round_trip_preserves_lite_and_full_auto_trade_row() {
         (id, lite)
     };
     let (manual, mut lite) = read(&state, PresetMode::Manual);
-    assert_eq!(manual.0, BUILTIN_LITE);
-    assert!(lite.cfg.on && lite.silence_hidden_hotkeys);
+    assert_eq!(manual.0, "builtin.style_moonbot");
+    assert!(!lite.cfg.on && !lite.silence_hidden_hotkeys);
+    lite.cfg.on = true;
     lite.cfg.set_size_buttons(5);
     state.remember(
         group,

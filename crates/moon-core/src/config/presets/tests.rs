@@ -250,11 +250,15 @@ fn first_run_queues_each_window_only_once() {
         panic!("no personal capture on first run")
     });
     for group in &groups {
-        assert_eq!(state.active(group, PresetMode::Manual).0, "builtin.lite");
+        assert_eq!(
+            state.active(group, PresetMode::Manual).0,
+            "builtin.style_moonbot"
+        );
         assert_eq!(state.active(group, PresetMode::Auto).0, "builtin.full_auto");
         assert!(state.pending_first_apply.remove(group));
     }
     state.group_mut("GROUP_A").active_manual = PresetId::builtin("full");
+    state.group_mut("GROUP_B").active_manual = PresetId::builtin("lite");
     let existing = init_state(
         Some(state),
         ProfileAge::FirstRun,
@@ -265,6 +269,10 @@ fn first_run_queues_each_window_only_once() {
         },
     );
     assert!(existing.pending_first_apply.is_empty());
+    assert_eq!(
+        existing.active("GROUP_B", PresetMode::Manual).0,
+        "builtin.lite"
+    );
     assert_eq!(
         existing.active("GROUP_A", PresetMode::Manual).0,
         "builtin.full"
