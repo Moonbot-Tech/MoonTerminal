@@ -52,13 +52,15 @@ pub(super) struct Strip {
 impl Strip {
     /// Pick the nearest column boundary. Fill spare width equally only among columns that
     /// can use the equal share, reserving exact minima for the remaining amount overrides.
-    pub fn fit(mut widths: Vec<f32>, viewport: f32, scroll: &ScrollHandle) -> Self {
-        let viewport = viewport.max(1.).round();
+    pub fn fit(mut widths: Vec<f32>, viewport: f32, scale: f32, scroll: &ScrollHandle) -> Self {
+        // GPUI snaps authored widths before layout. Perform both fitting and prefix sums
+        // in device pixels, then return to content space only at the API boundary.
+        let viewport = (viewport * scale).round().max(1.);
         for width in &mut widths {
-            *width = width.min(viewport);
+            *width = (*width * scale).round().min(viewport);
         }
         // A single-slot viewport must keep its entire scroll range in full-width steps.
-        if viewport < 2. * super::view::COLUMN_W {
+        if viewport < 2. * (super::view::COLUMN_W * scale).round() {
             widths.fill(viewport);
         }
         let mut last = widths.len();
@@ -71,7 +73,7 @@ impl Strip {
         for i in 0..last {
             offsets.push(offsets[i] + widths[i]);
         }
-        let position = -f32::from(scroll.offset().x);
+        let position = -f32::from(scroll.offset().x) * scale;
         let first = offsets
             .windows(2)
             .take_while(|pair| position >= (pair[0] + pair[1]) * 0.5)
@@ -101,6 +103,9 @@ impl Strip {
             let left = edge.round();
             edge += width.max(share);
             *width = edge.round() - left;
+        }
+        for value in widths.iter_mut().chain(&mut offsets) {
+            *value /= scale;
         }
         scroll.set_offset(point(-px(offsets[first]), px(0.)));
         Self {

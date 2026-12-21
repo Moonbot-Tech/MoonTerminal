@@ -145,12 +145,14 @@ pub(crate) fn build_columns(
 
     let state = if chart_only {
         PanelState::OneCore
-    } else if !columns.is_empty() {
+    } else if columns.iter().any(|c| c.loading || c.market.is_some()) {
         PanelState::Columns
-    } else if excluded.is_empty() {
-        PanelState::AllOnChartMarket
-    } else {
+    } else if !excluded.is_empty() {
         PanelState::NoneFit { excluded }
+    } else if !columns.is_empty() {
+        PanelState::Nowhere
+    } else {
+        PanelState::AllOnChartMarket
     };
     (columns, state)
 }

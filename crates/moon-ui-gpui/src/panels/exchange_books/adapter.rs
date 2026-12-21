@@ -307,7 +307,9 @@ impl Catalog {
         let chart = &instrument.chart;
         let (specs, mut state) = columns::build_columns(chart, &facts);
         let roster = rows(Some(chart), &specs);
-        if specs.is_empty() {
+        // Unlisted placeholders are menu-only. Their presence cannot mask loading,
+        // a workspace remedy or a more specific exclusion on another venue.
+        if state != PanelState::Columns {
             if awaiting_venue {
                 state = PanelState::Loading;
             } else if has_hidden_book(
