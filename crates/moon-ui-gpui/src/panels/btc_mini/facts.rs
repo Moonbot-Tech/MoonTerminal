@@ -83,11 +83,12 @@ pub(super) type Figure = Option<(String, DeltaSign)>;
 /// the Coins panel uses), so an unmeasured one is `None` and prints a dash, never 0.
 pub(super) fn caption(
     last: f64,
+    tick: Option<f64>,
     delta_1h: Option<f64>,
     delta_24h: Option<f64>,
 ) -> (String, Figure, Figure) {
     let price = if last.is_finite() && last > 0.0 {
-        fmt::adaptive(last)
+        moon_chart::axes::format_price(last, tick)
     } else {
         "—".to_string()
     };

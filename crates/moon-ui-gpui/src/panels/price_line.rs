@@ -1,5 +1,4 @@
-//! A vector price sparkline scaled to the series' own observed range: the Detects card line and
-//! the BTC mini panel draw the same thing.
+//! Detects card sparkline scaled to its frozen series' observed range.
 
 use gpui::*;
 

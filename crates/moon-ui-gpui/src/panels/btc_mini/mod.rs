@@ -7,12 +7,15 @@
 //! hold and caption rules live in [`facts`].
 
 mod facts;
+mod history;
+mod plot;
 
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder;
 use gpui::*;
+use history::{History, Line};
 use moon_core::feed::ConnStatus;
+use moon_core::market::MeasuredTicker;
 use moon_core::session::CoreId;
 use moon_core::util::fmt::DeltaSign;
 use moon_ui::{DockArea, MoonPalette, Panel, PanelEvent, PanelState, h_flex, v_flex};
@@ -27,17 +30,17 @@ use facts::{Candidate, Figure, Held};
 /// Stable panel identity: the persistence key preset files refer to. Never translated.
 pub(crate) const PANEL_NAME: &str = "BtcMini";
 
-/// How many 5-minute bars the line reads: one day.
-const LINE_BARS: usize = 288;
-/// How often the line is re-read while the pick is unchanged.
-const LINE_REFRESH_MS: f64 = 30_000.0;
+/// The panel gate repaints on a new second. Coalesce extra catalog and backend wakes.
+const LINE_REFRESH_MS: f64 = 500.0;
 
 /// What a shown line was read from.
 #[derive(Clone, Debug, PartialEq)]
 struct LineKey {
     core: CoreId,
     market: String,
-    provider: Option<CoreId>,
+    provider: CoreId,
+    generation: u64,
+    archive: u64,
 }
 
 /// The BTC mini dock panel.
@@ -47,8 +50,9 @@ pub struct BtcMiniPanel {
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     held: Held,
-    /// Close prices of the last line read for the held pick, oldest first.
-    line: Rc<Vec<f32>>,
+    /// The reader moves to the executor during each refresh. Only the small line stays here.
+    history: Option<Box<History>>,
+    line: Rc<Line>,
     line_read_ms: f64,
     /// What the shown line was read from: core, market and the provider core serving it. A
     /// provider change under the same core and symbol (another exchange tape) drops the line.
@@ -94,7 +98,8 @@ impl BtcMiniPanel {
             focus: cx.focus_handle(),
             dock: None,
             held: Held::default(),
-            line: Rc::new(Vec::new()),
+            history: None,
+            line: Rc::default(),
             line_read_ms: f64::NEG_INFINITY,
             line_key: None,
             line_task: None,
@@ -168,8 +173,6 @@ impl BtcMiniPanel {
                     b.retain_chart_market(*core, market);
                 }
             });
-            self.line = Rc::new(Vec::new());
-            self.line_read_ms = f64::NEG_INFINITY;
         }
         self.refresh_line(cx);
     }
@@ -177,63 +180,60 @@ impl BtcMiniPanel {
     /// The key a line read for the held pick now would carry.
     fn current_line_key(&self, cx: &App) -> Option<LineKey> {
         let (core, market) = self.held.current()?.clone();
-        let provider = self
+        let rev = self
             .backend
             .read(cx)
             .session
             .market_source()
-            .provider_of_market(core, &market);
+            .market_revisions(core, &market)?;
         Some(LineKey {
             core,
             market,
-            provider,
+            provider: rev.provider,
+            generation: rev.generation,
+            // A merged archive prepends older trades that an incremental cursor cannot see.
+            archive: rev.archive,
         })
     }
 
     /// Re-read the held pick's line off the UI thread when it is due; a shown line whose provider
     /// moved is dropped first.
     fn refresh_line(&mut self, cx: &mut Context<Self>) {
-        if self.line_key.is_some() && self.line_key != self.current_line_key(cx) {
-            self.line = Rc::new(Vec::new());
-            self.line_key = None;
+        let key = self.current_line_key(cx);
+        if self.line_key != key {
+            self.line = Rc::default();
+            self.history = None;
+            self.line_key.clone_from(&key);
             self.line_read_ms = f64::NEG_INFINITY;
         }
-        self.read_line(cx);
-    }
-
-    /// Re-read the held pick's line off the UI thread when it is due.
-    fn read_line(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = key else { return };
         let now = moon_chart::paint::now_unix_ms();
         if self.line_task.is_some() || now - self.line_read_ms < LINE_REFRESH_MS {
             return;
         }
-        let Some((core, market)) = self.held.current().cloned() else {
-            return;
-        };
         self.line_read_ms = now;
         let source = self.backend.read(cx).session.market_source();
-        let key = LineKey {
-            core,
-            market: market.clone(),
-            provider: source.provider_of_market(core, &market),
-        };
-        let request = source.prepare_detect_snapshot(core, &market, LINE_BARS);
+        let mut history = self.history.take().unwrap_or_default();
         self.line_task = Some(cx.spawn(async move |this, cx| {
-            let line = cx
-                .background_spawn(async move { request.build().line })
+            let (key, history, line) = cx
+                .background_spawn(async move {
+                    let line = history.read(&source, &key, now as i64);
+                    (key, history, line)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.line_task = None;
                 // A line read for a pick or provider that has since moved is dropped, and the
                 // read for the current one starts at once rather than on the next refresh.
                 if this.current_line_key(cx).as_ref() == Some(&key) {
+                    this.history = Some(history);
                     this.line = Rc::new(line);
                     this.line_key = Some(key);
-                    cx.notify();
                 } else {
                     this.line_read_ms = f64::NEG_INFINITY;
-                    this.read_line(cx);
+                    this.refresh_line(cx);
                 }
+                cx.notify();
             });
         }));
     }
@@ -312,7 +312,7 @@ fn figure(label: String, value: Figure, p: MoonPalette) -> Div {
     };
     h_flex()
         .flex_none()
-        .gap_1()
+        .gap(px(2.))
         .child(
             div()
                 .font_family(design::ui_font())
@@ -339,8 +339,9 @@ pub(super) fn caption_text(price: &str, d1h: &Figure, d24h: &Figure) -> String {
     )
 }
 
-/// Reserve one full line at the caption's body size in the host window's text style.
-pub(super) fn caption_row(
+/// Reserve a full line at the caption's actual font size so the bottom of the price stays visible.
+fn caption_row(
+    pair: String,
     price: String,
     d1h: Figure,
     d24h: Figure,
@@ -348,20 +349,18 @@ pub(super) fn caption_row(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let tip = caption_text(&price, &d1h, &d24h);
-    let size = design::t_body(cx);
+    let tip = caption_text(&format!("{pair} {price}"), &d1h, &d24h);
+    let size = design::t_caption(cx);
     let mut style = window.text_style();
     style.font_size = size.into();
-    // Segments wrap onto lines the fixed one-line height clips, so a narrow panel drops whole
-    // segments from the right instead of cutting through a number; the tooltip has them all.
     h_flex()
         .id("btc-mini-caption")
         .debug_selector(|| "btc-mini-caption".into())
         .w_full()
         .flex_none()
-        .flex_wrap()
+        .whitespace_nowrap()
         .h(style.line_height_in_pixels(window.rem_size()))
-        .gap_x_2()
+        .gap(px(3.))
         .items_center()
         .overflow_hidden()
         .text_size(size)
@@ -371,19 +370,81 @@ pub(super) fn caption_row(
         })
         .child(
             div()
+                .debug_selector(|| "btc-pair".into())
+                .min_w(px(0.))
+                .truncate()
+                .font_family(design::mono())
+                .text_color(rgb(p.text))
+                .child(pair),
+        )
+        .child(
+            div()
                 .debug_selector(|| "btc-mini-caption-price".into())
                 .flex_none()
                 .font_family(design::mono())
                 .text_color(rgb(p.text))
-                // The tab already names the coin; the caption is price · 1h · 24h.
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(price),
         )
+        .child(div().text_color(rgb(p.text_muted)).child("·"))
         .child(figure(t!("dock.coins.d1h").to_string(), d1h, p))
-        .child(figure(t!("dock.coins.d24h").to_string(), d24h, p))
+        .child(div().text_color(rgb(p.text_muted)).child("·"))
+        .child(
+            figure(t!("dock.coins.d24h").to_string(), d24h, p)
+                .debug_selector(|| "btc-caption-end".into()),
+        )
+}
+
+/// The caption and the plot share a price grid and the newest retained print. The ticker
+/// still supplies the signed changes, and a price while the trade history is loading.
+fn body(
+    pair: String,
+    ticker: Option<MeasuredTicker>,
+    line: Rc<Line>,
+    tick: Option<f64>,
+    color: u32,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let p = MoonPalette::active(cx);
+    let last = line
+        .samples
+        .last()
+        .map(|s| f64::from(s.1))
+        .or_else(|| ticker.map(|t| t.last));
+    let (price, d1h, d24h) = facts::caption(
+        last.unwrap_or_default(),
+        tick,
+        ticker.and_then(|t| t.delta_1h),
+        ticker.and_then(|t| t.delta_24h),
+    );
+    let mut legend = t!("dock.btc_mini.ticks").to_string();
+    if line.day.is_some() && !line.samples.is_empty() {
+        legend.push_str(" · ");
+        legend.push_str(&t!("dock.btc_mini.reference"));
+    }
+    v_flex()
+        .id("btc-mini")
+        .size_full()
+        .overflow_hidden()
+        .px_1p5()
+        .child(caption_row(pair, price, d1h, d24h, p, window, cx))
+        .child(plot::chart(line, tick, color, cx))
+        .child(
+            div()
+                .debug_selector(|| "btc-legend".into())
+                .flex_none()
+                .font_family(design::ui_font())
+                .text_size(design::t_caption(cx))
+                .line_height(design::t_caption(cx))
+                .text_color(rgb(p.text_muted))
+                .whitespace_nowrap()
+                .child(legend),
+        )
 }
 
 impl Render for BtcMiniPanel {
-    /// Keep the caption above the flexible chart, or explain why no BTC market is available.
+    /// Resolve labels on the same core as the trade tape without requesting another feed.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let Some((core, market)) = self.held.current().cloned() else {
@@ -396,39 +457,26 @@ impl Render for BtcMiniPanel {
                     .child(t!("dock.btc_mini.empty").to_string()),
             );
         };
-        let ticker = self
-            .backend
-            .read(cx)
-            .session
-            .market_source()
-            .measured_ticker(core, &market);
-        let (price, d1h, d24h) = match ticker {
-            Some(t) => facts::caption(t.last, t.delta_1h, t.delta_24h),
-            None => ("—".to_string(), None, None),
-        };
-        let theme = self.backend.read(cx).config.chart_theme().clone();
-        let up = self.line.last() >= self.line.first();
+        let backend = self.backend.read(cx);
+        let source = backend.session.market_source();
+        let theme = backend.config.chart_theme();
+        let up = self.line.samples.last().map(|s| s.1) >= self.line.samples.first().map(|s| s.1);
         let color = design::rgb_to_u32(if up {
             theme.candle_up
         } else {
             theme.candle_down
         });
-        let line = crate::panels::price_line::line_canvas(&self.line, rgb(color));
-        v_flex()
-            .id("btc-mini")
-            .size_full()
-            .p_2()
-            .gap_1()
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| this.open(cx)))
-            .child(caption_row(price, d1h, d24h, p, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .when_some(line, |d, line| d.child(line)),
-            )
+        body(
+            source.market_label(core, &market).pair(),
+            source.measured_ticker(core, &market),
+            self.line.clone(),
+            source.price_tick(core, &market),
+            color,
+            window,
+            cx,
+        )
+        .cursor_pointer()
+        .on_click(cx.listener(|this, _, _, cx| this.open(cx)))
     }
 }
 
