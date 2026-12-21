@@ -200,7 +200,9 @@ impl LevelView {
         let source = self.source(cx);
         let prefs = self.prefs.clone();
         let sort = prefs.sort;
-        let cells = self.grid.cells();
+        // The chosen size, not what the window has room for now: a window made larger shows the rest
+        // at once, each on a timeframe that was found for it.
+        let cells = self.prefs.grid.cells();
         let shown: Vec<MarketId> = self
             .cells
             .iter()

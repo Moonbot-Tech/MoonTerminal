@@ -73,6 +73,14 @@ fn only_what_moves_the_coins_asks_for_a_ranking() {
     assert!(!shipped.reranks(&looks));
     looks.min_volume = 0.0;
     assert!(shipped.reranks(&looks));
+
+    // More places under an order that reads no level: the newcomers have no timeframe yet.
+    let mut small = shipped.clone();
+    small.sort = SortBy::Volume;
+    let mut large = small.clone();
+    large.grid = Grid::ALL[5];
+    assert!(small.reranks(&large));
+    assert!(!large.reranks(&small));
 }
 
 /// A window too small for the grid shows fewer charts, columns and rows on their own, and at least

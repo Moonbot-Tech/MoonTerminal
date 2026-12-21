@@ -197,11 +197,16 @@ impl Prefs {
     /// Whether a change from `self` to `next` moves which coins the grid shows, or on which
     /// timeframe — the changes a new ranking answers. The figures are not judged here: most edits of
     /// a set change how its lines look (`LevelView::adopt`).
+    ///
+    /// A larger grid does under Auto when the order reads no level: only the coins that had a place
+    /// were given a timeframe (`select::to_scan`).
     pub(super) fn reranks(&self, next: &Self) -> bool {
+        let unread = next.sort != SortBy::Level && next.tf == CellTf::Auto;
         self.exchange != next.exchange
             || self.tf != next.tf
             || self.sort != next.sort
             || self.min_volume != next.min_volume
+            || (unread && self.grid.cells() < next.grid.cells())
     }
 }
 
