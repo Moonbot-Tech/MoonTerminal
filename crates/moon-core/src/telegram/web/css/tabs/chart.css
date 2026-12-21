@@ -172,7 +172,8 @@ section.chart-screen:not([hidden]) {
 .chart-more {
     grid-area: 1 / 2;
     z-index: 1;
-    min-width: var(--chart-tap);
+    /* Leave a full target inside the viewport even when the last half pixel rounds out. */
+    min-width: max(var(--chart-tap), var(--chart-target) + var(--sp-0-5));
     padding-inline: var(--sp-3);
     font-size: var(--fs-small);
     color: var(--accent);

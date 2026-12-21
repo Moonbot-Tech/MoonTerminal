@@ -46,13 +46,12 @@ const REFUSAL_KEYS = {
     no_such_line: "mini_refusal_no_such_line"
 };
 
-/** The shell must not attach a cached market minimum to a refusal from the host. */
+/** Format the host's refusal for the trading stage. */
 function tradeRefusal(res, minimum) {
     if ([401, 403, 503, 504].includes(res.status)) return res.error;
     if (commandUnresolved(res)) return tr("mini_cmd_unknown");
     var d = res.data || {};
     if (d.error === "refused" && typeof d.refusal === "string" && Object.prototype.hasOwnProperty.call(REFUSAL_KEYS, d.refusal)) {
-        if (d.refusal === "below_minimum" && !chartReceiptsActive()) return tr("mini_cmd_below_minimum");
         var reason = tr(REFUSAL_KEYS[d.refusal]);
         if (d.refusal === "below_minimum" && finiteNumber(minimum)) reason += " (" + shortNumber(minimum) + "$)";
         return trf("mini_trade_refused", { reason: reason });
@@ -89,11 +88,13 @@ function writeContext(path, body, lineCore) {
 }
 
 /** Re-evaluate the source on remount. The shared stack handles its own late-action prefix. */
-function outcome(context, line, tone) {
+function outcome(context, line, tone, refusal) {
     orderView.closeDrawer();
+    // Outside Chart the standalone message must not quote a cached market minimum.
+    if (refusal === "below_minimum" && !chartReceiptsActive()) return tradeSay(tr("mini_cmd_below_minimum"), tone);
     return tradeSay(function () {
         return current === "chart" && chartActive !== context.key ? context.label + " · " + line : line;
-    }, tone, context);
+    }, tone, chartReceiptsActive() ? context : { ...context, kind: "trade" });
 }
 
 /**
@@ -132,7 +133,7 @@ function tradeDone(res, minimum, context) {
     } else {
         haptic("error");
         if (commandUnresolved(res)) context = waitForOrders(context);
-        outcome(context, tradeRefusal(res, minimum), "neg");
+        outcome(context, tradeRefusal(res, minimum), "neg", res.data?.refusal);
     }
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -185,21 +186,17 @@ export function writeLocked(core, market) {
 function inlineCheck() {
     var tab = activeTab();
     if (!tab) return;
-    return Object.values(tradeChecks).find(check => !check.covered && check.key.slice(check.key.indexOf("|") + 1) === tab.m);
+    return Object.values(tradeChecks).find(check => check.key.slice(check.key.indexOf("|") + 1) === tab.m);
 }
 
-/** A covering read retires the notice without changing the host's intent lock. */
+/** Explain the live lock on Chart until the intent resolves, even after an Orders read. */
 export function marketChecking() {
     return !!inlineCheck();
 }
 
-/** Market metadata cannot confirm an order or Panic. Only Orders covers all markets. */
-function waitForOrders(context, check) {
-    return { ...context, until: (pane, data) => {
-        if (pane !== "orders" || !Array.isArray(data.orders)) return false;
-        if (check) check.covered = true;
-        return true;
-    } };
+/** A full Orders snapshot retires shared feedback without unlocking the market. */
+function waitForOrders(context) {
+    return { ...context, until: (pane, data) => pane === "orders" && Array.isArray(data.orders) };
 }
 
 /** Lock `key`'s trading and ask the host about `intent` until it answers or time runs out. */
@@ -212,7 +209,7 @@ function startIntentCheck(key, intent, minimum, context) {
     check.deadline = setTimeout(function () { endIntentCheck(check, tr("mini_trade_unknown_check"), false); }, INTENT_WAIT_MS);
     orderView.paintPanel();
     check.dismiss = tradeSay(tr("mini_trade_checking"), "warn", {
-        ...waitForOrders(context, check),
+        ...waitForOrders(context),
         inline: () => current === "chart" && check === inlineCheck() && orderView.checkingShown()
     });
 }
@@ -227,7 +224,7 @@ function pollIntent(check) {
         var age = Date.now() - check.started;
         if (d && d.state === "done" && d.result && typeof d.result === "object") {
             var ok = d.result.ok === true;
-            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.minimum), ok);
+            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.minimum), ok, d.result.refusal);
             return;
         }
         if (d && d.state === "absent" && age >= INTENT_ABSENT_AFTER_MS) {
@@ -243,7 +240,7 @@ function pollIntent(check) {
 }
 
 /** End the check with `line`; the market unlocks and reads again. Nothing is resent. */
-function endIntentCheck(check, line, ok) {
+function endIntentCheck(check, line, ok, refusal) {
     if (tradeChecks[check.key] !== check) return;
     if (check.timer) clearTimeout(check.timer);
     if (check.deadline) clearTimeout(check.deadline);
@@ -251,7 +248,7 @@ function endIntentCheck(check, line, ok) {
     if (ok) haptic("success");
     else haptic("error");
     if (check.dismiss) check.dismiss();
-    outcome(line === tr("mini_trade_unknown_check") ? waitForOrders(check.context) : check.context, line, ok ? "pos" : "neg");
+    outcome(line === tr("mini_trade_unknown_check") ? waitForOrders(check.context) : check.context, line, ok ? "pos" : "neg", refusal);
     orderView.paintPanel();
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();

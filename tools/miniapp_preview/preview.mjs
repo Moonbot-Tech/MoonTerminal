@@ -1573,7 +1573,8 @@ async function assertHistoryCut(page) {
     if (!(last.t <= first && first < last.t + 60000)) throw new Error(`the last candle (${last.t}) must hold the first print (${first})`);
 }
 const TRADE_SCREENS = [
-    { name: "chart-tab", api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
+    { name: "chart-tab", viewports: [...TRADE_VIEWPORTS, { width: 568, height: 320 }, { width: 844, height: 390 }],
+        api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
         await openChartTab(p);
         await choosePreset(p, "sizes", 1);
         await choosePreset(p, "takes", 2);
@@ -1588,7 +1589,14 @@ const TRADE_SCREENS = [
         await assertTopBar(p);
         await p.waitForSelector(".chart-status .trade-session.pos");
         await assertChartCaptions(p);
-        const actions = await p.evaluate(() => [...document.querySelectorAll("#coin-view .trade-btn:not([hidden])")].map((b) => b.dataset.trade));
+        // In landscape the position and its two controls move to the left rail.
+        const actions = await p.evaluate(() => {
+            const buttons = root => [...document.querySelectorAll(root + " .trade-btn:not([hidden])")].map(b => b.dataset.trade);
+            const side = buttons(".chart-screen.rows-aside .chart-side .trade-details");
+            if (document.querySelector(".chart-screen.rows-aside") && side.join() !== "join,split")
+                throw new Error("Join and Split must follow the position into the side rail");
+            return side.concat(buttons("#coin-view"));
+        });
         if (actions.join() !== "join,split,panic,cancel,take,short,long") throw new Error(`wrong futures row: ${actions}`);
         if (await p.isVisible(".plot-live")) throw new Error("LIVE must stay hidden on the live edge");
     } },
@@ -2372,8 +2380,9 @@ const ROWS_SCREENS = [
         return {
             ...coinApi(raw => {
                 const reply = feed(raw);
-                reply.body.positions[0].pending = true;
-                reply.body.positions[0].is_short = false;
+                // The feed shares its seed positions. Keep the pending buy local to this card.
+                const [first, ...others] = reply.body.positions;
+                reply.body.positions = [{ ...first, pending: true, is_short: false }, ...others];
                 return reply;
             }),
             "/api/chart/market": raw => ({ body: { ...chartMarketReply(raw), futures: false } }),
@@ -3280,9 +3289,13 @@ async function shellTrade(p, t) {
     const denial = p.waitForResponse(r => r.url().endsWith("/api/coin/ticks") && r.status() === 403);
     await p.route("**/api/coin/ticks", r => r.fulfill({ status: 403, json: {} }));
     await denial;
-    await settle(p);
-    if (await p.textContent("#sheet .chart-updated") !== t.mini_more_no_read)
-        throw new Error("Open More kept the clock after tick access was lost");
+    // Access loss closes More and removes its privileged actions. A fresh sheet
+    // must not expose the time of the discarded snapshot.
+    await p.waitForSelector("#sheet", { state: "hidden" });
+    await p.click(".chart-more");
+    if (await p.textContent("#sheet .chart-updated") !== t.mini_more_no_read ||
+        await p.locator('[data-shortcut="cores"], [data-shortcut="positions"]').count())
+        throw new Error("More kept a clock or account actions after tick access was lost");
     await p.keyboard.press("Escape");
     await nav(p, "report");
     if (!await p.getAttribute("#app-updated", "title")) throw new Error("Chart denial erased Report time");
@@ -3615,6 +3628,12 @@ async function shellIntent(p, t) {
             await nav(p, "report");
             await next;
             if (await p.locator("#cmd-status .warn").count()) issues.push("covered check returned");
+            await nav(p, "chart");
+            await shellShot(p, "covered-lock");
+            if (!await p.isVisible("[data-trade-checking]") || !await p.isDisabled('[data-trade="cancel"]'))
+                issues.push("covered intent lost its Chart lock explanation");
+            await nav(p, "report");
+            if (await p.locator("#cmd-status .warn").count()) issues.push("covered check escaped Chart");
         }
         await reply.fulfill({ json: { state: "done", result: { ok: true } } });
         await settle(p);
@@ -3687,6 +3706,19 @@ async function shellRail(p, t) {
             return problems;
         }, both));
     }
+    // A native failure can still be active when another sheet replaces More.
+    await p.evaluate(async base => {
+        const { chartSheet } = await import(base + "/js/ui/sheet.js");
+        chartSheet(window.telegramLabels.mini_trade_lev, () => {});
+    }, ASSET_BASE);
+    await settle(p);
+    await shellShot(p, "native-modal");
+    const styles = await p.evaluate(() => {
+        const native = getComputedStyle(document.getElementById("fullscreen-status"));
+        const command = getComputedStyle(document.querySelector("#cmd-status .cmd-status"));
+        return [native.fontSize, command.fontSize, native.paddingTop, command.paddingTop];
+    });
+    if (styles[0] !== styles[1] || styles[2] !== styles[3]) issues.push("rail styles in a modal " + styles);
     if (issues.length) throw new Error(issues.join(", "));
 }
 
