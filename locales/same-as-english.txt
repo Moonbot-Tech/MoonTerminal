@@ -252,6 +252,8 @@ orders.edit.core: vi
 orders.edit.size: tr
 orders.edit.status: pt
 orders.edit.stops: es pt
+# Scalping is the trading term in Spanish, Turkish and Portuguese too.
+presets.name.scalping: es tr pt
 profit_monitor.core_fallback: vi
 profit_monitor.group.subtotal: es pt
 profit_monitor.settings.auto_buttons: es

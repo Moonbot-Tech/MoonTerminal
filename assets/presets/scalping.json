@@ -1,0 +1,91 @@
+{
+  "format": 1,
+  "id": "builtin.scalping",
+  "name": {
+    "key": "presets.name.scalping"
+  },
+  "description": {
+    "key": "presets.description.scalping"
+  },
+  "mode": "manual",
+  "builtin_version": 1,
+  "sections": {
+    "mode": "manual",
+    "manual_dock": {
+      "center": {
+        "kind": "split",
+        "axis": "vertical",
+        "children": [
+          [
+            {
+              "kind": "split",
+              "axis": "horizontal",
+              "children": [
+                [
+                  {
+                    "kind": "panel",
+                    "name": "ChartTabs"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "panel",
+                    "name": "ExchangeBooks"
+                  },
+                  0.328125
+                ]
+              ]
+            },
+            null
+          ],
+          [
+            {
+              "kind": "tabs",
+              "panels": [
+                "Orders",
+                "Log"
+              ],
+              "active": "Orders"
+            },
+            0.2
+          ]
+        ]
+      }
+    },
+    "lite": {
+      "cfg": {
+        "on": true,
+        "size_buttons": 6,
+        "sell_buttons": 6,
+        "controls": {
+          "header.workspace_mode": true,
+          "header.core_gear": true,
+          "header.ticker": true,
+          "header.quiet": true,
+          "header.clock": true,
+          "toolbar.leverage": false,
+          "toolbar.take_profit": true,
+          "toolbar.live": false,
+          "toolbar.screener": false,
+          "toolbar.strategies": false
+        }
+      },
+      "silence_hidden_hotkeys": false
+    },
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "chart_graphics": {
+          "book_kind": "ladder",
+          "trade_kind": "bubbles"
+        },
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": false
+    }
+  }
+}

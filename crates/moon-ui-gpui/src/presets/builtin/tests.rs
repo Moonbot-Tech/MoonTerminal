@@ -109,6 +109,49 @@ fn lite_is_the_newcomer_and_detects_streams_to_main() {
     assert!(!lite(BUILTIN_FULL).cfg.on);
 }
 
+/// Resolve the actual chrome defaults so a newcomer change cannot hide a trading control.
+#[test]
+fn scalping_keeps_the_full_header_except_strategies_and_only_the_trade_row() {
+    use crate::chrome::lite::{LiteControl, LiteSection, LiteView};
+    use moon_core::config::{BookKind, TradeKind, WindowLayout};
+
+    let preset = find(PresetMode::Manual, &PresetId::builtin("scalping")).expect("Scalping");
+    let sections = &preset.sections;
+    let lite: LiteSectionPayload = serde_json::from_value(sections["lite"].clone()).expect("lite");
+    let mut layout = WindowLayout::default();
+    layout.lite_by_group.insert("GROUP_A".into(), lite.cfg);
+    let view = LiteView::for_group(&layout, "GROUP_A");
+    for control in LiteControl::ALL {
+        let expected = match control.section() {
+            LiteSection::Header => control != LiteControl::ManualStrategy,
+            LiteSection::Toolbar => matches!(
+                control,
+                LiteControl::SizeButtons
+                    | LiteControl::TakeProfit
+                    | LiteControl::SellButtons
+                    | LiteControl::Settings
+            ),
+            _ => continue,
+        };
+        assert_eq!(view.shows(control), expected, "{control:?}");
+    }
+    assert_eq!((view.size_buttons(), view.sell_buttons()), (6, 6));
+    assert_eq!(sections["chart_tabs"], serde_json::json!(["main"]));
+    let charts: ChartViews = serde_json::from_value(sections["chart_view"].clone()).expect("view");
+    let main = charts.main.expect("Main");
+    assert_eq!(main.orderbook_enabled, Some(true));
+    assert_eq!(main.show_zone, Some(true));
+    assert_eq!(main.chart_graphics.book_kind, BookKind::Ladder);
+    assert_eq!(main.chart_graphics.trade_kind, TradeKind::Bubbles);
+    assert_ne!(main.candle_view.trade_candles, 0, "trade zone disabled");
+    let dock: moon_core::config::presets::PresetTopology =
+        serde_json::from_value(sections["manual_dock"].clone()).expect("dock");
+    assert_eq!(
+        dock.panel_names(),
+        ["ChartTabs", "ExchangeBooks", "Orders", "Log"]
+    );
+}
+
 /// A failed catalogue parse cannot silently shorten the embedded set.
 #[test]
 fn p2_fix_catalogue_loads_every_embedded_file() {
