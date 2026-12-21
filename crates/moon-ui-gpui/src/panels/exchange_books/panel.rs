@@ -280,22 +280,28 @@ impl ExchangeBooksPanel {
     }
 }
 
-/// The chart's action layer owns a bound gesture even when there is no chart to act on here.
+/// Match chart precedence: New Long and New Short place at the clicked book price. Other
+/// bound actions consume their gesture without falling through to a placement slot.
 pub(super) fn book_placement(
     hotkeys: &HotkeysConfig,
     button: TradeMouseButton,
     modifiers: Modifiers,
     clicks: usize,
 ) -> Option<Placement> {
-    if hotkeys
-        .action_for_gesture(|binding| {
-            ChartPanel::gesture_matches(binding, button, modifiers, clicks)
-        })
-        .is_some()
-    {
-        return None;
-    }
-    placement_intent(hotkeys, button, modifiers, clicks)
+    let Some(slot) = hotkeys.action_for_gesture(|binding| {
+        ChartPanel::gesture_matches(binding, button, modifiers, clicks)
+    }) else {
+        return placement_intent(hotkeys, button, modifiers, clicks);
+    };
+    let short = match crate::hotkeys::action_of(slot, hotkeys) {
+        crate::hotkeys::HotkeyAction::NewLong => false,
+        crate::hotkeys::HotkeyAction::NewShort => true,
+        _ => return None,
+    };
+    Some(Placement::AtPrice {
+        short,
+        pending: false,
+    })
 }
 
 /// A window-wide second click must not extend a press on a different market or row.

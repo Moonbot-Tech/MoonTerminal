@@ -1,4 +1,4 @@
-//! Native layout of the exchange books in both palettes, with synthetic fixtures only.
+//! Exchange book eligibility and native layout in both palettes, with synthetic fixtures only.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -8,8 +8,8 @@ use gpui::{
     App, Bounds, Context, IntoElement, Modifiers, Pixels, Render, ScrollHandle, TestAppContext,
     VisualTestContext, Window, point, px, size,
 };
-use moon_core::config::{Language, UiThemeMode};
-use moon_core::feed::ExchangeId;
+use moon_core::config::{CoreSortMode, Language, UiThemeMode};
+use moon_core::feed::{ConnStatus, ExchangeId};
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 use moon_ui::MoonTheme;
@@ -18,11 +18,93 @@ use rust_i18n::t;
 use super::adapter::{BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key};
 use super::columns::{ChartMarket, CoreFacts, Exclusion, Listing, PanelState, build_columns};
 use super::grid::{self, BookLevel};
-use super::view;
+use super::{eligibility_fingerprint, observe_eligibility, view};
 use crate::design;
+use crate::test_support::fixtures::PanelFixture;
 
 #[cfg(windows)]
 mod snapshot;
+
+/// Order-table activity must not rebuild the fleet. A disconnection or a new incarnation of
+/// the same core must still invalidate the selection, even if another notify arrives first.
+#[test]
+fn backend_notifies_only_dirty_the_catalog_on_eligibility_changes() {
+    let mut fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    let venues = HashMap::new();
+    let fingerprint = |fleet: &PanelFixture| {
+        eligibility_fingerprint(
+            &fleet.config,
+            &fleet.store,
+            &venues,
+            &fleet.sessions[0].group,
+            |_| true,
+        )
+    };
+    let mut previous = fingerprint(&fleet);
+    let mut dirty = false;
+    for _ in 0..2 {
+        fleet.store.core_mut(2).expect("consumer").orders_table_rev += 1;
+        observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+        assert!(!dirty);
+    }
+    fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Disconnected;
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(dirty);
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(dirty, "a repeated notify must preserve a pending wake");
+    dirty = false;
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(
+        !dirty,
+        "the same disconnect cannot schedule a second rebuild"
+    );
+    fleet.store.remove(2);
+    fleet.store.ensure(2);
+    fleet.store.core_mut(2).expect("replacement").status = ConnStatus::Disconnected;
+    observe_eligibility(&mut previous, fingerprint(&fleet), &mut dirty);
+    assert!(dirty, "the same id can refer to a replacement core");
+}
+
+/// A cheap readiness-only signature would freeze the selected amount or picker order.
+#[test]
+fn eligibility_tracks_order_inputs_and_core_order() {
+    let mut fleet = PanelFixture::new(2, 0, 0, 0, 0);
+    let group = &fleet.sessions[0].group;
+    let mut venues = HashMap::new();
+    let signature =
+        |config: &moon_core::config::AppConfig, venues: &HashMap<CoreId, CoreVenue>, priced| {
+            eligibility_fingerprint(config, &fleet.store, venues, group, |_| priced)
+        };
+    let config = &mut fleet.config;
+    let trade = &mut config.group_mut(group).trade;
+    trade.order_size_sel = 0;
+    trade.order_sizes_usd[0] = 100.0;
+    let initial = signature(config, &venues, true);
+    config.group_mut(group).trade.order_sizes_usd[1] = 250.0;
+    assert_eq!(signature(config, &venues, true), initial);
+    config.group_mut(group).trade.order_sizes_usd[0] = 125.0;
+    let edited = signature(config, &venues, true);
+    assert_ne!(edited, initial);
+    config.group_mut(group).trade.order_size_sel = 1;
+    let shared = signature(config, &venues, true);
+    assert_ne!(shared, edited);
+    let mut own = config.group_mut(group).trade.clone();
+    own.order_sizes_usd[1] = 50.0;
+    config.servers[1].trade = Some(own);
+    assert_eq!(signature(config, &venues, true), shared);
+    config.servers[1].own_trade_config = true;
+    let overridden = signature(config, &venues, true);
+    assert_ne!(overridden, shared);
+    assert_ne!(signature(config, &venues, false), overridden);
+    config.core_sort = CoreSortMode::AddedNewest;
+    let sorted = signature(config, &venues, true);
+    assert_ne!(sorted, overridden);
+    config.servers[1].name = "UNIT_02".into();
+    let renamed = signature(config, &venues, true);
+    assert_ne!(renamed, sorted);
+    venues.insert(2, CoreVenue::from_id(ExchangeId::new(3)));
+    assert_ne!(signature(config, &venues, true), renamed);
+}
 
 /// Independent mockup states. The seventh other core shares the first book in Many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -485,27 +485,75 @@ fn stale_binding_and_ineligible_side_do_not_produce_an_order_price() {
     );
 }
 
-/// A chart action bound to the same click as BuySet must never fall through to a long order.
+/// Opposite-side collisions catch both losing a bound entry and sending the underlying
+/// placement. Cancel Buy must consume its gesture without placing anything.
 #[test]
 fn chart_actions_take_precedence_over_book_placement() {
     let mut hotkeys = HotkeysConfig {
         buy_set_click: MouseGestureBinding::LeftDouble,
+        pending_short_click: MouseGestureBinding::RightDouble,
         ..Default::default()
     };
-    let double = |keys: &HotkeysConfig| {
-        book_placement(keys, TradeMouseButton::Left, Modifiers::default(), 2)
-    };
+    let double =
+        |keys: &HotkeysConfig, button| book_placement(keys, button, Modifiers::default(), 2);
     let long = Some(Placement::AtPrice {
         short: false,
         pending: false,
     });
-    assert_eq!(double(&hotkeys), long);
-    for action in [KeySlot::NewShort, KeySlot::CancelBuy] {
-        let slot = GestureSlot::ForKey(action);
-        hotkeys.set_gesture(slot, MouseGestureBinding::LeftDouble);
-        assert_eq!(double(&hotkeys), None);
-        hotkeys.set_gesture(slot, MouseGestureBinding::MiddleAlt);
-        assert_eq!(double(&hotkeys), long);
+    assert_eq!(double(&hotkeys, TradeMouseButton::Left), long);
+    assert_eq!(
+        double(&hotkeys, TradeMouseButton::Right),
+        Some(Placement::AtPrice {
+            short: true,
+            pending: true
+        })
+    );
+    hotkeys.set_gesture(
+        GestureSlot::ForKey(KeySlot::NewLong),
+        MouseGestureBinding::RightDouble,
+    );
+    let new_short = GestureSlot::ForKey(KeySlot::NewShort);
+    hotkeys.set_gesture(new_short, MouseGestureBinding::LeftDouble);
+    assert_eq!(double(&hotkeys, TradeMouseButton::Right), long);
+    assert_eq!(
+        double(&hotkeys, TradeMouseButton::Left),
+        Some(Placement::AtPrice {
+            short: true,
+            pending: false
+        })
+    );
+    hotkeys.set_gesture(new_short, MouseGestureBinding::MiddleAlt);
+    assert_eq!(double(&hotkeys, TradeMouseButton::Left), long);
+    hotkeys.set_gesture(
+        GestureSlot::ForKey(KeySlot::CancelBuy),
+        MouseGestureBinding::LeftDouble,
+    );
+    assert_eq!(double(&hotkeys, TradeMouseButton::Left), None);
+}
+
+/// The keyboard action's mouse half takes precedence over a market entry on the same press.
+#[test]
+fn new_long_and_short_on_market_gestures_keep_the_clicked_price() {
+    let mut hotkeys = HotkeysConfig::default();
+    hotkeys.set_gesture(
+        GestureSlot::ForKey(KeySlot::NewLong),
+        MouseGestureBinding::LeftAltDouble,
+    );
+    hotkeys.set_gesture(
+        GestureSlot::ForKey(KeySlot::NewShort),
+        MouseGestureBinding::MiddleAlt,
+    );
+    for (button, clicks, short) in [
+        (TradeMouseButton::Left, 2, false),
+        (TradeMouseButton::Middle, 1, true),
+    ] {
+        assert_eq!(
+            book_placement(&hotkeys, button, Modifiers::alt(), clicks),
+            Some(Placement::AtPrice {
+                short,
+                pending: false
+            })
+        );
     }
 }
 
