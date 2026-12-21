@@ -1771,6 +1771,7 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
             timeframe: Some("60".into()),
             sort: Some("volume".into()),
             min_volume: Some(5e6),
+            most_volatile: Some(50),
             grid: Some("4x3".into()),
             volume_bars: Some(false),
             figures: Some(false),
@@ -1785,11 +1786,13 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
     let older: WindowLayout = toml::from_str("screener_tab = \"level\"\n").expect("an older file");
     assert_eq!(older.screener_levels, None);
 
-    let broken = encoded.replace("grid = \"4x3\"", "grid = 3");
-    assert_ne!(broken, encoded);
+    let broken = encoded
+        .replace("grid = \"4x3\"", "grid = 3")
+        .replace("most_volatile = 50", "most_volatile = -5");
     let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
     let mut expected = saved.screener_levels.clone().expect("saved above");
     expected.grid = None;
+    expected.most_volatile = None;
     assert_eq!(decoded.screener_levels, Some(expected));
 
     let doc = "screener_tab = \"level\"\nscreener_levels = 7\n";

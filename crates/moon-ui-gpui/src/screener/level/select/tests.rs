@@ -8,7 +8,7 @@ use moon_core::feed::ExchangeId;
 use moon_core::market::ScreenerRow;
 
 use super::super::prefs::{CellTf, SortBy};
-use super::{MarketId, Near, Offer, Ranking, to_scan};
+use super::{MarketId, Near, Offer, Ranking, most_volatile, to_scan};
 
 const BINANCE: ExchangeId = ExchangeId { code: 4, dex: 0 };
 const BYBIT: ExchangeId = ExchangeId { code: 2, dex: 0 };
@@ -188,4 +188,80 @@ fn an_order_that_reads_no_level_scans_only_what_it_shows() {
             "C00", "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C30"
         ]
     );
+}
+
+/// The coins of `offers`, each once, in name order.
+fn coins(offers: &[Offer]) -> Vec<&str> {
+    let mut coins: Vec<_> = offers.iter().map(|o| o.identity.as_str()).collect();
+    coins.sort_unstable();
+    coins.dedup();
+    coins
+}
+
+/// The limit counts coins, not listings: a coin on two exchanges takes one place, by the wider of
+/// its two ranges, and both stay on offer. Zero is all of them, and equal coins at the edge are
+/// chosen by name, so the grid does not swap them from minute to minute.
+///
+/// Breakage: counting offers — a limit of ten on five exchanges would be two coins — or taking the
+/// tie in the order the exchanges answered.
+#[test]
+fn the_limit_takes_the_most_volatile_coins() {
+    let moving = |exchange, coin: &str, range| Offer {
+        range_24h: range,
+        ..offer(exchange, coin, 1e9)
+    };
+    let mut offers = vec![
+        moving(BYBIT, "C", 5.0),
+        moving(BINANCE, "D", f64::NAN),
+        moving(BINANCE, "A", 1.0),
+        moving(BYBIT, "A", 9.0),
+        moving(BINANCE, "B", 5.0),
+    ];
+    let pick = |offers: &[Offer], n| most_volatile(offers.to_vec(), n);
+    assert_eq!(pick(&offers, 0).len(), 5);
+    assert_eq!(pick(&offers, 99).len(), 5);
+    let one = pick(&offers, 1);
+    assert_eq!((one.len(), coins(&one)), (2, vec!["A"]));
+    assert_eq!(coins(&pick(&offers, 2)), ["A", "B"]);
+    offers.reverse();
+    assert_eq!(coins(&pick(&offers, 2)), ["A", "B"]);
+    assert_eq!(coins(&pick(&offers, 3)), ["A", "B", "C"]);
+
+    // Fewer coins than the grid has cells: the rest of it is empty, whatever the order.
+    let ranking = Ranking::new(pick(&offers, 2), HashMap::new(), SortBy::Volume);
+    let laid = ranking.lay_out(&[], CellTf::Auto, 4);
+    assert_eq!(laid.iter().filter(|cell| cell.is_some()).count(), 2);
+    assert!(laid[2].is_none() && laid[3].is_none());
+}
+
+/// From one minute to the next a coin keeps its cell and its timeframe while it ranks high enough;
+/// a grid that starts over is in the ranking's order from the first cell.
+#[test]
+fn a_grid_that_starts_over_is_in_order() {
+    let offers: Vec<Offer> = (0..6)
+        .map(|n| offer(BINANCE, &format!("C{n}"), f64::from(100 - n)))
+        .collect();
+    let ranking = Ranking::new(offers.clone(), HashMap::new(), SortBy::Volume);
+    let laid = |held: &[Option<(MarketId, TfId)>]| -> Vec<(String, TfId)> {
+        let cells = ranking.lay_out(held, CellTf::Auto, 4);
+        cells
+            .into_iter()
+            .flatten()
+            .map(|(offer, tf)| (offer.coin.clone(), tf))
+            .collect()
+    };
+    // C5 still ranks within one and a half grids.
+    let held = [Some((offers[5].id.clone(), TfId::H4)), None];
+    let place = |n: usize, tf| (format!("C{n}"), tf);
+    let m15 = TfId::M15;
+    assert_eq!(
+        laid(&held),
+        [
+            place(5, TfId::H4),
+            place(0, m15),
+            place(1, m15),
+            place(2, m15)
+        ]
+    );
+    assert_eq!(laid(&[]), [0, 1, 2, 3].map(|n| place(n, m15)));
 }

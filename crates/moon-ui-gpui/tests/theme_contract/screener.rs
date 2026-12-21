@@ -65,7 +65,7 @@ fn a_hidden_levels_page_drops_every_task() {
         .filter_map(|line| line.split(':').next())
         .map(str::trim)
         .collect();
-    assert_eq!(fields.len(), 2, "{fields:?}");
+    assert_eq!(fields.len(), 3, "{fields:?}");
     for field in fields {
         assert!(hide.contains(&format!("self.{field} = None;")), "{field}");
     }

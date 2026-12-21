@@ -156,6 +156,8 @@ pub(super) struct Prefs {
     pub(super) sort: SortBy,
     /// Least 24-hour turnover, USD.
     pub(super) min_volume: f64,
+    /// How many of the most volatile coins are chosen from, zero for all.
+    pub(super) most_volatile: usize,
     pub(super) grid: Grid,
     pub(super) volume_bars: bool,
     /// What coins are picked by and drawn with, repaired.
@@ -185,6 +187,7 @@ impl Prefs {
                 .min_volume
                 .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(DEFAULT_MIN_VOLUME),
+            most_volatile: saved.most_volatile.unwrap_or(0) as usize,
             grid: Grid::ALL
                 .into_iter()
                 .find(|grid| named(&saved.grid, &|key| key == grid.key()))
@@ -206,6 +209,7 @@ impl Prefs {
             || self.tf != next.tf
             || self.sort != next.sort
             || self.min_volume != next.min_volume
+            || self.most_volatile != next.most_volatile
             || (unread && self.grid.cells() < next.grid.cells())
     }
 }
@@ -221,6 +225,10 @@ pub(super) fn store_timeframe(levels: &mut ScreenerLevels, tf: CellTf) {
 
 pub(super) fn store_sort(levels: &mut ScreenerLevels, sort: SortBy) {
     levels.sort = Some(sort.key().to_string());
+}
+
+pub(super) fn store_most_volatile(levels: &mut ScreenerLevels, coins: u32) {
+    levels.most_volatile = (coins > 0).then_some(coins);
 }
 
 pub(super) fn store_grid(levels: &mut ScreenerLevels, grid: Grid) {

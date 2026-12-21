@@ -4,7 +4,9 @@ use moon_core::config::ChartTabKind;
 use moon_core::config::auto_figures::{AutoFigureSet, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
-use super::{CellTf, Grid, Prefs, SortBy, store_grid, store_sort, store_timeframe};
+use super::{
+    CellTf, Grid, Prefs, SortBy, store_grid, store_most_volatile, store_sort, store_timeframe,
+};
 
 fn layout(levels: ScreenerLevels) -> WindowLayout {
     let mut layout = WindowLayout::default();
@@ -28,6 +30,10 @@ fn every_choice_reads_back_as_it_was_stored() {
     }
     for grid in Grid::ALL {
         assert_eq!(read(&|levels| store_grid(levels, grid)).grid, grid);
+    }
+    for coins in [0, 50] {
+        let read = read(&|levels| store_most_volatile(levels, coins));
+        assert_eq!(read.most_volatile, coins as usize);
     }
 }
 
@@ -74,6 +80,9 @@ fn only_what_moves_the_coins_asks_for_a_ranking() {
     assert!(!shipped.reranks(&looks));
     looks.min_volume = 0.0;
     assert!(shipped.reranks(&looks));
+    let mut pool = shipped.clone();
+    pool.most_volatile = 30;
+    assert!(shipped.reranks(&pool));
 
     // More places under an order that reads no level: the newcomers have no timeframe yet.
     let mut small = shipped.clone();

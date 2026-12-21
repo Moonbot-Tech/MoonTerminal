@@ -13,6 +13,13 @@
 //!   ([`cell`]), and the tab whether its settings were edited elsewhere: the rows it picks coins by
 //!   are Main's, and the chart's popup edits them too.
 //!
+//! # Which coin is in which cell
+//!
+//! From one minute to the next a coin keeps its cell while it ranks among the best one and a half
+//! grids; a cell that falls free takes the best newcomer. When the trader changes what the grid shows
+//! it starts over: the coins are laid out in their order from the first cell, in their first zoom.
+//! What stood there stays on screen until the ranking he asked for is in.
+//!
 //! # What repaints
 //!
 //! A cell repaints for its own change only. The page repaints when its controls, its exchanges or
@@ -31,7 +38,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::*;
-use moon_chart::auto_figures::rank::fill_cells;
 use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::trade_sounds::exchange_key;
 use moon_core::config::{ChartTheme, ScreenerLevels};
@@ -39,7 +45,7 @@ use moon_core::feed::ExchangeId;
 use moon_core::market::MarketDataSource;
 use moon_core::session::CoreId;
 use moon_core::venue::{Brand, MarketKind};
-use moon_ui::{MoonPalette, v_flex};
+use moon_ui::{MoonInputEvent, MoonInputState, MoonPalette, v_flex};
 
 use super::auto_figures::{CacheSource, SLICE};
 use super::open::open_coin;
@@ -58,9 +64,9 @@ mod scan;
 mod select;
 
 use cell::{CellStyle, LevelCell, OpenCoin, Shown};
-use prefs::{Grid, Prefs};
+use prefs::{Grid, Prefs, store_most_volatile};
 use scan::{LevelScan, TfRows};
-use select::{MarketId, Offer, Ranking, to_scan};
+use select::{MarketId, Offer, Ranking, most_volatile, to_scan};
 
 /// Between two pulses of the cells.
 const PULSE: Duration = Duration::from_secs(1);
@@ -68,6 +74,10 @@ const PULSE: Duration = Duration::from_secs(1);
 const RANK_EVERY_MS: i64 = 60_000;
 /// The same after a ranking that had nothing to offer: the cores are still connecting.
 const RANK_AGAIN_MS: i64 = 5_000;
+/// From the last keystroke in a box of the row to its number taking effect.
+const TYPING_PAUSE: Duration = Duration::from_millis(700);
+/// The most digits the box for a number of coins takes: no exchange lists more markets.
+const COINS_DIGITS: usize = 5;
 
 /// The least size of a cell, in design units: under it the header and the axes leave no chart.
 const CELL_MIN: (f32, f32) = (250.0, 130.0);
@@ -99,6 +109,14 @@ pub(super) struct LevelView {
     exchanges: Vec<Exchange>,
     /// As much of the chosen grid as the window has room for.
     grid: Grid,
+    /// The next ranking starts the grid over instead of keeping coins in their cells.
+    start_over: bool,
+    /// Another grid was chosen: the ranking at hand is laid out anew on the next draw, which knows
+    /// how much of it fits.
+    lay_out_anew: bool,
+    /// How many of the most volatile coins to choose from, as it is being typed.
+    coins_input: Entity<MoonInputState>,
+    typed_task: Option<Task<()>>,
     /// The cells, row by row; as many as `grid` holds once there is something to show.
     cells: Vec<Entity<LevelCell>>,
     ranking: Ranking,
@@ -136,6 +154,7 @@ impl LevelView {
             let _ = this.update(cx, |this, cx| this.set_style(true, cx));
         })
         .detach();
+        let coins_input = coins_input(prefs.most_volatile, window, cx);
         let mut this = Self {
             backend,
             focus: cx.focus_handle(),
@@ -145,6 +164,10 @@ impl LevelView {
             prefs,
             style,
             exchanges: Vec::new(),
+            start_over: false,
+            lay_out_anew: false,
+            coins_input,
+            typed_task: None,
             cells: Vec::new(),
             ranking: Ranking::default(),
             ranked: false,
@@ -220,6 +243,7 @@ impl LevelView {
             let (offers, listed, mut scan, mut reader) = cx
                 .background_spawn(async move {
                     let (offers, listed) = offers_of(&source, &chosen, prefs.min_volume);
+                    let offers = most_volatile(offers, prefs.most_volatile);
                     let wanted = to_scan(&offers, prefs.sort, prefs.tf, cells, &shown);
                     let sets = prefs
                         .tf
@@ -290,25 +314,28 @@ impl LevelView {
         }
         self.ranked = listed;
         self.ranking = ranking;
-        self.fill(cx);
+        let anew = std::mem::take(&mut self.start_over);
+        self.fill(anew, cx);
         if looks_other {
             cx.notify();
         }
     }
 
-    /// Put the best of the ranking into the grid, moving as few cells as possible.
-    fn fill(&mut self, cx: &mut Context<Self>) {
+    /// Put the best of the ranking into the grid: in their order from the first cell when it is laid
+    /// out `anew`, moving as few cells as possible otherwise.
+    fn fill(&mut self, anew: bool, cx: &mut Context<Self>) {
         let count = self.grid.cells();
         let held: Vec<Option<(MarketId, TfId)>> = self
             .cells
             .iter()
             .map(|cell| cell.read(cx).holds().map(|(id, tf)| (id.clone(), tf)))
             .collect();
-        let (shown, held_tf): (Vec<_>, Vec<_>) = held
+        let next: Vec<Option<Shown>> = self
+            .ranking
+            .lay_out(if anew { &[] } else { &held }, self.prefs.tf, count)
             .into_iter()
-            .map(|held| held.map_or((None, None), |(id, tf)| (Some(id), Some(tf))))
-            .unzip();
-        let picked = fill_cells(&self.ranking.order, &shown, count);
+            .map(|place| place.map(|(offer, tf)| self.shown_as(offer, tf)))
+            .collect();
         let source = self.source(cx);
         let backend = self.backend.clone();
         let open: OpenCoin = Rc::new(move |target, app| open_coin(&backend, target, app));
@@ -319,18 +346,14 @@ impl LevelView {
             self.cells
                 .push(cx.new(|_| LevelCell::new(open, source, style, rows)));
         }
-        for (ix, pick) in picked.into_iter().enumerate() {
-            let next = pick
-                .and_then(|at| self.ranking.order.get(at))
-                .and_then(|candidate| self.ranking.offer(&candidate.market))
-                .map(|offer| {
-                    let stays = shown.get(ix).and_then(Option::as_ref) == Some(&offer.id);
-                    let held = held_tf.get(ix).copied().flatten().filter(|_| stays);
-                    let tf = self.ranking.tf(&offer.id, self.prefs.tf, held);
-                    self.shown_as(offer, tf)
-                });
+        for (cell, next) in self.cells.iter().zip(next) {
             let rows = self.rows_on(next.as_ref().map_or(TfId::M15, |next| next.tf));
-            self.cells[ix].update(cx, |cell, cx| cell.show(next, rows, cx));
+            cell.update(cx, |cell, cx| {
+                if anew {
+                    cell.reset_view(cx);
+                }
+                cell.show(next, rows, cx);
+            });
         }
     }
 
@@ -379,7 +402,27 @@ impl LevelView {
             change(b.layout.screener_levels.get_or_insert_default());
             b.layout_dirty = true;
         });
-        self.adopt(cx);
+        // A box that lost the keyboard to another tab is heard behind it.
+        if self.shown {
+            self.adopt(cx);
+        }
+    }
+
+    /// Take the number of coins as it is typed now.
+    fn take_coins(&mut self, cx: &mut Context<Self>) {
+        self.typed_task = None;
+        let coins = self.coins_input.read(cx).value().parse().unwrap_or(0);
+        if coins as usize != self.prefs.most_volatile {
+            self.choose(|levels| store_most_volatile(levels, coins), cx);
+        }
+    }
+
+    /// Take it once the typing pauses.
+    fn await_coins(&mut self, cx: &mut Context<Self>) {
+        self.typed_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let _ = this.update(cx, |this, cx| this.take_coins(cx));
+        }));
     }
 
     /// Act on the settings as they are stored now.
@@ -398,12 +441,16 @@ impl LevelView {
             }
         }
         self.set_style(self.style.logos_ready, cx);
-        // What needs no ranking is on screen at once: another timeframe, other figures.
-        if (figures || was.tf != self.prefs.tf) && !self.cells.is_empty() {
+        if figures || was.tf != self.prefs.tf {
             self.ranking.forget_levels();
-            self.fill(cx);
         }
+        // The lines on screen are the edited rows' at once: a cell names a line's row by its place.
+        if figures && !self.cells.is_empty() {
+            self.fill(false, cx);
+        }
+        self.lay_out_anew |= was.grid != self.prefs.grid;
         if figures || was.reranks(&self.prefs) {
+            self.start_over = true;
             self.ranked &=
                 was.exchange == self.prefs.exchange && was.min_volume == self.prefs.min_volume;
             self.rank_task = None;
@@ -413,15 +460,44 @@ impl LevelView {
     }
 
     fn resize(&mut self, grid: Grid, cx: &mut Context<Self>) {
-        if grid == self.grid {
+        let anew = std::mem::take(&mut self.lay_out_anew);
+        if grid == self.grid && !anew {
             return;
         }
         self.grid = grid;
         if !self.ranking.order.is_empty() {
-            self.fill(cx);
+            self.fill(anew, cx);
         }
         cx.notify();
     }
+}
+
+/// The box for a number of coins, holding `coins`: digits only, and its number is taken on Enter, on
+/// leaving it and when the typing pauses.
+fn coins_input(
+    coins: usize,
+    window: &mut Window,
+    cx: &mut Context<LevelView>,
+) -> Entity<MoonInputState> {
+    let input = cx.new(|cx| {
+        let digits = |text: &str, _: &mut Context<MoonInputState>| {
+            text.len() <= COINS_DIGITS && text.bytes().all(|b| b.is_ascii_digit())
+        };
+        let mut state = MoonInputState::new(window, cx)
+            .placeholder("0")
+            .validate(digits);
+        if coins > 0 {
+            state.set_value(coins.to_string(), window, cx);
+        }
+        state
+    });
+    cx.subscribe(&input, |this, _, event: &MoonInputEvent, cx| match event {
+        MoonInputEvent::Change => this.await_coins(cx),
+        MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. } => this.take_coins(cx),
+        MoonInputEvent::Focus => {}
+    })
+    .detach();
+    input
 }
 
 /// As much of `grid` as `window` has room for.
@@ -563,6 +639,7 @@ impl ScreenerPage for LevelView {
         } else {
             self.pulse_task = None;
             self.rank_task = None;
+            self.typed_task = None;
             self.figures_popup = None;
             for cell in &self.cells {
                 cell.update(cx, |cell, _| cell.rest());
@@ -583,7 +660,7 @@ impl Render for LevelView {
         // A grid is chosen without a window at hand; its fit is settled here, on the draw the
         // change asked for.
         let grid = fitting(self.prefs.grid, window, cx);
-        if grid != self.grid {
+        if grid != self.grid || self.lay_out_anew {
             cx.defer_in(window, move |this, _, cx| this.resize(grid, cx));
         }
         v_flex()

@@ -5,9 +5,9 @@
 //! chart in its cell; what is here is what the grid asks before it, and the orders that read no
 //! level.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use moon_chart::auto_figures::rank::{Candidate, nearest_tf, sort_by_distance};
+use moon_chart::auto_figures::rank::{Candidate, fill_cells, nearest_tf, sort_by_distance};
 use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::market::{MarketLabel, ScreenerRow};
@@ -191,6 +191,37 @@ impl Ranking {
         self.offers.get(id)
     }
 
+    /// What each of `cells` cells shows, and on which timeframe.
+    ///
+    /// Args:
+    ///     held: What the cells show now, which they keep while it still ranks high enough
+    ///         ([`fill_cells`]). Empty to start the grid over: the best coin in the first cell.
+    ///     tf: The timeframe chosen for the grid.
+    pub(super) fn lay_out(
+        &self,
+        held: &[Option<(MarketId, TfId)>],
+        tf: CellTf,
+        cells: usize,
+    ) -> Vec<Option<(&Offer, TfId)>> {
+        let shown: Vec<Option<MarketId>> = held
+            .iter()
+            .map(|held| held.as_ref().map(|(id, _)| id.clone()))
+            .collect();
+        fill_cells(&self.order, &shown, cells)
+            .into_iter()
+            .enumerate()
+            .map(|(cell, pick)| {
+                let offer = self.offer(&self.order[pick?].market)?;
+                let held_tf = held
+                    .get(cell)
+                    .and_then(Option::as_ref)
+                    .filter(|(id, _)| *id == offer.id)
+                    .map(|(_, tf)| *tf);
+                Some((offer, self.tf(&offer.id, tf, held_tf)))
+            })
+            .collect()
+    }
+
     /// The timeframe `id` is shown on: the chosen one, or under Auto the one its level is nearest
     /// on, `held` keeping its place against a slightly nearer one. Fifteen minutes for a market
     /// nothing is known of: the timeframe a fresh installation has the most history for.
@@ -203,6 +234,35 @@ impl Ranking {
             }
         }
     }
+}
+
+/// The offers of the `coins` most volatile coins, by the range of the last 24 hours; all of them for
+/// zero.
+///
+/// Counted in coins, like the places of the grid: a coin that is in keeps every listing, and which
+/// one is shown stays the order's to say. Its range is the widest of them. Of two alike the first by
+/// name is in, so the same market data always gives the same coins.
+pub(super) fn most_volatile(mut offers: Vec<Offer>, coins: usize) -> Vec<Offer> {
+    if coins == 0 {
+        return offers;
+    }
+    let mut ranges: HashMap<String, f64> = HashMap::new();
+    for offer in &offers {
+        let range = Some(offer.range_24h)
+            .filter(|r| r.is_finite())
+            .unwrap_or(0.0);
+        let widest = ranges.entry(offer.identity.clone()).or_insert(range);
+        *widest = widest.max(range);
+    }
+    let mut ranked: Vec<_> = ranges.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let chosen: HashSet<String> = ranked
+        .into_iter()
+        .take(coins)
+        .map(|(coin, _)| coin)
+        .collect();
+    offers.retain(|offer| chosen.contains(&offer.identity));
+    offers
 }
 
 /// The offers whose levels have to be read before they are ranked by `sort` and shown on `tf`: all
@@ -224,7 +284,7 @@ pub(super) fn to_scan(
     let ranking = Ranking::new(offers.to_vec(), HashMap::new(), sort);
     // Two places per cell: a coin on two exchanges takes two of them and one cell.
     let ahead = ranking.order.iter().take(2 * cells).map(|c| &c.market);
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     ahead
         .chain(shown)
         .filter(|id| seen.insert(*id))

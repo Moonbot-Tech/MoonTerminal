@@ -263,8 +263,11 @@ nearest to a level: every market of the connected exchanges, or of one, over a m
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
 figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
 coin is there; with no such row, or picking switched off, the tab says so over the grid and orders by
-turnover — or by turnover, or by the 24-hour or 1-hour range —, a coin once however many
-exchanges list it, a chart keeping its cell while the coin still ranks close; timeframe Auto (each
+turnover — or by turnover, or by the 24-hour or 1-hour range —, out of all the coins or of the N
+most volatile over 24 hours, a coin once however many
+exchanges list it, a chart keeping its cell while the coin still ranks close, the whole grid laid out
+anew in the ranking's order once a filter, the order, the timeframe, the grid or what coins are
+picked by is changed; timeframe Auto (each
 coin on the one its level is nearest on), 5m, 15m, 1h or 4h; the nearest level stands out, the cell's
 head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
 click opens the coin; candles come from the local cache and what the grid's window lacks from the

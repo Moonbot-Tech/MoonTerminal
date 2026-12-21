@@ -195,6 +195,11 @@ fn the_view_is_the_traders_once_he_moved_it(cx: &mut TestAppContext) {
             cell.take(Some(loaded(203)), T0, cx);
             assert_eq!(cell.view.right(), back.right() - 2.0);
             assert_eq!(cell.view.shown(), back.shown());
+            // The grid started over with the coin in the same cell.
+            cell.reset_view(cx);
+            assert_eq!(cell.view.shown(), fresh.shown());
+            assert!(cell.view.right() > 0.0 && !cell.loaded.bars.bars.is_empty());
+            cell.look(back, cx);
             cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
             assert!(
                 cell.loaded.bars.bars.is_empty(),

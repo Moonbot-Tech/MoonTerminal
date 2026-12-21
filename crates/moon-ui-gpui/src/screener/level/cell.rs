@@ -151,6 +151,17 @@ impl LevelCell {
         cx.notify();
     }
 
+    /// Drop the zoom and the shift the trader gave the chart: the grid starts over.
+    pub(super) fn reset_view(&mut self, cx: &mut Context<Self>) {
+        self.press = None;
+        if !std::mem::take(&mut self.moved) {
+            return;
+        }
+        self.view = Viewport::latest(SHOWN_BARS, BLANK_SHARE, self.slots());
+        self.redraw();
+        cx.notify();
+    }
+
     /// Draw by another style.
     pub(super) fn restyle(&mut self, style: Rc<CellStyle>, cx: &mut Context<Self>) {
         self.style = style;

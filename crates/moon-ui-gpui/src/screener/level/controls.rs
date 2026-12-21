@@ -5,8 +5,8 @@ use gpui::*;
 use moon_core::config::auto_figures::TfSource;
 use moon_core::util::fmt;
 use moon_ui::{
-    MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonMenuItem, MoonPalette,
-    MoonProgress, MoonSegmentItem, MoonSegmentedControl, h_flex, v_flex,
+    MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput, MoonMenuItem,
+    MoonPalette, MoonProgress, MoonSegmentItem, MoonSegmentedControl, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -18,6 +18,7 @@ use crate::chart_tabs::auto_figures_popup::{
     PICK_GLYPH, auto_figures_button, auto_figures_popup_host,
 };
 use crate::design;
+use crate::panels::common::text_tooltip;
 use crate::panels::tf_source_label;
 
 /// Design-unit gap between the cells, and around the grid.
@@ -25,6 +26,8 @@ const GRID_GAP: f32 = 4.0;
 /// Design-unit bounds of a dropdown's button and of its menu.
 const TRIGGER_W: (f32, f32) = (60.0, 260.0);
 const MENU_W: (f32, f32) = (120.0, 420.0);
+/// Design-unit width of the box for a number of coins.
+const COINS_W: f32 = 44.0;
 /// Design-unit width of the progress bar over an empty grid.
 const PROGRESS_W: f32 = 240.0;
 
@@ -186,6 +189,24 @@ impl LevelView {
                 volumes,
                 cx,
             ))
+            .child(
+                h_flex()
+                    .id("screener-level-volatile")
+                    .flex_none()
+                    .items_center()
+                    .gap(design::ui_px(cx, 4.0))
+                    .tooltip(text_tooltip(
+                        t!("screener.level.most_volatile_tip").to_string(),
+                    ))
+                    .child(t!("screener.level.most_volatile").to_string())
+                    .child(
+                        div().w(design::font_w_px(cx, COINS_W)).child(
+                            MoonInput::new("screener-level-volatile-coins")
+                                .state(&self.coins_input)
+                                .size(design::INPUT_SIZE),
+                        ),
+                    ),
+            )
             .child(self.choice(
                 "screener-level-grid",
                 t!("screener.level.grid").to_string(),
