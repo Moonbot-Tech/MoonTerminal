@@ -31,8 +31,8 @@ pub(super) const READOUT_FONT_BUMP: f32 = 1.5;
 /// density-tier step above neighbouring figures, without taking the UI-zoom channel the chart
 /// text path strips out.
 pub(super) const CURSOR_BADGE_TIER_STEP: f32 = crate::design::BODY_LG_STEP;
-const READOUT_PAD_X: f32 = 5.0;
-const READOUT_PAD_Y: f32 = 2.5;
+pub(crate) const READOUT_PAD_X: f32 = 5.0;
+pub(crate) const READOUT_PAD_Y: f32 = 2.5;
 const READOUT_INSET: f32 = 2.0;
 // Offset of the cursor's mode badge from the crosshair (px): far enough that neither crosshair line
 // runs through it, close enough to read as belonging to the cursor.
@@ -355,7 +355,7 @@ pub(in crate::chartdx) fn axis_readout_x(
     }
 }
 
-fn clamp_anchor(value: f32, min: f32, max: f32) -> f32 {
+pub(super) fn clamp_anchor(value: f32, min: f32, max: f32) -> f32 {
     if min <= max {
         value.clamp(min, max)
     } else {

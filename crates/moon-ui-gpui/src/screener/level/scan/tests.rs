@@ -11,14 +11,15 @@ use moon_core::config::auto_figures::{
     AutoFigureRow, AutoFiguresCfg, DetectorParams, RoundGrid, RoundLevelsParams, TfId, TfSource,
 };
 use moon_core::feed::ExchangeId;
-use moon_core::market::mini_bars::MarketRows;
+use moon_core::market::mini_bars::{MarketRows, NativeRows};
 use moon_core::market::{ChartCandle, ScreenerRow};
 use moon_core::session::CoreId;
 
+use super::super::load::Lack;
 use super::super::prefs::{CellTf, SortBy};
 use super::super::select::{MarketId, Near, Offer, Ranking};
 use super::super::source::ScanSource;
-use super::{LevelScan, TfRows};
+use super::{LevelScan, TfRows, read_span_ms};
 
 /// 2024-01-01 00:00 UTC.
 const T0: i64 = 1_704_067_200_000;
@@ -73,20 +74,41 @@ impl ScanSource for Fake {
 
     fn read_rows(
         &self,
+        _core: CoreId,
         _exchange: &str,
         market: &str,
-        native_kinds: &[u32],
+        native: &[(u32, i64)],
         from_ms: i64,
         _to_ms: i64,
     ) -> Option<MarketRows> {
-        self.reads
-            .borrow_mut()
-            .push((market.to_string(), native_kinds.to_vec()));
+        let kinds = native.iter().map(|(kind_min, _)| *kind_min).collect();
+        self.reads.borrow_mut().push((market.to_string(), kinds));
         if self.lost == Some(market) {
             return None;
         }
         let first = from_ms.max(self.from_ms).div_euclid(M5) + 1;
+        // Its days, where asked for, over the same history: whole days from its first to the last.
+        let native = native
+            .iter()
+            .filter(|(kind_min, _)| *kind_min == 1_440)
+            .map(|&(kind_min, since)| {
+                let first_day = since.max(self.from_ms).div_euclid(DAY) + 1;
+                let rows = (first_day..self.until_ms / DAY)
+                    .map(|d| ChartCandle {
+                        t_open_ms: (d * DAY) as f64,
+                        open: 3.45,
+                        high: 3.6,
+                        low: 3.4,
+                        close: 3.45,
+                        volume: 1.0,
+                        quote_volume: 1.0,
+                    })
+                    .collect();
+                NativeRows { kind_min, rows }
+            })
+            .collect();
         Some(MarketRows {
+            native,
             real: (first..self.until_ms / M5)
                 .map(|n| ChartCandle {
                     t_open_ms: (n * M5) as f64,
@@ -160,7 +182,11 @@ fn a_pinned_row_ranks_the_coin_but_picks_no_timeframe() {
     let tfs = [TfId::M5, TfId::H1];
     let near_of = |cfg: &AutoFiguresCfg| {
         let scan = run(&source, &["AUSDT"], on(cfg, &tfs), T0);
-        scan.into_near().into_values().next().expect("one market")
+        scan.into_parts()
+            .0
+            .into_values()
+            .next()
+            .expect("one market")
     };
     let both = near_of(&set(vec![
         round_row(TfSource::Auto),
@@ -187,7 +213,12 @@ fn a_lagging_cache_has_no_distance() {
         on(&cfg, &[TfId::M15]),
         T0 + DAY,
     );
-    let near = scan.into_near().into_values().next().expect("one market");
+    let near = scan
+        .into_parts()
+        .0
+        .into_values()
+        .next()
+        .expect("one market");
     assert_eq!((near.distance, near.by_tf), (None, vec![(TfId::M15, None)]));
 }
 
@@ -201,7 +232,7 @@ fn a_market_is_read_once_for_every_timeframe() {
     let sets = on(&cfg, &[TfId::M5, TfId::M15, TfId::H1, TfId::H4]);
     let scan = run(&source, &["AUSDT", "BUSDT", "CUSDT"], sets, T0);
     assert_eq!(scan.progress(), (3, 3));
-    let near = scan.into_near();
+    let near = scan.into_parts().0;
     assert_eq!(near.len(), 2);
     let reads = source.reads.take();
     let expected = ["AUSDT", "BUSDT", "CUSDT"].map(|m| (m.to_string(), vec![60, 240]));
@@ -216,12 +247,12 @@ fn no_figures_no_reads() {
     hidden.visible = false;
     for cfg in [set(vec![hidden]), set(Vec::new())] {
         let scan = run(&source, &["AUSDT"], on(&cfg, &[TfId::M15]), T0);
-        assert!(scan.into_near().is_empty());
+        assert!(scan.into_parts().0.is_empty());
         // Nor does what an earlier set found stand under this one.
         let id = offers(&["AUSDT"]).remove(0).id;
         let held = HashMap::from([(id, Near::default())]);
         let scan = run_after(&source, &["AUSDT"], on(&cfg, &[TfId::M15]), held, T0);
-        assert!(scan.into_near().is_empty());
+        assert!(scan.into_parts().0.is_empty());
     }
     assert!(source.reads.borrow().is_empty());
 }
@@ -252,7 +283,7 @@ fn ranked(source: &Fake, held: HashMap<MarketId, Near>) -> Ranking {
     let markets = ["AUSDT", "BUSDT", "CUSDT", "DUSDT"];
     let cfg = set(vec![round_row(TfSource::Auto)]);
     let scan = run_after(source, &markets, on(&cfg, &[TfId::M15]), held, T0);
-    Ranking::new(offers(&markets), scan.into_near(), SortBy::Level, false)
+    Ranking::new(offers(&markets), scan.into_parts().0, SortBy::Level, false)
 }
 
 /// The one market on screen, and whether `ranking` leaves it in the grid's one cell: it does while
@@ -307,7 +338,7 @@ fn a_scan_of_nothing_holds_nothing() {
     let held = HashMap::from([(id, Near::default())]);
     let cfg = set(vec![round_row(TfSource::Auto)]);
     let scan = run_after(&Fake::until(T0), &[], on(&cfg, &[TfId::H1]), held, T0);
-    assert!(scan.into_near().is_empty());
+    assert!(scan.into_parts().0.is_empty());
 }
 
 /// Price closed over 3.5 for good fifteen minutes ago: a breakout on the fifteen-minute bar that just
@@ -326,7 +357,11 @@ fn a_coin_is_shown_where_its_event_is() {
     let near_of = |tf: TfSource, event| {
         let sets = looking_for(&set(vec![round_row(tf)]), &tfs, Some(event));
         let scan = run(&source, &["AUSDT"], sets, now);
-        scan.into_near().into_values().next().expect("one market")
+        scan.into_parts()
+            .0
+            .into_values()
+            .next()
+            .expect("one market")
     };
     for tf in [TfSource::Auto, TfSource::Fixed(TfId::M30)] {
         let near = near_of(tf, Sought::Breakout);
@@ -342,21 +377,64 @@ fn a_coin_is_shown_where_its_event_is() {
     }
 }
 
-/// Four-hour levels need two weeks of bars. A coin with ten days of them is not one without a
-/// breakout but one nobody can tell about, and so is a coin whose cache stopped.
+/// Levels need the bars of one turn, twenty and two: three and a half days of four hours. A coin with three
+/// days of them is not one without a breakout but one nobody can tell about, and so is a coin whose
+/// cache stopped.
 #[test]
 fn a_coin_without_history_is_not_judged() {
-    let near_of = |tf, until_ms| {
+    let near_of = |tf, days, until_ms| {
         let cfg = WindowLayout::default().picking_figures();
         let sets = looking_for(&cfg, &[tf], Some(Sought::Breakout));
         let mut source = Fake::until(until_ms);
-        source.from_ms = T0 - 10 * DAY;
+        source.from_ms = T0 - days * DAY;
         let scan = run(&source, &["AUSDT"], sets, T0);
-        scan.into_near().into_values().next().expect("one market")
+        scan.into_parts()
+            .0
+            .into_values()
+            .next()
+            .expect("one market")
     };
-    assert!(near_of(TfId::H1, T0).judged);
-    assert!(!near_of(TfId::H4, T0).judged);
-    assert!(!near_of(TfId::H1, T0 - DAY).judged);
+    assert!(near_of(TfId::H1, 3, T0).judged);
+    assert!(!near_of(TfId::H4, 3, T0).judged);
+    assert!(near_of(TfId::H4, 4, T0).judged);
+    assert!(!near_of(TfId::H1, 3, T0 - DAY).judged);
+}
+
+/// Where the set has levels only they are looked for on every market, and a coin that has none has no
+/// place in the ranking, whatever else is near its price. The cell draws all of the rows, and an event is
+/// looked for by all of them.
+///
+/// Breakage: the round price beside every coin choosing the grid, or its detector run over every
+/// market for nothing.
+#[test]
+fn only_the_levels_rank_the_coins() {
+    let marked = |params| AutoFigureRow {
+        picks_coins: true,
+        ..AutoFigureRow::new(params)
+    };
+    let mut cfg = set(vec![
+        marked(DetectorParams::Swing(Default::default())),
+        marked(DetectorParams::RoundLevels(RoundLevelsParams::default())),
+    ]);
+    let near_of = |cfg: &AutoFiguresCfg| {
+        let sets = on(cfg, &[TfId::M15]);
+        assert_eq!(sets[0].rows.len(), 2, "the cell draws both");
+        let scan = run(&Fake::until(T0), &["AUSDT"], sets, T0);
+        let run_rows = scan.sets[0].rows.len();
+        let near = scan
+            .into_parts()
+            .0
+            .into_values()
+            .next()
+            .expect("one market");
+        (run_rows, near.distance.is_some(), near.by_tf[0].1.is_some())
+    };
+    // The market is flat: a round price beside it, and no turn to make a level of.
+    assert_eq!(near_of(&cfg), (1, false, false));
+    let looking = looking_for(&cfg, &[TfId::M15], Some(Sought::Breakout));
+    assert!(looking[0].rows.iter().all(|row| looking[0].can_pick(row)));
+    cfg.rows[0].picks_coins = false;
+    assert_eq!(near_of(&cfg), (2, true, true));
 }
 
 /// A squeeze is looked for by squeeze rows alone, and there is none among these: no market is read
@@ -371,7 +449,7 @@ fn an_event_no_row_can_show_reads_nothing() {
         sets.iter().all(|set| set.rows.len() == 1),
         "the cell draws them"
     );
-    assert!(run(&source, &["AUSDT"], sets, T0).into_near().is_empty());
+    assert!(run(&source, &["AUSDT"], sets, T0).into_parts().0.is_empty());
     assert!(source.reads.borrow().is_empty());
     let squeeze = AutoFigureRow::new(DetectorParams::Squeeze(Default::default()));
     let sets = looking_for(&set(vec![squeeze]), &[TfId::M15], Some(Sought::Squeeze));
@@ -386,4 +464,64 @@ fn rows_differ_by_the_event_they_look_for() {
     let [any, broken] = [None, Some(Sought::Breakout)].map(|e| TfRows::new(&cfg, TfId::M15, e));
     assert_eq!(any.rows, broken.rows);
     assert_ne!(any, broken);
+}
+
+/// What a scan of `markets` over `source`, topping up those in `top_up`, finds missing.
+fn lacks(source: &Fake, tfs: &[TfId], markets: &[&str], top_up: &[&str]) -> Vec<Lack> {
+    // Nobody asked the exchange for these names, which the process-wide service remembers.
+    let cfg = WindowLayout::default().picking_figures();
+    let top_up = offers(top_up).into_iter().map(|offer| offer.id).collect();
+    let scan = LevelScan::new(offers(markets), on(&cfg, tfs), HashMap::new(), T0);
+    let mut scan = scan.topping_up(top_up);
+    while !scan.finished() {
+        scan.step(source, Duration::ZERO);
+    }
+    let lacks = scan.into_parts().1;
+    lacks.into_iter().map(|(_, lack)| lack).collect()
+}
+
+/// A coin with a day of history lacks what its rows look back over beyond that: one request for the
+/// two timeframes made of 5-minute rows, one for the hours, the minutes nobody has, and the days
+/// the calendar highs and lows read. A coin that
+/// is not to be topped up lacks nothing, and neither does one with all its history.
+///
+/// Breakage: a request per timeframe and per market of the listing, or one that asks for what is
+/// there.
+#[test]
+fn a_coin_lacks_what_its_rows_look_back_over() {
+    let mut source = Fake::until(T0);
+    source.from_ms = T0 - DAY / 4;
+    let tfs = [TfId::M1, TfId::M5, TfId::M15, TfId::H1];
+    let found = lacks(&source, &tfs, &["LACKA", "LACKB"], &["LACKB"]);
+    assert!(found.iter().all(|lack| lack.market == "LACKB"));
+    let spans: Vec<(u32, bool)> = found
+        .iter()
+        .map(|lack| (lack.window.kind_min, lack.window.to_ms > T0 - 2 * M5))
+        .collect();
+    assert_eq!(spans, [(1, true), (5, false), (60, false), (1440, false)]);
+    let deepest = |kind_min| {
+        let rows: Vec<_> = on(&WindowLayout::default().picking_figures(), &tfs)
+            .into_iter()
+            .flat_map(|set| set.rows)
+            .filter(|row| match kind_min {
+                5 => row.tf == TfId::M5 || row.tf == TfId::M15,
+                _ => row.tf.ms() == i64::from(kind_min) * 60_000,
+            })
+            .collect();
+        read_span_ms(&rows)
+    };
+    for lack in &found[1..3] {
+        let from = T0 - deepest(lack.window.kind_min);
+        assert_eq!(lack.window.from_ms, from, "{lack:?}");
+        assert!(lack.window.to_ms <= source.from_ms + 2 * M5, "{lack:?}");
+    }
+    // The days the month's, the year's and all history's highs read, drawn and choosing nothing:
+    // as deep as all history reaches, up to the day before yesterday's end: at midnight T0 yesterday
+    // may still be waiting for its last 5-minute rows, which no market is asked for.
+    let days = &found[3];
+    let all_days = moon_core::config::auto_figures::ALL_TIME_DAYS;
+    assert_eq!(days.window.from_ms, T0 - all_days * DAY, "{days:?}");
+    assert_eq!(days.window.to_ms, T0 - DAY, "{days:?}");
+    source.from_ms = 0;
+    assert_eq!(lacks(&source, &tfs[1..], &["LACKC"], &["LACKC"]), []);
 }

@@ -93,6 +93,13 @@ screener.level.volume_bars: "Hacim çubukları"
 screener.level.figures: "Otomatik şekiller: coinlerin seçildiği çizgiler"
 screener.level.change_tip: "24 saatlik fiyat değişimi"
 screener.level.distance_tip: "En yakın seviyeye: fiyatın yüzdesi ve ATR, yani ortalama bar aralığı olarak"
+# An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
+screener.level.alert_tip: "Seviyeye uyarı koy, %{price}"
+screener.level.alert_set: "%{price} üzerinde zaten uyarı var. Kaldırmak için çizgiye sağ tıkla"
+screener.level.alert_place: "%{price} için uyarı"
+screener.level.alert_remove: "%{price} uyarısını sil"
+screener.level.arrival_flash: "%{tab}: yeni coinin çerçevesi yanıp sönsün"
+screener.level.arrival_flash_tip: "Arama ızgaraya başka bir coin koyduğunda grafiği, yeni açılmış bir grafik gibi kısa süre yanıp söner"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Tarayıcı ayarları"

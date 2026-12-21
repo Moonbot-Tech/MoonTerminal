@@ -5,13 +5,15 @@
 //! Only while the tab is on screen. [`LevelView::set_shown`] drops every task behind another tab,
 //! and closing the window drops the page; nothing is started again until the tab is back.
 //!
-//! - A **ranking**, at most once a minute and at once after a change of what the grid shows: the
-//!   markets of the displayed cores' exchanges ([`select`]), their levels ([`scan`]) in slices on
-//!   the background executor, then one pick for the whole grid. It reads the listing in memory and
-//!   the local kline cache: no core and no exchange is asked anything.
+//! - A **ranking**, once a minute, a little earlier when missing history has come, and at once after
+//!   a change of what the grid shows: the markets of the displayed cores' exchanges ([`select`]),
+//!   their levels ([`scan`]) in slices on the background executor, then one pick for the whole grid.
+//!   It reads the listing and the trades in memory and the local kline cache: no core and no exchange
+//!   is asked anything.
 //! - A **pulse** once a second: each cell looks whether its bars are due and whether its price moved
-//!   ([`cell`]), and the tab whether its settings were edited elsewhere: the rows it picks coins by
-//!   are Main's, and the chart's popup edits them too.
+//!   ([`cell`]), the next piece of missing history is asked for ([`load::PoolTopUp`]), and the tab
+//!   looks whether its settings were edited elsewhere: the rows it picks coins by are Main's, and the
+//!   chart's popup edits them too.
 //!
 //! # Which coin is in which cell
 //!
@@ -29,16 +31,20 @@
 //!
 //! # What repaints
 //!
-//! A cell repaints for its own change only. The page repaints when its controls, its exchanges or
-//! its shape change, while the first ranking runs, for its progress, and with every ranking that left
-//! the grid empty, for the reason it gives; the cells are cached views, so that costs them nothing.
-//! The page's draw reads no `Backend`, not even under the auto-figures
-//! popup ([`figures`]): a read there would repaint it for every order in the terminal.
+//! A cell repaints for its own change only, the blink of a coin a ranking has just brought into it
+//! included ([`arrival`]). The page repaints when its controls, its exchanges or its shape change,
+//! while the first ranking runs, for its progress, and with every ranking that left the grid empty,
+//! for the reason it gives; the cells are cached views, so that costs them nothing. Neither draw
+//! reads `Backend`, not even under the auto-figures popup ([`figures`]): a read there would repaint
+//! it for every order in the terminal. A cell asks it from its events and its pulse ([`host`]).
 //!
 //! # What it asks of the network
 //!
-//! Only the chart's own top-up service, only for the history a coin lacks when it comes into a cell
-//! ([`load`]). The service remembers what was asked and answered; the grid keeps no record beside it.
+//! Only the chart's own top-up service, and only for history that is missing: what a coin lacks when
+//! it comes into a cell, at once, and what the coins chosen from lack, one request after another
+//! while the tab is on screen ([`load::PoolTopUp`]) — of the most volatile ones only, never of all.
+//! The service remembers what was asked and answered. The coins whose history came are ranked anew
+//! with all the others, a little earlier than in their turn.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -55,15 +61,17 @@ use moon_core::session::CoreId;
 use moon_core::venue::{Brand, MarketKind};
 use moon_ui::{MoonInputEvent, MoonInputState, MoonPalette, v_flex};
 
-use super::open::open_coin;
 use super::tabs::ScreenerPage;
 use crate::chart_tabs::auto_figures_popup::FigureSetHost;
 use crate::workspace::DisplayOwner;
 use crate::{Backend, design};
 
+mod alerts;
+mod arrival;
 mod cell;
 mod controls;
 mod figures;
+mod host;
 mod lines;
 mod load;
 mod prefs;
@@ -72,10 +80,13 @@ mod scan;
 mod select;
 mod source;
 
-use cell::{CellStyle, LevelCell, OpenCoin, Shown};
+pub(super) use arrival::blinks;
+use cell::{CellStyle, LevelCell, Shown};
+use host::CellHost;
+use load::{Lack, PoolTopUp};
 use prefs::{Grid, Prefs, store_most_volatile};
 use scan::{LevelScan, SLICE, TfRows};
-use select::{MarketId, Offer, Ranking, most_volatile, to_scan};
+use select::{MarketId, Offer, Ranking, most_volatile, to_scan, to_top_up};
 use source::CacheSource;
 
 /// Between two pulses of the cells.
@@ -84,6 +95,9 @@ const PULSE: Duration = Duration::from_secs(1);
 const RANK_EVERY_MS: i64 = 60_000;
 /// The same after a ranking that had no market to choose from: the cores are still connecting.
 const RANK_AGAIN_MS: i64 = 5_000;
+/// The same when history has come meanwhile for coins that are chosen from: they come for minutes
+/// after a first start, one a second.
+const RANK_LANDED_MS: i64 = 15_000;
 /// From the last keystroke in a box of the row to its number taking effect.
 const TYPING_PAUSE: Duration = Duration::from_millis(700);
 /// The most digits the box for a number of coins takes: no exchange lists more markets.
@@ -121,6 +135,9 @@ pub(super) struct LevelView {
     grid: Grid,
     /// The next ranking starts the grid over instead of keeping coins in their cells.
     start_over: bool,
+    /// The next ranking brings coins because an exchange came or went, not because the market moved:
+    /// they do not blink ([`arrival`]).
+    quiet: bool,
     /// Another grid was chosen: the ranking at hand is laid out anew on the next draw, which knows
     /// how much of it fits.
     lay_out_anew: bool,
@@ -136,6 +153,8 @@ pub(super) struct LevelView {
     /// `(scanned, total)` of the ranking being worked on.
     progress: Option<(usize, usize)>,
     rank_due_ms: i64,
+    /// The history the coins chosen from lack, on its way.
+    pool: PoolTopUp,
     rank_task: Option<Task<()>>,
     pulse_task: Option<Task<()>>,
     shown: bool,
@@ -175,6 +194,7 @@ impl LevelView {
             style,
             exchanges: Vec::new(),
             start_over: false,
+            quiet: false,
             lay_out_anew: false,
             coins_input,
             typed_task: None,
@@ -183,6 +203,7 @@ impl LevelView {
             ranked: false,
             progress: None,
             rank_due_ms: 0,
+            pool: PoolTopUp::default(),
             rank_task: None,
             pulse_task: None,
             shown: true,
@@ -212,6 +233,7 @@ impl LevelView {
             // Also instead of a ranking that is running without the exchange that just came.
             self.rank_task = None;
             self.rank_due_ms = 0;
+            self.quiet = true;
             cx.notify();
         }
         // A theme or a language chosen in the settings window.
@@ -224,9 +246,15 @@ impl LevelView {
         // Settings edited elsewhere: Main's rows, from a chart.
         self.adopt(cx);
         self.reread_figures(cx);
-        if self.rank_task.is_none() && moon_core::util::time::now_unix_ms_i64() >= self.rank_due_ms
-        {
-            self.rank(cx);
+        let now_ms = moon_core::util::time::now_unix_ms_i64();
+        if let Some(cache) = self.source(cx).kline_cache() {
+            self.pool.pulse(&cache, now_ms);
+        }
+        if self.rank_task.is_none() {
+            let early_ms = self.rank_due_ms - (RANK_EVERY_MS - RANK_LANDED_MS);
+            if now_ms >= self.rank_due_ms || (now_ms >= early_ms && self.pool.take_landed()) {
+                self.rank(cx);
+            }
         }
         for cell in &self.cells {
             cell.update(cx, |cell, cx| cell.pulse(cx));
@@ -239,11 +267,7 @@ impl LevelView {
         let source = self.source(cx);
         let prefs = self.prefs.clone();
         let (sort, by_event) = (prefs.sort, prefs.event.is_some());
-        let shown: Vec<MarketId> = self
-            .cells
-            .iter()
-            .filter_map(|cell| Some(cell.read(cx).holds()?.0.clone()))
-            .collect();
+        let shown: Vec<MarketId> = self.coins(cx).into_iter().flatten().collect();
         let held = self.ranking.held_over(&shown);
         self.progress = None;
         self.rank_task = Some(cx.spawn(async move |this, cx| {
@@ -254,6 +278,7 @@ impl LevelView {
                     // For the chosen grid, not for what the window has room for now: a window made
                     // larger shows the rest at once, each on a timeframe that was found for it.
                     let wanted = to_scan(&offers, &prefs, &shown);
+                    let top_up = to_top_up(&offers, &prefs);
                     let sets = prefs
                         .tf
                         .judged()
@@ -261,7 +286,7 @@ impl LevelView {
                         .map(|&tf| TfRows::new(&prefs.figures, tf, prefs.event))
                         .collect();
                     let now_ms = moon_core::util::time::now_unix_ms_i64();
-                    let scan = LevelScan::new(wanted, sets, held, now_ms);
+                    let scan = LevelScan::new(wanted, sets, held, now_ms).topping_up(top_up);
                     (offers, listed, scan, CacheSource::new(source))
                 })
                 .await;
@@ -279,13 +304,16 @@ impl LevelView {
                 }
             }
             crate::diag::bump(&crate::diag::LEVEL_SCAN);
-            let mut ranking = cx
-                .background_spawn(
-                    async move { Ranking::new(offers, scan.into_near(), sort, by_event) },
-                )
+            let (mut ranking, lacks) = cx
+                .background_spawn(async move {
+                    let (near, lacks) = scan.into_parts();
+                    let ranking = Ranking::new(offers, near, sort, by_event);
+                    let lacks = ranking.best_first(lacks);
+                    (ranking, lacks)
+                })
                 .await;
             ranking.listed = listed;
-            let _ = this.update(cx, |this, cx| this.take_ranking(ranking, cx));
+            let _ = this.update(cx, |this, cx| this.take_ranking(ranking, lacks, cx));
         }));
     }
 
@@ -310,7 +338,8 @@ impl LevelView {
         !self.ranked && self.ranking.order.is_empty() && self.chosen().next().is_some()
     }
 
-    fn take_ranking(&mut self, ranking: Ranking, cx: &mut Context<Self>) {
+    fn take_ranking(&mut self, ranking: Ranking, lacks: Vec<Lack>, cx: &mut Context<Self>) {
+        self.pool.want(lacks);
         let empty = ranking.order.is_empty();
         // Over a listing that has not arrived it is still the first one.
         let listed = ranking.listed;
@@ -329,10 +358,16 @@ impl LevelView {
         if !listed && !self.ranking.order.is_empty() && self.chosen().next().is_some() {
             return;
         }
+        // The first coins a grid gets, and the ones the trader has just asked for, are no news.
+        let quiet = std::mem::take(&mut self.quiet) || !self.ranked || !self.ranking.has_offers();
         self.ranked = listed;
         self.ranking = ranking;
         let anew = std::mem::take(&mut self.start_over);
+        let before = self.coins(cx);
         self.fill(anew, cx);
+        if !anew && !quiet {
+            self.announce(&before, cx);
+        }
         if looks_other {
             cx.notify();
         }
@@ -354,14 +389,13 @@ impl LevelView {
             .map(|place| place.map(|(offer, tf)| self.shown_as(offer, tf)))
             .collect();
         let source = self.source(cx);
-        let backend = self.backend.clone();
-        let open: OpenCoin = Rc::new(move |target, app| open_coin(&backend, target, app));
+        let host: Rc<dyn CellHost> = Rc::new(self.backend.clone());
         self.cells.truncate(count);
         while self.cells.len() < count {
-            let (open, source) = (open.clone(), source.clone());
+            let (host, source) = (host.clone(), source.clone());
             let (style, rows) = (self.style.clone(), self.rows_on(TfId::M15));
             self.cells
-                .push(cx.new(|_| LevelCell::new(open, source, style, rows)));
+                .push(cx.new(|_| LevelCell::new(host, source, style, rows)));
         }
         for (cell, next) in self.cells.iter().zip(next) {
             let rows = self.rows_on(next.as_ref().map_or(TfId::M15, |next| next.tf));

@@ -42,6 +42,7 @@ fn run(bars: &[ChartCandle], now_ms: f64) -> Vec<(LineTag, f64)> {
                 tf_ms: 3_600_000,
                 now_ms,
                 price_tick: None,
+                listed_ms: None,
             },
         )
         .into_iter()
@@ -143,6 +144,7 @@ fn tiny_prices_bad_lengths_and_bad_bars() {
             tf_ms: 0,
             now_ms: now,
             price_tick: None,
+            listed_ms: None,
         },
     );
     assert!(zero.is_empty());
@@ -182,6 +184,7 @@ fn bench_boundaries_match_the_bars_at_them() {
             tf_ms: 300_000,
             now_ms: now,
             price_tick: None,
+            listed_ms: None,
         },
     );
     let got: Vec<(LineTag, f64)> = found
@@ -221,6 +224,7 @@ fn bench_boundaries_match_the_bars_at_them() {
         tf_ms: 300_000,
         now_ms: now,
         price_tick: None,
+        listed_ms: None,
     };
     assert!(PeriodLevel.detect(&upto, &only_prev_day, &ctx).is_empty());
 }

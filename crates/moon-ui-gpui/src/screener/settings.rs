@@ -1,7 +1,8 @@
 //! The Screener's settings: the popup of the gear beside the tabs.
 //!
 //! The popup is a list of sections, one framed group each; a new setting of the window is a section
-//! here. What only one tab reads is set on that tab. Every value has one home, `layout.toml`: the popup reads it as it draws, and what the
+//! here. What only one tab reads is set on that tab, except what is set once and left alone, like the
+//! blink of the Levels grid: its row has no room for that. Every value has one home, `layout.toml`: the popup reads it as it draws, and what the
 //! setting governs reads it when it acts, or is told that it changed ([`super::tabs::ScreenerPage`]).
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
+use super::level::blinks;
 use super::open::OpenMode;
 use super::tabs::ScreenerTab;
 use super::view::{remembers, set_remembers};
@@ -102,6 +104,7 @@ impl ScreenerWindow {
             )
             .child(self.open_section(p, cx))
             .child(self.remember_section(cx))
+            .child(self.arrival_section(cx))
             .into_any_element()
     }
 
@@ -110,29 +113,56 @@ impl ScreenerWindow {
     /// Switching it off removes what is stored, so a later "on" starts from what the window shows
     /// then. Nothing on screen changes either way.
     fn remember_section(&self, cx: &Context<Self>) -> impl IntoElement {
-        let on = remembers(&self.backend.read(cx).layout);
+        let tab = ScreenerTab::Coin.caption();
+        self.switch(
+            ("remember", "screener-remember-selection"),
+            t!("screener.remember_selection").to_string(),
+            t!("screener.remember_selection_tip", tab = tab).to_string(),
+            remembers(&self.backend.read(cx).layout),
+            set_remembers,
+            cx,
+        )
+    }
+
+    /// "Blink the frame of a new coin": whether a cell of the Levels grid shows that a ranking has put
+    /// another coin into it. Read when that happens, so a change is heard with the next one.
+    fn arrival_section(&self, cx: &Context<Self>) -> impl IntoElement {
+        let tab = ScreenerTab::Level.caption();
+        self.switch(
+            ("arrival", "screener-arrival-flash"),
+            t!("screener.level.arrival_flash", tab = tab).to_string(),
+            t!("screener.level.arrival_flash_tip").to_string(),
+            blinks(&self.backend.read(cx).layout),
+            |layout, on| {
+                layout.screener_levels.get_or_insert_default().arrival_flash = Some(on);
+            },
+            cx,
+        )
+    }
+
+    /// A section of one tick, named `section`, its checkbox `id`: `on` now, and stored by `store`.
+    fn switch(
+        &self,
+        (section, id): (&'static str, &'static str),
+        label: String,
+        tip: String,
+        on: bool,
+        store: fn(&mut WindowLayout, bool),
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let view = cx.entity();
-        popup_frame("screener-settings-remember").child(
+        popup_frame(format!("screener-settings-{section}")).child(
             div()
-                .id("screener-remember-tip")
-                .tooltip(text_tooltip(
-                    t!(
-                        "screener.remember_selection_tip",
-                        tab = ScreenerTab::Coin.caption()
-                    )
-                    .to_string(),
-                ))
-                .child(
-                    MoonCheckbox::new("screener-remember-selection")
-                        .label(t!("screener.remember_selection").to_string())
-                        .checked(on)
-                        .on_change(move |on: &bool, _window, app| {
-                            let on = *on;
-                            view.update(app, |this, cx| {
-                                this.edit_settings(|layout| set_remembers(layout, on), cx);
-                            });
-                        }),
-                ),
+                .id(SharedString::from(format!("screener-{section}-tip")))
+                .tooltip(text_tooltip(tip))
+                .child(MoonCheckbox::new(id).label(label).checked(on).on_change(
+                    move |on: &bool, _window, app| {
+                        let on = *on;
+                        view.update(app, |this, cx| {
+                            this.edit_settings(|layout| store(layout, on), cx);
+                        });
+                    },
+                )),
         )
     }
 

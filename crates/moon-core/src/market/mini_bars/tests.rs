@@ -38,7 +38,7 @@ fn bars_of(read: &MarketRows, tf_ms: i64, from_ms: i64, now_ms: i64) -> MiniBars
 }
 
 fn missing_of(read: &MarketRows, tf_ms: i64, from_ms: i64, now_ms: i64) -> Vec<FillWindow> {
-    read.missing(&read.base(), tf_ms, from_ms, now_ms)
+    read.missing(&read.base(), tf_ms, from_ms, now_ms, Need::Candles)
 }
 
 fn hourly(rows: Vec<ChartCandle>) -> Vec<NativeRows> {
@@ -287,4 +287,120 @@ fn an_answer_in_the_cache_turns_ranges_into_candles() {
     assert!(bars.iter().all(|b| b.open == 100.0 && b.close == 100.5));
     drop(cache);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+const M1: i64 = MINUTE_MS;
+
+/// The rows of a market whose minutes `have` says are there, over a 5-minute base that `traded`.
+fn minutes(have: impl Fn(i64) -> bool, traded: std::ops::Range<i64>) -> MarketRows {
+    let minute = |n: i64| bar(T0 + n * M1, 100.0, 101.0, 99.0, 100.5);
+    MarketRows {
+        ring: traded.map(|n| candle(n, 100.0)).collect(),
+        native: vec![NativeRows {
+            kind_min: 1,
+            rows: (0..1_000).filter(|n| have(*n)).map(minute).collect(),
+        }],
+        ..MarketRows::default()
+    }
+}
+
+/// Minutes are what was read as minutes: five-minute rows make none, and the forming one is there.
+#[test]
+fn five_minute_rows_make_no_minutes() {
+    let read = minutes(|n| n < 3, 0..200);
+    let bars = bars_of(&read, M1, T0, T0 + 2 * M1 + 1_000).bars;
+    let opens: Vec<i64> = bars
+        .iter()
+        .map(|b| (b.t_open_ms as i64 - T0) / M1)
+        .collect();
+    assert_eq!(opens, [0, 1, 2]);
+    assert!(
+        bars_of(&minutes(|_| false, 0..200), M1, T0, T0 + H1)
+            .bars
+            .is_empty()
+    );
+}
+
+/// The terminal was started half an hour ago: every minute before it is missing, in one request that
+/// ends one minute into what it has seen, and nothing is once they are there.
+///
+/// Breakage: the hour that passes for a quiet market on five minutes taken for one here — half an
+/// hour the core's ring says was traded in would stay empty for good; or an empty memory over
+/// yesterday's stored minutes, whose newest bar would then end the search yesterday.
+#[test]
+fn minutes_before_the_start_are_asked_for_once() {
+    let now = T0 + 1_000 * M1;
+    let asked = |read: &MarketRows| -> Vec<(u32, i64, i64)> {
+        read.missing(&read.base(), M1, T0, now, Need::Ranges)
+            .iter()
+            .map(|w| (w.kind_min, (w.from_ms - T0) / M1, (w.to_ms - T0) / M1))
+            .collect()
+    };
+    assert_eq!(asked(&minutes(|n| n >= 970, 0..200)), [(1, -1, 971)]);
+    assert_eq!(asked(&minutes(|_| true, 0..200)), []);
+    assert_eq!(asked(&minutes(|n| n < 500, 0..200)), [(1, 499, 1_000)]);
+    // Thirty minutes lost in the middle, and thirty in which nobody traded.
+    let lost = |n: i64| !(400..430).contains(&n);
+    assert_eq!(asked(&minutes(lost, 0..200)), [(1, 399, 431)]);
+    let mut quiet = minutes(lost, 0..200);
+    quiet
+        .ring
+        .retain(|b| !(80..86).contains(&((b.t_open_ms as i64 - T0) / M5)));
+    assert_eq!(asked(&quiet), []);
+}
+
+/// Levels are looked for in highs and lows, so a bar without a body lacks nothing there, and is
+/// asked for where it is drawn.
+#[test]
+fn a_range_is_enough_for_levels() {
+    let ring: Vec<_> = (0..100).map(|n| candle(n, 100.0)).collect();
+    let read = rows(Vec::new(), ring);
+    let now = T0 + 100 * M5;
+    assert_eq!(missing_of(&read, M5, T0, now).len(), 1);
+    let ranges = read.missing(&read.base(), M5, T0, now, Need::Ranges);
+    assert_eq!(ranges, []);
+}
+
+/// A minute keeps the body it was drawn with after its trades have left the ring, and one that knows
+/// its own is not overruled by an older copy.
+#[test]
+fn a_minute_does_not_lose_its_body() {
+    let mut read = minutes(|n| n < 3, 0..1);
+    let before = read.native[0].rows.clone();
+    for (at, row) in read.native[0].rows.iter_mut().enumerate() {
+        row.high += 1.0;
+        if at < 2 {
+            (row.open, row.close) = (f32::NAN, f32::NAN);
+        }
+    }
+    let now = read.native[0].rows.clone();
+    read.keep_minutes(&before);
+    assert_eq!(read.native[0].rows, [before[0], before[1], now[2]]);
+}
+
+/// Background work asks a host for less than half of what it may take in a minute: a page of
+/// Hyperliquid's weighs 29 of the 900 the gate plans with, and hosts that count requests get a
+/// breath between two.
+#[test]
+fn background_requests_leave_the_budget_to_the_charts() {
+    let window = |bars: i64| FillWindow {
+        kind_min: 5,
+        from_ms: T0,
+        to_ms: T0 + bars * M5,
+        min_ms: M5,
+    };
+    let weighed = |code: u8, bars| pause_after(&format!("{code}:00000000"), window(bars));
+    let code_of = |wanted: &str| {
+        (0..=u8::MAX)
+            .find(|code| {
+                crate::venue::venue(*code)
+                    .and_then(kline_route)
+                    .is_some_and(|route| route.host() == wanted)
+            })
+            .expect("a venue on that host")
+    };
+    let hyperliquid = weighed(code_of("api.hyperliquid.xyz"), 1_000);
+    let pages_a_minute = 2.0 * 60_000.0 / hyperliquid as f64;
+    assert!(pages_a_minute * 29.0 < 450.0, "{pages_a_minute}");
+    assert_eq!(weighed(code_of("api.bybit.com"), 3_000), 600);
 }

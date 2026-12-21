@@ -369,6 +369,8 @@ fn an_unsanitized_value_still_saves() {
 /// A configuration stuffed with every impossible value `sanitize` knows about.
 fn hostile() -> AutoFiguresCfg {
     let mut swing = AutoFigureRow::new(DetectorParams::Swing(SwingParams {
+        rule: LevelRule::FirstWick,
+        tolerance_by_tf: true,
         lookback_bars: 0,
         pivot_left: 0,
         pivot_right: 255,
@@ -376,7 +378,6 @@ fn hostile() -> AutoFiguresCfg {
         tolerance_pct: f32::NAN,
         tolerance_atr: f32::NAN,
         min_touches: 0,
-        keep_spikes: true,
         broken: BrokenPolicy::Keep { bars: u16::MAX },
     }));
     swing.name = format!("  {}  ", "x".repeat(200));
@@ -413,7 +414,8 @@ fn hostile() -> AutoFiguresCfg {
         trend_tolerance_atr: -1.0,
         pressed_pct: 1e9,
         level: SwingParams {
-            keep_spikes: true,
+            rule: LevelRule::FirstWick,
+            tolerance_by_tf: true,
             ..SwingParams::default()
         },
     }));
@@ -531,7 +533,9 @@ fn sanitize_repairs_impossible_values() {
     assert_eq!(swing.lookback_bars, 22);
     assert_eq!(swing.tolerance_pct, 0.25);
     assert_eq!(swing.min_touches, 1);
-    assert!(swing.keep_spikes, "a level row's own choice stays");
+    // A level row's own choices stay.
+    assert_eq!(swing.rule, LevelRule::FirstWick);
+    assert!(swing.tolerance_by_tf);
     assert_eq!(swing.broken, BrokenPolicy::Keep { bars: 1_000 });
 
     let trend_row = &cfg.rows[1];
@@ -555,8 +559,9 @@ fn sanitize_repairs_impossible_values() {
     assert_eq!(squeeze.trend_tolerance_pct, 0.01);
     assert_eq!(squeeze.trend_tolerance_atr, AF_TOLERANCE_ATR_MIN);
     assert_eq!(squeeze.pressed_pct, 10.0);
-    // The squeeze editor has no switch for it, so nothing could turn it off again.
-    assert!(!squeeze.level.keep_spikes);
+    // The squeeze editor has no switch for either, so nothing could put them back.
+    assert_eq!(squeeze.level.rule, LevelRule::Clusters);
+    assert!(!squeeze.level.tolerance_by_tf);
 }
 
 /// What `sanitize` repairs each impossible value of the fields added on 19.11.2026 TO: the ATR
@@ -669,7 +674,9 @@ tolerance_pct = 0.375
     assert_eq!(swing.tolerance_pct, 0.375);
     assert_eq!(swing.tolerance_unit, ToleranceUnit::Pct);
     assert_eq!(swing.tolerance_atr, 0.5);
-    assert!(!swing.keep_spikes, "an old row draws what it always drew");
+    // An old row draws what it always drew.
+    assert_eq!(swing.rule, LevelRule::Clusters);
+    assert!(!swing.tolerance_by_tf);
 
     let (text, back) = round_trip(&doc.auto_figures);
     assert_eq!(back, doc.auto_figures);
@@ -727,9 +734,10 @@ detector = { kind = "swing" }
 #[test]
 fn the_new_kinds_and_options_round_trip() {
     let mut swing_atr = AutoFigureRow::new(DetectorParams::Swing(SwingParams {
+        rule: LevelRule::FirstWick,
+        tolerance_by_tf: true,
         tolerance_unit: ToleranceUnit::Atr,
         tolerance_atr: 0.75,
-        keep_spikes: true,
         ..SwingParams::default()
     }));
     swing_atr.take.order = TakeOrder::Strongest;
@@ -784,9 +792,10 @@ fn the_new_kinds_and_options_round_trip() {
         detector(0),
         table(
             r#"kind = "swing"
+rule = "first_wick"
+tolerance_by_tf = true
 tolerance_unit = "atr"
-tolerance_atr = 0.75
-keep_spikes = true"#
+tolerance_atr = 0.75"#
         )
     );
     assert_eq!(
@@ -1023,30 +1032,38 @@ fn per_kind_storage_never_freezes_a_follower() {
     assert!(!layout.auto_figures_for(ChartTabKind::AddTo).enabled);
 }
 
-/// The grid ships with rows a cell of any timeframe can fill from fifteen days of cache, sharp
-/// lone spikes among its levels — which no other shipped row looks for — and no broken lines.
+/// The grid ships with levels that live until the first wick, in the numbers of the screener they are
+/// taken from — which no other shipped row does — and with no broken lines.
 ///
-/// Breakage: a lookback of 100 bars, more than the cache holds four-hour bars for: every four-hour
-/// cell would say "not enough history" and be ranked by turnover.
+/// Breakage: a rule or a tolerance changed on the way to the shipped set; or the rule put into a set a
+/// chart is drawn by, which would redraw every user's levels.
 #[test]
-fn the_grid_ships_rows_every_timeframe_can_fill() {
+fn the_grid_ships_levels_that_live_until_the_first_wick() {
     let shipped = WindowLayout::default().picking_figures();
     let mut repaired = shipped.clone();
     repaired.sanitize();
     assert_eq!(repaired, shipped);
-    let four_hours_kept = 15 * 6;
     for row in shipped.rows.iter().filter(|row| row.tf == TfSource::Auto) {
         let params = row.detector.known().expect("a shipped row is known");
-        assert!(params.bars_needed(TfId::H4) <= four_hours_kept);
         assert_eq!(params.broken_policy(), BrokenPolicy::Remove);
+        assert_eq!(params.bars_needed(TfId::M5), 1_000);
     }
-    let spikes = |cfg: &AutoFiguresCfg| {
-        let keeps = |row: &AutoFigureRow| matches!(row.detector.known(), Some(DetectorParams::Swing(p)) if p.keep_spikes);
-        cfg.rows.iter().filter(|row| keeps(row)).count()
+    let by_wick = |cfg: &AutoFiguresCfg| -> Vec<SwingParams> {
+        let rows = cfg
+            .rows
+            .iter()
+            .filter_map(|row| match row.detector.known() {
+                Some(DetectorParams::Swing(p)) if p.rule == LevelRule::FirstWick => Some(*p),
+                _ => None,
+            });
+        rows.collect()
     };
-    assert_eq!(spikes(&shipped), 1);
-    assert_eq!(spikes(&AutoFiguresCfg::shipped()), 0);
-    assert_eq!(spikes(&AutoFiguresCfg::shipped_off()), 0);
+    let [levels] = by_wick(&shipped)[..] else {
+        panic!("one level row");
+    };
+    assert_eq!((levels.pivot_left, levels.tolerance_by_tf), (20, true));
+    assert!(by_wick(&AutoFiguresCfg::shipped()).is_empty());
+    assert!(by_wick(&AutoFiguresCfg::shipped_off()).is_empty());
 }
 
 /// Every kind answers a broken policy: its own for the pivot detectors (`Squeeze` through its
@@ -1761,12 +1778,12 @@ fn rolling_windows_need_their_hours_and_stop_at_an_hour() {
     }
 }
 
-/// Sharp spikes are off in everything the terminal ships: a new row of either level kind, and every
-/// preset, offered or default — so nobody's chart gains a line without a tick in the editor.
+/// Everything a chart is offered finds its levels the way it always did: a new row of either level kind,
+/// and every preset, offered or default.
 ///
-/// Breakage: the default flipped on, or a preset that switches it on.
+/// Breakage: the default flipped to the new rule, or a preset that takes it.
 #[test]
-fn nothing_shipped_keeps_sharp_spikes() {
+fn nothing_offered_to_a_chart_changes_its_levels() {
     let kinds = DetectorKind::ALL.map(DetectorKind::default_params);
     let presets = AutoFigurePreset::ALL.map(|p| *p.row().detector.known().expect("known"));
     let mut level_rows = 0;
@@ -1777,7 +1794,67 @@ fn nothing_shipped_keeps_sharp_spikes() {
             _ => continue,
         };
         level_rows += 1;
-        assert!(!level.keep_spikes, "{params:?}");
+        assert_eq!(level.rule, LevelRule::Clusters, "{params:?}");
+        assert!(!level.tolerance_by_tf, "{params:?}");
     }
     assert!(level_rows > 2, "the presets hold level rows of their own");
+}
+
+/// The month, the year and all history are read from daily bars only: their bar counts are the
+/// longest month and year plus one, and all the days the cache keeps; every timeframe asked for
+/// them resolves to `D1`, a pinned finer one included once sanitized; the other periods keep the
+/// bounds they had.
+///
+/// Breakage: a month row on five-minute bars (8 929 of them, twice what the cache keeps, short for
+/// ever), or a `finest_tf` that lifts a day row off its intraday bars.
+#[test]
+fn daily_periods_run_on_daily_bars() {
+    let extreme = |period| {
+        DetectorParams::PeriodExtreme(PeriodExtremeParams {
+            period,
+            which: ExtremeWhich::Both,
+        })
+    };
+    assert_eq!(extreme(ExtremePeriod::Month).bars_needed(TfId::D1), 32);
+    assert_eq!(extreme(ExtremePeriod::Year).bars_needed(TfId::D1), 367);
+    assert_eq!(extreme(ExtremePeriod::AllTime).bars_needed(TfId::D1), 3_650);
+    for period in [
+        ExtremePeriod::Month,
+        ExtremePeriod::Year,
+        ExtremePeriod::AllTime,
+    ] {
+        let p = extreme(period);
+        assert!(p.reads_day_so_far(), "{period:?}");
+        for tf in TfId::ALL {
+            assert_eq!(p.tf_for(tf), TfId::D1, "{period:?} {tf:?}");
+        }
+        let mut row = AutoFigureRow {
+            tf: TfSource::Fixed(TfId::M5),
+            ..AutoFigureRow::new(p)
+        };
+        row.sanitize();
+        assert_eq!(row.tf, TfSource::Fixed(TfId::D1), "{period:?}");
+    }
+    assert_eq!(extreme(ExtremePeriod::Day).tf_for(TfId::D1), TfId::H4);
+    assert_eq!(extreme(ExtremePeriod::Week).tf_for(TfId::M5), TfId::M5);
+    assert!(!extreme(ExtremePeriod::Week).reads_day_so_far());
+    assert_eq!(
+        DetectorParams::Swing(SwingParams::default()).tf_for(TfId::M1),
+        TfId::M1
+    );
+}
+
+/// A stored month row reads back as a month row: the value is written under its own name.
+///
+/// Breakage: a new period serialized under a name the reader does not take back, reverting the
+/// row to `Day` on every save.
+#[test]
+fn a_month_row_survives_a_save() {
+    let cfg = AutoFiguresCfg {
+        rows: vec![AutoFigurePreset::MonthExtremes.row()],
+        ..AutoFiguresCfg::shipped()
+    };
+    let (text, back) = round_trip(&cfg);
+    assert!(text.contains("period = \"month\""), "{text}");
+    assert_eq!(back.rows, cfg.rows);
 }

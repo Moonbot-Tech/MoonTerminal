@@ -5,9 +5,13 @@
 //! be either, both or neither. What acts on the whole list from one of the two places — a reset, a
 //! set copied over from another kind of chart — goes through here, because it must leave the other
 //! place's rows alone.
+//!
+//! Of the marked rows the "Levels" ones choose the coins
+//! ([`AutoFiguresCfg::chooses_coins`]); the others are drawn in the cells.
 
 use super::{
-    AF_ROWS_MAX, AutoFigureRow, AutoFigureSet, AutoFiguresCfg, DetectorParams, RowDetector, presets,
+    AF_ROWS_MAX, AutoFigureRow, AutoFigureSet, AutoFiguresCfg, DetectorKind, DetectorParams,
+    RowDetector, SwingParams, presets,
 };
 use crate::config::chart_defaults::ChartTabKind;
 
@@ -69,6 +73,22 @@ impl AutoFiguresCfg {
         }
     }
 
+    /// Whether the Levels tab ranks coins by the lines of the row at `ix`, one marked for it, rather
+    /// than only drawing them.
+    ///
+    /// "Levels" rows choose: a trend line or the day's high is nearer to price on most coins at
+    /// any moment, and would decide the grid between them (measured 21.12.2026 on 249 markets). A
+    /// list with no such row is ranked by every row it has.
+    pub fn chooses_coins(&self, ix: usize) -> bool {
+        let levels = |row: &AutoFigureRow| {
+            row.picks_coins
+                && row.detector.known().map(DetectorParams::kind) == Some(DetectorKind::Swing)
+        };
+        self.rows
+            .get(ix)
+            .is_some_and(|row| levels(row) || !self.rows.iter().any(levels))
+    }
+
     /// Main's list as another kind of chart takes it: without the rows only the Levels tab uses,
     /// and without its mark on the rest.
     pub(in crate::config) fn for_another_chart(mut self) -> Self {
@@ -100,10 +120,11 @@ impl AutoFiguresCfg {
 
 /// Whether `held` is `row`, wherever either is used.
 ///
-/// An older build knows neither the mark nor [`SwingParams::keep_spikes`](super::SwingParams)
-/// and drops both when it saves the file. The row it leaves behind, off the chart, is still the one
-/// the Levels tab came with, and must not be joined by a second. One the chart draws is taken as it
-/// reads: giving it the spikes back would add lines to the chart.
+/// An older build knows neither the mark nor the rule and the tolerance the levels are looked for by
+/// ([`SwingParams::rule`], [`SwingParams::tolerance_by_tf`]) and drops all three when it saves the
+/// file. The row it leaves behind, off the chart, is still the one the Levels tab came with, and must
+/// not be joined by a second. One the chart draws is taken as it reads: giving it its rule back would
+/// change the chart.
 fn is_same(held: &AutoFigureRow, row: &AutoFigureRow) -> bool {
     let bare = |row: &AutoFigureRow| AutoFigureRow {
         visible: true,
@@ -112,7 +133,9 @@ fn is_same(held: &AutoFigureRow, row: &AutoFigureRow) -> bool {
     };
     let mut old = bare(row);
     if let RowDetector::Known(DetectorParams::Swing(params)) = &mut old.detector {
-        params.keep_spikes = false;
+        let unknown = SwingParams::default();
+        params.rule = unknown.rule;
+        params.tolerance_by_tf = unknown.tolerance_by_tf;
     }
     let held_bare = bare(held);
     held_bare == bare(row) || (!held.visible && held_bare == old)

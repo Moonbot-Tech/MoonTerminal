@@ -4,7 +4,8 @@ use gpui::SharedString;
 use moon_chart::auto_figures::FoundShape;
 use moon_chart::auto_figures::draw::{ResolvedStyle, append_shapes};
 use moon_chart::auto_figures::events::EventSet;
-use moon_chart::auto_figures::scan::{MarketLine, Sought};
+use moon_chart::auto_figures::first_wick::{self, PriceSpan};
+use moon_chart::auto_figures::scan::{MarketLine, ScanRow, Sought};
 use moon_chart::figures::FigureBand;
 use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{
@@ -42,21 +43,41 @@ impl NearLevel {
     }
 }
 
-/// The index of the line the coin stands on the grid for: the nearest one that shows `event`, or the
-/// nearest of all when no event is looked for or it is over.
+/// Whether the price of a market at `price` now is past one of its `lines`, found by `rows`, that lives
+/// until the first wick: the market is read anew then, and the scan leaves the line out.
+pub(super) fn any_swept(lines: &[MarketLine], rows: &[ScanRow], price: f32) -> bool {
+    let now = PriceSpan::default().with(price, price);
+    lines.iter().any(|line| {
+        rows.iter()
+            .filter(|row| row.row_ix == line.line.row_ix)
+            .any(|row| first_wick::swept(&row.params, &line.found, now))
+    })
+}
+
+/// The index of the line the coin stands on the grid for: the nearest one that shows `event`, or, when
+/// no event is looked for or it is over, the nearest of the rows of `cfg` that choose coins
+/// ([`AutoFiguresCfg::chooses_coins`]). `None` for a coin with no such line: the others are drawn, and
+/// say nothing of where it stands.
 ///
-/// Nearest in ATRs, the measure the grid is ranked by, or in percent when none has an ATR.
-pub(super) fn main_line(lines: &[MarketLine], event: Option<Sought>) -> Option<usize> {
+/// Nearest as the grid is ranked ([`MarketLine::ranked_atr`]), or in percent when none has an ATR.
+pub(super) fn main_line(
+    lines: &[MarketLine],
+    cfg: &AutoFiguresCfg,
+    event: Option<Sought>,
+) -> Option<usize> {
     let shows = |ix: usize| event.is_some_and(|event| lines[ix].events.contains(event.event()));
     let picked = (0..lines.len()).any(shows);
     let by = |away: &dyn Fn(&MarketLine) -> Option<f64>| {
         (0..lines.len())
-            .filter(|ix| !picked || shows(*ix))
+            .filter(|&ix| match picked {
+                true => shows(ix),
+                false => cfg.chooses_coins(lines[ix].line.row_ix),
+            })
             .filter_map(|ix| Some((ix, away(&lines[ix])?.abs())))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(ix, _)| ix)
     };
-    by(&|line| line.distance_atr).or_else(|| by(&|line| Some(line.line.distance_pct)))
+    by(&MarketLine::ranked_atr).or_else(|| by(&|line| Some(line.line.distance_pct)))
 }
 
 /// What a cell's chart draws over its candles.
@@ -81,7 +102,7 @@ pub(super) fn dress(
     now_ms: f64,
     tick: Option<f64>,
 ) -> Dressed {
-    let main = main_line(lines, event);
+    let main = main_line(lines, cfg, event);
     let mut out = Dressed {
         near: main.map(|ix| NearLevel {
             shape: lines[ix].found.shape,

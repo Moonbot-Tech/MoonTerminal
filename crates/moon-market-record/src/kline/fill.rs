@@ -181,8 +181,17 @@ pub fn plan_fill(
             }
         }
     }
+    windows_of(&parts, series_tf_ms, now_ms)
+}
+
+/// The windows that bring `parts`, each a kind and the stretch it is to fill: at most one per kind, the
+/// envelope of its parts, aligned to the kind, closed bars only.
+///
+/// For a caller that knows which kind it reads — a one-minute series of its own, which a chart's plan
+/// never fetches.
+pub fn windows_of(parts: &[(u32, i64, i64)], series_tf_ms: i64, now_ms: i64) -> Vec<FillWindow> {
     let mut out: Vec<FillWindow> = Vec::new();
-    for (kind, from, to) in parts {
+    for &(kind, from, to) in parts {
         let kind_ms = kind as i64 * 60_000;
         // The chart's coarse layer is only offered a hole one of its bars wide, and a native hole
         // of under two candles is a quiet market.

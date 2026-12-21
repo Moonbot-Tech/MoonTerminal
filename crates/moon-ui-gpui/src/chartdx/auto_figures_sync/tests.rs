@@ -2,14 +2,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use moon_chart::auto_figures::first_wick::PriceSpan;
 use moon_chart::auto_figures::tf::BarSource;
-use moon_chart::auto_figures::{Found, FoundShape, Touch};
+use moon_chart::auto_figures::{Found, FoundShape, Side, Touch};
 use moon_chart::figures::FigureBuffers;
 use moon_core::config::ChartTheme;
 use moon_core::config::LabelColor;
 use moon_core::config::auto_figures::{
     AutoEvent, BrokenPolicy, CaptionPart, CaptionPlace, CaptionShow, DetectorParams, EventMarks,
-    LineCaption, LineStyle, SwingParams, Take, TakeOrder, TakeSide, TfId,
+    LevelRule, LineCaption, LineStyle, SwingParams, Take, TakeOrder, TakeSide, TfId,
 };
 use moon_core::market::ChartCandle;
 
@@ -22,11 +23,16 @@ use super::pane::{AutoPaneDrawn, SegmentBase, append_auto_geometry, refresh_auto
 use super::select::{self, KeptLine, RowRules};
 use super::{
     AutoPaneFigures, AutoRowDrawn, LineKey, PriceStep, RowTitle, mark_range_only,
-    native_closed_candles, price_step, resegment, resolve_rgb,
+    native_closed_candles, price_step, resegment, resolve_rgb, traded_since,
 };
 use crate::chartdx::types::CandleGpu;
 
 const MIN: i64 = 60_000;
+
+/// A pane that has traded nothing since the rows' last closed bars.
+fn idle(_from_ms: f64) -> PriceSpan {
+    PriceSpan::default()
+}
 
 /// One row's rules on its own: the pane's hidden lines and the row's last twin marks, no formation
 /// hidden through another row.
@@ -444,12 +450,88 @@ fn a_price_crossing_a_level_reselects_the_set_and_flips_its_side() {
     // The nearest above (105, index 2) and the nearest below (95, index 1).
     assert_eq!(sides(&set), vec![(2, true), (1, false)]);
     // A tick that moves nothing drawn replaces nothing.
-    assert!(set.reselect(100.5, 0.0).is_none());
+    assert!(set.reselect(100.5, &idle, 0.0).is_none());
     // Price crosses 105: it becomes the support, 112 the resistance.
     let next = set
-        .reselect(106.0, 0.0)
+        .reselect(106.0, &idle, 0.0)
         .expect("the drawn lines changed sides");
     assert_eq!(sides(&next), vec![(3, true), (2, false)]);
+}
+
+/// A level that lives until the first wick comes off the chart with the price that goes past it, and with a
+/// wick the pane's candles hold since the row's last closed bar though the price is back; the next level
+/// of its side takes its place. Under the chart's own rule the same price turns the level into a support.
+///
+/// Breakage: the level standing until the bar closes, four hours on a 4h row; or coming back with the
+/// price.
+#[test]
+fn a_level_leaves_the_chart_with_the_wick() {
+    let hour = 3_600_000.0;
+    let set = |rule| {
+        let mut row = level_row(&[95.0, 105.0, 112.0]);
+        let outcome = Arc::make_mut(&mut row.outcome);
+        outcome.key.detector = DetectorParams::Swing(SwingParams {
+            rule,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        });
+        for found in &mut outcome.found {
+            let above = found.shape.price_at(0.0).unwrap() > 100.0;
+            found.origin = Some(if above { Side::Below } else { Side::Above });
+        }
+        outcome.recent = series(DAY0, 3_600_000, 3);
+        let mut set = AutoPaneFigures::new(vec![row], Vec::new());
+        set.select_all(&[100.0], &idle, 0.0);
+        assert_eq!(sides(&set), [(1, true), (0, false)]);
+        set
+    };
+    let wick = |from: f64| {
+        assert_eq!(from, DAY0 as f64 + 3.0 * hour, "the end of the third bar");
+        PriceSpan::default().with(100.0, 105.5)
+    };
+    let by_wick = set(LevelRule::FirstWick);
+    for next in [
+        by_wick.reselect(106.0, &idle, 0.0),
+        by_wick.reselect(100.5, &wick, 0.0),
+    ] {
+        assert_eq!(
+            sides(&next.expect("a level is gone")),
+            [(2, true), (0, false)]
+        );
+    }
+    let by_close = set(LevelRule::Clusters);
+    let next = by_close
+        .reselect(106.0, &idle, 0.0)
+        .expect("it changed sides");
+    assert_eq!(sides(&next), [(2, true), (1, false)]);
+}
+
+/// What a pane traded from a moment on is read off the candles that opened then or later. One that opened
+/// before it says nothing, forming or not: what it holds may have traded before the moment.
+///
+/// Breakage: a five-minute level on an hourly chart ended by the first minutes of the hour.
+#[test]
+fn only_candles_from_the_moment_on_are_read() {
+    let candle = |minute: i64, low, high| CandleGpu {
+        t_open_rel: (minute * MIN) as f32,
+        open: low,
+        high,
+        low,
+        close: high,
+        volume: 0.0,
+        tf_rel: 0.0,
+    };
+    let rows = [
+        candle(0, 90.0, 120.0),
+        candle(5, 99.0, 104.0),
+        candle(10, 98.0, 103.0),
+    ];
+    let since = |minute: i64| traded_since(&rows, DAY0 as f64, (DAY0 + minute * MIN) as f64);
+    let span = PriceSpan::default();
+    assert_eq!(since(5), span.with(98.0, 104.0));
+    assert_eq!(since(7), span.with(98.0, 103.0));
+    assert_eq!(since(11), span);
+    assert_eq!(traded_since(&rows, f64::NAN, 0.0), span);
 }
 
 /// Breakage: a hidden line pulled back in by the next selection, or replaced by a line the user
@@ -461,7 +543,7 @@ fn a_hidden_line_stays_hidden_and_leaves_its_slot_empty() {
     let set = published(&[95.0, 105.0], hidden, 100.0);
     assert_eq!(sides(&set), vec![(0, false)]);
     // Still hidden after a price change re-selects.
-    let next = set.reselect(96.0, 0.0);
+    let next = set.reselect(96.0, &idle, 0.0);
     assert!(next.is_none_or(|n| sides(&n) == vec![(0, false)]));
 }
 
@@ -471,7 +553,7 @@ fn a_kept_line_shows_an_approach_once_price_comes_near() {
     let set = published(&[95.0, 105.0], Vec::new(), 100.0);
     assert!(set.rows[0].kept.iter().all(|k| k.events.is_empty()));
     // 0.1 % below the 105 level: inside the default 0.3 % approach distance.
-    let next = set.reselect(104.9, 0.0).expect("an event appeared");
+    let next = set.reselect(104.9, &idle, 0.0).expect("an event appeared");
     let at_105 = next.rows[0].kept.iter().find(|k| k.ix == 1).unwrap();
     assert!(at_105.events.contains(AutoEvent::Approach));
 }
@@ -554,17 +636,17 @@ fn the_price_pass_skips_an_unchanged_price_and_replaces_on_a_crossing() {
     let mut set = Rc::new(published(&[95.0, 105.0, 112.0], Vec::new(), 100.0));
     let first = set.clone();
     // First sight of a price: evaluated; nothing drawn moved, so the set is kept.
-    assert_eq!(price_step(&mut set, 100.0, 0.0), PriceStep::Same);
+    assert_eq!(price_step(&mut set, 100.0, &idle, 0.0), PriceStep::Same);
     assert!(Rc::ptr_eq(&set, &first));
     // The same price again: not even evaluated.
-    assert_eq!(price_step(&mut set, 100.0, 0.0), PriceStep::Skipped);
+    assert_eq!(price_step(&mut set, 100.0, &idle, 0.0), PriceStep::Skipped);
     // Across 105: replaced, and 105 is now below the price.
-    assert_eq!(price_step(&mut set, 106.0, 0.0), PriceStep::Replaced);
+    assert_eq!(price_step(&mut set, 106.0, &idle, 0.0), PriceStep::Replaced);
     assert!(!Rc::ptr_eq(&set, &first));
     let at_105 = set.rows[0].kept.iter().find(|k| k.ix == 1).unwrap();
     assert!(!at_105.above);
     // And the replacement remembers its price: the next sync at 106 does nothing.
-    assert_eq!(price_step(&mut set, 106.0, 0.0), PriceStep::Skipped);
+    assert_eq!(price_step(&mut set, 106.0, &idle, 0.0), PriceStep::Skipped);
 }
 
 /// The raw bytes of a buffer of GPU instances, for comparing two of them exactly.
@@ -625,7 +707,7 @@ fn redrawing_the_segment_equals_a_full_rebuild() {
     let before = Rc::new(AutoPaneFigures::new(vec![band.clone()], Vec::new()));
     let after = Rc::new(
         before
-            .reselect(106.0, 0.0)
+            .reselect(106.0, &idle, 0.0)
             .expect("the crossing moved a line"),
     );
 
@@ -756,7 +838,7 @@ fn lines_of_two_timeframes_close_together_are_marked_as_confluence() {
     ];
     let set = AutoPaneFigures::new(rows, Vec::new());
     let next = set
-        .reselect(105.0, 0.0)
+        .reselect(105.0, &idle, 0.0)
         .expect("the first selection draws lines");
     assert_eq!(
         confluences(&next),
@@ -767,7 +849,7 @@ fn lines_of_two_timeframes_close_together_are_marked_as_confluence() {
         ]
     );
     // The same answer again replaces nothing: the marks are part of what is compared.
-    assert!(next.reselect(105.0, 0.0).is_none());
+    assert!(next.reselect(105.0, &idle, 0.0).is_none());
 
     // The 4h row turns the mark off: it shows none, the 1h row still sees it as a partner.
     let mut rows = vec![
@@ -776,7 +858,7 @@ fn lines_of_two_timeframes_close_together_are_marked_as_confluence() {
     ];
     rows[1].marks.confluence = false;
     let mut published = AutoPaneFigures::new(rows, Vec::new());
-    published.select_all(&[105.0; 2], 0.0);
+    published.select_all(&[105.0; 2], &idle, 0.0);
     assert_eq!(
         confluences(&published),
         vec![vec![(100.0, true)], vec![(100.2, false), (110.0, false)]]
@@ -1458,7 +1540,9 @@ fn every_reader_of_a_kept_formation_reads_the_side_it_was_kept_by() {
     );
 
     let set = AutoPaneFigures::new(vec![row, tf_row(1, TfId::H4, &[100.2])], Vec::new());
-    let next = set.reselect(101.0, at).expect("the confluence is new");
+    let next = set
+        .reselect(101.0, &idle, at)
+        .expect("the confluence is new");
     assert!(next.rows[0].kept[0].events.contains(AutoEvent::Confluence));
     assert!(next.rows[1].kept[0].events.contains(AutoEvent::Confluence));
 }
@@ -1553,13 +1637,13 @@ fn one_formation_two_rows_find_is_drawn_once_under_the_flags_name() {
 
     let rows = vec![row(0, vec![channel.clone()]), row(1, vec![flag.clone()])];
     let drawn = AutoPaneFigures::new(rows.clone(), Vec::new())
-        .reselect(101.0, at)
+        .reselect(101.0, &idle, at)
         .expect("the first selection draws lines");
     assert_eq!(kept_tags(&drawn), [vec![], vec![Some(LineTag::Flag)]]);
 
     // The publication's own pass agrees with the price pass.
     let mut published = AutoPaneFigures::new(rows, Vec::new());
-    published.select_all(&[101.0; 2], at);
+    published.select_all(&[101.0; 2], &idle, at);
     assert_eq!(kept_tags(&published), kept_tags(&drawn));
 
     // Other sides: another formation, drawn as well.
@@ -1567,7 +1651,7 @@ fn one_formation_two_rows_find_is_drawn_once_under_the_flags_name() {
         vec![row(0, vec![other]), row(1, vec![flag.clone()])],
         Vec::new(),
     )
-    .reselect(101.0, at)
+    .reselect(101.0, &idle, at)
     .expect("the first selection draws lines");
     assert_eq!(
         kept_tags(&both),
@@ -1580,7 +1664,7 @@ fn one_formation_two_rows_find_is_drawn_once_under_the_flags_name() {
         vec![row(0, vec![channel]), row(1, vec![flag])],
         hidden.clone(),
     );
-    set.select_all(&[101.0; 2], at);
+    set.select_all(&[101.0; 2], &idle, at);
     assert_eq!(kept_tags(&set), [vec![], vec![]]);
 }
 
@@ -1657,7 +1741,7 @@ fn a_twin_leaves_its_rows_count_and_hands_its_marks_to_the_flag() {
         ],
         Vec::new(),
     );
-    set.select_all(&[101.0; 2], at);
+    set.select_all(&[101.0; 2], &idle, at);
     let kept_ix = |set: &AutoPaneFigures| -> Vec<Vec<usize>> {
         set.rows
             .iter()
@@ -1668,7 +1752,7 @@ fn a_twin_leaves_its_rows_count_and_hands_its_marks_to_the_flag() {
     assert!(set.rows[1].kept[0].events.contains(AutoEvent::Approach));
     assert!(!set.rows[1].marks.approach);
 
-    let moved = set.reselect(101.5, at).unwrap_or(set);
+    let moved = set.reselect(101.5, &idle, at).unwrap_or(set);
     assert_eq!(kept_ix(&moved), [vec![1], vec![0]]);
     assert!(moved.rows[1].kept[0].events.contains(AutoEvent::Approach));
 }
@@ -1797,9 +1881,12 @@ fn a_twin_the_flag_row_does_not_keep_stays_with_the_channel_row() {
     none.take.count = 0;
     for flags in [above_only, none] {
         let mut set = AutoPaneFigures::new(vec![row(0, vec![channel.clone()]), flags], Vec::new());
-        set.select_all(&[101.0; 2], at);
+        set.select_all(&[101.0; 2], &idle, at);
         assert_eq!(kept_tags(&set), [vec![Some(LineTag::Channel)], vec![]]);
-        assert!(set.reselect(101.0, at).is_none(), "the price pass agrees");
+        assert!(
+            set.reselect(101.0, &idle, at).is_none(),
+            "the price pass agrees"
+        );
     }
 }
 
@@ -2123,4 +2210,176 @@ fn a_chart_still_on_the_ring_yields_to_recorded_candles() {
         run(&coarse, Some(&cache))[0].1.source,
         BarSource::ChartSeries
     );
+}
+
+/// A first-wick level row on the chart looks for its levels after the last hole of more than an hour
+/// in its bars, as the screener's scan does (`coverage::bars_to_search`): a turn before a two-hour
+/// hole in the chart's own series is not drawn, however sharp, since price may have gone past it in
+/// there; the turn after the hole is. A chart whose series has such a hole therefore shows fewer of
+/// these levels until the hole is filled, and the same ones as the coin's cell.
+///
+/// Breakage: the chart's job searching across the hole (its 130 drawn, the cell's not), or the cut
+/// applied to a row of clusters, which is read across holes.
+#[test]
+fn a_first_wick_row_is_searched_after_its_last_hole_on_the_chart_too() {
+    let tf = 5 * MIN;
+    let flat = |t: i64| bar(t, 100.0, 101.0);
+    let mut chart: Vec<ChartCandle> = (0..60).map(|i| flat(DAY0 + i * tf)).collect();
+    chart[30] = bar(DAY0 + 30 * tf, 100.0, 130.0);
+    // Two hours without a bar, then the rest of the series.
+    let after = DAY0 + 60 * tf + 2 * 3_600_000;
+    chart.extend((0..60).map(|i| flat(after + i * tf)));
+    chart[60 + 30] = bar(after + 30 * tf, 100.0, 120.0);
+    let now = (after + 60 * tf + 10_000) as f64;
+    let wick = DetectorParams::Swing(SwingParams {
+        rule: LevelRule::FirstWick,
+        lookback_bars: 500,
+        pivot_left: 5,
+        broken: BrokenPolicy::Remove,
+        ..SwingParams::default()
+    });
+    let highs = |detector: DetectorParams| -> Vec<f64> {
+        let job = PaneJob {
+            rows: vec![(0, key_of(detector, TfId::M5, now))],
+            chart_tf_ms: tf,
+            chart: chart.clone().into(),
+            cache: None,
+            now_ms: now,
+            price_tick: None,
+            diag: None,
+        };
+        let out = run(&job, None);
+        assert_eq!(out[0].1.source, BarSource::ChartSeries);
+        out[0]
+            .1
+            .found
+            .iter()
+            .filter_map(|f| match f.shape {
+                FoundShape::Horizontal { price } if price > 110.0 => Some(price),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(highs(wick), vec![120.0]);
+    let clusters = DetectorParams::Swing(SwingParams {
+        lookback_bars: 500,
+        min_touches: 1,
+        ..SwingParams::default()
+    });
+    assert!(
+        highs(clusters).contains(&130.0),
+        "clusters read across holes"
+    );
+}
+
+/// A cache of fixed 5-minute and daily rows that knows the market's listing, and records the days
+/// it was asked to top up.
+struct DayCache {
+    m5: Vec<ChartCandle>,
+    d1: Vec<ChartCandle>,
+    listed: Option<f64>,
+    asked: RefCell<Vec<i64>>,
+}
+
+impl BarCache for DayCache {
+    fn read(&self, kind_min: u32, _from_ms: i64, _to_ms: i64) -> Option<Vec<ChartCandle>> {
+        Some(match kind_min {
+            5 => self.m5.clone(),
+            1440 => self.d1.clone(),
+            _ => Vec::new(),
+        })
+    }
+
+    fn days_from(&self, _days: &[ChartCandle], from_ms: i64, _now_ms: i64) -> Option<f64> {
+        self.asked.borrow_mut().push(from_ms);
+        self.listed
+    }
+}
+
+/// The month's high on a five-minute chart: the days before today from the daily cache, today
+/// from the 5-minute rows — a new high at 09:00 is the month's high at 09:05 — and the venue asked
+/// for the days from the month's need back. All history waits for the listing, then reads it.
+///
+/// Breakage: a month row reading the chart's own series (no daily bars), today missing until it
+/// closes, or the listing lost between the cache and the detector.
+#[test]
+fn a_month_row_reads_the_days_and_today_so_far() {
+    const DAY: i64 = 86_400_000;
+    let month_start = DAY0 - 5 * DAY;
+    let d1: Vec<ChartCandle> = (0..5)
+        .map(|i| bar(month_start + i * DAY, 90.0, 110.0))
+        .collect();
+    let m5: Vec<ChartCandle> = (0..109)
+        .map(|i| {
+            let high = if i == 108 { 140.0 } else { 105.0 };
+            bar(DAY0 + i * 5 * MIN, 95.0, high)
+        })
+        .collect();
+    let now = (DAY0 + 109 * 5 * MIN + 10_000) as f64;
+    let extremes = |period| {
+        DetectorParams::PeriodExtreme(moon_core::config::auto_figures::PeriodExtremeParams {
+            period,
+            which: moon_core::config::auto_figures::ExtremeWhich::Both,
+        })
+    };
+    let run_with = |period, listed: Option<f64>| {
+        let cache = DayCache {
+            m5: m5.clone(),
+            d1: d1.clone(),
+            listed,
+            asked: RefCell::new(Vec::new()),
+        };
+        let detector = extremes(period);
+        let job = PaneJob {
+            rows: vec![(
+                0,
+                RowKey {
+                    last_closed_ms: last_closed_open_ms(now, TfId::M5),
+                    ..key_of(detector, TfId::D1, now)
+                },
+            )],
+            chart_tf_ms: 5 * MIN,
+            chart: series(DAY0, 5 * MIN, 20).into(),
+            cache: None,
+            now_ms: now,
+            price_tick: None,
+            diag: None,
+        };
+        let out = run(&job, Some(&cache));
+        let asked = cache.asked.borrow().clone();
+        (out[0].1.clone(), asked)
+    };
+    use moon_core::config::auto_figures::ExtremePeriod;
+    // DAY0 is 2026-11-23, so the cache's days start on the 18th: November's month runs from the 1st,
+    // which they do not reach — nothing, until the listing on the 18th is known.
+    let (month, asked) = run_with(ExtremePeriod::Month, None);
+    assert_eq!(month.source, BarSource::CacheDaily);
+    assert!(
+        month.found.is_empty(),
+        "November's start is not in the cache"
+    );
+    assert_eq!(asked, vec![DAY0 - 31 * DAY]);
+    let listed = Some(month_start as f64);
+    let (month, _) = run_with(ExtremePeriod::Month, listed);
+    let prices: Vec<f64> = month
+        .found
+        .iter()
+        .filter_map(|f| match f.shape {
+            FoundShape::Horizontal { price } => Some(price),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        prices,
+        vec![140.0, 90.0],
+        "today's 09:00 high counts at 09:05"
+    );
+    assert!(
+        !month.short_history(),
+        "five days since the listing are its whole month"
+    );
+    let (all, _) = run_with(ExtremePeriod::AllTime, None);
+    assert!(all.found.is_empty() && all.short_history());
+    let (all, _) = run_with(ExtremePeriod::AllTime, listed);
+    assert_eq!(all.found.len(), 2);
 }

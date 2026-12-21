@@ -56,6 +56,7 @@ use moon_core::session::CoreId;
 use click_series::ClickSeries;
 use trade::{OrderDrag, OrderHoverKey, PendingOrderDrag};
 
+pub(crate) use figures::HIT_PX as FIGURE_HIT_PX;
 pub(crate) use trade::{BookOrderSent, TradeMouseButton, placement_intent, send_book_order};
 
 mod attach;

@@ -16,6 +16,9 @@
 //!   — the chart notices these itself. The window's content zoom is not among them: gpui applies it
 //!   to the painted primitives.
 //!
+//! The percent ruler ([`MiniChart::set_ruler`]) is not among them: it is painted over the kept
+//! picture, so dragging it builds nothing.
+//!
 //! So a repaint of the window costs a chart its paint calls and no geometry. After an `edit` the
 //! owner notifies its own view, as for any other state it changed. What the time axis takes from
 //! the clock — which marks are past, which carry a date — is read when the picture is built, so it
@@ -32,12 +35,16 @@ use moon_core::config::ChartTheme;
 use moon_core::figures::Figure;
 use moon_core::market::ChartCandle;
 
+use crate::chartdx::RulerSpan;
+
 mod lines;
 mod picture;
+mod ruler;
 
-pub(crate) use lines::{dash_pattern, stroke_dashed};
+pub(crate) use lines::{dash_pattern, draws, stroke_dashed};
 
 use picture::{Picture, PictureKey};
+use ruler::Ruler;
 
 /// A figure and what is written at its right end.
 #[derive(Debug, Clone)]
@@ -83,6 +90,8 @@ struct Inner {
     picture: Option<(PictureKey, Rc<Picture>)>,
     /// See [`MiniChart::scale`].
     scale: Option<Scale>,
+    /// The ruler held over the chart.
+    ruler: Option<Ruler>,
 }
 
 impl MiniChart {
@@ -100,13 +109,29 @@ impl MiniChart {
         self.0.borrow().scale
     }
 
+    /// Show, move or drop the percent ruler; its text is written once per change.
+    pub(crate) fn set_ruler(&self, span: Option<RulerSpan>) {
+        self.0.borrow_mut().ruler = span.map(Ruler::new);
+    }
+
     /// The chart as an element of the size its caller gives it.
     pub(crate) fn element(&self) -> impl IntoElement + Styled + use<> {
-        let chart = self.clone();
+        let (chart, over) = (self.clone(), self.clone());
         canvas(
             move |bounds, window, cx| chart.picture(bounds, window, cx),
-            |_, picture, window, cx| picture.paint(window, cx),
+            move |_, picture, window, cx| {
+                picture.paint(window, cx);
+                over.paint_ruler(window, cx);
+            },
         )
+    }
+
+    /// Paint the held ruler over the picture just painted, on that picture's scale.
+    fn paint_ruler(&self, window: &mut Window, cx: &mut App) {
+        let inner = self.0.borrow();
+        if let Some((ruler, scale)) = inner.ruler.as_ref().zip(inner.scale.as_ref()) {
+            ruler.paint(scale, &inner.spec.theme, window, cx);
+        }
     }
 
     /// The picture for `bounds`: the kept one while nothing it depends on moved.

@@ -236,16 +236,16 @@ fn rgb_u32(rgb: [u8; 3]) -> u32 {
     (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
 }
 
-/// Where a line's event mark sits: at the close of the last closed bar of its timeframe — the
+/// Where a line's event mark sits: at the close of the newest bar its key was taken for
+/// (`RowKey::closed_until_ms`: of its timeframe, or of five minutes for a row read from daily bars) — the
 /// moment the bar events are about, and close to the live edge for the approach — on the line, or
 /// for a two-line formation on the side it was kept by (`side`).
 fn event_mark_at(
     found: &Found,
     side: Option<PairSide>,
-    last_closed_ms: i64,
-    tf: TfId,
+    closed_until_ms: i64,
 ) -> Option<(f64, f64)> {
-    let t = (last_closed_ms + tf.ms()) as f64;
+    let t = closed_until_ms as f64;
     Some((t, found.shape.side_price_at(t, side)?))
 }
 
@@ -290,7 +290,7 @@ pub(crate) fn append_auto_geometry(
             let tf = row.outcome.key.tf;
             if !kept.events.is_empty()
                 && let Some((t, price)) =
-                    event_mark_at(found, kept.side, row.outcome.key.last_closed_ms, tf)
+                    event_mark_at(found, kept.side, row.outcome.key.closed_until_ms())
             {
                 let c = |v: u8| f32::from(v) / 255.0;
                 marks.push(MarkerInstance::at_price(

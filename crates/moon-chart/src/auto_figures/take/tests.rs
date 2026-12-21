@@ -174,6 +174,7 @@ fn real_levels_respect_count_and_side() {
             tf_ms: 300_000,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     );
     assert!(found.len() > 4, "enough levels to cut: {}", found.len());

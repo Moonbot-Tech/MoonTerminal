@@ -31,6 +31,7 @@ fn a_level_reports_its_touch_volume_and_tolerance() {
         tf_ms: M5_MS,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let swing = DetectorParams::Swing(SwingParams {
         pivot_left: 1,
@@ -87,6 +88,7 @@ fn a_squeeze_reports_its_level_tolerance() {
             tf_ms: i64::from(kind) * 60_000,
             now_ms: bars.last().map_or(0.0, |b| b.t_open_ms),
             price_tick: None,
+            listed_ms: None,
         };
         for f in detect(&params, &bars, &ctx) {
             assert_eq!(f.tolerance_frac, f64::from(p.level.tolerance_pct) / 100.0);
@@ -128,6 +130,7 @@ fn detect_dispatches_by_the_parameters_kind() {
         tf_ms: M5_MS,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let swing = DetectorParams::Swing(SwingParams {
         pivot_left: 1,
@@ -245,6 +248,7 @@ fn every_detector_survives_empty_and_tiny_input() {
         tf_ms: M5_MS,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let one = from_hl(&[(100.0, 99.0)]);
     let nan = vec![test_bars::bar(0, f32::NAN, f32::NAN, f32::NAN, f32::NAN); 20];
@@ -339,6 +343,7 @@ fn an_atr_tolerance_groups_by_the_atr_band() {
         tf_ms: M5_MS,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let params = |unit, lookback_bars, min_touches, tolerance_pct| {
         DetectorParams::Swing(SwingParams {
@@ -407,6 +412,7 @@ fn bench_atr_tolerances_follow_the_runs_atr() {
         tf_ms: 300_000,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let swing = SwingParams {
         lookback_bars: 1_000,
@@ -466,6 +472,7 @@ fn bench_touch_volume_counts_each_touching_bar_once() {
         tf_ms: 300_000,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let rows = [
         DetectorParams::Swing(SwingParams {
@@ -562,6 +569,7 @@ fn ring_bars_give_their_turns_and_break_by_their_whole_range() {
         tf_ms: 3_600_000,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let swing = DetectorParams::Swing(SwingParams {
         lookback_bars: 200,
@@ -642,6 +650,7 @@ fn a_ring_breaks_a_swing_level_like_real_candles_when_its_range_is_beyond() {
         tf_ms: M5_MS,
         now_ms: 0.0,
         price_tick: None,
+        listed_ms: None,
     };
     let answer = |bars: &[ChartCandle]| -> Vec<(FoundShape, Option<Broken>)> {
         detect(&swing, bars, &ctx)
@@ -900,6 +909,7 @@ fn the_shipped_hour_rows_find_lines_in_one_core_ring() {
                     tf_ms: 3_600_000,
                     now_ms: 0.0,
                     price_tick: None,
+                    listed_ms: None,
                 },
             );
             assert!(!found.is_empty(), "{name} {preset:?} found nothing");

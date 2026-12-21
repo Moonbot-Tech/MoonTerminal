@@ -1,6 +1,6 @@
 //! One market's bars for a small chart, from what the terminal already holds.
 //!
-//! A mini chart (the Screener's Levels grid) needs the last few hundred bars of one timeframe and
+//! A mini chart (the Screener's Levels grid) needs the last thousand bars of one timeframe and
 //! nothing of the main chart's cursors, subscriptions and retained series. This module puts those
 //! bars together, says which stretches of them are missing, and hands the missing stretches to the
 //! chart's own top-up service ([`super::kline_fill`]). It never asks a core for history.
@@ -11,7 +11,10 @@
 //!   5-minute ring ([`RING_5M_KIND`], a high and a low only) and the exchange's own candles of the
 //!   timeframes that have a kind of their own;
 //! - [`MarketDataSource::live_rows`]: the rings in memory, for the minutes the recorder has not
-//!   stored yet and the bar still forming.
+//!   stored yet and the bar still forming;
+//! - [`MarketDataSource::live_minutes`]: the same for one-minute bars, which nothing can be made of
+//!   but trades: memory holds hours of them, and the cache only the minutes a chart or a top-up
+//!   stored ([`MarketRows::add_minutes`]).
 //!
 //! # How they are put together, and how that differs from the chart
 //!
@@ -33,11 +36,22 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use moon_market_record::candles::first_full_bucket_ms;
+use moonproto::state::{SeqRingReader, SeqRingTimedRow, TradeHistoryRow};
+
 use super::candles::{ChartCandle, bucket_open_ms, deep_kind_min_for_tf, resample};
 use super::kline_cache::{KIND_5M_MS, KlineCache, RING_5M_KIND};
-use super::kline_fill::{self, FillWindow, holes_in, plan_fill};
-use super::source::MarketDataSource;
+use super::kline_fill::{self, FillWindow, holes_in, plan_fill, windows_of};
+use super::source::{MarketDataSource, aggregate_recorder_trade};
+use super::trade_replay::venue_caps::kline_route;
+use crate::automation::candles::venue_of_key;
 use crate::session::CoreId;
+
+mod minutes;
+
+use minutes::MINUTE_MS;
+
+pub use minutes::LiveMinutes;
 
 /// The longest empty stretch, ms, that is still a market nobody traded in rather than bars that are
 /// missing. The auto figures draw the line here too (`auto_figures::coverage`, which says why an
@@ -47,6 +61,15 @@ pub const QUIET_MS: i64 = 3_600_000;
 /// How far back the trade ring is folded at most, ms: the restart gap the recorder's own first pass
 /// reaches over.
 const LIVE_REACH_MS: i64 = 24 * 3_600_000;
+
+/// The IP weight a minute that background top-ups spend on one host at most ([`pause_after`]): less
+/// than half of the smallest budget the request gate plans with (75 % of Hyperliquid's 1 200), so a
+/// chart opened meanwhile never waits for a minute to pass. The gate keeps the budget by putting the
+/// service's one worker to sleep until there is some again, whoever is next in its queue.
+const BACKGROUND_WEIGHT_PER_MIN: u32 = 400;
+
+/// Between two pages of background top-ups for a host that counts requests and not weight, ms.
+const BACKGROUND_PAGE_MS: i64 = 200;
 
 /// The 5-minute base of a market, assembled into `out` from the cache's two kinds: `real`, the
 /// real candles (kind 5), and `ring`, the core's ring rows ([`RING_5M_KIND`]) — the first step of
@@ -116,8 +139,10 @@ pub struct LiveRows {
 }
 
 impl MarketRows {
-    /// Read `market`'s rows with an open time in `[from_ms, to_ms]`, and its own candles of each
-    /// kind in `native_kinds`. Blocks on the cache's worker: never on the UI thread.
+    /// Read `market`'s 5-minute rows with an open time in `[from_ms, to_ms]`, and its own candles of
+    /// each kind in `native`, each from a time of its own: a thousand 4-hour bars are half a year,
+    /// and the minutes of half a year are nobody's. Blocks on the cache's worker: never on the UI
+    /// thread.
     ///
     /// Returns:
     ///     `None` when a read did not happen, as opposed to an empty answer — half a base would
@@ -126,39 +151,61 @@ impl MarketRows {
         cache: &KlineCache,
         exchange: &str,
         market: &str,
-        native_kinds: &[u32],
+        native: &[(u32, i64)],
         from_ms: i64,
         to_ms: i64,
     ) -> Option<Self> {
-        let kind = |kind_min| cache.read_range(exchange, market, kind_min, from_ms, to_ms);
+        let kind = |kind_min, from| cache.read_range(exchange, market, kind_min, from, to_ms);
         Some(Self {
-            real: kind(5)?,
-            ring: kind(RING_5M_KIND)?,
-            native: native_kinds
+            real: kind(5, from_ms)?,
+            ring: kind(RING_5M_KIND, from_ms)?,
+            native: native
                 .iter()
-                .map(|&kind_min| {
+                .map(|&(kind_min, from)| {
                     Some(NativeRows {
                         kind_min,
-                        rows: kind(kind_min)?,
+                        rows: kind(kind_min, from)?,
                     })
                 })
                 .collect::<Option<_>>()?,
         })
     }
 
+    /// Put the minutes in memory beside the stored ones ([`LiveMinutes::over`]). From here on the
+    /// one-minute rows hold the forming minute too.
+    pub fn add_minutes(&mut self, live: LiveMinutes, now_ms: i64) {
+        if let Some(rows) = self.minutes_mut() {
+            *rows = live.over(rows, now_ms);
+        }
+    }
+
+    /// Give the minutes whose open and close memory has let go of since back to them, from the same
+    /// market's minutes as they were `held` before.
+    ///
+    /// A trade that falls out of its ring leaves only its part of a range behind, so a minute drawn
+    /// as a candle would lose its body for no reason the trader can see.
+    pub fn keep_minutes(&mut self, held: &[ChartCandle]) {
+        let Some(rows) = self.minutes_mut() else {
+            return;
+        };
+        join(rows, held.iter(), |held, now| {
+            match has_open_and_close(now) || !has_open_and_close(held) {
+                true => *now,
+                false => *held,
+            }
+        });
+    }
+
+    /// The one-minute rows, where they were read.
+    fn minutes_mut(&mut self) -> Option<&mut Vec<ChartCandle>> {
+        let minutes = self.native.iter_mut().find(|n| n.kind_min == 1)?;
+        Some(&mut minutes.rows)
+    }
+
     /// Put the rings' rows behind the stored ones: a stored row keeps its bucket.
     pub fn add_live(&mut self, live: LiveRows) {
-        let join = |stored: &mut Vec<ChartCandle>, live: Vec<ChartCandle>| {
-            let held: std::collections::HashSet<i64> =
-                stored.iter().map(|b| b.t_open_ms as i64).collect();
-            stored.extend(
-                live.into_iter()
-                    .filter(|b| !held.contains(&(b.t_open_ms as i64))),
-            );
-            stored.sort_by(|a, b| a.t_open_ms.total_cmp(&b.t_open_ms));
-        };
-        join(&mut self.real, live.trades);
-        join(&mut self.ring, live.ring);
+        join(&mut self.real, live.trades.iter(), |_, stored| *stored);
+        join(&mut self.ring, live.ring.iter(), |_, stored| *stored);
     }
 
     /// The market's 5-minute base ([`with_ring_rows`]).
@@ -176,8 +223,9 @@ impl MarketRows {
             .map_or(&[], |n| &n.rows)
     }
 
-    /// The bars of `tf_ms`, a multiple of five minutes, from the bucket `from_ms` is in up to the
-    /// one still forming at `now_ms` (module doc), over the 5-minute `base` of these rows.
+    /// The bars of `tf_ms`, a minute or a multiple of five, from the bucket `from_ms` is in up to the
+    /// one still forming at `now_ms` (module doc), over the 5-minute `base` of these rows. Minutes
+    /// are the ones [`Self::add_minutes`] put together: nothing is made of the base.
     pub fn bars(&self, base: &[ChartCandle], tf_ms: i64, from_ms: i64, now_ms: i64) -> MiniBars {
         MiniBars::new(self.assemble(base, tf_ms, from_ms, now_ms))
     }
@@ -190,64 +238,110 @@ impl MarketRows {
         now_ms: i64,
     ) -> Vec<ChartCandle> {
         let mut bars = Vec::new();
-        resample(base, tf_ms, &mut bars);
-        let made = bars.len();
-        for own in self.native_of(tf_ms) {
-            if own.t_open_ms + tf_ms as f64 > now_ms as f64 {
-                continue;
-            }
-            match bars[..made].binary_search_by(|b| b.t_open_ms.total_cmp(&own.t_open_ms)) {
-                Ok(at) => bars[at] = settled(own, &bars[at]),
-                Err(_) => bars.push(*own),
-            }
+        let own = self.native_of(tf_ms);
+        if tf_ms < KIND_5M_MS {
+            bars.extend_from_slice(own);
+        } else {
+            resample(base, tf_ms, &mut bars);
+            let closed = |b: &&ChartCandle| b.t_open_ms + tf_ms as f64 <= now_ms as f64;
+            join(&mut bars, own.iter().filter(closed), settled);
         }
-        bars.sort_by(|a, b| a.t_open_ms.total_cmp(&b.t_open_ms));
         let from = bucket_open_ms(from_ms as f64, tf_ms);
         bars.retain(|b| b.t_open_ms >= from && b.t_open_ms <= now_ms as f64);
         bars
     }
 
-    /// What a top-up has to bring for the bars of `tf_ms` in `[from_ms, now_ms)` to be real
-    /// candles: at most one window per kind, in the terms of the chart's service. `base` is the
-    /// 5-minute base of these rows.
+    /// What a top-up has to bring for the bars of `tf_ms` in `[from_ms, now_ms)` to be all there, as
+    /// `need` has it: at most one window per kind, in the terms of the chart's service. `base` is
+    /// the 5-minute base of these rows.
     ///
-    /// Missing are buckets with no bar, and buckets whose open or close only the ring stands for.
-    /// Two kinds of empty stretch are not: one of up to an hour, which is a market nobody traded in
-    /// while the bars around it are there, and the stretch after the newest bar of any source,
-    /// which the terminal is receiving right now. A market nothing is known of is missing whole.
+    /// Missing are buckets with no bar and, where candles are needed, buckets whose open or close
+    /// nothing knows. Two kinds of empty stretch are not: one of up to an hour, which is a market
+    /// nobody traded in while the bars around it are there — unless a 5-minute row inside it says
+    /// that somebody did, which only minutes can miss — and the stretch after the newest bar of any
+    /// source, which the terminal is receiving right now. A market nothing is known of is missing
+    /// whole.
     pub fn missing(
         &self,
         base: &[ChartCandle],
         tf_ms: i64,
         from_ms: i64,
         now_ms: i64,
+        need: Need,
     ) -> Vec<FillWindow> {
         let kind_min = deep_kind_min_for_tf(u32::try_from(tf_ms / 60_000).unwrap_or(5));
         let kind_ms = i64::from(kind_min) * 60_000;
         let bars = self.assemble(base, kind_ms, from_ms, now_ms);
         let own = self.native_of(kind_ms);
+        let is_own = |b: &ChartCandle| {
+            own.binary_search_by(|n| n.t_open_ms.total_cmp(&b.t_open_ms))
+                .is_ok()
+        };
         let whole = |b: &ChartCandle| {
-            has_open_and_close(b)
-                && (own.iter().any(|n| n.t_open_ms == b.t_open_ms)
-                    || !holds_a_hole(base, b.t_open_ms, kind_ms, now_ms))
+            (need == Need::Ranges || has_open_and_close(b))
+                && (is_own(b) || !holds_a_hole(base, b.t_open_ms, kind_ms, now_ms))
         };
         let settled: Vec<(ChartCandle, f32)> = bars
             .iter()
             .filter(|b| whole(b))
             .map(|b| (*b, kind_ms as f32))
             .collect();
-        let end = bars
-            .last()
-            .map_or(now_ms, |b| (b.t_open_ms as i64 + kind_ms).min(now_ms));
+        let ends = |rows: &[ChartCandle], len| rows.last().map(|b| b.t_open_ms as i64 + len);
+        let end = ends(&bars, kind_ms)
+            .max(ends(base, KIND_5M_MS))
+            .map_or(now_ms, |end| end.min(now_ms));
         let mut holes = holes_in(&settled, kind_ms, from_ms, end);
         holes.retain(|&(from, to)| {
             to - from > QUIET_MS
+                || traded_in(base, from, to)
                 || bars
                     .iter()
                     .any(|b| (b.t_open_ms as i64) < to && b.t_open_ms as i64 + kind_ms > from)
         });
-        plan_fill(&holes, kind_min, kind_ms, now_ms)
+        if kind_ms >= KIND_5M_MS {
+            return plan_fill(&holes, kind_min, kind_ms, now_ms);
+        }
+        // With the minute on each side of a hole: the one the terminal stopped receiving in and the
+        // one it began in are bars of their own halves.
+        let parts: Vec<_> = holes
+            .iter()
+            .map(|(from, to)| (kind_min, from - kind_ms, to + kind_ms))
+            .collect();
+        windows_of(&parts, kind_ms, now_ms)
     }
+}
+
+/// What a bar has to say for its bucket not to be missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// A whole candle: what is drawn.
+    Candles,
+    /// Its high and low: what levels are looked for in.
+    Ranges,
+}
+
+/// Put `rows` among the ascending `bars`; `both` says what stands in a bucket they share, from the
+/// row and the bar already there.
+fn join<'a>(
+    bars: &mut Vec<ChartCandle>,
+    rows: impl Iterator<Item = &'a ChartCandle>,
+    both: impl Fn(&ChartCandle, &ChartCandle) -> ChartCandle,
+) {
+    let there = bars.len();
+    for row in rows {
+        match bars[..there].binary_search_by(|b| b.t_open_ms.total_cmp(&row.t_open_ms)) {
+            Ok(at) => bars[at] = both(row, &bars[at]),
+            Err(_) => bars.push(*row),
+        }
+    }
+    bars.sort_by(|a, b| a.t_open_ms.total_cmp(&b.t_open_ms));
+}
+
+/// Whether the 5-minute `base` has a row whose whole five minutes lie in `[from_ms, to_ms)`.
+fn traded_in(base: &[ChartCandle], from_ms: i64, to_ms: i64) -> bool {
+    let next = base.partition_point(|b| (b.t_open_ms as i64) < from_ms);
+    base.get(next)
+        .is_some_and(|b| b.t_open_ms as i64 + KIND_5M_MS <= to_ms)
 }
 
 /// The bar of a closed bucket that has both the exchange's candle and the terminal's own rows.
@@ -379,12 +473,7 @@ impl MarketDataSource {
     /// market has no live tape. Reads retained rings only; walks every trade since `from_ms`, so it
     /// belongs off the UI thread.
     pub fn live_rows(&self, core: CoreId, market: &str, from_ms: i64, now_ms: i64) -> LiveRows {
-        let readers = self
-            .provider_of_market(core, market)
-            .and_then(|provider| self.core_client(provider))
-            .and_then(|client| client.snapshot_versioned())
-            .and_then(|snapshot| snapshot.market_history_readers(market));
-        let Some(readers) = readers else {
+        let Some(readers) = self.live_readers(core, market) else {
             return LiveRows::default();
         };
         let forming = now_ms.div_euclid(KIND_5M_MS) * KIND_5M_MS;
@@ -395,29 +484,50 @@ impl MarketDataSource {
         let mut trades = Vec::new();
         if let Some(reader) = readers.futures_trades.or(readers.spot_trades) {
             let from = (from_ms.div_euclid(KIND_5M_MS) * KIND_5M_MS).max(forming - LIVE_REACH_MS);
-            let mut oldest = Vec::new();
-            reader.copy_from_cursor(reader.cursor_from_oldest(), 1, &mut oldest);
             // A bucket the ring starts inside of is a bar of its own second half; the forming one is
             // still worth its newest part.
-            let from = oldest.first().map_or(from, |row| {
-                from.max(
-                    moon_market_record::candles::first_full_bucket_ms(
-                        row.unix_millis() as f64,
-                        KIND_5M_MS,
-                    )
-                    .min(forming),
-                )
+            let from = oldest_ms(&reader).map_or(from, |oldest| {
+                from.max(first_full_bucket_ms(oldest as f64, KIND_5M_MS).min(forming))
             });
-            let cursor =
-                reader.cursor_at_or_after_time(moonproto::MoonTime::from_unix_millis(from));
-            reader.scan_from_cursor(cursor, reader.capacity(), (), |(), row| {
-                if row.unix_millis() >= from {
-                    super::source::aggregate_recorder_trade(row, KIND_5M_MS, &mut trades);
-                }
+            each_trade(&reader, from, |row| {
+                aggregate_recorder_trade(row, KIND_5M_MS, &mut trades);
             });
         }
         LiveRows { ring, trades }
     }
+
+    /// The retained rings of `market`, through the provider of its data.
+    fn live_readers(
+        &self,
+        core: CoreId,
+        market: &str,
+    ) -> Option<moonproto::state::MarketHistoryReaders> {
+        let provider = self.provider_of_market(core, market)?;
+        let snapshot = self.core_client(provider)?.snapshot_versioned()?;
+        snapshot.market_history_readers(market)
+    }
+}
+
+/// The time of the oldest row a ring still holds.
+fn oldest_ms<R: SeqRingTimedRow>(reader: &SeqRingReader<R>) -> Option<i64> {
+    let mut oldest = Vec::new();
+    reader.copy_from_cursor(reader.cursor_from_oldest(), 1, &mut oldest);
+    oldest.first().map(SeqRingTimedRow::seq_ring_time_ms)
+}
+
+/// Hand every retained trade from `from_ms` on to `take`, in the order the ring has them. Runs under
+/// the ring's read lock.
+fn each_trade(
+    reader: &SeqRingReader<TradeHistoryRow>,
+    from_ms: i64,
+    mut take: impl FnMut(&TradeHistoryRow),
+) {
+    let from = reader.cursor_at_or_after_time(moonproto::MoonTime::from_unix_millis(from_ms));
+    reader.scan_from_cursor(from, reader.capacity(), (), |(), row| {
+        if row.unix_millis() >= from_ms {
+            take(row);
+        }
+    });
 }
 
 /// What came of handing missing stretches to the top-up service.
@@ -444,16 +554,11 @@ pub fn request_missing(
     market: &str,
     windows: &[FillWindow],
 ) -> TopUp {
-    let venue = exchange
-        .split(':')
-        .next()
-        .and_then(|code| code.parse().ok())
-        .and_then(crate::venue::venue);
     let mut out = TopUp {
         queued: 0,
         settled: true,
     };
-    let Some(venue) = venue.filter(|_| crate::fixture::active().is_none()) else {
+    let Some(venue) = venue_of_key(exchange).filter(|_| crate::fixture::active().is_none()) else {
         return out;
     };
     let service = kline_fill::shared();
@@ -462,6 +567,26 @@ pub fn request_missing(
         out.settled &= service.settled(exchange, venue, market, window);
     }
     out
+}
+
+/// Whether the service has nothing more to bring for `window` of a market: it is answered, or the
+/// exchange serves none of it. What is still missing in it then does not exist.
+pub fn is_answered(exchange: &str, market: &str, window: FillWindow) -> bool {
+    venue_of_key(exchange)
+        .filter(|_| crate::fixture::active().is_none())
+        .is_none_or(|venue| kline_fill::shared().settled(exchange, venue, market, window))
+}
+
+/// How long background work waits after asking for `window` before it asks for the next one, ms: as
+/// long as the window's pages take of the share of the host's budget that is not the charts'.
+pub fn pause_after(exchange: &str, window: FillWindow) -> i64 {
+    let Some(route) = venue_of_key(exchange).and_then(kline_route) else {
+        return 0;
+    };
+    let bars = (window.to_ms - window.from_ms) / (i64::from(window.kind_min.max(1)) * MINUTE_MS);
+    let pages = (bars.max(0) as usize).div_ceil(route.max_rows()) as i64;
+    let page_ms = i64::from(route.request_weight() * 60_000 / BACKGROUND_WEIGHT_PER_MIN);
+    pages * page_ms.max(BACKGROUND_PAGE_MS)
 }
 
 #[cfg(test)]

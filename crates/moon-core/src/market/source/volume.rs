@@ -865,7 +865,7 @@ fn synthetic_profile_revision(window: ProfileWindow, row_width: f64) -> u64 {
 ///     from: Start of the window, unix milliseconds, inclusive.
 ///     to: End of the window, unix milliseconds, exclusive.
 ///     out: Reused buffer; cleared by the copy.
-pub(super) fn copy_window<T>(
+pub(in crate::market) fn copy_window<T>(
     reader: &moonproto::state::SeqRingReader<T>,
     from: i64,
     to: i64,

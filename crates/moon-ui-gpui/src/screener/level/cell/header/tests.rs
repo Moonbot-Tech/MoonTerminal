@@ -1,0 +1,111 @@
+//! What the line over a chart prints, and what gives way in a narrow cell.
+
+use gpui::{
+    Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext,
+    VisualTestContext, Window, div, px, size,
+};
+use moon_core::config::auto_figures::TfId;
+
+use super::super::tests::{cell, near_levels, shown};
+use super::super::{LevelCell, Shown};
+use super::distance_text;
+use crate::test_locale;
+
+/// The distance is a size: which side the level is on is on the chart.
+#[test]
+fn the_distance_is_printed_without_a_sign() {
+    let _locale = test_locale::force("en");
+    let printed = |pct: &str, atr: Option<&str>| Some((pct.into(), atr.map(Into::into)));
+    assert_eq!(
+        distance_text((-0.42, Some(-1.337))),
+        printed("0.42%", Some("· 1.34 ATR"))
+    );
+    assert_eq!(distance_text((0.0, None)), printed("0.00%", None));
+    assert_eq!(distance_text((f64::NAN, None)), None);
+}
+
+/// A cell at a width of its own.
+struct Frame(Entity<LevelCell>, f32);
+
+impl Render for Frame {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(self.1)).h(px(160.0)).child(self.0.clone())
+    }
+}
+
+/// The pieces of the header, and which of them stand on its line.
+fn on_the_line(cx: &mut VisualTestContext, coin: &str, width: f32) -> Vec<&'static str> {
+    let (cell, _, _) = cell(cx);
+    let named = Shown {
+        coin: coin.to_string().into(),
+        ..shown("SOL", TfId::M5)
+    };
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            cell.show(Some(named), cell.rows.clone(), cx);
+            let mut read = near_levels(400);
+            // Ten times the price of a day ago: as wide as a change gets.
+            let now_ms = moon_core::util::time::now_unix_ms_i64();
+            read.day_ago = vec![moon_core::market::ChartCandle {
+                t_open_ms: (now_ms - 86_400_000 - 300_000) as f64,
+                close: 40.0,
+                ..read.bars.bars[0]
+            }];
+            cell.take(Some(read), now_ms, cx);
+        });
+    });
+    let window = cx.open_window(size(px(900.0), px(300.0)), |_, _| Frame(cell, width));
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    for _ in 0..2 {
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+    let bell = cx.debug_bounds("level-cell-bell").expect("the bell");
+    assert!(
+        bell.right() <= px(width),
+        "the bell left the cell: {bell:?}"
+    );
+    let line = |b: &Bounds<Pixels>| b.top() < bell.bottom() && b.right() <= bell.left();
+    [
+        "level-cell-coin",
+        "level-cell-tf",
+        "level-cell-venue",
+        "level-cell-change",
+        "level-cell-distance",
+        "level-cell-atr",
+    ]
+    .into_iter()
+    .filter(|part| cx.debug_bounds(part).is_some_and(|b| line(&b)))
+    .collect()
+}
+
+/// At the least width a cell is given the coin, its change and its distance are all there, whole:
+/// the ATR gives way first, the timeframe of a coin with a long name after it. A wider cell has
+/// everything.
+///
+/// Breakage: one row that shrinks its pieces together — a coin named `BROC…` beside a full ATR.
+#[gpui::test]
+fn a_narrow_header_keeps_the_coin_the_change_and_the_distance(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    cx.update(moon_ui::init);
+    let cx = cx.add_empty_window();
+    // The width a cell is given at least (`CELL_MIN`), in the headless text system: its glyphs are
+    // 8.5 px wide where the terminal's face has 6.6.
+    let least = 250.0 * 8.5 / 6.6;
+    let kept = [
+        "level-cell-coin",
+        "level-cell-change",
+        "level-cell-distance",
+    ];
+    for coin in ["SOL", "BROCCOLI714", "1000000MOGUSDT"] {
+        let there = on_the_line(cx, coin, least);
+        assert!(
+            kept.iter().all(|part| there.contains(part)),
+            "{coin}: {there:?}"
+        );
+        assert!(!there.contains(&"level-cell-atr"), "{coin}: {there:?}");
+    }
+    assert!(on_the_line(cx, "SOL", least).contains(&"level-cell-tf"));
+    assert_eq!(on_the_line(cx, "SOL", 2.0 * least).len(), 6);
+}

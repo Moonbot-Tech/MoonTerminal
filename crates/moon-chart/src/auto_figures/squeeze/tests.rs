@@ -49,6 +49,7 @@ fn run(bars: &[ChartCandle], p: SqueezeParams) -> Vec<Found> {
             tf_ms: M5_MS,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     )
 }
@@ -185,6 +186,7 @@ fn degenerate_inputs_are_safe() {
                     tf_ms: 0,
                     now_ms: 0.0,
                     price_tick: None,
+                    listed_ms: None,
                 },
             )
             .is_empty()
@@ -367,6 +369,7 @@ fn run_tf(bars: &[ChartCandle], p: SqueezeParams, tf_ms: i64) -> Vec<Found> {
             tf_ms,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     )
 }

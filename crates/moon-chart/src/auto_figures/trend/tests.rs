@@ -47,6 +47,7 @@ fn run(bars: &[ChartCandle], p: TrendParams) -> Vec<Found> {
             tf_ms: M5_MS,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     )
 }
@@ -123,6 +124,7 @@ fn degenerate_inputs_are_safe() {
                     tf_ms: 0,
                     now_ms: 0.0,
                     price_tick: None,
+                    listed_ms: None,
                 }
             )
             .is_empty()
@@ -158,6 +160,7 @@ fn real_candles_keep_the_structural_invariants() {
                 tf_ms,
                 now_ms: 0.0,
                 price_tick: None,
+                listed_ms: None,
             },
         );
         let frac = f64::from(p.tolerance_pct) / 100.0;

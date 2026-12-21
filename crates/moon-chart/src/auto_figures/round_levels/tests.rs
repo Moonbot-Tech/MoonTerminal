@@ -12,6 +12,7 @@ fn levels(close: f32, grid: RoundGrid, range_pct: f32) -> Vec<(f64, f32)> {
                 tf_ms: 300_000,
                 now_ms: 0.0,
                 price_tick: None,
+                listed_ms: None,
             },
         )
         .into_iter()
@@ -108,6 +109,7 @@ fn bounded_and_empty() {
             tf_ms: 300_000,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     );
     assert!(found.is_empty());
@@ -136,6 +138,7 @@ fn bench_close_grid() {
             tf_ms: 300_000,
             now_ms: 0.0,
             price_tick: None,
+            listed_ms: None,
         },
     );
     assert!(!found.is_empty());

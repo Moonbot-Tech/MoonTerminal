@@ -126,7 +126,8 @@ fn row_line<T: FigureSetHost>(
             row.picks_coins,
             PICK_GLYPH,
             match row.picks_coins {
-                true => "auto_figures.picks_tip",
+                true if cfg.chooses_coins(ix) => "auto_figures.picks_tip",
+                true => "auto_figures.picks_drawn_tip",
                 false => "auto_figures.picks_not_tip",
             },
             |row| row.picks_coins = !row.picks_coins,

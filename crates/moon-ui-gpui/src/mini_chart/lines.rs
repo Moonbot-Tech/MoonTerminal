@@ -100,6 +100,11 @@ pub(super) fn figure_ends(
     }
 }
 
+/// Whether a mini chart draws figures of this kind.
+pub(crate) fn draws(kind: &FigureKind) -> bool {
+    figure_ends(kind, (0.0, 1.0)).is_some()
+}
+
 /// The part of the segment `a → b` inside `plot`, or `None` when it misses the plot or an end is
 /// not a finite point.
 ///

@@ -209,6 +209,22 @@ fn view() -> ChartViewGpu {
     }
 }
 
+/// The text goes ahead of the pointer, clear of the band it describes, and stops at the plot's edge.
+/// Mutation: always to the right and above — a drag down-left writes over what it measures.
+#[test]
+fn the_text_stands_beyond_the_pointer() {
+    let plot = [100.0, 50.0, 500.0, 250.0];
+    let size = (60.0, 14.0);
+    let ahead = span(1_000.0, 100.0, 2_000.0, 110.0);
+    let (x, y) = text_corner(&ahead, (300.0, 150.0), size, plot);
+    assert!(x > 300.0 && y + size.1 < 150.0, "{x} {y}");
+    let back = span(2_000.0, 110.0, 1_000.0, 100.0);
+    let (x, y) = text_corner(&back, (300.0, 150.0), size, plot);
+    assert!(x + size.0 < 300.0 && y > 150.0, "{x} {y}");
+    let (x, y) = text_corner(&ahead, (499.0, 51.0), size, plot);
+    assert!(x + size.0 <= 500.0 && y >= 50.0, "{x} {y}");
+}
+
 /// The band spans the two points and is cut at the plot's edges, never drawn over the axes.
 #[test]
 fn the_band_spans_both_ends_inside_the_plot() {

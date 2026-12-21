@@ -10,7 +10,7 @@ use moon_core::feed::ExchangeId;
 use moon_core::market::ScreenerRow;
 
 use super::super::prefs::{CellTf, Grid, Prefs, SortBy};
-use super::{MarketId, Near, Offer, Ranking, most_volatile, to_scan};
+use super::{MarketId, Near, Offer, Ranking, most_volatile, to_scan, to_top_up};
 
 const BINANCE: ExchangeId = ExchangeId { code: 4, dex: 0 };
 const BYBIT: ExchangeId = ExchangeId { code: 2, dex: 0 };
@@ -319,4 +319,30 @@ fn a_grid_that_starts_over_is_in_order() {
         ]
     );
     assert_eq!(laid(&[]), [0, 1, 2, 3].map(|n| place(n, m15)));
+}
+
+/// History is topped up for the most volatile coins only, a hundred at most, and for none when the
+/// grid chooses from all of them.
+///
+/// Breakage: "all coins" asking the exchanges for the history of thousands.
+#[test]
+fn only_a_limited_choice_is_topped_up() {
+    let offers: Vec<Offer> = (0..300)
+        .map(|n| Offer {
+            range_24h: f64::from(n),
+            ..offer(BINANCE, &format!("C{n:03}"), 1.0)
+        })
+        .collect();
+    let topped = |coins| {
+        let prefs = Prefs {
+            most_volatile: coins,
+            ..Prefs::saved(&WindowLayout::default())
+        };
+        to_top_up(&most_volatile(offers.clone(), coins), &prefs)
+    };
+    assert!(topped(0).is_empty());
+    assert_eq!(topped(50).len(), 50);
+    let most = topped(250);
+    assert_eq!(most.len(), 100);
+    assert!(most.contains(&offers[299].id) && !most.contains(&offers[199].id));
 }

@@ -6,7 +6,7 @@ use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
 /// The timeframes a cell can show, finest first.
-pub(super) const TIMEFRAMES: [TfId; 4] = [TfId::M5, TfId::M15, TfId::H1, TfId::H4];
+pub(super) const TIMEFRAMES: [TfId; 5] = [TfId::M1, TfId::M5, TfId::M15, TfId::H1, TfId::H4];
 
 /// Which timeframe the cells show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,8 +20,9 @@ pub(in crate::screener) enum CellTf {
 
 impl CellTf {
     /// Every answer, in the order the control lists them.
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Auto,
+        Self::One(TfId::M1),
         Self::One(TfId::M5),
         Self::One(TfId::M15),
         Self::One(TfId::H1),

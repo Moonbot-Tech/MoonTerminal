@@ -24,8 +24,9 @@ fn sources() -> Vec<(String, String)> {
 
 /// The Screener shows thousands of markets, so a request per market is a banned address. History
 /// reaches it one way only: `moon_core::market::mini_bars::request_missing`, which hands a stretch
-/// to the chart's own rate-limited service, for a coin in a cell. The fetch layer, the trade
-/// window's replay and an HTTP client of its own are all ways around that.
+/// to the chart's own rate-limited service, for a coin in a cell and, one after another, for the
+/// limited number of coins the Levels grid chooses from. The fetch layer, the trade window's replay
+/// and an HTTP client of its own are all ways around that.
 #[test]
 fn the_screener_asks_no_exchange_by_itself() {
     let sources = sources();

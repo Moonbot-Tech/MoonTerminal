@@ -119,6 +119,26 @@ impl AutoTf {
     }
 }
 
+/// The touch tolerance of a level that takes its timeframe's own
+/// (`SwingParams::tolerance_by_tf`), in % of price: a bar of a longer timeframe swings wider, and so
+/// does the band its turns meet in. The numbers are the reference level screener's.
+///
+/// Args:
+///     tf_ms: Bar length of the row, ms; one between two of the steps takes the longer one's.
+pub fn level_tolerance_pct(tf_ms: i64) -> f64 {
+    const STEPS: [(TfId, f64); 5] = [
+        (TfId::M1, 0.2),
+        (TfId::M5, 0.3),
+        (TfId::M15, 0.4),
+        (TfId::H1, 0.6),
+        (TfId::H4, 0.9),
+    ];
+    STEPS
+        .into_iter()
+        .find(|(tf, _)| tf_ms <= tf.ms())
+        .map_or(1.25, |(_, pct)| pct)
+}
+
 /// Where a row's bars come from. Every source is one the terminal already has: the chart's own
 /// series, or the local kline cache (5-minute rows for ALL markets, daily rows, and 1-minute rows
 /// where a market's chart was shown on 1 minute). A row never asks

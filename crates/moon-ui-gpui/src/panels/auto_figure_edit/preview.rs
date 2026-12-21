@@ -29,6 +29,7 @@ use moon_core::config::auto_figures::{
 };
 use moon_core::market::ChartCandle;
 
+use super::fields::NumField;
 use crate::chartdx::auto_figures_sync::resolve_rgb;
 use crate::design;
 use crate::mini_chart::{FigureLine, MiniChartSpec, dash_pattern, stroke_dashed};
@@ -79,10 +80,10 @@ pub(super) struct PreviewData {
 /// thousand of them, and a preview of a period it cannot see draws nothing.
 pub(super) fn preview_tf(row: &AutoFigureRow, params: &DetectorParams) -> TfId {
     let cap = params.coarsest_tf();
-    let wanted = match row.tf {
-        TfSource::Fixed(tf) => tf.min(cap),
-        TfSource::Auto => TfId::M15.min(cap),
-    };
+    let wanted = params.tf_for(match row.tf {
+        TfSource::Fixed(tf) => tf,
+        TfSource::Auto => TfId::M15,
+    });
     match params {
         // The calendar kinds read whole days or weeks, so they step up the same way.
         DetectorParams::PeriodExtreme(_)
@@ -294,15 +295,43 @@ pub(super) fn compute(row: &AutoFigureRow, now_ms: f64, theme: &ChartTheme) -> O
     let tf = preview_tf(row, params);
     let needed = params.bars_needed(tf);
     let n = (needed as usize).clamp(MIN_BARS, MAX_BARS);
-    let bars = match params {
+    let mut bars = match params {
         DetectorParams::Formation(p) => demo_formation_bars(p, tf, n, now_ms),
-        _ => demo_bars(tf, n, now_ms, demo_swing(needed)),
+        _ => {
+            // A swing no longer than the bars a turn has to stand out from holds no turn: it is made
+            // half as long again as they are then, and left alone otherwise.
+            let pivot = [NumField::PivotLeft, NumField::PivotRight]
+                .iter()
+                .filter_map(|side| side.get(row))
+                .fold(0.0, f64::max);
+            let swing = match demo_swing(needed) {
+                short if short <= pivot + 1.0 => pivot * 1.5,
+                swing => swing,
+            };
+            demo_bars(tf, n, now_ms, swing)
+        }
+    };
+    // A row read from daily bars is handed today so far as its newest bar, which the demo's last
+    // closed day stands in for again; and the demo market has nothing before its first bar, which is
+    // its listing — or a month, a year or all history would draw nothing here.
+    let listed_ms = match params.reads_day_so_far() {
+        true => {
+            if let Some(last) = bars.last().copied() {
+                bars.push(ChartCandle {
+                    t_open_ms: last.t_open_ms + tf.ms() as f64,
+                    ..last
+                });
+            }
+            bars.first().map(|b| b.t_open_ms)
+        }
+        false => None,
     };
     let ctx = DetectCtx {
         tf_ms: tf.ms(),
         now_ms,
         // A demo preview has no market, so no tick: the row's own tolerance.
         price_tick: None,
+        listed_ms,
     };
     let found = moon_chart::auto_figures::detect(params, &bars, &ctx);
     let ref_price = bars.last().map_or(f64::NAN, |b| f64::from(b.close));

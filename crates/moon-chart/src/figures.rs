@@ -159,6 +159,12 @@ fn stroke_color(fig: &Figure, alpha_mul: f32) -> [f32; 4] {
     rgba(color, alpha_mul)
 }
 
+/// How a figure is stroked at rest, neither hovered nor selected: what a chart without this renderer
+/// draws the same figure with.
+pub fn resting_stroke(fig: &Figure) -> Stroke {
+    fig_ctx(fig, false, false).stroke
+}
+
 /// Names a ratio-scale level and the price it sits at: `0.618 (6109.48)`.
 ///
 /// The price keeps MORE precision than the axis carries. The axis rounds to one decimal above

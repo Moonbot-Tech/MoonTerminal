@@ -195,6 +195,10 @@ pub struct ScreenerLevels {
     /// Whether a cell draws turnover bars.
     #[serde(deserialize_with = "de_lenient")]
     pub volume_bars: Option<bool>,
+    /// Whether a cell blinks its frame when a ranking brings another coin into it; `None` for the
+    /// shipped "yes".
+    #[serde(deserialize_with = "de_lenient")]
+    pub arrival_flash: Option<bool>,
     /// The opacity of the auto figures in a cell; `None` for the shipped one. Which they are is in
     /// `WindowLayout::auto_figures`.
     #[serde(deserialize_with = "de_lenient")]

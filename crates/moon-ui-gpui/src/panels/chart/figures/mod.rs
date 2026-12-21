@@ -42,7 +42,7 @@ fn open_figure_menu(
 }
 
 /// Figure-line hit-test threshold in pixels before scaling by pixels-per-point, matching order lines.
-const HIT_PX: f32 = 6.0;
+pub(crate) const HIT_PX: f32 = 6.0;
 
 /// Magnet radius in logical pixels, converted once to chart device pixels.
 const SNAP_PX: f32 = 8.0;

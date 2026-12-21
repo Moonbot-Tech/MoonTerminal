@@ -46,7 +46,8 @@ use moon_core::session::CoreId;
 
 use super::ChartPanel;
 use crate::chartdx::auto_figures_sync::job::{
-    self, AutoRowOutcome, CacheAddr, PaneJob, RowKey, last_closed_open_ms, next_key_change_ms,
+    self, AutoRowOutcome, CacheAddr, PaneJob, RowKey, key_tf, last_closed_open_ms,
+    next_key_change_ms,
 };
 use crate::chartdx::auto_figures_sync::{AutoPaneFigures, AutoRowDrawn, LineKey, RowTitle};
 use crate::chartdx::now_unix_ms;
@@ -303,16 +304,18 @@ fn plan_rows(
                 tf::lift_m1(tf, chart_tf_ms)
             }
         };
-        let tf = resolved.min(params.coarsest_tf());
+        let tf = params.tf_for(resolved);
+        // A row that reads today so far moves with every closed 5-minute bar, not once a day.
+        let cadence = key_tf(params, tf);
         let key = RowKey {
             detector: *params,
             tf,
-            last_closed_ms: last_closed_open_ms(now_ms, tf),
+            last_closed_ms: last_closed_open_ms(now_ms, cadence),
             chart_ready,
             chart_deep_history,
         };
         slot.current = Some(key);
-        earliest(&mut plan.wake, next_key_change_ms(now_ms, tf));
+        earliest(&mut plan.wake, next_key_change_ms(now_ms, cadence));
         if needs_run(slot, &key, now) {
             slot.pending = Some(key);
             plan.jobs.push((ix, key));
@@ -887,7 +890,12 @@ impl ChartPanel {
         // change.
         let mut set = AutoPaneFigures::new(rows, pane.hidden.clone());
         set.opacity = cfg.opacity;
-        set.select_all(&ref_prices, now_ms);
+        let since = |from: f64| {
+            idx.map_or_else(Default::default, |i| {
+                self.chart.auto_pane_since(i, target.0, &target.1, from)
+            })
+        };
+        set.select_all(&ref_prices, &since, now_ms);
         // One line per publication — a run completing or a configuration edit, never a frame — so
         // the app log says which source each row read and whether its history was short.
         log::info!("auto figures {}: {}", target.1, set.summary());

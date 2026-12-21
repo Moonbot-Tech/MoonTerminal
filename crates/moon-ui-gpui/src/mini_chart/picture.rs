@@ -30,7 +30,7 @@ const VOLUME_ALPHA: f32 = 0.35;
 const CAPTION_GAP: f32 = 3.0;
 
 /// Line height of a caption as a share of its font size.
-const CAPTION_LINE: f32 = 1.25;
+pub(super) const CAPTION_LINE: f32 = 1.25;
 
 /// What a picture depends on besides its spec.
 #[derive(Clone, PartialEq)]
@@ -366,13 +366,13 @@ fn bounds_of(rect: PlotRect) -> Bounds<Pixels> {
 }
 
 /// Shapes captions in the terminal's mono face at one size.
-struct Captions<'a> {
-    window: &'a Window,
-    size: Pixels,
+pub(super) struct Captions<'a> {
+    pub(super) window: &'a Window,
+    pub(super) size: Pixels,
 }
 
 impl Captions<'_> {
-    fn shape(&self, text: impl Into<SharedString>, color: Hsla) -> ShapedLine {
+    pub(super) fn shape(&self, text: impl Into<SharedString>, color: Hsla) -> ShapedLine {
         let text = text.into();
         let run = TextRun {
             len: text.len(),

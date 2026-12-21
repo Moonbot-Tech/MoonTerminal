@@ -13,13 +13,14 @@ use moon_core::market::{MarketDataSource, VolumeAt, VolumeSpan, VolumeSpanReadou
 use rust_i18n::t;
 
 use super::ChartEngine;
+use super::text::{CURSOR_BADGE_DX, CURSOR_BADGE_DY, READOUT_PAD_X, READOUT_PAD_Y, clamp_anchor};
 use super::types::ChartViewGpu;
 
 /// Opacity of the band's fill against the book colour it borrows: enough to read as a span, faint
 /// enough that the candles under it stay legible.
-pub(super) const FILL_ALPHA: f32 = 0.16;
+pub(crate) const FILL_ALPHA: f32 = 0.16;
 /// Opacity of the band's one-pixel edge, which is what the eye aims the ends with.
-pub(super) const BORDER_ALPHA: f32 = 0.75;
+pub(crate) const BORDER_ALPHA: f32 = 0.75;
 
 /// The two ends the user is measuring between, in the pane's data coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +36,7 @@ pub struct RulerSpan {
 
 impl RulerSpan {
     /// Whether the move from the start to the pointer is upward; a flat move counts as up.
-    pub(super) fn up(&self) -> bool {
+    pub(crate) fn up(&self) -> bool {
         self.p1 >= self.p0
     }
 
@@ -178,7 +179,7 @@ fn quantized_period((from, to): (f64, f64)) -> Option<(i64, i64)> {
 }
 
 /// The ruler's first line: the move and how long it took, `+1.25% · 12м 30с`.
-pub(super) fn move_text(span: RulerSpan) -> String {
+pub(crate) fn move_text(span: RulerSpan) -> String {
     let duration = duration_text((span.t1_ms - span.t0_ms).abs());
     match pct_text(span.p0, span.p1) {
         Some(pct) => format!("{pct} · {duration}"),
@@ -301,12 +302,48 @@ pub(super) fn band_rect_px(
 ) -> Option<[f32; 4]> {
     let (x0, y0) = point_px(view, epoch_ms, span.t0_ms, span.p0)?;
     let (x1, y1) = point_px(view, epoch_ms, span.t1_ms, span.p1)?;
-    let [bx, by, bw, bh] = view.bounds;
+    band_between((x0, y0), (x1, y1), view.bounds)
+}
+
+/// The band between two points in pixels, `[x, y, w, h]`, cut to the plot `bounds` of the same form.
+/// `None` when nothing of it is left. Both charts' rulers draw by it.
+pub(crate) fn band_between(
+    (x0, y0): (f32, f32),
+    (x1, y1): (f32, f32),
+    [bx, by, bw, bh]: [f32; 4],
+) -> Option<[f32; 4]> {
     let left = x0.min(x1).max(bx);
     let right = x0.max(x1).min(bx + bw);
     let top = y0.min(y1).max(by);
     let bottom = y0.max(y1).min(by + bh);
     (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
+}
+
+/// Where the ruler's text of `size` begins, its pointer end being at `end`; kept inside `plot`, its
+/// `[left, top, right, bottom]`.
+///
+/// Beyond the pointer end, on the side the drag is heading: the text never sits on the span it
+/// describes, and never under the crosshair the user is aiming with.
+pub(crate) fn text_corner(
+    span: &RulerSpan,
+    (x1, y1): (f32, f32),
+    (w, h): (f32, f32),
+    [left, top, right, bottom]: [f32; 4],
+) -> (f32, f32) {
+    let x = if span.t1_ms >= span.t0_ms {
+        x1 + CURSOR_BADGE_DX
+    } else {
+        x1 - CURSOR_BADGE_DX - w
+    };
+    let y = if span.up() {
+        y1 - CURSOR_BADGE_DY - h
+    } else {
+        y1 + CURSOR_BADGE_DY
+    };
+    (
+        clamp_anchor(x, left + READOUT_PAD_X, right - w - READOUT_PAD_X),
+        clamp_anchor(y, top + READOUT_PAD_Y, bottom - h - READOUT_PAD_Y),
+    )
 }
 
 /// One data point in physical pixels, the same mapping the order and figure layers use.

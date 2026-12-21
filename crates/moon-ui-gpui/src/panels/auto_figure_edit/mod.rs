@@ -494,7 +494,7 @@ fn switch_detector(row: &mut AutoFigureRow, kind: DetectorKind) {
     }
     let params = kind.default_params();
     if let moon_core::config::auto_figures::TfSource::Fixed(tf) = &mut row.tf {
-        *tf = (*tf).min(params.coarsest_tf());
+        *tf = params.tf_for(*tf);
     }
     row.detector = RowDetector::Known(params);
 }

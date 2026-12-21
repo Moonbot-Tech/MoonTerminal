@@ -1,31 +1,36 @@
 //! A cell on its own: when it repaints, what it keeps, and what it opens.
+//!
+//! The stand — [`cell`] over a [`Desk`] in place of the terminal — also serves the tests of its
+//! header and of its tools.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{App, AppContext, Entity, TestAppContext, VisualTestContext};
 use moon_chart::auto_figures::scan::{ScanResult, Sought};
 use moon_core::config::auto_figures::TfId;
-use moon_core::config::{ChartTheme, WindowLayout};
+use moon_core::config::{ChartTheme, RulerDrag, WindowLayout};
 use moon_core::feed::ExchangeId;
+use moon_core::figures::tools::HLine;
+use moon_core::figures::{DrawStyle, Figure, FigureKind};
 use moon_core::market::ChartCandle;
 use moon_core::market::mini_bars::MarketRows;
 use moon_core::market::{MarketDataSource, MarketStore};
+use moon_core::session::CoreId;
 
+use super::super::host::{AlertLine, CellHost};
 use super::super::load::Loaded;
 use super::super::scan::TfRows;
 use super::super::select::MarketId;
-use super::{
-    CLOSE_LAG_MS, CellStyle, LevelCell, OWED_MS, RETRY_MS, SHOWN_BARS, Shown, distance_text,
-};
+use super::{CLOSE_LAG_MS, CellStyle, LevelCell, OWED_MS, RETRY_MS, Shown};
 use crate::test_locale;
 
 const M5: i64 = 300_000;
 /// 2024-01-01 00:00 UTC.
-const T0: i64 = 1_704_067_200_000;
+pub(super) const T0: i64 = 1_704_067_200_000;
 
-fn shown(market: &str, tf: TfId) -> Shown {
+pub(super) fn shown(market: &str, tf: TfId) -> Shown {
     Shown {
         id: MarketId::new(ExchangeId { code: 4, dex: 0 }, market.into()),
         core: 1,
@@ -46,7 +51,7 @@ fn looking_for(tf: TfId, event: Option<Sought>) -> Arc<TfRows> {
 }
 
 /// `n` five-minute bars read at the end of the last one.
-fn loaded(n: i64) -> Loaded {
+pub(super) fn loaded(n: i64) -> Loaded {
     let real = (0..n)
         .map(|i| ChartCandle {
             t_open_ms: (T0 + i * M5) as f64,
@@ -68,16 +73,86 @@ fn loaded(n: i64) -> Loaded {
     }
 }
 
-/// The coins a test's cell opened.
-type Opened = Rc<RefCell<Vec<String>>>;
+/// The terminal of a test: what a cell opened and set, and whether its core is there.
+#[derive(Default)]
+pub(super) struct Desk {
+    pub(super) opened: RefCell<Vec<String>>,
+    /// The alerts by market.
+    pub(super) alerts: RefCell<Vec<(String, AlertLine)>>,
+    rev: Cell<u64>,
+    /// How often the alert lines were read.
+    pub(super) reads: Cell<usize>,
+    pub(super) core_ready: Cell<bool>,
+}
+
+impl Desk {
+    /// Any figure of any market changed.
+    pub(super) fn bump(&self) {
+        self.rev.set(self.rev.get() + 1);
+    }
+
+    /// The prices alerts stand at on `market`.
+    pub(super) fn prices(&self, market: &str) -> Vec<f64> {
+        let alerts = self.alerts.borrow();
+        let on = alerts.iter().filter(|(on, _)| on == market);
+        on.filter_map(|(_, line)| match &line.figure.kind {
+            FigureKind::HLine(at) => Some(at.price),
+            _ => None,
+        })
+        .collect()
+    }
+}
+
+impl CellHost for Rc<Desk> {
+    fn open(&self, _: CoreId, market: String, _: &mut App) {
+        self.opened.borrow_mut().push(market);
+    }
+
+    fn ruler_drag(&self, _: &App) -> RulerDrag {
+        RulerDrag::Shift
+    }
+
+    fn figures_rev(&self, _: &App) -> u64 {
+        self.rev.get()
+    }
+
+    fn alert_lines(&self, id: &MarketId, _: &App) -> Vec<AlertLine> {
+        self.reads.set(self.reads.get() + 1);
+        let alerts = self.alerts.borrow();
+        let on = alerts.iter().filter(|(on, _)| *on == id.market);
+        on.map(|(_, line)| line.clone()).collect()
+    }
+
+    fn can_command(&self, _: CoreId, _: &App) -> bool {
+        self.core_ready.get()
+    }
+
+    fn place_alert(&self, core: CoreId, market: &str, price: f64, _: &mut App) {
+        if !self.core_ready.get() {
+            return;
+        }
+        self.bump();
+        let line = FigureKind::HLine(HLine { price });
+        let mut figure = Figure::new(line, DrawStyle::default(), 0.0);
+        (figure.id, figure.alert) = (self.rev.get(), true);
+        let line = AlertLine { core, figure };
+        self.alerts.borrow_mut().push((market.to_string(), line));
+    }
+
+    fn remove_alert(&self, line: &AlertLine, market: &str, _: &mut App) {
+        self.bump();
+        let kept = |(on, held): &(String, AlertLine)| on != market || held != line;
+        self.alerts.borrow_mut().retain(kept);
+    }
+}
 
 /// A cell showing SOL on five minutes, and how often it asked to be repainted.
-fn cell(cx: &mut VisualTestContext) -> (Entity<LevelCell>, Rc<RefCell<usize>>, Opened) {
-    let opened = Opened::default();
-    let open = {
-        let opened = opened.clone();
-        Rc::new(move |(_, market): (_, String), _: &mut gpui::App| opened.borrow_mut().push(market))
-    };
+pub(super) fn cell(
+    cx: &mut VisualTestContext,
+) -> (Entity<LevelCell>, Rc<RefCell<usize>>, Rc<Desk>) {
+    let desk = Rc::new(Desk::default());
+    desk.core_ready.set(true);
+    let host: Rc<dyn CellHost> = Rc::new(desk.clone());
     let style = Rc::new(CellStyle {
         theme: ChartTheme::default(),
         figures: WindowLayout::default().picking_figures(),
@@ -86,7 +161,7 @@ fn cell(cx: &mut VisualTestContext) -> (Entity<LevelCell>, Rc<RefCell<usize>>, O
         locale: "en".into(),
     });
     let source = MarketDataSource::new(MarketStore::shared(0.0));
-    let cell = cx.update(|_, cx| cx.new(|_| LevelCell::new(open, source, style, rows(TfId::M5))));
+    let cell = cx.update(|_, cx| cx.new(|_| LevelCell::new(host, source, style, rows(TfId::M5))));
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
             cell.show(Some(shown("SOL", TfId::M5)), rows(TfId::M5), cx);
@@ -100,7 +175,7 @@ fn cell(cx: &mut VisualTestContext) -> (Entity<LevelCell>, Rc<RefCell<usize>>, O
     });
     cx.run_until_parked();
     *repaints.borrow_mut() = 0;
-    (cell, repaints, opened)
+    (cell, repaints, desk)
 }
 
 /// The same bars read again repaint nothing; a new bar repaints the cell once.
@@ -193,9 +268,13 @@ fn the_view_is_the_traders_once_he_moved_it(cx: &mut TestAppContext) {
         cell.update(cx, |cell, cx| {
             cell.take(Some(loaded(200)), T0, cx);
             let fresh = cell.view;
-            assert!(fresh.shown() > SHOWN_BARS && fresh.right() > 0.0);
+            assert!(
+                fresh.shown() > 200.0 && fresh.right() > 0.0,
+                "no level: all it has"
+            );
             cell.take(Some(loaded(201)), T0, cx);
-            assert_eq!(cell.view, fresh);
+            assert!(cell.view.shown() > fresh.shown() && cell.view.right() > 0.0);
+            let fresh = cell.view;
             let back = cell.view.pan(60.0, 201.0);
             cell.look(back, cx);
             cell.take(Some(loaded(203)), T0, cx);
@@ -203,7 +282,7 @@ fn the_view_is_the_traders_once_he_moved_it(cx: &mut TestAppContext) {
             assert_eq!(cell.view.shown(), back.shown());
             // The grid started over with the coin in the same cell.
             cell.reset_view(cx);
-            assert_eq!(cell.view.shown(), fresh.shown());
+            assert!(cell.view.shown() > fresh.shown(), "two bars more than then");
             assert!(cell.view.right() > 0.0 && !cell.loaded.bars.bars.is_empty());
             cell.look(back, cx);
             cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
@@ -211,7 +290,7 @@ fn the_view_is_the_traders_once_he_moved_it(cx: &mut TestAppContext) {
                 cell.loaded.bars.bars.is_empty(),
                 "SOL's bars under DOGE's name"
             );
-            cell.take(Some(loaded(200)), T0, cx);
+            cell.take(Some(loaded(201)), T0, cx);
             assert_eq!(cell.view, fresh);
         });
     });
@@ -242,29 +321,122 @@ fn a_resting_cell_holds_nothing(cx: &mut TestAppContext) {
 fn a_release_opens_the_coin_that_was_pressed(cx: &mut TestAppContext) {
     let _locale = test_locale::force("en");
     let cx = cx.add_empty_window();
-    let (cell, _, opened) = cell(cx);
+    let (cell, _, desk) = cell(cx);
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
-            cell.press_down(&gpui::MouseDownEvent::default());
+            cell.press_down(&gpui::MouseDownEvent::default(), cx);
             cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
             cell.press_up(cx);
             // A release without a press of its own opens nothing.
             cell.press_up(cx);
         });
     });
-    assert_eq!(opened.take(), ["SOL"]);
+    assert_eq!(desk.opened.take(), ["SOL"]);
 }
 
-/// The distance is a size: which side the level is on is on the chart.
-#[test]
-fn the_distance_is_printed_without_a_sign() {
-    let _locale = test_locale::force("en");
-    assert_eq!(
-        distance_text((-0.42, Some(-1.337))).as_deref(),
-        Some("0.42% · 1.34 ATR")
+/// `n` bars at 100.5 under two spikes, the higher first — a later wick past a level ends it — then one
+/// that closes above the lower and near the higher, with the lines found on them.
+pub(super) fn near_levels(n: usize) -> Loaded {
+    let mut read = loaded(n as i64);
+    let mut real: Vec<ChartCandle> = read.bars.bars.to_vec();
+    (real[n - 61].high, real[n - 31].high) = (106.2, 105.0);
+    (real[n - 1].close, real[n - 1].high) = (106.0, 106.1);
+    let rows = MarketRows {
+        real,
+        ..MarketRows::default()
+    };
+    let now_ms = T0 + n as i64 * M5;
+    let mut result = ScanResult::default();
+    looking_for(TfId::M5, Some(Sought::Breakout)).scan(
+        &rows,
+        now_ms,
+        (Some(106.0), None),
+        None,
+        &mut result,
     );
-    assert_eq!(distance_text((0.0, None)).as_deref(), Some("0.00%"));
-    assert_eq!(distance_text((f64::NAN, None)), None);
+    read.lines = result.market_lines();
+    read.bars = rows.bars(&rows.base(), M5, T0, now_ms - 1);
+    read.price = Some(106.0);
+    read
+}
+
+/// The chart opens on the level the coin stands here for and keeps that width while the coin is in
+/// the cell: a level that comes nearer does not zoom it. The grid laid out anew looks again.
+///
+/// Breakage: judging the level on every read — each closed bar may re-zoom the chart being watched.
+#[gpui::test]
+fn the_opening_view_is_held_while_the_coin_stays(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let cx = cx.add_empty_window();
+    let (cell, _, _) = cell(cx);
+    let settled = |read: Loaded| {
+        Some(Loaded {
+            settled: true,
+            ..read
+        })
+    };
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            // Still without its whole history: the view follows what is known.
+            cell.take(Some(loaded(400)), T0, cx);
+            assert_eq!(cell.opening, 533.0);
+            cell.take(settled(near_levels(400)), T0, cx);
+            let opened = cell.view;
+            assert_eq!(
+                cell.opening, 80.0,
+                "both levels are younger than the least view"
+            );
+            assert!(opened.shown() < 200.0);
+            cell.take(settled(loaded(400)), T0, cx);
+            assert_eq!(cell.view, opened);
+            cell.reset_view(cx);
+            assert_eq!(cell.opening, 533.0);
+            assert!(cell.view.shown() > 400.0);
+            cell.take(settled(near_levels(400)), T0, cx);
+            assert_eq!(cell.opening, 533.0, "judged by the reset, held again");
+            cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
+            cell.take(settled(near_levels(400)), T0, cx);
+            assert_eq!(cell.opening, 80.0);
+        });
+    });
+}
+
+/// A blink belongs to the coin that has come: it runs for one cell, ends by itself, and another coin
+/// in the cell, or another tab, ends it at once. After it nothing wakes the cell.
+///
+/// Breakage: a timer that does not ask whether anything still blinks — ten repaints a second forever.
+#[gpui::test]
+fn a_blink_ends_and_leaves_no_timer(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let cx = cx.add_empty_window();
+    let (cell, repaints, _) = cell(cx);
+    let tick = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(crate::pulse::PULSE_TICK);
+        cx.run_until_parked();
+        std::mem::take(&mut *repaints.borrow_mut())
+    };
+    let palette = |cx: &mut VisualTestContext| cx.update(|_, cx| moon_ui::MoonPalette::active(cx));
+    let p = palette(cx);
+    let blinks = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cell.read(cx).arrival.frame(p, gpui::px(4.0)).is_some())
+    };
+    assert!(!blinks(cx));
+    assert_eq!(tick(cx), 0, "a still cell has no timer");
+    cx.update(|_, cx| cell.update(cx, |cell, cx| cell.arrive(cx)));
+    assert!(blinks(cx));
+    assert!(tick(cx) > 0 && tick(cx) > 0);
+    // The rhythm is told by the wall clock, which a test does not turn: the tab goes away instead.
+    cx.update(|_, cx| cell.update(cx, |cell, _| cell.rest()));
+    assert!(!blinks(cx));
+    assert_eq!(tick(cx), 1, "the frame is taken off");
+    assert_eq!(tick(cx), 0);
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            cell.arrive(cx);
+            cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
+        });
+    });
+    assert!(!blinks(cx), "SOL's blink around DOGE");
 }
 
 /// Another event is asked for and the coin keeps its cell: the line it stands there for is told by
@@ -275,26 +447,7 @@ fn another_event_is_another_line_at_once(cx: &mut TestAppContext) {
     let _locale = test_locale::force("en");
     let cx = cx.add_empty_window();
     let (cell, _, _) = cell(cx);
-    // Bars at 100.5 under two spikes, then one that closes above the lower and near the higher.
-    let mut read = loaded(201);
-    let mut real: Vec<ChartCandle> = read.bars.bars.to_vec();
-    (real[150].high, real[170].high) = (105.0, 106.2);
-    (real[200].close, real[200].high) = (106.0, 106.1);
-    let rows = MarketRows {
-        real,
-        ..MarketRows::default()
-    };
-    let now_ms = T0 + 201 * M5;
-    let mut result = ScanResult::default();
-    looking_for(TfId::M5, Some(Sought::Breakout)).scan(
-        &rows,
-        now_ms,
-        Some(106.0),
-        None,
-        &mut result,
-    );
-    read.lines = result.market_lines();
-    read.price = Some(106.0);
+    let read = near_levels(201);
     let broken = |l: &moon_chart::auto_figures::scan::MarketLine| {
         l.events
             .contains(moon_core::config::auto_figures::AutoEvent::Breakout)

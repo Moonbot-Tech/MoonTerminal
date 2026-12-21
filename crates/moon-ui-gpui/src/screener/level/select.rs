@@ -183,6 +183,18 @@ impl Ranking {
         }
     }
 
+    /// `of` markets, the best ranked first and those not ranked last.
+    pub(super) fn best_first<T>(&self, mut of: Vec<(MarketId, T)>) -> Vec<T> {
+        let places: HashMap<&MarketId, usize> = self
+            .order
+            .iter()
+            .enumerate()
+            .map(|(place, candidate)| (&candidate.market, place))
+            .collect();
+        of.sort_by_key(|(id, _)| places.get(id).copied().unwrap_or(usize::MAX));
+        of.into_iter().map(|(_, of)| of).collect()
+    }
+
     /// What this ranking itself found of the levels of `ids`, to be held over by the next one.
     pub(super) fn held_over(&self, ids: &[MarketId]) -> HashMap<MarketId, Near> {
         ids.iter()
@@ -290,6 +302,23 @@ pub(super) fn most_volatile(mut offers: Vec<Offer>, coins: usize) -> Vec<Offer> 
         .collect();
     offers.retain(|offer| chosen.contains(&offer.identity));
     offers
+}
+
+/// The most coins whose history is topped up for the ranking, however many it chooses from: each is
+/// on several exchanges and asked for once per kind its rows are made of, four as shipped.
+const TOP_UP_COINS: usize = 100;
+
+/// The markets among `offers` whose missing history is asked for: those of the most volatile coins
+/// chosen from, up to [`TOP_UP_COINS`] — and none when all coins are, which are thousands.
+///
+/// Args:
+///     offers: What is left of the listing under `prefs`.
+pub(super) fn to_top_up(offers: &[Offer], prefs: &Prefs) -> HashSet<MarketId> {
+    let offers = match prefs.most_volatile {
+        0 => return HashSet::new(),
+        coins => most_volatile(offers.to_vec(), coins.min(TOP_UP_COINS)),
+    };
+    offers.into_iter().map(|offer| offer.id).collect()
 }
 
 /// The offers whose levels have to be read before they are ranked and shown as `prefs` say: all of
