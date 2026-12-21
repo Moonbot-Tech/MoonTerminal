@@ -130,6 +130,17 @@ impl BooksViewModel {
 
     /// Only client metadata and time are supplied locally. Run the entire production poll sample.
     fn sample_fixture(&mut self, source: &MarketDataSource, half_rows: i64, now: i64) {
+        self.sample_band(source, half_rows, now, None);
+    }
+
+    /// Feed the same synthetic book through the live sampling path at a given zoom.
+    fn sample_band(
+        &mut self,
+        source: &MarketDataSource,
+        half_rows: i64,
+        now: i64,
+        band: Option<super::Band>,
+    ) {
         let store = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
         let mut previous = self.instrument.clone().zip(self.grid);
         self.sample(
@@ -142,6 +153,7 @@ impl BooksViewModel {
             &mut previous,
             half_rows,
             true,
+            band,
         );
     }
 
@@ -151,6 +163,46 @@ impl BooksViewModel {
         books.sample_fixture(&source, half_rows, super::now_unix_ms_i64());
         books
     }
+
+    /// The chart can be panned far away from the venue midpoint.
+    pub(in crate::panels::exchange_books) fn aligned_fixture(band: super::Band) -> Self {
+        let (mut books, source) = Self::routed_source();
+        books.sample_band(&source, 14, super::now_unix_ms_i64(), Some(band));
+        books
+    }
+}
+
+/// Removing the neighbouring chart must discard its offset and restore the local spread.
+#[test]
+fn panned_plot_does_not_move_the_fallback_anchor() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let now = super::now_unix_ms_i64();
+    let band = super::Band {
+        axis: moon_chart::price_level::PriceRows {
+            top: 0.,
+            bottom: 400.,
+            view_price0: 652.,
+            price_to_px: 10.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: 0.,
+    };
+    books.sample_band(&source, 14, now, Some(band));
+    let column = &books.columns[0];
+    let row = column
+        .rows
+        .iter()
+        .find(|r| r.price_ticks == 666)
+        .expect("visible");
+    let click = column.bind(row).expect("live");
+    assert_eq!(click.price(Some(&click.target), false), Some(666.));
+    let depth = RowBinding::at_y(&column.depth_binding().expect("live"), band, 250.)
+        .expect("between labels");
+    assert_eq!(depth.price(Some(&depth.target), true), Some(667.));
+    books.sample_fixture(&source, 14, now);
+    assert_eq!(books.grid.expect("local").rows(), 616..=644);
 }
 
 /// An expired snapshot must keep its two sides for context but lose its order bindings.
@@ -419,6 +471,8 @@ fn confirmed_row_survives_visible_and_hidden_order_observations() {
     let mut store = crate::test_support::fixtures::core_store(2, 0, 2, 0, 0);
     let grid = Grid {
         tick: 0.05,
+        step: 1,
+        band: None,
         center: 200,
         half_rows: 14,
     };
@@ -454,6 +508,8 @@ fn confirmed_row_survives_visible_and_hidden_order_observations() {
         assert_eq!(restored.columns[0].confirmed_row, Some(201));
         restored.grid = Some(Grid {
             tick: 0.1,
+            step: 1,
+            band: None,
             center: 100,
             half_rows: 14,
         });
@@ -472,6 +528,8 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     source.set_provider_map(&HashMap::from([(2, 8)]));
     let grid = Grid {
         tick: 0.01,
+        step: 1,
+        band: None,
         center: 123,
         half_rows: 14,
     };
@@ -479,10 +537,11 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     let column = snapshot.columns.first_mut().expect("second venue");
     column.revision = source.market_revisions(2, "X-2");
     assert!(column.needs_pull(None, false));
-    assert!(read_levels(&source, 2, "X-2", grid, 0.01).is_none());
+    let mut depth = super::Depth::default();
+    assert!(read_levels(&source, 2, "X-2", grid, 0.01, &mut depth).is_none());
     store.write().expect("store").reset(8, "X-2");
     assert!(column.needs_pull(column.revision, false));
-    assert!(read_levels(&source, 2, "X-2", grid, 0.01).is_none());
+    assert!(read_levels(&source, 2, "X-2", grid, 0.01, &mut depth).is_none());
     store.write().expect("store").apply_book(
         8,
         "X-2",
@@ -497,7 +556,8 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
             }],
         },
     );
-    let (rev, at_ms, levels) = read_levels(&source, 2, "X-2", grid, 0.01).expect("retained book");
+    let (rev, at_ms, levels) =
+        read_levels(&source, 2, "X-2", grid, 0.01, &mut depth).expect("retained book");
     column.rows = grid::align(&levels, 0.01, grid.tick, grid.rows(), Some(1.0));
     let row = |ticks| {
         column

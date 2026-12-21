@@ -319,6 +319,8 @@ pub struct ChartTabs {
     /// hook; keyboard focus is not occlusion. Starts shown, so the frame before the dock announces
     /// a change still prepares the active chart. Detached windows are not gated by this flag.
     host_visible: bool,
+    /// Space needed above and below the plot by a visible sibling book's chrome.
+    book_insets: [f32; 2],
     /// Number of markets already seen while each `(number, bucket)` tab was active.
     /// The badge is `pane_count - seen`; active tabs catch up and hide it, while inactive tabs
     /// retain their seen count so new detects increase the badge.
@@ -792,6 +794,7 @@ impl ChartTabs {
             detached: Vec::new(),
             active: Tab::Main,
             host_visible: true,
+            book_insets: [0.; 2],
             seen: HashMap::new(),
             add_seq: HashMap::new(),
             last_sig: initial_sig,
@@ -1417,6 +1420,42 @@ impl ChartTabs {
                     backend_cx.notify();
                 }
             });
+        }
+    }
+}
+
+impl ChartTabs {
+    /// Only the active attached stack can share window coordinates with a docked book.
+    pub(crate) fn book_axis(
+        &self,
+        core: CoreId,
+        market: &str,
+        cx: &App,
+    ) -> Option<(Bounds<Pixels>, f32, moon_chart::price_level::PriceRows)> {
+        if !self.host_visible {
+            return None;
+        }
+        if let Some(stack) = self.active_stack() {
+            return stack
+                .read(cx)
+                .chart_panels()
+                .find_map(|panel| panel.read(cx).book_axis(core, market));
+        }
+        self.main
+            .read(cx)
+            .active_panel()?
+            .read(cx)
+            .book_axis(core, market)
+    }
+
+    /// Reconcile the measured delta against the previous reservation, including resizes.
+    pub(crate) fn align_book(&mut self, gaps: Option<[f32; 2]>, cx: &mut Context<Self>) {
+        let next = gaps.map_or([0.; 2], |gaps| {
+            std::array::from_fn(|i| (self.book_insets[i] + gaps[i]).max(0.).round())
+        });
+        if self.book_insets != next {
+            self.book_insets = next;
+            cx.notify();
         }
     }
 }

@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window};
-use moon_core::config::AppConfig;
+use moon_core::config::{AppConfig, BookKind};
 use moon_core::session::{CoreId, CoreStore};
 use moon_core::venue::CoreVenue;
 use moon_ui::DockArea;
@@ -18,7 +18,9 @@ use columns::VenueKey;
 use lifecycle::OrderStatus;
 
 mod adapter;
+mod alignment;
 mod columns;
+mod depth;
 mod grid;
 mod lifecycle;
 mod panel;
@@ -97,6 +99,10 @@ pub struct ExchangeBooksPanel {
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     scroll: ScrollHandle,
+    kind: BookKind,
+    width: f32,
+    band: Option<alignment::Band>,
+    tracking: bool,
     ledger: Ledger,
     catalog: Catalog,
     picks: HashMap<VenueKey, CoreId>,
@@ -115,6 +121,7 @@ impl ExchangeBooksPanel {
     pub(crate) fn new(
         backend: Entity<Backend>,
         group: String,
+        kind: BookKind,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -125,6 +132,10 @@ impl ExchangeBooksPanel {
             focus: cx.focus_handle(),
             dock: None,
             scroll: ScrollHandle::new(),
+            kind,
+            width: 0.,
+            band: None,
+            tracking: false,
             ledger: Ledger::default(),
             catalog: Catalog::default(),
             picks: HashMap::new(),

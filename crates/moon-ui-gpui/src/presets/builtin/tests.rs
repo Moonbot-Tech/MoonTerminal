@@ -7,6 +7,18 @@ use moon_core::config::presets::{
     BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, BUILTIN_LITE, PresetName, codec,
 };
 
+/// The panel starts independently of the chart's own book preference.
+#[test]
+fn exchange_books_start_in_the_presets_requested_style() {
+    for (id, kind) in [("scalping", "ladder"), ("style_moonbot", "bars")] {
+        let preset = find(PresetMode::Manual, &PresetId::builtin(id)).expect("built-in");
+        assert_eq!(
+            preset.sections["manual_dock"]["exchange_books"], kind,
+            "{id}"
+        );
+    }
+}
+
 /// Check each actual translation, never the runtime fallback dictionary.
 #[test]
 fn every_embedded_definition_has_valid_sections_and_translations() {

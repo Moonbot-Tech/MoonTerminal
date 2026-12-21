@@ -1,5 +1,20 @@
 use super::*;
 
+/// An offset plot must invert the shader's snapped coordinate within half a pixel.
+#[test]
+fn price_at_inverts_the_plotted_row() {
+    let rows = super::PriceRows {
+        top: 60.,
+        bottom: 560.,
+        view_price0: 12.5,
+        price_to_px: 25.,
+    };
+    for (y, price) in [(60., 32.5), (260., 24.5), (560., 12.5)] {
+        assert_eq!(rows.price_at(y), price);
+        assert_eq!(rows.row(price as f32, 0.), y);
+    }
+}
+
 /// A 100 px plot from y = 0 to y = 100, price 100 at the bottom, one pixel per 0.01.
 fn rows() -> PriceRows {
     PriceRows {

@@ -48,7 +48,10 @@ fn version_eight_without_exchange_books_still_restores() {
 fn exchange_books_round_trip_their_group_in_version_eight() {
     let state = moon_ui::DockAreaState {
         version: Some(8),
-        center: crate::panels::ExchangeBooksPanel::saved_state("GROUP_B"),
+        center: crate::panels::ExchangeBooksPanel::saved_state(
+            "GROUP_B",
+            moon_core::config::BookKind::Ladder,
+        ),
         ..Default::default()
     };
     let mut stored = super::StoredDock::from(state);

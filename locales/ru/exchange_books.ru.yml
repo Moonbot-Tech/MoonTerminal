@@ -1,5 +1,8 @@
 _version: 1
 
+exchange_books.ladder: "Лесенка"
+exchange_books.depth: "Глубина"
+
 exchange_books.spot: "спот"
 exchange_books.futures: "фьючерсы"
 exchange_books.order: "ордер %{size}"

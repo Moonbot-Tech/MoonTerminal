@@ -1,5 +1,8 @@
 _version: 1
 
+exchange_books.ladder: "阶梯"
+exchange_books.depth: "深度"
+
 exchange_books.spot: "现货"
 exchange_books.futures: "合约"
 exchange_books.order: "订单 %{size}"

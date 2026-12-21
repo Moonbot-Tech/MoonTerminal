@@ -161,6 +161,18 @@ impl SectionGlue for ManualDock {
                 },
             )
         });
+        if cx.manual_applied
+            && let Some(kind) = tree.exchange_books
+            && let Some(panel) = cx
+                .shell
+                .backend
+                .read(cx.app)
+                .preset_books
+                .get(&cx.group)
+                .and_then(|p| p.upgrade())
+        {
+            panel.update(cx.app, |panel, app| panel.select_kind(kind, app));
+        }
         report
     }
 }

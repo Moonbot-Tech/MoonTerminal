@@ -202,6 +202,32 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A switched book in a split survives Save As and decoding for a different group.
+#[gpui::test]
+fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    use crate::panels::ExchangeBooksPanel;
+    use moon_core::config::{
+        BookKind,
+        presets::{PresetTopology, parse_preset, to_json, user},
+    };
+    let mut dump = moonbot_dock(cx);
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
+    let books = &mut dump.center.children[1].children[0].children[1];
+    assert_eq!(books.panel_name, "ExchangeBooks");
+    *books = ExchangeBooksPanel::saved_state("GROUP_A", BookKind::Ladder);
+    let sections = capture_dock(&dump, &state);
+    let preset = user::snapshot("Copy", PresetMode::Manual, sections).expect("snapshot");
+    let restored = parse_preset(&to_json(&preset)).expect("saved preset");
+    let mut tree: PresetTopology =
+        serde_json::from_value(restored.sections["manual_dock"].clone()).expect("dock");
+    super::manual_dock::available(&mut tree, &[], false);
+    assert_eq!(tree.exchange_books, Some(BookKind::Ladder));
+    super::manual_dock::available(&mut tree, &["ExchangeBooks".into()], false);
+    assert_eq!(tree.exchange_books, None);
+}
+
 /// The saved definition and subsequent captures from it retain the strip's presentation.
 #[gpui::test]
 fn moonbot_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {

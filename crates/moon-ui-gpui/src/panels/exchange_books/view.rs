@@ -15,12 +15,53 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::adapter::{BookColumn, BooksViewModel, Feedback, RowBinding};
+use super::adapter::{BookColumn, BooksViewModel, Feedback, Grid, RowBinding};
 use super::columns::{Exclusion, Listing, PanelState};
 use super::grid::GridRow;
 use crate::design;
 use crate::display_text::flatten_lines;
 use crate::panels::common::text_tooltip;
+
+/// Leave the title, drag affordance, detach and close usable on short tab strips.
+pub(super) const TOOLBAR_W: f32 = 360.;
+
+/// The same compact switch fits a stand-alone header and the dock toolbar.
+pub(super) fn switch(
+    kind: moon_core::config::BookKind,
+    width: f32,
+    cx: &App,
+    select: impl Fn(moon_core::config::BookKind, &mut App) + 'static,
+) -> Div {
+    use moon_core::config::BookKind;
+    use moon_ui::{
+        MoonSegmentDensity, MoonSegmentItem, MoonSegmentSelection, MoonSegmentedControl,
+    };
+    let options = [BookKind::Ladder, BookKind::Bars];
+    let labels = [t!("exchange_books.ladder"), t!("exchange_books.depth")];
+    // fit_width takes design units. The measured dock budget is already in content pixels.
+    let probe = MoonSegmentItem::new("", "X").fit_width(cx, 64., 64.);
+    let budget = (width.max(112.) - 6.).min(200.);
+    let max_width = (budget * 0.5 * 64. / probe.resolved_width().max(1.)).floor();
+    let items = options.into_iter().zip(labels).map(|(value, label)| {
+        MoonSegmentItem::new("", label.to_string())
+            .density(MoonSegmentDensity::Compact)
+            .fit_width(cx, 0., max_width)
+            .tooltip(label.to_string())
+            .selected(value == kind)
+    });
+    h_flex()
+        .flex_none()
+        .items_center()
+        .overflow_hidden()
+        .debug_selector(|| "books-switch".into())
+        .child(
+            MoonSegmentedControl::new("exchange-book-kind")
+                .density(MoonSegmentDensity::Compact)
+                .selection(MoonSegmentSelection::Filled)
+                .items(items)
+                .on_click(move |index, _, _, cx| select(options[index], cx)),
+        )
+}
 
 /// Use the shared venue formatter for the brand, unknown ordinals and DEX suffix.
 fn market_kind(key: &str) -> Cow<'_, str> {
@@ -57,9 +98,9 @@ fn order_size(size: Option<f64>) -> String {
 /// The normal book width expands only for an override that would obscure the core control.
 pub(super) const COLUMN_W: f32 = 132.0;
 const PICKER_MIN_W: f32 = 56.0;
-const HEADER_H: f32 = 36.0;
+pub(super) const HEADER_H: f32 = 36.0;
 const HEADER_PAD: f32 = 8.0;
-const ROW_H: f32 = 17.0;
+pub(super) const ROW_H: f32 = 17.0;
 const ROW_PAD: f32 = 6.0;
 const VALUE_STEP: f32 = -3.0;
 const DETAIL_STEP: f32 = -4.0;
@@ -132,6 +173,28 @@ fn rows() -> Div {
         .overflow_hidden()
 }
 
+/// Align both the rail and the exchange columns to the very same clipped plot.
+fn plot(grid: Option<Grid>) -> Div {
+    rows()
+        .relative()
+        .when_some(grid.and_then(|grid| grid.band), |body, band| {
+            body.mt(px(band.top.max(0.))).mb(px(band.bottom.max(0.)))
+        })
+}
+
+/// Absolute placement keeps the printed price, volume and hit box on the same row.
+fn place(cell: Div, grid: Grid, ticks: i64) -> Div {
+    cell.when_some(grid.band, |cell, band| {
+        let center = band.y(ticks as f64 * grid.tick);
+        let height = (grid.unit() * f64::from(band.axis.price_to_px)) as f32 / band.scale;
+        cell.absolute()
+            .left_0()
+            .top(px(center - height * 0.5))
+            .h(px(height))
+            .items_center()
+    })
+}
+
 /// Numerals sit on a common right edge independent of the depth fill behind them.
 fn cell(cx: &App) -> Div {
     h_flex()
@@ -156,10 +219,11 @@ fn prices(model: &BooksViewModel, cx: &App) -> Div {
     let mut width = design::mono_caption_text_width(cx, &model.pair, 600.0).max(
         design::ui_text_width_zoomed(cx, &subtitle, design::BODY_TEXT + DETAIL_STEP, 400.0, false),
     ) + design::ui_value(cx, HEADER_PAD * 2.0);
-    let mut body = rows();
+    let mut body = plot(model.grid);
     if let Some(grid) = model.grid {
         let decimals = tick_decimals(grid.tick);
-        for row in grid.rows().rev() {
+        for bucket in grid.rows().rev() {
+            let row = bucket * grid.step;
             let price = format!("{:.decimals$}", row as f64 * grid.tick);
             width = width.max(
                 design::ui_text_width_zoomed(
@@ -171,7 +235,7 @@ fn prices(model: &BooksViewModel, cx: &App) -> Div {
                 ) + design::ui_value(cx, ROW_PAD * 2.0),
             );
             body = body.child(
-                cell(cx)
+                place(cell(cx), grid, row)
                     .debug_selector(|| format!("books-price-{row}"))
                     .child(
                         div()
@@ -553,6 +617,7 @@ fn book(
 ) -> Div {
     let core = column.selected.core;
     let body = if let Some(instrument) = &model.instrument
+        && let Some(grid) = model.grid
         && !column.rows.is_empty()
     {
         let peak = column
@@ -560,10 +625,38 @@ fn book(
             .iter()
             .fold(0.0_f64, |peak, r| peak.max(r.bid_value).max(r.ask_value));
         let mid = below_mid(&column.rows);
-        rows()
-            .when(column.offline(), |body| body.opacity(0.4))
-            .children(column.rows.iter().map(|row| {
-                depth_cell(
+        let body = plot(Some(grid))
+            .debug_selector(|| format!("books-plot-{core}"))
+            .when(column.offline(), |body| body.opacity(0.4));
+        if let Some(theme) = &model.depth_theme {
+            let body = body
+                .debug_selector(|| format!("books-depth-{core}"))
+                .child(column.depth.canvas(grid, theme));
+            if let Some(band) = grid.band {
+                body.when_some(column.depth_binding(), |body, binding| {
+                    body.cursor_pointer()
+                        .on_any_mouse_down(move |event, window, cx| {
+                            if let Some(row) =
+                                RowBinding::at_y(&binding, band, f32::from(event.position.y))
+                            {
+                                press(&row, event, window, cx);
+                            }
+                        })
+                })
+            } else {
+                body.children(column.rows.iter().map(|row| {
+                    let press = press.clone();
+                    cell(cx).when_some(column.bind(row), |line, binding| {
+                        line.cursor_pointer()
+                            .on_any_mouse_down(move |event, window, cx| {
+                                press(&binding, event, window, cx)
+                            })
+                    })
+                }))
+            }
+        } else {
+            body.children(column.rows.iter().map(|row| {
+                let line = depth_cell(
                     column,
                     row,
                     &instrument.chart.quote,
@@ -571,8 +664,10 @@ fn book(
                     mid,
                     press.clone(),
                     cx,
-                )
+                );
+                place(line, grid, row.price_ticks)
             }))
+        }
     } else {
         empty_book(column, &model.pair, cx)
     };

@@ -42,6 +42,9 @@ pub enum PresetNode {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetTopology {
+    /// One ExchangeBooks per dock, including when it lives in a named tab strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange_books: Option<crate::config::BookKind>,
     pub center: PresetNode,
     pub left: Option<(PresetNode, f32)>,
     pub right: Option<(PresetNode, f32)>,
@@ -106,6 +109,10 @@ impl PresetTopology {
                     *side = None;
                 }
             }
+        }
+        if self.exchange_books.is_some() && !self.panel_names().iter().any(|n| n == "ExchangeBooks")
+        {
+            self.exchange_books = None;
         }
     }
 }

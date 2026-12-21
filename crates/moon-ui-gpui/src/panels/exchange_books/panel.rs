@@ -1,11 +1,11 @@
 //! Dock integration, timer-driven sampling and guarded press dispatch for exchange books.
 
 use gpui::*;
-use moon_core::config::{HotkeysConfig, Placement};
+use moon_core::config::{BookKind, HotkeysConfig, Placement};
 use moon_core::session::CoreId;
 use moon_ui::{
-    DockArea, MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _, Panel, PanelEvent,
-    PanelState,
+    DockArea, DockEvent, MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _, Panel,
+    PanelEvent, PanelState,
 };
 
 use super::ExchangeBooksPanel;
@@ -24,8 +24,47 @@ impl ExchangeBooksPanel {
     const NAME: &'static str = "ExchangeBooks";
 
     /// The group's Main target supplies the instrument again on restore.
-    pub(crate) fn saved_state(group: &str) -> PanelState {
-        dock_persist::panel_state_with_group(Self::NAME, group)
+    pub(crate) fn saved_state(group: &str, kind: BookKind) -> PanelState {
+        let mut state = dock_persist::panel_state_with_group(Self::NAME, group);
+        if let moon_ui::PanelInfo::Panel(payload) = &mut state.info {
+            payload["book_kind"] = serde_json::json!(kind);
+        }
+        state
+    }
+
+    /// Old version-eight dumps had no style. Their factory still defaults to the ladder.
+    pub(crate) fn saved_kind(info: &moon_ui::PanelInfo) -> Option<BookKind> {
+        let moon_ui::PanelInfo::Panel(payload) = info else {
+            return None;
+        };
+        serde_json::from_value(payload.get("book_kind")?.clone()).ok()
+    }
+
+    /// A preset can change style without moving any panels. Repaint the header and
+    /// persist that change even when the dock would otherwise emit no layout event.
+    pub(crate) fn select_kind(&mut self, kind: BookKind, cx: &mut Context<Self>) {
+        if self.kind == kind {
+            return;
+        }
+        self.kind = kind;
+        self.click.reset();
+        self.last_press = None;
+        self.poll(cx);
+        if let Some(dock) = self.dock.as_ref().and_then(|d| d.upgrade()) {
+            dock.update(cx, |_, cx| {
+                cx.emit(DockEvent::LayoutChanged);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// Keep a detached window and a narrow dock usable without displacing dock controls.
+    fn switch(&self, cx: &Context<Self>) -> Div {
+        let panel = cx.weak_entity();
+        view::switch(self.kind, self.width, cx, move |kind, cx| {
+            let _ = panel.update(cx, |this, cx| this.select_kind(kind, cx));
+        })
     }
 
     /// Reconcile subscriptions on catalog and membership wakes even while hidden. A quiet
@@ -35,6 +74,7 @@ impl ExchangeBooksPanel {
         let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
         let backend = self.backend.clone();
+        let mut reset_axis = false;
         let notify = backend.update(cx, |b, _| {
             if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 self.ledger.sync(b, Default::default());
@@ -56,6 +96,7 @@ impl ExchangeBooksPanel {
                 self.ledger.sync(b, model.desired());
                 model.reconcile_feedback(&self.model, &mut self.status);
                 if model.instrument != self.model.instrument {
+                    reset_axis = true;
                     self.click.reset();
                     self.last_press = None;
                     self.last_grid = None;
@@ -66,17 +107,28 @@ impl ExchangeBooksPanel {
                 self.catalog_dirty = false;
             }
             if visible {
+                self.model.depth_theme = (self.kind == BookKind::Bars).then(|| {
+                    b.preview
+                        .as_ref()
+                        .unwrap_or(&b.config)
+                        .chart_theme()
+                        .clone()
+                });
                 self.model.sample(
                     &BookFeed::live(b, &b.session.market_source()),
                     &mut self.last_grid,
                     half_rows,
                     std::mem::take(&mut self.market_dirty),
+                    if reset_axis { None } else { self.band },
                 );
             }
             self.model.observe(b.session.store(), &mut self.status, now);
             visible && self.gate.should_notify(self.model.signature(b), now as f64)
         });
-        if notify {
+        if reset_axis {
+            self.stop_tracking(cx);
+        }
+        if notify || (reset_axis && visible) {
             cx.notify();
         }
     }
@@ -342,6 +394,9 @@ impl Focusable for ExchangeBooksPanel {
 impl Panel for ExchangeBooksPanel {
     /// A hidden tab owes one fresh snapshot on return.
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if !active {
+            self.stop_tracking(cx);
+        }
         if self.gate.set_active(active) {
             self.catalog_dirty = true;
             self.market_dirty = true;
@@ -377,7 +432,7 @@ impl Panel for ExchangeBooksPanel {
 
     /// Save the owning group without serializing runtime picks or live orders.
     fn dump(&self, _: &App) -> PanelState {
-        Self::saved_state(&self.group)
+        Self::saved_state(&self.group, self.kind)
     }
 
     /// The shared detach control uses this handle to remove its source tab.
@@ -390,28 +445,50 @@ impl Panel for ExchangeBooksPanel {
         self.dock = Some(dock_area);
     }
 
-    /// Use the standard group-panel detach action.
+    /// Parking and closing both release the sibling plot's reserved header space.
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.stop_tracking(cx);
+        self.dock = None;
+    }
+
+    /// Use the standard group-panel detach action beside the style selector.
     fn toolbar_buttons(
         &mut self,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
-        Some(vec![crate::panels::detach_button(
+        let mut items = Vec::new();
+        if self.width >= view::TOOLBAR_W {
+            items.push(self.switch(cx).into_any_element());
+        }
+        items.push(crate::panels::detach_button(
             self.panel_name(),
             self.group.clone(),
             self.backend.clone(),
             self.dock.clone(),
             cx,
-        )])
+        ));
+        Some(items)
     }
 }
 
 impl Render for ExchangeBooksPanel {
     /// Bind prices and picker gestures weakly so obsolete cells cannot keep the panel subscribed.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.track_plot(window, cx);
         let panel = cx.weak_entity();
         let picker = panel.clone();
-        view::books(
+        let measure = panel.clone();
+        let mut root = moon_ui::v_flex()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden();
+        if self.dock.is_none() || self.width < view::TOOLBAR_W {
+            root = root.child(self.switch(cx));
+        }
+        let width = self.width;
+        let content = view::books(
             &self.model,
             &self.scroll,
             move |binding, event, window, cx| {
@@ -430,7 +507,33 @@ impl Render for ExchangeBooksPanel {
             }),
             window,
             cx,
-        )
-        .track_focus(&self.focus)
+        );
+        root.track_focus(&self.focus)
+            .child(div().flex_1().min_h_0().w_full().child(content))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let next = f32::from(bounds.size.width);
+                        if width != next {
+                            window.on_next_frame(move |_, cx| {
+                                let _ = measure.update(cx, |this, cx| {
+                                    if (this.width >= view::TOOLBAR_W) != (next >= view::TOOLBAR_W)
+                                        && let Some(dock) =
+                                            this.dock.as_ref().and_then(|d| d.upgrade())
+                                    {
+                                        dock.update(cx, |_, cx| cx.notify());
+                                    }
+                                    this.width = next;
+                                    cx.notify();
+                                });
+                            });
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0()
+                .size_full(),
+            )
     }
 }

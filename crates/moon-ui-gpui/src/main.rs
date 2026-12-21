@@ -300,6 +300,8 @@ struct Backend {
     preset_switch_pending: bool,
     /// Live docked chart controllers by group, without extending their window lifetimes.
     preset_charts: HashMap<String, gpui::WeakEntity<chart_tabs::ChartTabs>>,
+    /// Presets also update a retained or parked book without recreating its order reader.
+    preset_books: HashMap<String, gpui::WeakEntity<panels::ExchangeBooksPanel>>,
     presets_writable: bool,
     /// Weak lifetimes prevent a cancelled drag or dismissed dialog from locking the workspace.
     preset_guards: shell::presets::OrderGuards,

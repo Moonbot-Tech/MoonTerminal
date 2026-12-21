@@ -1,5 +1,8 @@
 _version: 1
 
+exchange_books.ladder: "Bậc giá"
+exchange_books.depth: "Độ sâu"
+
 exchange_books.spot: "giao ngay"
 exchange_books.futures: "hợp đồng tương lai"
 exchange_books.order: "lệnh %{size}"
