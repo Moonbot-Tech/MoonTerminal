@@ -15,9 +15,9 @@ import { button } from "../ui/button.js";
 import { chartChips, pressChip } from "../ui/chip.js";
 import { markUpdated } from "../ui/updated.js";
 import { BOOK_STALE_MS, CHART_LOAD_WAIT_MS, CHART_MIN_SPAN_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, HISTORY_MAX_SPAN_MS, HISTORY_PENDING_MS, HISTORY_REFRESH_MS, HISTORY_RETRY_MS, LIVE_MAX_SPAN_MS, STREAM_GLIDE_MIN_MS, STREAM_POLL_MS } from "./constants.js";
-import { mergeRing, mergeSnapshot } from "./data.js";
+import { mergeRing, mergeSnapshot, retainedState } from "./data.js";
 import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient, setLiveTag, staleSeconds } from "./frame.js";
-import { candleList, mergeCandles, seriesBounds } from "./history.js";
+import { candleList, candlePager, mergeCandles, receivePage, seriesBounds, wantPage } from "./history.js";
 import { dealMarks } from "./marks.js";
 import { liveStream } from "./stream.js";
 import { TickChart } from "./tick-chart.js";
@@ -195,9 +195,7 @@ export function mountCoinView(host, ref, hooks) {
         stopped: false,
         ring: [],
         candles: [],
-        pageBefore: null,
-        pageDue: 0,
-        pageEmpty: false,
+        page: candlePager(),
         bookTimer: null,
         last: null,
         transient: 0,
@@ -323,9 +321,9 @@ export function mountCoinView(host, ref, hooks) {
         live.gen += 1;
         live.inflight = false;
         live.historyBusy = false;
-        live.pageBefore = null;
-        live.pageDue = 0;
-        live.pageEmpty = false;
+        live.offset = 0;
+        live.page = candlePager();
+        live.drawQueued = false;
         live.data = null;
         live.okAt = 0;
         live.transient = 0;
@@ -360,14 +358,15 @@ export function mountCoinView(host, ref, hooks) {
     }
     /** A mode starts with its own poll, even if the previous response was still arriving. */
     function pickMode(key) {
-        if (key === live.mode || !COIN_MODES[key]) return;
+        if (live.stopped || key === live.mode || !COIN_MODES[key]) return;
         live.mode = key;
         pressChip(chips, key);
         resetRead();
         poll();
     }
+    /** A socket release during a tab switch must not restart polling in the background. */
     function next(ms) {
-        if (token !== viewToken || live.stopped) return;
+        if (token !== viewToken || live.stopped || current !== "chart" || !pageVisible()) return;
         if (live.timer) clearTimeout(live.timer);
         live.timer = setTimeout(poll, ms);
     }
@@ -413,6 +412,11 @@ export function mountCoinView(host, ref, hooks) {
         // afterwards the chart freezes and the tag counts the gap while it reconnects.
         if (res.status === 401 || res.status === 403 || !live.okAt) {
             live.stopped = res.status === 401 || res.status === 403;
+            if (live.stopped) {
+                resetRead();
+                if (live.stream) live.stream.stop();
+                chips.querySelectorAll("button").forEach(function (chip) { chip.disabled = true; });
+            }
             if (viewChart) {
                 viewChart.destroy();
                 viewChart = null;
@@ -515,7 +519,7 @@ export function mountCoinView(host, ref, hooks) {
                 now: now,
                 homeSpan: function () { return mode().span; },
                 band: function () { return refPrice(live.data); },
-                onView: function () { syncFollow(); wantPage(true); },
+                onView: function () { syncFollow(); readPage(true); },
                 armed: hooks && hooks.armed,
                 canMove: hooks && hooks.canMove,
                 onTradeTap: hooks && hooks.onTradeTap,
@@ -776,7 +780,7 @@ export function mountCoinView(host, ref, hooks) {
         if (live.stream) live.stream.sync();
         // The minute history rides the poll, which keeps running (slower) while the socket is up.
         if (live.mode === "ticks") wantHistory();
-        else wantPage();
+        else readPage();
         next(live.stream && live.stream.up() ? STREAM_POLL_MS : CHART_SLOW_POLL_MS);
     }
 
@@ -835,6 +839,7 @@ export function mountCoinView(host, ref, hooks) {
     function streamFrame(f) {
         var d = live.data;
         if (!streamWanted() || !d) return;
+        var late = finiteNumber(d.now_ms) && (!finiteNumber(f.now_ms) || f.now_ms < d.now_ms);
         if (finiteNumber(f.now_ms) && (!finiteNumber(d.now_ms) || f.now_ms > d.now_ms)) {
             live.offset = Math.max(live.offset, f.now_ms - Date.now());
             d.now_ms = f.now_ms;
@@ -847,15 +852,18 @@ export function mountCoinView(host, ref, hooks) {
         if (f.book && typeof f.book === "object" && (!d.book || f.book.at_ms >= d.book.at_ms)) d.book = f.book;
         live.okAt = Date.now();
         root.setAttribute("data-last", live.last == null ? "" : String(live.last));
-        if (typeof f.state === "string" && f.state !== d.state) {
-            d.state = f.state;
+        var state = f.last_tick_ms === d.last_tick_ms ? f.state : retainedState(d.now_ms, d.last_tick_ms, f.state);
+        if (!late && typeof state === "string" && state !== d.state) {
+            d.state = state;
             paintState(d);
         }
         if (live.drawQueued) return;
         live.drawQueued = true;
+        var gen = live.gen;
         var paint = function () {
+            if (token !== viewToken || gen !== live.gen || live.stopped) return;
             live.drawQueued = false;
-            if (token !== viewToken || !live.data) return;
+            if (!live.data || !pageVisible() || current !== "chart") return;
             drawChart(live.data);
             paintHero(live.data);
         };
@@ -935,15 +943,11 @@ export function mountCoinView(host, ref, hooks) {
         });
     }
 
-    /** Retry pending fills, but cross an empty day only on another explicit pan into history. */
-    function wantPage(moved) {
-        if (live.mode === "ticks" || !viewChart || !live.data || live.historyBusy || live.stopped) return;
-        if (Date.now() < live.pageDue || !pageVisible() || current !== "chart") return;
-        var width = mode().tf;
-        var oldest = live.candles.length ? live.candles[0][0] : Math.floor(now() / width) * width;
-        if (live.pageEmpty && (!moved || viewChart.follow || viewChart.view.from >= oldest)) return;
-        if (viewChart.view.from >= oldest && live.pageBefore == null) return;
-        var before = live.pageBefore == null ? oldest : live.pageBefore;
+    /** Issue only a due page for the current model, dropping replies after a reset. */
+    function readPage(moved) {
+        if (!pageVisible() || current !== "chart") return;
+        var m = mode();
+        var before = wantPage(live, viewChart, m.tf, now(), moved);
         if (!(before > 0)) return;
         var gen = live.gen;
         live.historyBusy = true;
@@ -951,17 +955,7 @@ export function mountCoinView(host, ref, hooks) {
             if (token !== viewToken || gen !== live.gen) return;
             live.historyBusy = false;
             if (res.cancelled) return;
-            if (!res.ok || !res.data || res.data.tf_ms !== width) {
-                live.pageDue = Date.now() + HISTORY_RETRY_MS;
-                return;
-            }
-            var bars = candleList(res.data.candles).filter(function (bar) { return bar[0] < before; });
-            live.pageEmpty = !res.data.pending && !bars.length;
-            live.pageBefore = res.data.pending ? before : live.pageEmpty ? before - mode().maxSpan : null;
-            live.pageDue = res.data.pending ? Date.now() + HISTORY_PENDING_MS : 0;
-            if (!bars.length) return;
-            live.candles = mergeCandles(bars, live.candles);
-            if (viewChart && live.data) drawChart(live.data);
+            if (receivePage(live, m, before, res) && viewChart && live.data) drawChart(live.data);
         });
     }
 
@@ -1051,16 +1045,20 @@ export function mountCoinView(host, ref, hooks) {
     return { root: root, area: area, live: live, follow: function () { follow.click(); } };
 }
 
-// The live sheet polls only while the page is visible.
-/** Run the Chart tab's view poll only while that tab is shown on a visible page. */
+/** Pause on another tab, discarding the model only when Telegram hides the whole page. */
 export function syncCoinView() {
     var live = viewLive;
     if (!live || live.stopped) return;
-    if (!pageVisible() || current !== "chart") {
+    if (!pageVisible()) {
         live.suspend();
         return;
     }
     if (live.stream) live.stream.sync();
+    if (current !== "chart") {
+        if (live.timer) clearTimeout(live.timer);
+        live.timer = null;
+        return;
+    }
     if (!live.timer && !live.inflight) live.poll();
 }
 

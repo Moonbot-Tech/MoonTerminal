@@ -1,10 +1,42 @@
 // TickChart's minute history drawn before the first print.
 //
 // Owns: nothing.
-// Exports: historyMethods (prototype methods), candleList, mergeCandles and seriesBounds.
+// Exports: historyMethods, candleList, mergeCandles, seriesBounds and candle paging.
 // Must not: read the host: the view feeds the candles in.
 
 import { finiteNumber } from "../core/format.js";
+import { HISTORY_PENDING_MS, HISTORY_RETRY_MS } from "./constants.js";
+
+/** A new timeframe starts without a cursor, an outstanding fill or a known cache floor. */
+export function candlePager() {
+    return { before: null, due: 0, empty: false, exhausted: false };
+}
+
+/** Retry the same pending window. Cross a completed empty day only on another explicit pan. */
+export function wantPage(live, chart, width, now, moved) {
+    var page = live.page;
+    if (!width || !chart || !live.data || live.historyBusy || live.stopped || page.exhausted || Date.now() < page.due) return null;
+    var oldest = live.candles.length ? live.candles[0][0] : Math.floor(now / width) * width;
+    if (page.empty && (!moved || chart.follow || chart.view.from >= oldest)) return null;
+    if (chart.view.from >= oldest && page.before == null) return null;
+    return page.before == null ? oldest : page.before;
+}
+
+/** A filled retry replaces provisional buckets only below the request's exclusive boundary. */
+export function receivePage(live, mode, before, res) {
+    var page = live.page;
+    if (!res.ok || !res.data || res.data.tf_ms !== mode.tf) {
+        page.due = Date.now() + HISTORY_RETRY_MS;
+        return false;
+    }
+    var bars = candleList(res.data.candles).filter(function (bar) { return bar[0] < before; });
+    page.empty = !res.data.pending && !bars.length;
+    page.before = res.data.pending ? before : page.empty ? before - mode.maxSpan : null;
+    page.due = res.data.pending ? Date.now() + HISTORY_PENDING_MS : 0;
+    page.exhausted = !res.data.pending && res.data.exhausted === true;
+    live.candles = mergeCandles(live.candles, bars);
+    return bars.length > 0;
+}
 
 // Candles as the wire sends them: [t_ms, open, high, low, close, volume].
 export function candleList(value) {

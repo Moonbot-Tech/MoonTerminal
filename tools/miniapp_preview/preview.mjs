@@ -5158,7 +5158,7 @@ async function liveInteractions(browser, html) {
 // The coin button: a tap or Enter opens the coin sheet with the frozen request body, while a tap
 // on the rest of the row still opens the row's own sheet.
 async function coinInteractions(browser, html) {
-    const failures = [];
+    const failures = await chartLifecycle(browser, html);
     const expect = (cond, what) => { if (!cond) failures.push(what); };
     const log = { errors: [], sent: [], assets: new Set() };
     const open = async (api) => {
@@ -5267,7 +5267,112 @@ async function coinInteractions(browser, html) {
     return failures;
 }
 
-// Pure functions of the page's own modules, imported and run in node.
+/** The same chart survives a tab detour, but a hidden page discards the model and clock. */
+async function chartLifecycle(browser, html) {
+    const errors = [];
+    const log = { errors: [], sent: [], assets: new Set() };
+    const feed = coinFeed({ stream: true });
+    let denied = false;
+    const pages = [];
+    const api = Object.assign(defaultApi(), coinApi((raw) => denied ? { status: 403, body: {} } : feed(raw)), {
+        "/api/coin/history": (raw) => {
+            const { before_ms: before } = JSON.parse(raw);
+            if (!before) return coinHistory()(raw);
+            pages.push(before);
+            const first = pages.length === 1;
+            return { body: { tf_ms: 300000, pending: first, exhausted: !first,
+                candles: [[before - 300000, 1, 3, 1, first ? 1 : 2, 5]] } };
+        }
+    });
+    const { page, context } = await openPage(browser, html, CHART_VIEWPORTS[0], "light", api, log, {
+        beforeGoto: (p) => p.addInitScript(() => {
+            window.WebSocket = class {
+                constructor() {
+                    window.socket = this;
+                    queueMicrotask(() => this.onopen());
+                }
+                send() { this.onmessage({ data: JSON.stringify({ t: "ready" }) }); }
+                close() {}
+            };
+        }),
+    });
+    try {
+        await page.waitForSelector("#app-nav:not([hidden])");
+        await openChartTab(page);
+        await page.evaluate(async () => {
+            window.coin = await import("/v/preview/js/chart/coin-view.js");
+            window.resizeCount = 0;
+            const add = window.addEventListener;
+            window.addEventListener = function (name, ...args) {
+                if (name === "resize") window.resizeCount++;
+                return add.call(this, name, ...args);
+            };
+            const { paintChart } = await import("/v/preview/js/tabs/chart/tab.js");
+            // Rebuilding an emptied section must reuse the window listener.
+            document.querySelector(".chart-screen").replaceChildren();
+            paintChart();
+            window.addEventListener = add;
+        });
+        if (await page.evaluate(() => window.resizeCount)) errors.push("chart remount added a resize handler");
+        await coinDrawn(page);
+        await page.click('.chart-screen [data-range="5m"]');
+        await page.waitForFunction(() => window.coin.viewLive.candles.length > 0);
+        await page.evaluate(() => window.coin.viewChart.zoomSpan(86400000, 0.5, true, null));
+        await page.waitForFunction(() => !window.coin.viewLive.historyBusy && window.coin.viewLive.candles.some((bar) => bar[4] === 1));
+        await page.waitForFunction((bucket) => window.coin.viewLive.candles.some((bar) => bar[0] === bucket && bar[4] === 2), pages[0] - 300000, { timeout: 6500 })
+            .catch(() => errors.push("retried page failed to replace its provisional close"));
+        await page.evaluate(() => {
+            const chart = window.coin.viewChart;
+            chart.canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: -100000 }));
+            window.beforeDetour = chart;
+        });
+        await page.waitForFunction(() => !window.coin.viewLive.historyBusy);
+        if (pages.length !== 2 || pages[0] !== pages[1]) errors.push("history requested past the exhausted page " + pages);
+        await nav(page, "deals");
+        await nav(page, "chart");
+        await coinDrawn(page);
+        if (!await page.evaluate(() => window.coin.viewChart === window.beforeDetour && !window.coin.viewChart.follow))
+            errors.push("tab switch discarded detached candle history");
+        if (!await page.evaluate(() => {
+            const live = window.coin.viewLive;
+            live.offset = 65000;
+            window.Telegram.WebApp.isActive = false;
+            window.coin.syncCoinView();
+            return !window.coin.viewChart && live.offset === 0 && live.candles.length === 0;
+        })) errors.push("suspension failed to clear the chart and its server clock");
+        await page.evaluate(() => {
+            window.Telegram.WebApp.isActive = true;
+            window.coin.syncCoinView();
+        });
+        await coinDrawn(page);
+        await page.click('.chart-screen [data-range="ticks"]');
+        await page.waitForFunction(() => window.coin.viewLive.stream?.up());
+        const state = await page.evaluate(() => {
+            const d = window.coin.viewLive.data;
+            const raf = window.requestAnimationFrame;
+            window.requestAnimationFrame = (fn) => { window.pendingPaint = fn; };
+            window.socket.onmessage({ data: JSON.stringify({ t: "ticks", state: "stale", ticks: [],
+                now_ms: d.now_ms - 1000, last_tick_ms: d.last_tick_ms - 60000 }) });
+            window.requestAnimationFrame = raf;
+            return d.state;
+        });
+        if (state !== "live") errors.push("late socket state reversed a newer live poll");
+        denied = true;
+        await page.evaluate(() => window.coin.viewLive.poll());
+        await page.waitForSelector("#coin-view .chart-state-title");
+        const deniedText = await page.innerText("#coin-view .chart-state");
+        await page.evaluate(() => window.pendingPaint());
+        if (await page.isVisible("#coin-view canvas")) errors.push("queued socket paint replaced the denial");
+        await page.evaluate(() => document.querySelector('.chart-screen [data-range="1m"]').click());
+        if (await page.isVisible(".chart-loading") || !await page.isVisible("#coin-view .chart-state") ||
+            await page.innerText("#coin-view .chart-state") !== deniedText) errors.push("timeframe selection lost the denial");
+    } finally {
+        await context.close();
+    }
+    return errors.concat(log.errors.filter((msg) => !msg.includes("status of 403")));
+}
+
+/** Exercise the page's merge, scale and layout functions directly in Node. */
 async function pureChecks() {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
@@ -5287,13 +5392,10 @@ async function pureChecks() {
     fns.mergeRing(tape, [[now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0, 3, 1, 0]], false, now0);
     expect(tape.ring.length === 5 && tape.last === now0, `repeats of held prints are dropped one for one, a third identical one stays: ${JSON.stringify(tape.ring)}`);
     const edge = { ring: [], last: null };
-    const batch = [];
-    for (const price of [10, 11, 12, 12]) {
-        batch.push([now0, price, 1, 0]);
-        mergeRing(edge, batch, false, now0);
-        mergeRing(edge, batch, false, now0);
-        expect(JSON.stringify(edge.ring) === JSON.stringify(batch), "three late arrivals must not multiply the first print");
-    }
+    const batch = [10, 11, 12, 12].map((price) => [now0, price, 1, 0]);
+    mergeRing(edge, batch, false, now0);
+    mergeRing(edge, [[now0 - 1, 9, 1, 0]], true, now0);
+    expect(JSON.stringify(edge.ring) === JSON.stringify(batch), "a truncated older snapshot must not erase the cursor millisecond");
     const book = { at_ms: now0 };
     edge.offset = 15;
     edge.data = { now_ms: now0, last_tick_ms: now0, book, mark_price: 12, state: "live", price_decimals: 2 };
@@ -5306,6 +5408,13 @@ async function pureChecks() {
     const emptyBook = { now_ms: now0 + 50, last_tick_ms: now0, book: null };
     mergeSnapshot(edge, emptyBook, now0 + 35);
     expect(emptyBook.book === book, "a null poll book cannot erase socket depth");
+    // A recorder behind the ring cannot replace its newer trade. Its sample can age that trade.
+    for (const [age, state] of [[5000, "live"], [5100, "stale"]]) {
+        const fallback = { now_ms: now0 + age, last_tick_ms: now0 - 1000, state: "stale", mark_price: 8 };
+        mergeSnapshot(edge, fallback, now0 + age);
+        expect(fallback.state === state && fallback.last_tick_ms === now0 && fallback.mark_price === 12,
+            `recorder fallback must retain the print but report ${state} after ${age} ms`);
+    }
     const candles = mergeCandles([[0, 1], [60000, 2]], [[60000, 3], [120000, 4]]);
     expect(JSON.stringify(candles) === "[[0,1],[60000,3],[120000,4]]", "poll replaces overlap and retains the older page");
     const chart = Object.assign({}, viewMethods, {

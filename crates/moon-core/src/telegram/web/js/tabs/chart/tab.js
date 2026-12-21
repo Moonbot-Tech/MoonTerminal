@@ -308,6 +308,8 @@ export const CHART_TAB = { paint: paintChart, load: showChartTab, left: disarmTr
  */
 export function initChartTab(settings) {
     openSettings = settings;
+    // The window outlives each individual mounting of the chart section.
+    window.addEventListener("resize", function () { placeChartRows(); });
     setMarketOpener(openChartMarket);
     setOrderView({
         paintBusy: paintTradeBusy,
@@ -346,14 +348,13 @@ function clearSideRows() {
     chartRows = null;
 }
 
-/** Follow the viewport even when Telegram switches fullscreen without changing the market. */
+/** Rebind only the element observer when the chart section is rebuilt. */
 function watchChartRoom(host) {
     if (typeof ResizeObserver === "function") {
         if (chartRoomWatch) chartRoomWatch.disconnect();
         chartRoomWatch = new ResizeObserver(function () { placeChartRows(); });
         chartRoomWatch.observe(host);
     }
-    window.addEventListener("resize", function () { placeChartRows(); });
 }
 
 /** Move the same controls on rotation. Never remount the canvas or restart its feed. */

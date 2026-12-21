@@ -272,6 +272,8 @@ pub struct CoinHistoryDto {
     /// The venue is still being asked for minutes the answer lacks: ask again shortly rather than
     /// at the next regular refresh.
     pub pending: bool,
+    /// The page reaches the cache retention floor. A pending fill can still complete this page.
+    pub exhausted: bool,
 }
 
 /// One liquidation print on the chart.

@@ -247,7 +247,7 @@ fn read_history(
     )
 }
 
-/// One answer: the series `read` composes and whether a venue fill is out for it.
+/// One answer: the series, any pending fill, and whether an older page can still be filled.
 ///
 /// A window is asked only while none is in flight, so a failing venue costs [`kline_fill`]'s own
 /// bounded retries ([`kline_fill::MAX_ATTEMPTS`], [`kline_fill::RETRY_AFTER`] apart) and never one
@@ -262,14 +262,13 @@ fn compose(
 ) -> CoinHistoryDto {
     let before = top_up.is_some_and(|top_up| top_up.fetching());
     let candles = read();
+    let step = i64::from(page.kind) * HISTORY_TF_MS;
+    let floor = candles::keep_from(page.kind, page.now)
+        .div_euclid(step)
+        .saturating_add(1)
+        .saturating_mul(step);
     let after = top_up.is_some_and(|top_up| {
         if !before {
-            let step = i64::from(page.kind) * HISTORY_TF_MS;
-            let floor = candles::keep_from(page.kind, page.now);
-            let floor = floor
-                .div_euclid(step)
-                .saturating_add(1)
-                .saturating_mul(step);
             if let Some(window) = missing_head(&candles, page, floor) {
                 let bars = ((window.to_ms - window.from_ms) / step).max(0) as u64;
                 if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
@@ -284,6 +283,7 @@ fn compose(
         tf_ms: page.width,
         candles,
         pending: before || after,
+        exhausted: page.from <= floor,
     }
 }
 

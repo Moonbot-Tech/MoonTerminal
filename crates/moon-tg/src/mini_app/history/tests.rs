@@ -38,6 +38,8 @@ fn older_pages_are_aligned_exclusive_and_keep_real_time_retention() {
         let old = history_window(NOW, Some((tf, FROM - 40 * 86_400_000)));
         let answer = compose(Some(&venue), Vec::new, old);
         assert_eq!(answer.now_ms, NOW);
+        assert!(answer.exhausted);
+        assert!(!compose(None, Vec::new, page).exhausted);
         assert!(venue.asked.borrow().is_empty());
     }
 }

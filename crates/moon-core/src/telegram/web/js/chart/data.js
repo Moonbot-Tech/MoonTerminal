@@ -1,7 +1,7 @@
 // Chart data merging: the print list and the ring of live prints.
 //
 // Owns: nothing: pure functions over the caller's state.
-// Exports: tickList, mergeRing, mergeSnapshot.
+// Exports: tickList, mergeRing, mergeSnapshot, retainedState.
 // Must not: touch the DOM.
 
 import { finiteNumber } from "../core/format.js";
@@ -19,6 +19,12 @@ export function tickList(value) {
     return out;
 }
 
+/** Match charts::live_state when the freshest sample and freshest print came from different feeds. */
+export function retainedState(now, last, fallback) {
+    if (!finiteNumber(now) || !finiteNumber(last)) return fallback;
+    return now - last > 5000 ? "stale" : "live";
+}
+
 /** Preserve newer push fields while still admitting the poll's orders, deals and own cursor. */
 export function mergeSnapshot(live, d, receivedAt) {
     var held = live.data;
@@ -32,7 +38,7 @@ export function mergeSnapshot(live, d, receivedAt) {
     if (late || olderPrint || (live.stream && live.stream.up() && held && held.last_tick_ms != null && d.last_tick_ms == null)) {
         d.mark_price = held.mark_price;
         d.last_tick_ms = held.last_tick_ms;
-        d.state = held.state;
+        d.state = late ? held.state : retainedState(d.now_ms, d.last_tick_ms, held.state);
         // Grid precision belongs to the polled market metadata, never to a push frame.
         if (!finiteNumber(d.price_decimals)) d.price_decimals = held.price_decimals;
         // Never let an older whole-window reply clear the newer tape.
