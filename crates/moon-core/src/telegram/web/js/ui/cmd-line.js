@@ -8,7 +8,7 @@ import { observesHeader, syncHeaderHeight } from "./header.js";
 
 /** Count visible time separately and discard window feedback once it is too old to help. */
 function statusLine(id, maxAge) {
-    var expires = null;
+    var revealBy = null;
     var node = document.getElementById(id);
     var timer = null;
     var visibility = typeof ResizeObserver === "function" ? new ResizeObserver(syncExpiry) : null;
@@ -18,6 +18,11 @@ function statusLine(id, maxAge) {
             clearTimeout(timer);
             timer = !visibility && node.textContent ? setTimeout(syncExpiry, 500) : null;
         } else if (timer === null || !visibility) {
+            // Age limits admission only. A fresh reveal gets its full four seconds.
+            if (revealBy !== null && Date.now() >= revealBy) {
+                show("");
+                return;
+            }
             timer = setTimeout(function () {
                 if (!node.getClientRects().length) syncExpiry();
                 else show("");
@@ -27,9 +32,8 @@ function statusLine(id, maxAge) {
     /** Replace any deferred message and observe only while there is feedback to show. */
     function show(text) {
         clearTimeout(timer);
-        clearTimeout(expires);
         timer = null;
-        if (text && maxAge) expires = setTimeout(function () { show(""); }, maxAge);
+        revealBy = text && maxAge ? Date.now() + maxAge : null;
         node.textContent = text || "";
         if (!observesHeader) syncHeaderHeight();
         if (visibility) {

@@ -7,6 +7,9 @@
 import { finiteNumber } from "../core/format.js";
 import { HISTORY_PENDING_MS, HISTORY_RETRY_MS } from "./constants.js";
 
+// Bound background attempts while leaving an explicit recovery path for outages.
+const PAGE_FAILURE_LIMIT = 3;
+
 /** A new timeframe starts without a cursor, an outstanding fill or a known cache floor. */
 export function candlePager() {
     return { before: null, due: 0, failures: 0, empty: false, exhausted: false };
@@ -17,7 +20,7 @@ export function wantPage(live, chart, width, now, moved) {
     var page = live.page;
     if (!width || !chart || !live.data || live.historyBusy || live.stopped || page.exhausted || Date.now() < page.due) return null;
     var oldest = live.candles.length ? live.candles[0][0] : Math.floor(now / width) * width;
-    if (page.failures && chart.follow) return null;
+    if (page.failures && (chart.follow || (page.failures >= PAGE_FAILURE_LIMIT && !moved))) return null;
     if (page.empty && (!moved || chart.follow || chart.view.from >= oldest)) return null;
     if (chart.view.from >= oldest && page.before == null) return null;
     return page.before == null ? oldest : page.before;
@@ -28,7 +31,9 @@ export function receivePage(live, mode, before, res) {
     var page = live.page;
     if (!res.ok || !res.data || res.data.tf_ms !== mode.tf) {
         page.failures += 1;
-        page.exhausted = res.status === 401 || res.status === 403 || page.failures >= 3;
+        // A server or transport outage can recover on a later pan, without a mode switch.
+        page.exhausted = res.status === 401 || res.status === 403 ||
+            (page.failures >= PAGE_FAILURE_LIMIT && res.status >= 400 && res.status < 500);
         page.due = Date.now() + HISTORY_RETRY_MS;
         return false;
     }
