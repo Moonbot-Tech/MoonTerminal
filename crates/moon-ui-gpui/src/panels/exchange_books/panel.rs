@@ -97,10 +97,11 @@ impl ExchangeBooksPanel {
         view::switch(&self.kind, self.width, cx)
     }
 
-    /// Reconcile subscriptions on catalog and membership wakes even while hidden. A quiet
-    /// timer tick only ages feedback and samples visible depth, including its freshness.
+    /// Reconcile subscriptions even while hidden. A visible book also follows any chart
+    /// movement that the GPU presented without redrawing the dock.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
+        let moved = visible && self.sync_plot(cx);
         let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
         let backend = self.backend.clone();
@@ -154,7 +155,7 @@ impl ExchangeBooksPanel {
         if reset_axis {
             self.stop_tracking(cx);
         }
-        if notify || (reset_axis && visible) {
+        if moved || notify || (reset_axis && visible) {
             cx.notify();
         }
     }

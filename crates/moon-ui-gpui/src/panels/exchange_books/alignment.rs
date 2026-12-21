@@ -63,61 +63,62 @@ impl Band {
 }
 
 impl ExchangeBooksPanel {
-    /// GPUI runs these callbacks before preparing the next GPU frame. Only a changed
-    /// vertical scale or position bypasses the ordinary quarter-second market gate.
+    /// Read the prepared axis once after layout. A changed band triggers another render,
+    /// while an idle plot must never request the next frame from its own callback.
     pub(super) fn track_plot(&mut self, window: &Window, cx: &Context<Self>) {
         if self.tracking || self.dock.is_none() {
             return;
         }
         self.tracking = true;
         let panel = cx.weak_entity();
-        window.on_next_frame(move |window, cx| {
+        window.on_next_frame(move |_, cx| {
             let _ = panel.update(cx, |this, cx| {
                 this.tracking = false;
-                if this.dock.is_none() || this.gate.defer_if_inactive() {
-                    return;
-                }
-                let charts = this
-                    .backend
-                    .read(cx)
-                    .preset_charts
-                    .get(&this.group)
-                    .and_then(|p| p.upgrade());
-                let band = charts.as_ref().and_then(|charts| {
-                    if this.model.columns.is_empty() {
-                        return None;
-                    }
-                    let instrument = this.model.instrument.as_ref()?;
-                    let (slot, scale, axis) =
-                        charts
-                            .read(cx)
-                            .book_axis(instrument.chart.core, &instrument.market, cx)?;
-                    Band::beside(slot, this.scroll.bounds(), axis, scale, cx)
-                });
-                if band != this.band
-                    && let Some(charts) = &charts
-                {
-                    charts.update(cx, |chart, cx| {
-                        chart.align_book(band.map(|b| [-b.top, -b.bottom]), cx)
-                    });
-                }
-                if this.band != band {
-                    this.band = band;
+                if !this.gate.defer_if_inactive() && this.sync_plot(cx) {
                     this.poll(cx);
                     cx.notify();
-                }
-                if this.model.instrument.is_some()
-                    && !this.model.columns.is_empty()
-                    && charts.is_some()
-                {
-                    this.track_plot(window, cx);
                 }
             });
         });
     }
 
-    /// A closed, parked or hidden book cannot reserve space in another panel.
-    pub(super) fn stop_tracking(&mut self, cx: &mut Context<Self>) {
+    /// Retained GPU frames can move the axis without redrawing this panel. The existing
+    /// market timer also samples it so an isolated pan or zoom cannot leave a stale scale.
+    pub(super) fn sync_plot(&mut self, cx: &mut App) -> bool {
+        if self.dock.is_none() {
+            return false;
+        }
+        let charts = self
+            .backend
+            .read(cx)
+            .preset_charts
+            .get(&self.group)
+            .and_then(|p| p.upgrade());
+        let band = charts.as_ref().and_then(|charts| {
+            if self.model.columns.is_empty() {
+                return None;
+            }
+            let instrument = self.model.instrument.as_ref()?;
+            let (slot, scale, axis) =
+                charts
+                    .read(cx)
+                    .book_axis(instrument.chart.core, &instrument.market, cx)?;
+            Band::beside(slot, self.scroll.bounds(), axis, scale, cx)
+        });
+        if self.band == band {
+            return false;
+        }
+        self.band = band;
+        if let Some(charts) = charts {
+            charts.update(cx, |chart, cx| {
+                chart.align_book(band.map(|b| [-b.top, -b.bottom]), cx)
+            });
+        }
+        true
+    }
+
+    /// A closed, parked or released book cannot reserve space in another panel.
+    pub(super) fn stop_tracking(&mut self, cx: &mut App) {
         if self.band.take().is_some()
             && let Some(charts) = self
                 .backend

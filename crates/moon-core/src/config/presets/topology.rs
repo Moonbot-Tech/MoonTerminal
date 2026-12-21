@@ -38,9 +38,9 @@ pub enum PresetNode {
     },
 }
 
-/// Each side consumes a fraction of the window's width or height.
+/// Each side consumes a fraction of the window's width or height. Additive display
+/// options are optional across versions, while individual nodes remain strict.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PresetTopology {
     /// One ExchangeBooks per dock, including when it lives in a named tab strip.
     #[serde(default, skip_serializing_if = "Option::is_none")]

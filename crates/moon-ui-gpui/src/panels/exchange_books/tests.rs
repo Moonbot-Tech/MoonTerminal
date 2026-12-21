@@ -200,7 +200,7 @@ fn levels(index: usize, grid: Grid) -> Vec<super::grid::GridRow> {
         })
         .collect();
     let tick = if coarse { 2.0 * grid.tick } else { grid.tick };
-    grid::align(&levels, tick, grid.tick, grid.rows(), Some(1.0))
+    grid::align(&levels, tick, grid.tick, grid.step, grid.rows(), Some(1.0))
 }
 
 /// Use the production column selection and price alignment with no backend or trading session.
@@ -918,6 +918,55 @@ fn check_wide_price(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
 }
 
+/// The panel may be destroyed without a dock removal event during a layout replacement.
+#[test]
+fn exchange_books_release_clears_the_chart_reservation() {
+    let release = include_str!("../exchange_books.rs")
+        .split_once("cx.on_release(").expect("panel release").1
+        .split_once(".detach()").expect("release subscription").0;
+    assert!(release.contains("this.stop_tracking(cx)"));
+    let cleanup = include_str!("alignment.rs").split_once("fn stop_tracking(").expect("cleanup").1;
+    assert!(cleanup.contains("align_book(None, cx)"));
+}
+
+/// GPUI requests a new frame for every queued callback, even on an idle market.
+#[test]
+fn exchange_books_plot_callback_does_not_schedule_itself() {
+    let callback = include_str!("alignment.rs")
+        .split_once("window.on_next_frame(").expect("deferred plot sample").1
+        .split_once("fn stop_tracking(").expect("end of sample").0;
+    assert!(!callback.contains(".track_plot("));
+    assert!(!callback.contains(".on_next_frame("));
+}
+
+/// The local canvas, the rail and the price actually clicked must agree at geometry zoom.
+fn check_scaled_depth(cx: &mut TestAppContext) {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.)
+                    .with_ui_scale(1.25),
+                app,
+            )
+        });
+        let mut probe = Probe::with_books(BooksViewModel::routed_fixture(14));
+        probe.books.depth_theme = Some(Default::default());
+        let painted = probe.books.columns[0].depth.painted_axis.clone();
+        let pressed = probe.pressed.clone();
+        let window = cx.open_window(size(px(540.), px(570.)), |_, _| probe);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        draw(visual);
+        let plot = bounds(visual, "books-depth-2");
+        let axis = painted.get().expect("painted depth");
+        for (price, name) in [(622, "books-price-622"), (638, "books-price-638")] {
+            let y = plot.top() + px(axis.row(price as f32, 0.));
+            let rail = bounds(visual, name).center().y;
+            assert!((y - rail).abs() <= px(1.), "{price}: {y:?} vs {rail:?}");
+            visual.simulate_click(point(plot.center().x, y), Modifiers::default());
+            assert_eq!(pressed.take(), Some((2, price)));
+        }
+        visual.update(|window, _| window.remove_window());
+}
+
 /// Offset device coordinates, fractional content zoom, panning and a coarsened grid.
 #[test]
 fn exchange_books_track_chart_pixels_and_clicks() {
@@ -989,6 +1038,7 @@ fn exchange_books_track_chart_pixels_and_clicks() {
             assert_eq!(pressed.take(), Some((2, 633)));
             visual.update(|window, _| window.remove_window());
         }
+        check_scaled_depth(&mut cx);
         cx.quit();
     });
 }

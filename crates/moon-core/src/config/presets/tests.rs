@@ -128,6 +128,65 @@ fn dock_panel_options_survive_filtering_and_import() {
     assert_eq!(restored.center, panel);
 }
 
+/// A future display option must not make an otherwise supported layout unreadable.
+#[test]
+fn legacy_dock_accepts_additive_topology_fields() {
+    let file = json!({
+        "format": 1, "id": "user.a", "name": {"text": "Setup"}, "mode": "manual",
+        "sections": {"manual_dock": {
+            "center": {"kind": "panel", "name": "ExchangeBooks"}, "future_option": true
+        }}
+    });
+    let preset = parse_preset(&file.to_string()).expect("compatible topology");
+    let restored = parse_preset(&to_json(&preset)).expect("round trip");
+    assert_eq!(restored.sections["manual_dock"]["future_option"], true);
+}
+
+/// An old user definition has the same initial style as a new default panel.
+#[test]
+fn legacy_dock_only_marks_an_explicit_style_change_as_edited() {
+    let dock = json!({"center": {"kind": "panel", "name": "ExchangeBooks"}});
+    let mut sections = Sections::from([("manual_dock".into(), dock)]);
+    let preset = user::snapshot("Setup", PresetMode::Manual, sections.clone()).expect("preset");
+    let id = preset.id.clone();
+    let mut state = PresetState::default();
+    state.users.push(preset);
+    for (style, edited) in [("ladder", false), ("bars", true)] {
+        sections.get_mut("manual_dock").expect("dock")["exchange_books"] = json!(style);
+        state.remember("A", &id, sections.clone());
+        assert_eq!(state.is_edited("A", &id, |_| Sections::new()), edited);
+    }
+    let reset = state.reset("A", &id, |_| Sections::new());
+    assert_eq!(reset["manual_dock"]["exchange_books"], "ladder");
+}
+
+/// The new default belongs to the destination even if its remembered tabs were rearranged.
+#[test]
+fn legacy_dock_inherits_the_destination_style_until_the_user_picks_one() {
+    let mut state = PresetState::default();
+    let id = PresetId::builtin("style_moonbot");
+    let factory = |_: &PresetId| {
+        Sections::from([("manual_dock".into(), json!({
+            "center": {"kind": "panel", "name": "ExchangeBooks"}, "exchange_books": "bars"
+        }))])
+    };
+    let center = json!({"kind": "tabs", "panels": ["Orders", "ExchangeBooks"]});
+    let mut dock = json!({"center": center});
+    let remember = |state: &mut PresetState, dock| {
+        state.remember("A", &id, Sections::from([("manual_dock".into(), dock)]));
+    };
+    remember(&mut state, dock.clone());
+    let plan = state.switch_plan("A", PresetMode::Manual, &id, Sections::new(), factory);
+    assert_eq!(plan.apply["manual_dock"]["center"], center);
+    assert_eq!(plan.apply["manual_dock"]["exchange_books"], "bars");
+    assert_eq!(state.resolved("A", &id, factory), plan.apply);
+    dock["exchange_books"] = json!("ladder");
+    remember(&mut state, dock);
+    assert_eq!(state.resolved("A", &id, factory)["manual_dock"]["exchange_books"], "ladder");
+    remember(&mut state, json!({"center": {"kind": "empty"}}));
+    assert!(state.resolved("A", &id, factory)["manual_dock"].get("exchange_books").is_none());
+}
+
 /// Impossible sizes and dangling active tabs must fail before either dock is applied.
 #[test]
 fn dock_rejects_invalid_height_split_and_active_tab() {
