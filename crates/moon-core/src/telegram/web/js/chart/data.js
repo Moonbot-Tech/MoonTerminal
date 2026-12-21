@@ -5,7 +5,7 @@
 // Must not: touch the DOM.
 
 import { finiteNumber } from "../core/format.js";
-import { LIVE_KEEP_MS, LIVE_RING } from "./constants.js";
+import { LIVE_KEEP_MS, LIVE_RING, LIVE_STALE_MS } from "./constants.js";
 
 // Prints as the wire sends them: [t_ms, price, qty, side] with side 1 a buy.
 export function tickList(value) {
@@ -22,7 +22,7 @@ export function tickList(value) {
 /** Match charts::live_state when the freshest sample and freshest print came from different feeds. */
 export function retainedState(now, last, fallback) {
     if (!finiteNumber(now) || !finiteNumber(last)) return fallback;
-    return now - last > 5000 ? "stale" : "live";
+    return now - last > LIVE_STALE_MS ? "stale" : "live";
 }
 
 /** Preserve newer push fields while still admitting the poll's orders, deals and own cursor. */

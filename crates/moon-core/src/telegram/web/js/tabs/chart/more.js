@@ -3,6 +3,7 @@
 // Owns: the More sheet. Exports: openChartMore.
 // Must not: infer trade permissions or manage fullscreen requests.
 
+import { viewLive } from "../../chart/coin-view.js";
 import { el } from "../../core/dom.js";
 import { tr } from "../../core/i18n.js";
 import { modeChoices, paintScaleButton } from "../../trade/bar.js";
@@ -42,10 +43,12 @@ export function openChartMore(settings) {
             body.appendChild(modeChoices(false));
             item("scale", tr("mini_chart_scale"), scaleText(scaleOf(tabKey(t))), function () { openScaleMenu(paintScaleButton); });
         }
-        if (t) {
+        if (t && viewLive && !viewLive.stopped) {
             var count = new Set(Array.from(document.querySelectorAll(".coin-drawer [data-core]"), function (row) { return row.dataset.core; })).size;
             item("cores", tr("mini_coin_here"), count || "", function () { toggleChartDrawer("cores"); });
             item("positions", tr("mini_chart_positions"), "", function () { toggleChartDrawer("positions"); });
+        }
+        if (t) {
             item("layers", tr("mini_chart_layers"), "", function () { selectTab("settings"); settings("chart"); });
         }
         item("settings", tr("mini_tab_settings"), "", function () { selectTab("settings"); settings(null); });

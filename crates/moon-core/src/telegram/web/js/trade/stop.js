@@ -159,8 +159,11 @@ export function openStopEditor(repaint) {
         /** Reuse the range's decimal rounding, limits and preference handlers for each step. */
         function step(delta) {
             return button("preset-chip", delta < 0 ? "−" : "+", function () {
+                var before = fine.value;
                 if (delta < 0) fine.stepDown();
                 else fine.stepUp();
+                // A preset can exceed the slider maximum. A no-op must leave it selected.
+                if (fine.value === before) return;
                 fine.dispatchEvent(new Event("input"));
                 fine.dispatchEvent(new Event("change"));
             });

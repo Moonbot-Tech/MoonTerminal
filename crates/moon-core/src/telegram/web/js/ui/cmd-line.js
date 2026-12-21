@@ -6,8 +6,9 @@
 
 import { observesHeader, syncHeaderHeight } from "./header.js";
 
-/** Keep live regions mounted. A notice hidden by a trade gets its full time once visible. */
-function statusLine(id) {
+/** Count visible time separately and discard window feedback once it is too old to help. */
+function statusLine(id, maxAge) {
+    var expires = null;
     var node = document.getElementById(id);
     var timer = null;
     var visibility = typeof ResizeObserver === "function" ? new ResizeObserver(syncExpiry) : null;
@@ -26,7 +27,9 @@ function statusLine(id) {
     /** Replace any deferred message and observe only while there is feedback to show. */
     function show(text) {
         clearTimeout(timer);
+        clearTimeout(expires);
         timer = null;
+        if (text && maxAge) expires = setTimeout(function () { show(""); }, maxAge);
         node.textContent = text || "";
         if (!observesHeader) syncHeaderHeight();
         if (visibility) {
@@ -42,4 +45,4 @@ function statusLine(id) {
 export const showCmdLine = statusLine("cmd-status");
 
 /** Window feedback can arrive after the user has moved on to another action. */
-export const showScreenStatus = statusLine("fullscreen-status");
+export const showScreenStatus = statusLine("fullscreen-status", 10000);

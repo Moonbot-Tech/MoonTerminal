@@ -96,13 +96,13 @@ function openPresets() {
     });
 }
 
-/** Only spot sensor mode buys directly by the indicated number of taps. */
+/** A spot mouse click in cursor mode uses the same tap count as the sensor shortcut. */
 function modeButton(m) {
     var chip = button("bar-chip mode-chip on", "", openModeMenu);
     chip.setAttribute("data-trade", "mode");
     chip.setAttribute("aria-label", tr("mini_chart_mode") + " · " + tr(chartView.cursor ? "mini_chart_mode_cursor" : "mini_chart_mode_sensor"));
     chip.appendChild(chartIcon(chartView.cursor ? "cursor" : "sensor"));
-    if (m && !m.futures && !chartView.cursor) chip.appendChild(el("small", "", chartView.spotSingle ? "1×" : "2×"));
+    if (m && !m.futures) chip.appendChild(el("small", "", chartView.spotSingle ? "1×" : "2×"));
     return chip;
 }
 
@@ -123,8 +123,9 @@ export function paintTradePanel() {
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     var groups = presetGroups(paintTradePanel);
     bar.appendChild(barFrame("sizes")).appendChild(groups.sizes);
-    if (m && m.futures) {
-        var lev = button("bar-chip lev-chip", "x" + (finiteNumber(m.leverage) ? shortNumber(m.leverage) : "—"), openLeverage);
+    if (m ? m.futures : t.f) {
+        var lev = button("bar-chip lev-chip", "x" + (m && finiteNumber(m.leverage) ? shortNumber(m.leverage) : "—"), openLeverage);
+        lev.disabled = !m;
         lev.setAttribute("aria-label", tr("mini_trade_lev"));
         lev.setAttribute("data-trade", "leverage");
         bar.appendChild(barFrame("leverage")).appendChild(lev);
@@ -201,7 +202,7 @@ function fitTradeBar() {
         return bar.scrollWidth <= bar.clientWidth + 1;
     }
     // Phone widths reserve one chosen chip per group. Landscape fills sizes before takes.
-    var narrow = bar.clientWidth < 400;
+    var narrow = bar.clientWidth < 400 || compactRail();
     var max = narrow ? 1 : 6;
     for (var n = max * 2; n >= 2; n--) {
         var count = [Math.min(max, n - 1), Math.max(1, n - max)];
@@ -220,6 +221,13 @@ function fitTradeBar() {
 // Even at a constant width, changing only the window height can grow the Auto font.
 let tradeBarWidth = 0;
 let tradeBarScale = 0;
+let tradeBarCompact = false;
+
+/** The paired hold buttons mark the short layout even when the toolbar is wide. */
+function compactRail() {
+    var actions = tradePanelBox.parentNode.querySelector(".trade-actions");
+    return actions && getComputedStyle(actions).display === "grid";
+}
 
 let tradeBarWatch = null;
 
@@ -234,7 +242,9 @@ export function watchTradeBar(box) {
             return;
         }
         var scale = uiPx(1);
-        if (w === tradeBarWidth && scale === tradeBarScale) return;
+        var compact = compactRail();
+        if (w === tradeBarWidth && scale === tradeBarScale && compact === tradeBarCompact) return;
+        tradeBarCompact = compact;
         tradeBarWidth = w;
         tradeBarScale = scale;
         fitTradeBar();
@@ -243,6 +253,7 @@ export function watchTradeBar(box) {
         if (tradeBarWatch) tradeBarWatch.disconnect();
         tradeBarWatch = new ResizeObserver(refit);
         tradeBarWatch.observe(box);
+        tradeBarWatch.observe(box.parentNode);
     } else {
         window.addEventListener("resize", refit);
         if (webapp && webapp.onEvent) webapp.onEvent("viewportChanged", refit);
