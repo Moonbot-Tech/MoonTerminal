@@ -202,7 +202,7 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// A switched book in a split survives Save As and decoding for a different group.
+/// A switched book survives Save As and decoding for a different group regardless of its slot.
 #[gpui::test]
 fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext;
@@ -212,11 +212,30 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         BookKind,
         presets::{PresetTopology, parse_preset, to_json, user},
     };
+
+    /// Follow the panel identity through splits and tab strips as the preset evolves.
+    fn find_books(node: &mut moon_ui::PanelState) -> Option<&mut moon_ui::PanelState> {
+        if node.panel_name == "ExchangeBooks" {
+            return Some(node);
+        }
+        node.children.iter_mut().find_map(find_books)
+    }
+
     let mut dump = moonbot_dock(cx);
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
-    let books = &mut dump.center.children[1].children[0].children[1];
-    assert_eq!(books.panel_name, "ExchangeBooks");
+    let books = find_books(&mut dump.center)
+        .or_else(|| {
+            [
+                &mut dump.left_dock,
+                &mut dump.right_dock,
+                &mut dump.bottom_dock,
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|side| find_books(&mut side.panel))
+        })
+        .expect("Moonbot preset must contain ExchangeBooks");
     let style = cx.new(|_| BookKind::Bars);
     cx.update(|app| ExchangeBooksPanel::select_kind(&style, BookKind::Ladder, app));
     *books = ExchangeBooksPanel::saved_state("GROUP_A", cx.update(|app| *style.read(app)));
