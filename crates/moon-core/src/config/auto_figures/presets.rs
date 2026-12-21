@@ -20,8 +20,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AutoFigureRow, CaptionShow, DetectorParams, ExtremePeriod, ExtremeWhich, FormationParams,
-    LineCaption, LineStyle, PeriodExtremeParams, PeriodLevelParams, ProfilePeriod,
+    AutoFigureRow, BrokenPolicy, CaptionShow, DetectorParams, ExtremePeriod, ExtremeWhich,
+    FormationParams, LineCaption, LineStyle, PeriodExtremeParams, PeriodLevelParams, ProfilePeriod,
     RoundLevelsParams, RowDetector, SqueezeParams, SwingParams, TfId, TfSource, ToleranceUnit,
     TrendParams, VolumeProfileParams,
 };
@@ -498,6 +498,46 @@ impl AutoFigurePreset {
 /// Construct the shipped rows of a chart kind in their preset order.
 pub(super) fn shipped_rows(presets: &[AutoFigurePreset]) -> Vec<AutoFigureRow> {
     presets.iter().copied().map(AutoFigurePreset::row).collect()
+}
+
+/// Lookback of the grid's levels and trend lines, in bars of whatever timeframe a cell shows.
+///
+/// One number for four timeframes, so it is bounded by the coarsest: four-hour bars come from the
+/// 5-minute cache, which holds 15 days of them, and a row counts as complete at 90 % of its bars.
+/// On fifteen minutes it is 22 hours, inside the ring a new installation starts with.
+const LEVEL_GRID_LOOKBACK: u32 = 90;
+
+/// The Screener's Levels grid as shipped.
+///
+/// The two pivot rows follow the cell's timeframe and measure their tolerance in ATR, so one set
+/// serves a five-minute cell and a four-hour one. A lone spike counts as a level here and nowhere
+/// else by default: the grid is read for the next price that may matter, and a price the market was
+/// thrown back from once is one. Lines are kept nearest first, so such a level is not outranked by
+/// an older one farther away. A line price has closed beyond is gone at once: the grid is about the
+/// next price to be met, and a broken line a coin happens to stand on is not one.
+pub(super) fn level_grid_rows() -> Vec<AutoFigureRow> {
+    let levels = AutoFigureRow {
+        tf: TfSource::Auto,
+        caption: LineCaption {
+            show: CaptionShow::OnHover,
+            ..LineCaption::default()
+        },
+        ..AutoFigureRow::new(DetectorParams::Swing(SwingParams {
+            lookback_bars: LEVEL_GRID_LOOKBACK,
+            tolerance_unit: ToleranceUnit::Atr,
+            keep_spikes: true,
+            broken: BrokenPolicy::Remove,
+            ..SwingParams::default()
+        }))
+    };
+    let mut trends = AutoFigurePreset::TrendLines.row();
+    trends.detector = RowDetector::Known(DetectorParams::Trend(TrendParams {
+        lookback_bars: LEVEL_GRID_LOOKBACK,
+        tolerance_unit: ToleranceUnit::Atr,
+        broken: BrokenPolicy::Remove,
+        ..TrendParams::default()
+    }));
+    vec![levels, trends, AutoFigurePreset::Extremes24h.row()]
 }
 
 /// A palette colour as the `0xRRGGBB` a [`LabelColor::Fixed`] holds.

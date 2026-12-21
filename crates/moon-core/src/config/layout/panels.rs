@@ -169,6 +169,37 @@ pub struct ScreenerSelection {
     pub approach: String,
 }
 
+/// The Screener's Levels tab: what its grid shows and how.
+///
+/// The words are OPAQUE stable keys owned by the tab in `moon-ui-gpui`, which reads one it does not
+/// have as "not chosen". `None` everywhere is the tab as shipped, and a field of the wrong type
+/// costs only itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenerLevels {
+    /// The one exchange shown, as `trade_sounds::exchange_key` spells it; `None` for all. One that
+    /// is not connected now stays chosen.
+    #[serde(deserialize_with = "de_lenient")]
+    pub exchange: Option<String>,
+    #[serde(deserialize_with = "de_lenient")]
+    pub timeframe: Option<String>,
+    #[serde(deserialize_with = "de_lenient")]
+    pub sort: Option<String>,
+    /// The least 24-hour turnover, USD.
+    #[serde(deserialize_with = "de_lenient")]
+    pub min_volume: Option<f64>,
+    /// Columns by rows, as the tab spells it.
+    #[serde(deserialize_with = "de_lenient")]
+    pub grid: Option<String>,
+    /// Whether a cell draws turnover bars.
+    #[serde(deserialize_with = "de_lenient")]
+    pub volume_bars: Option<bool>,
+    /// The grid's own auto figures; `None` for the shipped set
+    /// (`auto_figures::AutoFigureSet::LevelGrid`).
+    #[serde(deserialize_with = "de_lenient")]
+    pub auto_figures: Option<crate::config::auto_figures::AutoFiguresCfg>,
+}
+
 /// Header price-ticker source selection. The core is stored by stable server `uid`
 /// (survives configuration reordering), and the market by the core's canonical name.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

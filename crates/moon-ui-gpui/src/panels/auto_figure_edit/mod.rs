@@ -12,19 +12,18 @@
 //! the overlay discard it, and only OK writes — through [`write_auto_figures`], the one door every
 //! auto-figure edit takes, which sanitizes and persists.
 //!
-//! Storage is per tab KIND (`WindowLayout::auto_figures_for` / `set_auto_figures_default`), not
-//! per tab, so the editor needs no host: a kind and a row index name the row completely. That is
-//! what lets the chart's own right-click menu open it as well ([`open_auto_figure_row_editor`]).
+//! Storage is per SET ([`AutoFigureSet`]: one per kind of tab, one for the Screener's grid), not per
+//! tab, so the editor needs no host: a set and a row index name the row completely. That is what
+//! lets the chart's own right-click menu open it as well ([`open_auto_figure_row_editor`]).
 
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use moon_core::config::ChartTabKind;
 use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{
-    AF_ROWS_MAX, AutoFigureRow, AutoFiguresCfg, DetectorKind, DetectorParams, EventMarks,
-    LineCaption, RowDetector,
+    AF_ROWS_MAX, AutoFigureRow, AutoFigureSet, AutoFiguresCfg, DetectorKind, DetectorParams,
+    EventMarks, LineCaption, RowDetector,
 };
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonInputEvent, MoonInputState, MoonPalette, MoonWindowExt as _,
@@ -50,17 +49,17 @@ pub(crate) use body::tf_source_label;
 use fields::{NumField, parse_number};
 pub(crate) use preview::line_swatch;
 
-/// Write one kind's auto-figure configuration: read it, change it, sanitize it, store it.
+/// Write one set of auto figures: read it, change it, sanitize it, store it.
 ///
 /// The single write door for the popup and the editor. Sanitizing on every write is what keeps an
-/// impossible row from being persisted at all; storing through `set_auto_figures_default` keeps
-/// the other kinds where they were (its separation pass), and `layout_dirty` hands the file to the
+/// impossible row from being persisted at all; storing through `set_auto_figures_of` keeps the other
+/// sets where they were, and `layout_dirty` hands the file to the
 /// debounced save. The backend notification is what makes every chart panel re-read its kind's
 /// rows — each one observes the backend and compares the configuration it last applied.
 ///
 /// Args:
 ///     backend: Application state holding the layout.
-///     kind: The kind of chart whose rows are edited.
+///     set: Whose rows are edited: a kind of chart, or the Screener's grid.
 ///     cx: Application context.
 ///     f: The edit.
 ///
@@ -68,19 +67,20 @@ pub(crate) use preview::line_swatch;
 ///     Whether the stored configuration actually changed.
 pub(crate) fn write_auto_figures(
     backend: &Entity<Backend>,
-    kind: ChartTabKind,
+    set: impl Into<AutoFigureSet>,
     cx: &mut App,
     f: impl FnOnce(&mut AutoFiguresCfg),
 ) -> bool {
+    let set = set.into();
     backend.update(cx, |b, bcx| {
-        let mut cfg = b.layout.auto_figures_for(kind).clone();
+        let mut cfg = b.layout.auto_figures_of(set).clone();
         // Sanitized BEFORE the edit as well: an edit locates rows by comparing them with what the
         // popup or the editor read, and those always read a sanitized copy. Idempotent, so a
         // stored set that is already clean is unchanged by it.
         cfg.sanitize();
         f(&mut cfg);
         cfg.sanitize();
-        let moved = b.layout.set_auto_figures_default(kind, cfg);
+        let moved = b.layout.set_auto_figures_of(set, cfg);
         if moved {
             b.layout_dirty = true;
             bcx.notify();
@@ -181,12 +181,11 @@ fn reseed_inputs(
     }
 }
 
-/// Open the editor on the row at `row_ix` of `kind`'s auto figures, and write back what OK
-/// accepts.
+/// Open the editor on the row at `row_ix` of `set`, and write back what OK accepts.
 ///
 /// The entry point every opener shares: the auto-figures popup (a click on a row's name) and the
-/// chart's right-click "Configure row…". Storage is per tab kind, so the kind and the index are
-/// all it needs.
+/// chart's right-click "Configure row…". Storage is per set, so the set and the index are all it
+/// needs.
 ///
 /// The write is guarded against the list moving under the open dialog — another window removing
 /// or reordering rows: the row is written where the ORIGINAL still stands (at `row_ix` when it is
@@ -194,8 +193,8 @@ fn reseed_inputs(
 ///
 /// Args:
 ///     backend: Application state holding the layout.
-///     kind: The kind of chart whose row is edited.
-///     row_ix: The row's index in that kind's configuration.
+///     set: Whose row is edited: a kind of chart, or the Screener's grid.
+///     row_ix: The row's index in that configuration.
 ///     window: The window the dialog opens over.
 ///     cx: Application context.
 ///     on_dismiss: Run when the dialog closes, whichever way — and NOT run when nothing opened.
@@ -205,14 +204,15 @@ fn reseed_inputs(
 ///     this build does not know: such a row can be moved or removed, never edited.
 pub(crate) fn open_auto_figure_row_editor(
     backend: &Entity<Backend>,
-    kind: ChartTabKind,
+    set: impl Into<AutoFigureSet>,
     row_ix: usize,
     window: &mut Window,
     cx: &mut App,
     on_dismiss: impl Fn(&mut App) + 'static,
 ) -> bool {
+    let set = set.into();
     let original = {
-        let mut cfg = backend.read(cx).layout.auto_figures_for(kind).clone();
+        let mut cfg = backend.read(cx).layout.auto_figures_of(set).clone();
         cfg.sanitize();
         cfg.rows.get(row_ix).cloned()
     };
@@ -233,7 +233,7 @@ pub(crate) fn open_auto_figure_row_editor(
         cx,
         move |edited, cx| {
             let mut landed = true;
-            write_auto_figures(&target, kind, cx, |cfg| {
+            write_auto_figures(&target, set, cx, |cfg| {
                 let at = match cfg.rows.get(row_ix) == Some(&kept) {
                     true => Some(row_ix),
                     false => cfg.rows.iter().position(|r| *r == kept),
@@ -254,13 +254,13 @@ pub(crate) fn open_auto_figure_row_editor(
     true
 }
 
-/// Open the editor on a NEW row of `detector`, added to `kind` only if OK accepts it.
+/// Open the editor on a NEW row of `detector`, added to `set` only if OK accepts it.
 ///
 /// Nothing is written before OK, so a Cancel leaves no row behind — the same reason the captions
 /// popup's "new module" reserves no slot.
 pub(crate) fn open_new_auto_figure_row(
     backend: &Entity<Backend>,
-    kind: ChartTabKind,
+    set: AutoFigureSet,
     detector: DetectorKind,
     window: &mut Window,
     cx: &mut App,
@@ -277,7 +277,7 @@ pub(crate) fn open_new_auto_figure_row(
         cx,
         move |edited, cx| {
             let mut full = false;
-            write_auto_figures(&target, kind, cx, |cfg| {
+            write_auto_figures(&target, set, cx, |cfg| {
                 if cfg.rows.len() >= AF_ROWS_MAX {
                     full = true;
                 } else {

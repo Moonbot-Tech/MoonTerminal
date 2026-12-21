@@ -1758,6 +1758,50 @@ fn screener_tab_and_open_settings_round_trip_without_endangering_layout() {
     }
 }
 
+/// `layout.rs:WindowLayout::screener_levels` survives a restart whole, is absent from an older
+/// file, and loses only the field a hand edit broke.
+///
+/// Breakage this pins: dropping `de_lenient` from the table or from one of its fields, after which
+/// `grid = 3` costs the trader his figure set, or every window position.
+#[test]
+fn screener_levels_round_trip_and_lose_only_a_broken_field() {
+    use crate::config::auto_figures::{AutoFigureSet, AutoFiguresCfg};
+
+    let mut saved = WindowLayout {
+        screener_levels: Some(Box::new(ScreenerLevels {
+            exchange: Some("13:77".into()),
+            timeframe: Some("60".into()),
+            sort: Some("volume".into()),
+            min_volume: Some(5e6),
+            grid: Some("4x3".into()),
+            volume_bars: Some(false),
+            auto_figures: None,
+        })),
+        ..WindowLayout::default()
+    };
+    let mut figures = AutoFiguresCfg::shipped_level_grid();
+    figures.rows.pop();
+    assert!(saved.set_auto_figures_of(AutoFigureSet::LevelGrid, figures));
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_levels, saved.screener_levels);
+
+    let older: WindowLayout = toml::from_str("screener_tab = \"level\"\n").expect("an older file");
+    assert_eq!(older.screener_levels, None);
+
+    let broken = encoded.replace("grid = \"4x3\"", "grid = 3");
+    assert_ne!(broken, encoded);
+    let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
+    let mut expected = saved.screener_levels.clone().expect("saved above");
+    expected.grid = None;
+    assert_eq!(decoded.screener_levels, Some(expected));
+
+    let doc = "screener_tab = \"level\"\nscreener_levels = 7\n";
+    let decoded: WindowLayout = toml::from_str(doc).expect("nor is a table that is not one");
+    assert_eq!(decoded.screener_tab.as_deref(), Some("level"));
+    assert_eq!(decoded.screener_levels, None);
+}
+
 /// The header clock's compatibility offset must survive as the seed city migration reads.
 ///
 /// Breakage this pins: deleting `layout.rs:header_clock_offset_min` as dead code once

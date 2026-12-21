@@ -1018,6 +1018,63 @@ fn per_kind_storage_never_freezes_a_follower() {
     assert!(!layout.auto_figures_for(ChartTabKind::AddTo).enabled);
 }
 
+/// The Screener grid's set and the charts' never touch each other, in either direction, and a reset
+/// gives the grid its own shipped rows back rather than Main's.
+///
+/// Breakage: storing the grid's set through a chart kind — LinKvo's Main chart would then draw the
+/// spikes and the timeframes picked for the grid.
+#[test]
+fn the_grid_has_a_set_of_its_own() {
+    let mut layout = WindowLayout::default();
+    let charts = |layout: &WindowLayout| {
+        ChartTabKind::ALL.map(|kind| layout.auto_figures_of(kind.into()).clone())
+    };
+    let before = charts(&layout);
+    let shipped = layout.auto_figures_of(AutoFigureSet::LevelGrid).clone();
+    assert_ne!(shipped, before[0]);
+
+    let mut own = shipped.clone();
+    own.rows.truncate(1);
+    assert!(layout.set_auto_figures_of(AutoFigureSet::LevelGrid, own.clone()));
+    assert!(!layout.set_auto_figures_of(AutoFigureSet::LevelGrid, own.clone()));
+    assert_eq!(charts(&layout), before);
+
+    let mut main = before[0].clone();
+    main.enabled = false;
+    assert!(layout.set_auto_figures_of(ChartTabKind::Main.into(), main));
+    assert_eq!(layout.auto_figures_of(AutoFigureSet::LevelGrid), &own);
+
+    assert!(layout.reset_auto_figures_of(AutoFigureSet::LevelGrid));
+    assert_eq!(layout.auto_figures_of(AutoFigureSet::LevelGrid), &shipped);
+    assert!(!layout.reset_auto_figures_of(AutoFigureSet::LevelGrid));
+}
+
+/// The grid ships with rows a cell of any timeframe can fill from fifteen days of cache, sharp
+/// lone spikes among its levels — which no other shipped row looks for — and no broken lines.
+///
+/// Breakage: a lookback of 100 bars, more than the cache holds four-hour bars for: every four-hour
+/// cell would say "not enough history" and be ranked by turnover.
+#[test]
+fn the_grid_ships_rows_every_timeframe_can_fill() {
+    let shipped = AutoFiguresCfg::shipped_level_grid();
+    let mut repaired = shipped.clone();
+    repaired.sanitize();
+    assert_eq!(repaired, shipped);
+    let four_hours_kept = 15 * 6;
+    for row in shipped.rows.iter().filter(|row| row.tf == TfSource::Auto) {
+        let params = row.detector.known().expect("a shipped row is known");
+        assert!(params.bars_needed(TfId::H4) <= four_hours_kept);
+        assert_eq!(params.broken_policy(), BrokenPolicy::Remove);
+    }
+    let spikes = |cfg: &AutoFiguresCfg| {
+        let keeps = |row: &AutoFigureRow| matches!(row.detector.known(), Some(DetectorParams::Swing(p)) if p.keep_spikes);
+        cfg.rows.iter().filter(|row| keeps(row)).count()
+    };
+    assert_eq!(spikes(&shipped), 1);
+    assert_eq!(spikes(&AutoFiguresCfg::shipped()), 0);
+    assert_eq!(spikes(&AutoFiguresCfg::shipped_off()), 0);
+}
+
 /// Every kind answers a broken policy: its own for the pivot detectors (`Squeeze` through its
 /// level), the default for a period extreme.
 ///

@@ -33,9 +33,30 @@ pub use style::*;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::chart_defaults::ChartTabKind;
+
 // Imported by name so the `#[serde(from = …)]` targets below are bare identifiers: the
 // `settings_enum_tolerance` contract resolves a `from` target by its literal name.
 use wire::{CfgRead, CfgWrite, RowWire};
+
+/// Whose auto figures a set of rows is: what the popup and the row editor are opened on.
+///
+/// The Screener's grid is not a [`ChartTabKind`]: the captions, the candles, the graphics and every
+/// "apply to these kinds" list are walks over that enum, and none of them means anything for a cell
+/// of the grid. So its set is stored beside the kinds' and named here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoFigureSet {
+    /// The set a kind of chart tab draws.
+    Chart(ChartTabKind),
+    /// The set the Screener's Levels grid picks its coins by and draws in its cells.
+    LevelGrid,
+}
+
+impl From<ChartTabKind> for AutoFigureSet {
+    fn from(kind: ChartTabKind) -> Self {
+        Self::Chart(kind)
+    }
+}
 
 /// Every auto-figure row of one chart kind, plus the master switch.
 ///
@@ -90,6 +111,17 @@ impl AutoFiguresCfg {
         Self {
             enabled: false,
             rows: presets::shipped_rows(&AutoFigurePreset::OTHER_KIND_DEFAULT_SET),
+            opacity: AF_OPACITY_DEFAULT,
+            modifier_only: true,
+        }
+    }
+
+    /// The Screener's Levels grid: levels and trend lines on the timeframe of the cell, and the
+    /// day's high and low.
+    pub fn shipped_level_grid() -> Self {
+        Self {
+            enabled: true,
+            rows: presets::level_grid_rows(),
             opacity: AF_OPACITY_DEFAULT,
             modifier_only: true,
         }

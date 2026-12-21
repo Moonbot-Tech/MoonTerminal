@@ -15,7 +15,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::status::RowStatus;
-use super::{AutoFiguresPopupHost, MICRO_W, NAME_W, ROW_GAP, SWATCH_W, TF_W, write_cfg};
+use super::{FigureSetHost, MICRO_W, NAME_W, ROW_GAP, SWATCH_W, TF_W, write_cfg};
 use crate::design;
 use crate::panels::{
     line_swatch, micro_button, open_auto_figure_row_editor, open_new_auto_figure_row, row_title,
@@ -48,7 +48,7 @@ pub(super) fn fitted_name(
 
 /// One row: order, visibility, its line, its name (which opens the editor), its timeframe,
 /// removal — and under it, what its last run could not do, in words.
-fn row_line<T: AutoFiguresPopupHost>(
+fn row_line<T: FigureSetHost>(
     entity: &Entity<T>,
     cfg: &AutoFiguresCfg,
     ix: usize,
@@ -211,7 +211,7 @@ fn row_line<T: AutoFiguresPopupHost>(
 }
 
 /// The list, or the line that says there is nothing in it yet. Dimmed while the switch is off.
-pub(super) fn row_list<T: AutoFiguresPopupHost>(
+pub(super) fn row_list<T: FigureSetHost>(
     entity: &Entity<T>,
     cfg: &AutoFiguresCfg,
     statuses: &[Option<RowStatus>],
@@ -239,7 +239,7 @@ pub(super) fn row_list<T: AutoFiguresPopupHost>(
 }
 
 /// The "add a row" control: the ready-made rows, then an empty row of each detector kind.
-pub(super) fn add_row_dropdown<T: AutoFiguresPopupHost>(
+pub(super) fn add_row_dropdown<T: FigureSetHost>(
     id: &str,
     entity: &Entity<T>,
     cfg: &AutoFiguresCfg,
@@ -300,18 +300,13 @@ pub(super) fn add_row_dropdown<T: AutoFiguresPopupHost>(
 }
 
 /// Open the editor on the row at `ix`, stepping the popup aside while it is up.
-fn edit_row<T: AutoFiguresPopupHost>(
-    entity: &Entity<T>,
-    window: &mut Window,
-    app: &mut App,
-    ix: usize,
-) {
-    let (backend, kind) = {
+fn edit_row<T: FigureSetHost>(entity: &Entity<T>, window: &mut Window, app: &mut App, ix: usize) {
+    let (backend, set) = {
         let host = entity.read(app);
-        (host.backend().clone(), host.source_kind(app))
+        (host.figure_backend().clone(), host.figure_set(app))
     };
     let reopen = entity.clone();
-    let opened = open_auto_figure_row_editor(&backend, kind, ix, window, app, move |app| {
+    let opened = open_auto_figure_row_editor(&backend, set, ix, window, app, move |app| {
         reopen.update(app, |this, cx| this.resume_auto_figures_popup(cx));
     });
     if opened {
@@ -320,18 +315,18 @@ fn edit_row<T: AutoFiguresPopupHost>(
 }
 
 /// Open the editor on a new row of `kind`, added only if it is accepted.
-fn new_row<T: AutoFiguresPopupHost>(
+fn new_row<T: FigureSetHost>(
     entity: &Entity<T>,
     window: &mut Window,
     app: &mut App,
     detector: DetectorKind,
 ) {
-    let (backend, kind) = {
+    let (backend, set) = {
         let host = entity.read(app);
-        (host.backend().clone(), host.source_kind(app))
+        (host.figure_backend().clone(), host.figure_set(app))
     };
     let reopen = entity.clone();
-    open_new_auto_figure_row(&backend, kind, detector, window, app, move |app| {
+    open_new_auto_figure_row(&backend, set, detector, window, app, move |app| {
         reopen.update(app, |this, cx| this.resume_auto_figures_popup(cx));
     });
     entity.update(app, |this, cx| this.suspend_auto_figures_popup(cx));

@@ -982,6 +982,10 @@ pub struct WindowLayout {
     /// An exchange that is not connected now keeps its tick. `None` is none ticked.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_open_exchanges: Option<Vec<String>>,
+    /// Screener: the Levels tab's own settings, its auto figures included; `None` is the tab as
+    /// shipped. Read leniently, like its neighbours.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_levels: Option<Box<ScreenerLevels>>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.

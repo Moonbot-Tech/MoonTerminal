@@ -313,6 +313,56 @@ impl WindowLayout {
         }
     }
 
+    /// The rows of `set`, whoever draws them.
+    pub fn auto_figures_of(
+        &self,
+        set: super::auto_figures::AutoFigureSet,
+    ) -> &super::auto_figures::AutoFiguresCfg {
+        use super::auto_figures::{AutoFigureSet, AutoFiguresCfg};
+        static GRID: std::sync::OnceLock<AutoFiguresCfg> = std::sync::OnceLock::new();
+        match set {
+            AutoFigureSet::Chart(kind) => self.auto_figures_for(kind),
+            AutoFigureSet::LevelGrid => self
+                .screener_levels
+                .as_ref()
+                .and_then(|levels| levels.auto_figures.as_ref())
+                .unwrap_or_else(|| GRID.get_or_init(AutoFiguresCfg::shipped_level_grid)),
+        }
+    }
+
+    /// Store the rows of `set`, reporting whether they moved. The grid's set is its own: writing it
+    /// touches no kind of chart, and writing a kind's never reaches the grid.
+    pub fn set_auto_figures_of(
+        &mut self,
+        set: super::auto_figures::AutoFigureSet,
+        value: super::auto_figures::AutoFiguresCfg,
+    ) -> bool {
+        use super::auto_figures::AutoFigureSet;
+        match set {
+            AutoFigureSet::Chart(kind) => self.set_auto_figures_default(kind, value),
+            AutoFigureSet::LevelGrid => {
+                let moved = *self.auto_figures_of(set) != value;
+                if moved {
+                    self.screener_levels.get_or_insert_default().auto_figures = Some(value);
+                }
+                moved
+            }
+        }
+    }
+
+    /// Put the rows of `set` back to what it ships with, reporting whether they moved. The grid's
+    /// slot is emptied, so a later build's better default reaches it.
+    pub fn reset_auto_figures_of(&mut self, set: super::auto_figures::AutoFigureSet) -> bool {
+        use super::auto_figures::AutoFigureSet;
+        match set {
+            AutoFigureSet::Chart(kind) => self.reset_auto_figures_default(kind),
+            AutoFigureSet::LevelGrid => self
+                .screener_levels
+                .as_mut()
+                .is_some_and(|levels| levels.auto_figures.take().is_some()),
+        }
+    }
+
     /// This kind's own defaults, or `None` for Main, whose defaults are the base fields.
     pub(super) fn kind_defaults(
         &self,

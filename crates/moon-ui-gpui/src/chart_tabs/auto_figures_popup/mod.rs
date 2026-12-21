@@ -6,10 +6,10 @@
 //! looks is a different question with a few dozen settings, answered in its own dialog
 //! ([`crate::panels::open_auto_figure_row_editor`]), opened from the row's name.
 //!
-//! Unlike the captions, these settings are stored per tab KIND only (`WindowLayout::
-//! auto_figures_for` / `set_auto_figures_default`): the popup edits the default of the kind its
-//! target IS, and every chart of that kind follows. ⧉ copies the set to other kinds, the way the
-//! captions' ⧉ stores a default for the kinds it names.
+//! Unlike the captions, these settings are stored per tab KIND only: the popup edits the default of
+//! the kind its target IS, and every chart of that kind follows. ⧉ copies the set to other kinds,
+//! the way the captions' ⧉ stores a default for the kinds it names. The Screener's Levels grid has a
+//! set of its own beside the kinds' ([`AutoFigureSet`]) and shows this same popup for it.
 //!
 //! Master switch off keeps every row — dimmed and still editable — and stops the detectors.
 //!
@@ -20,23 +20,25 @@
 //! the graphics popup's control for its own opacities, because every other control here reads its
 //! value straight from the configuration and a slider would need a state entity on each host.
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::config::ChartTabKind;
-use moon_core::config::auto_figures::{AutoFigureRow, AutoFiguresCfg};
+use moon_core::config::auto_figures::{AutoFigureRow, AutoFigureSet, AutoFiguresCfg};
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement,
     h_flex, v_flex,
 };
 use rust_i18n::t;
 
+use super::apply_row::ApplyPress;
 use super::common::{LayoutPopupHost, seg_row};
 use super::graphics_popup::{nearest, percent_label};
 use super::popup_slot::ChartPopup;
-use crate::design;
 use crate::panels::{
     ChartPanel, popup_apply_all_button, popup_close_button, popup_group, popup_group_inset_px,
     popup_title, write_auto_figures,
 };
+use crate::{Backend, design};
 
 mod rows;
 pub(crate) mod status;
@@ -77,27 +79,114 @@ fn content_width(cx: &App) -> Pixels {
     px(design::font_w(cx, line) + popup_group_inset_px(cx))
 }
 
-/// Host of the auto-figures popup: the tab strip (its active tab) or a detached window.
+/// Host of the auto-figures popup on a chart: the tab strip (its active tab) or a detached window.
+/// It edits the default of the kind its target IS, and gets [`FigureSetHost`] from what every chart
+/// popup host already has.
 pub(super) trait AutoFiguresPopupHost: LayoutPopupHost {
     /// Every chart panel the popup's target draws with — where the per-row status comes from.
     fn auto_figure_panels(&self, cx: &App) -> Vec<Entity<ChartPanel>>;
+}
 
-    /// The target kind's configuration, SANITIZED: a write starts from this value, so reading a
-    /// hand-edited impossibility would persist it back untouched.
-    fn auto_figures_cfg(&self, cx: &App) -> AutoFiguresCfg {
-        let kind = self.source_kind(cx);
+/// What the popup needs of whoever shows it: which set it edits, and its open state.
+///
+/// Apart from [`AutoFiguresPopupHost`] because a set is not always a chart's: the Screener window
+/// shows the popup for its Levels grid and has no tab, no panels and no other chart popup.
+pub(crate) trait FigureSetHost: Sized + 'static {
+    fn figure_backend(&self) -> &Entity<Backend>;
+    /// Whose rows the popup edits.
+    fn figure_set(&self, cx: &App) -> AutoFigureSet;
+    /// Whether the popup is up.
+    fn figure_popup_open(&self) -> bool;
+    /// The popover reports it was opened or closed.
+    fn report_figure_popup(&mut self, open: bool, cx: &mut Context<Self>);
+    /// Put the popup up or take it down.
+    fn show_figure_popup(&mut self, show: bool, cx: &mut Context<Self>);
+
+    /// One status mark per row, for a host whose rows ran on charts it can ask.
+    fn figure_statuses(&self, rows: &[AutoFigureRow], _cx: &App) -> Vec<Option<RowStatus>> {
+        vec![None; rows.len()]
+    }
+
+    /// The ⧉ press that copies the set to kinds of chart; `None` for a host that does not offer it.
+    fn copy_press(&self) -> Option<&ApplyPress> {
+        None
+    }
+
+    fn copy_press_mut(&mut self) -> Option<&mut ApplyPress> {
+        None
+    }
+
+    /// Arm or close the ⧉ row.
+    fn arm_copy_press(&mut self, _cx: &mut Context<Self>) {}
+
+    /// The set may have been rewritten. For a host whose own drawing follows it; a chart observes
+    /// the backend instead.
+    fn figure_set_written(&mut self, _cx: &mut Context<Self>) {}
+
+    /// The set, SANITIZED: a write starts from this value, so reading a hand-edited impossibility
+    /// would persist it back untouched.
+    fn figure_cfg(&self, cx: &App) -> AutoFiguresCfg {
+        let set = self.figure_set(cx);
         let mut cfg = self
-            .backend()
+            .figure_backend()
             .read(cx)
             .layout
-            .auto_figures_for(kind)
+            .auto_figures_of(set)
             .clone();
         cfg.sanitize();
         cfg
     }
 
-    /// One status mark per row, the worst across the target's panes.
-    fn auto_figure_statuses(&self, rows: &[AutoFigureRow], cx: &App) -> Vec<Option<RowStatus>> {
+    /// Take the popup off screen while its row editor is up — a popover paints ABOVE the dialog's
+    /// overlay — keeping an armed ⧉ row for the way back, as the captions popup does.
+    fn suspend_auto_figures_popup(&mut self, cx: &mut Context<Self>) {
+        self.switch_figure_popup(false, cx);
+    }
+
+    /// Put the popup back after the editor closes, keeping an armed ⧉ row. The editor may have
+    /// written the set.
+    fn resume_auto_figures_popup(&mut self, cx: &mut Context<Self>) {
+        self.switch_figure_popup(true, cx);
+        self.figure_set_written(cx);
+    }
+
+    /// [`Self::show_figure_popup`] that leaves the ⧉ row as it was.
+    fn switch_figure_popup(&mut self, show: bool, cx: &mut Context<Self>) {
+        let press = self.copy_press().cloned();
+        self.show_figure_popup(show, cx);
+        if let (Some(kept), Some(press)) = (press, self.copy_press_mut()) {
+            *press = kept;
+        }
+    }
+}
+
+impl<T: AutoFiguresPopupHost> FigureSetHost for T {
+    fn figure_backend(&self) -> &Entity<Backend> {
+        self.backend()
+    }
+
+    fn figure_set(&self, cx: &App) -> AutoFigureSet {
+        self.source_kind(cx).into()
+    }
+
+    fn figure_popup_open(&self) -> bool {
+        self.popup_shows(ChartPopup::AutoFigures)
+    }
+
+    fn report_figure_popup(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.report_chart_popup(ChartPopup::AutoFigures, open, cx);
+    }
+
+    /// Ownership of the one popup slot is checked by the slot.
+    fn show_figure_popup(&mut self, show: bool, cx: &mut Context<Self>) {
+        match show {
+            true => self.open_chart_popup(ChartPopup::AutoFigures, cx),
+            false => self.close_chart_popup(ChartPopup::AutoFigures, cx),
+        }
+    }
+
+    /// The worst mark across the target's panes.
+    fn figure_statuses(&self, rows: &[AutoFigureRow], cx: &App) -> Vec<Option<RowStatus>> {
         let outcomes: Vec<_> = self
             .auto_figure_panels(cx)
             .iter()
@@ -106,39 +195,34 @@ pub(super) trait AutoFiguresPopupHost: LayoutPopupHost {
         status::merge(outcomes, rows)
     }
 
-    /// Close the popup; ownership is checked by the slot.
-    fn close_auto_figures_popup(&mut self, cx: &mut Context<Self>) {
-        self.close_chart_popup(ChartPopup::AutoFigures, cx);
+    fn copy_press(&self) -> Option<&ApplyPress> {
+        Some(self.apply_press())
     }
 
-    /// Take the popup off screen while its row editor is up — a popover paints ABOVE the dialog's
-    /// overlay — keeping an armed ⧉ row for the way back, as the captions popup does.
-    fn suspend_auto_figures_popup(&mut self, cx: &mut Context<Self>) {
-        let press = self.apply_press().clone();
-        self.close_chart_popup(ChartPopup::AutoFigures, cx);
-        *self.apply_press_mut() = press;
+    fn copy_press_mut(&mut self) -> Option<&mut ApplyPress> {
+        Some(self.apply_press_mut())
     }
 
-    /// Put the popup back after the editor closes, keeping an armed ⧉ row.
-    fn resume_auto_figures_popup(&mut self, cx: &mut Context<Self>) {
-        let press = self.apply_press().clone();
-        self.open_chart_popup(ChartPopup::AutoFigures, cx);
-        *self.apply_press_mut() = press;
+    fn arm_copy_press(&mut self, cx: &mut Context<Self>) {
+        self.arm_apply_press(cx);
     }
 }
 
-/// Edit the target kind's configuration through the one write door, then repaint the host.
-pub(super) fn write_cfg<T: AutoFiguresPopupHost>(
+/// Edit the host's set through the one write door, then tell and repaint the host.
+pub(super) fn write_cfg<T: FigureSetHost>(
     entity: &Entity<T>,
     app: &mut App,
     f: impl FnOnce(&mut AutoFiguresCfg),
 ) {
-    let (backend, kind) = {
+    let (backend, set) = {
         let host = entity.read(app);
-        (host.backend().clone(), host.source_kind(app))
+        (host.figure_backend().clone(), host.figure_set(app))
     };
-    write_auto_figures(&backend, kind, app, f);
-    entity.update(app, |_, cx| cx.notify());
+    write_auto_figures(&backend, set, app, f);
+    entity.update(app, |host, cx| {
+        host.figure_set_written(cx);
+        cx.notify();
+    });
 }
 
 /// The ⧉ row: which kinds the set is stored for, and the two buttons that store or reset it.
@@ -147,17 +231,14 @@ pub(super) fn write_cfg<T: AutoFiguresPopupHost>(
 /// kind's default IS the setting — so this press is a direct store per ticked kind. It reuses the
 /// host's one [`super::apply_row::ApplyPress`] for its open flag and ticks, so it closes with the
 /// popup and cannot show over a popup that did not arm it.
-fn copy_row<T: AutoFiguresPopupHost>(
+fn copy_row<T: FigureSetHost>(
     this: &T,
     id: &'static str,
     cfg: &AutoFiguresCfg,
     p: MoonPalette,
     cx: &mut Context<T>,
 ) -> Option<AnyElement> {
-    let press = this.apply_press();
-    if !press.open {
-        return None;
-    }
+    let press = this.copy_press().filter(|press| press.open)?;
     let targets = press.targets;
     let entity = cx.entity();
     let mut ticks = h_flex().gap_2().flex_wrap();
@@ -170,7 +251,9 @@ fn copy_row<T: AutoFiguresPopupHost>(
                 .on_change(move |checked: &bool, _w, app| {
                     let checked = *checked;
                     entity.update(app, |this, cx| {
-                        this.apply_press_mut().targets.set(kind, checked);
+                        if let Some(press) = this.copy_press_mut() {
+                            press.targets.set(kind, checked);
+                        }
                         cx.notify();
                     });
                 }),
@@ -184,13 +267,15 @@ fn copy_row<T: AutoFiguresPopupHost>(
             .variant(MoonButtonVariant::Soft)
             .disabled(!targets.any())
             .on_click(move |_, _w, app| {
-                let backend = entity.read(app).backend().clone();
+                let backend = entity.read(app).figure_backend().clone();
                 for kind in ChartTabKind::ALL.into_iter().filter(|k| targets.has(*k)) {
                     let cfg = cfg.clone();
                     write_auto_figures(&backend, kind, app, move |c| *c = cfg);
                 }
                 entity.update(app, |this, cx| {
-                    this.apply_press_mut().open = false;
+                    if let Some(press) = this.copy_press_mut() {
+                        press.open = false;
+                    }
                     cx.notify();
                 });
             })
@@ -203,7 +288,7 @@ fn copy_row<T: AutoFiguresPopupHost>(
             .variant(MoonButtonVariant::Ghost)
             .disabled(!targets.any())
             .on_click(move |_, _w, app| {
-                let backend = entity.read(app).backend().clone();
+                let backend = entity.read(app).figure_backend().clone();
                 backend.update(app, |b, bcx| {
                     let mut moved = false;
                     // Main first: see `ChartTabKind::RESET_ORDER`.
@@ -218,7 +303,9 @@ fn copy_row<T: AutoFiguresPopupHost>(
                     }
                 });
                 entity.update(app, |this, cx| {
-                    this.apply_press_mut().open = false;
+                    if let Some(press) = this.copy_press_mut() {
+                        press.open = false;
+                    }
                     cx.notify();
                 });
             })
@@ -247,7 +334,7 @@ fn copy_row<T: AutoFiguresPopupHost>(
 }
 
 /// Render the popup content, re-derived from the stored configuration on every render.
-fn render_popup<T: AutoFiguresPopupHost>(
+fn render_popup<T: FigureSetHost>(
     this: &T,
     id: &'static str,
     cfg: AutoFiguresCfg,
@@ -255,10 +342,10 @@ fn render_popup<T: AutoFiguresPopupHost>(
     cx: &mut Context<T>,
 ) -> AnyElement {
     let entity = cx.entity();
-    let kind = this.source_kind(cx);
-    let statuses = this.auto_figure_statuses(&cfg.rows, cx);
+    let set = this.figure_set(cx);
+    let statuses = this.figure_statuses(&cfg.rows, cx);
     let theme = {
-        let b = this.backend().read(cx);
+        let b = this.figure_backend().read(cx);
         b.preview
             .as_ref()
             .unwrap_or(&b.config)
@@ -269,22 +356,22 @@ fn render_popup<T: AutoFiguresPopupHost>(
         .w_full()
         .items_center()
         .child(popup_title(t!("auto_figures.title"), p, cx))
-        .child(popup_apply_all_button(
-            SharedString::from(format!("{id}-copy")),
-            t!("auto_figures.copy_tip").to_string(),
-            {
-                let entity = entity.clone();
+        .when(this.copy_press().is_some(), |header| {
+            let entity = entity.clone();
+            header.child(popup_apply_all_button(
+                SharedString::from(format!("{id}-copy")),
+                t!("auto_figures.copy_tip").to_string(),
                 move |_, _w, app: &mut App| {
-                    entity.update(app, |this, cx| this.arm_apply_press(cx));
-                }
-            },
-        ))
+                    entity.update(app, |this, cx| this.arm_copy_press(cx));
+                },
+            ))
+        })
         .child(popup_close_button(
             SharedString::from(format!("{id}-close")),
             {
                 let entity = entity.clone();
                 move |_, _w, app: &mut App| {
-                    entity.update(app, |this, cx| this.close_auto_figures_popup(cx));
+                    entity.update(app, |this, cx| this.show_figure_popup(false, cx));
                 }
             },
         ));
@@ -338,24 +425,32 @@ fn render_popup<T: AutoFiguresPopupHost>(
         .w_full()
         .text_size(design::t_caption(cx))
         .text_color(rgb(p.text_muted))
-        .child(t!("auto_figures.for_kind", kind = t!(kind.locale_key())).to_string());
+        .child(match set {
+            AutoFigureSet::Chart(kind) => {
+                t!("auto_figures.for_kind", kind = t!(kind.locale_key())).to_string()
+            }
+            AutoFigureSet::LevelGrid => t!("auto_figures.for_level_grid").to_string(),
+        });
     let reset = {
         let entity = entity.clone();
         MoonButton::new(SharedString::from(format!("{id}-reset")))
             .label(t!("auto_figures.reset").to_string())
             .variant(MoonButtonVariant::Ghost)
             .on_click(move |_, _w, app: &mut App| {
-                let (backend, kind) = {
+                let (backend, set) = {
                     let host = entity.read(app);
-                    (host.backend().clone(), host.source_kind(app))
+                    (host.figure_backend().clone(), host.figure_set(app))
                 };
                 backend.update(app, |b, bcx| {
-                    if b.layout.reset_auto_figures_default(kind) {
+                    if b.layout.reset_auto_figures_of(set) {
                         b.layout_dirty = true;
                         bcx.notify();
                     }
                 });
-                entity.update(app, |_, cx| cx.notify());
+                entity.update(app, |host, cx| {
+                    host.figure_set_written(cx);
+                    cx.notify();
+                });
             })
             .render()
     };
@@ -391,7 +486,10 @@ fn render_popup<T: AutoFiguresPopupHost>(
         .child(header)
         .child(scope)
         .child(master)
-        .child(modifier_only)
+        // How the lines take the mouse means nothing where they never do: the grid's cells.
+        .when(matches!(set, AutoFigureSet::Chart(_)), |popup| {
+            popup.child(modifier_only)
+        })
         .child(opacity)
         .child(popup_group("af-list", t!("auto_figures.frame_rows")).child(list_group))
         .child(
@@ -410,7 +508,7 @@ fn render_popup<T: AutoFiguresPopupHost>(
 ///
 /// The content is built ONLY while open — `MoonPopover` takes it eagerly, and this sits in a chart
 /// host that repaints constantly.
-pub(super) fn auto_figures_popup_host<T: AutoFiguresPopupHost>(
+pub(crate) fn auto_figures_popup_host<T: FigureSetHost>(
     this: &T,
     id_prefix: &'static str,
     trigger: impl IntoElement,
@@ -426,18 +524,16 @@ pub(super) fn auto_figures_popup_host<T: AutoFiguresPopupHost>(
         // popup's trade (docs-internal/FORK_BUGS.md, the Popover entry). The ✕, the toolbar button
         // and any neighbouring popup button close it instead.
         .overlay_closable(false)
-        .open(this.popup_shows(ChartPopup::AutoFigures))
+        .open(this.figure_popup_open())
         .on_open_change(move |open, _window, app| {
-            open_entity.update(app, |this, cx| {
-                this.report_chart_popup(ChartPopup::AutoFigures, open, cx)
-            });
+            open_entity.update(app, |this, cx| this.report_figure_popup(open, cx));
         })
         .trigger(trigger);
-    if !this.popup_shows(ChartPopup::AutoFigures) {
+    if !this.figure_popup_open() {
         return popover;
     }
     let p = MoonPalette::active(cx);
-    let cfg = this.auto_figures_cfg(cx);
+    let cfg = this.figure_cfg(cx);
     let copy = copy_row(this, id_prefix, &cfg, p, cx);
     popover = popover.content(
         v_flex()
