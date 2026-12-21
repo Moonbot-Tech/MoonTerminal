@@ -88,10 +88,10 @@ section[data-tab="strategies"].strategy-split {
 
 .strategy-split .strategy-pane-col {
     position: sticky;
-    top: var(--header-h, 52px);
+    top: var(--sticky-top);
     display: flex;
     flex-direction: column;
-    max-height: calc(var(--tg-viewport-stable-height, 100vh) - var(--header-h, 52px) - var(--nav-h, 59px));
+    max-height: calc(var(--tg-viewport-stable-height, 100vh) - var(--sticky-top) - var(--nav-h, 59px));
 }
 
 .strategy-pane {

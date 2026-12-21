@@ -152,6 +152,17 @@
     opacity: .5;
 }
 
+main {
+    --sticky-top: calc(var(--header-h, 52px) + var(--stale-h, 0px));
+}
+
+#pane-status {
+    position: sticky;
+    top: var(--header-h, 52px);
+    z-index: 4;
+    background: var(--shell-bg);
+}
+
 .stale-bar {
     display: flex;
     align-items: center;
@@ -166,6 +177,14 @@
 
 .stale-text { flex: 1; min-width: 0; }
 .stale-reason { display: block; color: var(--shell-muted); }
+.stale-held {
+    flex: none;
+    max-width: 40%;
+    text-align: right;
+    color: var(--shell-muted);
+    padding-right: var(--sp-3-5);
+    overflow-wrap: anywhere;
+}
 .stale-bar button {
     flex: none;
     min-width: var(--tap);

@@ -38,6 +38,8 @@
     --shell-inverse: #ffffff;
     --shell-caution: rgba(224, 160, 58, 0.12);
     --shell-side: calc(176 * var(--px) / var(--ui-scale));
+    --shell-more-row: calc(48px * max(1, var(--ui-scale)));
+    --shell-more-clock: calc(36px * max(1, var(--ui-scale)));
     /* The type scale: three steps, caption, body and title, as the terminal's design.rs names
        them; then the named sizes outside the steps, each where the layout needs exactly it.
        No size is written anywhere else. */

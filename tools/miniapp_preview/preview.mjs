@@ -2987,6 +2987,12 @@ async function shellFrames(p, t) {
     await shot("report");
     await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).paintPull(72), ASSET_BASE);
     await shot("pull");
+    const clearPull = await p.evaluate(() => {
+        const disc = document.querySelector("#pull-refresh").getBoundingClientRect();
+        const period = document.querySelector("#report-period").getBoundingClientRect();
+        return disc.bottom <= period.top && Math.abs(disc.left + disc.width / 2 - (period.left + period.width / 2)) < 2;
+    });
+    if (!clearPull) throw new Error("Armed pull must sit above the active pane");
     await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).paintPull(null), ASSET_BASE);
     await p.click('[data-period="month"]');
     await p.waitForSelector(".day-table");
@@ -2995,6 +3001,11 @@ async function shellFrames(p, t) {
     if (!clock.includes(t.mini_period_month) || !clock.includes(await p.getAttribute("#app-updated", "title")))
         throw new Error("More must use the active period’s clock");
     await shot("more");
+    if (await p.evaluate(() => {
+        const clock = document.querySelector(".shell-more .chart-updated");
+        return clock.offsetHeight < 36 || getComputedStyle(clock).borderBottomStyle === "none"
+            || [...document.querySelectorAll(".shell-more button")].some(b => b.offsetHeight < 48);
+    })) throw new Error("Compact shell More lost its row sizes or clock divider");
     await p.click("#app-fullscreen");
     await shot("pending");
     await p.evaluate(() => window.previewScreen.fail("FAILED"));
@@ -3019,6 +3030,7 @@ async function shellFrames(p, t) {
     if (await p.isVisible(".stale-bar button") || !(await p.innerText(".stale-bar")).includes(t.mini_stale_hold))
         throw new Error("Draft must hold the stale retry");
     await shot("draft");
+    if (!await p.isVisible(".stale-bar > .stale-held")) throw new Error("Held retry needs its own slot");
     await p.evaluate(() => { window.previewBack(); window.previewBack(); });
     await p.waitForSelector("#report-period .active[data-period=month]");
     await p.route("**/api/report", route => route.abort());
@@ -3028,13 +3040,37 @@ async function shellFrames(p, t) {
     if (!stale.includes(t.mini_error_noreply_note) || !stale.includes(t.mini_stale_auto) || !await p.isVisible(".updated.overdue"))
         throw new Error("A stale report needs its age, neutral reason and retry: " + stale);
     await shot("stale");
+    if (!(await p.textContent(".stale-reason")).includes(" · " + t.mini_stale_auto)) throw new Error("Missing inline retry note");
+    await p.evaluate(() => window.scrollBy(0, 500));
+    await shot("scrolled-stale");
+    if (!await p.evaluate(() => {
+        const bar = document.querySelector(".stale-bar").getBoundingClientRect();
+        const head = document.querySelector(".day-table th").getBoundingClientRect();
+        const top = document.body.classList.contains("side-nav") ? 0 : document.querySelector(".app-header").getBoundingClientRect().bottom;
+        return bar.top >= top - 1 && bar.bottom <= head.top + 1;
+    })) throw new Error("Scrolled warning disappeared or covered the day header");
+    await p.evaluate(() => window.scrollTo(0, 0));
     await p.unroute("**/api/report");
     await p.click(".stale-bar button");
     await p.waitForSelector(".stale-bar", { state: "detached" });
-    await p.route("**/api/detects", route => route.abort());
+    let firstRead;
+    await p.route("**/api/detects", route => { firstRead = route; }, { times: 1 });
     await nav(p, "detects");
+    await p.click("#app-more");
+    await shot("loading-more");
+    if (!await p.isVisible("#app-updated.none")) throw new Error("More must show the neutral header before a first read");
+    await p.keyboard.press("Escape");
+    if (!await p.isVisible("#app-updated.loading")) throw new Error("Missing loading header after closing More");
+    await firstRead.fulfill({ status: 200, contentType: "application/json", body: "{" });
+    await p.waitForSelector(".error h3");
+    if (await p.textContent(".error h3") !== t.mini_error_unreadable) throw new Error("Missing malformed response error");
+    await shot("unreadable");
+    const documentIcon = await p.getAttribute(".error svg path", "d");
+    await p.route("**/api/detects", route => route.abort());
+    await p.click(".error button");
     await p.waitForSelector(".error .auto-note");
     await shot("feed-error");
+    if (documentIcon === await p.getAttribute(".error svg path", "d")) throw new Error("Broken link and unreadable response share an icon");
     await p.click("#app-more");
     if (await p.textContent(".chart-updated") !== t.mini_more_no_read) throw new Error("Clock leaked across tabs");
     await shot("no-read");
@@ -3052,6 +3088,8 @@ async function shellFrames(p, t) {
     await p.click(".chart-actions .cmd-cancel");
     await p.waitForSelector(".sheet-outcomes .pending");
     await shot("sending");
+    if (await p.textContent(".sheet-outcomes .pending") !== t.mini_cmd_sending_cancel)
+        throw new Error("Cancel confirmation needs its specific pending label");
     await abortCancel();
     await p.waitForSelector(".sheet-outcomes .neg");
     await p.clock.fastForward(6000);
@@ -3258,6 +3296,12 @@ async function shellStack(p) {
     await p.keyboard.press("Escape");
     await nav(p, "cores");
     await openFirstGroup(p, "cores");
+    if (await p.evaluate(() => document.body.classList.contains("side-nav"))) {
+        await p.click('section[data-tab="cores"] .core-row');
+        await p.waitForSelector(".detail-actions .action-btn:not(.cmd-danger)");
+        await p.locator(".detail-actions").scrollIntoViewIfNeeded();
+        await settle(p);
+    }
     await shellShot(p, "closed-both");
     const overlap = await p.evaluate(() => {
         if (!document.body.classList.contains("side-nav")) return false;

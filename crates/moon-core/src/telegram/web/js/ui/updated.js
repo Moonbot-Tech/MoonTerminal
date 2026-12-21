@@ -59,7 +59,8 @@ export function paintUpdated() {
     var manual = current === "settings";
     var limit = ["report", "trades", "orders"].includes(current) ? 30000 : 15000;
     var overdue = !manual && age > limit;
-    var word = !stamp ? (reading ? "loading" : failed && !manual ? "failed" : "none")
+    var more = document.getElementById("app-more").getAttribute("aria-expanded") === "true";
+    var word = !stamp ? (more ? "none" : reading ? "loading" : failed && !manual ? "failed" : "none")
         : reading ? "refreshing" : manual ? "read" : "fresh";
     updated.className = "updated " + word + (overdue ? " overdue" : "") + (manual ? " manual" : "");
     updated.replaceChildren(el("span", "age-label", tr(word === "fresh" ? "mini_age_updated" : "mini_age_" + word)));

@@ -196,5 +196,15 @@
 }
 
 .side-nav .chart-sheet-body.shell-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.shell-more .chart-shortcut svg, .shell-more #app-fullscreen svg { color: var(--shell-muted); }
-.shell-more .chart-updated { color: var(--shell-muted); }
+.shell-more .chart-shortcut, .shell-more #app-fullscreen {
+    min-height: var(--shell-more-row);
+}
+.shell-more .chart-shortcut svg { color: var(--shell-muted); }
+.shell-more #app-fullscreen svg { color: var(--shell-link); }
+.shell-more .chart-updated {
+    display: flex;
+    align-items: center;
+    min-height: var(--shell-more-clock);
+    color: var(--shell-muted);
+    border-bottom: 1px solid var(--shell-line);
+}

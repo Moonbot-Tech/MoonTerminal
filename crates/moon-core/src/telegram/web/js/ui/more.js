@@ -19,6 +19,7 @@ onSheetReset(function () {
     parking.appendChild(fullscreen);
     stack.appendChild(feedback);
     more.setAttribute("aria-expanded", "false");
+    paintUpdated();
 });
 
 /** The chart can insert market controls before Settings and mode controls before the clock. */

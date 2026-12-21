@@ -21,11 +21,17 @@ section.enter-left {
     to { opacity: 1; transform: none; }
 }
 
-/* Pull-to-refresh disc: rises from under the header while the list is pulled down. */
+/* Reserve space above the first row as the disc emerges from under the header. */
+main::before {
+    content: "";
+    display: block;
+    height: var(--pull-space, 0px);
+}
+
 .pull-refresh {
     position: fixed;
     top: var(--header-h, 52px);
-    left: 50%;
+    left: calc((100% + var(--rail, var(--inset-left)) - var(--inset-right)) / 2);
     z-index: 5;
     display: flex;
     align-items: center;
@@ -45,6 +51,11 @@ section.enter-left {
 
 .pull-refresh.pulling {
     transition: none;
+}
+
+/* Keep the disc's bounds and shadow fixed while its arrow turns. */
+.pull-refresh.pulling svg {
+    transform: rotate(var(--pull-turn, 0deg));
 }
 
 .pull-refresh.spinning {

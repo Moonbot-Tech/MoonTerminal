@@ -58,7 +58,8 @@ export function runCommand(confirmText, path, body, onSuccess, order) {
         // A command must not wait behind a background read; the pane reloads after it anyway.
         cancelPending();
         hapticImpact();
-        var dismiss = showCmdLine(tr("mini_cmd_sending"), "pending", { ...context, until: () => false });
+        var pending = path === "/api/order/cancel" && order ? "mini_cmd_sending_cancel" : "mini_cmd_sending";
+        var dismiss = showCmdLine(tr(pending), "pending", { ...context, until: () => false });
         api(path, body, true).then(function (res) {
             dismiss();
             finishCommand(path, body, res, context, onSuccess);

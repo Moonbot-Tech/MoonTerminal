@@ -991,6 +991,7 @@ telegram.mini_cmd_split: "Отправлено {sent}, уже было так {a
 telegram.mini_cmd_partial_split: "Отправлено {sent}, уже было так {already}, отказ {failed} — из {n}"
 telegram.mini_cmd_late: "{action} {target}: {result}"
 telegram.mini_cmd_sending: "Отправляю…"
+telegram.mini_cmd_sending_cancel: "Отправляю отмену ордера…"
 telegram.mini_view_only: "Только просмотр — команд в этом чате нет"
 telegram.mini_cmd_wait_orders: "жду свежего чтения ордеров"
 telegram.mini_cmd_wait_cores: "жду чтения «Ядер»"
