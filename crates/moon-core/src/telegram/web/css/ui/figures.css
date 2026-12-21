@@ -107,22 +107,46 @@
     gap: var(--sp-1-5);
 }
 
-/* Split the rail between two scrollports. Adding or removing feedback must never
-   move the list under the user's finger. Leave the balance control a full row. */
+/* Keep the summary and feedback inside the rail. Give up summary padding before
+   losing the last readable row, and scroll native and command messages together. */
+.side-nav {
+    --rail-room: calc(100dvh - var(--inset-top) - var(--rail-head-h, var(--tap)) - var(--nav-h) - var(--sp-1));
+}
 .side-nav:has(section:not([hidden]) .pane-summary) {
-    --summary-min: calc(var(--tap) + var(--sp-4));
+    --summary-min: clamp(var(--tap), var(--rail-room) - var(--tap), var(--tap) + var(--sp-4));
+}
+/* A text-only summary can give up its second line for a transient native reply. */
+.side-nav:has(section:not([hidden]) .pane-summary):not(:has(section:not([hidden]) .pane-summary button)):has(.cstack #fullscreen-status:not(:empty)) {
+    --summary-min: clamp(var(--fs-caption) + var(--sp-4), var(--rail-room) - var(--tap) - var(--sp-4), var(--tap) + var(--sp-4));
 }
 
 .side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack {
     left: calc(var(--inset-left) + var(--sp-1));
     width: calc(var(--shell-side) - var(--sp-2));
     right: auto;
-    bottom: calc(var(--nav-h) + var(--sp-1));
-    max-height: calc(100dvh - var(--inset-top) - var(--rail-head-h, var(--tap)) - var(--nav-h) - var(--sp-2) - var(--summary-min, 0px));
+    bottom: calc(var(--nav-h) + var(--sp-0-5));
+    max-height: calc(var(--rail-room) - var(--summary-min, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    pointer-events: auto;
+}
+
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack > :is(#cmd-status, #fullscreen-status) {
+    flex: none;
+    overflow: visible;
+}
+
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack .cmd-status {
+    padding: var(--sp-1);
+}
+.side-nav:not(:has(.chart-screen:not([hidden]))) .cstack #fullscreen-status {
+    font-size: var(--fs-small);
+    padding-block: var(--sp-0-5);
 }
 
 .side-nav:not(:has(#sheet:not([hidden]))):has(.cstack > :not(:empty)) .pane-summary {
-    bottom: calc(var(--nav-h) + var(--feedback-h, 0px) + var(--sp-2));
+    bottom: calc(var(--nav-h) + var(--feedback-h, 0px) + var(--sp-1));
 }
 
 body:not(.side-nav):not(:has(.chart-screen:not([hidden]))) main {

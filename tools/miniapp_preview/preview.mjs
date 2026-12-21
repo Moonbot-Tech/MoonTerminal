@@ -3518,10 +3518,25 @@ async function shellReads(p, t) {
     await p.waitForSelector(".stale-bar button");
     await p.click('[data-period="month"]');
     await p.waitForSelector(".day-table");
-    await p.evaluate(() => window.scrollBy(0, 500));
     await p.route("**/api/report", r => r.fulfill({ status: 500, json: {} }), { times: 1 });
     await p.clock.fastForward(46000);
     await p.waitForSelector(".stale-bar button");
+    await p.route("**/api/report", r => { pending = r; }, { times: 1 });
+    await p.click(".stale-bar button");
+    await p.waitForSelector(".pull-refresh.spinning");
+    await settle(p);
+    await shellShot(p, "retry-top");
+    await p.evaluate(() => window.scrollBy(0, 500));
+    await settle(p);
+    await shellShot(p, "retry-scrolled-later");
+    if (await p.evaluate(() => {
+        const disc = document.getElementById("pull-refresh");
+        const warning = document.querySelector(".stale-bar").getBoundingClientRect();
+        return !document.querySelector("#app-updated.refreshing") || (disc.getClientRects().length &&
+            disc.getBoundingClientRect().bottom > warning.top + 1 && getComputedStyle(disc).visibility !== "hidden");
+    })) issues.push("scrolling a pending retry covered its warning");
+    await pending.fulfill({ status: 500, json: {} });
+    await p.waitForSelector(".pull-refresh.spinning", { state: "detached" });
     await p.route("**/api/report", r => { pending = r; }, { times: 1 });
     await p.click(".stale-bar button");
     await p.waitForSelector("#app-updated.refreshing");
@@ -3614,7 +3629,69 @@ async function shellIntent(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Real navigation hit tests with synthetic Telegram insets and two unresolved actions. */
+async function shellRail(p, t) {
+    await p.waitForSelector("#report-body .hero");
+    const issues = [];
+    const landscape = await p.evaluate(() => document.body.classList.contains("side-nav"));
+    if (landscape) await p.evaluate(() => {
+        for (const [edge, px] of Object.entries({ top: 44, bottom: 21, left: 47, right: 47 }))
+            document.documentElement.style.setProperty("--tg-safe-area-inset-" + edge, px + "px");
+    });
+    await settle(p);
+    await shellShot(p, "period-insets");
+    const clipped = await p.evaluate(() => Array.from(document.querySelectorAll("#report-period button")).filter(b => {
+        const text = document.createRange();
+        text.selectNodeContents(b);
+        const box = b.getBoundingClientRect();
+        const label = text.getBoundingClientRect();
+        return label.left < box.left - 1 || label.right > box.right + 1 || box.height < 44;
+    }).map(b => b.textContent));
+    if (clipped.length) issues.push("overlapping periods " + clipped);
+    for (const both of [false, true]) {
+        if (both) await p.evaluate(async base => {
+            const { showCmdLine } = await import(base + "/js/ui/cmd-line.js");
+            for (const action of ["mini_cmd_cancel_order", "mini_panic_sell"])
+                showCmdLine(window.telegramLabels.mini_cmd_unknown, "neg", { detail: window.telegramLabels[action], until: () => false });
+        }, ASSET_BASE);
+        await p.click("#app-more");
+        await p.click("#app-fullscreen");
+        await p.evaluate(() => window.previewScreen.fail("FAILED"));
+        await p.keyboard.press("Escape");
+        await settle(p);
+        await shellShot(p, both ? "rail-native-safe" : "native-only");
+        if (!(await p.textContent("#fullscreen-status")).includes(t.mini_fullscreen_failed)) issues.push("no native error");
+        issues.push(...await p.evaluate(both => {
+            const problems = [];
+            const stack = document.querySelector(".cstack");
+            const box = stack.getBoundingClientRect();
+            const nav = document.getElementById("app-nav").getBoundingClientRect();
+            if (box.height < 44 || box.bottom > nav.top + 1) problems.push("feedback height or bounds " + box.height);
+            const native = document.getElementById("fullscreen-status").getBoundingClientRect();
+            if (native.height <= box.height && (native.top < box.top - 1 || native.bottom > box.bottom + 1))
+                problems.push("new native reply was not revealed");
+            for (const b of document.querySelectorAll("#app-nav button")) {
+                const r = b.getBoundingClientRect();
+                for (const y of [r.top + 2, r.top + r.height / 2, r.bottom - 2]) {
+                    if (!b.contains(document.elementFromPoint(r.left + r.width / 2, y))) problems.push("blocked nav " + b.dataset.tab);
+                }
+            }
+            if (both && !document.getElementById("cmd-status").clientHeight) problems.push("collapsed commands");
+            for (const row of stack.querySelectorAll(".cmd-status")) {
+                for (const end of [false, true]) {
+                    row.scrollIntoView({ block: end ? "end" : "start" });
+                    const r = row.getBoundingClientRect();
+                    if (end ? r.bottom > box.bottom + 1 : r.top < box.top - 1) problems.push("unreachable row " + row.textContent);
+                }
+            }
+            return problems;
+        }, both));
+    }
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "shell-rail", run: shellRail },
     { name: "shell-intent", api: () => coinApi(coinFeed()), run: shellIntent },
     { name: "shell-reads", clock: true, run: shellReads },
     { name: "shell-modal", run: async p => {

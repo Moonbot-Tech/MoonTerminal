@@ -63,6 +63,8 @@ main::before {
 }
 
 .pull-refresh.spinning {
+    /* A pending read belongs to the gap at the start of the document. */
+    position: absolute;
     transform: translate(-50%, var(--sp-2));
     opacity: 1;
 }

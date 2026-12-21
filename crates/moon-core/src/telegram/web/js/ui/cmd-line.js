@@ -14,13 +14,15 @@ import { onSheetToggle, sheet, sheetOpen, sheetToken } from "./sheet.js";
 
 const stack = document.getElementById("cmd-status");
 const screen = document.getElementById("fullscreen-status");
+const host = stack.parentNode;
 const lines = new Set();
 const followed = new WeakMap();
 let stopScreenExpiry;
 
 /** Follow new results and resize with them until the user scrolls to an older line. */
 function reveal(list, arrived = false) {
-    var last = list.lastElementChild;
+    if (list === stack && getComputedStyle(host).overflowY === "auto") list = host;
+    var last = list === host ? (screen.textContent ? screen : stack.lastElementChild) : list.lastElementChild;
     var overflow = list.scrollHeight > list.clientHeight + 1;
     list.classList.toggle("more-lines", overflow);
     if (overflow && last) {
@@ -33,9 +35,12 @@ function reveal(list, arrived = false) {
 
 /** Rotation, text size and native failure rows can all change the available space. */
 function sizeFeedback() {
-    var host = stack.parentNode;
     host.style.setProperty("--sheet-h", sheet.offsetHeight + "px");
     document.documentElement.style.setProperty("--feedback-h", host.offsetHeight + "px");
+    // Rotation or a sheet can move scrolling between the rail and its command list.
+    var inactive = getComputedStyle(host).overflowY === "auto" ? stack : host;
+    inactive.classList.remove("more-lines");
+    inactive.removeAttribute("tabindex");
     reveal(stack);
     var slot = sheet.querySelector(".sheet-outcomes");
     if (slot) reveal(slot);
@@ -44,7 +49,7 @@ function sizeFeedback() {
 if (typeof ResizeObserver === "function") {
     var sizes = new ResizeObserver(sizeFeedback);
     sizes.observe(sheet);
-    sizes.observe(stack.parentNode);
+    sizes.observe(host);
     sizes.observe(stack);
 }
 
@@ -116,6 +121,7 @@ export function reportRead(pane, data) {
 export function showScreenStatus(text) {
     if (stopScreenExpiry) stopScreenExpiry();
     screen.textContent = text;
+    if (screen.parentNode === host) reveal(stack, true);
     stopScreenExpiry = text ? visibleExpiry(screen, () => showScreenStatus(""), 10000) : null;
 }
 
