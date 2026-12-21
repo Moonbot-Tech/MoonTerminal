@@ -525,7 +525,7 @@ impl ChartTabs {
                 s.pin_all(c);
             }
             // The clicked chart leads: hotkeys address the anchor.
-            s.restore_compare(Some(anchor), broom, c);
+            s.lead_compare(anchor, broom, c);
             c.notify();
         });
         self.show_custom_tab(num, bucket, cx);

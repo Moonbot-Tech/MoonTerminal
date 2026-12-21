@@ -70,8 +70,7 @@ impl ScreenerWindow {
             b.layout.screener_tab = Some(tab.key().to_string());
             b.layout_dirty = true;
         });
-        // The control that held the focus went away with its page: what is typed next must not go
-        // to a box nobody sees.
+        // Keys a page listens for reach it only while the focus is inside it.
         window.focus(&self.deck.page().focus, cx);
         cx.notify();
     }

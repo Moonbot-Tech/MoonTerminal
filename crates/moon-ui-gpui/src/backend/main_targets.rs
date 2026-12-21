@@ -295,13 +295,14 @@ impl Backend {
         self.auto_workspace_surface_requests.current(group)
     }
 
-    /// Publish ChartTabs after a group successfully consumes and opens a Main request.
+    /// Publish ChartTabs after a group opens a Main request, or the comparison tab a Screener click
+    /// asked for in its place.
     ///
     /// Args:
     ///     group: Exact group whose `ChartTabs` accepted the request.
     ///
     /// Returns:
-    ///     Nothing; the shared sequence advances after every successful Main open.
+    ///     Nothing; the shared sequence advances after every such open.
     pub(crate) fn request_chart_tabs_after_main_open(&mut self, group: &str) {
         self.auto_workspace_surface_requests
             .request(group, crate::workspace::AutoWorkspaceSurface::ChartTabs);

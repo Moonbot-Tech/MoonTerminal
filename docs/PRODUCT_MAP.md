@@ -252,7 +252,12 @@ login the menu offers to add one; when the server's status reports a failed exch
 core's card shows a banner with Retry. The connection key of any connected core is changed
 from its card: the terminal makes the new key and keeps the old one until the core accepts it.
 
-**Other**: Screener (deltas in Moonbot ranges, the coin menu on a row's market, a multi-core
+**Other**: Screener (a window of tabs that reopens on the last one, a tab behind another following
+no data until it is shown; the gear beside the tabs holds the window's settings, the first being
+what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
+futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
+the cores of the clicked core's group. The Coin tab is the market table: deltas in Moonbot ranges,
+the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each
 one's leverage and PnL on hover, orders, position and PnL summed and leverage shown as a range
