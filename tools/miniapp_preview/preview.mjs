@@ -2993,7 +2993,17 @@ async function shellFrames(p, t) {
         return disc.bottom <= period.top && Math.abs(disc.left + disc.width / 2 - (period.left + period.width / 2)) < 2;
     });
     if (!clearPull) throw new Error("Armed pull must sit above the active pane");
-    await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).paintPull(null), ASSET_BASE);
+    await p.evaluate(async base => {
+        const { paintPull, setSpinning } = await import(base + "/js/ui/pull.js");
+        paintPull(null);
+        setSpinning(true);
+    }, ASSET_BASE);
+    await shot("spinning");
+    if (await p.evaluate(() => document.getElementById("pull-refresh").getBoundingClientRect().bottom
+        > document.getElementById("report-period").getBoundingClientRect().top + 1))
+        throw new Error("Released pull covered the first row");
+    await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).setSpinning(false), ASSET_BASE);
+    await settle(p);
     await p.click('[data-period="month"]');
     await p.waitForSelector(".day-table");
     await p.click("#app-more");
@@ -3271,6 +3281,20 @@ async function shellTrade(p, t) {
 
 /** Two uncertain writes must remain readable across an order sheet, a short rail and both More sheets. */
 async function shellStack(p) {
+    const issues = [];
+    if (await p.evaluate(() => document.body.classList.contains("side-nav"))) {
+        const row = p.locator("#report-body .card:not(.hero)").first();
+        const before = await row.boundingBox();
+        await p.evaluate(async base => {
+            const { showCmdLine } = await import(base + "/js/ui/cmd-line.js");
+            window.dismissTestLine = showCmdLine(window.telegramLabels.mini_cmd_sent, "pos");
+        }, ASSET_BASE);
+        await settle(p);
+        await shellShot(p, "rail");
+        const after = await row.boundingBox();
+        if (Math.abs(before.y - after.y) > 1) issues.push("Status shifted the Report list");
+        await p.evaluate(() => window.dismissTestLine());
+    }
     await nav(p, "deals");
     await p.click('[data-seg="orders"]');
     await openFirstGroup(p, "orders");
@@ -3293,6 +3317,13 @@ async function shellStack(p) {
         return slot.firstElementChild.getBoundingClientRect().top < box.top - 1;
     });
     if (clipped) throw new Error("Unreachable write or controls in the order sheet");
+    const viewport = p.viewportSize();
+    await p.setViewportSize({ width: viewport.width + 2, height: viewport.height + 2 });
+    await settle(p);
+    if (await p.locator(".sheet-outcomes").evaluate(slot => slot.scrollTop > 1))
+        issues.push("Resize moved the reader away from the earlier result");
+    await p.setViewportSize(viewport);
+    if (issues.length) throw new Error(issues.join(", "));
     await p.keyboard.press("Escape");
     await nav(p, "cores");
     await openFirstGroup(p, "cores");

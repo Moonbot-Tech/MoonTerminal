@@ -14,17 +14,20 @@ import { onSheetToggle, sheet, sheetOpen, sheetToken } from "./sheet.js";
 const stack = document.getElementById("cmd-status");
 const screen = document.getElementById("fullscreen-status");
 const lines = new Set();
+const followed = new WeakMap();
 let stopScreenExpiry;
 
-/** Reveal the new result, keeping the start of even a very long target in view. */
-function reveal(list) {
+/** Follow new results and resize with them until the user scrolls to an older line. */
+function reveal(list, arrived = false) {
     var last = list.lastElementChild;
     var overflow = list.scrollHeight > list.clientHeight + 1;
     list.classList.toggle("more-lines", overflow);
     if (overflow && last) {
         list.tabIndex = 0;
+        if (!arrived && followed.get(list) !== list.scrollTop) return;
         list.scrollTop = list.scrollHeight - Math.max(list.clientHeight, last.offsetHeight);
     } else list.removeAttribute("tabindex");
+    followed.set(list, list.scrollTop);
 }
 
 /** Rotation, text size and native failure rows can all change the available space. */
@@ -53,7 +56,7 @@ function place(line) {
     node.textContent = late ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
     (slot || stack).appendChild(node);
-    reveal(slot || stack);
+    reveal(slot || stack, true);
 }
 
 onSheetToggle(function () {

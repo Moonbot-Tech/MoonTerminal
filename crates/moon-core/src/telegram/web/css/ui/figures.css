@@ -107,19 +107,22 @@
     gap: var(--sp-1-5);
 }
 
-/* Use the rail outside the command column. Give the summary its normal place in the
-   list while feedback needs the rail, so even its controls remain reachable. */
+/* Split the rail between two scrollports. Adding or removing feedback must never
+   move the list under the user's finger. Leave the balance control a full row. */
+.side-nav:has(section:not([hidden]) .pane-summary) {
+    --summary-min: calc(var(--tap) + var(--sp-4));
+}
+
 .side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack {
     left: calc(var(--inset-left) + var(--sp-1));
     width: calc(var(--shell-side) - var(--sp-2));
     right: auto;
     bottom: calc(var(--nav-h) + var(--sp-1));
-    max-height: calc(100dvh - var(--inset-top) - var(--tap) - var(--nav-h) - var(--sp-2));
+    max-height: calc(100dvh - var(--inset-top) - var(--tap) - var(--nav-h) - var(--sp-2) - var(--summary-min, 0px));
 }
 
-.side-nav:has(.cstack > :not(:empty)) .pane-summary {
-    position: static;
-    width: auto;
+.side-nav:not(:has(#sheet:not([hidden]))):has(.cstack > :not(:empty)) .pane-summary {
+    bottom: calc(var(--nav-h) + var(--feedback-h, 0px) + var(--sp-2));
 }
 
 body:not(.side-nav):not(:has(.chart-screen:not([hidden]))) main {
