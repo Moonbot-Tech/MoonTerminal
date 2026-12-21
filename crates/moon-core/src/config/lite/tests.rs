@@ -67,14 +67,6 @@ fn counts_are_clamped_and_defaults_are_not_stored() {
         "a value equal to the default is not an override"
     );
     assert!(cfg.shows("toolbar.live", true));
-
-    cfg.set_shown("header.ticker", false, true);
-    cfg.set_size_buttons(6);
-    cfg.on = true;
-    cfg.reset_to_newcomer();
-    assert!(cfg.controls.is_empty());
-    assert_eq!(cfg.size_buttons(), SIZE_BUTTONS_DEFAULT);
-    assert!(cfg.on, "the reset leaves the mode switch alone");
 }
 
 /// Protects the value-integrity rule: a selected size past the visible buttons moves onto the LAST

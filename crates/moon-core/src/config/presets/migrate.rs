@@ -16,6 +16,7 @@ pub fn init_state(
     let first_run = existing.is_none() && age == ProfileAge::FirstRun;
     let mut state = existing.unwrap_or_default();
     if first_run {
+        state.highlight_picker = true;
         state.active_auto = mode_default(PresetMode::Auto);
     }
     for group in groups {

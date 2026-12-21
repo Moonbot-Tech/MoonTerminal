@@ -107,14 +107,6 @@ impl LiteCfg {
             self.controls.insert(key.to_string(), shown);
         }
     }
-
-    /// Restore the newcomer set: every control at its default and both counts at theirs. The
-    /// Full/Lite switch itself is left where it is.
-    pub fn reset_to_newcomer(&mut self) {
-        self.controls.clear();
-        self.size_buttons = SIZE_BUTTONS_DEFAULT;
-        self.sell_buttons = SELL_BUTTONS_DEFAULT;
-    }
 }
 
 /// Resolve the stored section into the configuration in force.

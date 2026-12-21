@@ -643,6 +643,7 @@ impl Shell {
             core_settings_bl_highlight: None,
             quiet_settings_open: false,
             lite_settings_open: false,
+            picker: Default::default(),
             lite_reveal_armed: false,
             // All set: the first frame sees no edge, so a popup a request opened before it stays.
             lite_hidden_popup_controls: u64::MAX,

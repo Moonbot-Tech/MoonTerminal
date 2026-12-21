@@ -20,6 +20,8 @@ pub struct GroupPresets {
     pub applied_manual: Option<u64>,
     /// Main and Custom restore from local inputs. An explicit Add request needs a one-shot flag.
     pub pending_auto_add: bool,
+    /// Another window deleted this group's selected Manual preset.
+    pub pending_manual_apply: bool,
     /// The Auto tree is shared but the upgrade-time top tab belongs to this window.
     pub personal_auto_tab: Option<String>,
     #[serde(skip)]
@@ -34,6 +36,7 @@ impl Default for GroupPresets {
             active_manual: MINE_MANUAL.into(),
             applied_manual: None,
             pending_auto_add: false,
+            pending_manual_apply: false,
             personal_auto_tab: None,
             skip_manual_capture: false,
             memory: HashMap::new(),
@@ -66,6 +69,11 @@ pub enum LoadResult {
 pub struct PresetState {
     pub format: u32,
     pub groups: HashMap<String, GroupPresets>,
+    /// Definitions are separate files. The journal stores only edits and selections.
+    #[serde(skip)]
+    pub users: Vec<super::Preset>,
+    pub imported: HashSet<PresetId>,
+    pub highlight_picker: bool,
     pub active_auto: PresetId,
     pub applied_auto: Option<u64>,
     #[serde(skip)]
@@ -87,6 +95,9 @@ impl Default for PresetState {
         Self {
             format: PRESET_FORMAT_VERSION,
             groups: HashMap::new(),
+            users: Vec::new(),
+            imported: HashSet::new(),
+            highlight_picker: false,
             active_auto: MINE_AUTO.into(),
             applied_auto: None,
             skip_auto_capture: false,
@@ -177,7 +188,15 @@ impl PresetState {
         factory: impl Fn(&PresetId) -> Sections,
     ) -> Sections {
         let baseline = self.baselines.get(group).and_then(|items| items.get(id));
-        let mut defaults = baseline.cloned().unwrap_or_else(|| factory(id));
+        let mut defaults = baseline
+            .cloned()
+            .or_else(|| {
+                self.users
+                    .iter()
+                    .find(|p| &p.id == id)
+                    .map(|p| p.sections.clone())
+            })
+            .unwrap_or_else(|| factory(id));
         if let Some(shared) = self.auto_baselines.get(id) {
             defaults.extend(shared.clone());
             if id.0 == MINE_AUTO {
@@ -226,6 +245,17 @@ impl PresetState {
             }
         }
         sections
+    }
+
+    /// Repairs can originate in a stale boot dump. A deliberate drag supersedes that dump.
+    pub fn refresh_auto_signature(&mut self, hash: u64, user_edit: bool) -> bool {
+        if self.applied_auto.is_none() || (self.skip_auto_capture && !user_edit) {
+            return false;
+        }
+        let changed = self.applied_auto != Some(hash) || self.skip_auto_capture;
+        self.skip_auto_capture = false;
+        self.applied_auto = Some(hash);
+        changed
     }
 
     /// Save a departing view without changing the selection during a mode flip.

@@ -271,6 +271,7 @@ pub(crate) struct Shell {
     quiet_settings_open: bool,
     /// Whether the header's Lite "Controls display" popover is open.
     lite_settings_open: bool,
+    picker: lite_popup::Picker,
     /// Whether this Shell already runs the repaint chain of a Lite flash — «Show» from the popup
     /// or the switch to Full (`chrome::lite::arm_reveal_repaint`), so a second reveal cannot stack
     /// a second chain.

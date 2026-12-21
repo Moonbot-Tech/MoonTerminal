@@ -30,6 +30,15 @@ impl Shell {
             return;
         }
         self.lite_settings_open = open;
+        self.picker.close_editor();
+        if open && self.backend.read(cx).presets.highlight_picker {
+            self.backend.update(cx, |b, _| {
+                if b.presets_writable {
+                    b.presets.highlight_picker = false;
+                    b.presets_dirty = true;
+                }
+            });
+        }
         cx.notify();
     }
 

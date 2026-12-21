@@ -105,6 +105,9 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         &detects_view,
     );
 
+    if presets_writable {
+        presets.load_users(&moon_core::config::paths::user_presets_dir());
+    }
     let charts_migrated = presets_writable
         && crate::shell::presets::seed_charts(&mut presets, &layout, &saved_chart_specs);
     // Freeze original dock data before building any Shell. The worker retries a failed save.

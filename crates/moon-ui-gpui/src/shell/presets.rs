@@ -12,7 +12,6 @@ use std::rc::{Rc, Weak};
 use gpui::{Context, Window};
 use moon_core::config::WorkspaceMode;
 use moon_core::config::presets::{CODECS, PresetId, PresetMode, PresetState, Sections, codec};
-use moon_ui::{MoonNotification, MoonWindowExt as _};
 
 pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_policies};
@@ -59,7 +58,7 @@ pub(crate) struct PresetCx<'a, 'app> {
 }
 
 /// Codec defaults are used until a shipped file or personal baseline supplies the section.
-fn factory(mode: PresetMode, id: &PresetId) -> Sections {
+pub(super) fn factory(mode: PresetMode, id: &PresetId) -> Sections {
     if let Some(definition) = crate::presets::builtin::find(mode, id) {
         return definition.sections.clone();
     }
@@ -187,8 +186,7 @@ impl PresetCx<'_, '_> {
             skipped.sort();
             skipped.dedup();
             let text = rust_i18n::t!("presets.skipped", names = skipped.join(", ")).to_string();
-            self.window
-                .push_notification(MoonNotification::warning(text), self.app);
+            self.shell.picker_notice(text, self.app);
         }
         self.app.notify();
     }
@@ -253,8 +251,18 @@ impl Shell {
         })
     }
 
+    /// Capture a single coherent view for the picker, save-as or export.
+    pub(super) fn preset_snapshot(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Sections> {
+        let mode = self.applied_workspace_mode.into();
+        self.preset_context(mode, window, cx)
+            .map(|mut ctx| ctx.capture(mode, true))
+    }
+
     /// Capture local edits, switch the active selection and restore the target view.
-    #[expect(dead_code, reason = "picker caller lands in phase 3")]
     pub(crate) fn switch_preset(
         &mut self,
         mode: PresetMode,
@@ -287,7 +295,16 @@ impl Shell {
         let plan = state.switch_plan(&group, mode, id, ctx.capture(mode, true), |id| {
             factory(mode, id)
         });
+        let appearing = crate::chrome::lite::hidden_mask(
+            ctx.shell.backend.read(ctx.app).layout.lite_for(&group),
+        );
         ctx.apply(mode, &plan.apply, true);
+        if appearing != 0 && !ctx.shell.backend.read(ctx.app).lite_cfg(&group).on {
+            crate::chrome::lite::start_reveal_mask(appearing, ctx.window.window_handle(), ctx.app);
+        }
+        if mode == PresetMode::Manual {
+            state.group_mut(&group).pending_manual_apply = false;
+        }
         for other in others {
             ctx.group.clone_from(&other);
             let destination = state.resolved(&other, id, |id| factory(mode, id));
@@ -301,7 +318,6 @@ impl Shell {
     }
 
     /// Capture unswitched changes before reset so undo includes the most recent drag.
-    #[expect(dead_code, reason = "picker caller lands in phase 3")]
     pub(crate) fn reset_preset(
         &mut self,
         mode: PresetMode,
@@ -326,7 +342,6 @@ impl Shell {
     }
 
     /// A stale notification must never overwrite another group or a newer selection.
-    #[expect(dead_code, reason = "picker caller lands in phase 3")]
     pub(crate) fn undo_preset_reset(
         &mut self,
         generation: u64,
@@ -392,19 +407,22 @@ impl Shell {
                 .is_some_and(|entry| entry.memory.contains_key(&id));
         // Auto is shared. A second window must not reinstall the factory over the
         // live topology already established by another group's first visit.
-        let with_dock = first
-            && (mode == PresetMode::Manual
-                || (!state.auto_memory.contains_key(&id)
-                    && state
-                        .groups
-                        .values()
-                        .all(|entry| !entry.memory.contains_key(&id))
-                    && ctx
-                        .shell
-                        .backend
-                        .read(ctx.app)
-                        .auto_dock_topology()
-                        .is_none()));
+        let pending_manual = mode == PresetMode::Manual
+            && std::mem::take(&mut state.group_mut(&group).pending_manual_apply);
+        let with_dock = pending_manual
+            || first
+                && (mode == PresetMode::Manual
+                    || (!state.auto_memory.contains_key(&id)
+                        && state
+                            .groups
+                            .values()
+                            .all(|entry| !entry.memory.contains_key(&id))
+                        && ctx
+                            .shell
+                            .backend
+                            .read(ctx.app)
+                            .auto_dock_topology()
+                            .is_none()));
         ctx.shell.apply_workspace_mode(next, ctx.window, ctx.app);
         ctx.apply(
             mode,
@@ -416,13 +434,14 @@ impl Shell {
 
     /// An ordinary restored Shell must never capture its transient Classic construction state.
     pub(super) fn defer_first_preset(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let state = &self.backend.read(cx).presets;
+        let pending_manual = self.applied_workspace_mode == WorkspaceMode::Classic
+            && state
+                .groups
+                .get(&self.group)
+                .is_some_and(|g| g.pending_manual_apply);
         if self.first_preset_scheduled
-            || !self
-                .backend
-                .read(cx)
-                .presets
-                .pending_first_apply
-                .contains(&self.group)
+            || !(pending_manual || state.pending_first_apply.contains(&self.group))
         {
             return;
         }
@@ -437,7 +456,9 @@ impl Shell {
                     return;
                 };
                 let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
-                if state.pending_first_apply.remove(&ctx.group) {
+                let pending_manual = mode == PresetMode::Manual
+                    && std::mem::take(&mut state.group_mut(&ctx.group).pending_manual_apply);
+                if state.pending_first_apply.remove(&ctx.group) || pending_manual {
                     let id = state.active(&ctx.group, mode);
                     ctx.apply(
                         mode,

@@ -365,7 +365,7 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "shell/quiet_popup.rs",
             r#".id("quiet-settings-popup")"#,
         ),
-        // The header's Lite button: declared in `chrome/lite.rs` with the Full/Lite switch it holds,
+        // The header's Lite button: declared in `chrome/lite.rs` with the preset picker it holds,
         // built on Shell because its live previews call builders that take Shell's own entities.
         (
             "chrome/lite.rs",
@@ -713,9 +713,8 @@ fn core_pill_height_and_radius_use_design_units_not_final_pixels() {
 
 #[test]
 fn chrome_toggles_resolve_their_tone_through_one_helper() {
-    const SITES: [(&str, &str); 4] = [
+    const SITES: [(&str, &str); 3] = [
         ("chrome/quiet.rs", "pub(crate) fn header_quiet_cluster("),
-        ("chrome/lite.rs", "pub(crate) fn lite_mode_toggle("),
         ("controls/toolbar.rs", "fn own_trade_toggle("),
         ("controls/metric.rs", "pub(super) fn sl_toggle("),
     ];

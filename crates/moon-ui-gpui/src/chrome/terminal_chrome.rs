@@ -555,16 +555,19 @@ fn ambient_readouts(
             cx,
         ));
     }
-    // The Lite button (an eye) closes the row: always drawn, at a fixed square width that the
+    // The Lite button (an eye) closes the row: always drawn, at a fixed width that the
     // ticker popup's offset counts (`chrome::lite::header_lite_gear_width`). The tour's first step
     // points at it; its frame is an overlay, so the width stays the same.
     readouts.push(lite.mark_target(
         crate::tour::TourTarget::Eye,
         crate::chrome::lite::header_lite_gear(
             shell,
-            lite.is_lite(),
+            crate::shell::lite_popup::active_name(backend.read(cx), group),
+            backend.read(cx).presets.highlight_picker,
             lite_settings_open,
             lite_settings_content,
+            chrome_width,
+            cx,
         ),
         cx,
     ));

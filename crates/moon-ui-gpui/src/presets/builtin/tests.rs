@@ -79,11 +79,10 @@ fn lite_is_the_newcomer_and_detects_streams_to_main() {
         serde_json::from_value::<ChartViews>(manual(id).sections["chart_view"].clone())
             .expect("view")
     };
-    let mut newcomer = LiteCfg {
+    let newcomer = LiteCfg {
         on: true,
         ..Default::default()
     };
-    newcomer.reset_to_newcomer();
     assert_eq!(lite(BUILTIN_LITE).cfg, newcomer);
     assert!(lite(BUILTIN_LITE).silence_hidden_hotkeys);
     let main = view(BUILTIN_LITE).main.expect("Main");

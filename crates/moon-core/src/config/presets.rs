@@ -7,6 +7,7 @@ pub mod model;
 pub mod sections;
 pub mod state;
 pub mod topology;
+pub mod user;
 
 pub use codec::{CODECS, SectionCodec, codec};
 pub use format::{

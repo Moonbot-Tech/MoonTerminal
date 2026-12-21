@@ -14,7 +14,7 @@
 //! # What a step does
 //!
 //! The open step HOLDS its control: [`hold_in`] tells `chrome::lite::LiteView` which control the
-//! step points at in this window, and the view draws it even when Lite hides it and frames it
+//! step points at in this window. Hidden controls are skipped before acquiring a hold
 //! ([`frame`]): the Lite flash ring blinks for the flash, then stays lit until the step moves on.
 //! The frame also records where the control was painted, and the popup — a [`moon_ui::MoonPopover`]
 //! in MoonUI Root's overlay slot, anchored to those bounds — stands beside it. A full-window layer
@@ -233,8 +233,40 @@ fn starts_after_wizard(origin: WizardOrigin, stored: Option<&TourCfg>) -> bool {
     origin == WizardOrigin::Startup && moon_core::config::tour::auto_start(stored)
 }
 
+/// Resolve the destination before the hold itself can temporarily reveal a hidden control.
+fn visible_step(
+    mut step: usize,
+    mut dir: Dir,
+    stored: Option<&moon_core::config::LiteCfg>,
+) -> Option<(usize, Dir)> {
+    loop {
+        let target = STEPS.get(step)?.target;
+        let hidden = match target {
+            TourTarget::Lite(LiteControl::SellButtons) => {
+                stored.is_some_and(|cfg| cfg.on && cfg.sell_buttons() == 0)
+            }
+            TourTarget::Lite(control) => lite::stored_hides(stored, control),
+            _ => false,
+        };
+        if !hidden {
+            return Some((step, dir));
+        }
+        (step, dir) = skip(step, dir, STEPS.len())?;
+    }
+}
+
 /// Open step `step`, reached going `dir`: hold its control and show its popup.
 fn open_step(backend: Entity<Backend>, step: usize, dir: Dir, window: &mut Window, cx: &mut App) {
+    let b = backend.read(cx);
+    let stored = b
+        .group_windows
+        .iter()
+        .find(|(_, h)| h.window_id() == window.window_handle().window_id())
+        .and_then(|(group, _)| b.layout.lite_for(group));
+    let Some((step, dir)) = visible_step(step, dir, stored) else {
+        close(window, cx);
+        return;
+    };
     let Some(entry) = STEPS.get(step) else {
         close(window, cx);
         return;

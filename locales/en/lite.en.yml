@@ -1,12 +1,5 @@
-# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.lite: "Lite"
-lite.switch_tip: "Full shows every control of the main window. Lite shows only the ones ticked below, for newcomers."
-lite.button_tip_full: "Full: every control is shown. Set up Lite mode"
-lite.button_tip_lite: "Lite: some controls are hidden. Choose what to show"
-lite.title: "Controls display"
-lite.hint: "Tick what Lite mode shows; click a name or a picture to see where the control is. Full shows everything."
 lite.section.header: "Header"
 lite.section.toolbar: "Trading bar"
 lite.section.chart_strip: "Chart strip"
@@ -46,5 +39,3 @@ lite.control.detects_gear: "Detects settings"
 lite.show_narrow: "The window is too narrow: this control does not fit right now. Widen the window."
 lite.show_not_here: "This control is not in this window: its panel is detached into its own window or not part of the AUTO layout."
 lite.preview_absent: "not shown now"
-lite.reset: "Reset to default"
-lite.reset_tip: "Restore the newcomer set of controls"

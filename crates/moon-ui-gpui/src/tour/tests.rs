@@ -55,3 +55,29 @@ fn every_step_key_is_in_every_language() {
         }
     }
 }
+
+/// The hold would expose the hidden mode selector, so skip before publishing a reveal.
+#[test]
+fn preset_skips_hidden_controls_in_both_directions() {
+    use crate::chrome::lite::LiteControl;
+    let mode = STEPS
+        .iter()
+        .position(|s| s.target == super::TourTarget::Lite(LiteControl::WorkspaceMode))
+        .expect("workspace");
+    let mut cfg = moon_core::config::LiteCfg {
+        on: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        super::visible_step(mode, Dir::Back, Some(&cfg)),
+        Some((0, Dir::Back))
+    );
+    assert!(
+        super::visible_step(mode, Dir::Forward, Some(&cfg)).is_some_and(|(next, _)| next > mode)
+    );
+    cfg.set_shown(LiteControl::WorkspaceMode.key(), false, true);
+    assert_eq!(
+        super::visible_step(mode, Dir::Forward, Some(&cfg)),
+        Some((mode, Dir::Forward))
+    );
+}

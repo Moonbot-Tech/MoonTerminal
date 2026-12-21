@@ -17,9 +17,9 @@ use crate::window::windowing;
 /// Shared by the native min-size hint and first-run placement. The window options factory caps
 /// the hint to the fitted restore rectangle when the display is smaller than this preferred
 /// minimum, so native size validation cannot undo the work-area clamp during creation.
-const GROUP_WINDOW_MIN_W: f32 = 520.0;
+pub(crate) const GROUP_WINDOW_MIN_W: f32 = 520.0;
 /// Shortest a group window may be created or resized to. See [`GROUP_WINDOW_MIN_W`].
-const GROUP_WINDOW_MIN_H: f32 = 340.0;
+pub(crate) const GROUP_WINDOW_MIN_H: f32 = 340.0;
 
 /// Whether the one deliberate first-run placement has already been spent this process.
 ///

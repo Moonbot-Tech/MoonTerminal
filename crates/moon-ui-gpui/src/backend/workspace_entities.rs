@@ -126,18 +126,13 @@ impl Backend {
 
     /// Keep a normal post-switch edit paired with its new persisted authority.
     /// A startup repair must not adopt a stale dock during crash recovery.
-    fn refresh_auto_fingerprint(&mut self) {
+    fn refresh_auto_fingerprint(&mut self, user_edit: bool) {
         if self.presets_writable
             && self.presets.applied_auto.is_some()
-            && !self.presets.skip_auto_capture
+            && let Some(tree) = self.auto_dock_topology()
         {
-            let hash = self
-                .auto_dock_topology()
-                .map(crate::shell::presets::auto_fingerprint);
-            if self.presets.applied_auto != hash {
-                self.presets.applied_auto = hash;
-                self.presets_dirty = true;
-            }
+            let hash = crate::shell::presets::auto_fingerprint(tree);
+            self.presets_dirty |= self.presets.refresh_auto_signature(hash, user_edit);
         }
     }
 
@@ -160,7 +155,7 @@ impl Backend {
         }
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_topology = Some(topology);
-        self.refresh_auto_fingerprint();
+        self.refresh_auto_fingerprint(true);
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
         true
@@ -183,7 +178,7 @@ impl Backend {
         cx: &mut Context<Self>,
     ) {
         self.auto_dock_topology = Some(topology.normalized());
-        self.refresh_auto_fingerprint();
+        self.refresh_auto_fingerprint(false);
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
@@ -240,7 +235,7 @@ impl Backend {
             return false;
         }
         self.auto_dock_topology = Some(topology);
-        self.refresh_auto_fingerprint();
+        self.refresh_auto_fingerprint(false);
         if self.auto_dock_automatic_persistence_allowed {
             self.auto_dock_dirty = true;
         }
