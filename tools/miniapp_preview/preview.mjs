@@ -3404,6 +3404,16 @@ async function shellStack(p) {
         });
     });
     if (covered) issues.push("Feedback over the empty Chart");
+    const picker = p.locator(".chart-screen.no-market .empty .retry");
+    const withFeedback = await picker.boundingBox();
+    await p.evaluate(async base => {
+        const { reportRead, showScreenStatus } = await import(base + "/js/ui/cmd-line.js");
+        reportRead("orders", { orders: [] });
+        showScreenStatus("");
+    }, ASSET_BASE);
+    await settle(p);
+    const quiet = await picker.boundingBox();
+    if (Math.abs(withFeedback.y - quiet.y) > 1) issues.push("Dismissing feedback shifted the picker by " + (quiet.y - withFeedback.y));
     if (issues.length) throw new Error(issues.join(", "));
 }
 
