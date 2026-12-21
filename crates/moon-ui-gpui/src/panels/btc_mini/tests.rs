@@ -280,17 +280,14 @@ impl Render for CaptionProbe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonTheme::active_tokens(cx).palette;
         let (price, hour, day) = facts::caption(45_376.0, None, Some(-0.5), Some(-2.0));
-        div()
-            .w(px(240.0))
-            .px_1p5()
-            .child(super::caption_row(
-                "BTC-USDT".into(),
-                price,
-                hour,
-                day,
-                p,
-                window,
-                cx,
-            ))
+        div().w(px(240.0)).px_1p5().child(super::caption_row(
+            "BTC-USDT".into(),
+            price,
+            hour,
+            day,
+            p,
+            window,
+            cx,
+        ))
     }
 }
