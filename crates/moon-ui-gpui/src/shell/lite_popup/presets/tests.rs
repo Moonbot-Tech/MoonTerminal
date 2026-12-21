@@ -6,12 +6,12 @@ use moon_core::config::presets::{
     BUILTIN_LITE, PresetId, PresetMode, PresetName, PresetState, Sections,
 };
 
-/// File names and the active selection must not reorder the picker in either mode.
+/// Only personal rows follow display names, including the translated migration snapshot.
 #[test]
 fn picker_orders_builtins_before_the_personal_snapshot() {
     use moon_core::config::presets::{BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, MINE_AUTO};
 
-    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = BUILTIN_LITE.into();
     let ids = |mode| {
@@ -31,6 +31,33 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
             "builtin.style_moonbot",
         ]
     );
+    for name in ["Zulu", "alpha"] {
+        state.users.push(
+            moon_core::config::presets::user::snapshot(name, PresetMode::Auto, Sections::new())
+                .expect("valid name"),
+        );
+    }
+    let list = rows(&state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
+    assert_eq!(list[0].id.0, BUILTIN_FULL_AUTO);
+    assert_eq!(list[1].name, "alpha");
+    assert_eq!(list[2].id.0, MINE_AUTO);
+    assert!(!list[2].own);
+    assert_eq!(list[3].name, "Zulu");
+}
+
+/// A fresh popup must explain its lock before a user attempts to change the selection.
+#[test]
+fn picker_refusal_precedes_any_action() {
+    let picker = Picker::default();
+    assert!(matches!(
+        picker.problem(false, false),
+        Some(Problem::Unavailable(PresetRefusal::ReadOnly))
+    ));
+    assert!(matches!(
+        picker.problem(true, true),
+        Some(Problem::Unavailable(PresetRefusal::OrderEdit))
+    ));
+    assert!(picker.problem(true, false).is_none());
 }
 
 /// Exercise the same installation and dump that supply the picker and Save As.
