@@ -5,12 +5,10 @@ use moon_core::config::auto_figures::{
     AutoFigurePreset, AutoFigureRow, BrokenPolicy, DetectorKind, DetectorParams, ExtremePeriod,
     PeriodExtremeParams, RowDetector, TfId, TfSource, ToleranceUnit,
 };
-use moon_core::figures::LineKind;
 
 use super::fields::{NumField, parse_number, unit_of_mut};
 use super::preview::{
-    MAX_BARS, MIN_BARS, compute, dash_pattern, dashes, demo_bars, demo_formation_bars, demo_swing,
-    preview_tf,
+    MAX_BARS, MIN_BARS, compute, demo_bars, demo_formation_bars, demo_swing, preview_tf,
 };
 use super::{row_title, switch_detector};
 
@@ -352,9 +350,13 @@ fn every_default_detector_finds_something_on_the_demo_candles() {
         let mut row = preset.row();
         row.sanitize();
         let data = compute(&row, NOON, &theme).expect("a known detector");
-        assert!(data.found > 0, "{preset:?} found nothing");
-        assert!(data.kept > 0 && data.kept <= data.found, "{preset:?}");
-        assert!(!data.figures.is_empty(), "{preset:?} drew nothing");
+        let summary = data.summary;
+        assert!(summary.found > 0, "{preset:?} found nothing");
+        assert!(
+            summary.kept > 0 && summary.kept <= summary.found,
+            "{preset:?}"
+        );
+        assert!(!data.spec.lines.is_empty(), "{preset:?} drew nothing");
     }
 }
 
@@ -408,19 +410,6 @@ fn a_long_period_previews_on_a_timeframe_that_fits_it() {
     let tf = preview_tf(&row, &params);
     assert!(tf > TfId::M5);
     assert!(params.bars_needed(tf) as usize <= MAX_BARS);
-}
-
-/// A dashed segment is mostly ink and partly gap, a solid one is one piece. Mutation: return the
-/// whole segment for every pattern, or swap on and off.
-#[test]
-fn dashes_cover_the_on_fraction_of_the_segment() {
-    assert_eq!(dashes((0.0, 0.0), (100.0, 0.0), &[]).len(), 1);
-    let pattern = dash_pattern(LineKind::Dash, 1.0);
-    let parts = dashes((0.0, 0.0), (100.0, 0.0), &pattern);
-    let ink: f32 = parts.iter().map(|(a, b)| b.0 - a.0).sum();
-    // 6 on, 4 off: 60 % ink, give or take the cut at the end.
-    assert!((55.0..=65.0).contains(&ink), "ink {ink}");
-    assert!(parts.len() >= 9);
 }
 
 /// Breakage: "1,000" in a bar count read as a decimal comma — one bar, then silently clamped.

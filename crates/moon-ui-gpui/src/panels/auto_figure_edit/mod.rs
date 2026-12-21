@@ -34,6 +34,7 @@ use rust_i18n::t;
 
 use crate::Backend;
 use crate::design::{self, moon};
+use crate::mini_chart::{MiniChart, MiniChartSpec};
 
 mod body;
 mod fields;
@@ -116,9 +117,11 @@ pub struct AutoFigureEditState {
     theme: ChartTheme,
     /// The demo series' reference time, fixed at open so the preview does not drift while edited.
     demo_now_ms: f64,
-    /// The last preview and the sanitized row it was computed for; recomputed only when an edit
-    /// moved that row, never on a repaint.
-    preview: Option<(AutoFigureRow, Rc<Option<preview::PreviewData>>)>,
+    /// The preview's summary and the sanitized row it was computed for; recomputed only when an
+    /// edit moved that row, never on a repaint. `None` inside for a row there is nothing to run.
+    preview: Option<(AutoFigureRow, Option<preview::PreviewSummary>)>,
+    /// The preview's plot, showing the row in `preview`.
+    chart: MiniChart,
     on_done: Rc<dyn Fn(AutoFigureRow, &mut App)>,
     /// Run when the dialog goes away, whichever way: the opener brings its popup back with it.
     on_dismiss: Rc<dyn Fn(&mut App)>,
@@ -133,8 +136,9 @@ impl AutoFigureEditState {
         row
     }
 
-    /// The preview for the row as it stands, computed at most once per distinct sanitized row.
-    fn preview(&mut self) -> Rc<Option<preview::PreviewData>> {
+    /// The preview for the row as it stands: its summary, with [`Self::chart`] showing it. Computed
+    /// at most once per distinct sanitized row.
+    fn preview(&mut self) -> Option<preview::PreviewSummary> {
         let mut key = self.row.clone();
         key.sanitize();
         // The preview draws the detector's lines on demo candles in the row's style, selected by
@@ -144,14 +148,18 @@ impl AutoFigureEditState {
         key.preset = None;
         key.caption = LineCaption::default();
         key.events = EventMarks::default();
-        if let Some((cached, data)) = &self.preview
+        if let Some((cached, summary)) = &self.preview
             && *cached == key
         {
-            return data.clone();
+            return *summary;
         }
-        let data = Rc::new(preview::compute(&key, self.demo_now_ms, &self.theme));
-        self.preview = Some((key, data.clone()));
-        data
+        let (spec, summary) = match preview::compute(&key, self.demo_now_ms, &self.theme) {
+            Some(data) => (data.spec, Some(data.summary)),
+            None => (MiniChartSpec::default(), None),
+        };
+        self.chart.edit(|shown| *shown = spec);
+        self.preview = Some((key, summary));
+        summary
     }
 }
 
@@ -362,6 +370,7 @@ fn open_editor(
             theme,
             demo_now_ms: crate::chartdx::now_unix_ms(),
             preview: None,
+            chart: MiniChart::default(),
             on_done: Rc::new(on_done),
             on_dismiss: Rc::new(on_dismiss),
         }
