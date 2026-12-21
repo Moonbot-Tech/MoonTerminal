@@ -139,7 +139,7 @@ function selectPaneClock(name) {
     var clock = tabSpecs[name].clock;
     if (clock) {
         var [key, label] = clock();
-        selectClock(name + ":" + key, caption + " · " + label);
+        selectClock(name + ":" + key, caption + " · " + label, !!hasData[name]);
     } else {
         if (name === "orders" || name === "trades") caption += " · " + tr(name === "orders" ? "mini_deals_open" : "mini_deals_closed");
         selectClock(name, caption);
@@ -160,7 +160,8 @@ export function refreshCurrent() {
     var spec = tabSpecs[current];
     if (holdsReads(spec)) return;
     hapticImpact("light");
-    setSpinning(true);
+    // At scroll depth only the refreshing header is visible. The pull gap is offscreen.
+    setSpinning(window.scrollY <= 0);
     if (spec.refresh) spec.refresh();
     reloadPane(current, !!hasData[current]);
 }

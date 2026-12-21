@@ -138,7 +138,7 @@ button:enabled:active {
 
 .updated.loading::before, .updated.refreshing::before { background: var(--shell-link); }
 .updated.refreshing { color: var(--shell-muted); }
-.updated.refreshing::before { box-shadow: 0 0 0 3px var(--tint); }
+.updated.refreshing::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--shell-link) 30%, transparent); }
 
 #app-fullscreen[data-fullscreen] .enter-fullscreen,
 #app-fullscreen:not([data-fullscreen]) .exit-fullscreen {

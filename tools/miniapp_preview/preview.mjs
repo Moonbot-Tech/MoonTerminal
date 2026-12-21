@@ -3460,7 +3460,81 @@ async function shellWrites(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Exercise clocks with and without cached data and measure the actual right pane. */
+async function shellReads(p, t) {
+    const issues = [];
+    await p.waitForSelector("#report-body .hero");
+    const initialPeriod = await p.getAttribute("#report-period .active", "data-period");
+    let pending;
+    await p.route("**/api/report", r => { pending = r; }, { times: 1 });
+    await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+    await p.waitForSelector("#app-updated.refreshing");
+    await settle(p);
+    await shellShot(p, "refresh");
+    issues.push(...await p.evaluate(() => {
+        const issues = [];
+        const more = document.querySelector("#app-more").getBoundingClientRect();
+        const summary = document.querySelector(".pane-summary").getBoundingClientRect();
+        const row = document.querySelector(".app-header-row").getBoundingClientRect();
+        if (document.body.classList.contains("side-nav") && (summary.top < more.bottom - 1 || summary.top < row.bottom - 1))
+            issues.push("summary covered the refreshing header");
+        const disc = getComputedStyle(document.getElementById("pull-refresh"));
+        const dot = getComputedStyle(document.getElementById("app-updated"), "::before");
+        const swatch = document.createElement("span");
+        document.body.appendChild(swatch);
+        const color = value => { swatch.style.color = value; return getComputedStyle(swatch).color; };
+        if (disc.color !== color("var(--shell-link)") || disc.backgroundColor !== color("var(--shell-panel)")
+            || disc.borderTopColor !== color("var(--shell-line)")) issues.push("disc colors");
+        if (!dot.boxShadow.includes(color("color-mix(in srgb, var(--shell-link) 30%, transparent)"))) issues.push("refresh halo");
+        swatch.remove();
+        return issues;
+    }));
+    await pending.fulfill({ status: 500, json: {} });
+    await p.waitForSelector(".stale-bar button");
+    await p.click('[data-period="month"]');
+    await p.waitForSelector(".day-table");
+    await p.evaluate(() => window.scrollBy(0, 500));
+    await p.route("**/api/report", r => r.fulfill({ status: 500, json: {} }), { times: 1 });
+    await p.clock.fastForward(46000);
+    await p.waitForSelector(".stale-bar button");
+    await p.route("**/api/report", r => { pending = r; }, { times: 1 });
+    await p.click(".stale-bar button");
+    await p.waitForSelector("#app-updated.refreshing");
+    await settle(p);
+    await shellShot(p, "retry-scrolled");
+    if (await p.isVisible(".pull-refresh.spinning")) issues.push("spinner covered scrolled warning");
+    await p.click("#app-more");
+    await settle(p);
+    await shellShot(p, "retry-modal");
+    if (await p.evaluate(() => document.querySelector(".stale-bar").getBoundingClientRect().top < -1))
+        issues.push("warning disappeared behind More");
+    await p.keyboard.press("Escape");
+    await pending.fulfill({ status: 500, json: {} });
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await p.route("**/api/report", r => r.fulfill({ status: 500, json: {} }));
+    await p.click('[data-period="' + initialPeriod + '"]');
+    await p.waitForSelector("#report-body .error");
+    await p.click("#app-more");
+    await settle(p);
+    await shellShot(p, "returned-period");
+    if (await p.getAttribute("#app-updated", "title") || await p.textContent(".chart-updated") !== t.mini_more_no_read)
+        issues.push("discarded period still has a clock");
+    await p.keyboard.press("Escape");
+    await p.route("**/api/detects", r => r.fulfill({ status: 500, json: {} }));
+    await nav(p, "detects");
+    await p.waitForSelector("section:not([hidden]) .error");
+    await shellShot(p, "center-error");
+    if (await p.evaluate(() => {
+        if (!document.body.classList.contains("side-nav")) return false;
+        const box = document.querySelector('section:not([hidden]) .error');
+        const center = (box.firstElementChild.getBoundingClientRect().top + box.lastElementChild.getBoundingClientRect().bottom) / 2;
+        return Math.abs(center - innerHeight / 2) > 2;
+    })) issues.push("error off center");
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "shell-reads", clock: true, run: shellReads },
     { name: "shell-modal", run: async p => {
         await p.click('[data-period="month"]');
         await p.waitForSelector(".day-table");
