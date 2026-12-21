@@ -166,7 +166,11 @@ impl ScreenerView {
 
     /// Repaint after the answers moved: the rows are re-selected only when the filter or the
     /// column's sort reads the answers — every other control's result is the same as before.
+    /// A hidden table keeps the answers and draws them when it is shown again.
     fn after_scan_change(&mut self, cx: &mut Context<Self>) {
+        if !self.shown_on_screen {
+            return;
+        }
         if self.scan_choice != ScanChoice::Any || self.sort_key == AUTO_FIGURES_KEY {
             self.filter_cached(cx);
         }

@@ -957,6 +957,27 @@ pub struct WindowLayout {
     /// neighbour, so a malformed hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_remember_selection: Option<bool>,
+    /// Screener: the tab its window was last left on, as the tab's own stable key (`coin`,
+    /// `level`), never its position in the strip.
+    ///
+    /// The value is an OPAQUE code owned by the window in `moon-ui-gpui`, like
+    /// [`Self::core_status_mode`]'s: no entry, or a key this build does not have, opens the coin
+    /// table. Read leniently, like its neighbours.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_tab: Option<String>,
+    /// Screener: what a click on a coin opens, as the setting's stable key.
+    ///
+    /// Opaque here for the same reason as [`Self::screener_tab`]; `None` or an unknown key is the
+    /// clicked coin alone, the behaviour before the setting existed.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_open_mode: Option<String>,
+    /// Screener: the exchanges ticked for the "ticked exchanges" answer of
+    /// [`Self::screener_open_mode`], each as `trade_sounds::exchange_key` spells it — platform
+    /// code and HIP-3 DEX, never a caption or a core name.
+    ///
+    /// An exchange that is not connected now keeps its tick. `None` is none ticked.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_open_exchanges: Option<Vec<String>>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.

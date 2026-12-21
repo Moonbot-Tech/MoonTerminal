@@ -1,7 +1,8 @@
-//! Screener state and window lifecycle.
+//! The Screener's coin table: its state, its refreshes and its drawing.
 //!
-//! [`ScreenerView`] owns filters, sorting, cached-row rebuilds, window rendering, and the `open`
-//! entry point. Column definitions, value sorting, and row rendering live in [`super::table`].
+//! [`ScreenerView`] owns filters, sorting, and cached-row rebuilds. Column definitions, value
+//! sorting, and row rendering live in [`super::table`]; the window around the table, with its
+//! title, tabs and settings, is [`super::window`].
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -10,9 +11,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonBackgroundPolicy, MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableState,
-    MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette,
-    MoonVirtualListScrollHandle, MoonWindowFrame, Root, h_flex, v_flex,
+    MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableState, MoonDropdown, MoonInput,
+    MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, MoonVirtualListScrollHandle, h_flex,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -98,8 +99,6 @@ const LISTED_CHOICES: [Listing; 4] = [
     Listing::Unknown,
 ];
 
-const SCREENER_HEADER_H: f32 = 32.0;
-
 /// Smallest window height accepted by the Screener's native host. The smallest width is measured
 /// from the bottom bar instead ([`min_window_size`]).
 const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
@@ -181,7 +180,7 @@ impl crate::controls::CoreComboHost for ScreenerView {
     }
 }
 
-/// State for the singleton Screener window.
+/// State of the Screener's coin table, the window's Coin tab.
 pub struct ScreenerView {
     pub(super) backend: Entity<Backend>,
     /// Cached rows after the current source, coin, volume, and sort selections are applied.
@@ -279,6 +278,9 @@ pub struct ScreenerView {
     /// Vertical scroll of the table's rows, held here so the arrow, Home, End and Page keys can
     /// move it (`super::keys`): the controlled table no longer handles those keys itself.
     rows_scroll: MoonVirtualListScrollHandle,
+    /// Whether the table is on screen. While another tab of the window covers it, nothing the
+    /// feed or the cores publish reaches it (`set_shown`).
+    shown_on_screen: bool,
     focus: FocusHandle,
 }
 
@@ -429,21 +431,10 @@ impl ScreenerView {
         // gate above never fires for it; observe the revision directly to pick up the new preset.
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
-            this.rebuild(cx);
-            cx.notify();
-        })
-        .detach();
-
-        // Persist window position and size in the layout so the window reopens in the same geometry.
-        cx.observe_window_bounds(window, |this, window, cx| {
-            let geom = crate::window::windowing::window_geom_rect(window, cx);
-            this.backend.update(cx, |b, _| {
-                let geom = geom.keeping_display_of(b.layout.screener_window);
-                if b.layout.screener_window != Some(geom) {
-                    b.layout.screener_window = Some(geom);
-                    b.layout_dirty = true;
-                }
-            });
+            if this.shown_on_screen {
+                this.rebuild(cx);
+                cx.notify();
+            }
         })
         .detach();
 
@@ -522,15 +513,17 @@ impl ScreenerView {
             scan_pct_input,
             opened_mark: None,
             rows_scroll: MoonVirtualListScrollHandle::new(),
+            shown_on_screen: true,
             focus: cx.focus_handle(),
         };
         this.rebuild(cx);
         this
     }
 
-    /// Publish the latest snapshot within one second, even if no further events arrive.
+    /// Publish the latest snapshot within one second, even if no further events arrive; owe
+    /// nothing while the table is hidden.
     fn request_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.refresh_task.is_some() {
+        if !self.shown_on_screen || self.refresh_task.is_some() {
             return;
         }
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
@@ -954,9 +947,7 @@ impl ScreenerView {
         cx.notify();
     }
 
-    /// Request the row's market on Main for its preferred chart member.
-    ///
-    /// The request does not activate or raise the owning window.
+    /// Open the row's coin from its preferred chart member ([`Self::open_coin`]).
     fn open_chart(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(ix) else {
             return;
@@ -964,24 +955,22 @@ impl ScreenerView {
         let e = row.chart_entry(&self.prepared.entries);
         let core = e.row.core;
         let market = e.row.market.clone();
-        self.open_on_main(core, market, cx);
+        self.open_coin(core, market, cx);
     }
 
-    /// Open `market` of `core` on Main and move the opened-row mark onto it.
+    /// Open `market` of `core` as the Screener's setting says ([`super::open::open_coin`]) and move
+    /// the opened-row mark onto it.
     ///
-    /// The one path both opening gestures of this window take — the coin-name click and the row
-    /// double-click — so the mark cannot be set by one and forgotten by the other. Main is not
-    /// raised and the list is not scrolled: the user stays in the Screener where he was.
+    /// The one path both opening gestures of this table take — the coin-name click and the row
+    /// double-click — so the mark cannot be set by one and forgotten by the other. The list is not
+    /// scrolled: the user stays in the Screener where he was.
     ///
     /// Args:
     ///     core: Chart destination in the clicked row.
     ///     market: Canonical market name of the clicked row.
     ///     cx: Screener context, notified so the tint moves in the next frame.
-    pub(super) fn open_on_main(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
-        self.backend.update(cx, |b, bcx| {
-            b.open_on_main((core, market.clone()), false);
-            bcx.notify();
-        });
+    pub(super) fn open_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
+        super::open::open_coin(&self.backend, (core, market.clone()), cx);
         if self.opened_mark.as_ref() != Some(&(core, market.clone())) {
             self.opened_mark = Some((core, market));
             cx.notify();
@@ -1457,6 +1446,29 @@ impl ScreenerView {
     }
 }
 
+impl super::tabs::ScreenerPage for ScreenerView {
+    /// Hidden, drop the refresh the table owes and the publication in flight, and start neither
+    /// until it is back: the feed moves many times a second and nobody sees the result. Back on
+    /// screen, rebuild at once instead of waiting out the one-second gate.
+    ///
+    /// A Calculate run the trader pressed is finite and goes on; its answers are kept and drawn on
+    /// return.
+    fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown_on_screen == shown {
+            return;
+        }
+        self.shown_on_screen = shown;
+        if shown {
+            self.rebuild(cx);
+            cx.notify();
+        } else {
+            self.refresh_task = None;
+            self.prepare_task = None;
+            self.scope_prime = None;
+        }
+    }
+}
+
 impl EventEmitter<()> for ScreenerView {}
 impl Focusable for ScreenerView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -1465,32 +1477,18 @@ impl Focusable for ScreenerView {
 }
 
 impl Render for ScreenerView {
-    /// Render this window with native minimize, maximize, and close controls.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Draw the table and its bottom bar; the window around them draws the ground.
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
-        let chrome_width = crate::window::windowing::responsive_width(window);
         v_flex()
             .size_full()
-            .relative()
-            // Under the Facet skin `MoonRoot` paints the window backdrop behind this view, and an
-            // opaque fill on the window root would cover it.
-            .when(!design::is_facet(cx), |this| this.bg(moon(p.shell)))
             .text_color(moon(p.text))
             .font_family(design::mono())
             .text_size(design::t_body(cx))
             .line_height(design::line_px(cx, 14.0))
             .track_focus(&self.focus)
-            .child(screener_header(p, cx))
             .child(self.table(cx))
             .child(self.bottom_bar(p, cx))
-            .child(
-                MoonWindowFrame::tool("screener-window-frame-hit", chrome_width)
-                    .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
-                    .header_height(SCREENER_HEADER_H)
-                    .leading_inset(design::titlebar_leading_inset())
-                    .show_controls(design::show_custom_window_controls())
-                    .hit_overlay(),
-            )
     }
 }
 
@@ -1920,106 +1918,3 @@ fn matches_one_spelling(entry: &Entry, filter_uc: &str) -> bool {
 
 #[cfg(test)]
 pub(super) mod tests;
-
-/// Build the window header with native minimize, maximize, and close controls.
-///
-/// Under the Facet skin the header paints no fill of its own, so the window backdrop's top light
-/// shows through it, and its bottom border becomes a rule that fades toward the window edges.
-fn screener_header(p: MoonPalette, cx: &App) -> impl IntoElement {
-    let facet = design::is_facet(cx);
-    h_flex()
-        .id("screener-window-header")
-        .relative()
-        .flex_none()
-        .w_full()
-        .h(design::fit_h_px(cx, SCREENER_HEADER_H, 14.0, 9.0))
-        .justify_between()
-        .pl(design::ui_px(cx, design::titlebar_leading_inset()))
-        .pr(design::ui_px(cx, design::HEADER_PAD_X))
-        .when(!facet, |this| this.bg(moon(p.shell_high)))
-        .border_b(px(1.0))
-        .border_color(moon_alpha(p.border, 1.0))
-        .when(facet, |this| {
-            design::facet_bottom_rule(this, design::facet_ink(p, design::FACET_CHROME_RULE))
-        })
-        .child(
-            MoonWindowFrame::tool("screener-titlebar-title", 0.0)
-                .title_cluster(t!("screener.window_title").to_string(), cx)
-                .h_full()
-                .flex_1()
-                .min_w_0(),
-        )
-        .when(design::show_custom_window_controls(), |this| {
-            this.child(
-                MoonWindowFrame::tool("screener-window-frame-visual", 0.0)
-                    .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
-                    .header_height(SCREENER_HEADER_H)
-                    .show_controls(true)
-                    .visual_controls(cx),
-            )
-        })
-}
-
-/// Open the singleton Screener tool window, focusing the existing backend-tracked handle when valid.
-pub fn open(
-    backend: Entity<Backend>,
-    owner: Option<AnyWindowHandle>,
-    owner_display: Option<DisplayId>,
-    cx: &mut App,
-) {
-    // Focus an existing live window instead of opening a duplicate.
-    if let Some(handle) = backend.read(cx).screener_window
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
-        return;
-    }
-    let saved = backend.read(cx).layout.screener_window;
-    let bounds = saved.map_or(
-        Bounds {
-            origin: point(px(100.0), px(80.0)),
-            size: size(px(1500.0), px(760.0)),
-        },
-        |g| Bounds {
-            origin: point(px(g.x as f32), px(g.y as f32)),
-            size: size(px(g.w as f32), px(g.h as f32)),
-        },
-    );
-    // Choose a display from saved geometry when supported, otherwise fall back to the owner display.
-    let display_id = crate::window::windowing::saved_or_owner_display_id(
-        saved.and_then(|g| g.display_uuid),
-        saved.is_some().then_some(bounds),
-        owner,
-        owner_display,
-        cx,
-    );
-    let title = |_: &App| t!("screener.window_title").to_string();
-    let mut opts = crate::window::windowing::tool_window_options(
-        title(cx),
-        crate::window::windowing::restored_window_bounds(
-            saved,
-            crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
-        ),
-        Some(min_window_size(cx)),
-        owner,
-    );
-    opts.display_id = display_id;
-    let b = backend.clone();
-    let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "screener");
-    let opened = cx.open_window(opts, move |window, cx| {
-        crate::window::windowing::configure_shell_clear_color(window, cx);
-        let view = cx.new(|cx| ScreenerView::new(b, window, cx));
-        cx.new(|cx| {
-            crate::window::windowing::frame(
-                Root::new(view, window, cx).background_policy(MoonBackgroundPolicy::Opaque),
-            )
-        })
-    });
-    drop(open_span);
-    if let Ok(handle) = opened {
-        backend.update(cx, |bk, _| bk.screener_window = Some(handle));
-        crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
-        crate::window::windowing::activate_new_window(handle.into(), cx);
-    }
-}

@@ -1,0 +1,190 @@
+//! The Screener's settings: the popup of the gear beside the tabs.
+//!
+//! The popup is a list of sections, one framed group each; a new setting of the window is a section
+//! here. Every value has one home, `layout.toml`: the popup reads it as it draws, and what the
+//! setting governs reads it when it acts.
+
+use std::collections::BTreeMap;
+
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use moon_core::config::WindowLayout;
+use moon_core::config::trade_sounds::exchange_key;
+use moon_core::feed::ExchangeId;
+use moon_ui::{
+    MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonRadio, h_flex, v_flex,
+};
+use rust_i18n::t;
+
+use super::open::OpenMode;
+use super::window::ScreenerWindow;
+use crate::controls::venue_label;
+use crate::design;
+use crate::panels::common::popup_gear_trigger_dense;
+use crate::panels::{popup_close_button, popup_group, popup_group_inset_px, popup_title};
+
+/// Design-unit width of the popup's content, the group's own inset aside.
+const CONTENT_WIDTH: f32 = 340.0;
+/// Design-unit height past which the exchange list scrolls, so the popup fits the smallest window.
+const EXCHANGES_MAX_H: f32 = 200.0;
+
+impl ScreenerWindow {
+    /// Open or close the popup.
+    fn set_settings_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.settings_open != open {
+            self.settings_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Change the saved settings and redraw the popup. What a setting governs reads it when it
+    /// acts, so nobody else is woken.
+    fn edit_settings(&mut self, edit: impl FnOnce(&mut WindowLayout), cx: &mut Context<Self>) {
+        self.backend.update(cx, |b, _| {
+            edit(&mut b.layout);
+            b.layout_dirty = true;
+        });
+        cx.notify();
+    }
+
+    /// The gear with its popup.
+    pub(super) fn settings_popover(&self, p: MoonPalette, cx: &Context<Self>) -> MoonPopover {
+        let open = self.settings_open;
+        let view = cx.entity();
+        let popover = MoonPopover::new("screener-settings-popover")
+            .placement(MoonPopoverPlacement::BottomEnd)
+            .content_width(f32::from(design::ui_px(cx, CONTENT_WIDTH)) + popup_group_inset_px(cx))
+            .close_on_content_click(false)
+            .open(open)
+            .on_open_change(move |open, _window, app| {
+                view.update(app, |this, cx| this.set_settings_open(open, cx));
+            })
+            .trigger(popup_gear_trigger_dense(
+                "screener-settings",
+                t!("screener.settings.title").to_string(),
+                open,
+            ));
+        // Built only while open: the popover takes its content eagerly, and the content reads
+        // `Backend`, which a closed popup must not make the window follow.
+        if !open {
+            return popover;
+        }
+        popover.content(self.settings_content(p, cx))
+    }
+
+    /// The popup's body: its title row, then the sections.
+    fn settings_content(&self, p: MoonPalette, cx: &Context<Self>) -> AnyElement {
+        v_flex()
+            .id("screener-settings-popup")
+            .w_full()
+            .font_family(design::ui_font())
+            .gap(design::ui_px(cx, 8.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .child(popup_title(t!("screener.settings.title"), p, cx))
+                    .child(popup_close_button(
+                        "screener-settings-close",
+                        cx.listener(|this, _, _, cx| this.set_settings_open(false, cx)),
+                    )),
+            )
+            .child(self.open_section(p, cx))
+            .into_any_element()
+    }
+
+    /// What a click on a coin opens, and the exchange list one of the answers needs.
+    fn open_section(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+        let picked = OpenMode::saved(&self.backend.read(cx).layout);
+        popup_group(
+            "screener-settings-open",
+            t!("screener.open.title").to_string(),
+        )
+        .children(OpenMode::ALL.into_iter().map(|mode| {
+            let view = cx.entity();
+            MoonRadio::new(SharedString::from(format!("screener-open-{}", mode.key())))
+                .label(t!(mode.label_key()).to_string())
+                .checked(mode == picked)
+                .on_change(move |_, _window, app| {
+                    if mode == picked {
+                        return;
+                    }
+                    view.update(app, |this, cx| {
+                        this.edit_settings(
+                            |layout| layout.screener_open_mode = Some(mode.key().to_string()),
+                            cx,
+                        );
+                    });
+                })
+                .into_any_element()
+        }))
+        .when(picked == OpenMode::Ticked, |group| {
+            group.child(self.exchange_list(p, cx))
+        })
+    }
+
+    /// A tick per connected exchange, under the answer that reads them.
+    fn exchange_list(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+        let b = self.backend.read(cx);
+        let ticked = b.layout.screener_open_exchanges.as_deref().unwrap_or(&[]);
+        let exchanges = listed_exchanges(
+            b.session
+                .core_venues()
+                .values()
+                .filter(|venue| venue.is_nameable())
+                .map(|venue| (venue.id, venue_label(venue))),
+        );
+        v_flex()
+            .id("screener-open-exchanges")
+            .w_full()
+            .max_h(design::ui_px(cx, EXCHANGES_MAX_H))
+            .overflow_y_scroll()
+            .pl(design::ui_px(cx, 20.0))
+            .gap(design::ui_px(cx, 4.0))
+            .when(exchanges.is_empty(), |list| {
+                list.text_size(design::t_body(cx))
+                    .text_color(rgb(p.text_muted))
+                    .child(t!("screener.open.no_exchanges").to_string())
+            })
+            .children(exchanges.into_iter().map(|(id, label)| {
+                let key = exchange_key(id);
+                let view = cx.entity();
+                MoonCheckbox::new(SharedString::from(format!("screener-open-on-{key}")))
+                    .label(label)
+                    .checked(ticked.contains(&key))
+                    .on_change(move |on: &bool, _window, app| {
+                        let on = *on;
+                        view.update(app, |this, cx| {
+                            this.edit_settings(|layout| tick_exchange(layout, &key, on), cx);
+                        });
+                    })
+                    .into_any_element()
+            }))
+    }
+}
+
+/// Tick or untick one exchange, leaving every other tick alone, those of exchanges that are not
+/// connected now included.
+fn tick_exchange(layout: &mut WindowLayout, key: &str, on: bool) {
+    let list = layout.screener_open_exchanges.get_or_insert_default();
+    list.retain(|held| held != key);
+    if on {
+        list.push(key.to_string());
+    }
+}
+
+/// The connected exchanges by caption, one line each however many cores are on it.
+fn listed_exchanges(
+    of_cores: impl Iterator<Item = (ExchangeId, String)>,
+) -> Vec<(ExchangeId, String)> {
+    let distinct: BTreeMap<(String, u8, u32), ExchangeId> = of_cores
+        .map(|(id, label)| ((label, id.code, id.dex), id))
+        .collect();
+    distinct
+        .into_iter()
+        .map(|((label, ..), id)| (id, label))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

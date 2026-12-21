@@ -74,3 +74,16 @@ screener.copy_coins_on_screen: "Копировать монеты на экра�
 screener.copy_coins_through_row: "Копировать монеты до этой строки"
 screener.coins_copied: "Скопировано монет: %{n}"
 screener.d72h_compact_tip: "Данные с Compact-ядра: оно хранит около 25 ч свечей, поэтому здесь движение примерно за 25 ч, а не за 72"
+# The window's tabs. Their names are the same in every language, like the column headers.
+screener.tab.coin: "Coin"
+screener.tab.level: "Level"
+screener.level.empty: "Здесь будут графики монет у своих уровней"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Настройки скринера"
+screener.open.title: "Клик по монете открывает"
+screener.open.coin: "Только эту монету"
+screener.open.pair: "Её фьючерс и спот на этой же бирже"
+screener.open.all: "Монету на всех подключённых биржах"
+screener.open.ticked: "Монету на отмеченных биржах"
+screener.open.no_exchanges: "Биржи ещё не подключены"

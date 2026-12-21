@@ -74,3 +74,16 @@ screener.copy_coins_on_screen: "Sao chép coin trên màn hình"
 screener.copy_coins_through_row: "Sao chép coin đến dòng này"
 screener.coins_copied: "Đã sao chép %{n} coin"
 screener.d72h_compact_tip: "Dữ liệu từ lõi Compact: lõi chỉ giữ khoảng 25 giờ nến, nên đây là biến động trong khoảng 25 giờ, không phải 72"
+# The window's tabs. Their names are the same in every language, like the column headers.
+screener.tab.coin: "Coin"
+screener.tab.level: "Level"
+screener.level.empty: "Biểu đồ của các coin gần mức giá của chúng sẽ hiển thị ở đây"
+# The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
+# title's sentence.
+screener.settings.title: "Cài đặt bộ lọc"
+screener.open.title: "Nhấp vào coin sẽ mở"
+screener.open.coin: "Chỉ coin này"
+screener.open.pair: "Futures và spot của coin trên cùng sàn"
+screener.open.all: "Coin trên mọi sàn đã kết nối"
+screener.open.ticked: "Coin trên các sàn đã đánh dấu"
+screener.open.no_exchanges: "Chưa có sàn nào được kết nối"
