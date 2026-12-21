@@ -1093,9 +1093,9 @@ fn admission_changes_reach_the_running_listener() {
 }
 
 /// Moving Report back into the header would hide the way home and remove it from swipes.
-/// Pin the bar order, keep Settings in the header and reject the retired balances route.
+/// Pin the labelled bar, the single More entry and the absence of the retired balances route.
 #[test]
-fn mini_app_nav_starts_with_report_and_keeps_settings_in_the_header() {
+fn mini_app_nav_starts_with_report_and_keeps_settings_in_more() {
     const HTML: &str = include_str!("index.html");
     assert!(!HTML.contains("data-tab=\"balances\""));
     assert!(!HTML.contains("/api/balances"));
@@ -1113,8 +1113,18 @@ fn mini_app_nav_starts_with_report_and_keeps_settings_in_the_header() {
     );
     let header = &HTML[HTML.find("<header").expect("index.html has a header")
         ..HTML.find("</header>").expect("the header is closed")];
-    assert!(header.contains("data-tab=\"settings\""));
-    assert!(!header.contains("data-tab=\"report\""));
+    assert_eq!(header.matches("<button").count(), 1);
+    assert!(header.contains("id=\"app-more\""));
+    assert!(!header.contains("data-tab="));
+    let more = include_str!("js/ui/more.js");
+    assert!(more.contains("mini_tab_settings"));
+    assert!(more.contains("app-fullscreen"));
+    let nav = HTML.split_once("<nav ").expect("nav").1;
+    for cell in nav.split("<button ").skip(1) {
+        let button = cell.split_once("</button>").expect("closed button").0;
+        assert!(button.contains("class=\"nav-icon\""));
+        assert!(button.contains("class=\"nav-label\""));
+    }
 }
 
 /// `data-tab` values of the bottom-bar buttons, in document order.
