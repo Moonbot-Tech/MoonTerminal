@@ -62,6 +62,21 @@ impl Band {
     }
 }
 
+/// A replacement dock can drop its last panel reference without calling on_removed.
+/// Check the reservation at release, since the panel may have handed it back already.
+pub(super) fn watch_release<P: 'static>(
+    cx: &mut Context<P>,
+    band: fn(&mut P) -> &mut Option<Band>,
+    clear: fn(&mut P, &mut App),
+) {
+    cx.on_release(move |panel, cx| {
+        if band(panel).take().is_some() {
+            clear(panel, cx);
+        }
+    })
+    .detach();
+}
+
 impl ExchangeBooksPanel {
     /// Read the prepared axis once after layout. A changed band triggers another render,
     /// while an idle plot must never request the next frame from its own callback.
@@ -119,13 +134,19 @@ impl ExchangeBooksPanel {
 
     /// A closed, parked or released book cannot reserve space in another panel.
     pub(super) fn stop_tracking(&mut self, cx: &mut App) {
-        if self.band.take().is_some()
-            && let Some(charts) = self
-                .backend
-                .read(cx)
-                .preset_charts
-                .get(&self.group)
-                .and_then(|p| p.upgrade())
+        if self.band.take().is_some() {
+            self.clear_insets(cx);
+        }
+    }
+
+    /// The chart can outlive a removed book, or be gone itself by the time the book drops.
+    pub(super) fn clear_insets(&mut self, cx: &mut App) {
+        if let Some(charts) = self
+            .backend
+            .read(cx)
+            .preset_charts
+            .get(&self.group)
+            .and_then(|p| p.upgrade())
         {
             charts.update(cx, |chart, cx| chart.align_book(None, cx));
         }

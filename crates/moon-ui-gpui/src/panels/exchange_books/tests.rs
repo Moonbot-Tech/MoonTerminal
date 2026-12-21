@@ -967,21 +967,52 @@ fn check_wide_price(cx: &mut TestAppContext) {
 }
 
 /// The panel may be destroyed without a dock removal event during a layout replacement.
-#[test]
-fn exchange_books_release_clears_the_chart_reservation() {
-    let release = include_str!("../exchange_books.rs")
-        .split_once("cx.on_release(")
-        .expect("panel release")
-        .1
-        .split_once(".detach()")
-        .expect("release subscription")
-        .0;
-    assert!(release.contains("this.stop_tracking(cx)"));
-    let cleanup = include_str!("alignment.rs")
-        .split_once("fn stop_tracking(")
-        .expect("cleanup")
-        .1;
-    assert!(cleanup.contains("align_book(None, cx)"));
+#[gpui::test]
+fn exchange_books_release_clears_the_chart_reservation(cx: &mut TestAppContext) {
+    use super::alignment::{Band, watch_release};
+    use gpui::AppContext;
+
+    /// Isolate the panel lifetime from the live session and order subscription ledger.
+    struct Panel {
+        band: Option<Band>,
+        chart: gpui::Entity<[f32; 2]>,
+    }
+    let chart = cx.new(|_| [32., 8.]);
+    let panel = cx.new(|cx| {
+        watch_release(
+            cx,
+            |panel: &mut Panel| &mut panel.band,
+            |panel, app| {
+                panel.chart.update(app, |insets, _| *insets = [0.; 2]);
+            },
+        );
+        Panel {
+            band: None,
+            chart: chart.clone(),
+        }
+    });
+    let band = Band {
+        axis: moon_chart::price_level::PriceRows {
+            top: 32.,
+            bottom: 300.,
+            view_price0: 100.,
+            price_to_px: 1.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: 0.,
+    };
+    panel.update(cx, |panel, _| panel.band = Some(band));
+    let retained = panel.clone();
+    drop(panel);
+    assert_eq!(cx.update(|app| *chart.read(app)), [32., 8.]);
+    drop(retained);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|app| *chart.read(app)), [0.; 2]);
+    // The test double handles the chart update. Pin both ends of the live binding too.
+    assert!(include_str!("../exchange_books.rs").contains("alignment::watch_release("));
+    assert!(include_str!("alignment.rs").contains("chart.align_book(None, cx)"));
 }
 
 /// GPUI requests a new frame for every queued callback, even on an idle market.

@@ -199,8 +199,8 @@ impl ExchangeBooksPanel {
         let data = backend.read(cx).market_data_revision();
         cx.observe(&data, |this, _, _| this.market_dirty = true)
             .detach();
+        alignment::watch_release(cx, |panel| &mut panel.band, Self::clear_insets);
         cx.on_release(|this, cx| {
-            this.stop_tracking(cx);
             this.backend
                 .update(cx, |b, _| this.ledger.sync(b, Default::default()));
         })
