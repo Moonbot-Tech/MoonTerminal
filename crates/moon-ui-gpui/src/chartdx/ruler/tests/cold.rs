@@ -39,6 +39,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::coins::tests::footer_noun_agrees_with_count",
     "panels::detects::tests::strip_one_line_states_light_and_dark",
     "panels::btc_mini::tests::btc_mini_states_fit_at_240px_light_and_dark",
+    "panels::btc_mini::tests::caption_shows_unmeasured_delta_as_dash",
     "screener::table::tests::core_count_plural_forms_ru_en",
     "screener::table::tests::core_tooltip_caps_at_eight_plus_more",
     "screener::table::tests::default_view_cells_stay_inside_columns_at_min_width_ru_en",

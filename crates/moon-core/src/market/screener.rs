@@ -245,6 +245,30 @@ impl ScreenerRow {
     }
 }
 
+/// Narrow a provider's rows to what one core holds and state them for that core.
+///
+/// Args:
+///     rows: The provider's market rows.
+///     carries: The core's own Compact catalog test, or `None` for a full core that holds every
+///         market its provider lists.
+///     core: The consuming core the rows are stated for.
+///
+/// Returns:
+///     The rows the core can open, each with `core` set to it.
+pub fn narrow_to_catalog(
+    mut rows: Vec<ScreenerRow>,
+    carries: Option<impl Fn(&str) -> bool>,
+    core: CoreId,
+) -> Vec<ScreenerRow> {
+    if let Some(carries) = carries {
+        rows.retain(|row| carries(&row.market));
+    }
+    for row in &mut rows {
+        row.core = core;
+    }
+    rows
+}
+
 /// A market's price with its signed hour and day deltas, each `None` until measured.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeasuredTicker {
@@ -404,14 +428,9 @@ impl MarketDataSource {
     /// Returns:
     ///     `None` when the market's provider, snapshot or price is unavailable.
     pub fn measured_ticker(&self, core: CoreId, market: &str) -> Option<MeasuredTicker> {
-        let ticker = self.market_ticker(core, market)?;
-        let state = self
-            .provider_of_market(core, market)
-            .and_then(|provider| self.core_client(provider))
-            .and_then(|client| client.snapshot_versioned())
-            .and_then(|snap| snap.markets().delta_state(market));
+        let (last, state) = self.market_ticker_state(core, market)?;
         Some(MeasuredTicker {
-            last: ticker.last,
+            last,
             delta_1h: state.and_then(|d| measured_signed_delta(d.coin_1h_avg, d.coin_1h_delta)),
             delta_24h: state.and_then(|d| measured_signed_delta(d.coin_24h_avg, d.coin_24h_delta)),
         })
@@ -437,12 +456,11 @@ impl MarketDataSource {
             return Vec::new();
         }
         let own = self.compact_catalog(core);
-        let mut rows = self.screener_market_rows(provider);
-        rows.retain(|row| own.as_ref().is_none_or(|own| own.carries(&row.market)));
-        for row in &mut rows {
-            row.core = core;
-        }
-        rows
+        narrow_to_catalog(
+            self.screener_market_rows(provider),
+            own.as_ref().map(|own| |market: &str| own.carries(market)),
+            core,
+        )
     }
 
     /// Builds the market half of the screener: the catalog provider's list, no account fields.

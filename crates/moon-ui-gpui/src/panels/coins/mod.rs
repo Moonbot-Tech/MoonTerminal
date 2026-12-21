@@ -380,12 +380,8 @@ impl Render for CoinsPanel {
                         };
                         let target = facts::click_target(row);
                         let group = group.clone();
-                        // Wake ChartTabs as the Screener does: routing alone only stores the
-                        // request, and its observer drains it on the backend's notify.
                         backend.update(app, |b, bcx| {
-                            if b.open_on_main_if_authorized(Some(&group), target, false) {
-                                bcx.notify();
-                            }
+                            route_click(b, &group, target, || bcx.notify());
                         });
                     })
                     .on_sort(move |key, _ascending, _w, app| {
@@ -425,6 +421,42 @@ impl Render for CoinsPanel {
                 }),
         )
     }
+}
+
+/// Where a Coins row click opens its coin: the backend's Main-chart routing.
+pub(super) trait OpenOnMain {
+    /// Queue the coin on the group's Main chart; false when the group may not act on its core.
+    fn open_on_main(&mut self, group: &str, target: (CoreId, String)) -> bool;
+}
+
+impl OpenOnMain for Backend {
+    fn open_on_main(&mut self, group: &str, target: (CoreId, String)) -> bool {
+        self.open_on_main_if_authorized(Some(group), target, false)
+    }
+}
+
+/// Route a row click to the Main chart and wake ChartTabs as the Screener does: routing alone
+/// only stores the request, and its observer drains it on the backend's notify.
+///
+/// Args:
+///     backend: The routing backend.
+///     group: The panel's workspace group.
+///     target: The clicked row's core and market.
+///     notify: Wakes the backend's observers; called only when the click was routed.
+///
+/// Returns:
+///     Whether the click was routed.
+pub(super) fn route_click(
+    backend: &mut impl OpenOnMain,
+    group: &str,
+    target: (CoreId, String),
+    notify: impl FnOnce(),
+) -> bool {
+    let routed = backend.open_on_main(group, target);
+    if routed {
+        notify();
+    }
+    routed
 }
 
 /// A one-sentence state in place of the table.

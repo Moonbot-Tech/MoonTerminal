@@ -4,6 +4,7 @@ use moonproto::state::DerivedDeltaSnapshot;
 
 use super::{
     FIFTEEN_MINUTES_MS, FIVE_MINUTES_MS, RangeEvidence, ScreenerRow, measured_signed_delta,
+    narrow_to_catalog,
 };
 
 /// Sharing a market must not share mutable member fields or copy market strings for each core.
@@ -242,4 +243,27 @@ fn partial_baseline_leaves_only_that_delta_none() {
         ..Default::default()
     }));
     assert_eq!((row.coin_delta_1h, row.coin_delta_24h), (None, Some(-4.0)));
+}
+
+/// A Compact core keeps only its own markets from the provider's list, and every kept row is
+/// stated for the consuming core, not the provider.
+#[test]
+fn narrow_to_catalog_keeps_own_markets_and_binds_consumer_core() {
+    const PROVIDER: u64 = 1;
+    const CORE_A: u64 = 2;
+    let row = |market: &str| ScreenerRow {
+        core: PROVIDER,
+        market: market.into(),
+        ..ScreenerRow::default()
+    };
+    let rows = vec![row("XALPHA"), row("XBETA"), row("XGAMMA")];
+    let own = |m: &str| m == "XALPHA" || m == "XGAMMA";
+    let kept = narrow_to_catalog(rows.clone(), Some(own), CORE_A);
+    let names: Vec<_> = kept.iter().map(|r| r.market.to_string()).collect();
+    assert_eq!(names, ["XALPHA", "XGAMMA"]);
+    assert!(kept.iter().all(|r| r.core == CORE_A));
+
+    let full = narrow_to_catalog(rows, None::<fn(&str) -> bool>, CORE_A);
+    assert_eq!(full.len(), 3);
+    assert!(full.iter().all(|r| r.core == CORE_A));
 }

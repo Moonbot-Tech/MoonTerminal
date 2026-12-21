@@ -290,3 +290,45 @@ fn compact_percentages_fit_five_glyphs() {
     assert_eq!(facts::compact_decimals(9.9), 1);
     assert_eq!(facts::compact_decimals(-12.3), 0);
 }
+
+/// A fake router that records what it was asked and answers as authorized or not.
+struct FakeRouter {
+    allow: bool,
+    asked: Vec<(String, (u64, String))>,
+}
+
+impl super::OpenOnMain for FakeRouter {
+    fn open_on_main(&mut self, group: &str, target: (u64, String)) -> bool {
+        self.asked.push((group.to_string(), target));
+        self.allow
+    }
+}
+
+/// A routed click wakes the backend (ChartTabs drains the request on that notify); a refused
+/// one does not, and both reach the router with the clicked core and market.
+#[test]
+fn route_click_notifies_backend_when_routed() {
+    let target = (7_u64, "XALPHA".to_string());
+    let mut allowed = FakeRouter {
+        allow: true,
+        asked: Vec::new(),
+    };
+    let mut woke = false;
+    assert!(super::route_click(
+        &mut allowed,
+        "G",
+        target.clone(),
+        || woke = true
+    ));
+    assert!(woke);
+    assert_eq!(allowed.asked, vec![("G".to_string(), target.clone())]);
+
+    let mut refused = FakeRouter {
+        allow: false,
+        asked: Vec::new(),
+    };
+    let mut woke = false;
+    assert!(!super::route_click(&mut refused, "G", target, || woke = true));
+    assert!(!woke);
+    assert_eq!(refused.asked.len(), 1);
+}

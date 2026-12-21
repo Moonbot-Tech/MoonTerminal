@@ -139,6 +139,7 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
 /// An unmeasured delta prints a dash, never a zero, by the same rule the Coins panel reads.
 #[test]
 fn caption_shows_unmeasured_delta_as_dash() {
+    crate::test_locale::warm();
     let (_, d1h, d24h) = facts::caption(
         100.0,
         moon_core::market::measured_signed_delta(5.0, 0.0),
