@@ -194,10 +194,13 @@ pub struct ScreenerLevels {
     /// Whether a cell draws turnover bars.
     #[serde(deserialize_with = "de_lenient")]
     pub volume_bars: Option<bool>,
-    /// The grid's own auto figures; `None` for the shipped set
-    /// (`auto_figures::AutoFigureSet::LevelGrid`).
+    /// Whether coins are picked by auto figures, and drawn with them; `None` for yes. The rows are
+    /// the marked ones of `WindowLayout::auto_figures`.
     #[serde(deserialize_with = "de_lenient")]
-    pub auto_figures: Option<crate::config::auto_figures::AutoFiguresCfg>,
+    pub figures: Option<bool>,
+    /// The opacity of those figures in a cell; `None` for the shipped one.
+    #[serde(deserialize_with = "de_lenient")]
+    pub figures_opacity: Option<f32>,
 }
 
 /// Header price-ticker source selection. The core is stored by stable server `uid`

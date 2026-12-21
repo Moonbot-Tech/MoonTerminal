@@ -10,9 +10,11 @@ use moon_core::config::auto_figures::{
 use moon_core::market::ChartCandle;
 
 use super::{
-    AUTO_TF_DWELL, DwellTf, PaneSlots, RowSlot, accept, drawable, drop_gone_panes, needs_publish,
-    needs_run, pane_shows, plan_rows, realign, retry_due_ms, slot_map, split_no_cache,
+    AUTO_TF_DWELL, DwellTf, PaneSlots, RowSlot, accept, drawable, drop_gone_panes, follow_rows,
+    needs_publish, needs_run, pane_shows, plan_rows, realign, retry_due_ms, slot_map,
+    split_no_cache,
 };
+use crate::chartdx::auto_figures_sync::LineKey;
 use crate::chartdx::auto_figures_sync::job::{AutoRowOutcome, RowKey};
 
 const HOUR: i64 = 3_600_000;
@@ -273,6 +275,28 @@ fn swapped_rows_carry_their_slots_and_a_foreign_answer_is_not_drawn() {
     // A newer bar of the same row is not foreign: the last answer stays on screen meanwhile.
     stale.current = Some(key(HOUR));
     assert!(drawable(&stale).is_some());
+}
+
+/// Main's list is edited from the Screener as well: a row added or moved there keeps a line hidden
+/// on this chart hidden, on whatever position its row now has; a removed row takes its own along.
+#[test]
+fn a_hidden_line_follows_its_row_through_an_edit_of_the_list() {
+    let row = |kind: DetectorKind| AutoFigureRow::new(kind.default_params());
+    let (a, b, c) = (
+        row(DetectorKind::Swing),
+        row(DetectorKind::Trend),
+        row(DetectorKind::Squeeze),
+    );
+    let found = &outcome(key(0), &[100.0]).found[0];
+    let old = [a.clone(), b.clone()];
+    let after = |new: &[AutoFigureRow]| {
+        let mut hidden = vec![LineKey::of(0, found), LineKey::of(1, found)];
+        follow_rows(&mut hidden, &slot_map(&old, new));
+        hidden.iter().map(|key| key.row_ix).collect::<Vec<_>>()
+    };
+    assert_eq!(after(&[a.clone(), b.clone(), c.clone()]), [0, 1]);
+    assert_eq!(after(&[c, b.clone(), a]), [2, 1]);
+    assert_eq!(after(&[b]), [0]);
 }
 
 /// A wall clock ten minutes into a four-hour bucket (2023-11-14 20:10 UTC), so an hour later the

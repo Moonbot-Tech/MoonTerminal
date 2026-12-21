@@ -22,11 +22,11 @@ use serde_compat::{
     de_book_width, de_candle_volume_alpha, de_candle_volume_height, de_candle_volume_scale,
     de_candle_volume_style, de_candle_volume_tf_s, de_clock_zone, de_connector_thickness,
     de_hvol_price_frame_pct, de_hvol_side, de_hvol_tf_s, de_hvol_width, de_ladder_big_pct,
-    de_lenient_auto_figures, de_lenient_chart_labels, de_lenient_false, de_lenient_graphics,
-    de_lenient_map, de_lenient_or_default, de_lenient_seed, de_lenient_true, de_lenient_u32,
-    de_marker_scale, de_price_level_label, de_strategies_tree_text_step, de_table_order_map,
-    de_table_sort_map, de_tick_ranges, de_trade_history_style, de_trade_kind, de_trade_merge_ms,
-    de_trade_small_pct, de_trade_volume_alpha,
+    de_lenient_chart_labels, de_lenient_false, de_lenient_graphics, de_lenient_map,
+    de_lenient_or_default, de_lenient_seed, de_lenient_true, de_lenient_u32, de_marker_scale,
+    de_price_level_label, de_strategies_tree_text_step, de_table_order_map, de_table_sort_map,
+    de_tick_ranges, de_trade_history_style, de_trade_kind, de_trade_merge_ms, de_trade_small_pct,
+    de_trade_volume_alpha,
 };
 pub use serde_compat::{de_lenient, de_lenient_bool};
 
@@ -824,9 +824,13 @@ pub struct WindowLayout {
     #[serde(default, deserialize_with = "de_lenient_chart_labels")]
     pub chart_labels: super::chart_labels::ChartLabelsCfg,
     /// Auto figures — the levels, sloped lines and squeezes the chart finds by itself — MAIN kind
-    /// default. A profile written before this key existed opens with the shipped set, switched on;
-    /// see [`super::auto_figures`].
-    #[serde(default, deserialize_with = "de_lenient_auto_figures")]
+    /// default, and the rows the Screener's Levels tab picks coins by. A profile written before this
+    /// key existed opens with the shipped set, switched on; see [`super::auto_figures`].
+    #[serde(
+        default,
+        deserialize_with = "auto_figures::AutoFiguresCfg::read_main",
+        serialize_with = "auto_figures::AutoFiguresCfg::write_main"
+    )]
     pub auto_figures: super::auto_figures::AutoFiguresCfg,
     /// Defaults for tabs torn off into their own windows — empty means "follow the Main defaults",
     /// except for the auto figures, which follow this kind's own built-in set (Main's rows,
@@ -982,8 +986,8 @@ pub struct WindowLayout {
     /// An exchange that is not connected now keeps its tick. `None` is none ticked.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_open_exchanges: Option<Vec<String>>,
-    /// Screener: the Levels tab's own settings, its auto figures included; `None` is the tab as
-    /// shipped. Read leniently, like its neighbours.
+    /// Screener: the Levels tab's own settings; `None` is the tab as shipped. The rows it picks coins
+    /// by are in [`Self::auto_figures`]. Read leniently, like its neighbours.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_levels: Option<Box<ScreenerLevels>>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores

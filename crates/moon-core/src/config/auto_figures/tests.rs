@@ -108,9 +108,11 @@ fn an_old_layout_without_the_key_opens_with_the_shipped_set_on_main_only() {
     assert!(layout.chart_defaults_addto.chart_labels.is_some());
     assert!(layout.chart_defaults_compare.chart_labels.is_some());
 
-    let main = layout.auto_figures_for(ChartTabKind::Main);
+    let mut main = layout.auto_figures_for(ChartTabKind::Main).clone();
     assert!(main.enabled, "a new display feature ships ON");
-    assert_shipped_rows(main);
+    // The rest of the list is the Levels tab's (`picking`), and not on the chart.
+    main.rows.retain(|row| row.visible);
+    assert_shipped_rows(&main);
     for kind in OTHER_KINDS {
         let cfg = layout.auto_figures_for(kind);
         assert!(
@@ -130,7 +132,7 @@ fn an_old_layout_without_the_key_opens_with_the_shipped_set_on_main_only() {
 #[test]
 fn empty_auto_figures_follow_main_and_saved_rows_survive() {
     let empty: AutoFiguresCfg = toml::from_str("").expect("empty auto figures table loads");
-    assert_eq!(empty, AutoFiguresCfg::default());
+    assert_eq!(empty, AutoFiguresCfg::shipped());
     assert_shipped_rows(&empty);
 
     let stored = AutoFiguresCfg {
@@ -147,7 +149,7 @@ fn empty_auto_figures_follow_main_and_saved_rows_survive() {
 /// it, so a later build that improves the presets reaches every reader who never edited them.
 #[test]
 fn an_untouched_configuration_writes_nothing_and_reads_back_equal() {
-    let shipped = AutoFiguresCfg::default();
+    let shipped = AutoFiguresCfg::shipped();
     let (text, back) = round_trip(&shipped);
     assert_eq!(back, shipped);
     assert!(
@@ -155,9 +157,11 @@ fn an_untouched_configuration_writes_nothing_and_reads_back_equal() {
         "the shipped set was frozen into the file:\n{text}"
     );
 
-    // The whole layout too: one profile save must not freeze it either.
+    // The whole layout too: one profile save must not freeze Main's list either. It says only that
+    // the Levels tab's rows were put in once (`picking`).
     let text = toml::to_string(&WindowLayout::default()).expect("the layout writes");
-    assert!(written_table(&text).is_empty(), "{text}");
+    let written = written_table(&text);
+    assert_eq!(written.keys().collect::<Vec<_>>(), ["level_rows_added"]);
 }
 
 /// What the user DID store comes back exactly, and the file states only that.
@@ -166,7 +170,7 @@ fn a_stored_value_survives_a_save_and_load_untouched() {
     let off = AutoFiguresCfg {
         opacity: AF_OPACITY_DEFAULT,
         enabled: false,
-        ..AutoFiguresCfg::default()
+        ..AutoFiguresCfg::shipped()
     };
     let (text, back) = round_trip(&off);
     assert_eq!(back, off);
@@ -286,6 +290,7 @@ fn an_unknown_detector_kind_round_trips_verbatim() {
 fn a_broken_row_costs_only_itself() {
     let file = "chart_book_width_migrated = true\n\
         [auto_figures]\n\
+        level_rows_added = true\n\
         rows = [\n\
           \"not a row\",\n\
           { detector = { kind = \"swing\", lookback_bars = \"many\", pivot_left = 5 } },\n\
@@ -329,7 +334,7 @@ fn a_broken_row_costs_only_itself() {
             .expect("the layout survives");
     assert!(layout.chart_book_width_migrated);
     assert!(layout.auto_figures.enabled);
-    assert_shipped_rows(&layout.auto_figures);
+    assert_eq!(layout.auto_figures, WindowLayout::default().auto_figures);
 }
 
 /// Saving can never fail on a value that `sanitize` has not seen yet: TOML has no null, and both a
@@ -1018,37 +1023,6 @@ fn per_kind_storage_never_freezes_a_follower() {
     assert!(!layout.auto_figures_for(ChartTabKind::AddTo).enabled);
 }
 
-/// The Screener grid's set and the charts' never touch each other, in either direction, and a reset
-/// gives the grid its own shipped rows back rather than Main's.
-///
-/// Breakage: storing the grid's set through a chart kind — LinKvo's Main chart would then draw the
-/// spikes and the timeframes picked for the grid.
-#[test]
-fn the_grid_has_a_set_of_its_own() {
-    let mut layout = WindowLayout::default();
-    let charts = |layout: &WindowLayout| {
-        ChartTabKind::ALL.map(|kind| layout.auto_figures_of(kind.into()).clone())
-    };
-    let before = charts(&layout);
-    let shipped = layout.auto_figures_of(AutoFigureSet::LevelGrid).clone();
-    assert_ne!(shipped, before[0]);
-
-    let mut own = shipped.clone();
-    own.rows.truncate(1);
-    assert!(layout.set_auto_figures_of(AutoFigureSet::LevelGrid, own.clone()));
-    assert!(!layout.set_auto_figures_of(AutoFigureSet::LevelGrid, own.clone()));
-    assert_eq!(charts(&layout), before);
-
-    let mut main = before[0].clone();
-    main.enabled = false;
-    assert!(layout.set_auto_figures_of(ChartTabKind::Main.into(), main));
-    assert_eq!(layout.auto_figures_of(AutoFigureSet::LevelGrid), &own);
-
-    assert!(layout.reset_auto_figures_of(AutoFigureSet::LevelGrid));
-    assert_eq!(layout.auto_figures_of(AutoFigureSet::LevelGrid), &shipped);
-    assert!(!layout.reset_auto_figures_of(AutoFigureSet::LevelGrid));
-}
-
 /// The grid ships with rows a cell of any timeframe can fill from fifteen days of cache, sharp
 /// lone spikes among its levels — which no other shipped row looks for — and no broken lines.
 ///
@@ -1056,7 +1030,7 @@ fn the_grid_has_a_set_of_its_own() {
 /// cell would say "not enough history" and be ranked by turnover.
 #[test]
 fn the_grid_ships_rows_every_timeframe_can_fill() {
-    let shipped = AutoFiguresCfg::shipped_level_grid();
+    let shipped = WindowLayout::default().picking_figures();
     let mut repaired = shipped.clone();
     repaired.sanitize();
     assert_eq!(repaired, shipped);
@@ -1565,12 +1539,12 @@ fn the_formation_policy_timeframe_and_bars() {
 fn the_block_opacity_defaults_round_trips_and_is_repaired() {
     let old: Doc = toml::from_str("[auto_figures]\nenabled = true\n").expect("an old table loads");
     assert_eq!(old.auto_figures.opacity, 0.4);
-    let (text, _) = round_trip(&AutoFiguresCfg::default());
+    let (text, _) = round_trip(&AutoFiguresCfg::shipped());
     assert!(!text.contains("opacity"), "{text}");
 
     let stored = AutoFiguresCfg {
         opacity: 0.25,
-        ..AutoFiguresCfg::default()
+        ..AutoFiguresCfg::shipped()
     };
     let (text, back) = round_trip(&stored);
     assert_eq!(back.opacity, 0.25);
@@ -1589,7 +1563,7 @@ fn the_block_opacity_defaults_round_trips_and_is_repaired() {
     ] {
         let mut cfg = AutoFiguresCfg {
             opacity: raw,
-            ..AutoFiguresCfg::default()
+            ..AutoFiguresCfg::shipped()
         };
         cfg.sanitize();
         assert_eq!(cfg.opacity, repaired, "{raw}");
@@ -1612,12 +1586,12 @@ fn the_block_opacity_defaults_round_trips_and_is_repaired() {
 fn lines_only_with_the_modifier_default_on_and_round_trip_off() {
     let old: Doc = toml::from_str("[auto_figures]\nenabled = true\n").expect("an old table loads");
     assert!(old.auto_figures.modifier_only);
-    let (text, _) = round_trip(&AutoFiguresCfg::default());
+    let (text, _) = round_trip(&AutoFiguresCfg::shipped());
     assert!(!text.contains("modifier_only"), "{text}");
 
     let stored = AutoFiguresCfg {
         modifier_only: false,
-        ..AutoFiguresCfg::default()
+        ..AutoFiguresCfg::shipped()
     };
     let (text, back) = round_trip(&stored);
     assert!(!back.modifier_only);

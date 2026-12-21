@@ -1,7 +1,7 @@
 //! What the Levels tab was told to show: its choices, the keys they are stored by, and the settings
 //! as one value the tab compares to know what a change asks of it.
 
-use moon_core::config::auto_figures::{AutoFigureSet, AutoFiguresCfg, TfId};
+use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
 /// The timeframes a cell can show, finest first.
@@ -158,14 +158,14 @@ pub(super) struct Prefs {
     pub(super) min_volume: f64,
     pub(super) grid: Grid,
     pub(super) volume_bars: bool,
-    /// The grid's own auto figures, repaired.
+    /// What coins are picked by and drawn with, repaired.
     pub(super) figures: AutoFiguresCfg,
 }
 
 impl Prefs {
     /// The stored settings, each as shipped where nothing usable is stored.
     pub(super) fn saved(layout: &WindowLayout) -> Self {
-        let mut figures = layout.auto_figures_of(AutoFigureSet::LevelGrid).clone();
+        let mut figures = layout.picking_figures();
         figures.sanitize();
         let none = ScreenerLevels::default();
         let saved = layout.screener_levels.as_deref().unwrap_or(&none);

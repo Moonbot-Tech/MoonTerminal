@@ -1,12 +1,12 @@
 //! The row list: one line per auto-figure row, and the menu that adds one.
 //!
-//! Every control on a line answers "which rows, in which order, shown or not". What a row looks
+//! Every control on a line answers "which rows, in which order, used where". What a row looks
 //! for and how it looks is not asked here: the name opens [`open_auto_figure_row_editor`].
 
 use gpui::*;
 use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{
-    AF_ROWS_MAX, AutoFigurePreset, AutoFigureRow, AutoFiguresCfg, DetectorKind,
+    AF_ROWS_MAX, AutoFigurePreset, AutoFigureRow, AutoFigureSet, AutoFiguresCfg, DetectorKind,
 };
 use moon_ui::{
     MoonButton, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonMenuItem, MoonPalette, h_flex,
@@ -15,7 +15,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::status::RowStatus;
-use super::{FigureSetHost, MICRO_W, NAME_W, ROW_GAP, SWATCH_W, TF_W, write_cfg};
+use super::{FigureSetHost, MICRO_W, NAME_W, PICK_GLYPH, ROW_GAP, SWATCH_W, TF_W, write_cfg};
 use crate::design;
 use crate::panels::{
     line_swatch, micro_button, open_auto_figure_row_editor, open_new_auto_figure_row, row_title,
@@ -46,10 +46,11 @@ pub(super) fn fitted_name(
     design::fit_text(&row_title(row), budget, &measure).0
 }
 
-/// One row: order, visibility, its line, its name (which opens the editor), its timeframe,
+/// One row: order, where it is used, its line, its name (which opens the editor), its timeframe,
 /// removal — and under it, what its last run could not do, in words.
 fn row_line<T: FigureSetHost>(
     entity: &Entity<T>,
+    set: AutoFigureSet,
     cfg: &AutoFiguresCfg,
     ix: usize,
     status: Option<RowStatus>,
@@ -85,28 +86,22 @@ fn row_line<T: FigureSetHost>(
         )
     };
     let spacer = |w: f32| div().flex_none().w(px(w));
-    // An unknown detector draws nothing whatever its switch says, so the eye would be a control
-    // that changes nothing; the slot stays so the columns line up.
-    let eye = match known {
+    // An unknown detector draws nothing whatever its switches say, so they would be controls that
+    // change nothing; the slot stays so the columns line up.
+    let toggle = |id: &str, on: bool, glyph, tip: &str, flip: fn(&mut AutoFigureRow)| match known {
         true => {
             let entity = entity.clone();
-            let on = row.visible;
             micro_button(
-                format!("af-eye-{ix}"),
-                if on { "👁" } else { "–" },
-                t!(if on {
-                    "auto_figures.hide_row"
-                } else {
-                    "auto_figures.show_row"
-                })
-                .to_string(),
+                format!("{id}-{ix}"),
+                if on { glyph } else { "–" },
+                t!(tip).to_string(),
                 toggle_variant(on),
                 on,
                 micro_w,
                 move |_w, app| {
                     write_cfg(&entity, app, |c| {
-                        if let Some(r) = c.rows.get_mut(ix) {
-                            r.visible = !on;
+                        if let Some(row) = c.rows.get_mut(ix) {
+                            flip(row);
                         }
                     });
                 },
@@ -115,6 +110,28 @@ fn row_line<T: FigureSetHost>(
         }
         false => spacer(micro_w).into_any_element(),
     };
+    let eye = toggle(
+        "af-eye",
+        row.visible,
+        "👁",
+        match row.visible {
+            true => "auto_figures.hide_row",
+            false => "auto_figures.show_row",
+        },
+        |row| row.visible = !row.visible,
+    );
+    let pick = set.picks_coins().then(|| {
+        toggle(
+            "af-pick",
+            row.picks_coins,
+            PICK_GLYPH,
+            match row.picks_coins {
+                true => "auto_figures.picks_tip",
+                false => "auto_figures.picks_not_tip",
+            },
+            |row| row.picks_coins = !row.picks_coins,
+        )
+    });
     let swatch_w = design::font_w(cx, SWATCH_W);
     let swatch = match known {
         true => div()
@@ -181,6 +198,7 @@ fn row_line<T: FigureSetHost>(
         .child(order(true))
         .child(order(false))
         .child(eye)
+        .children(pick)
         .child(swatch)
         .child(name_btn)
         .child(tf)
@@ -213,6 +231,7 @@ fn row_line<T: FigureSetHost>(
 /// The list, or the line that says there is nothing in it yet. Dimmed while the switch is off.
 pub(super) fn row_list<T: FigureSetHost>(
     entity: &Entity<T>,
+    set: AutoFigureSet,
     cfg: &AutoFiguresCfg,
     statuses: &[Option<RowStatus>],
     theme: &ChartTheme,
@@ -222,7 +241,7 @@ pub(super) fn row_list<T: FigureSetHost>(
     let mut list = v_flex().w_full().gap(design::ui_px(cx, 4.0));
     for ix in 0..cfg.rows.len() {
         let status = statuses.get(ix).copied().flatten();
-        list = list.child(row_line(entity, cfg, ix, status, theme, p, cx));
+        list = list.child(row_line(entity, set, cfg, ix, status, theme, p, cx));
     }
     if cfg.rows.is_empty() {
         list = list.child(
@@ -257,9 +276,10 @@ pub(super) fn add_row_dropdown<T: FigureSetHost>(
                 // The NAME is not stored: the row remembers its preset and is named from the
                 // dictionary every time it is drawn, so it follows a language switch.
                 let mut at = None;
+                let set = entity.read(app).figure_set(app);
                 write_cfg(&entity, app, |c| {
                     if c.rows.len() < AF_ROWS_MAX {
-                        c.rows.push(preset.row());
+                        c.rows.push(set.added(preset.row()));
                         at = Some(c.rows.len() - 1);
                     }
                 });

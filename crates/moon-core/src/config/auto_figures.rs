@@ -12,6 +12,7 @@
 //! - `params` — the detector-facing contract (`DetectorParams`, `TfSource`, `Take`, `EventMarks`);
 //! - `style` — how a row's lines and their captions look;
 //! - `presets` — the ready-made rows and the shipped set;
+//! - `picking` — the rows of Main's list the Screener's Levels tab picks coins by;
 //! - `wire` — the on-disk shape: a variable-length list that states only what differs from the
 //!   defaults, keeps a detector this build does not know verbatim, and drops one broken row rather
 //!   than the layout it sits in;
@@ -21,6 +22,7 @@
 //! retained GPU text run by row index, so there is no index to keep stable.
 
 mod params;
+mod picking;
 mod presets;
 mod sanitize;
 mod style;
@@ -39,16 +41,17 @@ use super::chart_defaults::ChartTabKind;
 // `settings_enum_tolerance` contract resolves a `from` target by its literal name.
 use wire::{CfgRead, CfgWrite, RowWire};
 
-/// Whose auto figures a set of rows is: what the popup and the row editor are opened on.
+/// Where auto figures are used: what the popup and the row editor are opened for.
 ///
-/// The Screener's grid is not a [`ChartTabKind`]: the captions, the candles, the graphics and every
-/// "apply to these kinds" list are walks over that enum, and none of them means anything for a cell
-/// of the grid. So its set is stored beside the kinds' and named here.
+/// The Screener's Levels tab is not a [`ChartTabKind`]: the captions, the candles, the graphics and
+/// every "apply to these kinds" list are walks over that enum, and none of them means anything for a
+/// cell of its grid. It has no rows of its own: it uses the ones of Main's list that are marked
+/// [`AutoFigureRow::picks_coins`], under a switch and an opacity of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoFigureSet {
-    /// The set a kind of chart tab draws.
+    /// A kind of chart tab, with its own rows, switch and opacity.
     Chart(ChartTabKind),
-    /// The set the Screener's Levels grid picks its coins by and draws in its cells.
+    /// The Screener's Levels tab: Main's rows, with a switch and an opacity of its own.
     LevelGrid,
 }
 
@@ -88,15 +91,15 @@ pub struct AutoFiguresCfg {
 }
 
 impl Default for AutoFiguresCfg {
-    /// The shipped set, switched ON — CONTRIBUTING's "a new display feature ships ON": a profile
-    /// that never stated this setting gets the full behaviour.
+    /// Main's list as shipped, switched ON — CONTRIBUTING's "a new display feature ships ON": a
+    /// profile that never stated this setting gets the full behaviour.
     fn default() -> Self {
-        Self::shipped()
+        Self::shipped_main()
     }
 }
 
 impl AutoFiguresCfg {
-    /// The Main chart's shipped configuration: on, with [`AutoFigurePreset::DEFAULT_SET`].
+    /// What the Main chart draws as shipped: on, with [`AutoFigurePreset::DEFAULT_SET`].
     pub fn shipped() -> Self {
         Self {
             enabled: true,
@@ -111,17 +114,6 @@ impl AutoFiguresCfg {
         Self {
             enabled: false,
             rows: presets::shipped_rows(&AutoFigurePreset::OTHER_KIND_DEFAULT_SET),
-            opacity: AF_OPACITY_DEFAULT,
-            modifier_only: true,
-        }
-    }
-
-    /// The Screener's Levels grid: levels and trend lines on the timeframe of the cell, and the
-    /// day's high and low.
-    pub fn shipped_level_grid() -> Self {
-        Self {
-            enabled: true,
-            rows: presets::level_grid_rows(),
             opacity: AF_OPACITY_DEFAULT,
             modifier_only: true,
         }
@@ -156,9 +148,14 @@ pub struct AutoFigureRow {
     /// the row's NAME while [`Self::name`] is empty, read together with the row's current
     /// parameters ([`Self::title_key`]).
     pub preset: Option<AutoFigurePreset>,
-    /// Whether the row's lines are drawn. A hidden row keeps everything, and its detector does not
-    /// run.
+    /// Whether the chart draws the row's lines. A hidden row keeps everything, and the chart does
+    /// not run its detector.
     pub visible: bool,
+    /// Whether the Screener's Levels tab picks coins by the row: looks for its lines on every
+    /// market, ranks the coins by the distance to the nearest one, and draws them in the cells, so
+    /// that the trader sees what a coin is there for. Main's rows only, and independent of
+    /// [`Self::visible`].
+    pub picks_coins: bool,
     /// What the row looks for.
     pub detector: RowDetector,
     /// Which bars it looks at.
@@ -174,12 +171,13 @@ pub struct AutoFigureRow {
 }
 
 impl AutoFigureRow {
-    /// A visible, unnamed row running `detector`, with every other setting at its default.
+    /// An unnamed row running `detector` on the chart, with every other setting at its default.
     pub fn new(detector: DetectorParams) -> Self {
         Self {
             name: String::new(),
             preset: None,
             visible: true,
+            picks_coins: false,
             detector: RowDetector::Known(detector),
             tf: TfSource::default(),
             take: Take::default(),

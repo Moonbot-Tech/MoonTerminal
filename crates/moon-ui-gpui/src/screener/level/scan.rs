@@ -25,7 +25,7 @@ pub(super) struct TfRows {
 }
 
 impl TfRows {
-    /// The drawn rows of `figures` for a cell on `tf`; none while the set's switch is off.
+    /// The rows of `figures` (`Prefs::figures`) for a cell on `tf`; none while the switch is off.
     pub(super) fn new(figures: &moon_core::config::auto_figures::AutoFiguresCfg, tf: TfId) -> Self {
         let set: &[AutoFigureRow] = if figures.enabled { &figures.rows } else { &[] };
         Self {

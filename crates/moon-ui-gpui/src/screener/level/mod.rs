@@ -10,14 +10,15 @@
 //!   the background executor, then one pick for the whole grid. It reads the listing in memory and
 //!   the local kline cache: no core and no exchange is asked anything.
 //! - A **pulse** once a second: each cell looks whether its bars are due and whether its price moved
-//!   ([`cell`]).
+//!   ([`cell`]), and the tab whether its settings were edited elsewhere: the rows it picks coins by
+//!   are Main's, and the chart's popup edits them too.
 //!
 //! # What repaints
 //!
 //! A cell repaints for its own change only. The page repaints when its controls, its exchanges or
 //! its shape change, and while the first ranking runs, for its progress; the cells are cached views,
-//! so that costs them nothing. The page's draw reads no `Backend`: a read there would repaint it for
-//! every order in the terminal.
+//! so that costs them nothing. The page's draw reads no `Backend`, not even under the auto-figures
+//! popup ([`figures`]): a read there would repaint it for every order in the terminal.
 //!
 //! # What it asks of the network
 //!
@@ -31,7 +32,7 @@ use std::time::Duration;
 
 use gpui::*;
 use moon_chart::auto_figures::rank::fill_cells;
-use moon_core::config::auto_figures::TfId;
+use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::trade_sounds::exchange_key;
 use moon_core::config::{ChartTheme, ScreenerLevels};
 use moon_core::feed::ExchangeId;
@@ -48,6 +49,7 @@ use crate::{Backend, design};
 
 mod cell;
 mod controls;
+mod figures;
 mod lines;
 mod load;
 mod prefs;
@@ -89,6 +91,8 @@ pub(super) struct LevelView {
     focus: FocusHandle,
     prefs: Prefs,
     style: Rc<CellStyle>,
+    /// The auto-figures popup while it is up: the list it shows, as last read from the settings.
+    figures_popup: Option<AutoFiguresCfg>,
     /// The figure rows per timeframe, one allocation each for as long as the set stands, so a cell
     /// that is handed the same ones knows that nothing changed.
     rows: HashMap<TfId, Arc<TfRows>>,
@@ -135,6 +139,7 @@ impl LevelView {
         let mut this = Self {
             backend,
             focus: cx.focus_handle(),
+            figures_popup: None,
             rows: rows_of(&prefs),
             grid: fitting(prefs.grid, window, cx),
             prefs,
@@ -183,6 +188,9 @@ impl LevelView {
         {
             self.set_style(self.style.logos_ready, cx);
         }
+        // Settings edited elsewhere: Main's rows, from a chart.
+        self.adopt(cx);
+        self.reread_figures(cx);
         if self.rank_task.is_none() && moon_core::util::time::now_unix_ms_i64() >= self.rank_due_ms
         {
             self.rank(cx);
@@ -555,16 +563,10 @@ impl ScreenerPage for LevelView {
         } else {
             self.pulse_task = None;
             self.rank_task = None;
+            self.figures_popup = None;
             for cell in &self.cells {
                 cell.update(cx, |cell, _| cell.rest());
             }
-        }
-    }
-
-    /// Behind another tab nothing is read for them until it is back.
-    fn settings_changed(&mut self, cx: &mut Context<Self>) {
-        if self.shown {
-            self.adopt(cx);
         }
     }
 }
@@ -578,8 +580,8 @@ impl Focusable for LevelView {
 impl Render for LevelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
-        // The grid chosen in the gear popup reaches the page without a window; its fit is settled
-        // here, on the draw the change asked for.
+        // A grid is chosen without a window at hand; its fit is settled here, on the draw the
+        // change asked for.
         let grid = fitting(self.prefs.grid, window, cx);
         if grid != self.grid {
             cx.defer_in(window, move |this, _, cx| this.resize(grid, cx));
@@ -590,6 +592,7 @@ impl Render for LevelView {
             .font_family(design::ui_font())
             .text_size(design::t_body(cx))
             .child(self.controls(p, cx))
+            .children(self.nothing_to_pick_by(p, cx))
             .child(self.body(p, cx))
     }
 }

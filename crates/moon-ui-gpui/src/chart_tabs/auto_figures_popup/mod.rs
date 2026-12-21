@@ -1,5 +1,5 @@
 //! The "Auto figures" popup: which auto-figure rows a KIND of chart draws, in which order, and
-//! whether the feature is on at all.
+//! whether the feature is on at all — and which of Main's the Screener picks coins by.
 //!
 //! The captions popup's shape (`labels_popup`): one line per row — order, visibility, a sample of
 //! its line, its name, its timeframe, removal — and an "add" menu. What a row LOOKS FOR and how it
@@ -8,8 +8,12 @@
 //!
 //! Unlike the captions, these settings are stored per tab KIND only: the popup edits the default of
 //! the kind its target IS, and every chart of that kind follows. ⧉ copies the set to other kinds,
-//! the way the captions' ⧉ stores a default for the kinds it names. The Screener's Levels grid has a
-//! set of its own beside the kinds' ([`AutoFigureSet`]) and shows this same popup for it.
+//! the way the captions' ⧉ stores a default for the kinds it names.
+//!
+//! Main's list serves two places ([`AutoFigureSet`]): the chart, and the Screener's Levels tab, which
+//! shows this same popup. Opened from either it has the same rows, each with two switches side by
+//! side — drawn on the chart, picking coins in the Levels tab. The master switch and the opacity are
+//! the place's own, and the line under the title says whose.
 //!
 //! Master switch off keeps every row — dimmed and still editable — and stops the detectors.
 //!
@@ -22,8 +26,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_core::config::ChartTabKind;
 use moon_core::config::auto_figures::{AutoFigureRow, AutoFigureSet, AutoFiguresCfg};
+use moon_core::config::{ChartTabKind, ChartTheme};
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement,
     h_flex, v_flex,
@@ -33,7 +37,9 @@ use rust_i18n::t;
 use super::apply_row::ApplyPress;
 use super::common::{LayoutPopupHost, seg_row};
 use super::graphics_popup::{nearest, percent_label};
+use super::lite::{strip_button_face, strip_icon_button};
 use super::popup_slot::ChartPopup;
+use crate::chrome::lite::LiteControl;
 use crate::panels::{
     ChartPanel, popup_apply_all_button, popup_close_button, popup_group, popup_group_inset_px,
     popup_title, write_auto_figures,
@@ -48,9 +54,11 @@ mod tests;
 
 use status::RowStatus;
 
-/// Width of one micro glyph button (↑ ↓ 👁 ×).
+/// The mark of a row the Screener's Levels tab picks coins by.
+pub(crate) const PICK_GLYPH: &str = "▦";
+/// Width of one micro glyph button (↑ ↓ 👁 ▦ ×).
 const MICRO_W: f32 = 20.0;
-/// Micro buttons on a row line.
+/// Micro buttons on a row line, [`PICK_GLYPH`]'s aside.
 const MICRO_COUNT: f32 = 4.0;
 /// Width of the line sample.
 const SWATCH_W: f32 = 26.0;
@@ -69,13 +77,9 @@ const OPACITY_STEPS: [f32; 6] = [0.1, 0.25, 0.4, 0.6, 0.8, 1.0];
 
 /// Popup CONTENT width, derived from the row line rather than guessed — the captions popup's
 /// lesson: two numbers that have to agree end with only one of them changed.
-fn content_width(cx: &App) -> Pixels {
-    let line = MICRO_COUNT * MICRO_W
-        + SWATCH_W
-        + NAME_W
-        + TF_W
-        + (MICRO_COUNT + 3.0) * ROW_GAP
-        + ROW_SLACK;
+fn content_width(set: AutoFigureSet, cx: &App) -> Pixels {
+    let micros = MICRO_COUNT + if set.picks_coins() { 1.0 } else { 0.0 };
+    let line = micros * MICRO_W + SWATCH_W + NAME_W + TF_W + (micros + 3.0) * ROW_GAP + ROW_SLACK;
     px(design::font_w(cx, line) + popup_group_inset_px(cx))
 }
 
@@ -87,13 +91,13 @@ pub(super) trait AutoFiguresPopupHost: LayoutPopupHost {
     fn auto_figure_panels(&self, cx: &App) -> Vec<Entity<ChartPanel>>;
 }
 
-/// What the popup needs of whoever shows it: which set it edits, and its open state.
+/// What the popup needs of whoever shows it: what it edits, and its open state.
 ///
-/// Apart from [`AutoFiguresPopupHost`] because a set is not always a chart's: the Screener window
-/// shows the popup for its Levels grid and has no tab, no panels and no other chart popup.
+/// Apart from [`AutoFiguresPopupHost`] because the place is not always a chart: the Screener's
+/// Levels tab has no panels and no other chart popup.
 pub(crate) trait FigureSetHost: Sized + 'static {
     fn figure_backend(&self) -> &Entity<Backend>;
-    /// Whose rows the popup edits.
+    /// What the popup is open for.
     fn figure_set(&self, cx: &App) -> AutoFigureSet;
     /// Whether the popup is up.
     fn figure_popup_open(&self) -> bool;
@@ -123,18 +127,23 @@ pub(crate) trait FigureSetHost: Sized + 'static {
     /// the backend instead.
     fn figure_set_written(&mut self, _cx: &mut Context<Self>) {}
 
-    /// The set, SANITIZED: a write starts from this value, so reading a hand-edited impossibility
-    /// would persist it back untouched.
+    /// The set as the popup draws it.
+    ///
+    /// Asked while drawing, like [`Self::figure_theme`]: a host that must not repaint for every
+    /// change of `Backend` answers both from what it holds, since a read during a draw makes the
+    /// window follow what was read.
     fn figure_cfg(&self, cx: &App) -> AutoFiguresCfg {
-        let set = self.figure_set(cx);
-        let mut cfg = self
-            .figure_backend()
-            .read(cx)
-            .layout
-            .auto_figures_of(set)
-            .clone();
-        cfg.sanitize();
-        cfg
+        stored_cfg(self.figure_backend(), self.figure_set(cx), cx)
+    }
+
+    /// The theme the row samples are drawn in: the settings window's draft while one is open.
+    fn figure_theme(&self, cx: &App) -> ChartTheme {
+        let b = self.figure_backend().read(cx);
+        b.preview
+            .as_ref()
+            .unwrap_or(&b.config)
+            .chart_theme()
+            .clone()
     }
 
     /// Take the popup off screen while its row editor is up — a popover paints ABOVE the dialog's
@@ -208,6 +217,18 @@ impl<T: AutoFiguresPopupHost> FigureSetHost for T {
     }
 }
 
+/// The stored set, SANITIZED: a write starts from this value, so reading a hand-edited impossibility
+/// would persist it back untouched.
+pub(crate) fn stored_cfg(
+    backend: &Entity<Backend>,
+    set: AutoFigureSet,
+    cx: &App,
+) -> AutoFiguresCfg {
+    let mut cfg = backend.read(cx).layout.auto_figures_of(set);
+    cfg.sanitize();
+    cfg
+}
+
 /// Edit the host's set through the one write door, then tell and repaint the host.
 pub(super) fn write_cfg<T: FigureSetHost>(
     entity: &Entity<T>,
@@ -240,6 +261,7 @@ fn copy_row<T: FigureSetHost>(
 ) -> Option<AnyElement> {
     let press = this.copy_press().filter(|press| press.open)?;
     let targets = press.targets;
+    let source = this.figure_set(cx);
     let entity = cx.entity();
     let mut ticks = h_flex().gap_2().flex_wrap();
     for kind in ChartTabKind::ALL {
@@ -268,10 +290,18 @@ fn copy_row<T: FigureSetHost>(
             .disabled(!targets.any())
             .on_click(move |_, _w, app| {
                 let backend = entity.read(app).figure_backend().clone();
-                for kind in ChartTabKind::ALL.into_iter().filter(|k| targets.has(*k)) {
-                    let cfg = cfg.clone();
-                    write_auto_figures(&backend, kind, app, move |c| *c = cfg);
-                }
+                backend.update(app, |b, bcx| {
+                    let mut moved = false;
+                    for kind in ChartTabKind::ALL {
+                        if targets.has(kind) && source != kind.into() {
+                            moved |= b.layout.copy_auto_figures(kind, cfg.clone());
+                        }
+                    }
+                    if moved {
+                        b.layout_dirty = true;
+                        bcx.notify();
+                    }
+                });
                 entity.update(app, |this, cx| {
                     if let Some(press) = this.copy_press_mut() {
                         press.open = false;
@@ -344,14 +374,8 @@ fn render_popup<T: FigureSetHost>(
     let entity = cx.entity();
     let set = this.figure_set(cx);
     let statuses = this.figure_statuses(&cfg.rows, cx);
-    let theme = {
-        let b = this.figure_backend().read(cx);
-        b.preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .chart_theme()
-            .clone()
-    };
+    let theme = this.figure_theme(cx);
+    let picking = set == AutoFigureSet::LevelGrid;
     let header = h_flex()
         .w_full()
         .items_center()
@@ -378,7 +402,14 @@ fn render_popup<T: FigureSetHost>(
     let master = {
         let entity = entity.clone();
         MoonCheckbox::new(SharedString::from(format!("{id}-enabled")))
-            .label(t!("auto_figures.enabled").to_string())
+            .label(
+                t!(if picking {
+                    "auto_figures.enabled_level_grid"
+                } else {
+                    "auto_figures.enabled"
+                })
+                .to_string(),
+            )
             .checked(cfg.enabled)
             .on_change(move |on: &bool, _w, app| {
                 let on = *on;
@@ -400,8 +431,8 @@ fn render_popup<T: FigureSetHost>(
         let entity = entity.clone();
         let current = nearest(&OPACITY_STEPS, cfg.opacity);
         // The row sits straight in the popup, which is as wide as the row list's frame.
-        let seg_w =
-            (f32::from(content_width(cx)) - popup_group_inset_px(cx)) / OPACITY_STEPS.len() as f32;
+        let seg_w = (f32::from(content_width(set, cx)) - popup_group_inset_px(cx))
+            / OPACITY_STEPS.len() as f32;
         seg_row(
             format!("{id}-opacity"),
             t!("auto_figures.opacity").to_string(),
@@ -421,7 +452,8 @@ fn render_popup<T: FigureSetHost>(
             },
         )
     };
-    let scope = div()
+    let main = t!(ChartTabKind::Main.locale_key());
+    let scope = v_flex()
         .w_full()
         .text_size(design::t_caption(cx))
         .text_color(rgb(p.text_muted))
@@ -430,11 +462,24 @@ fn render_popup<T: FigureSetHost>(
                 t!("auto_figures.for_kind", kind = t!(kind.locale_key())).to_string()
             }
             AutoFigureSet::LevelGrid => t!("auto_figures.for_level_grid").to_string(),
+        })
+        .when(set.picks_coins(), |scope| {
+            scope.child(t!("auto_figures.shared_rows", main = main).to_string())
         });
     let reset = {
         let entity = entity.clone();
         MoonButton::new(SharedString::from(format!("{id}-reset")))
             .label(t!("auto_figures.reset").to_string())
+            .when(set.picks_coins(), |button| {
+                button.tooltip(
+                    t!(if picking {
+                        "auto_figures.reset_picking_tip"
+                    } else {
+                        "auto_figures.reset_chart_tip"
+                    })
+                    .to_string(),
+                )
+            })
             .variant(MoonButtonVariant::Ghost)
             .on_click(move |_, _w, app: &mut App| {
                 let (backend, set) = {
@@ -454,8 +499,12 @@ fn render_popup<T: FigureSetHost>(
             })
             .render()
     };
+    let picks = match set.picks_coins() {
+        true => format!(" · {PICK_GLYPH} {}", t!("auto_figures.legend.picks")),
+        false => String::new(),
+    };
     let legend = format!(
-        "↑↓ {} · 👁 {} · {} · × {}",
+        "↑↓ {} · 👁 {}{picks} · {} · × {}",
         t!("auto_figures.legend.order"),
         t!("auto_figures.legend.shown"),
         t!("auto_figures.legend.name"),
@@ -474,10 +523,17 @@ fn render_popup<T: FigureSetHost>(
                 .w_full()
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.orange))
-                .child(t!("auto_figures.off_hint").to_string()),
+                .child(
+                    t!(if picking {
+                        "auto_figures.off_hint_level_grid"
+                    } else {
+                        "auto_figures.off_hint"
+                    })
+                    .to_string(),
+                ),
         );
     }
-    list_group = list_group.child(rows::row_list(&entity, &cfg, &statuses, &theme, p, cx));
+    list_group = list_group.child(rows::row_list(&entity, set, &cfg, &statuses, &theme, p, cx));
     // Chrome is MoonPopover's; see `popover_contents_do_not_paint_a_second_surface`.
     v_flex()
         .id(SharedString::from(format!("{id}-popup")))
@@ -487,9 +543,7 @@ fn render_popup<T: FigureSetHost>(
         .child(scope)
         .child(master)
         // How the lines take the mouse means nothing where they never do: the grid's cells.
-        .when(matches!(set, AutoFigureSet::Chart(_)), |popup| {
-            popup.child(modifier_only)
-        })
+        .when(!picking, |popup| popup.child(modifier_only))
         .child(opacity)
         .child(popup_group("af-list", t!("auto_figures.frame_rows")).child(list_group))
         .child(
@@ -502,6 +556,13 @@ fn render_popup<T: FigureSetHost>(
                 .child(reset),
         )
         .into_any_element()
+}
+
+/// The button the popup hangs under where the chart strip does not draw it, with the strip's icon.
+pub(crate) fn auto_figures_button(id: &'static str, tip: String, open: bool) -> AnyElement {
+    let (icon, _) =
+        strip_button_face(LiteControl::ChartAutoFigures).unwrap_or(("icons/trending-up.svg", ""));
+    strip_icon_button(id, icon, tip, open)
 }
 
 /// Build the auto-figures popup: a `MoonPopover` anchored to the button that opens it.
@@ -517,7 +578,7 @@ pub(crate) fn auto_figures_popup_host<T: FigureSetHost>(
     let open_entity = cx.entity();
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         .placement(MoonPopoverPlacement::BottomEnd)
-        .content_width(f32::from(content_width(cx)))
+        .content_width(f32::from(content_width(this.figure_set(cx), cx)))
         .close_on_content_click(false)
         // The "add" menu is a `MoonDropdown` whose items paint in their OWN deferred layer, so an
         // outside-click dismissal would close the popup before the pick lands — the captions

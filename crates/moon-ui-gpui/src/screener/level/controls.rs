@@ -1,25 +1,24 @@
-//! What the Levels tab draws around its cells: the row of choices over the grid, what stands in
-//! place of an empty grid, and the tab's section of the window's gear popup.
+//! What the Levels tab draws around its cells: the row of its settings over the grid, and what
+//! stands in place of an empty grid.
 
 use gpui::*;
 use moon_core::config::auto_figures::TfSource;
 use moon_core::util::fmt;
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonMenuItem,
-    MoonPalette, MoonProgress, MoonSegmentItem, MoonSegmentedControl, h_flex, v_flex,
+    MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonMenuItem, MoonPalette,
+    MoonProgress, MoonSegmentItem, MoonSegmentedControl, h_flex, v_flex,
 };
 use rust_i18n::t;
 
 use super::LevelView;
 use super::prefs::{
-    CellTf, Grid, MIN_VOLUMES, Prefs, SortBy, store_exchange, store_grid, store_sort,
-    store_timeframe,
+    CellTf, Grid, MIN_VOLUMES, SortBy, store_exchange, store_grid, store_sort, store_timeframe,
 };
-use crate::chart_tabs::seg_row;
+use crate::chart_tabs::auto_figures_popup::{
+    PICK_GLYPH, auto_figures_button, auto_figures_popup_host,
+};
 use crate::design;
-use crate::panels::{popup_group, tf_source_label};
-use crate::screener::tabs::ScreenerTab;
-use crate::screener::window::{ScreenerWindow, WindowPopup};
+use crate::panels::tf_source_label;
 
 /// Design-unit gap between the cells, and around the grid.
 const GRID_GAP: f32 = 4.0;
@@ -73,8 +72,10 @@ impl LevelView {
         menu
     }
 
-    /// The row over the grid. In a narrow window it wraps onto a second line.
-    pub(super) fn controls(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+    /// The row over the grid. In a narrow window it wraps.
+    ///
+    /// It reads no `Backend`, the auto-figures popup included (`super::figures`).
+    pub(super) fn controls(&self, p: MoonPalette, cx: &mut Context<Self>) -> AnyElement {
         let prefs = &self.prefs;
         let all = t!("screener.level.all_exchanges").to_string();
         let picked = self
@@ -124,6 +125,36 @@ impl LevelView {
                 )
             })
             .collect();
+        let grids = Grid::ALL
+            .into_iter()
+            .map(|grid| -> Entry {
+                (
+                    grid.key(),
+                    grid == prefs.grid,
+                    Box::new(move |this, cx| this.choose(|levels| store_grid(levels, grid), cx)),
+                )
+            })
+            .collect();
+        let volume_view = cx.entity();
+        let volume_bars = MoonCheckbox::new("screener-level-volume-bars")
+            .label(t!("screener.level.volume_bars").to_string())
+            .checked(prefs.volume_bars)
+            .on_change(move |on: &bool, _window, app| {
+                let on = Some(*on);
+                volume_view.update(app, |this, cx| {
+                    this.choose(|levels| levels.volume_bars = on, cx);
+                });
+            });
+        let figures = auto_figures_popup_host(
+            self,
+            "screener-level-af",
+            auto_figures_button(
+                "screener-level-figures",
+                t!("screener.level.figures").to_string(),
+                self.figures_popup.is_some(),
+            ),
+            cx,
+        );
         h_flex()
             .flex_none()
             .w_full()
@@ -155,6 +186,31 @@ impl LevelView {
                 volumes,
                 cx,
             ))
+            .child(self.choice(
+                "screener-level-grid",
+                t!("screener.level.grid").to_string(),
+                prefs.grid.key(),
+                grids,
+                cx,
+            ))
+            .child(volume_bars)
+            .child(figures)
+            .into_any_element()
+    }
+
+    /// The line over the grid that says why its coins are not the ones near a level.
+    pub(super) fn nothing_to_pick_by(&self, p: MoonPalette, cx: &Context<Self>) -> Option<Div> {
+        let idle =
+            self.prefs.sort == SortBy::Level && self.rows.values().all(|r| r.rows.is_empty());
+        idle.then(|| {
+            div()
+                .flex_none()
+                .w_full()
+                .px(design::ui_px(cx, 8.0))
+                .pb(design::ui_px(cx, 5.0))
+                .text_color(design::moon(p.orange))
+                .child(t!("screener.level.no_rows", mark = PICK_GLYPH).to_string())
+        })
     }
 
     /// The timeframe, one press away: it is the choice a trader changes while he looks.
@@ -240,74 +296,5 @@ impl LevelView {
                         .render(),
                 )
             }))
-    }
-}
-
-impl ScreenerWindow {
-    /// The gear's "Levels" section: what is set once rather than while looking.
-    ///
-    /// Args:
-    ///     content_w: Design-unit width inside the section's frame.
-    pub(in crate::screener) fn level_section(
-        &self,
-        content_w: f32,
-        p: MoonPalette,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let prefs = Prefs::saved(&self.backend.read(cx).layout);
-        let grid_view = cx.entity();
-        let volume_view = cx.entity();
-        popup_group("screener-settings-level", ScreenerTab::Level.caption())
-            .child(seg_row(
-                "screener-level-grid".to_string(),
-                t!("screener.level.grid").to_string(),
-                Grid::ALL
-                    .iter()
-                    .map(|grid| (grid.key(), *grid == prefs.grid))
-                    .collect(),
-                content_w / Grid::ALL.len() as f32,
-                p,
-                cx,
-                move |ix, app| {
-                    let Some(grid) = Grid::ALL.get(ix).copied() else {
-                        return;
-                    };
-                    grid_view.update(app, |this, cx| {
-                        this.edit_settings(
-                            |layout| {
-                                store_grid(layout.screener_levels.get_or_insert_default(), grid);
-                            },
-                            cx,
-                        );
-                    });
-                },
-            ))
-            .child(
-                MoonCheckbox::new("screener-level-volume-bars")
-                    .label(t!("screener.level.volume_bars").to_string())
-                    .checked(prefs.volume_bars)
-                    .on_change(move |on: &bool, _window, app| {
-                        let on = Some(*on);
-                        volume_view.update(app, |this, cx| {
-                            this.edit_settings(
-                                |layout| {
-                                    layout.screener_levels.get_or_insert_default().volume_bars = on;
-                                },
-                                cx,
-                            );
-                        });
-                    }),
-            )
-            .child(
-                h_flex().child(
-                    MoonButton::new("screener-level-figures")
-                        .label(t!("screener.level.figures").to_string())
-                        .variant(MoonButtonVariant::Soft)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_popup(Some(WindowPopup::Figures), cx);
-                        }))
-                        .render(),
-                ),
-            )
     }
 }

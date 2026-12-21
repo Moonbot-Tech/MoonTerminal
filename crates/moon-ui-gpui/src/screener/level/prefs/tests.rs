@@ -1,6 +1,7 @@
 //! The stored keys, what stands for one that is not there, and how much of a grid fits a window.
 
-use moon_core::config::auto_figures::TfId;
+use moon_core::config::ChartTabKind;
+use moon_core::config::auto_figures::{AutoFigureSet, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
 use super::{CellTf, Grid, Prefs, SortBy, store_grid, store_sort, store_timeframe};
@@ -94,4 +95,31 @@ fn a_small_window_drops_charts_instead_of_shrinking_them() {
     assert_eq!(fit(1249.0, 520.0), "4x4");
     assert_eq!(fit(800.0, 300.0), "3x2");
     assert_eq!(fit(10.0, 0.0), "1x1");
+}
+
+/// What coins are picked by is Main's marked rows, on or off the chart, under the tab's own switch
+/// and opacity: an edit of what only the chart does changes nothing here, so it starts no scan.
+#[test]
+fn coins_are_picked_by_the_marked_rows_of_the_one_list() {
+    let mut layout = WindowLayout::default();
+    let shipped = Prefs::saved(&layout);
+    assert_eq!(shipped.figures.rows.len(), 3);
+    let main = AutoFigureSet::Chart(ChartTabKind::Main);
+
+    let mut on_chart = layout.auto_figures_of(main);
+    on_chart.enabled = false;
+    on_chart.opacity = 1.0;
+    on_chart.rows.remove(0);
+    for row in &mut on_chart.rows {
+        row.visible = !row.visible;
+    }
+    layout.set_auto_figures_of(main, on_chart.clone());
+    assert_eq!(Prefs::saved(&layout), shipped);
+
+    on_chart.rows[0].picks_coins = false;
+    layout.set_auto_figures_of(main, on_chart);
+    assert_eq!(
+        Prefs::saved(&layout).figures.rows,
+        shipped.figures.rows[1..]
+    );
 }

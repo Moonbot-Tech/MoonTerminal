@@ -3,8 +3,8 @@
 use moon_chart::auto_figures::events::EventSet;
 use moon_chart::auto_figures::scan::{MarketLine, ScanLine};
 use moon_chart::auto_figures::{Found, FoundShape};
-use moon_core::config::ChartTheme;
-use moon_core::config::auto_figures::{AutoFiguresCfg, CaptionShow, TfId};
+use moon_core::config::auto_figures::{CaptionShow, TfId};
+use moon_core::config::{ChartTheme, WindowLayout};
 
 use super::{NearLevel, dress, nearest};
 use crate::test_locale;
@@ -83,7 +83,7 @@ fn a_sloped_level_moves_with_the_clock() {
 #[test]
 fn the_nearest_line_stands_out() {
     let _locale = test_locale::force("en");
-    let mut cfg = AutoFiguresCfg::shipped_level_grid();
+    let mut cfg = WindowLayout::default().picking_figures();
     assert!(cfg.rows[0].caption.show == CaptionShow::OnHover);
     cfg.opacity = 0.4;
     let lines = [level(0, 105.0, Some(1.0)), level(0, 99.0, Some(1.0))];
@@ -106,7 +106,7 @@ fn the_nearest_line_stands_out() {
 /// rather than drawn in a neighbour's style.
 #[test]
 fn a_line_without_its_row_is_not_drawn() {
-    let cfg = AutoFiguresCfg::shipped_level_grid();
+    let cfg = WindowLayout::default().picking_figures();
     let gone = [level(7, 99.0, Some(1.0))];
     let dressed = dress(&gone, &cfg, &ChartTheme::default(), 10.0, None);
     assert!(dressed.figures.is_empty());

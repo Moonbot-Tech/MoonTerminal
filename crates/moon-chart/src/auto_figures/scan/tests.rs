@@ -673,7 +673,10 @@ fn bench_scan_is_stable_and_auto_is_m15() {
     scan_market(&auto_rows, &bars, &[], &[], now, None, None, &mut reused);
     assert_eq!(answer(&reused), answer(&fresh));
 
-    let shipped = ScanRow::from_rows(&AutoFiguresCfg::shipped().rows);
+    // Main's list also holds rows the chart does not draw — the ones the Levels tab picks coins by:
+    // the column's answers are the chart's rows alone.
+    let shipped = ScanRow::from_rows(&AutoFiguresCfg::default().rows);
+    assert_eq!(shipped, ScanRow::from_rows(&AutoFiguresCfg::shipped().rows));
     assert_eq!(shipped.len(), AutoFiguresCfg::shipped().rows.len());
     let r = scan(&shipped, &bars, now);
     assert_eq!(r.rows_scanned + r.rows_short, shipped.len() as u32);

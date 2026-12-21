@@ -17,7 +17,10 @@ use super::{
 
 /// Most rows one configuration keeps. Every visible row is a detector run, so an unbounded list —
 /// only reachable by hand-editing — is a per-candle cost nobody chose.
-pub const AF_ROWS_MAX: usize = 64;
+///
+/// The three over 64 are room for the Levels tab's rows: a list saved when 64 was the most is
+/// joined by all of them.
+pub const AF_ROWS_MAX: usize = 64 + 3;
 /// Longest row name kept, in characters; the same ceiling as a caption row's name.
 pub const AF_ROW_NAME_MAX: usize = crate::config::chart_labels::LABEL_ROW_NAME_MAX;
 /// Most lines a row keeps (per side when the side is `Both`). Past this a chart is a grid.

@@ -161,8 +161,10 @@ per-kind switch in the popup; without it a right-drag passes through them), a li
 Ctrl shows its card, its
 right-click menu pins it as a figure, hides it or opens its row; an eye in
 the chart's captions shows or hides the auto figures on that coin until the coin changes; on by default on Main, shipped
-switched off on the other kinds; the Screener scans every market with Main's rows on a button press
-and filters by the event found, and its Levels grid has a set of its own), liquidation count, news marks (gems by
+switched off on the other kinds; Main's list is one for the chart and the Screener, each row with two
+marks — on the chart, and the coins in the Screener's Levels tab picked by it —, and the same popup
+opens from both, with a switch and an opacity of each place's own; the Screener also scans every
+market with the rows of Main's chart on a button press and filters by the event found), liquidation count, news marks (gems by
 tags, Ctrl-hover card), own-trade markers, chart stacks/columns,
 detach into separate windows, chart screenshot to the clipboard (with the header baked in), favourite
 coins and a temporary coin ban (as in MB), coin search with tabs, where a coin is blacklisted
@@ -253,20 +255,22 @@ core's card shows a banner with Retry. The connection key of any connected core 
 from its card: the terminal makes the new key and keeps the old one until the core accepts it.
 
 **Other**: Screener (a window of tabs that reopens on the last one, a tab behind another following
-no data until it is shown; the gear beside the tabs holds the window's settings: the Levels
-grid's (below), and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
+no data until it is shown; the gear beside the tabs holds what concerns the whole window: whether
+the selection is remembered, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
 the cores of the clicked core's group. The Levels tab is a grid of mini charts of the coins
 nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
-figure in ATRs — or by turnover, or by the 24-hour or 1-hour range —, a coin once however many
+figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
+coin is there; with no such row, or picking switched off, the tab says so over the grid and orders by
+turnover — or by turnover, or by the 24-hour or 1-hour range —, a coin once however many
 exchanges list it, a chart keeping its cell while the coin still ranks close; timeframe Auto (each
 coin on the one its level is nearest on), 5m, 15m, 1h or 4h; the nearest level stands out, the cell's
 head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
 click opens the coin; candles come from the local cache and what the grid's window lacks from the
-exchange, once per coin and timeframe; 2x2 to 6x4 charts, fewer where the window has no room, turnover
-bars and the grid's own set of auto figures — levels with lone sharp spikes, trend lines, 24-hour
-high and low — in the gear. The Coins tab is the market table: deltas in Moonbot ranges,
+exchange, once per coin and timeframe; 2x2 to 6x4 charts, fewer where the window has no room. All of
+it is set in the tab's own row, turnover bars and the auto-figures button included; coins are picked
+as shipped by levels with lone sharp spikes, trend lines and the 24-hour high and low. The Coins tab is the market table: deltas in Moonbot ranges,
 the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each

@@ -12,8 +12,8 @@
 //! the overlay discard it, and only OK writes — through [`write_auto_figures`], the one door every
 //! auto-figure edit takes, which sanitizes and persists.
 //!
-//! Storage is per SET ([`AutoFigureSet`]: one per kind of tab, one for the Screener's grid), not per
-//! tab, so the editor needs no host: a set and a row index name the row completely. That is what
+//! Storage is per SET ([`AutoFigureSet`]: a kind of tab, or the Screener's Levels tab, which shares
+//! Main's rows), not per tab, so the editor needs no host: a set and a row index name the row completely. That is what
 //! lets the chart's own right-click menu open it as well ([`open_auto_figure_row_editor`]).
 
 use std::rc::Rc;
@@ -59,7 +59,7 @@ pub(crate) use preview::line_swatch;
 ///
 /// Args:
 ///     backend: Application state holding the layout.
-///     set: Whose rows are edited: a kind of chart, or the Screener's grid.
+///     set: What the rows are edited for: a kind of chart, or the Screener's Levels tab.
 ///     cx: Application context.
 ///     f: The edit.
 ///
@@ -73,7 +73,7 @@ pub(crate) fn write_auto_figures(
 ) -> bool {
     let set = set.into();
     backend.update(cx, |b, bcx| {
-        let mut cfg = b.layout.auto_figures_of(set).clone();
+        let mut cfg = b.layout.auto_figures_of(set);
         // Sanitized BEFORE the edit as well: an edit locates rows by comparing them with what the
         // popup or the editor read, and those always read a sanitized copy. Idempotent, so a
         // stored set that is already clean is unchanged by it.
@@ -193,7 +193,7 @@ fn reseed_inputs(
 ///
 /// Args:
 ///     backend: Application state holding the layout.
-///     set: Whose row is edited: a kind of chart, or the Screener's grid.
+///     set: What the row is edited for: a kind of chart, or the Screener's Levels tab.
 ///     row_ix: The row's index in that configuration.
 ///     window: The window the dialog opens over.
 ///     cx: Application context.
@@ -212,7 +212,7 @@ pub(crate) fn open_auto_figure_row_editor(
 ) -> bool {
     let set = set.into();
     let original = {
-        let mut cfg = backend.read(cx).layout.auto_figures_of(set).clone();
+        let mut cfg = backend.read(cx).layout.auto_figures_of(set);
         cfg.sanitize();
         cfg.rows.get(row_ix).cloned()
     };
@@ -266,7 +266,7 @@ pub(crate) fn open_new_auto_figure_row(
     cx: &mut App,
     on_dismiss: impl Fn(&mut App) + 'static,
 ) {
-    let row = AutoFigureRow::new(detector.default_params());
+    let row = set.added(AutoFigureRow::new(detector.default_params()));
     let title = t!("auto_figures.new_row", kind = t!(kind_key(detector))).to_string();
     let target = backend.clone();
     open_editor(

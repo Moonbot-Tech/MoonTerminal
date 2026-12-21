@@ -71,3 +71,19 @@ fn a_hidden_levels_page_drops_every_task() {
     }
     assert!(hide.contains("cell.rest()"));
 }
+
+/// Whatever the Levels page reads while drawing it repaints for, and `Backend` notifies for every
+/// order in the terminal. The auto-figures popup hangs in the page's row, so it is drawn from what
+/// the page holds: both answers it takes from `Backend` by default have to be the page's own.
+#[test]
+fn the_levels_page_draws_without_the_backend() {
+    let controls = code_only(&read_src("screener/level/controls.rs"));
+    assert!(!controls.contains("backend"));
+    let figures = code_only(&read_src("screener/level/figures.rs"));
+    for (answer, held) in [
+        ("fn figure_cfg(", "self.figures_popup"),
+        ("fn figure_theme(", "self.style.theme"),
+    ] {
+        assert!(braced_body(&figures, answer).contains(held), "{answer}");
+    }
+}

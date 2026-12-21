@@ -1762,12 +1762,10 @@ fn screener_tab_and_open_settings_round_trip_without_endangering_layout() {
 /// file, and loses only the field a hand edit broke.
 ///
 /// Breakage this pins: dropping `de_lenient` from the table or from one of its fields, after which
-/// `grid = 3` costs the trader his figure set, or every window position.
+/// `grid = 3` costs the trader the tab's other settings, or every window position.
 #[test]
 fn screener_levels_round_trip_and_lose_only_a_broken_field() {
-    use crate::config::auto_figures::{AutoFigureSet, AutoFiguresCfg};
-
-    let mut saved = WindowLayout {
+    let saved = WindowLayout {
         screener_levels: Some(Box::new(ScreenerLevels {
             exchange: Some("13:77".into()),
             timeframe: Some("60".into()),
@@ -1775,13 +1773,11 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
             min_volume: Some(5e6),
             grid: Some("4x3".into()),
             volume_bars: Some(false),
-            auto_figures: None,
+            figures: Some(false),
+            figures_opacity: Some(0.8),
         })),
         ..WindowLayout::default()
     };
-    let mut figures = AutoFiguresCfg::shipped_level_grid();
-    figures.rows.pop();
-    assert!(saved.set_auto_figures_of(AutoFigureSet::LevelGrid, figures));
     let encoded = toml::to_string(&saved).expect("the layout must serialize");
     let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
     assert_eq!(decoded.screener_levels, saved.screener_levels);

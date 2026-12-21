@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use moon_chart::auto_figures::rank::fill_cells;
+use moon_core::config::WindowLayout;
 use moon_core::config::auto_figures::{
     AutoFigureRow, AutoFiguresCfg, DetectorParams, RoundGrid, RoundLevelsParams, TfId, TfSource,
 };
@@ -217,7 +218,7 @@ fn no_figures_no_reads() {
 /// second, so taking the first for it makes each step of the opacity a scan of all exchanges.
 #[test]
 fn a_restyled_set_finds_the_same_lines() {
-    let shipped = AutoFiguresCfg::shipped_level_grid();
+    let shipped = WindowLayout::default().picking_figures();
     let rows = |cfg: &AutoFiguresCfg| TfRows::new(cfg, TfId::M15);
     let mut restyled = shipped.clone();
     restyled.opacity = 1.0;

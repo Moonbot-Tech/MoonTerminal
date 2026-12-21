@@ -517,6 +517,20 @@ fn realign(slots: &mut Vec<RowSlot>, map: &[Option<usize>]) {
         .collect();
 }
 
+/// Re-number `hidden` by `map` (from [`slot_map`]); the lines of a row that is gone or looks for
+/// something else are shown again.
+fn follow_rows(hidden: &mut Vec<LineKey>, map: &[Option<usize>]) {
+    hidden.retain_mut(
+        |key| match map.iter().position(|from| *from == Some(key.row_ix)) {
+            Some(to) => {
+                key.row_ix = to;
+                true
+            }
+            None => false,
+        },
+    );
+}
+
 impl ChartPanel {
     /// Evaluate every row key of every pane, start a job for the rows whose key moved, and keep
     /// the wake for the next candle close armed. Cheap and idempotent: called from every wake the
@@ -541,12 +555,13 @@ impl ChartPanel {
                 (false, None)
             }
         };
-        // Rows moved, came or went: every slot follows its row, and the hidden lines are dropped —
-        // they name rows by position, and they are a passing choice, not a setting.
+        // Rows moved, came or went: every slot follows its row, and so do the hidden lines, which
+        // name rows by position. Main's list is edited from the Screener as well, and a row added
+        // there must not bring back a line hidden here.
         if let Some(map) = moved {
             for pane in &mut self.auto_figures.panes {
                 realign(&mut pane.rows, &map);
-                pane.hidden.clear();
+                follow_rows(&mut pane.hidden, &map);
             }
         }
         let targets: Vec<(usize, (CoreId, String))> = (0..self.chart.pane_count())

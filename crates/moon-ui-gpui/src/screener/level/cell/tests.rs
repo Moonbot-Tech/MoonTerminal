@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use moon_core::config::ChartTheme;
-use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
+use moon_core::config::auto_figures::TfId;
+use moon_core::config::{ChartTheme, WindowLayout};
 use moon_core::feed::ExchangeId;
 use moon_core::market::ChartCandle;
 use moon_core::market::mini_bars::MarketRows;
@@ -36,7 +36,7 @@ fn shown(market: &str, tf: TfId) -> Shown {
 }
 
 fn rows(tf: TfId) -> Arc<TfRows> {
-    Arc::new(TfRows::new(&AutoFiguresCfg::shipped_level_grid(), tf))
+    Arc::new(TfRows::new(&WindowLayout::default().picking_figures(), tf))
 }
 
 /// `n` five-minute bars read at the end of the last one.
@@ -74,7 +74,7 @@ fn cell(cx: &mut VisualTestContext) -> (Entity<LevelCell>, Rc<RefCell<usize>>, O
     };
     let style = Rc::new(CellStyle {
         theme: ChartTheme::default(),
-        figures: AutoFiguresCfg::shipped_level_grid(),
+        figures: WindowLayout::default().picking_figures(),
         volume_bars: true,
         logos_ready: false,
         locale: "en".into(),
