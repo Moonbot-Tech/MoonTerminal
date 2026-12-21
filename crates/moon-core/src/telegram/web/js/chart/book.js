@@ -11,7 +11,7 @@ import { relaxLabels } from "./marks.js";
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const bookMethods = {
-    // The book column's width for a canvas `w` px wide, or 0 while the chart has no book.
+    // The depth column and its hit zone disappear together when the book goes away.
     bookWidthFor: function (w) {
         if (!this.book) return 0;
         return Math.round(Math.min(w * BOOK_W_CAP, Math.max(BOOK_W_MIN, Math.min(BOOK_W_MAX, w * BOOK_W_SHARE))));
@@ -117,7 +117,11 @@ export const bookMethods = {
             if (tag.edge) drawn.edgeMarks.push({ kind: tag.level.kind, price: tag.price, edge: tag.edge, y: tag.y });
         }
         g.font = "600 " + font.micro + " " + ui;
-        relaxLabels(labs, labelH + 1, 1, Math.max(1 + labs.length * (labelH + 1), plotH - 1));
+        // Move only captions, keeping the lines, price tags and hit zones on their price rows.
+        var space = labs.length * (labelH + 1);
+        var bottom = Math.max(1 + space, plotH - 1 - Math.max(0, (this.captionBottom || 0) - this.volH - 18));
+        var start = Math.min(bottom - space, Math.max(1, (this.captionTop || 0) + 1));
+        relaxLabels(labs, labelH + 1, start, bottom);
         g.textAlign = "left";
         g.textBaseline = "middle";
         for (i = 0; i < labs.length; i++) {

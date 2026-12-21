@@ -13,9 +13,11 @@ use moon_core::session::{CoreId, CoreStore};
 use moon_core::util::now_unix_ms_i64;
 use moon_core::venue::CoreVenue;
 
+use super::alignment::Band;
 use super::columns::{
     self, ChartMarket, ColumnSpec, CoreFacts, Exclusion, Listing, PanelState, VenueKey,
 };
+use super::depth::Depth;
 use super::grid::{self, BookLevel, GridRow};
 use super::lifecycle::{Candidate, OrderStatus};
 use crate::Backend;
@@ -316,6 +318,7 @@ impl Catalog {
         BooksViewModel {
             state,
             pair: self.label.pair(),
+            depth_theme: None,
             size: b.prospective_order_usd(chart.core),
             instrument: Some(instrument),
             grid: None,
@@ -424,6 +427,7 @@ pub(super) fn select_columns(
                 selected: selected.clone(),
                 cores: spec.cores.clone(),
                 rows: Vec::new(),
+                depth: Depth::default(),
                 binding: None,
                 revision: None,
                 book_rev: None,
@@ -439,6 +443,8 @@ pub(super) fn select_columns(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Grid {
     pub(super) tick: f64,
+    pub(super) band: Option<Band>,
+    pub(super) step: i64,
     center: i64,
     half_rows: i64,
 }
@@ -456,16 +462,47 @@ impl Grid {
             .filter(|(key, _)| key == instrument)
             .map(|(_, grid)| *grid);
         let tick = tick.or_else(|| old.map(|grid| grid.tick))?;
-        let center = old.filter(|grid| grid.tick == tick).map(|grid| grid.center);
+        let center = old
+            .filter(|grid| grid.tick == tick && grid.band.is_none())
+            .map(|grid| grid.center);
         let now = mid
             .map(|price| (price / tick).round())
             .filter(|value| (1.0..i64::MAX as f64).contains(value))
             .map(|value| value as i64);
         Some(Self {
             tick,
+            band: None,
+            step: 1,
             center: grid::anchor(now.or(center)?, half_rows * 2 + 1, center),
             half_rows,
         })
+    }
+
+    /// Keep the number of display rows bounded by the plot height at every zoom.
+    fn aligned(band: Band, tick: f64) -> Option<Self> {
+        let step = i64::from(moon_chart::ladder::row_step(
+            tick,
+            band.axis.price_to_px,
+            band.min_row_px,
+        )?);
+        let unit = tick * step as f64;
+        let (lo, hi) = band.range();
+        let center = (f64::midpoint(lo, hi) / unit).round();
+        if !(hi > 0. && hi / tick < 9e15 && center.is_finite()) {
+            return None;
+        }
+        Some(Self {
+            tick,
+            step,
+            band: Some(band),
+            center: center as i64,
+            half_rows: ((hi - lo) / (2. * unit)).ceil() as i64 + 1,
+        })
+    }
+
+    /// Display rows are buckets, but all feedback and orders retain native chart ticks.
+    pub(super) fn unit(self) -> f64 {
+        self.tick * self.step as f64
     }
 
     /// Keep a full window even for instruments only a few ticks above zero.
@@ -529,13 +566,23 @@ fn chart_grid(
     columns: &[BookColumn],
     previous: Option<&(Instrument, Grid)>,
     half_rows: i64,
+    band: Option<Band>,
 ) -> Option<Grid> {
     let core = instrument.chart.core;
     let market = &instrument.market;
     if !connected(feed.store, core) {
+        if let Some((key, old)) = previous
+            && key == instrument
+            && let Some(band) = band
+        {
+            return Grid::aligned(band, old.tick);
+        }
         return Grid::resolve(instrument, previous, None, None, half_rows);
     }
     let tick = (feed.price_tick)(feed.source, core, market);
+    if let Some(grid) = band.and_then(|band| Grid::aligned(band, tick?)) {
+        return Some(grid);
+    }
     let mut frozen = None;
     let mut range: Option<(f64, f64)> = None;
     for column in columns {
@@ -596,6 +643,25 @@ pub(super) struct RowBinding {
 }
 
 impl RowBinding {
+    /// Depth has continuous walls. Snap the exact pointer to the chart tick, never to
+    /// the more widely spaced labels on its shared price rail.
+    pub(super) fn at_y(target: &Rc<OrderTarget>, band: Band, y: f32) -> Option<Self> {
+        let y = y * band.scale;
+        if !(band.axis.top..band.axis.bottom).contains(&y) {
+            return None;
+        }
+        let ticks = (band.axis.price_at(y) / target.grid_tick).round() as i64;
+        let accepts =
+            |short| grid::passive_price(ticks, target.grid_tick, target.col_tick, short).is_some();
+        let (buy, sell) = (accepts(false), accepts(true));
+        (buy || sell).then(|| Self {
+            target: target.clone(),
+            price_ticks: ticks,
+            buy,
+            sell,
+        })
+    }
+
     /// A changed destination or tick must never reinterpret a press on a previous render.
     fn checked_target(&self, current: Option<&OrderTarget>, short: bool) -> Option<&OrderTarget> {
         let allowed = if short { self.sell } else { self.buy };
@@ -645,6 +711,7 @@ pub(super) struct BookColumn {
     pub(super) selected: CoreFacts,
     pub(super) cores: Vec<CoreId>,
     pub(super) rows: Vec<GridRow>,
+    pub(super) depth: Depth,
     pub(super) feedback: Feedback,
     /// The highlighted entry is a price on this grid, never an index into a scrolling book.
     pub(super) confirmed_row: Option<i64>,
@@ -655,6 +722,14 @@ pub(super) struct BookColumn {
 }
 
 impl BookColumn {
+    /// Depth binds the column now and checks tick eligibility at the pointer later.
+    pub(super) fn depth_binding(&self) -> Option<Rc<OrderTarget>> {
+        if self.offline() || self.feedback.locked() {
+            return None;
+        }
+        self.binding.clone()
+    }
+
     /// A ready consumer can still be displaying a frozen provider book.
     pub(super) fn offline(&self) -> bool {
         !self.selected.connected || self.stale
@@ -758,18 +833,31 @@ impl BookColumn {
         }
         self.revision = revision;
         self.rows.clear();
+        self.depth = Depth::default();
         self.stale = false;
         let (Some(grid), Some(tick), Some(revision)) =
             (grid, (feed.price_tick)(source, core, &market), revision)
         else {
             return;
         };
-        let Some((book_rev, at_ms, levels)) = read_levels(source, core, &market, grid, tick) else {
+        let Some((book_rev, at_ms, levels)) =
+            read_levels(source, core, &market, grid, tick, &mut self.depth)
+        else {
             return;
         };
         let rate = source.quote_usd_rate(core, &market);
+        let mut rows = grid::align(&levels, tick, grid.unit(), grid.rows(), rate);
+        for row in &mut rows {
+            row.price_ticks *= grid.step;
+            if grid.step != 1 {
+                // Aggregation may span a coarse venue's tick. Only a price that
+                // is valid on the original exchange grid can authorize a click.
+                row.buy = grid::passive_price(row.price_ticks, grid.tick, tick, false).is_some();
+                row.sell = grid::passive_price(row.price_ticks, grid.tick, tick, true).is_some();
+            }
+        }
         self.install_depth(
-            grid::align(&levels, tick, grid.tick, grid.rows(), rate),
+            rows,
             book_rev,
             at_ms,
             feed.now,
@@ -785,14 +873,16 @@ fn read_levels(
     market: &str,
     grid: Grid,
     tick: f64,
+    depth: &mut Depth,
 ) -> Option<(u64, i64, Vec<BookLevel>)> {
     let rows = grid.rows();
-    let margin = tick.max(grid.tick);
-    let lo = (*rows.start() as f64 * grid.tick - margin) as f32;
-    let hi = (*rows.end() as f64 * grid.tick + margin) as f32;
+    let margin = tick.max(grid.unit());
+    let lo = (*rows.start() as f64 * grid.unit() - margin) as f32;
+    let hi = (*rows.end() as f64 * grid.unit() + margin) as f32;
     let (rev, at_ms, points) = source.with_timed_orderbook_view(core, market, |view| {
         let (book, rev, at_ms) = view?;
-        book.best_bid_ask()?;
+        let edges = book.best_bid_ask()?;
+        depth.sample(book, edges, grid);
         let mut points = Vec::new();
         book.collect_visible_depth(lo, hi, &mut points);
         Some((rev, at_ms, points))
@@ -811,6 +901,7 @@ fn read_levels(
 /// A render never reads the backend or takes the source lock.
 #[derive(Default)]
 pub(super) struct BooksViewModel {
+    pub(super) depth_theme: Option<moon_core::config::ChartTheme>,
     pub(super) state: PanelState,
     pub(super) pair: String,
     pub(super) size: Option<f64>,
@@ -820,6 +911,15 @@ pub(super) struct BooksViewModel {
 }
 
 impl BooksViewModel {
+    /// Only depth uses the chart's wall palette. Ladder remains the legacy default.
+    pub(super) fn apply_kind(
+        &mut self,
+        kind: moon_core::config::BookKind,
+        theme: &moon_core::config::ChartTheme,
+    ) {
+        self.depth_theme = (kind == moon_core::config::BookKind::Bars).then(|| theme.clone());
+    }
+
     /// Keep a disconnected venue's last verified key while the source elects a provider again.
     /// A reconnected core must supply a fresh listing before it becomes clickable.
     pub(super) fn retain_offline(&mut self, previous: &Self) {
@@ -850,6 +950,7 @@ impl BooksViewModel {
                 .find(|old| column.same_book(old))
             {
                 column.rows = std::mem::take(&mut old.rows);
+                column.depth = std::mem::take(&mut old.depth);
                 column.book_rev = old.book_rev;
                 column.stale = old.stale;
                 if old.selected.connected {
@@ -888,8 +989,12 @@ impl BooksViewModel {
             &self.columns,
             previous,
             previous?.1.half_rows,
+            previous?.1.band,
         )?;
-        if !grid.rows().contains(&press.price_ticks) {
+        if !grid
+            .rows()
+            .contains(&press.price_ticks.div_euclid(grid.step))
+        {
             return None;
         }
         let tick = source.price_tick(core, market)?;
@@ -905,6 +1010,7 @@ impl BooksViewModel {
         last_grid: &mut Option<(Instrument, Grid)>,
         half_rows: i64,
         dirty: bool,
+        band: Option<Band>,
     ) {
         let Some(instrument) = self.instrument.as_ref() else {
             *last_grid = None;
@@ -917,6 +1023,7 @@ impl BooksViewModel {
             &self.columns,
             last_grid.as_ref(),
             half_rows,
+            band,
         );
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {

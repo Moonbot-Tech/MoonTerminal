@@ -3,7 +3,7 @@
 //
 // Owns: the settings draft, its save state and the open category.
 // Exports: SETTINGS_TAB, settingsCategoryOpen, leaveSettingsCategory, loadChartPrefs,
-//   loadDetectsPrefFromCloud, syncScaleChoices.
+//   loadDetectsPrefFromCloud, syncScaleChoices, settingsNavigate.
 // Must not: let a read replace a draft: SETTINGS_TAB.holdReads keeps it.
 
 import { api } from "../core/api.js";
@@ -181,7 +181,7 @@ function settingsNotifySummary() {
 }
 
 /** Open a registry category or return to the list without discarding unsaved edits. */
-function settingsNavigate(id) {
+export function settingsNavigate(id) {
     settingsCategoryId = id;
     hapticSelection();
     settingsRender();

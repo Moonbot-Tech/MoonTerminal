@@ -1,5 +1,8 @@
 //! Mode-scoped workspace catalogue, native file dialogs and reversible picker actions.
 
+mod catalogue;
+pub(super) use catalogue::catalogue;
+
 use crate::{
     Backend, design,
     presets::builtin,
@@ -16,10 +19,7 @@ use moon_core::config::{
         PresetTopology, mode_default, user,
     },
 };
-use moon_ui::{
-    MoonButton, MoonButtonVariant, MoonInput, MoonInputState, MoonPalette, h_flex, rgba_from,
-    v_flex,
-};
+use moon_ui::{MoonInputState, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 use std::{rc::Rc, time::Duration};
 
@@ -105,6 +105,22 @@ pub(in crate::shell) struct Picker {
 }
 
 impl Picker {
+    /// Standing guards take precedence over a previous gesture and disappear as soon as it clears.
+    pub(super) fn problem(&self, writable: bool, order_edit: bool) -> Option<Problem> {
+        if !writable {
+            Some(Problem::Unavailable(PresetRefusal::ReadOnly))
+        } else if order_edit {
+            Some(Problem::Unavailable(PresetRefusal::OrderEdit))
+        } else {
+            self.error.filter(|error| {
+                !matches!(
+                    error,
+                    Problem::Unavailable(PresetRefusal::OrderEdit | PresetRefusal::ReadOnly)
+                )
+            })
+        }
+    }
+
     /// A miss requires a new live snapshot before exposing the edited marker and Reset.
     fn rows_for(&self, key: RowKey) -> Option<&[Row]> {
         self.cached
@@ -164,6 +180,11 @@ pub(super) struct Row {
     pub own: bool,
 }
 
+/// The upgrade snapshot is personal even though, like the built-ins, it cannot be deleted.
+fn builtin_count(list: &[Row]) -> usize {
+    list.partition_point(|row| !row.own && !matches!(row.id.0.as_str(), MINE_AUTO | MINE_MANUAL))
+}
+
 /// Display the current mode's built-ins, optional upgrade snapshot and local definitions.
 pub(super) fn rows(
     state: &PresetState,
@@ -211,7 +232,7 @@ pub(super) fn rows(
         append(
             &personal,
             t!("presets.name.mine").to_string(),
-            t!("presets.description.mine").to_string(),
+            t!("presets.migrated").to_string(),
             false,
         );
     }
@@ -223,10 +244,13 @@ pub(super) fn rows(
         };
         append(&p.id, label(&p.name), description.to_string(), true);
     }
+    let start = builtin_count(&list);
+    list[start..].sort_by_cached_key(|row| row.name.to_lowercase());
     list
 }
 
 /// A single dispatch point keeps click and keyboard activation identical.
+#[derive(Clone)]
 pub(super) enum Action {
     Select(PresetId),
     Delete(PresetId),
@@ -236,317 +260,10 @@ pub(super) enum Action {
     Cancel,
     Import,
     Export,
+    Tour,
 }
 
 type Dispatch = Rc<dyn Fn(Action, &mut Window, &mut App)>;
-
-/// Soft actions share the mockup's padding and radius with the primary save button.
-fn button(
-    id: &'static str,
-    text: String,
-    action: fn() -> Action,
-    dispatch: &Dispatch,
-    blocked: bool,
-) -> AnyElement {
-    let send = dispatch.clone();
-    div()
-        .flex_none()
-        .debug_selector(move || id.into())
-        .child(
-            MoonButton::new(id)
-                .disabled(blocked)
-                .label(text)
-                .variant(if id == "preset-save" {
-                    MoonButtonVariant::Solid
-                } else {
-                    MoonButtonVariant::Soft
-                })
-                .rounded(5.)
-                .padding_x(12.)
-                .on_click(move |_, window, cx| send(action(), window, cx))
-                .render(),
-        )
-        .into_any_element()
-}
-
-/// Share the exact list, inline editor and action geometry with the GPUI layout probe.
-pub(super) fn catalogue(
-    list: &[Row],
-    editor: Option<&Entity<MoonInputState>>,
-    error: Option<Problem>,
-    dispatch: Dispatch,
-    width: f32,
-    p: MoonPalette,
-    cx: &App,
-) -> AnyElement {
-    let blocked = matches!(error, Some(Problem::Unavailable(PresetRefusal::OrderEdit)));
-    let stacked = width < design::font_w(cx, 360.);
-    let mut group = v_flex()
-        .when(blocked, |g| g.opacity(0.55))
-        .flex_none()
-        .w_full()
-        .border_1()
-        .border_color(rgb(p.border))
-        .rounded(design::ui_px(cx, 6.))
-        .overflow_hidden();
-    for (index, row) in list.iter().enumerate() {
-        let select = dispatch.clone();
-        let key_select = dispatch.clone();
-        let id = row.id.clone();
-        let key_id = id.clone();
-        let delete_id = id.clone();
-        let delete = dispatch.clone();
-        let color = if row.active { p.accent } else { p.text_muted };
-        let dot = div()
-            .flex_none()
-            .size(design::ui_px(cx, 12.))
-            .rounded_full()
-            .border_1()
-            .border_color(rgb(color))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(row.active, |dot| {
-                dot.child(
-                    div()
-                        .size(design::ui_px(cx, 6.))
-                        .rounded_full()
-                        .bg(rgb(p.accent)),
-                )
-            });
-        let entry = h_flex()
-            .w_full()
-            .flex_none()
-            .items_center()
-            .gap(design::ui_px(cx, 10.))
-            .debug_selector(move || format!("preset-row-{index}"))
-            .px(design::ui_px(cx, 10.))
-            .py(design::ui_px(cx, 6.))
-            .when(index > 0, |el| el.border_t_1().border_color(rgb(p.border)))
-            .when(row.active, |el| el.bg(rgba_from(p.accent, 0.12)))
-            .child(
-                h_flex()
-                    .id(("preset-select", index))
-                    .tab_index(0)
-                    .when(!blocked, |el| el.cursor_pointer())
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(design::ui_px(cx, 10.))
-                    .text_size(design::t_body_lg(cx))
-                    .hover(|s| s.text_color(rgb(p.accent)))
-                    .focus(|s| s.text_color(rgb(p.accent)))
-                    .tooltip(crate::panels::common::text_tooltip(format!(
-                        "{} — {}",
-                        row.name, row.description
-                    )))
-                    .on_click(move |_, window, cx| select(Action::Select(id.clone()), window, cx))
-                    .on_key_down(move |e, window, cx| {
-                        if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                            cx.stop_propagation();
-                            key_select(Action::Select(key_id.clone()), window, cx)
-                        }
-                    })
-                    .child(dot)
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .when(stacked, |el| el.flex_col().items_start())
-                            .when(!stacked, |el| el.items_center().gap(design::ui_px(cx, 10.)))
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("preset-name-{index}"))
-                                    .when(stacked, |el| el.w_full())
-                                    .when(!stacked, |el| el.w(relative(0.28)))
-                                    .min_w_0()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("preset-description-{index}"))
-                                    .when(stacked, |el| el.w_full())
-                                    .when(!stacked, |el| el.flex_1())
-                                    .min_w_0()
-                                    .text_color(rgb(p.text_muted))
-                                    .child(row.description.clone()),
-                            )
-                            .when(!stacked || row.edited, |el| {
-                                el.child(
-                                    div()
-                                        .when(!stacked, |el| {
-                                            el.w(design::font_w_px(cx, 78.)).text_right()
-                                        })
-                                        .text_color(rgb(p.text_muted))
-                                        .when(row.edited, |el| {
-                                            el.child(t!("presets.edited").to_string())
-                                        }),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .size(design::ui_px(cx, 20.))
-                    .when(row.own, |el| {
-                        el.child(
-                            MoonButton::new(("preset-delete", index))
-                                .disabled(blocked)
-                                .icon("icons/close.svg")
-                                .ghost()
-                                .xsmall()
-                                .tooltip(t!("presets.delete").to_string())
-                                .on_click(move |_, window, cx| {
-                                    delete(Action::Delete(delete_id.clone()), window, cx)
-                                })
-                                .render(),
-                        )
-                    }),
-            );
-        group = group.child(entry);
-    }
-    if let Some(editor) = editor {
-        group = group.child(
-            h_flex()
-                .flex_wrap()
-                .w_full()
-                .items_center()
-                .gap(design::ui_px(cx, 6.))
-                .border_t_1()
-                .border_color(rgb(p.border))
-                .px(design::ui_px(cx, 10.))
-                .py(design::ui_px(cx, 6.))
-                .child(
-                    div()
-                        .when(width < 350., |el| el.w_full().flex_none())
-                        .when(width >= 350., |el| el.flex_1())
-                        .min_w_0()
-                        .rounded(design::ui_px(cx, 5.))
-                        .border_1()
-                        .border_color(rgb(p.accent))
-                        .child(
-                            MoonInput::new("preset-name")
-                                .state(editor)
-                                .placeholder(t!("presets.placeholder").to_string())
-                                .size(design::INPUT_SIZE),
-                        ),
-                )
-                .child(button(
-                    "preset-save",
-                    t!("presets.save").to_string(),
-                    || Action::Save,
-                    &dispatch,
-                    blocked,
-                ))
-                .child(button(
-                    "preset-cancel",
-                    t!("presets.cancel").to_string(),
-                    || Action::Cancel,
-                    &dispatch,
-                    false,
-                )),
-        );
-    }
-    let mut actions = h_flex()
-        .flex_none()
-        .w_full()
-        .justify_end()
-        .flex_wrap()
-        .gap(design::ui_px(cx, 6.))
-        .child(button(
-            "preset-import",
-            t!("presets.import").to_string(),
-            || Action::Import,
-            &dispatch,
-            false,
-        ))
-        .child(button(
-            "preset-export",
-            t!("presets.export").to_string(),
-            || Action::Export,
-            &dispatch,
-            blocked,
-        ));
-    if let Some(current) = list.iter().find(|r| r.active && r.edited) {
-        let id = current.id.clone();
-        let send = dispatch.clone();
-        let caption = t!("presets.reset", name = current.name.clone()).to_string();
-        let (fitted, _) = design::fit_text(
-            &caption,
-            (width - design::ui_value(cx, 42.)).max(0.),
-            |text| design::ui_text_width(cx, text, design::BODY_TEXT, 600., false),
-        );
-        actions = actions.child(
-            div()
-                .flex_none()
-                .debug_selector(|| "preset-reset".into())
-                .child(
-                    MoonButton::new("preset-reset")
-                        .label(fitted)
-                        .disabled(blocked)
-                        .variant(MoonButtonVariant::Soft)
-                        .rounded(5.)
-                        .padding_x(12.)
-                        .tooltip(caption)
-                        .on_click(move |_, w, c| send(Action::Reset(id.clone()), w, c))
-                        .render(),
-                ),
-        );
-    }
-    actions = actions.child(button(
-        "preset-save-as",
-        t!("presets.save_as").to_string(),
-        || Action::SaveAs,
-        &dispatch,
-        blocked,
-    ));
-    v_flex()
-        .w_full()
-        .flex_none()
-        .gap(design::ui_px(cx, 8.))
-        .font_family(design::ui_font())
-        .text_color(rgb(p.text))
-        .child(group)
-        .when_some(error, |el, error| {
-            let (title, details) = error.message();
-            el.child(
-                h_flex()
-                    .items_start()
-                    .gap(design::ui_px(cx, 8.))
-                    .w_full()
-                    .flex_none()
-                    .border_1()
-                    .border_color(rgb(p.red))
-                    .rounded(design::ui_px(cx, 6.))
-                    .bg(rgba_from(p.red, 0.12))
-                    .px(design::ui_px(cx, 10.))
-                    .py(design::ui_px(cx, 6.))
-                    .child(
-                        svg()
-                            .path("icons/triangle-alert.svg")
-                            .size(design::ui_px(cx, 14.))
-                            .text_color(rgb(p.red)),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(p.red))
-                                    .child(title),
-                            )
-                            .child(div().truncate().child(details)),
-                    ),
-            )
-        })
-        .child(actions)
-        .into_any_element()
-}
 
 /// Show unsupported panels and chart kinds in one notice without applying an imported file.
 fn skipped(preset: &Preset) -> Vec<String> {
@@ -632,13 +349,8 @@ impl Shell {
             catalogue(
                 list,
                 self.picker.editor.as_ref(),
-                if blocked {
-                    Some(Problem::Unavailable(PresetRefusal::OrderEdit))
-                } else {
-                    self.picker.error.filter(|error| {
-                        !matches!(error, Problem::Unavailable(PresetRefusal::OrderEdit))
-                    })
-                },
+                self.picker
+                    .problem(self.backend.read(cx).presets_writable, blocked),
                 send,
                 super::popup_width(window.viewport_size().width.into(), cx) - 26.,
                 p,
@@ -651,11 +363,16 @@ impl Shell {
     /// Recheck live ownership and order guards before dispatching a validated action.
     fn preset_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let b = self.backend.read(cx);
-        if !b.presets_writable
-            || !b.persist_allowed
-            || b.workspace_mode(&self.group) != self.applied_workspace_mode
+        if !matches!(action, Action::Cancel | Action::Tour)
+            && (!b.presets_writable
+                || !b.persist_allowed
+                || b.workspace_mode(&self.group) != self.applied_workspace_mode)
         {
-            self.picker.error = Some(Problem::Write);
+            self.picker.error = Some(if !b.presets_writable {
+                Problem::Unavailable(PresetRefusal::ReadOnly)
+            } else {
+                Problem::Write
+            });
             cx.notify();
             return;
         }
@@ -663,7 +380,9 @@ impl Shell {
         let active = b.presets.active(&self.group, mode);
         let name = active_name(b, &self.group);
         self.picker.error = None;
-        if !matches!(action, Action::Cancel | Action::Import) && self.preset_blocked(mode, cx) {
+        if !matches!(action, Action::Cancel | Action::Tour | Action::Import)
+            && self.preset_blocked(mode, cx)
+        {
             self.picker.error = Some(Problem::Unavailable(PresetRefusal::OrderEdit));
             self.picker.invalidate();
             cx.notify();
@@ -681,6 +400,10 @@ impl Shell {
                 self.picker.editor = Some(editor);
             }
             Action::Cancel => self.picker.close_editor(),
+            Action::Tour => {
+                self.set_lite_settings_open(false, window, cx);
+                crate::tour::start(&self.backend, window, cx);
+            }
             Action::Save => {
                 let Some(input) = &self.picker.editor else {
                     return;

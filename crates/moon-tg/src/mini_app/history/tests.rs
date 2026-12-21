@@ -8,19 +8,58 @@ fn bar(t: i64) -> [f64; 6] {
     [t as f64, 1.0, 1.0, 1.0, 1.0, 5.0]
 }
 
+/// Minute-history fixtures use a fixed start so the moving quarter-hour end is tested alone.
+fn fixed_start(now: i64) -> HistoryWindow {
+    HistoryWindow {
+        from: FROM,
+        ..history_window(now, None)
+    }
+}
+
+/// A day page must meet its successor exactly, including the last millisecond before it.
+#[test]
+fn older_pages_are_aligned_exclusive_and_keep_real_time_retention() {
+    for (tf, width, count) in [
+        (CoinTfDto::M1, 60_000, 1440),
+        (CoinTfDto::M5, 300_000, 288),
+        (CoinTfDto::M15, 900_000, 96),
+    ] {
+        let page = history_window(NOW, Some((tf, FROM + 123)));
+        assert_eq!((page.from, page.end), (FROM - 86_400_000, FROM - 1));
+        assert_eq!(page.width, width);
+        assert_eq!((page.end - page.from + 1) / page.width, count);
+        let fill = missing_head(&[], page, 0).expect("empty page");
+        assert_eq!(fill.to_ms, FROM);
+        assert_eq!(
+            history_window(NOW, Some((tf, page.from))).end + 1,
+            page.from
+        );
+        let venue = FakeVenue::default();
+        let old = history_window(NOW, Some((tf, FROM - 40 * 86_400_000)));
+        let answer = compose(Some(&venue), Vec::new, old);
+        assert_eq!(answer.now_ms, NOW);
+        assert!(answer.exhausted);
+        assert!(!compose(None, Vec::new, page).exhausted);
+        assert!(venue.asked.borrow().is_empty());
+    }
+}
+
 /// Breakage: dropping the head check asks the venue again for a window the host already holds,
 /// every minute the chart is open.
 #[test]
 fn a_series_from_the_window_start_asks_nothing() {
     let candles = [bar(FROM), bar(FROM + HISTORY_TF_MS)];
-    assert_eq!(missing_head(&candles, FROM, NOW), None);
+    assert_eq!(
+        missing_head(&candles, history_window(NOW, None), FROM),
+        None
+    );
 }
 
 /// Breakage: asking up to `now` instead of the forming minute's open asks for a bar that is not
 /// history yet, which the venue answers with a partial candle the cache then keeps.
 #[test]
 fn an_empty_series_asks_every_closed_minute_of_the_window() {
-    let window = missing_head(&[], FROM, NOW).expect("the whole window is missing");
+    let window = missing_head(&[], fixed_start(NOW), FROM).expect("the whole window is missing");
     assert_eq!(window.kind_min, 1);
     assert_eq!(window.from_ms, FROM);
     assert_eq!(window.to_ms, FROM + 120 * HISTORY_TF_MS);
@@ -33,14 +72,15 @@ fn an_empty_series_asks_every_closed_minute_of_the_window() {
 fn an_empty_series_holds_its_window_end_for_a_quarter_hour() {
     for later in [0, 7, 14] {
         let now = NOW + later * HISTORY_TF_MS;
-        let window = missing_head(&[], FROM, now).expect("the whole window is missing");
+        let window =
+            missing_head(&[], fixed_start(now), FROM).expect("the whole window is missing");
         assert_eq!(
             window.to_ms,
             FROM + 120 * HISTORY_TF_MS,
             "{later} min later"
         );
     }
-    let next = missing_head(&[], FROM, NOW + 15 * HISTORY_TF_MS).expect("missing");
+    let next = missing_head(&[], fixed_start(NOW + 15 * HISTORY_TF_MS), FROM).expect("missing");
     assert_eq!(next.to_ms, FROM + 135 * HISTORY_TF_MS);
 }
 
@@ -49,8 +89,12 @@ fn an_empty_series_holds_its_window_end_for_a_quarter_hour() {
 #[test]
 fn a_late_series_asks_only_the_minutes_before_its_first_candle() {
     let first = FROM + 90 * HISTORY_TF_MS;
-    let window = missing_head(&[bar(first), bar(first + HISTORY_TF_MS)], FROM, NOW)
-        .expect("the head is missing");
+    let window = missing_head(
+        &[bar(first), bar(first + HISTORY_TF_MS)],
+        fixed_start(NOW),
+        FROM,
+    )
+    .expect("the head is missing");
     assert_eq!((window.from_ms, window.to_ms), (FROM, first));
 }
 
@@ -59,7 +103,10 @@ fn a_late_series_asks_only_the_minutes_before_its_first_candle() {
 #[test]
 fn a_quiet_minute_inside_the_series_is_not_asked_for() {
     let candles = [bar(FROM), bar(FROM + 5 * HISTORY_TF_MS)];
-    assert_eq!(missing_head(&candles, FROM, NOW), None);
+    assert_eq!(
+        missing_head(&candles, history_window(NOW, None), FROM),
+        None
+    );
 }
 
 /// Breakage: only the forming minute held (a pair whose tape just began) must still ask for the
@@ -67,7 +114,8 @@ fn a_quiet_minute_inside_the_series_is_not_asked_for() {
 #[test]
 fn only_the_forming_minute_asks_the_closed_ones_before_it() {
     let forming = NOW.div_euclid(HISTORY_TF_MS) * HISTORY_TF_MS;
-    let window = missing_head(&[bar(forming)], FROM, NOW).expect("the head is missing");
+    let window =
+        missing_head(&[bar(forming)], fixed_start(NOW), FROM).expect("the head is missing");
     assert_eq!((window.from_ms, window.to_ms), (FROM, forming));
 }
 
@@ -115,15 +163,14 @@ fn a_fresh_pair_asks_the_venue_once_and_never_again_once_filled() {
         ..FakeVenue::default()
     };
     let (from, _) = coin_candle_window(CoinTfDto::M1, NOW);
-    let first = compose(Some(&venue), Vec::new, from, NOW);
+    let first = compose(Some(&venue), Vec::new, history_window(NOW, None));
     assert!(first.pending, "the page must ask again shortly");
     assert_eq!(venue.asked.borrow().len(), 1);
     assert_eq!(venue.asked.borrow()[0].from_ms, from);
     venue.busy.set(false);
     for minute in 0..30 {
         let now = NOW + minute * HISTORY_TF_MS;
-        let (from, _) = coin_candle_window(CoinTfDto::M1, now);
-        let answer = compose(Some(&venue), || landed(now), from, now);
+        let answer = compose(Some(&venue), || landed(now), history_window(now, None));
         assert_eq!(answer.candles.len(), 120);
         assert!(!answer.pending);
     }
@@ -140,9 +187,8 @@ fn a_fresh_pair_asks_the_venue_once_and_never_again_once_filled() {
 fn nothing_is_asked_while_a_window_is_in_flight() {
     let venue = FakeVenue::default();
     venue.busy.set(true);
-    let (from, _) = coin_candle_window(CoinTfDto::M1, NOW);
     for _ in 0..100 {
-        let answer = compose(Some(&venue), Vec::new, from, NOW);
+        let answer = compose(Some(&venue), Vec::new, history_window(NOW, None));
         assert!(answer.pending);
     }
     assert!(venue.asked.borrow().is_empty());
@@ -154,15 +200,13 @@ fn nothing_is_asked_while_a_window_is_in_flight() {
 fn a_fill_landing_during_the_read_still_answers_pending() {
     let venue = FakeVenue::default();
     venue.busy.set(true);
-    let (from, _) = coin_candle_window(CoinTfDto::M1, NOW);
     let answer = compose(
         Some(&venue),
         || {
             venue.busy.set(false);
             Vec::new()
         },
-        from,
-        NOW,
+        history_window(NOW, None),
     );
     assert!(answer.pending);
 }
@@ -175,8 +219,7 @@ fn a_full_disk_asks_nothing() {
         full: true,
         ..FakeVenue::default()
     };
-    let (from, _) = coin_candle_window(CoinTfDto::M1, NOW);
-    let answer = compose(Some(&venue), Vec::new, from, NOW);
+    let answer = compose(Some(&venue), Vec::new, history_window(NOW, None));
     assert!(!answer.pending);
     assert!(venue.asked.borrow().is_empty());
 }
@@ -184,8 +227,7 @@ fn a_full_disk_asks_nothing() {
 /// Breakage: a host with no candle cache at all must still answer the prints it holds.
 #[test]
 fn without_a_cache_the_held_prints_still_answer() {
-    let (from, _) = coin_candle_window(CoinTfDto::M1, NOW);
-    let answer = compose(None, || landed(NOW), from, NOW);
+    let answer = compose(None, || landed(NOW), history_window(NOW, None));
     assert_eq!(answer.candles.len(), 120);
     assert!(!answer.pending);
     assert_eq!(answer.tf_ms, HISTORY_TF_MS);
@@ -259,7 +301,7 @@ fn ask_history(
     market: &str,
 ) -> Option<Result<moon_core::telegram::web::dto::CoinHistoryDto, MiniAppApiError>> {
     let (reply, answer) = std::sync::mpsc::sync_channel(1);
-    mini_coin_history(host, 7, 1, market.to_string(), reply);
+    mini_coin_history(host, 7, 1, market.to_string(), None, reply);
     answer.try_recv().ok()
 }
 
@@ -367,7 +409,7 @@ fn only_a_market_the_catalog_lists_is_admitted() {
 
     let unseen = {
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        mini_coin_history(&mut host, 7, 99, "ACEUSDT".to_string(), reply);
+        mini_coin_history(&mut host, 7, 99, "ACEUSDT".to_string(), None, reply);
         answer.try_recv().ok()
     };
     assert_eq!(unseen, Some(Err(MiniAppApiError::NotFound)));

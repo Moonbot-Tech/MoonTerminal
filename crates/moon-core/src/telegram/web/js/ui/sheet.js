@@ -9,7 +9,7 @@ import { clear, el, ownsHorizontalTouch } from "../core/dom.js";
 import { sideClass, sideLabel } from "../core/format.js";
 import { hapticImpact } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
-import { button } from "./button.js";
+import { button, chartIcon } from "./button.js";
 import { fullName } from "./name.js";
 
 export const sheet = document.getElementById("sheet");
@@ -111,6 +111,14 @@ export function closeSheet() {
     sheetToggled();
 }
 
+/** The chart's panels and sheets share a full-size, labelled close target. */
+export function chartCloseButton(close) {
+    var b = button("sheet-close chart-close", "", close);
+    b.setAttribute("aria-label", tr("mini_close"));
+    b.appendChild(chartIcon("close"));
+    return b;
+}
+
 /** Open the sheet with `build(body)` under a title, for the pickers and editors. */
 export function chartSheet(titleText, build) {
     resetSheet();
@@ -118,7 +126,7 @@ export function chartSheet(titleText, build) {
     var title = el("div", "name grow", titleText);
     title.id = "sheet-title";
     head.appendChild(title);
-    var closeBtn = button("cmd text-btn sheet-close", tr("mini_close"), closeSheet);
+    var closeBtn = chartCloseButton(closeSheet);
     head.appendChild(closeBtn);
     sheet.appendChild(head);
     var body = sheet.appendChild(el("div", "chart-sheet-body"));

@@ -1,5 +1,8 @@
 _version: 1
 
+exchange_books.ladder: "Merdiven"
+exchange_books.depth: "Derinlik"
+
 exchange_books.spot: "spot piyasası"
 exchange_books.futures: "vadeli işlemler"
 exchange_books.order: "emir %{size}"

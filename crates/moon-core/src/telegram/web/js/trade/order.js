@@ -7,8 +7,10 @@
 
 import { viewChart, viewLive } from "../chart/coin-view.js";
 import { FETCH_TIMEOUT_MS, api, cancelPending, commandUnresolved, newIntent } from "../core/api.js";
+import { finiteNumber, shortNumber } from "../core/format.js";
 import { haptic } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
+import { current } from "../core/nav.js";
 import { tradeSay } from "../ui/toast.js";
 import { chartMarket, chartUnavailable, chartViewOnly } from "./market.js";
 import { activeTab, chartActive } from "./prefs.js";
@@ -31,7 +33,7 @@ const tradeChecks = {};
 
 // The host's refusal keys (`error: "refused"`, `refusal: <key>`), each with its own words.
 const REFUSAL_KEYS = {
-    below_minimum: "mini_refusal_below_minimum",
+    below_minimum: "mini_refusal_below_minimum_inline",
     short_on_spot: "mini_refusal_short_on_spot",
     quote_mismatch: "mini_refusal_quote_mismatch",
     compact_missing: "mini_refusal_compact_missing",
@@ -44,12 +46,14 @@ const REFUSAL_KEYS = {
     no_such_line: "mini_refusal_no_such_line"
 };
 
-/** The line a refused or unclear write leaves in the header. */
-function tradeRefusal(res) {
+/** The line a refused or unclear write leaves over the chart. */
+function tradeRefusal(res, minimum) {
     if (commandUnresolved(res)) return tr("mini_cmd_unknown");
     var d = res.data || {};
     if (d.error === "refused" && typeof d.refusal === "string" && Object.prototype.hasOwnProperty.call(REFUSAL_KEYS, d.refusal)) {
-        return tr(REFUSAL_KEYS[d.refusal]);
+        var reason = tr(REFUSAL_KEYS[d.refusal]);
+        if (d.refusal === "below_minimum" && finiteNumber(minimum)) reason += " (" + shortNumber(minimum) + "$)";
+        return trf("mini_trade_refused", { reason: reason });
     }
     if (d.error === "market_unavailable") return tr("mini_trade_market_unavailable");
     if (d.error === "offline") return tr("mini_cmd_offline");
@@ -84,7 +88,7 @@ export function setOrderView(view) {
 }
 
 /** Show a write's outcome: a haptic and the host's report, or the refusal; then read again. */
-function tradeDone(res) {
+function tradeDone(res, minimum) {
     tradeBusy = false;
     orderView.paintBusy();
     if (res.ok && res.data && res.data.ok === true) {
@@ -92,7 +96,7 @@ function tradeDone(res) {
         tradeSay(tradeSentLine(res.data), "pos");
     } else {
         haptic("error");
-        tradeSay(tradeRefusal(res), "neg");
+        tradeSay(tradeRefusal(res, minimum), "neg");
     }
     orderView.reread();
     if (viewLive && !viewLive.inflight) viewLive.poll();
@@ -112,6 +116,8 @@ export function sendChartWrite(path, body) {
         return;
     }
     var key = body.core + "|" + body.market;
+    // Keep the displayed minimum with the request even if another tab opens before the reply.
+    var minimum = key === chartActive ? chartMarket.min_order_usd : null;
     tradeBusy = true;
     // Every order needs its own hold: a button disabled under the finger may never see the
     // finger lift, and must not stay armed for the next tap.
@@ -125,8 +131,8 @@ export function sendChartWrite(path, body) {
     // A write must not wait behind a background read.
     cancelPending();
     api(path, wire, true).then(function (res) {
-        if (commandUnresolved(res)) startIntentCheck(key, body.intent);
-        else tradeDone(res);
+        if (commandUnresolved(res)) startIntentCheck(key, body.intent, minimum);
+        else tradeDone(res, minimum);
     });
 }
 
@@ -148,14 +154,15 @@ export function marketChecking() {
 }
 
 /** Lock `key`'s trading and ask the host about `intent` until it answers or time runs out. */
-function startIntentCheck(key, intent) {
-    var check = { key: key, intent: intent, started: Date.now(), timer: null, deadline: null };
+function startIntentCheck(key, intent, minimum) {
+    var check = { minimum: minimum, key: key, intent: intent, started: Date.now(), timer: null, deadline: null };
     tradeChecks[key] = check;
     tradeBusy = false;
     check.timer = setTimeout(function () { pollIntent(check); }, INTENT_POLL_MS);
     // The last word even if the checks themselves never come back.
     check.deadline = setTimeout(function () { endIntentCheck(check, tr("mini_trade_unknown_check"), false); }, INTENT_WAIT_MS);
-    tradeSay(tr("mini_trade_checking"), "warn");
+    // The active chart already displays a persistent checking status.
+    if (current !== "chart" || !marketChecking()) tradeSay(tr("mini_trade_checking"), "warn");
     orderView.paintPanel();
 }
 
@@ -169,7 +176,7 @@ function pollIntent(check) {
         var age = Date.now() - check.started;
         if (d && d.state === "done" && d.result && typeof d.result === "object") {
             var ok = d.result.ok === true;
-            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }), ok);
+            endIntentCheck(check, ok ? tradeSentLine(d.result) : tradeRefusal({ ok: true, status: 200, data: d.result }, check.minimum), ok);
             return;
         }
         if (d && d.state === "absent" && age >= INTENT_ABSENT_AFTER_MS) {

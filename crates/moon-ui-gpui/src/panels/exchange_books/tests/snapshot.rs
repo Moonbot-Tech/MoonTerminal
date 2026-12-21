@@ -1,7 +1,7 @@
 //! Opt-in Windows PNG export of just the synthetic view. No desktop or account data is read.
 //!
 //! Run the exact layout test in its own process with MOON_EXCHANGE_BOOKS_SNAPSHOT set to
-//! light:Three or dark:Many and MOON_CHART_DUMP_FRAME naming the output PNG. The Windows
+//! light:Three, light:Depth or dark:Many and MOON_CHART_DUMP_FRAME naming the output PNG. The Windows
 //! platform owns process shutdown, so normal test runs never start its native event loop.
 
 use gpui::{
@@ -62,10 +62,17 @@ pub(super) fn capture_if_requested() {
         "dark" => UiThemeMode::Dark,
         _ => panic!("expected light or dark"),
     };
+    let depth = name == "Depth";
     let case = CASES
         .into_iter()
         .chain([Case::Routed])
-        .find(|case| format!("{case:?}") == name)
+        .find(|case| {
+            if depth {
+                *case == Case::Routed
+            } else {
+                format!("{case:?}") == name
+            }
+        })
         .expect("fixture name");
     let output = std::path::PathBuf::from(
         std::env::var_os("MOON_CHART_DUMP_FRAME").expect("output PNG path"),
@@ -114,7 +121,12 @@ pub(super) fn capture_if_requested() {
                 // Hidden windows skip Win32's normal post-creation client-size correction.
                 window.resize(viewport);
                 let probe = app.new(|cx| {
-                    if case == Case::Routed {
+                    if depth {
+                        let mut probe = Probe::routed(cx);
+                        probe.selector =
+                            Some((cx.new(|_| moon_core::config::BookKind::Bars), mode, width));
+                        probe
+                    } else if case == Case::Routed {
                         Probe::routed(cx)
                     } else {
                         Probe::new(case)

@@ -34,12 +34,12 @@ function chartText(color, plotH, count) {
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const drawMethods = {
-    /** Draw one chart frame, reporting the price axis and book width when it changes. */
+    /** Draw one frame and publish the plot bounds used by the tab's overlays. */
     draw: function () {
         var cv = this.canvas;
         var g = cv.getContext ? cv.getContext("2d") : null;
         if (!g || !cv.width || !cv.height) return;
-        var ratio = window.devicePixelRatio || 1;
+        var ratio = this.ratio || 1;
         var W = cv.width / ratio;
         var H = cv.height / ratio;
         g.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -47,7 +47,9 @@ export const drawMethods = {
         var v = this.view;
         var dp = this.opts.dp;
         var plotW;
-        var volH = chartVolH(H, this.opts.shortVolume);
+        // An unwatched market has order prices but no sampled time or volume yet.
+        var waiting = this.opts.shortVolume && !this.opts.live;
+        var volH = waiting ? 0 : chartVolH(H, this.opts.shortVolume);
         var plotH = H - volH - 18;
         // The band's height this frame, for the cursor's time tag.
         this.volH = volH;
@@ -106,9 +108,13 @@ export const drawMethods = {
         this.host.setAttribute("data-plot-w", String(Math.round(plotW)));
         this.host.setAttribute("data-book-x", bookW ? String(Math.round(this.bookX)) : "");
         this.host.setAttribute("data-vol", String(volH));
-        if (W - plotW !== this.layoutRight) {
-            this.layoutRight = W - plotW;
-            if (this.opts.onLayout) this.opts.onLayout(this.layoutRight);
+        if (this.opts.onLayout && (this.layoutWidth !== plotW || this.layoutAxis !== axisW ||
+            this.layoutDepth !== bookW || this.layoutVolume !== volH)) {
+            this.layoutWidth = plotW;
+            this.layoutAxis = axisW;
+            this.layoutDepth = bookW;
+            this.layoutVolume = volH;
+            this.opts.onLayout(plotW, axisW, bookW, volH + 18);
         }
         var look = this.opts.grid ? this.opts.grid() : null;
         // A grid line in the text colour. Static: at the terminal's grid brightness times the
@@ -189,6 +195,17 @@ export const drawMethods = {
         // Centre the captions in the 18 px time strip. A bitmap may round up from
         // a fractional CSS height, so leave a pixel below even the largest font.
         var timeY = H - 9;
+        var cursor = this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
+        if (cursor && cursor.x < plotW) {
+            var x = Math.max(0, cursor.x);
+            var time = v.from + x / plotW * span;
+            var text = clockAt(time);
+            g.save();
+            g.font = "600 " + font.micro + " " + mono;
+            var width = g.measureText(text).width + 8;
+            g.restore();
+            drawn.cursorTime = { x: Math.max(0, Math.min(x - width / 2, plotW - width)), w: width, text: text, time: time };
+        }
         var lastRight = -Infinity;
         var columns = [];
         var tt;
@@ -218,11 +235,14 @@ export const drawMethods = {
             }
             g.globalAlpha = 1;
             g.fillStyle = color("--hint");
+            if (waiting) continue;
             var timeLabel = columns[i].label;
             var halfTime = g.measureText(timeLabel).width / 2;
             var lx = Math.max(halfTime, Math.min(plotW - halfTime, tx));
             // A label crowding the previous one is skipped; its grid line stays.
             if (lx - halfTime < lastRight + 8) continue;
+            if (drawn.cursorTime && lx + halfTime > drawn.cursorTime.x - 2 &&
+                lx - halfTime < drawn.cursorTime.x + drawn.cursorTime.w + 2) continue;
             lastRight = lx + halfTime;
             g.fillText(timeLabel, lx, timeY);
             drawn.times.push({ x: lx - halfTime, y: timeY - (tagH - 4) / 2, w: halfTime * 2, h: tagH - 4 });
@@ -231,7 +251,13 @@ export const drawMethods = {
         this.host.setAttribute("data-grid-x", gridXs.join(","));
         this.host.setAttribute("data-book", "");
         this.host.setAttribute("data-book-ends", "");
+        this.host.setAttribute("data-book-stale", "");
         if (bookW) this.drawBook(g, color, Y, plotH, font);
+        // Keep both volume layers in the time plot, including partial edge buckets.
+        g.save();
+        g.beginPath();
+        g.rect(0, 0, plotW, H);
+        g.clip();
         // Candles: one bar per bucket, its volume below in the bar's colour.
         var bars = this.visibleCandles();
         var tf = this.opts.tf || 60000;
@@ -302,6 +328,7 @@ export const drawMethods = {
                 }
             } else {
                 for (i = 0; i < vis.length; i++) {
+                    if (vis[i][0] < v.from || vis[i][0] > v.to) continue;
                     if (vis[i][3] === 1) add(vis[i][0], vis[i][2], 0);
                     else add(vis[i][0], 0, vis[i][2]);
                 }
@@ -328,6 +355,7 @@ export const drawMethods = {
                 g.globalAlpha = 1;
             }
         }
+        g.restore();
         // Order levels, pass 1: the lines, under the prints, each with the terminal's pen for it.
         // Another core's line under a highlighted one only fades; its pen stays the terminal's.
         for (i = 0; i < levels.length; i++) {
@@ -350,6 +378,11 @@ export const drawMethods = {
             g.setLineDash([]);
             g.globalAlpha = 1;
         }
+        // Clip the price line and its overscan before any padded print reaches the depth strip.
+        g.save();
+        g.beginPath();
+        g.rect(0, 0, plotW, plotH);
+        g.clip();
         for (i = 0; i < bars.length; i++) {
             var bx0 = X(bars[i][0] + tf / 2);
             var rising = bars[i][4] >= bars[i][1];
@@ -378,18 +411,22 @@ export const drawMethods = {
         var maxQ = 0;
         for (i = 0; i < vis.length; i++) if (finiteNumber(vis[i][2]) && vis[i][2] > maxQ) maxQ = vis[i][2];
         g.globalAlpha = 0.8;
-        for (i = 0; i < vis.length; i++) {
-            var q = finiteNumber(vis[i][2]) && maxQ > 0 ? vis[i][2] / maxQ : 0;
-            g.fillStyle = color(vis[i][3] === 1 ? "--tick-buy" : "--tick-sell");
+        // One path per side. Paint the newest side last at coincident prices.
+        for (var pass = 0; vis.length && pass < 2; pass++) {
+            var buy = (vis[vis.length - 1][3] === 1) === (pass === 1);
+            g.fillStyle = color(buy ? "--tick-buy" : "--tick-sell");
             g.beginPath();
-            g.arc(X(vis[i][0]), Y(vis[i][1]), tickRadius(q), 0, Math.PI * 2);
+            for (i = 0; i < vis.length; i++) {
+                if ((vis[i][3] === 1) !== buy) continue;
+                var radius = tickRadius(finiteNumber(vis[i][2]) && maxQ > 0 ? vis[i][2] / maxQ : 0);
+                var dotX = X(vis[i][0]);
+                var dotY = Y(vis[i][1]);
+                g.moveTo(dotX + radius, dotY);
+                g.arc(dotX, dotY, radius, 0, Math.PI * 2);
+            }
             g.fill();
         }
         g.globalAlpha = 1;
-        g.save();
-        g.beginPath();
-        g.rect(0, 0, plotW, plotH);
-        g.clip();
         this.host.setAttribute("data-mark-line", "0");
         this.host.setAttribute("data-liq", String(this.liquidations ? this.liquidations.length : 0));
         if (this.markLine && this.markLine.length) this.drawMarkLine(g, color, X, Y, plotW);
@@ -535,8 +572,8 @@ export const drawMethods = {
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
         if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
-        if (this.cursor && this.opts.cursorMode && this.opts.cursorMode()) {
-            this.drawCursor(g, color, X, Y, W, plotW, plotH, axisW, nowPrice, vis, font);
+        if (cursor) {
+            this.drawCursor(g, color, W, plotW, plotH, axisW, nowPrice, vis, font, drawn.cursorTime);
             return;
         }
         // A tapped marker's own tip, else the crosshair on the print or candle nearest the tap.
@@ -551,14 +588,26 @@ export const drawMethods = {
         var best = null;
         var candle = !!bars.length;
         var pool = candle ? bars : vis;
+        var bestTime;
         if (this.cross && this.cross.x < plotW) {
             var at = v.from + this.cross.x / plotW * span;
+            // A history candle stops at the first print, including a partial final minute.
+            var historical = history.bars.length && at < history.cut;
+            if (historical) {
+                candle = true;
+                pool = history.bars;
+            }
             var gap = Infinity;
             for (i = 0; i < pool.length; i++) {
-                var dd = Math.abs(pool[i][0] + (candle ? tf / 2 : 0) - at);
+                var start = pool[i][0];
+                var end = historical ? Math.min(start + history.tf, history.cut) : start + tf;
+                if (!candle && (start < v.from || start > v.to)) continue;
+                var middle = candle ? (start + end) / 2 : start;
+                var dd = Math.abs(middle - at);
                 if (dd < gap) {
                     gap = dd;
                     best = pool[i];
+                    bestTime = middle;
                 }
             }
         }
@@ -566,7 +615,8 @@ export const drawMethods = {
             tip.hidden = true;
             return;
         }
-        var cxp = X(best[0] + (candle ? tf / 2 : 0));
+        // Match the drawn wick. Pin only centres that actually fall outside the plot.
+        var cxp = Math.max(0, Math.min(plotW, X(bestTime)));
         var cyp = Y(candle ? best[4] : best[1]);
         if (candle) {
             g.strokeStyle = color("--hint");
@@ -661,7 +711,7 @@ export const drawMethods = {
     },
 
     // The price an order is being picked at: a line across the chart in the side's colour, the
-    // price on the axis and "price · how far from the market" above the line.
+    // price on the axis and distance clear of the finger's 40px contact area.
     drawPreview: function (g, color, Y, W, plotW, plotH, axisW, font) {
         var tagH = font.tagH;
         var p = this.preview;
@@ -689,9 +739,17 @@ export const drawMethods = {
         g.fillText(p.text || p.price.toFixed(this.opts.dp), plotW + 4, tagY);
         if (!p.label) return;
         g.font = "600 " + font.mini + " " + mono;
-        var tw = g.measureText(p.label).width + 12;
-        var lx = Math.max(uiPx(64), plotW - tw - 4);
+        // The axis already carries the price. Keep the distance on the plot even on short phones.
+        var label = p.label;
+        var short = g.measureText(label).width + 20 > plotW && label.includes(" · ");
+        if (short) label = label.slice(label.indexOf(" · ") + 3);
+        var tw = Math.min(Math.max(13, plotW - 8), g.measureText(label).width + 12);
+        var lx = short ? 4 : Math.max(4, plotW - tw - 4);
         var ly = y - tagH - 6 < 2 ? y + 6 : y - tagH - 6;
+        if (lx < p.x + 22 && lx + tw > p.x - 22) {
+            if (!short && p.x - 22 >= tw + 4) lx = p.x - 22 - tw;
+            else ly = p.y >= tagH + 24 ? p.y - tagH - 22 : p.y + 22;
+        }
         g.fillStyle = color("--card");
         g.globalAlpha = 0.92;
         g.fillRect(lx, ly, tw, tagH);
@@ -700,13 +758,13 @@ export const drawMethods = {
         g.lineWidth = 1;
         g.strokeRect(lx + 0.5, ly + 0.5, tw - 1, tagH - 1);
         g.fillStyle = tone;
-        g.fillText(p.label, lx + 6, ly + tagH / 2);
+        g.fillText(label, lx + 6, ly + tagH / 2, tw - 12);
     },
 
     // Cursor mode: thin lines from the cursor; the price on the axis, the book's size up to that
     // price and its distance from the last price beside the book, the time below, and what the
-    // tape bought and sold over the volume interval ending at the cursor (in the coin).
-    drawCursor: function (g, color, X, Y, W, plotW, plotH, axisW, last, vis, font) {
+    // tape bought and sold over the interval ending at the reserved time caption.
+    drawCursor: function (g, color, W, plotW, plotH, axisW, last, vis, font, stamp) {
         var tagH = font.tagH;
         var c = this.cursor;
         var v = this.view;
@@ -751,16 +809,13 @@ export const drawMethods = {
             g.fillText(lines[i].text, bx + 4, top + tagH / 2);
         }
         this.host.setAttribute("data-cursor", price.toFixed(this.opts.dp));
-        if (!inPlot) return;
-        var t = v.from + x / plotW * span;
-        var label = clockAt(t);
-        var lw = g.measureText(label).width + 8;
+        if (!stamp) return;
+        var t = stamp.time;
         g.fillStyle = color("--card-high");
-        var timeX = Math.max(lw / 2, Math.min(x, plotW - lw / 2));
-        g.fillRect(timeX - lw / 2, plotH + this.volH, lw, 18);
+        g.fillRect(stamp.x, plotH + this.volH, stamp.w, 18);
         g.fillStyle = color("--ink");
         g.textAlign = "center";
-        g.fillText(label, timeX, plotH + this.volH + 9);
+        g.fillText(stamp.text, stamp.x + stamp.w / 2, plotH + this.volH + 9);
         var interval = volumeIntervalMs(span);
         var buy = 0;
         var sell = 0;

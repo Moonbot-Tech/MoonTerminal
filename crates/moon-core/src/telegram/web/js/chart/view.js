@@ -52,6 +52,19 @@ export const viewMethods = {
         return true;
     },
 
+    // Keep at least the first or last plotted point inside a detached market view. A candle
+    // sits at the middle of its bucket, including when a zoom leaves only the edge in view.
+    clampSeries: function () {
+        if (this.follow || !this.opts.seriesBounds) return;
+        var bounds = this.opts.seriesBounds();
+        if (!bounds) return;
+        var span = this.view.to - this.view.from;
+        var pad = span / Math.max(2, this.plotWidth());
+        var left = Math.max(bounds.first + pad - span, Math.min(this.view.from, bounds.last - pad));
+        this.view.from = left;
+        this.view.to = left + span;
+    },
+
     // Pan time by `dx` CSS px, positive toward the past (pan_x_px): never past now, and a step
     // toward now that lands within the rejoin radius goes back on the live edge.
     panX: function (dx) {
@@ -63,6 +76,7 @@ export const viewMethods = {
         this.follow = false;
         this.placeAnchor(next, span);
         if (dx < 0) this.snapToLive();
+        this.clampSeries();
     },
 
     // Zoom time by `factor` (above 1 zooms in) about `fx` of the plot width; see zoomSpan.
@@ -91,6 +105,7 @@ export const viewMethods = {
             this.follow = false;
             this.placeAnchor(right, next);
             this.snapToLive();
+            this.clampSeries();
         }
         this.userMoved();
     },
@@ -251,6 +266,7 @@ export const viewMethods = {
         this.view.hi = hi + moved;
     },
 
+    // Before the tape starts, Auto covers the advertised band and the picked core's lines.
     // The price window, as the terminal fits it (ChartView::update_y). On the live edge it is
     // about the newest print: the window stays centred on it (liveMid), and "A" sizes the window
     // to the farthest print in view from it, kept until that moves past LIVE_RANGE_HYST — so a
@@ -280,6 +296,17 @@ export const viewMethods = {
                 : held ? (held.lo + held.hi) / 2
                 : this.yHeld ? (this.yHeld.lo + this.yHeld.hi) / 2 : ref;
             this.putY(mid - width / 2, mid + width / 2, moved);
+            return;
+        }
+        if (pct === 0 && this.opts.shortVolume && !this.opts.live && !ts.length && finiteNumber(ref) && ref > 0) {
+            var radius = ref * LIVE_SCALE_SHARE / 2;
+            var bottom = ref - radius;
+            var top = ref + radius;
+            for (var level of this.levels) {
+                bottom = Math.min(bottom, level.price);
+                top = Math.max(top, level.price);
+            }
+            this.putY(bottom, top, moved);
             return;
         }
         if (pct == null && finiteNumber(ref) && ref > 0) {

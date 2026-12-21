@@ -8,7 +8,7 @@
 
 import { priceTextOk, viewChart, viewLive } from "../../chart/coin-view.js";
 import { clear, el } from "../../core/dom.js";
-import { finiteNumber, shortNumber, signClass, signedDollars, signedPct } from "../../core/format.js";
+import { finiteNumber, shortNumber, signClass, signedPct } from "../../core/format.js";
 import { haptic, hapticImpact, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
 import { tradePanelBox } from "../../trade/bar.js";
@@ -16,7 +16,7 @@ import { chartMarket, chartUnavailable, chartViewOnly } from "../../trade/market
 import { marketChecking, priceText, sendChartWrite, sendPanic, tradeBusy, tradeReady } from "../../trade/order.js";
 import { activeTab, chartLayers, chartSizeSel, chartSizes, chartStop, chartView } from "../../trade/prefs.js";
 import { orderTake } from "../../trade/presets.js";
-import { button } from "../../ui/button.js";
+import { button, chartIcon } from "../../ui/button.js";
 import { setToastBox, tradeSay } from "../../ui/toast.js";
 
 // Cancel Buy and Panic Sell fire only after this hold.
@@ -100,18 +100,24 @@ export function paintChartCore() {
     var core = d && d.chart_core && typeof d.chart_core === "object" ? d.chart_core : null;
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     // Never the bare id: until a read names the core the chip stays hidden.
-    var name = core && core.name ? core.name : m && m.core ? m.core : "";
+    var name = core && core.name ? core.name : m && m.core && !/^\d+$/.test(m.core) ? m.core : "";
     var bal = core && core.balance && typeof core.balance === "object" ? core.balance : null;
     var free = bal && bal.free_text ? bal.free_text : "";
     var total = bal && bal.total_text ? bal.total_text : "";
     var stale = !!bal && bal.state === "stale";
-    var key = name + "|" + free + "|" + total + "|" + stale;
+    var key = chartViewOnly() + "|" + name + "|" + free + "|" + total + "|" + stale;
     if (box.getAttribute("data-key") === key) return;
     box.setAttribute("data-key", key);
     clear(box);
     box.hidden = !name;
     box.classList.toggle("stale", stale);
+    // Reserve the numeric pair first. Only the name can be shortened.
+    box.classList.toggle("wide", !chartViewOnly() && free.length + total.length > 12);
     box.appendChild(el("span", "chart-core-name", name));
+    if (chartViewOnly()) {
+        box.title = name;
+        return;
+    }
     var money = box.appendChild(el("span", "chart-core-balance num", free || "—"));
     if (total) money.appendChild(el("span", "chart-core-total", " / " + total));
     box.title = trf("mini_chart_core_balance", { core: name, free: free || "—", total: total || "—" });
@@ -139,14 +145,12 @@ export function previewLabel(price, side) {
     return shown + " · " + trf(pct >= 0 ? "mini_trade_above" : "mini_trade_below", { pct: Math.abs(pct).toFixed(2) });
 }
 
-/**
- * The notes over the chart, under its captions: a write being checked, an unavailable or
- * outdated host, the position, the minimum, and how to trade until a size is chosen.
- */
+/** Persistent trading status over the plot. A temporary receipt takes precedence. */
 export function paintChartNotes() {
     var box = chartNotesList;
     if (!box) return;
     clear(box);
+    paintPosition();
     if (chartViewOnly()) return;
     if (marketChecking()) {
         var checking = box.appendChild(el("p", "trade-note trade-checking", tr("mini_trade_checking")));
@@ -154,22 +158,13 @@ export function paintChartNotes() {
         checking.setAttribute("role", "status");
     }
     if (chartUnavailable) box.appendChild(el("p", "trade-note trade-unavailable", tr("mini_trade_market_unavailable")));
-    if (chartMarket === "missing") {
-        box.appendChild(el("p", "trade-note trade-unavailable", tr("mini_trade_missing")));
-        return;
-    }
-    var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
-    var notes = [];
-    if (chartMarket === "error") notes.push(tr("mini_trade_market_error"));
-    paintPosition();
-    if (m && finiteNumber(m.min_order_usd)) notes.push(trf("mini_trade_min", { usd: shortNumber(m.min_order_usd) }));
-    // Until a size is chosen the note says what is missing and how the gesture goes.
-    if (chartSizeSel < 0) notes.push(tr("mini_trade_size_hint"), tr(chartView.cursor ? "mini_chart_mode_cursor_note" : "mini_trade_gesture_hint"));
-    if (notes.length) {
-        // One line; the whole text is its title.
-        var line = box.appendChild(el("p", "trade-note", notes.join(" · ")));
-        line.title = notes.join(" · ");
-    }
+    if (chartMarket === "missing") box.appendChild(el("p", "trade-note trade-unavailable", tr("mini_trade_missing")));
+    if (chartMarket === "error") box.appendChild(el("p", "trade-note trade-unavailable", tr("mini_trade_market_error")));
+    if (chartMarket === "rejected") box.appendChild(el("p", "trade-note neg", tr("mini_trade_market_error")));
+    if (box.childElementCount || !chartMarket || chartSizeSel >= 0) return;
+    var notes = [chartMinBox.textContent, tr("mini_trade_size_hint"), tr(chartView.cursor ? "mini_chart_mode_cursor_note" : "mini_trade_gesture_hint")];
+    var line = box.appendChild(el("p", "trade-note", notes.filter(Boolean).join(" · ")));
+    line.title = line.textContent;
 }
 
 /**
@@ -192,25 +187,22 @@ export function paintPosition() {
         }
     }
     var text = pos ? trf("mini_trade_position", { side: pos.side === "short" ? "SHORT" : "LONG", qty: pos.qty, entry: pos.entry }) : "";
-    // «Сес:» rides this line too: on a phone the price caption has no room for it.
-    var session = viewLive && viewLive.data && finiteNumber(viewLive.data.session_usd) && !chartViewOnly() ? viewLive.data.session_usd : null;
-    var key = text + "|" + (pnl == null ? "" : pnl.toFixed(2)) + "|" + (session == null ? "" : session);
+    var min = m && finiteNumber(m.min_order_usd) ? trf("mini_trade_min", { usd: shortNumber(m.min_order_usd) }) : "";
+    var key = text + "|" + (pnl == null ? "" : pnl.toFixed(2)) + "|" + min + "|" + chartSizeSel;
     if (box.getAttribute("data-key") === key) return;
     box.setAttribute("data-key", key);
+    chartMinBox.textContent = min;
+    chartMinBox.hidden = !min || chartSizeSel < 0;
     clear(box);
-    box.hidden = !pos && session == null;
-    if (box.hidden) return;
-    box.classList.toggle("short", !!pos && pos.side === "short");
+    box.hidden = !pos;
     if (pos) box.appendChild(el("span", "", text));
     if (pnl != null) box.appendChild(el("span", "num " + signClass(pnl), " · " + signedPct(pnl)));
-    if (session != null) box.appendChild(el("span", "num trade-session " + signClass(session), (pos ? " · " : "") + trf("mini_coin_session", { usd: signedDollars(session) })));
 }
 
-let chartNotesBox = null;
-
 let chartNotesList = null;
-
 let chartPositionBox = null;
+let chartMinBox = null;
+let sending = null;
 
 export let chartLiveButton = null;
 
@@ -229,6 +221,8 @@ export function paintTradeBusy() {
         paintArm();
     }
     if (tradePanelBox) tradePanelBox.classList.toggle("busy", tradeBusy);
+    if (sending) sending.hidden = !tradeBusy;
+    if (tradeBusy && tradeStage) tradeStage.querySelector(".trade-toast").hidden = true;
 }
 
 /** Clear gestures without painting when a new market mounts its own buttons. */
@@ -335,6 +329,7 @@ function sideButton(kind, label) {
 function holdButton(kind, label, fullLabel, fire) {
     var b = button("trade-btn hold-btn", label, function () {});
     b.title = fullLabel;
+    b.appendChild(el("small", "", tr("mini_trade_hold_short")));
     b.setAttribute("data-trade", kind);
     b.setAttribute("aria-label", fullLabel + " · " + tr("mini_trade_hold_note"));
     var started = 0;
@@ -401,7 +396,7 @@ function holdButton(kind, label, fullLabel, fire) {
     return b;
 }
 
-/** Put the notes above the plot and the trade actions below it. Only LIVE sits on the time axis. */
+/** Keep trade actions outside the plot and put transient feedback over it without shifting prices. */
 export function mountTradeStage(view) {
     var area = view.area;
     tradeStage = el("div", "trade-stage");
@@ -422,30 +417,34 @@ export function mountTradeStage(view) {
     };
     var row = el("div", "trade-actions");
     row.setAttribute("data-no-gestures", "");
-    Object.keys(tradeButtons).forEach(function (kind) { row.appendChild(tradeButtons[kind]); });
+    row.append(tradeButtons.panic, tradeButtons.cancel, tradeButtons.take, tradeButtons.short, tradeButtons.long, tradeButtons.buy);
     tradeStage.after(row);
     chartLiveButton = button("plot-live", "LIVE", function () {
         hapticSelection();
         view.follow();
     });
+    chartLiveButton.appendChild(chartIcon("next"));
     chartLiveButton.hidden = true;
     tradeStage.appendChild(chartLiveButton);
     // The core it trades on, in the price row after the price.
     chartCoreBox = el("span", "chart-core");
     chartCoreBox.hidden = true;
     var hero = view.root.querySelector(".coin-hero");
-    if (hero) hero.appendChild(chartCoreBox);
-    chartNotesBox = el("div", "chart-notes");
-    // The position first, then the view's own one-line "watching" note, then the trade notes.
-    chartPositionBox = chartNotesBox.appendChild(el("div", "trade-position"));
-    chartPositionBox.hidden = true;
-    var watching = view.root.querySelector(".coin-watch-note");
-    if (watching) chartNotesBox.appendChild(watching);
-    chartNotesList = chartNotesBox.appendChild(el("div", "chart-notes-list"));
-    // Above the plot, never over it: the lines, their labels and the axis stay readable.
-    tradeStage.parentNode.insertBefore(chartNotesBox, tradeStage);
-    // A trade's outcome: over the chart's top, where the finger just was.
-    var toast = tradeStage.appendChild(el("div", "trade-toast"));
+    hero.appendChild(chartCoreBox);
+    // The session remains pinned when the position and its actions move into the scroll area.
+    var status = el("div", "chart-status");
+    status.appendChild(hero.querySelector(".trade-session"));
+    var details = status.appendChild(el("div", "trade-details"));
+    chartPositionBox = details.appendChild(el("div", "trade-position"));
+    details.append(tradeButtons.join, tradeButtons.split);
+    chartMinBox = status.appendChild(el("span", "trade-min"));
+    tradeStage.before(status);
+    tradeStage.append(view.root.querySelector(".coin-watch-note"), view.root.querySelector(".chart-provenance"));
+    var notes = tradeStage.appendChild(el("div", "chart-notes"));
+    chartNotesList = notes.appendChild(el("div", "chart-notes-list"));
+    sending = notes.appendChild(el("div", "trade-note trade-sending", tr("mini_trade_sending")));
+    sending.setAttribute("role", "status");
+    var toast = notes.appendChild(el("div", "trade-toast"));
     setToastBox(toast);
     toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");

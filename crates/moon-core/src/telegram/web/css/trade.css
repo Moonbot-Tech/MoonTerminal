@@ -1,4 +1,4 @@
-/* The trade bar: preset chips, groups, frames, inline controls and the cores chip.
+/* The trade bar: preset chips, groups, frames, inline controls and the mode shortcut.
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
@@ -35,8 +35,10 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: var(--sp-1-5);
-    padding: var(--sp-0-5) var(--sp-2);
+    gap: var(--sp-1);
+    padding-inline: var(--sp-1-5);
+    font: var(--fs-small) var(--font-mono);
+    color: var(--sub);
 }
 
 .trade-panel.busy .bar-scroll {
@@ -57,13 +59,6 @@
     display: none;
 }
 
-.bar-tools {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1);
-}
-
 .bar-group {
     display: flex;
     flex: none;
@@ -73,11 +68,11 @@
 .trade-panel .preset-chip,
 .bar-chip {
     flex: none;
-    min-width: calc(26 * var(--px));
-    min-height: var(--dense-ctl-h);
+    min-width: var(--chart-target);
+    height: var(--chart-tap);
     padding: 0 var(--sp-1-25);
     border: 1px solid var(--line);
-    border-radius: var(--sp-1-25);
+    border-radius: var(--sp-2-5);
     background: transparent;
     color: var(--sub);
     font-family: var(--font-mono);
@@ -100,9 +95,16 @@
     display: none;
 }
 
-/* The mode chip carries a glyph; the scale chip the reference's "A" or the percentage. */
 .mode-chip {
-    font-size: var(--fs-label);
+    position: relative;
+}
+
+.mode-chip small {
+    position: absolute;
+    bottom: 0;
+    right: var(--sp-0-5);
+    font-size: var(--fs-micro);
+    color: var(--accent);
 }
 
 .trade-panel .preset-chip.on,
@@ -148,7 +150,7 @@ span.bar-market {
     display: flex;
     align-items: center;
     gap: var(--sp-1);
-    min-height: var(--dense-ctl-h);
+    min-height: var(--chart-tap);
     padding: 0 var(--sp-1) 0 0;
     border: 1px solid var(--line);
     border-radius: var(--sp-1-25);
@@ -158,49 +160,28 @@ span.bar-market {
     border-color: var(--accent);
 }
 
-/* The trade bar's groups, each in its own frame (`barFrame` in js/ui/frame.js): a border and a calm tint
-   of the palette, so the sizes, the leverage, the takes, the stop, the scale, the stop with the
-   mode, and the cores read apart at a glance. Tight inside (2 px) to pay for the border. */
+/* Keep chip frames flush with the 44px toolbar. */
 .bar-frame {
-    --frame-tone: var(--hint);
-    flex: none;
     display: flex;
+    flex: none;
     align-items: center;
-    gap: var(--sp-0-5);
-    padding: 0;
-    border: 1px solid color-mix(in srgb, var(--frame-tone) 40%, transparent);
-    border-radius: var(--sp-1-75);
-    background: color-mix(in srgb, var(--frame-tone) 10%, transparent);
+    gap: var(--sp-1);
 }
 
-.bar-frame .bar-group {
-    gap: var(--sp-0-5);
-}
+@container (max-width: 430px) {
+    .trade-panel :is(.preset-chip, .bar-chip) {
+        padding-inline: var(--sp-0-5);
+    }
 
-.trade-panel .bar-frame[hidden] {
-    display: none;
-}
-
-.bar-frame.f-leverage {
-    --frame-tone: var(--warn);
-}
-
-.bar-frame.f-takes {
-    --frame-tone: var(--pos);
-}
-
-.bar-frame.f-sl {
-    --frame-tone: var(--neg);
-}
-
-.bar-frame.f-scale {
-    --frame-tone: var(--mark-line);
+    .bar-scroll {
+        gap: var(--sp-0-5);
+    }
 }
 
 /* The switch is the box's left segment, laid over its border: a chip's full height, so it stands
    on the bar's one row with the chips beside it. */
 .bar-inline .bar-inline-switch {
-    min-height: var(--dense-ctl-h);
+    min-height: var(--chart-tap);
     margin: -1px 0 -1px -1px;
     border-radius: var(--sp-1-25) 0 0 var(--sp-1-25);
 }
@@ -215,8 +196,8 @@ span.bar-market {
 
 .bar-slider {
     width: calc(96 * var(--px));
-    height: calc(20 * var(--px));
-    margin: 0;
+    height: var(--chart-tap);
+    margin: -1px 0;
     accent-color: var(--accent);
 }
 
@@ -233,12 +214,6 @@ span.bar-market {
     text-align: right;
 }
 
-.lev-chip {
-    border-color: var(--warn);
-    color: var(--warn);
-    background: color-mix(in srgb, var(--warn) 14%, transparent);
-}
-
-.bar-cores {
-    font-family: var(--font-ui);
+.tp-label {
+    color: var(--sub);
 }

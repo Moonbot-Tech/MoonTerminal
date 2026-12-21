@@ -13,7 +13,7 @@ use crate::persistence::panel_meta;
 /// Width and height after removing window chrome.
 pub(super) type Extent = [f32; 2];
 
-/// Keep active choices while projecting away all panel-specific payloads.
+/// Keep active choices while projecting away private panel payloads.
 fn raw_node(state: &PanelState) -> Node {
     let names = || {
         state
@@ -65,7 +65,20 @@ pub(super) fn raw(state: &DockAreaState, extent: Extent) -> PresetTopology {
 
 /// Keep live pixel sizes until the snapshot has recovered each panel's sizing policy.
 fn raw_pixels(state: &DockAreaState) -> PresetTopology {
+    /// Tabs store names only, so collect the portable display option before flattening them.
+    fn books(node: &PanelState) -> Option<moon_core::config::BookKind> {
+        if node.panel_name == "ExchangeBooks" {
+            return crate::panels::ExchangeBooksPanel::saved_kind(&node.info);
+        }
+        node.children.iter().find_map(books)
+    }
     PresetTopology {
+        exchange_books: books(&state.center).or_else(|| {
+            [&state.left_dock, &state.right_dock, &state.bottom_dock]
+                .into_iter()
+                .flatten()
+                .find_map(|s| books(&s.panel))
+        }),
         center: raw_node(&state.center),
         left_closed: state.left_dock.as_ref().is_some_and(|s| !s.open),
         right_closed: state.right_dock.as_ref().is_some_and(|s| !s.open),
@@ -105,6 +118,15 @@ pub(in crate::shell) fn snapshot(
     {
         // Match against the same slots that survived installation in this window.
         super::sections::manual_dock::available(&mut base, detached, mode == PresetMode::Auto);
+        // A legacy dump has no choice yet. A live selection always takes precedence.
+        if tree.exchange_books.is_none()
+            && tree
+                .panel_names()
+                .iter()
+                .any(|name| name == "ExchangeBooks")
+        {
+            tree.exchange_books = base.exchange_books;
+        }
         inherit_options(&mut tree.center, &base.center);
         for (live, saved) in [
             (&mut tree.left, &base.left),
@@ -219,6 +241,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
     }
     let side = |s: &DockTopologySide| (node(&s.item), s.size);
     let mut tree = PresetTopology {
+        exchange_books: None,
         center: node(&tree.center),
         left_closed: tree.left.as_ref().is_some_and(|s| !s.open),
         right_closed: tree.right.as_ref().is_some_and(|s| !s.open),

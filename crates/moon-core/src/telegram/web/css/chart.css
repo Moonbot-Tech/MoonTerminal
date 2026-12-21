@@ -446,14 +446,9 @@
     font-weight: 600;
 }
 
-.coin-here-title span,
-.coin-here-hint {
+.coin-here-title span {
     color: var(--hint);
     font-size: var(--fs-small);
-}
-
-.coin-here-hint {
-    padding: 0 var(--sp-4) var(--sp-2);
 }
 
 .coin-core-card {
@@ -490,42 +485,8 @@
     overflow-wrap: anywhere;
 }
 
-.coin-order {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sp-0-5) var(--sp-2);
-    margin-top: var(--sp-1-25);
-    color: var(--sub);
-    font-size: var(--fs-small);
-}
-
-.coin-order .order-side.wait {
+.coin-core-pnl.wait {
     color: var(--entry-pending);
-}
-
-.coin-bit {
-    white-space: nowrap;
-}
-
-.coin-bit .k {
-    margin-right: var(--sp-0-75);
-    color: var(--hint);
-}
-
-.coin-core-pnl {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--sp-1-25);
-    min-width: calc(64 * var(--px));
-    font-size: var(--fs-label);
-}
-
-.coin-core-pnl .fine {
-    color: var(--hint);
-    font-size: var(--fs-mini);
 }
 
 .coin-empty {

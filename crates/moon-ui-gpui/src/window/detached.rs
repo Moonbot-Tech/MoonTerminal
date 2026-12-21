@@ -45,6 +45,13 @@ pub struct DetachedSpec {
     /// Stable panel name. Detachable panels are enumerated once in [`crate::panels::registry`];
     /// an unknown name restores as a [`StubPanel`].
     pub panel: String,
+    /// ExchangeBooks keeps its format while the detached window owns the panel.
+    #[serde(
+        default,
+        deserialize_with = "moon_core::config::layout::de_lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub book_kind: Option<moon_core::config::BookKind>,
     pub x: i32,
     pub y: i32,
     pub w: u32,
@@ -103,6 +110,7 @@ impl DetachedSpec {
         Self {
             group,
             panel,
+            book_kind: None,
             x: 200,
             y: 160,
             w: 1100,
@@ -124,6 +132,14 @@ impl DetachedSpec {
         panel: String,
     ) -> Self {
         let mut spec = Self::new(group, panel);
+        if spec.panel == "ExchangeBooks" {
+            spec.book_kind = backend
+                .read(app)
+                .preset_books
+                .get(&spec.group)
+                .and_then(|kind| kind.upgrade())
+                .map(|kind| *kind.read(app));
+        }
         if let Some(g) = backend
             .read(app)
             .layout

@@ -51,6 +51,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::detects::tests::detects_strip_empty_and_overflow",
     "panels::exchange_books::tests::books_fit_two_columns_and_scroll_in_every_locale",
     "panels::exchange_books::tests::routed_book_fills_a_tall_dock_on_both_sides",
+    "panels::exchange_books::tests::exchange_books_track_chart_pixels_and_clicks",
     "screener::table::tests::core_count_plural_forms_ru_en",
     "screener::table::tests::core_tooltip_caps_at_eight_plus_more",
     "screener::table::tests::default_view_cells_stay_inside_columns_at_min_width_ru_en",

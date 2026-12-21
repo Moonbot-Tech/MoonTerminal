@@ -3,6 +3,29 @@
 use super::*;
 
 impl ChartEngine {
+    /// Read the prepared plot uniform in window device pixels. A hidden or recycled
+    /// pane must never lend its last scale to another market.
+    pub(crate) fn book_axis(
+        &self,
+        core: CoreId,
+        market: &str,
+    ) -> Option<moon_chart::price_level::PriceRows> {
+        let render = self.state.borrow();
+        let pane = render
+            .panes
+            .iter()
+            .find(|p| p.active && p.core == Some(core) && p.market == market)?;
+        let v = &pane.view;
+        (v.bounds[3] > 0. && v.price_to_px > 0. && v.view_price0.is_finite()).then_some(
+            moon_chart::price_level::PriceRows {
+                top: v.bounds[1],
+                bottom: v.bounds[1] + v.bounds[3],
+                view_price0: v.view_price0,
+                price_to_px: v.price_to_px,
+            },
+        )
+    }
+
     /// Opens a market in the full-screen pane.
     pub fn open(&mut self, core: CoreId, market: &str) {
         let created = self

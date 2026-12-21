@@ -9,15 +9,13 @@ mod tests;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{
-    MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, MoonStepper, h_flex, v_flex,
-};
+use moon_ui::{MoonCheckbox, MoonPalette, MoonStepper, h_flex, v_flex};
 use rust_i18n::t;
 
 use super::Shell;
 use crate::chrome::lite::{LiteControl, LiteKind, LitePreviewCtx, LiteSection};
 use crate::design;
-use crate::panels::{popup_close_button, popup_group, popup_title};
+use crate::panels::{popup_close_button, popup_group};
 
 /// Checkbox column width, font-scaled units.
 const CHECK_W: f32 = 22.0;
@@ -68,6 +66,48 @@ fn editable(mut cfg: moon_core::config::LiteCfg) -> moon_core::config::LiteCfg {
         cfg.set_sell_buttons(moon_core::config::lite::SELL_BUTTONS_MAX);
     }
     cfg
+}
+
+/// Count exactly the toggles that the open controls section displays, excluding both steppers.
+fn hidden_count(cfg: &moon_core::config::LiteCfg) -> (usize, usize) {
+    let toggles = LiteControl::ALL
+        .into_iter()
+        .filter(|c| matches!(c.kind(), LiteKind::Toggle));
+    let hidden = toggles
+        .clone()
+        .filter(|&c| crate::chrome::lite::stored_hides(Some(cfg), c))
+        .count();
+    (hidden, toggles.count())
+}
+
+/// The current name can be a single long word. Give it a full line before wrapping the count.
+fn controls_heading(
+    name: String,
+    cfg: &moon_core::config::LiteCfg,
+    p: MoonPalette,
+    cx: &App,
+) -> impl IntoElement {
+    let (hidden, total) = hidden_count(cfg);
+    h_flex()
+        .w_full()
+        .flex_none()
+        .flex_wrap()
+        .gap(design::ui_px(cx, 6.))
+        .whitespace_normal()
+        .text_size(design::t_body(cx))
+        .text_color(rgb(p.text_muted))
+        .child(
+            div()
+                .max_w_full()
+                .min_w_0()
+                .child(t!("presets.controls", name = name).to_string()),
+        )
+        .child(
+            div()
+                .ml_auto()
+                .max_w_full()
+                .child(t!("presets.hidden_count", hidden = hidden, total = total).to_string()),
+        )
 }
 
 /// Vertical padding of a row around its tallest cell, UI-scaled units.
@@ -151,8 +191,10 @@ impl Shell {
             )
             .child(v_flex().w_full().children(table))
         });
-        let tour_backend = self.backend.clone();
-        let tour_shell = cx.entity();
+        let mut title = t!("presets.title").to_string();
+        if self.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
+            title.push_str(&format!(" · {}", t!("presets.auto_scope")));
+        }
         v_flex()
             .id("lite-settings-popup")
             .w_full()
@@ -167,7 +209,12 @@ impl Shell {
                     .w_full()
                     .items_center()
                     .child(
-                        popup_title(t!("presets.title").to_string(), p, cx)
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .text_color(rgb(p.text))
+                            .child(title)
                             .text_size(design::t_body_step_px(cx, 2.))
                             .font_weight(FontWeight::BOLD),
                     )
@@ -184,37 +231,8 @@ impl Shell {
                     .flex_none()
                     .w_full()
                     .gap(design::ui_px(cx, 6.))
-                    .child(
-                        div()
-                            .whitespace_normal()
-                            .text_size(design::t_body(cx))
-                            .text_color(rgb(p.text_muted))
-                            .child(t!("presets.controls", name = name).to_string()),
-                    )
+                    .child(controls_heading(name, &cfg, p, cx))
                     .children(sections),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_none()
-                    .justify_end()
-                    .gap(design::ui_px(cx, 6.0))
-                    // The newcomer tour again, from its first step, whatever its «Don't show
-                    // again» says. Close first so the tour can point at the preset selector.
-                    .child(
-                        MoonButton::new("lite-tour")
-                            .label(t!("presets.tour").to_string())
-                            .variant(MoonButtonVariant::Soft)
-                            .padding_x(12.0)
-                            .tooltip(t!("tour.start_tip").to_string())
-                            .on_click(move |_, window, app| {
-                                tour_shell.update(app, |shell, cx| {
-                                    shell.set_lite_settings_open(false, window, cx)
-                                });
-                                crate::tour::start(&tour_backend, window, app);
-                            })
-                            .render(),
-                    ),
             )
             .into_any_element()
     }

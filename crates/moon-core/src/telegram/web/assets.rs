@@ -88,6 +88,7 @@ pub(super) const ASSETS: &[Asset] = &[
     js!("js/core/telegram.js"),
     js!("js/tabs/chart/detects.js"),
     js!("js/tabs/chart/drawer.js"),
+    js!("js/tabs/chart/more.js"),
     js!("js/tabs/chart/picker.js"),
     js!("js/tabs/chart/stage.js"),
     js!("js/tabs/chart/tab.js"),

@@ -309,6 +309,7 @@ fn model(case: Case) -> BooksViewModel {
     };
     BooksViewModel {
         pair: PAIR.into(),
+        depth_theme: None,
         size: Some(250.0),
         grid: Some(grid),
         instrument: Some(instrument),
@@ -319,6 +320,7 @@ fn model(case: Case) -> BooksViewModel {
 
 /// Render the real panel content and record its actionable controls without a terminal backend.
 struct Probe {
+    selector: Option<(gpui::Entity<moon_core::config::BookKind>, UiThemeMode, f32)>,
     books: BooksViewModel,
     scroll: ScrollHandle,
     pressed: Rc<Cell<Option<(CoreId, i64)>>>,
@@ -343,6 +345,7 @@ impl Probe {
     /// The mockup and the routed depth stand share one set of interaction probes.
     fn with_books(books: BooksViewModel) -> Self {
         Self {
+            selector: None,
             books,
             scroll: ScrollHandle::new(),
             pressed: Rc::default(),
@@ -358,7 +361,13 @@ impl Render for Probe {
         let pressed = self.pressed.clone();
         let picked = self.picked.clone();
         let connect = self.connect.clone();
-        view::books(
+        if let Some((kind, mode, _)) = &self.selector {
+            self.books.apply_kind(
+                *kind.read(cx),
+                moon_core::config::ChartThemeSet::default().for_mode(*mode),
+            );
+        }
+        let body = view::books(
             &self.books,
             &self.scroll,
             move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
@@ -366,7 +375,13 @@ impl Render for Probe {
             move |_, _, _| connect.set(true),
             window,
             cx,
-        )
+        );
+        use gpui::{ParentElement, Styled};
+        let mut root = moon_ui::v_flex().size_full();
+        if let Some((kind, _, width)) = &self.selector {
+            root = root.child(view::switch(kind, *width, cx));
+        }
+        root.child(gpui::div().w_full().flex_1().min_h_0().child(body))
     }
 }
 
@@ -903,6 +918,81 @@ fn check_wide_price(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
 }
 
+/// Offset device coordinates, fractional content zoom, panning and a coarsened grid.
+#[test]
+fn exchange_books_track_chart_pixels_and_clicks() {
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let _locale = crate::test_locale::force("en");
+        let mut cx = TestAppContext::single();
+        cx.update(moon_ui::init);
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+                app,
+            )
+        });
+        for (zoom, bottom_price) in [(33., 619.), (8., 604.)] {
+            let mut view = moon_chart::view::ChartView::new(0.);
+            view.px_per_price = zoom;
+            view.render_center = bottom_price + 360. / zoom;
+            let plot = moon_chart::view::Rect {
+                x: 0.,
+                y: 75.,
+                w: 600.,
+                h: 720.,
+            };
+            let uniform =
+                crate::chartdx::view::view_gpu(&view, plot, [1600., 900.], 1., Default::default());
+            let axis = moon_chart::price_level::PriceRows {
+                top: plot.y,
+                bottom: plot.y + plot.h,
+                view_price0: uniform.view_price0,
+                price_to_px: uniform.price_to_px,
+            };
+            let slot = Bounds::new(point(px(-405.), px(50.)), size(px(400.), px(490.)));
+            let strip = Bounds::new(point(px(0.), px(0.)), size(px(420.), px(550.)));
+            let band = cx.update(|app| {
+                assert!(super::alignment::Band::beside(strip, strip, axis, 1.5, app).is_none());
+                super::alignment::Band::beside(slot, strip, axis, 1.5, app).expect("adjacent")
+            });
+            let books = BooksViewModel::aligned_fixture(band);
+            let probe = Probe::with_books(books);
+            let pressed = probe.pressed.clone();
+            let window = cx.open_window(size(px(420.), px(550.)), |_, _| probe);
+            let visual = &mut VisualTestContext::from_window(window.into(), &cx);
+            draw(visual);
+            let plot = bounds(visual, "books-plot-2");
+            assert_eq!(plot.top(), px(50.));
+            assert_eq!(plot.bottom(), px(530.));
+            let y = axis.row(636., 0.) / 1.5;
+            for name in ["books-price-636", "books-row-2-636"] {
+                let row = bounds(visual, name);
+                assert!(
+                    (f32::from(row.center().y) - y).abs() <= 1.,
+                    "{row:?} vs {y}"
+                );
+            }
+            visual.simulate_click(point(plot.center().x, px(y)), Modifiers::default());
+            assert_eq!(pressed.take(), Some((2, 636)));
+            window
+                .update(&mut *visual, |probe, _, cx| {
+                    probe.books.depth_theme = Some(Default::default());
+                    cx.notify();
+                })
+                .expect("switch view");
+            draw(visual);
+            assert!(visual.debug_bounds("books-value-2-636").is_none());
+            let depth = bounds(visual, "books-depth-2");
+            assert_eq!(depth, plot);
+            let y = axis.row(633., 0.) / 1.5;
+            visual.simulate_click(point(depth.center().x, px(y)), Modifiers::default());
+            assert_eq!(pressed.take(), Some((2, 633)));
+            visual.update(|window, _| window.remove_window());
+        }
+        cx.quit();
+    });
+}
+
 /// A tall dock should show depth on both sides all the way from header to scrollbar.
 #[test]
 fn routed_book_fills_a_tall_dock_on_both_sides() {
@@ -963,12 +1053,61 @@ fn check_routed_book() {
     cx.quit();
 }
 
+/// A real MoonUI click switches the native render in both directions. The minimum
+/// split still leaves both actions reachable, with the full label in the tooltip.
+fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
+    use gpui::AppContext;
+    use moon_core::config::BookKind;
+    let mut probe = cx.update(|app| Probe::routed(app));
+    let style = cx.new(|_| BookKind::Ladder);
+    probe.selector = Some((style.clone(), mode, width));
+    let window = cx.open_window(size(px(width), px(HEIGHT)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let first = bounds(visual, "moon-segment-cell:0");
+    let second = bounds(visual, "moon-segment-cell:1");
+    assert!(
+        first.right() <= second.left() && second.right() <= px(width),
+        "{first:?} {second:?}"
+    );
+    assert!(first.top() == second.top() && first.bottom() <= bounds(visual, "books-root").top());
+    assert!(visual.debug_bounds("books-depth-2").is_none());
+    visual.simulate_click(second.center(), Modifiers::default());
+    draw(visual);
+    assert_eq!(visual.update(|_, app| *style.read(app)), BookKind::Bars);
+    let saved =
+        super::ExchangeBooksPanel::saved_state("GROUP_A", visual.update(|_, app| *style.read(app)));
+    assert_eq!(
+        super::ExchangeBooksPanel::initial_kind(Some(&saved.info), &[], "GROUP_A"),
+        BookKind::Bars
+    );
+    if width > 112. {
+        bounds(visual, "books-depth-2");
+        assert!(visual.debug_bounds("books-value-2-633").is_none());
+    }
+    visual.simulate_click(first.center(), Modifiers::default());
+    draw(visual);
+    assert_eq!(visual.update(|_, app| *style.read(app)), BookKind::Ladder);
+    if width > 112. {
+        bounds(visual, "books-value-2-633");
+        assert!(visual.debug_bounds("books-depth-2").is_none());
+    }
+    visual.update(|window, _| window.remove_window());
+}
+
 /// The dictionary and both presentation themes must be installed before any localized frame.
 fn run_layout() {
     crate::test_locale::warm();
     let mut cx = TestAppContext::single();
     cx.update(moon_ui::init);
-    for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
         cx.update(|app| {
             MoonTheme::install_config(
                 crate::startup::moon_theme_config_for_presentation(mode, 1.0),
@@ -979,6 +1118,11 @@ fn run_layout() {
             let _guard = crate::test_locale::force(language.code());
             let order = t!("exchange_books.order", size = "250 USDT").to_string();
             let width = cx.update(|app| minimum(app, &order));
+            check_switch(&mut cx, mode, 112.);
+            check_switch(&mut cx, mode, width);
+            if !matches!(mode, UiThemeMode::Light | UiThemeMode::Dark) {
+                continue;
+            }
             if matches!(language.code(), "en" | "ru") {
                 assert_eq!(width, 366.0);
             }

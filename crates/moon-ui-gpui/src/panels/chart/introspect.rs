@@ -10,6 +10,20 @@ mod screen;
 pub(crate) use screen::ScreenAutoLine;
 
 impl ChartPanel {
+    /// A sibling book needs the last drawn axis and its content-to-device conversion.
+    pub(crate) fn book_axis(
+        &self,
+        core: CoreId,
+        market: &str,
+    ) -> Option<(Bounds<Pixels>, f32, moon_chart::price_level::PriceRows)> {
+        let (slot, _, _) = self.shot_geometry()?;
+        Some((
+            slot,
+            self.chart.slot_scale_factor(),
+            self.chart.book_axis(core, market)?,
+        ))
+    }
+
     /// Returns the number of open chart panes for the tab's count badge.
     pub fn pane_count(&self) -> usize {
         self.chart.pane_count()

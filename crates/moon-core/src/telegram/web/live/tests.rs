@@ -75,6 +75,18 @@ fn cursor_sends_each_print_once() {
     );
 }
 
+/// A third inclusive read must not replay the first trade twice within the same millisecond.
+#[test]
+fn cursor_replaces_the_whole_edge_after_each_late_arrival() {
+    let mut cursor = Cursor::new(None);
+    let mut batch = Vec::new();
+    for price in [10., 11., 12., 12.] {
+        batch.push(print(5, price));
+        assert_eq!(cursor.take(batch.clone(), false), batch);
+        assert!(cursor.take(batch.clone(), false).is_empty());
+    }
+}
+
 /// What the scripted host's feed hands out and what it was asked.
 #[derive(Clone, Default)]
 struct Script {

@@ -45,7 +45,11 @@
     --fs-display: calc(24px * var(--ui-scale));
     --fs-price: calc(26px * var(--ui-scale));
     --fs-hero: calc(32px * var(--ui-scale));
-    /* Keep seven action labels on one row even at Large on a narrow phone. */
+    /* A phone's rails need four full timeframe targets even at Small. */
+    --chart-tap: var(--group-tap);
+    --chart-target: calc(var(--group-tap) / max(1, var(--ui-scale)));
+    --chart-side: calc(4 * var(--chart-tap));
+    /* Keep action labels on one row even at Large on a narrow phone. */
     --fs-trade-action: min(var(--fs-caption), 3.45vw);
     /* Spacing on a 4 px base: --sp-N is N x 4 px; the quarter steps are optical nudges. */
     --sp-0-25: calc(1px * var(--ui-scale));
@@ -373,4 +377,42 @@
     --scrim: rgba(0, 0, 0, 0.4);
     --toast-ink: #ffffff;
     --toast-warn-ink: #131416;
+}
+
+/* Chart controls use the approved phone palette without recolouring the other tabs. */
+:root[data-scheme="light"] body:has(.chart-screen:not([hidden])) {
+    --chart-selected: #1d5fd1;
+    --chart-selected-ink: #fff;
+    --tint: #e6efff;
+    --accent: #1d5fd1;
+    --link: #1d5fd1;
+    --warn: #8a5a00;
+    --neg: #c4313a;
+    --page: #f6f7f9;
+    --line: #d9dde3;
+    --hint: #5f6773;
+}
+
+:root[data-scheme="dark"] body:has(.chart-screen:not([hidden])) {
+    --chart-selected: #2868ce;
+    --chart-selected-ink: #fff;
+    --tint: #203453;
+    --accent: #4a8cf7;
+    --link: #4a8cf7;
+    --warn: #e0a03a;
+    --page: #0f1216;
+    --card: #161a20;
+    --ink: #e6e8eb;
+}
+
+:root[data-scheme="dark"] .trade-actions [data-trade="short"] {
+    --neg: #c4313a;
+}
+
+:root[data-scheme="dark"] .trade-actions :is([data-trade="long"], [data-trade="buy"]) {
+    --pos: #187a43;
+}
+
+:root[data-scheme="dark"] .trade-actions [data-trade="panic"] {
+    --neg: #ff7a80;
 }

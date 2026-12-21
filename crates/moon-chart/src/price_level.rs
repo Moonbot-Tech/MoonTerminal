@@ -39,6 +39,11 @@ pub struct PriceRows {
 }
 
 impl PriceRows {
+    /// Invert the plotted price axis in device pixels before snapping to a market tick.
+    pub fn price_at(&self, y: f32) -> f64 {
+        f64::from(self.view_price0) + f64::from(self.bottom - y) / f64::from(self.price_to_px)
+    }
+
     /// The row the order-line shader snaps `price` to: `round(base - (price - p0) * k)`, the same
     /// expression in the same `f32`, so this and the GPU agree on which row a price lands on.
     ///

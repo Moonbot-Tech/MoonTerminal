@@ -648,13 +648,24 @@ pub(super) fn wire_ticks(ticks: Vec<Tick>) -> Vec<(i64, f64, f64, u8)> {
         .collect()
 }
 
-/// Keep the same magnitude precision as the Mini App's adaptive price text.
+/// Keep cents on high prices when the host has no market grid.
 pub(super) fn price_decimals(price: f64) -> u32 {
-    if !price.is_finite() || price <= 0.0 || price >= 1000.0 {
+    if !price.is_finite() || price <= 0.0 {
         0
     } else {
-        (4 - price.log10().floor() as i32).clamp(0, 18) as u32
+        (4 - price.log10().floor() as i32).clamp(2, 18) as u32
     }
+}
+
+/// Use the same decimal grid as the market read, including non-power-of-ten ticks.
+pub(super) fn coin_decimals(mark: f64, step: Option<f64>) -> u32 {
+    step.filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| {
+            s.to_string()
+                .split_once('.')
+                .map_or(0, |(_, tail)| tail.len().min(18) as u32)
+        })
+        .unwrap_or_else(|| price_decimals(mark))
 }
 
 /// Populate successful data together so no failed response leaks a partial ok payload.
@@ -910,7 +921,7 @@ pub(super) fn mini_coin_ticks(
         let now = moon_core::util::now_unix_ms_i64();
         let mut stage = "handoff";
         let result = chart_read(|| {
-            let market_read = read_coin_market(tf, since_ms, |since| read_market(&source, core, &market, since, now));
+            let market_read = read_coin_market(since_ms, |since| read_market(&source, core, &market, since, now));
             let data = market_read.data;
             stage = market_read.source;
             let ticks = data.as_ref().map_or(&[][..], |data| data.ticks.as_slice());
@@ -925,7 +936,7 @@ pub(super) fn mini_coin_ticks(
                 now_ms: now,
                 last_tick_ms: data.as_ref().and_then(|data| data.last_tick_ms),
                 mark_price: mark,
-                price_decimals: price_decimals(mark),
+                price_decimals: coin_decimals(mark, source.price_tick(core, &market)),
                 truncated: data.as_ref().is_some_and(|data| data.truncated),
                 exchange: exchange.clone(),
                 market_display,
@@ -940,7 +951,7 @@ pub(super) fn mini_coin_ticks(
             let marks = source.live_marks(
                 core,
                 &market,
-                live_from(now, since_ms),
+                live_from(now, if tf == CoinTfDto::Ticks { since_ms } else { None }),
                 now,
                 MAX_LIVE_TICKS,
             );
@@ -1233,6 +1244,12 @@ pub(super) fn coin_series(
     ticks: &[Tick],
 ) -> CoinSeries {
     let candles = coin_candles(source, core, market, tf, now, ticks);
+    if tf != CoinTfDto::Ticks {
+        return CoinSeries {
+            ticks: Vec::new(),
+            candles,
+        };
+    }
     let from = live_from(now, since);
     let ticks = wire_ticks(
         ticks
@@ -1256,47 +1273,42 @@ pub(super) fn coin_candles(
     now: i64,
     ticks: &[Tick],
 ) -> Vec<[f64; 6]> {
+    if tf == CoinTfDto::Ticks {
+        return Vec::new();
+    }
     coin_candles_from(
         source,
         source.kline_cache().as_ref(),
         core,
         market,
-        tf,
+        coin_candle_window(tf, now),
         now,
         ticks,
     )
 }
 
-/// [`coin_candles`] over a given candle cache rather than the market source's own: the tick
-/// chart's minute history on the station, whose market source keeps none and whose
-/// `klines.sqlite` the host lends (`TgHost::candle_cache`).
+/// Read the same base rows the venue fills, resampling five-minute bars for the 15m view.
+pub(super) fn candle_kind(width: i64) -> u32 {
+    if width == 60_000 { 1 } else { 5 }
+}
+
+/// Compose the requested window using the given cache, including the station's lent handle.
 pub(super) fn coin_candles_from(
     source: &MarketDataSource,
     cache: Option<&moon_core::market::kline_cache::KlineCache>,
     core: u64,
     market: &str,
-    tf: CoinTfDto,
+    window: (i64, i64),
     now: i64,
     ticks: &[Tick],
 ) -> Vec<[f64; 6]> {
-    if tf == CoinTfDto::Ticks {
-        return Vec::new();
-    }
-    let window = coin_candle_window(tf, now);
-    let (from, _) = window;
+    let (from, width) = window;
     let cached = cache
         .and_then(|cache| {
             let address = source.replay_address(core).ok()?;
-            cache.read_range(
-                &address.exchange_key,
-                market,
-                if tf == CoinTfDto::M1 { 1 } else { 5 },
-                from,
-                now,
-            )
+            cache.read_range(&address.exchange_key, market, candle_kind(width), from, now)
         })
         .unwrap_or_default();
-    let width = window.1;
     coin_candle_tail(&cached, ticks, window, now, |(from, to, limit)| {
         // One bucket of lookback lets a ring read prove it reaches back to the bucket open.
         let (data, _, covered) = read_market_span(
@@ -1410,11 +1422,9 @@ pub(super) struct CoinMarketRead {
 
 /// Apply tick cursors before source caps; only the first read carries the window's opening.
 pub(super) fn read_coin_market(
-    tf: CoinTfDto,
-    since: Option<i64>,
+    cursor: Option<i64>,
     read: impl FnOnce(Option<i64>) -> (Option<moon_core::market::LiveTicks>, &'static str),
 ) -> CoinMarketRead {
-    let cursor = if tf == CoinTfDto::Ticks { since } else { None };
     let (data, source) = read(cursor);
     // The sheet keeps the first reply's opening, so a cursor read never re-scans the window.
     let open_price = if cursor.is_some() {

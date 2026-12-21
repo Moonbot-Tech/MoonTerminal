@@ -5,7 +5,7 @@
 //   (read-only).
 // Must not: trade: the Chart tab passes trading in through the mount options.
 
-import { api } from "../core/api.js";
+import { api, cancelChartReads } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
 import { clockAt, finiteNumber, priceDecimals, sideLabel, signClass, signedDollars, signedPct } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
@@ -13,12 +13,11 @@ import { current } from "../core/nav.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { chartChips, pressChip } from "../ui/chip.js";
-import { fullName } from "../ui/name.js";
 import { markUpdated } from "../ui/updated.js";
 import { BOOK_STALE_MS, CHART_LOAD_WAIT_MS, CHART_MIN_SPAN_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, HISTORY_MAX_SPAN_MS, HISTORY_PENDING_MS, HISTORY_REFRESH_MS, HISTORY_RETRY_MS, LIVE_MAX_SPAN_MS, STREAM_GLIDE_MIN_MS, STREAM_POLL_MS } from "./constants.js";
-import { mergeRing } from "./data.js";
+import { mergeRing, mergeSnapshot, retainedState } from "./data.js";
 import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient, setLiveTag, staleSeconds } from "./frame.js";
-import { candleList } from "./history.js";
+import { candleList, candlePager, mergeCandles, receivePage, seriesBounds, wantPage } from "./history.js";
 import { dealMarks } from "./marks.js";
 import { liveStream } from "./stream.js";
 import { TickChart } from "./tick-chart.js";
@@ -133,7 +132,7 @@ export function priceTextOk(text) {
 // The book as the host sends it ({bids, asks: [[price text, qty in the coin]], at_ms, and
 // bids_cut / asks_cut on a side cut at the host's depth}, best first) as
 // {bids, asks: [{price, text, qty}], bidsCut, asksCut}, or null when it holds no level.
-function bookOf(raw) {
+function bookOf(raw, now) {
     if (!raw || typeof raw !== "object") return null;
     function side(list, ask) {
         var out = [];
@@ -150,7 +149,11 @@ function bookOf(raw) {
     var bids = side(raw.bids, false);
     var asks = side(raw.asks, true);
     // A side the host cut at its depth: the venue's book goes on past its last level.
-    return bids.length || asks.length ? { bids: bids, asks: asks, bidsCut: raw.bids_cut === true, asksCut: raw.asks_cut === true } : null;
+    return bids.length || asks.length ? {
+        bids: bids, asks: asks, bidsCut: raw.bids_cut === true, asksCut: raw.asks_cut === true,
+        // Check at use time too. The browser may delay the expiry paint behind a gesture.
+        get stale() { return !finiteNumber(raw.at_ms) || now() - raw.at_ms >= BOOK_STALE_MS; }
+    } : null;
 }
 
 // The mark price line ([[t_ms, price text]], oldest first) as [{t, price}].
@@ -192,6 +195,8 @@ export function mountCoinView(host, ref, hooks) {
         stopped: false,
         ring: [],
         candles: [],
+        page: candlePager(),
+        bookTimer: null,
         last: null,
         transient: 0,
         offset: 0,
@@ -217,8 +222,7 @@ export function mountCoinView(host, ref, hooks) {
         glide: null,
         drawQueued: false,
         // The market's minute history for the tick chart ([t, o, h, l, c, volume]), its candle
-        // width, when it is next asked for, and whether a read is out. Held across modes: the
-        // market is the same.
+        // width, when it is next asked for, and whether a read is out.
         history: [],
         historyTf: 60000,
         historyDue: 0,
@@ -227,7 +231,14 @@ export function mountCoinView(host, ref, hooks) {
         // outran it and asked again early (historyOutrun).
         historyOkAt: 0,
         historyChased: false,
-        poll: poll
+        poll: poll,
+        suspend: function () {
+            resetRead();
+            live.history = [];
+            live.historyDue = 0;
+            live.historyOkAt = 0;
+            live.historyChased = false;
+        }
     };
     viewLive = live;
 
@@ -245,7 +256,7 @@ export function mountCoinView(host, ref, hooks) {
     var change = el("span", "coin-change num");
     var tag = el("span", "live-tag");
     // «Сес:» — this core's result on the market since the session began (the host's figure).
-    var session = el("span", "coin-session num");
+    var session = el("span", "trade-session num");
     session.hidden = true;
     // The core's ping, as the cores read reports it.
     var ping = el("span", "coin-ping num");
@@ -284,9 +295,7 @@ export function mountCoinView(host, ref, hooks) {
     var hereCount = el("span", "");
     hereTitle.appendChild(hereCount);
     root.appendChild(hereTitle);
-    var hereHint = el("div", "coin-here-hint", tr("mini_coin_here_hint"));
-    hereHint.hidden = true;
-    root.appendChild(hereHint);
+    hereTitle.title = tr("mini_coin_here_hint");
     var cards = el("div", "coin-cards");
     root.appendChild(cards);
 
@@ -307,10 +316,17 @@ export function mountCoinView(host, ref, hooks) {
         follow.setAttribute("aria-pressed", on ? "true" : "false");
         if (hooks && hooks.onFollow) hooks.onFollow(on);
     }
-    function pickMode(key) {
-        if (key === live.mode || !COIN_MODES[key]) return;
-        live.mode = key;
+    /** Invalidate pending callbacks before releasing the socket and resetting the model. */
+    function resetRead() {
         live.gen += 1;
+        live.inflight = false;
+        live.historyBusy = false;
+        live.offset = 0;
+        live.page = candlePager();
+        live.drawQueued = false;
+        live.data = null;
+        live.okAt = 0;
+        live.transient = 0;
         live.ring = [];
         live.marks = [];
         live.liqs = [];
@@ -320,25 +336,43 @@ export function mountCoinView(host, ref, hooks) {
         live.pollLast = null;
         live.seeded = false;
         live.open = null;
-        pressChip(chips, key);
         if (viewChart) {
             viewChart.destroy();
             viewChart = null;
         }
-        if (live.data) drawChart(live.data);
-        else chartSkeleton(area);
+        if (live.stream) live.stream.sync();
+        cancelChartReads(false);
         if (live.timer) clearTimeout(live.timer);
         live.timer = null;
-        // Only the tape streams: candles close the socket, the first ticks reply reopens it.
-        if (live.stream) live.stream.sync();
-        if (!live.inflight) poll();
+        if (live.bookTimer) clearTimeout(live.bookTimer);
+        live.bookTimer = null;
+        tag.hidden = true;
+        legend.hidden = true;
+        note.hidden = true;
+        change.textContent = "";
+        clear(price);
+        price.appendChild(el("span", "coin-price-skel chart-skeleton"));
+        source.textContent = trf("mini_coin_loading", { coin: ref.coin });
+        chartSkeleton(area);
+        syncFollow();
     }
+    /** A mode starts with its own poll, even if the previous response was still arriving. */
+    function pickMode(key) {
+        if (live.stopped || key === live.mode || !COIN_MODES[key]) return;
+        live.mode = key;
+        pressChip(chips, key);
+        resetRead();
+        poll();
+    }
+    /** A socket release during a tab switch must not restart polling in the background. */
     function next(ms) {
-        if (token !== viewToken || live.stopped) return;
+        if (token !== viewToken || live.stopped || current !== "chart" || !pageVisible()) return;
         if (live.timer) clearTimeout(live.timer);
         live.timer = setTimeout(poll, ms);
     }
+    /** Read this generation once, cancelling any scheduled duplicate on manual refresh. */
     function poll() {
+        if (live.timer) clearTimeout(live.timer);
         live.timer = null;
         if (token !== viewToken || live.stopped || live.inflight) return;
         if (!pageVisible() || current !== "chart") return;
@@ -347,22 +381,17 @@ export function mountCoinView(host, ref, hooks) {
         // mark line and liquidations (which the host windows by `since_ms` too) between two
         // polls are then never skipped, from the first push on. Prints repeated from there are
         // dropped by the tape merge. Without a socket the two cursors are the same.
-        if (live.mode === "ticks" && live.pollLast != null) body.since_ms = live.pollLast;
+        if (live.pollLast != null) body.since_ms = live.pollLast;
         // The session's start (Settings → Chart → Session), for the host's «Сес:» figure.
         // Only a host whose replies carry `book` knows the field; an older one refuses the read.
         if (hooks && hooks.sessionFrom && live.sessionKnown) body.session_from_ms = hooks.sessionFrom();
         var gen = live.gen;
         live.inflight = true;
         api("/api/coin/ticks", body).then(function (res) {
-            if (token !== viewToken) return;
+            if (token !== viewToken || gen !== live.gen) return;
             live.inflight = false;
             if (res.cancelled) {
                 next(CHART_POLL_MS);
-                return;
-            }
-            // A reply for the mode the user just left: ask again in the new one.
-            if (gen !== live.gen) {
-                next(0);
                 return;
             }
             if (!res.ok || !res.data) {
@@ -372,6 +401,7 @@ export function mountCoinView(host, ref, hooks) {
             received(res.data);
         });
     }
+    /** Keep specific connection and access errors, replacing the generic read failure. */
     function failed(res) {
         if (!live.okAt && chartTransient(res) && live.transient < CHART_TRANSIENT_TRIES) {
             live.transient += 1;
@@ -382,6 +412,11 @@ export function mountCoinView(host, ref, hooks) {
         // afterwards the chart freezes and the tag counts the gap while it reconnects.
         if (res.status === 401 || res.status === 403 || !live.okAt) {
             live.stopped = res.status === 401 || res.status === 403;
+            if (live.stopped) {
+                resetRead();
+                if (live.stream) live.stream.stop();
+                chips.querySelectorAll("button").forEach(function (chip) { chip.disabled = true; });
+            }
             if (viewChart) {
                 viewChart.destroy();
                 viewChart = null;
@@ -393,8 +428,10 @@ export function mountCoinView(host, ref, hooks) {
             clear(price);
             price.textContent = "—";
             change.textContent = "";
+            change.removeAttribute("title");
             tag.hidden = true;
-            chartState(area, tr("mini_chart_error"), res.error || tr("mini_chart_error_note"), live.stopped ? null : function () {
+            var message = res.error && res.error !== tr("mini_error_read") ? res.error : tr("mini_chart_error_note");
+            chartState(area, tr("mini_chart_error"), message, live.stopped ? null : function () {
                 live.transient = 0;
                 chartSkeleton(area);
                 poll();
@@ -428,6 +465,37 @@ export function mountCoinView(host, ref, hooks) {
         for (i = 0; i < list.length; i++) if (list[i].core_name === name) return String(list[i].core);
         return "name:" + String(name || "");
     }
+    /** Reuse unchanged overlays across poll replies and all intervening socket paints. */
+    function syncOverlays(d) {
+        if (viewChart.inputs !== d) {
+            viewChart.inputs = d;
+            var levels = JSON.stringify(d.levels || []);
+            if (viewChart.levelKey !== levels) {
+                viewChart.levelKey = levels;
+                live.levels = coinLevels(d.levels, ref.core);
+                viewChart.levels = pickedLevels();
+            }
+            var cores = Array.isArray(d.positions) ? d.positions.map(function (p) { return [p.core_name, p.core]; }) : [];
+            var deals = JSON.stringify([d.deals, cores]);
+            if (viewChart.dealKey !== deals) {
+                viewChart.dealKey = deals;
+                viewChart.dealMarks = coinDealMarks(d.deals, coreOf);
+            }
+        }
+        viewChart.marks = d.state === "no_tape" ? [] : viewChart.dealMarks;
+        if (viewChart.rawBook === d.book) return;
+        if (live.bookTimer) clearTimeout(live.bookTimer);
+        viewChart.rawBook = d.book;
+        viewChart.book = bookOf(d.book, now);
+        if (viewChart.book && !viewChart.book.stale) {
+            live.bookTimer = setTimeout(function () {
+                if (token !== viewToken || !viewChart || !viewChart.book) return;
+                viewChart.draw();
+            }, d.book.at_ms + BOOK_STALE_MS - now());
+        }
+    }
+
+    /** Update a mounted chart, keeping the detached time window over the loaded series. */
     function drawChart(d) {
         var m = mode();
         if (!viewChart) {
@@ -439,6 +507,7 @@ export function mountCoinView(host, ref, hooks) {
                 candles: live.mode === "ticks" ? null : function () { return live.candles; },
                 history: live.mode === "ticks" ? function () { return live.history; } : null,
                 historyTf: function () { return live.historyTf; },
+                seriesBounds: function () { return seriesBounds(live, m.tf); },
                 tf: m.tf,
                 dp: priceDecimals(d.price_decimals),
                 minSpan: m.minSpan,
@@ -450,7 +519,7 @@ export function mountCoinView(host, ref, hooks) {
                 now: now,
                 homeSpan: function () { return mode().span; },
                 band: function () { return refPrice(live.data); },
-                onView: syncFollow,
+                onView: function () { syncFollow(); readPage(true); },
                 armed: hooks && hooks.armed,
                 canMove: hooks && hooks.canMove,
                 onTradeTap: hooks && hooks.onTradeTap,
@@ -463,14 +532,33 @@ export function mountCoinView(host, ref, hooks) {
                 previewLabel: hooks && hooks.previewLabel,
                 scale: hooks && hooks.scale,
                 onScale: hooks && hooks.onScale,
+                onScaleEnd: hooks && hooks.onScaleEnd,
                 grid: hooks && hooks.grid,
                 // The Chart tab's own chart: a short one gives its volume band to the price.
                 shortVolume: true,
-                // Keep the outcome toast clear of the book and price tags.
-                onLayout: function (right) {
-                    root.style.setProperty("--plot-right", right + "px");
+                // Keep feedback left of the price tags and above the volume and time strips.
+                onLayout: function (width, axis, depth, footer) {
+                    root.style.setProperty("--plot-right", axis + depth + "px");
+                    root.style.setProperty("--plot-axis", axis + "px");
+                    root.style.setProperty("--plot-footer", footer + "px");
+                    if (hooks && hooks.onPlotWidth) hooks.onPlotWidth(width);
                 }
             });
+            if (typeof ResizeObserver === "function") {
+                var chart = viewChart;
+                var notes = root.querySelector(".chart-notes");
+                // Only measure when the copy or its available space changes, never on a tick.
+                chart.captionObserver = new ResizeObserver(function () {
+                    if (chart !== viewChart) return;
+                    var box = wrap.getBoundingClientRect();
+                    var bottom = source.getBoundingClientRect();
+                    chart.captionTop = Math.max(note.getBoundingClientRect().bottom,
+                        notes.getBoundingClientRect().bottom) - box.top;
+                    chart.captionBottom = bottom.height ? box.bottom - bottom.top : 0;
+                    chart.draw();
+                });
+                [wrap, notes, note, source].forEach(function (node) { chart.captionObserver.observe(node); });
+            }
             // The tab's own core has its lines drawn from the start: they are what it trades.
             viewChart.highlight = String(ref.core);
             viewChart.follow = true;
@@ -482,17 +570,13 @@ export function mountCoinView(host, ref, hooks) {
         viewChart.opts.maxSpan = live.mode === "ticks" && live.history.length ? Math.max(m.maxSpan, HISTORY_MAX_SPAN_MS) : m.maxSpan;
         // Before the first print there is no price to tag, only the orders' lines.
         viewChart.opts.live = d.state !== "no_tape";
-        live.levels = coinLevels(d.levels, ref.core);
-        viewChart.levels = pickedLevels();
-        viewChart.marks = d.state === "no_tape" ? [] : coinDealMarks(d.deals, coreOf);
+        syncOverlays(d);
         viewChart.mark = refPrice(d);
-        viewChart.book = bookOf(d.book);
-        // How long ago the host last saw the book change, on the host's own clock.
-        if (viewChart.book && finiteNumber(d.book.at_ms) && finiteNumber(d.now_ms)) viewChart.book.stale = d.now_ms - d.book.at_ms > BOOK_STALE_MS;
         var layers = hooks && hooks.layers ? hooks.layers() : null;
         viewChart.markLine = !layers || layers.mark ? live.marks : [];
         viewChart.liquidations = !layers || layers.liq ? live.liqs : [];
         if (viewChart.follow) viewChart.anchor(viewChart.view.to - viewChart.view.from);
+        else viewChart.clampSeries();
         viewChart.fitY();
         viewChart.draw();
     }
@@ -512,6 +596,7 @@ export function mountCoinView(host, ref, hooks) {
             price.textContent = "—";
             var ref0 = refPrice(d);
             change.className = "coin-change sub";
+            change.removeAttribute("title");
             change.textContent = ref0 != null ? trf("mini_coin_order_price", { price: ref0.toFixed(dp) }) : "";
             return;
         }
@@ -519,10 +604,12 @@ export function mountCoinView(host, ref, hooks) {
         if (finiteNumber(live.open) && live.open > 0) {
             var pct = (p / live.open - 1) * 100;
             change.className = "coin-change num " + (pct >= 0 ? "pos" : "neg");
-            change.textContent = trf("mini_coin_since_open", { pct: signedPct(pct) });
+            change.textContent = signedPct(pct);
+            change.title = trf("mini_coin_since_open", { pct: signedPct(pct) });
         } else {
             change.className = "coin-change num";
             change.textContent = "";
+            change.removeAttribute("title");
         }
     }
     function paintLegend(d, watching) {
@@ -549,47 +636,28 @@ export function mountCoinView(host, ref, hooks) {
         if (!watching && Array.isArray(d.deals) && d.deals.length) items.push({ key: "mini_coin_deals_hint" });
         chartLegend(legend, items);
     }
+    /** A core's single-row summary and the order details available from More. */
     function card(p, dp, mark) {
-        var row = el("div", "coin-core-row");
-        row.setAttribute("role", "button");
-        row.tabIndex = 0;
+        var row = button("coin-core-row", "", toggle);
         row.setAttribute("data-core", String(p.core));
-        var body = el("div", "grow");
-        fullName(body.appendChild(el("div", "coin-core-name")), p.core_name || String(p.core));
-        var line = el("div", "coin-order");
-        var side = p.pending ? "wait" : p.is_short ? "neg" : "pos";
-        line.appendChild(el("span", "badge order-side " + side, p.pending ? "BUY" : sideLabel(p.is_short ? "sell" : "buy")));
-        function bit(label, value) {
-            var b = el("span", "coin-bit");
-            if (label) b.appendChild(el("span", "k", label));
-            b.appendChild(el("span", "num", value));
-            line.appendChild(b);
-        }
-        if (p.pending) {
-            bit(tr("mini_coin_price"), finiteNumber(p.entry) ? p.entry.toFixed(dp) : "—");
-        } else {
-            bit(tr("mini_chart_entry"), finiteNumber(p.entry) ? p.entry.toFixed(dp) : "—");
-            if (finiteNumber(p.take)) bit(tr("mini_chart_take"), p.take.toFixed(dp));
-            if (finiteNumber(p.stop)) bit(tr("mini_chart_stop"), p.stop.toFixed(dp));
-        }
-        var extra = [];
-        if (p.strategy) extra.push(p.strategy);
-        if (finiteNumber(p.volume_usd)) extra.push((p.volume_usd >= 100 ? p.volume_usd.toFixed(0) : p.volume_usd.toFixed(2)) + "$");
-        if (extra.length) bit("", extra.join(" · "));
-        body.appendChild(line);
-        row.appendChild(body);
-        var pnl = el("div", "coin-core-pnl");
-        var value;
-        if (p.pending) {
-            value = finiteNumber(mark) && mark > 0 && finiteNumber(p.entry) ? (p.entry / mark - 1) * 100 : null;
-            pnl.appendChild(el("span", "num", value == null ? "—" : signedPct(value)));
-            pnl.appendChild(el("span", "fine", tr("mini_coin_to_price")));
-        } else {
-            value = finiteNumber(p.pnl_pct) ? p.pnl_pct : null;
-            pnl.appendChild(el("span", "num " + (value == null ? "" : signClass(value)), value == null ? "—" : signedPct(value)));
-            pnl.appendChild(el("span", "fine", tr("mini_coin_pnl")));
-        }
-        row.appendChild(pnl);
+        var name = p.core_name || String(p.core);
+        var side = p.pending ? "BUY" : sideLabel(p.is_short ? "sell" : "buy");
+        var value = p.pending
+            ? finiteNumber(mark) && mark > 0 && finiteNumber(p.entry) ? (p.entry / mark - 1) * 100 : null
+            : p.pnl_pct;
+        var summary = side + (finiteNumber(value) ? " · " + signedPct(value) : "");
+        var detail = [name, summary];
+        if (finiteNumber(value)) detail.push(tr(p.pending ? "mini_coin_to_price" : "mini_coin_pnl"));
+        if (finiteNumber(p.entry)) detail.push(tr(p.pending ? "mini_coin_price" : "mini_chart_entry") + " " + p.entry.toFixed(dp));
+        if (!p.pending && finiteNumber(p.take)) detail.push(tr("mini_chart_take") + " " + p.take.toFixed(dp));
+        if (!p.pending && finiteNumber(p.stop)) detail.push(tr("mini_chart_stop") + " " + p.stop.toFixed(dp));
+        if (p.strategy) detail.push(p.strategy);
+        if (finiteNumber(p.volume_usd)) detail.push(p.volume_usd.toFixed(p.volume_usd >= 100 ? 0 : 2) + "$");
+        row.appendChild(el("span", "coin-core-name", name));
+        row.appendChild(el("span", "coin-core-pnl num " + (p.pending ? "wait" : signClass(value)), summary));
+        row.appendChild(el("span", "drawer-detail", detail.join(" · ")));
+        row.title = detail.join(" · ");
+        /** Pick this core's levels, or clear them on a second activation. */
         function toggle() {
             if (!viewChart) return;
             var key = String(p.core);
@@ -600,12 +668,6 @@ export function mountCoinView(host, ref, hooks) {
             viewChart.fitY();
             viewChart.draw();
         }
-        row.addEventListener("click", toggle);
-        row.addEventListener("keydown", function (event) {
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            toggle();
-        });
         return row;
     }
     function paintHighlight() {
@@ -618,6 +680,7 @@ export function mountCoinView(host, ref, hooks) {
             rows[i].setAttribute("aria-pressed", hl ? "true" : "false");
         }
     }
+    /** Patch summaries in place so keyboard focus survives a poll. */
     function paintCards(d) {
         var list = Array.isArray(d.positions) ? d.positions : [];
         var dp = priceDecimals(d.price_decimals);
@@ -627,7 +690,6 @@ export function mountCoinView(host, ref, hooks) {
         for (i = 0; i < list.length; i++) seen[String(list[i].core)] = true;
         var n = Object.keys(seen).length;
         hereCount.textContent = n ? trf("mini_coin_cores_n", { n: n }) : "";
-        hereHint.hidden = !list.length;
         var box = cards.firstChild;
         if (!list.length || !box || box.querySelector(".coin-empty")) {
             clear(cards);
@@ -652,6 +714,7 @@ export function mountCoinView(host, ref, hooks) {
                 var row = old[key];
                 if (row) {
                     delete old[key];
+                    row.title = fresh.title;
                     clear(row);
                     while (fresh.firstChild) row.appendChild(fresh.firstChild);
                 } else {
@@ -680,12 +743,12 @@ export function mountCoinView(host, ref, hooks) {
         }
         paintHighlight();
     }
+    /** Advance the poll cursor independently of pushes and preserve the historical prefix. */
     function received(d) {
         live.okAt = Date.now();
         live.transient = 0;
         if (current === "chart") markUpdated("chart");
-        if (finiteNumber(d.now_ms)) live.offset = d.now_ms - Date.now();
-        keepNewerBook(d);
+        mergeSnapshot(live, d, live.okAt);
         live.data = d;
         if (Object.prototype.hasOwnProperty.call(d, "book")) live.sessionKnown = true;
         // Cursor replies omit the opening; the window's first reply keeps it.
@@ -698,7 +761,10 @@ export function mountCoinView(host, ref, hooks) {
             // prints arriving first would have cut short (mergeRing keeps only what is newer).
             live.seeded = true;
         }
-        else live.candles = candleList(d.candles);
+        else {
+            live.candles = mergeCandles(live.candles, candleList(d.candles));
+            if (finiteNumber(d.last_tick_ms)) live.pollLast = d.last_tick_ms;
+        }
         mergeMarks(d);
         var watching = d.state === "no_tape";
         tag.hidden = false;
@@ -714,6 +780,7 @@ export function mountCoinView(host, ref, hooks) {
         if (live.stream) live.stream.sync();
         // The minute history rides the poll, which keeps running (slower) while the socket is up.
         if (live.mode === "ticks") wantHistory();
+        else readPage();
         next(live.stream && live.stream.up() ? STREAM_POLL_MS : CHART_SLOW_POLL_MS);
     }
 
@@ -727,6 +794,7 @@ export function mountCoinView(host, ref, hooks) {
             note.appendChild(el("span", "live-dot"));
             note.appendChild(el("span", "coin-watch-more", tr("mini_coin_watch_note")));
             setLiveTag(tag, tr("mini_coin_connecting"), false);
+            tag.classList.add("connecting");
             source.textContent = tr("mini_coin_watch_scale");
         } else if (d.state === "live") {
             setLiveTag(tag, tr("mini_chart_live"), false);
@@ -770,28 +838,32 @@ export function mountCoinView(host, ref, hooks) {
     /** One prints frame: merge it like a poll's delta and redraw on the next frame. */
     function streamFrame(f) {
         var d = live.data;
-        if (live.mode !== "ticks" || !d) return;
-        if (finiteNumber(f.now_ms)) {
-            live.offset = f.now_ms - Date.now();
+        if (!streamWanted() || !d) return;
+        var late = finiteNumber(d.now_ms) && (!finiteNumber(f.now_ms) || f.now_ms < d.now_ms);
+        if (finiteNumber(f.now_ms) && (!finiteNumber(d.now_ms) || f.now_ms > d.now_ms)) {
+            live.offset = Math.max(live.offset, f.now_ms - Date.now());
             d.now_ms = f.now_ms;
         }
         mergeRing(live, f.ticks, f.truncated === true, now());
         // The host's price is its last print (`latest_price`); the newest streamed one is it,
         // so the axis tag keeps up with the tape instead of waiting for the next poll.
         if (Array.isArray(f.ticks) && f.ticks.length && live.ring.length) d.mark_price = live.ring[live.ring.length - 1][1];
-        if (finiteNumber(f.last_tick_ms)) d.last_tick_ms = f.last_tick_ms;
-        if (f.book && typeof f.book === "object") d.book = f.book;
+        if (finiteNumber(f.last_tick_ms) && (!finiteNumber(d.last_tick_ms) || f.last_tick_ms >= d.last_tick_ms)) d.last_tick_ms = f.last_tick_ms;
+        if (f.book && typeof f.book === "object" && (!d.book || f.book.at_ms >= d.book.at_ms)) d.book = f.book;
         live.okAt = Date.now();
         root.setAttribute("data-last", live.last == null ? "" : String(live.last));
-        if (typeof f.state === "string" && f.state !== d.state) {
-            d.state = f.state;
+        var state = f.last_tick_ms === d.last_tick_ms ? f.state : retainedState(d.now_ms, d.last_tick_ms, f.state);
+        if (!late && typeof state === "string" && state !== d.state) {
+            d.state = state;
             paintState(d);
         }
         if (live.drawQueued) return;
         live.drawQueued = true;
+        var gen = live.gen;
         var paint = function () {
+            if (token !== viewToken || gen !== live.gen || live.stopped) return;
             live.drawQueued = false;
-            if (token !== viewToken || !live.data) return;
+            if (!live.data || !pageVisible() || current !== "chart") return;
             drawChart(live.data);
             paintHero(live.data);
         };
@@ -809,12 +881,6 @@ export function mountCoinView(host, ref, hooks) {
         if (newest != null) return held != null ? Math.max(held, newest) : newest;
         return held;
     }
-    /** A reply's book replaces the socket's only when it is not older. */
-    function keepNewerBook(d) {
-        var held = live.data && live.data.book;
-        if (!held || !d.book || !live.stream || !live.stream.up()) return;
-        if (finiteNumber(held.at_ms) && finiteNumber(d.book.at_ms) && held.at_ms > d.book.at_ms) d.book = held;
-    }
     /**
      * While the socket is up a following tape moves its live edge a pixel at a time, so a quiet
      * market glides instead of stepping on each poll.
@@ -827,8 +893,9 @@ export function mountCoinView(host, ref, hooks) {
         if (viewChart) {
             span = viewChart.view.to - viewChart.view.from;
             if (viewChart.follow && !live.drawQueued) {
+                var previous = viewChart.view.to;
                 viewChart.anchor(span);
-                viewChart.draw();
+                if (viewChart.view.to !== previous) viewChart.draw();
             }
         }
         var px = viewChart && viewChart.canvas && viewChart.canvas.clientWidth > 0 ? viewChart.canvas.clientWidth : 300;
@@ -842,7 +909,7 @@ export function mountCoinView(host, ref, hooks) {
      * nothing. A failed read leaves the chart the tape alone until the retry.
      * On a busy pair the held prints can span less than a minute: once the tape's first print
      * has moved past the last history candle's end, a gap would stand until the next refresh,
-     * so the history is asked again at once — once per answer, never inside a failed read's
+     * so the history is asked again at once — once per scheduled read, never inside a failed read's
      * backoff or a pending answer's wait.
      */
     function wantHistory() {
@@ -851,8 +918,9 @@ export function mountCoinView(host, ref, hooks) {
         if (!due && !historyOutrun()) return;
         if (!due) live.historyChased = true;
         live.historyBusy = true;
+        var gen = live.gen;
         api("/api/coin/history", { core: ref.core, market: ref.market }).then(function (res) {
-            if (token !== viewToken) return;
+            if (token !== viewToken || gen !== live.gen) return;
             live.historyBusy = false;
             if (res.cancelled) return;
             if (!res.ok || !res.data) {
@@ -864,14 +932,30 @@ export function mountCoinView(host, ref, hooks) {
                 live.historyOkAt = 0;
                 return;
             }
-            var end = historyEnd();
             live.history = candleList(res.data.candles);
             live.historyOkAt = Date.now();
-            // A chase ends once an answer reaches further; one that does not waits its turn.
-            if (historyEnd() > end) live.historyChased = false;
+            // A still-lagging feed can cross a minute boundary during the early read.
+            // Only a scheduled refresh earns another chase, even if the answer advanced.
+            if (due) live.historyChased = false;
             if (finiteNumber(res.data.tf_ms) && res.data.tf_ms > 0) live.historyTf = res.data.tf_ms;
             live.historyDue = Date.now() + (res.data.pending === true ? HISTORY_PENDING_MS : HISTORY_REFRESH_MS);
             if (viewChart && live.data && live.mode === "ticks") drawChart(live.data);
+        });
+    }
+
+    /** Issue only a due page for the current model, dropping replies after a reset. */
+    function readPage(moved) {
+        if (!pageVisible() || current !== "chart") return;
+        var m = mode();
+        var before = wantPage(live, viewChart, m.tf, now(), moved);
+        if (!(before > 0)) return;
+        var gen = live.gen;
+        live.historyBusy = true;
+        api("/api/coin/history", { core: ref.core, market: ref.market, tf: live.mode, before_ms: before }).then(function (res) {
+            if (token !== viewToken || gen !== live.gen) return;
+            live.historyBusy = false;
+            if (res.cancelled) return;
+            if (receivePage(live, m, before, res) && viewChart && live.data) drawChart(live.data);
         });
     }
 
@@ -940,7 +1024,7 @@ export function mountCoinView(host, ref, hooks) {
         var usd = d && finiteNumber(d.session_usd) ? d.session_usd : null;
         session.hidden = usd == null;
         if (usd == null) return;
-        session.className = "coin-session num " + signClass(usd);
+        session.className = "trade-session num " + signClass(usd);
         session.textContent = trf("mini_coin_session", { usd: signedDollars(usd) });
     }
     /** Draw again after a Settings → Chart change: the layers, the grid, the background. */
@@ -961,13 +1045,16 @@ export function mountCoinView(host, ref, hooks) {
     return { root: root, area: area, live: live, follow: function () { follow.click(); } };
 }
 
-// The live sheet polls only while the page is visible.
-/** Run the Chart tab's view poll only while that tab is shown on a visible page. */
+/** Pause on another tab, discarding the model only when Telegram hides the whole page. */
 export function syncCoinView() {
     var live = viewLive;
     if (!live || live.stopped) return;
+    if (!pageVisible()) {
+        live.suspend();
+        return;
+    }
     if (live.stream) live.stream.sync();
-    if (!pageVisible() || current !== "chart") {
+    if (current !== "chart") {
         if (live.timer) clearTimeout(live.timer);
         live.timer = null;
         return;
@@ -979,12 +1066,14 @@ export function syncCoinView() {
 export function unmountCoinView() {
     viewToken += 1;
     if (viewLive) {
+        cancelChartReads(true);
+        viewLive.stopped = true;
+        if (viewLive.bookTimer) clearTimeout(viewLive.bookTimer);
         if (viewLive.timer) clearTimeout(viewLive.timer);
         viewLive.timer = null;
         if (viewLive.stream) viewLive.stream.stop();
         if (viewLive.glide) clearTimeout(viewLive.glide);
         viewLive.glide = null;
-        viewLive.stopped = true;
         viewLive = null;
     }
     if (viewChart) {

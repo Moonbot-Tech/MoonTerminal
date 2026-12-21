@@ -1,7 +1,7 @@
 // Chart data merging: the print list and the ring of live prints.
 //
 // Owns: nothing: pure functions over the caller's state.
-// Exports: tickList, mergeRing.
+// Exports: tickList, mergeRing, mergeSnapshot, retainedState.
 // Must not: touch the DOM.
 
 import { finiteNumber } from "../core/format.js";
@@ -19,6 +19,33 @@ export function tickList(value) {
     return out;
 }
 
+/** Match charts::live_state when the freshest sample and freshest print came from different feeds. */
+export function retainedState(now, last, fallback) {
+    if (!finiteNumber(now) || !finiteNumber(last)) return fallback;
+    return now - last > 5000 ? "stale" : "live";
+}
+
+/** Preserve newer push fields while still admitting the poll's orders, deals and own cursor. */
+export function mergeSnapshot(live, d, receivedAt) {
+    var held = live.data;
+    var late = held && finiteNumber(held.now_ms) && (!finiteNumber(d.now_ms) || d.now_ms <= held.now_ms);
+    // A delayed response may carry a later sample than the last frame yet still trail
+    // the clock that has been running since that frame. Do not revive an expired book.
+    if (late) d.now_ms = held.now_ms;
+    else if (finiteNumber(d.now_ms)) live.offset = held ? Math.max(live.offset, d.now_ms - receivedAt) : d.now_ms - receivedAt;
+    if (held && held.book && (!d.book || !finiteNumber(d.book.at_ms) || d.book.at_ms < held.book.at_ms)) d.book = held.book;
+    var olderPrint = held && finiteNumber(held.last_tick_ms) && finiteNumber(d.last_tick_ms) && d.last_tick_ms < held.last_tick_ms;
+    if (late || olderPrint || (live.stream && live.stream.up() && held && held.last_tick_ms != null && d.last_tick_ms == null)) {
+        d.mark_price = held.mark_price;
+        d.last_tick_ms = held.last_tick_ms;
+        d.state = late ? held.state : retainedState(d.now_ms, d.last_tick_ms, held.state);
+        // Grid precision belongs to the polled market metadata, never to a push frame.
+        if (!finiteNumber(d.price_decimals)) d.price_decimals = held.price_decimals;
+        // Never let an older whole-window reply clear the newer tape.
+        d.truncated = false;
+    }
+}
+
 // Append a live reply's prints to `live.ring` past the `live.last` cursor; a truncated reply
 // replaces the ring. An inclusive cursor repeats the boundary millisecond, so a print at that
 // millisecond is dropped only as the repeat of one the ring already held there, each held print
@@ -27,27 +54,27 @@ export function tickList(value) {
 // and at most LIVE_RING prints.
 export function mergeRing(live, ticks, truncated, nowMs) {
     var list = tickList(ticks);
-    if (truncated) {
+    if (truncated && (live.last == null || (list.length && list[list.length - 1][0] >= live.last))) {
         live.ring = [];
         live.last = null;
     }
     var ring = live.ring;
     var edge = live.last;
     // The prints held at the cursor's millisecond, each able to absorb one repeat.
-    var held = [];
+    var held = new Map();
     var j;
-    for (j = ring.length - 1; edge != null && j >= 0 && ring[j][0] === edge; j--) held.push(ring[j]);
+    for (j = ring.length - 1; edge != null && j >= 0 && ring[j][0] === edge; j--) {
+        var key = ring[j].join("|");
+        held.set(key, (held.get(key) || 0) + 1);
+    }
     var i;
     for (i = 0; i < list.length; i++) {
         var tick = list[i];
         if (edge != null && tick[0] < edge) continue;
         if (edge != null && tick[0] === edge) {
-            var repeat = -1;
-            for (j = 0; j < held.length && repeat < 0; j++) {
-                if (held[j][1] === tick[1] && held[j][2] === tick[2] && held[j][3] === tick[3]) repeat = j;
-            }
-            if (repeat >= 0) {
-                held.splice(repeat, 1);
+            var id = tick.join("|");
+            if (held.get(id)) {
+                held.set(id, held.get(id) - 1);
                 continue;
             }
         }

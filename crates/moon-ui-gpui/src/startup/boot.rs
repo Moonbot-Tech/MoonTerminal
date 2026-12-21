@@ -289,6 +289,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         presets_dirty,
         preset_switch_pending: false,
         preset_charts: Default::default(),
+        preset_books: Default::default(),
         presets_writable,
         preset_guards: Default::default(),
         detects_view_dirty: false,

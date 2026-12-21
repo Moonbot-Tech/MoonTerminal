@@ -276,12 +276,12 @@ pub(crate) const DOCK_PANELS: &[DockPanelKind] = &[
         home_order: None,
         tab_counters: false,
         tab_colour_split: false,
-        mk_docked: |b, g, _info, w, cx| {
-            Rc::new(cx.new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), w, cx)))
+        mk_docked: |b, g, info, w, cx| {
+            Rc::new(cx.new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), info, w, cx)))
         },
         mk_detached: |b, g, w, cx| DetachedContent {
             view: cx
-                .new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), w, cx))
+                .new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), None, w, cx))
                 .into(),
             widths_reset: None,
         },

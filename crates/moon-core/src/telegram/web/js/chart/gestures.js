@@ -10,6 +10,7 @@ import { CENTER_HOLD_MS, CHART_DOUBLE_TAP_MS, CHART_DOUBLE_TAP_PX, CHART_DRAG_ST
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const gesturesMethods = {
+    /** Bind input once. Both pinch axes share a single fit and draw per move. */
     bind: function () {
         var self = this;
         var cv = this.canvas;
@@ -63,9 +64,9 @@ export const gesturesMethods = {
             return !!(self.opts.cursorMode && self.opts.cursorMode());
         }
         // The price line of the finger picking an order, or none once it left the zone.
-        function preview(y, side) {
-            var pick = self.orderPrice(y);
-            self.preview = pick ? { price: pick.price, text: pick.text, side: side, label: self.opts.previewLabel ? self.opts.previewLabel(pick.price, side) : "" } : null;
+        function preview(point, side) {
+            var pick = self.orderPrice(point.y);
+            self.preview = pick ? { x: point.x, y: point.y, price: pick.price, text: pick.text, side: side, label: self.opts.previewLabel ? self.opts.previewLabel(pick.price, side) : "" } : null;
             self.draw();
         }
         function dropPreview() {
@@ -97,7 +98,7 @@ export const gesturesMethods = {
                     return;
                 }
                 tradeTap = { id: e.pointerId, side: side, direct: false, out: false };
-                preview(at.y, side);
+                preview(at, side);
                 return;
             }
             if (tradeTap && tradeTap.direct && !tradeTap.out) {
@@ -111,7 +112,7 @@ export const gesturesMethods = {
                 var direct = self.opts.bookTap ? self.opts.bookTap() : null;
                 if (direct) {
                     tradeTap = { id: e.pointerId, side: direct, direct: true, out: false, y: at.y };
-                    preview(at.y, direct);
+                    preview(at, direct);
                     return;
                 }
             }
@@ -194,7 +195,7 @@ export const gesturesMethods = {
                     hapticSelection();
                     return;
                 }
-                preview(p.y, tradeTap.side);
+                preview(p, tradeTap.side);
                 return;
             }
             if (rightDrag && rightDrag.id === e.pointerId) {
@@ -247,13 +248,16 @@ export const gesturesMethods = {
                 // once the fingers stand apart enough along it to measure. Time is stretched from
                 // the window the pinch began on, pinned to the live edge while live (the phone's
                 // only zoom plays the terminal's unmodified wheel), else about the fingers.
+                var vertical = pinch.scale != null && pinch.dy > PINCH_MIN_PX && dy > PINCH_MIN_PX;
+                if (vertical) {
+                    var pct = Math.min(SCALE_MAX_PCT, Math.max(SCALE_MIN_PCT, pinch.scale * pinch.dy / dy));
+                    self.opts.onScale(Math.round(pct * 100) / 100, true);
+                    pinch.scaled = true;
+                }
                 if (pinch.dx > PINCH_MIN_PX && dx > PINCH_MIN_PX) {
                     var fx = clamp01((pinch.mid - cv.getBoundingClientRect().left) / self.plotWidth());
                     self.zoomSpan((pinch.to - pinch.from) * pinch.dx / dx, fx, true, pinch);
-                }
-                if (pinch.scale != null && pinch.dy > PINCH_MIN_PX && dy > PINCH_MIN_PX) {
-                    var pct = Math.min(SCALE_MAX_PCT, Math.max(SCALE_MIN_PCT, pinch.scale * pinch.dy / dy));
-                    self.opts.onScale(Math.round(pct * 100) / 100);
+                } else if (vertical) {
                     self.fitY();
                     self.draw();
                 }
@@ -407,7 +411,10 @@ export const gesturesMethods = {
                 self.draw();
             }
             var list = active();
-            if (list.length < 2) pinch = null;
+            if (list.length < 2) {
+                if (pinch && pinch.scaled && self.opts.onScaleEnd) self.opts.onScaleEnd();
+                pinch = null;
+            }
             drag = list.length === 1 ? { x: list[0].x, y: list[0].y, lastX: list[0].x, lastY: list[0].y, moved: true, hold: liveHold(), shift: self.priceShift || 0, cursor: self.cursor } : null;
         }
         cv.addEventListener("pointerup", function (e) { release(e, true); });
@@ -423,14 +430,18 @@ export const gesturesMethods = {
             // Shift or Alt pans. A Shift wheel the platform moved onto X is read from X.
             var dy = e.deltaY;
             var steps = e.wheelDeltaY;
-            if (!dy && e.shiftKey) {
+            var horizontal = !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(dy);
+            if (horizontal) {
                 dy = e.deltaX;
                 steps = e.wheelDeltaX;
             }
             if (!dy || !isFinite(dy)) return;
             var notches = wheelNotches(dy, e.deltaMode, steps);
-            if ((e.shiftKey || e.altKey) && !e.ctrlKey) {
-                self.panX(notches != null ? -notches * WHEEL_PAN_PX_PER_NOTCH : dy);
+            if ((horizontal || e.shiftKey || e.altKey) && !e.ctrlKey) {
+                // Native horizontal scrolling moves the viewport, while panX moves the content.
+                // Preserve the terminal's Shift/Alt wheel convention.
+                var distance = notches != null ? -notches * WHEEL_PAN_PX_PER_NOTCH : dy;
+                self.panX(horizontal && !e.shiftKey && !e.altKey ? -distance : distance);
                 self.userMoved();
                 return;
             }

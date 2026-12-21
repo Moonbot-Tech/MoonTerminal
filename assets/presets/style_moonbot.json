@@ -12,6 +12,7 @@
   "sections": {
     "mode": "manual",
     "manual_dock": {
+      "exchange_books": "bars",
       "center": {
         "kind": "split",
         "axis": "horizontal",

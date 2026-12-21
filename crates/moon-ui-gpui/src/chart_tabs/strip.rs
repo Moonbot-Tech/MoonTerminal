@@ -690,6 +690,8 @@ impl Render for ChartTabs {
             .child(
                 div()
                     .track_focus(&self.body_focus)
+                    .pt(px(self.book_insets[0]))
+                    .pb(px(self.book_insets[1]))
                     .flex_1()
                     .w_full()
                     .min_h(px(0.0))

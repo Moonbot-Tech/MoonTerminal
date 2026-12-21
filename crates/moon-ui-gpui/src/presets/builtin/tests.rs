@@ -7,13 +7,35 @@ use moon_core::config::presets::{
     BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, BUILTIN_LITE, PresetName, codec,
 };
 
+/// The panel starts independently of the chart's own book preference.
+#[gpui::test]
+fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppContext) {
+    use crate::shell::presets::sections::manual_dock;
+    use gpui::AppContext;
+    use moon_core::config::{BookKind, presets::PresetTopology};
+    let style = cx.new(|_| BookKind::Bars);
+    for (id, kind) in [
+        ("scalping", BookKind::Ladder),
+        ("style_moonbot", BookKind::Bars),
+    ] {
+        let preset = find(PresetMode::Manual, &PresetId::builtin(id)).expect("built-in");
+        let mut tree: PresetTopology =
+            serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+        manual_dock::available(&mut tree, &[], false);
+        cx.update(|app| {
+            manual_dock::apply_book(&tree, &style, app);
+            assert_eq!(*style.read(app), kind, "{id}");
+        });
+    }
+}
+
 /// Check each actual translation, never the runtime fallback dictionary.
 #[test]
 fn every_embedded_definition_has_valid_sections_and_translations() {
     let mut ids = std::collections::HashSet::new();
     let mut keys = vec![
         "presets.name.mine".to_owned(),
-        "presets.description.mine".to_owned(),
+        "presets.migrated".to_owned(),
         "presets.skipped".to_owned(),
     ];
     for file in FILES.files() {

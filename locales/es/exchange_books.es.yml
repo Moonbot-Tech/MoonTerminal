@@ -1,5 +1,8 @@
 _version: 1
 
+exchange_books.ladder: "Escalera"
+exchange_books.depth: "Profundidad"
+
 exchange_books.spot: "al contado"
 exchange_books.futures: "futuros"
 exchange_books.order: "orden de %{size}"

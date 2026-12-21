@@ -6,12 +6,12 @@ use moon_core::config::presets::{
     BUILTIN_LITE, PresetId, PresetMode, PresetName, PresetState, Sections,
 };
 
-/// File names and the active selection must not reorder the picker in either mode.
+/// Only personal rows follow display names, including the translated migration snapshot.
 #[test]
 fn picker_orders_builtins_before_the_personal_snapshot() {
     use moon_core::config::presets::{BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, MINE_AUTO};
 
-    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = BUILTIN_LITE.into();
     let ids = |mode| {
@@ -31,6 +31,33 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
             "builtin.style_moonbot",
         ]
     );
+    for name in ["Zulu", "alpha"] {
+        state.users.push(
+            moon_core::config::presets::user::snapshot(name, PresetMode::Auto, Sections::new())
+                .expect("valid name"),
+        );
+    }
+    let list = rows(&state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
+    assert_eq!(list[0].id.0, BUILTIN_FULL_AUTO);
+    assert_eq!(list[1].name, "alpha");
+    assert_eq!(list[2].id.0, MINE_AUTO);
+    assert!(!list[2].own);
+    assert_eq!(list[3].name, "Zulu");
+}
+
+/// A fresh popup must explain its lock before a user attempts to change the selection.
+#[test]
+fn picker_refusal_precedes_any_action() {
+    let picker = Picker::default();
+    assert!(matches!(
+        picker.problem(false, false),
+        Some(Problem::Unavailable(PresetRefusal::ReadOnly))
+    ));
+    assert!(matches!(
+        picker.problem(true, true),
+        Some(Problem::Unavailable(PresetRefusal::OrderEdit))
+    ));
+    assert!(picker.problem(true, false).is_none());
 }
 
 /// Exercise the same installation and dump that supply the picker and Save As.
@@ -173,6 +200,59 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
         assert!(slots[i][0].get("fixed_px").is_none());
         assert!(slots[i][0].get("bare").is_none());
     }
+}
+
+/// A switched book survives Save As and decoding for a different group regardless of its slot.
+#[gpui::test]
+fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext;
+    crate::test_locale::warm();
+    use crate::panels::ExchangeBooksPanel;
+    use moon_core::config::{
+        BookKind,
+        presets::{PresetTopology, parse_preset, to_json, user},
+    };
+
+    /// Follow the panel identity through splits and tab strips as the preset evolves.
+    fn find_books(node: &mut moon_ui::PanelState) -> Option<&mut moon_ui::PanelState> {
+        if node.panel_name == "ExchangeBooks" {
+            return Some(node);
+        }
+        node.children.iter_mut().find_map(find_books)
+    }
+
+    let mut dump = moonbot_dock(cx);
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
+    let books = find_books(&mut dump.center)
+        .or_else(|| {
+            [
+                &mut dump.left_dock,
+                &mut dump.right_dock,
+                &mut dump.bottom_dock,
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|side| find_books(&mut side.panel))
+        })
+        .expect("Moonbot preset must contain ExchangeBooks");
+    let style = cx.new(|_| BookKind::Bars);
+    cx.update(|app| ExchangeBooksPanel::select_kind(&style, BookKind::Ladder, app));
+    *books = ExchangeBooksPanel::saved_state("GROUP_A", cx.update(|app| *style.read(app)));
+    let sections = capture_dock(&dump, &state);
+    let preset = user::snapshot("Copy", PresetMode::Manual, sections).expect("snapshot");
+    let restored = parse_preset(&to_json(&preset)).expect("saved preset");
+    let mut tree: PresetTopology =
+        serde_json::from_value(restored.sections["manual_dock"].clone()).expect("dock");
+    super::manual_dock::available(&mut tree, &[], false);
+    assert_eq!(tree.exchange_books, Some(BookKind::Ladder));
+    let other = cx.new(|_| BookKind::Bars);
+    cx.update(|app| {
+        super::manual_dock::apply_book(&tree, &other, app);
+        assert_eq!(*other.read(app), BookKind::Ladder);
+    });
+    super::manual_dock::available(&mut tree, &["ExchangeBooks".into()], false);
+    assert_eq!(tree.exchange_books, None);
 }
 
 /// The saved definition and subsequent captures from it retain the strip's presentation.

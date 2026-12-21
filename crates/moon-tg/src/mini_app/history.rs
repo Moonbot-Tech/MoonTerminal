@@ -1,4 +1,4 @@
-//! The tick chart's minute history: the pair's 1-minute candles before its first print.
+//! The tape's minute history and the candle chart's older pages.
 //!
 //! A pair opened a moment ago has a tape of a few seconds. Its past is still known — the 1m
 //! tab draws it — so the tick chart asks for that same series on its own route
@@ -6,8 +6,8 @@
 //! chart opens and about once a minute after (once more early when its tape has outrun the last
 //! answer), never on the tape's half-second poll.
 //!
-//! The series is [`coin_candles_from`] at one minute, the 1m tab's composition (on the station
-//! over the lent cache, which its 1m tab does not read): the candle cache's one-minute rows, then
+//! A timeframe and an exclusive boundary request an older day at the selected resolution.
+//! Each series uses [`coin_candles_from`] over the cache's one- or five-minute rows, then
 //! the prints the host holds (the core's ring with its chart archive, or the
 //! station's recorder). Minutes older than everything the host holds are asked of the venue's
 //! public kline REST ([`kline_fill`]: one worker, the per-host gate, its memo and its retry cap),
@@ -30,8 +30,8 @@ use moon_core::telegram::web::dto::{CoinHistoryDto, CoinTfDto};
 use moon_core::venue::Venue;
 
 use super::charts::{
-    authorize, chart_read, claim_pending, coin_candle_window, coin_candles_from, finish_grant,
-    finish_live_read,
+    authorize, candle_kind, chart_read, claim_pending, coin_candle_window, coin_candles_from,
+    finish_grant, finish_live_read,
 };
 use super::trade::market_listed;
 use super::{mini_access, visible_cores};
@@ -43,8 +43,37 @@ mod tests;
 /// Width of one history candle.
 pub(super) const HISTORY_TF_MS: i64 = 60_000;
 
-/// The kline cache's kind for one-minute rows.
-const HISTORY_KIND_MIN: u32 = 1;
+/// Each older read can cover the widest zoom without making every poll carry a day.
+const PAGE_MS: i64 = 86_400_000;
+
+/// Keep the wall clock for retention separate from the historical read's inclusive end.
+#[derive(Clone, Copy)]
+struct HistoryWindow {
+    from: i64,
+    end: i64,
+    width: i64,
+    kind: u32,
+    now: i64,
+}
+
+/// Without a cursor the tape retains its two-hour window. A page ends before a full bucket.
+fn history_window(now: i64, page: Option<(CoinTfDto, i64)>) -> HistoryWindow {
+    let (tf, before) = page.unwrap_or((CoinTfDto::M1, now));
+    let (recent, width) = coin_candle_window(tf, now);
+    let boundary = before.min(now).div_euclid(width) * width;
+    let (from, end) = if page.is_some() {
+        ((boundary - PAGE_MS).max(0), boundary - 1)
+    } else {
+        (recent, now)
+    };
+    HistoryWindow {
+        from,
+        end,
+        width,
+        kind: candle_kind(width),
+        now,
+    }
+}
 
 /// With no candle held at all, the venue is asked up to the last quarter-hour rather than the
 /// last closed minute: that edge moves every minute, and each new minute would be a request of its
@@ -70,6 +99,7 @@ pub(super) fn mini_coin_history(
     chat: i64,
     core: u64,
     market: String,
+    page: Option<(CoinTfDto, i64)>,
     reply: SyncSender<Result<CoinHistoryDto, MiniAppApiError>>,
 ) {
     let access = match authorize(host, chat, core) {
@@ -107,7 +137,7 @@ pub(super) fn mini_coin_history(
                 &source,
                 core,
                 &market,
-                now,
+                history_window(now, page),
                 lend.and_then(|open| open()),
             ))
         });
@@ -136,7 +166,7 @@ pub(super) fn mini_coin_history(
 /// Where the minutes a series lacks are asked for. One implementation, the venue's REST through
 /// [`kline_fill`]; the seam lets the unit tests stand a fake venue in its place.
 trait TopUp {
-    /// Whether a one-minute window of this market is still queued or being fetched, including one
+    /// Whether a window of this market and resolution is still queued or being fetched, including one
     /// waiting out [`kline_fill::RETRY_AFTER`] before its next attempt.
     fn fetching(&self) -> bool;
     /// Whether the data disk can take `bytes` more and still keep its reserve.
@@ -147,6 +177,7 @@ trait TopUp {
 
 /// The venue's public kline REST through [`kline_fill`], stored into one candle cache.
 struct VenueTopUp<'a> {
+    kind: u32,
     cache: KlineCache,
     exchange: String,
     venue: Venue,
@@ -155,7 +186,7 @@ struct VenueTopUp<'a> {
 
 impl TopUp for VenueTopUp<'_> {
     fn fetching(&self) -> bool {
-        kline_fill::shared().in_flight(&self.exchange, self.market, HISTORY_KIND_MIN)
+        kline_fill::shared().in_flight(&self.exchange, self.market, self.kind)
     }
 
     fn room(&self, bytes: u64) -> bool {
@@ -167,7 +198,7 @@ impl TopUp for VenueTopUp<'_> {
     }
 }
 
-/// Compose the minute series and ask the venue for the minutes before everything the host holds.
+/// Compose one page and ask the venue for the prefix before everything the host holds.
 ///
 /// Args:
 ///     lent: The host's own candle cache when its market source keeps none (the station).
@@ -175,7 +206,7 @@ fn read_history(
     source: &MarketDataSource,
     core: u64,
     market: &str,
-    now: i64,
+    window: HistoryWindow,
     lent: Option<KlineCache>,
 ) -> CoinHistoryDto {
     // One read of the address: the exchange key, its venue and the source's cache from one lock.
@@ -187,13 +218,16 @@ fn read_history(
         .or(lent);
     let top_up = address.as_ref().and_then(|address| {
         Some(VenueTopUp {
+            kind: window.kind,
             cache: cache.clone()?,
             exchange: address.exchange_key.clone(),
             venue: address.venue?,
             market,
         })
     });
-    let (from, _) = coin_candle_window(CoinTfDto::M1, now);
+    if window.end < window.from {
+        return compose(None, Vec::new, window);
+    }
     compose(
         top_up.as_ref().map(|top_up| top_up as &dyn TopUp),
         // No fallback prints: the tape's own window is the page's, and this read takes the
@@ -204,53 +238,50 @@ fn read_history(
                 cache.as_ref(),
                 core,
                 market,
-                CoinTfDto::M1,
-                now,
+                (window.from, window.width),
+                window.end,
                 &[],
             )
         },
-        from,
-        now,
+        window,
     )
 }
 
-/// One answer: the series `read` composes and whether a venue fill is out for it.
+/// One answer: the series, any pending fill, and whether an older page can still be filled.
 ///
 /// A window is asked only while none is in flight, so a failing venue costs [`kline_fill`]'s own
 /// bounded retries ([`kline_fill::MAX_ATTEMPTS`], [`kline_fill::RETRY_AFTER`] apart) and never one
 /// more request per page read. `in_flight` is looked at before the read as well: a fill that
 /// lands between the read and a later look would otherwise answer `pending: false` with candles
-/// missing the bars it just stored. Never below what the cache keeps of one-minute rows
+/// missing the bars it just stored. Never below what the cache keeps of the requested rows
 /// ([`candles::keep_from`]), and never past the disk's reserve.
 fn compose(
     top_up: Option<&dyn TopUp>,
     read: impl FnOnce() -> Vec<[f64; 6]>,
-    from: i64,
-    now: i64,
+    page: HistoryWindow,
 ) -> CoinHistoryDto {
     let before = top_up.is_some_and(|top_up| top_up.fetching());
     let candles = read();
+    let step = i64::from(page.kind) * HISTORY_TF_MS;
+    let floor = candles::keep_from(page.kind, page.now)
+        .div_euclid(step)
+        .saturating_add(1)
+        .saturating_mul(step);
     let after = top_up.is_some_and(|top_up| {
-        if !before {
-            let floor = candles::keep_from(HISTORY_KIND_MIN, now);
-            let floor = floor
-                .div_euclid(HISTORY_TF_MS)
-                .saturating_add(1)
-                .saturating_mul(HISTORY_TF_MS);
-            if let Some(window) = missing_head(&candles, from.max(floor), now) {
-                let bars = ((window.to_ms - window.from_ms) / HISTORY_TF_MS).max(0) as u64;
-                if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
-                    top_up.ask(window);
-                }
+        if !before && let Some(window) = missing_head(&candles, page, floor) {
+            let bars = ((window.to_ms - window.from_ms) / step).max(0) as u64;
+            if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
+                top_up.ask(window);
             }
         }
         top_up.fetching()
     });
     CoinHistoryDto {
-        now_ms: now,
-        tf_ms: HISTORY_TF_MS,
+        now_ms: page.now,
+        tf_ms: page.width,
         candles,
         pending: before || after,
+        exhausted: page.from <= floor,
     }
 }
 
@@ -263,25 +294,24 @@ fn compose(
 /// the window ends at the last quarter-hour ([`EMPTY_STEP_MS`]), so a pair nobody trades costs a
 /// request every fifteen minutes at most, not every minute.
 ///
-/// Args:
-///     candles: The composed series, oldest first, each `t_open_ms` aligned to the minute.
-///     from: Open of the window's first minute.
-///     now: The host's clock, UTC ms.
-fn missing_head(candles: &[[f64; 6]], from: i64, now: i64) -> Option<FillWindow> {
-    let closed_end = now.div_euclid(HISTORY_TF_MS).saturating_mul(HISTORY_TF_MS);
+/// Paged windows already end at a closed bucket, so even an empty page can fill up to its edge.
+fn missing_head(candles: &[[f64; 6]], page: HistoryWindow, floor: i64) -> Option<FillWindow> {
+    let step = i64::from(page.kind) * HISTORY_TF_MS;
+    let from = page.from.max(floor);
+    let closed_end = page.now.div_euclid(step) * step;
+    let empty_end = if page.end < page.now {
+        page.end + 1
+    } else {
+        closed_end.div_euclid(EMPTY_STEP_MS) * EMPTY_STEP_MS
+    };
     let first = candles
         .first()
-        .map_or(
-            closed_end
-                .div_euclid(EMPTY_STEP_MS)
-                .saturating_mul(EMPTY_STEP_MS),
-            |bar| bar[0] as i64,
-        )
+        .map_or(empty_end, |bar| bar[0] as i64)
         .min(closed_end);
-    (first.saturating_sub(from) >= HISTORY_TF_MS).then_some(FillWindow {
-        kind_min: HISTORY_KIND_MIN,
+    (first.saturating_sub(from) >= step).then_some(FillWindow {
+        kind_min: page.kind,
         from_ms: from,
         to_ms: first,
-        min_ms: HISTORY_TF_MS,
+        min_ms: step,
     })
 }

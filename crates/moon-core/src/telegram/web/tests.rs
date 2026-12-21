@@ -1926,50 +1926,62 @@ fn coin_ticks_reply_offers_the_live_channel() {
     assert!(bare.get("stream").is_none(), "{bare}");
 }
 
-/// `POST /api/coin/history` takes exactly `core` and `market`, carries both to the consumer and
+/// `POST /api/coin/history` accepts a market with an optional timeframe and boundary pair and
 /// is POST-only and logged under its own route like every chart read.
 ///
 /// Mutation: drop the route arm. Every tick chart then gets `404` and draws no minute history;
 /// accept an unknown field, and a page bug sending one is answered instead of refused.
 #[test]
-fn coin_history_takes_core_and_market_only() {
+fn coin_history_takes_an_optional_candle_page() {
     let (app, events) = handler_quiet();
     let fresh = signed_at(stable_unix_now());
-    let handle = {
-        let app = app.clone();
-        let fresh = fresh.clone();
-        thread::spawn(move || {
-            let request = Request::builder()
-                .method(Method::POST)
-                .uri("http://127.0.0.1/api/coin/history")
-                .header("host", "127.0.0.1")
-                .header("content-type", "application/json")
-                .header("x-telegram-init-data", fresh)
-                .body(Body::from(
-                    r#"{"core":7,"market":"BTCUSDT"}"#.as_bytes().to_vec(),
-                ))
-                .expect("valid request");
-            app.handle(request).status().as_u16()
-        })
-    };
-    match events
-        .recv_timeout(Duration::from_secs(5))
-        .expect("an event")
-    {
-        MiniAppApiRequest::CoinHistory {
-            core,
-            market,
-            reply,
-            ..
-        } => {
-            assert_eq!((core, market.as_str()), (7, "BTCUSDT"));
-            let _ = reply.send(Ok(super::dto::CoinHistoryDto::default()));
+    for (body, expected) in [
+        (r#"{"core":7,"market":"BTCUSDT"}"#, None),
+        (
+            r#"{"core":7,"market":"BTCUSDT","tf":"5m","before_ms":900000}"#,
+            Some((super::dto::CoinTfDto::M5, 900000)),
+        ),
+    ] {
+        let handle = {
+            let app = app.clone();
+            let fresh = fresh.clone();
+            thread::spawn(move || {
+                let request = Request::builder()
+                    .method(Method::POST)
+                    .uri("http://127.0.0.1/api/coin/history")
+                    .header("host", "127.0.0.1")
+                    .header("content-type", "application/json")
+                    .header("x-telegram-init-data", fresh)
+                    .body(Body::from(body.as_bytes().to_vec()))
+                    .expect("valid request");
+                app.handle(request).status().as_u16()
+            })
+        };
+        match events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an event")
+        {
+            MiniAppApiRequest::CoinHistory {
+                core,
+                market,
+                page,
+                reply,
+                ..
+            } => {
+                assert_eq!(page, expected);
+                assert_eq!((core, market.as_str()), (7, "BTCUSDT"));
+                let _ = reply.send(Ok(super::dto::CoinHistoryDto::default()));
+            }
+            _ => panic!("another event"),
         }
-        _ => panic!("another event"),
+        assert_eq!(handle.join().expect("handler thread"), 200);
     }
-    assert_eq!(handle.join().expect("handler thread"), 200);
     for body in [
         r#"{"core":7,"market":"BTCUSDT","tf":"1m"}"#,
+        r#"{"core":7,"market":"BTCUSDT","tf":"ticks","before_ms":5}"#,
+        r#"{"core":7,"market":"BTCUSDT","tf":"1m","before_ms":-1}"#,
+        r#"{"core":7,"market":"BTCUSDT","before_ms":900000}"#,
+        r#"{"core":7,"market":"BTCUSDT","unknown":true}"#,
         r#"{"core":7,"market":""}"#,
         r#"{"core":7}"#,
     ] {

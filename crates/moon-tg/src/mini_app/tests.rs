@@ -302,7 +302,17 @@ fn coin_candles_ignore_incremental_cursor_and_live_payload_cap() {
         Some(7198000),
         &ticks,
     );
-    assert_eq!(series.ticks, vec![(7199000, 15., 1., 1)]);
+    assert!(series.ticks.is_empty(), "candles never carry a second tape");
+    let tape = super::charts::coin_series(
+        &source,
+        1,
+        "XALPHAUSDT",
+        CoinTfDto::Ticks,
+        7200000,
+        Some(7198000),
+        &ticks,
+    );
+    assert_eq!(tape.ticks, vec![(7199000, 15., 1., 1)]);
     assert_eq!(
         series.candles,
         vec![
@@ -311,6 +321,16 @@ fn coin_candles_ignore_incremental_cursor_and_live_payload_cap() {
             [7140000., 15., 15., 15., 15., 1.]
         ]
     );
+}
+
+/// Nearby four-digit prices must be distinguishable, even before market metadata arrives.
+#[test]
+fn axis_prices_keep_the_market_fraction() {
+    for (step, expected) in [(None, "1000.10"), (Some(0.125), "1000.100")] {
+        let dp = super::charts::coin_decimals(1000.1, step) as usize;
+        assert_eq!(format!("{:.*}", dp, 1000.1), expected);
+        assert_ne!(format!("{:.*}", dp, 1000.2), expected);
+    }
 }
 
 /// A cache prefix must retain full mode-specific history while newer live buckets win overlaps.
@@ -449,7 +469,6 @@ fn coin_candles_keep_complete_cache_when_live_tail_starts_mid_bucket() {
 #[test]
 fn coin_tick_delta_is_read_before_capping_its_payload() {
     use moon_core::feed::{Side, Tick};
-    use moon_core::telegram::web::dto::CoinTfDto;
     let ticks: Vec<_> = (0..5000)
         .map(|time| Tick {
             time_ms: f64::from(time),
@@ -459,7 +478,7 @@ fn coin_tick_delta_is_read_before_capping_its_payload() {
         })
         .collect();
     let mut cursors = Vec::new();
-    let read = super::charts::read_coin_market(CoinTfDto::Ticks, Some(4990), |since| {
+    let read = super::charts::read_coin_market(Some(4990), |since| {
         cursors.push(since);
         (
             Some(super::charts::recorder_delta(
@@ -484,7 +503,6 @@ fn coin_tick_delta_is_read_before_capping_its_payload() {
 #[test]
 fn coin_tick_first_read_alone_carries_the_opening() {
     use moon_core::feed::{Side, Tick};
-    use moon_core::telegram::web::dto::CoinTfDto;
     let ticks = vec![Tick {
         time_ms: 100.,
         price: 7.,
@@ -492,7 +510,7 @@ fn coin_tick_first_read_alone_carries_the_opening() {
         side: Side::Buy,
     }];
     let mut cursors = Vec::new();
-    let read = super::charts::read_coin_market(CoinTfDto::Ticks, None, |since| {
+    let read = super::charts::read_coin_market(None, |since| {
         cursors.push(since);
         (
             Some(super::charts::recorder_delta(ticks, 0, 200, 10)),

@@ -10,7 +10,7 @@ use moon_core::config::presets::PresetId;
 use std::rc::Rc;
 
 /// Real picker cells with inert preview slots, at the same width as the popup content.
-struct LabelProbe(f32);
+struct LabelProbe(f32, bool, Rc<std::cell::RefCell<Vec<presets::Action>>>);
 
 impl Render for LabelProbe {
     /// Keep the group insets and preview breakpoint identical to the settings popup.
@@ -26,18 +26,19 @@ impl Render for LabelProbe {
             id: PresetId::builtin("detects"),
             name: rust_i18n::t!("presets.name.detects").to_string(),
             description: rust_i18n::t!("presets.description.detects").to_string(),
-            active: false,
+            active: true,
             edited: true,
             own: false,
         };
+        let actions = self.2.clone();
         let mut body = moon_ui::v_flex()
             .w(px(width))
             .font_family(crate::design::ui_font())
             .child(presets::catalogue(
                 &[row],
                 None,
-                None,
-                Rc::new(|_, _, _| {}),
+                presets::Picker::default().problem(self.1, false),
+                Rc::new(move |action, _, _| actions.borrow_mut().push(action)),
                 width,
                 palette,
                 cx,
@@ -63,6 +64,7 @@ impl Render for LabelProbe {
 #[gpui::test]
 fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
     use crate::design;
+    cx.update(moon_ui::init);
     use gpui::{Font, FontWeight, TextRun, font};
     use moon_core::config::{Language, UiThemeMode};
     cx.update(|app| {
@@ -73,12 +75,41 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
     });
     for language in Language::ALL {
         let _locale = crate::test_locale::force(language.code());
-        for viewport in [GROUP_WINDOW_MIN_W / 2., GROUP_WINDOW_MIN_W, 2090.] {
-            let window = cx.add_window(move |_, _| LabelProbe(viewport));
+        for (viewport, writable) in [
+            (GROUP_WINDOW_MIN_W / 2., true),
+            (GROUP_WINDOW_MIN_W, true),
+            (GROUP_WINDOW_MIN_W, false),
+            (2090., true),
+        ] {
+            let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let captured = actions.clone();
+            let window = cx.add_window(move |_, _| LabelProbe(viewport, writable, captured));
             let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
             visual.update(|w, c| {
                 let _ = w.draw(c);
             });
+            let first = visual.debug_bounds("preset-builtins").expect("built-ins");
+            let second = visual.debug_bounds("preset-personal").expect("personal");
+            let row = visual
+                .debug_bounds("preset-row-0")
+                .expect("edited built-in");
+            let reset = visual.debug_bounds("preset-reset").expect("inline reset");
+            let empty = visual.debug_bounds("preset-empty").expect("empty hint");
+            assert!(first.bottom() <= row.top() && row.bottom() <= second.top());
+            assert!(reset.top() >= row.top() && reset.bottom() <= row.bottom());
+            assert!(second.bottom() <= empty.top() && empty.size.height > px(0.));
+            visual.simulate_click(reset.center(), gpui::Modifiers::none());
+            if !writable {
+                assert!(actions.borrow().is_empty());
+                let warning = visual
+                    .debug_bounds("preset-warning")
+                    .expect("read-only on open");
+                assert!(warning.bottom() <= first.top());
+            } else {
+                assert!(visual.debug_bounds("preset-warning").is_none());
+                assert!(matches!(actions.borrow().as_slice(),
+                    [presets::Action::Reset(id)] if *id == PresetId::builtin("detects")));
+            }
             let name = visual.debug_bounds("preset-name-0").expect("name");
             let desc = visual
                 .debug_bounds("preset-description-0")
@@ -182,7 +213,7 @@ impl Render for Probe {
                     .child(presets::catalogue(
                         &list,
                         Some(&self.0),
-                        None,
+                        Some(presets::Problem::Name),
                         Rc::new(|_, _, _| {}),
                         width,
                         MoonPalette::active(cx),
@@ -196,7 +227,6 @@ impl Render for Probe {
 #[gpui::test]
 fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppContext) {
     crate::test_locale::warm();
-    let _locale = crate::test_locale::force("ru");
     cx.update(|app| {
         moon_ui::MoonTheme::install_config(
             crate::startup::moon_theme_config_for_presentation(
@@ -206,51 +236,126 @@ fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppCo
             app,
         )
     });
-    for zoom in [1., 1.25, 2.] {
-        let window =
-            cx.add_window(move |w, c| Probe(c.new(|cx| moon_ui::MoonInputState::new(w, cx)), zoom));
-        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-        for _ in 0..3 {
-            visual.update(|w, c| {
-                let _ = w.draw(c);
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for zoom in [1., 1.25, 2.] {
+            let window = cx.add_window(move |w, c| {
+                Probe(c.new(|cx| moon_ui::MoonInputState::new(w, cx)), zoom)
             });
-        }
-        let popup = visual.debug_bounds("picker").expect("picker");
-        assert!(popup.size.width <= px(GROUP_WINDOW_MIN_W / zoom));
-        let a = visual.debug_bounds("preset-row-0").expect("first row");
-        let b = visual.debug_bounds("preset-row-1").expect("long row");
-        assert!(
-            b.top() >= a.bottom() && b.size.height > a.size.height,
-            "{a:?} {b:?}"
-        );
-        let actions = [
-            "preset-import",
-            "preset-export",
-            "preset-save-as",
-            "preset-reset",
-            "preset-save",
-            "preset-cancel",
-        ];
-        for (i, key) in actions.iter().enumerate() {
-            let hit = visual.debug_bounds(key).expect("action");
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            for _ in 0..3 {
+                visual.update(|w, c| {
+                    let _ = w.draw(c);
+                });
+            }
+            let popup = visual.debug_bounds("picker").expect("picker");
+            assert!(popup.size.width <= px(GROUP_WINDOW_MIN_W / zoom));
+            let a = visual.debug_bounds("preset-row-0").expect("first row");
+            let b = visual.debug_bounds("preset-row-1").expect("long row");
             assert!(
-                hit.size.width > px(0.)
-                    && hit.left() >= popup.left()
-                    && hit.right() <= popup.right(),
-                "{key} {hit:?} {popup:?}"
+                b.top() >= a.bottom() && b.size.height > a.size.height,
+                "{a:?} {b:?}"
             );
-            for other in &actions[..i] {
-                let prev = visual.debug_bounds(other).expect("earlier action");
+            let list = visual
+                .debug_bounds("preset-personal-list")
+                .expect("scroll area");
+            let editor = visual.debug_bounds("preset-editor").expect("editor");
+            let error = visual
+                .debug_bounds("preset-name-error")
+                .expect("inline error");
+            assert!(list.size.height <= px(190.) && list.size.height > px(0.));
+            assert!(editor.top() >= list.bottom());
+            assert!(error.top() >= editor.top() && error.bottom() <= editor.bottom());
+            for (selector, text, weight) in [
+                ("preset-name-1", "界".repeat(64), gpui::FontWeight::SEMIBOLD),
+                (
+                    "preset-description-1",
+                    "W".repeat(160),
+                    gpui::FontWeight::NORMAL,
+                ),
+            ] {
+                let cell = visual.debug_bounds(selector).expect("wrapped text");
+                let height = visual.update(|w, app| {
+                    let run = gpui::TextRun {
+                        len: text.len(),
+                        font: gpui::Font {
+                            weight,
+                            ..gpui::font(crate::design::ui_font())
+                        },
+                        ..Default::default()
+                    };
+                    w.text_system()
+                        .shape_text(
+                            text.into(),
+                            crate::design::t_body_lg(app),
+                            &[run],
+                            Some(cell.size.width),
+                            None,
+                        )
+                        .expect("full text")
+                        .iter()
+                        .map(|line| f32::from(line.size(crate::design::line_px(app, 14.)).height))
+                        .sum::<f32>()
+                });
                 assert!(
-                    hit.left() >= prev.right()
-                        || prev.left() >= hit.right()
-                        || hit.top() >= prev.bottom()
-                        || prev.top() >= hit.bottom(),
-                    "{key} and {other}"
+                    cell.left() >= b.left()
+                        && cell.right() <= b.right()
+                        && cell.size.width > px(0.)
+                        && cell.bottom() <= b.bottom()
+                        && cell.size.height >= px(height - 0.5),
+                    "{language:?} at {zoom}x: {selector} needs {height}, got {cell:?} in {b:?}"
                 );
+            }
+            let actions = [
+                "lite-tour",
+                "preset-import",
+                "preset-export",
+                "preset-save-as",
+                "preset-reset",
+                "preset-save",
+                "preset-cancel",
+            ];
+            for (i, key) in actions.iter().enumerate() {
+                let hit = visual.debug_bounds(key).expect("action");
+                assert!(
+                    hit.size.width > px(0.)
+                        && hit.left() >= popup.left() + px(13.)
+                        && hit.right() <= popup.right() - px(13.),
+                    "{language:?} at {zoom}x: {key} {hit:?} {popup:?}"
+                );
+                if matches!(
+                    *key,
+                    "preset-save-as" | "preset-import" | "preset-export" | "lite-tour"
+                ) {
+                    assert!(hit.top() >= editor.bottom(), "{key} overlaps editor");
+                }
+                for other in &actions[..i] {
+                    let prev = visual.debug_bounds(other).expect("earlier action");
+                    assert!(
+                        hit.left() >= prev.right()
+                            || prev.left() >= hit.right()
+                            || hit.top() >= prev.bottom()
+                            || prev.top() >= hit.bottom(),
+                        "{key} and {other}"
+                    );
+                }
             }
         }
     }
+}
+
+/// Shortening either numbered strip must not count as another hidden checkbox.
+#[test]
+fn visibility_summary_counts_only_hidden_toggles() {
+    let mut cfg = editable(Default::default());
+    let total = LiteControl::ALL.len() - 2;
+    assert_eq!(super::hidden_count(&cfg), (0, total));
+    cfg.set_sell_buttons(1);
+    cfg.set_size_buttons(1);
+    for control in [LiteControl::Clock, LiteControl::Balance] {
+        cfg.set_shown(control.key(), control.lite_default(), false);
+    }
+    assert_eq!(super::hidden_count(&cfg), (2, total));
 }
 
 /// Hiding a single Full control cannot silently turn on the newcomer's other restrictions.
