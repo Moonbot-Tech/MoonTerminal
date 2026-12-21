@@ -95,7 +95,7 @@ screener.level.change_tip: "Thay đổi giá trong 24 giờ"
 screener.level.distance_tip: "Đến mức gần nhất: theo phần trăm giá và theo ATR, biên độ trung bình của một nến"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
 screener.level.alert_tip: "Đặt cảnh báo tại mức giá, %{price}"
-screener.level.alert_set: "Đã có cảnh báo tại %{price}. Nhấp chuột phải vào đường để gỡ"
+screener.level.alert_set: "Đã có cảnh báo tại %{price}. Kéo đường để di chuyển, nhấp chuột phải vào đường để gỡ"
 screener.level.alert_place: "Cảnh báo tại %{price}"
 screener.level.alert_remove: "Xóa cảnh báo tại %{price}"
 screener.level.arrival_flash: "%{tab}: nháy khung của coin mới"

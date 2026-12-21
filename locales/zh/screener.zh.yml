@@ -95,7 +95,7 @@ screener.level.change_tip: "24 小时价格变化"
 screener.level.distance_tip: "到最近水平位的距离：价格百分比，以及 ATR（K线平均振幅）"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
 screener.level.alert_tip: "在水平位 %{price} 设置预警"
-screener.level.alert_set: "%{price} 已有预警。右键点击该线可移除"
+screener.level.alert_set: "%{price} 已有预警。拖动该线可移动，右键点击可移除"
 screener.level.alert_place: "在 %{price} 设置预警"
 screener.level.alert_remove: "删除 %{price} 的预警"
 screener.level.arrival_flash: "%{tab}：新币种的边框闪烁"

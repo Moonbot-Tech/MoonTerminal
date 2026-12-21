@@ -1,4 +1,4 @@
-//! A press on a cell: a click opens the coin, a drag moves its chart.
+//! A press on a cell: a click opens the coin, a drag moves its chart, or the alert line it began on.
 
 use moon_chart::mini_chart::Viewport;
 

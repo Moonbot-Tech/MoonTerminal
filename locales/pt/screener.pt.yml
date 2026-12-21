@@ -95,7 +95,7 @@ screener.level.change_tip: "Variação do preço em 24 horas"
 screener.level.distance_tip: "Até o nível mais próximo: em porcentagem do preço e em ATR, a amplitude média de uma barra"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
 screener.level.alert_tip: "Colocar um alerta no nível, %{price}"
-screener.level.alert_set: "Já há um alerta em %{price}. Remova com um clique direito na linha"
+screener.level.alert_set: "Já há um alerta em %{price}. Arraste a linha para movê-la, remova com um clique direito nela"
 screener.level.alert_place: "Alerta em %{price}"
 screener.level.alert_remove: "Excluir o alerta em %{price}"
 screener.level.arrival_flash: "%{tab}: piscar a moldura da moeda nova"

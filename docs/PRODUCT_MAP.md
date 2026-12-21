@@ -275,13 +275,14 @@ anew in the ranking's order once a filter, the order, the timeframe, the grid or
 picked by is changed; timeframe Auto (each
 coin on the one its level is nearest on), 1m, 5m, 15m, 1h or 4h, a thousand bars of each; the nearest level stands out, the cell's
 head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
-click opens the coin; candles come from the local cache, minutes from the trades in memory too, and
+click opens the coin; the bell sets an alert at the nearest level, a right click sets or deletes one at any
+price, a drag on an alert line moves it, the ruler's modifier measures; candles come from the local cache, minutes from the trades in memory too, and
 what is missing from the exchange, once per coin and timeframe: for the charts at once, for the coins
 the grid chooses from one request after another while the tab is on screen, for the 100 most volatile
 at most and never when it chooses from all; 2x2 to 6x4 charts, fewer where the window has no room. All of
 it is set in the tab's own row, turnover bars and the auto-figures button included; as shipped
-coins are picked by the levels no wick has gone past since, over 1000 candles, with trend lines and the 24-hour
-high and low drawn beside them; a level is gone the moment price goes past it. The Coins tab is the market table: deltas in Moonbot ranges,
+coins are picked by the levels no wick has gone past since, over 1000 candles, with trend lines and the highs and lows
+of 24 hours, the week, the month, the year and all history drawn beside them; a level is gone the moment price goes past it. The Coins tab is the market table: deltas in Moonbot ranges,
 the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each

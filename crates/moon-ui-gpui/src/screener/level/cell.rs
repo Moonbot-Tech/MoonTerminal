@@ -182,6 +182,7 @@ impl LevelCell {
     pub(super) fn reset_view(&mut self, cx: &mut Context<Self>) {
         self.press = None;
         self.drop_ruler(cx);
+        let dropped = self.drop_line();
         self.moved = false;
         self.opening = self.focus();
         // With a read still to come the level is judged once more, by what it brings.
@@ -190,6 +191,8 @@ impl LevelCell {
         if view != self.view {
             self.view = view;
             self.redraw();
+            cx.notify();
+        } else if dropped {
             cx.notify();
         }
     }
@@ -233,6 +236,7 @@ impl LevelCell {
         self.press = None;
         self.ruler = None;
         self.chart.set_ruler(None);
+        self.drop_line();
         self.arrival.stop();
     }
 
@@ -427,6 +431,7 @@ impl LevelCell {
             .shown
             .clone()
             .map(|shown| Press::new(shown, at(event.position), self.view, slot_px));
+        self.take_line(event.position, cx);
     }
 
     fn press_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -434,6 +439,10 @@ impl LevelCell {
         if event.pressed_button != Some(MouseButton::Left) {
             self.press = None;
             self.drop_ruler(cx);
+            if self.drop_line() {
+                cx.notify();
+            }
+            self.hover_line(event.position, cx);
             return;
         }
         if self.move_ruler(event, cx) {
@@ -445,16 +454,20 @@ impl LevelCell {
             .as_mut()
             .zip(self.shown.as_ref())
             .and_then(|(press, shown)| press.drag(shown, at(event.position), len));
-        if let Some(view) = view {
-            self.look(view, cx);
+        match view {
+            Some(_) if self.alerts.held.is_some() => self.drag_line(event.position, cx),
+            Some(view) => self.look(view, cx),
+            None => {}
         }
     }
 
     fn press_up(&mut self, cx: &mut Context<Self>) {
         self.drop_ruler(cx);
         if let Some(pressed) = self.press.take().and_then(Press::release) {
+            self.alerts.held = None;
             self.host.open(pressed.core, pressed.id.market, cx);
         }
+        self.leave_line(cx);
     }
 }
 
@@ -490,7 +503,10 @@ impl Render for LevelCell {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .cursor_pointer()
+                    .cursor(match self.alerts.hot {
+                        true => CursorStyle::ResizeUpDown,
+                        false => CursorStyle::PointingHand,
+                    })
                     .on_scroll_wheel(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -506,6 +522,7 @@ impl Render for LevelCell {
                         cx.listener(|this, _, _, cx| {
                             this.press = None;
                             this.drop_ruler(cx);
+                            this.leave_line(cx);
                         }),
                     )
                     .on_mouse_down(

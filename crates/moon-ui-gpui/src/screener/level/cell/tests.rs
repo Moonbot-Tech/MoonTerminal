@@ -13,7 +13,7 @@ use moon_core::config::auto_figures::TfId;
 use moon_core::config::{ChartTheme, RulerDrag, WindowLayout};
 use moon_core::feed::ExchangeId;
 use moon_core::figures::tools::HLine;
-use moon_core::figures::{DrawStyle, Figure, FigureKind};
+use moon_core::figures::{DrawStyle, Figure, FigureKind, Grab, drag_figure};
 use moon_core::market::ChartCandle;
 use moon_core::market::mini_bars::MarketRows;
 use moon_core::market::{MarketDataSource, MarketStore};
@@ -83,6 +83,8 @@ pub(super) struct Desk {
     /// How often the alert lines were read.
     pub(super) reads: Cell<usize>,
     pub(super) core_ready: Cell<bool>,
+    /// How often the core was told a line had moved.
+    pub(super) moves: Cell<usize>,
 }
 
 impl Desk {
@@ -137,6 +139,16 @@ impl CellHost for Rc<Desk> {
         (figure.id, figure.alert) = (self.rev.get(), true);
         let line = AlertLine { core, figure };
         self.alerts.borrow_mut().push((market.to_string(), line));
+    }
+
+    fn move_alert(&self, line: &AlertLine, market: &str, (ms, price): (f64, f64), _: &mut App) {
+        self.bump();
+        self.moves.set(self.moves.get() + 1);
+        for (on, held) in self.alerts.borrow_mut().iter_mut() {
+            if on == market && held.figure.id == line.figure.id {
+                drag_figure(&mut held.figure, Grab::Body, ms, price);
+            }
+        }
     }
 
     fn remove_alert(&self, line: &AlertLine, market: &str, _: &mut App) {

@@ -1,5 +1,5 @@
 //! What the pointer does over a cell's chart besides opening the coin and moving the view: the
-//! percent ruler, and the alerts.
+//! percent ruler, and the alerts, which are set and taken off here and dragged to another price.
 //!
 //! No click here deletes anything: an alert is taken off through the menu, which says which one.
 
@@ -11,6 +11,8 @@ use rust_i18n::t;
 
 use super::{LevelCell, Shown, at};
 use crate::chartdx::RulerSpan;
+use crate::panels::chart::FIGURE_HIT_PX;
+use crate::screener::level::alerts::Held;
 use crate::screener::level::host::AlertLine;
 
 /// What a row of the menu does.
@@ -79,6 +81,82 @@ impl LevelCell {
             self.chart.set_ruler(None);
             cx.notify();
         }
+    }
+
+    /// The alert line at the pixel `(x, y)` that a press takes: on the plot, and of a core that is
+    /// there to be told where the line went.
+    fn line_to_take(&self, (x, y): (f32, f32), cx: &App) -> Option<AlertLine> {
+        let scale = self.chart.scale().filter(|s| s.plot().contains((x, y)))?;
+        let line = self.alerts.at((x, y), &scale)?;
+        self.host.can_command(line.core, cx).then(|| line.clone())
+    }
+
+    /// Show by the pointer whether a press here would take an alert line.
+    pub(super) fn hover_line(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let hot = self.line_to_take(at(position), cx).is_some();
+        if std::mem::replace(&mut self.alerts.hot, hot) != hot {
+            cx.notify();
+        }
+    }
+
+    /// Take the alert line under a left press, if there is one. The press itself goes on: let go where
+    /// it began, it opens the coin as anywhere on the chart.
+    pub(super) fn take_line(&mut self, position: Point<Pixels>, cx: &App) {
+        let (x, y) = at(position);
+        let taken = self.line_to_take((x, y), cx).zip(self.chart.scale());
+        self.alerts.held = taken.map(|(line, scale)| Held {
+            line,
+            from: (scale.time_at(x), scale.price_at(y)),
+            by: (0.0, 0.0),
+        });
+    }
+
+    /// Bring the held line along to the pointer.
+    pub(super) fn drag_line(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (x, y) = at(position);
+        let Some((held, scale)) = self.alerts.held.as_mut().zip(self.chart.scale()) else {
+            return;
+        };
+        // A line let go off the plot would be nowhere to be seen. It may have been taken this far
+        // beside its stroke, so the hand stops that much before the edge.
+        let y = y
+            .min(scale.plot().bottom - FIGURE_HIT_PX)
+            .max(scale.plot().top + FIGURE_HIT_PX);
+        let by = (
+            scale.time_at(x) - held.from.0,
+            scale.price_at(y) - held.from.1,
+        );
+        if std::mem::replace(&mut held.by, by) != by {
+            self.redraw();
+            cx.notify();
+        }
+    }
+
+    /// The held line was let go: it stays where it is drawn, and its core is told once. With the core
+    /// gone meanwhile it goes back: the terminal must not show a price the core knows nothing of.
+    pub(super) fn leave_line(&mut self, cx: &mut Context<Self>) {
+        let Some((held, shown)) = self.alerts.held.take().zip(self.shown.clone()) else {
+            return;
+        };
+        if held.by != (0.0, 0.0) && self.host.can_command(held.line.core, cx) {
+            self.host
+                .move_alert(&held.line, &shown.id.market, held.by, cx);
+        }
+        self.follow_alerts(cx);
+        self.redraw();
+        cx.notify();
+    }
+
+    /// Put the held line back where the store has it.
+    ///
+    /// Returns:
+    ///     Whether one was held, and the cell is to be repainted.
+    pub(super) fn drop_line(&mut self) -> bool {
+        let held = self.alerts.held.take().is_some();
+        if held {
+            self.redraw();
+        }
+        held
     }
 
     /// Take the alerts of the market as they are now, and repaint when that changes anything.
