@@ -152,6 +152,21 @@ fn scalping_keeps_the_full_header_except_strategies_and_only_the_trade_row() {
     );
 }
 
+/// The picker follows file order, so a rename must not move either new layout ahead of the originals.
+#[test]
+fn manual_catalogue_appends_scalping_then_moonbot() {
+    let mut ids = BUILTINS
+        .iter()
+        .filter(|preset| preset.mode == PresetMode::Manual)
+        .map(|preset| preset.id.0.as_str());
+    let originals = ids.by_ref().take(3).collect::<Vec<_>>();
+    for id in [BUILTIN_FULL, BUILTIN_LITE, BUILTIN_DETECTS] {
+        assert!(originals.contains(&id), "missing initial preset {id}");
+    }
+    assert_eq!(ids.next(), Some("builtin.scalping"));
+    assert_eq!(ids.next(), Some("builtin.style_moonbot"));
+}
+
 /// A failed catalogue parse cannot silently shorten the embedded set.
 #[test]
 fn p2_fix_catalogue_loads_every_embedded_file() {
