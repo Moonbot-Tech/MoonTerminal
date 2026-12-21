@@ -82,7 +82,7 @@ impl ExchangeBooksPanel {
             });
         } else {
             let kind = *self.kind.read(cx);
-            self.backend.update(cx, |b, _| {
+            let _ = self.backend.update(cx, |b, _| {
                 if let Some(spec) = b
                     .detached
                     .iter_mut()
@@ -104,13 +104,7 @@ impl ExchangeBooksPanel {
     /// The view and the model must see the same effective choice after a graphics edit.
     fn effective_kind(&self, cx: &App) -> BookKind {
         let choice = *self.kind.read(cx);
-        let chart = self
-            .backend
-            .read(cx)
-            .preset_charts
-            .get(&self.group)
-            .and_then(|weak| weak.upgrade())
-            .map(|tabs| tabs.read(cx).book_kind(cx));
+        let chart = self.charts(cx).map(|tabs| tabs.read(cx).book_kind(cx));
         Self::resolve_kind(choice, chart)
     }
 
@@ -126,7 +120,9 @@ impl ExchangeBooksPanel {
         let moved = visible && self.sync_plot(cx);
         let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
-        let backend = self.backend.clone();
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
         let mut reset_axis = false;
         let kind = self.effective_kind(cx);
         let style_changed = visible && self.model.depth_theme.is_some() != (kind == BookKind::Bars);
@@ -202,7 +198,10 @@ impl ExchangeBooksPanel {
         if column.cores.len() < 2 || column.feedback.locked() {
             return;
         }
-        let b = self.backend.read(cx);
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
+        let b = backend.read(cx);
         let items: Vec<_> = column
             .cores
             .iter()
@@ -286,7 +285,12 @@ impl ExchangeBooksPanel {
             f32::from(origin.y) + pos.1 * zoom,
         );
         let target = &binding.target;
-        let backend = self.backend.clone();
+        // A retained chart can pan between repaints. Read before borrowing the backend
+        // for dispatch, and compare the resulting axis with the actual rendered target.
+        let current_band = target.band.and_then(|_| self.current_band(cx));
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
         let Some(BookOrderSent {
             placed,
             quote_refusal,
@@ -315,7 +319,11 @@ impl ExchangeBooksPanel {
             // uncached result on the next poll even if the previous binding is now invalid.
             self.catalog_dirty = true;
             let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
-            let current = live.current_target(b, &source, self.last_grid.as_ref(), binding);
+            let band = match intent {
+                Placement::AtPrice { .. } => current_band,
+                Placement::Market { .. } => target.band,
+            };
+            let current = live.current_target(b, &source, self.last_grid.as_ref(), binding, band);
             let core = target.core;
             let market = &target.market;
             let known = known_uids(b.session.store().core(core)?, market);
@@ -514,7 +522,7 @@ impl Panel for ExchangeBooksPanel {
         items.push(crate::panels::detach_button(
             self.panel_name(),
             self.group.clone(),
-            self.backend.clone(),
+            self.backend.upgrade()?,
             self.dock.clone(),
             cx,
         ));
@@ -551,8 +559,11 @@ impl Render for ExchangeBooksPanel {
                 let _ = picker.update(cx, |this, cx| this.open_picker(selected, event, window, cx));
             },
             cx.listener(|this, _, window, cx| {
+                let Some(backend) = this.backend.upgrade() else {
+                    return;
+                };
                 crate::connect_wizard::open(
-                    this.backend.clone(),
+                    backend,
                     Some(window.window_handle()),
                     window.display(cx).map(|display| display.id()),
                     cx,

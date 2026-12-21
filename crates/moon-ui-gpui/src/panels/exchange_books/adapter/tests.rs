@@ -38,6 +38,7 @@ impl BookColumn {
             incarnation: 1,
             route: (core, 1),
             size: self.selected.size_usdt,
+            band: grid.band,
             grid_tick: grid.tick,
             col_tick,
         }));
@@ -170,6 +171,44 @@ impl BooksViewModel {
         books.sample_band(&source, 14, super::now_unix_ms_i64(), Some(band));
         books
     }
+}
+
+/// The same venue and tick remain live across a retained chart pan.
+#[test]
+fn aligned_press_is_invalid_after_a_pan() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let mut band = super::Band {
+        axis: moon_chart::price_level::PriceRows {
+            top: 0.,
+            bottom: 400.,
+            view_price0: 620.,
+            price_to_px: 20.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: 0.,
+    };
+    let store = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
+    let feed = super::BookFeed {
+        store: &store,
+        source: &source,
+        price_tick: |_, _, _| Some(1.),
+        now: super::now_unix_ms_i64(),
+    };
+    let mut previous = None;
+    books.sample(&feed, &mut previous, 14, true, Some(band));
+    let before = books.columns[0].depth_binding().expect("target");
+    let press = RowBinding::at_y(&before, band, 200.).expect("price");
+    assert!(press.price(Some(&before), false).is_some());
+    band.axis.view_price0 += 1.;
+    books.sample(&feed, &mut previous, 14, true, Some(band));
+    let after = books.columns[0].depth_binding().expect("same venue");
+    let mut unchanged = (*after).clone();
+    unchanged.band = before.band;
+    assert_eq!(&unchanged, before.as_ref());
+    assert!(press.price(Some(&after), false).is_none());
+    assert!(press.price(Some(&after), true).is_none());
 }
 
 /// Zoom must preserve native notionals without making rounded bucket labels actionable.
@@ -743,6 +782,7 @@ fn binding() -> RowBinding {
             incarnation: 7,
             route: (8, 1),
             size: Some(50.0),
+            band: None,
             grid_tick: 0.01,
             col_tick: 0.01,
         }),

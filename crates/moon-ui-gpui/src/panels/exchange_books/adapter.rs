@@ -505,6 +505,14 @@ impl Grid {
         self.tick * self.step as f64
     }
 
+    /// A ladder cell is only clickable when both edges fit inside the chart plot.
+    pub(super) fn full_row(self, ticks: i64) -> bool {
+        let Some(band) = self.band else { return true };
+        let center = band.y(ticks as f64 * self.tick);
+        let half = (self.unit() * f64::from(band.axis.price_to_px)) as f32 / (2. * band.scale);
+        center >= half && center + half <= (band.axis.bottom - band.axis.top) / band.scale
+    }
+
     /// Keep a full window even for instruments only a few ticks above zero.
     pub(super) fn rows(self) -> RangeInclusive<i64> {
         let first = (self.center - self.half_rows).max(1);
@@ -610,7 +618,7 @@ fn chart_grid(
         .or_else(|| feed.source.latest_price(core, market).ok().map(f64::from));
     let mut grid = Grid::resolve(instrument, previous, tick, mid, half_rows)?;
     if let Some((lo, hi)) = range {
-        // Anchor hysteresis must not push either outer spread off the shared rail.
+        // Keep both outer spreads within the visible rows as the anchor moves.
         let margin = half_rows - 1;
         let min = (hi / grid.tick).round() as i64 - margin;
         let max = ((lo / grid.tick).round() as i64).saturating_add(margin);
@@ -629,6 +637,7 @@ pub(super) struct OrderTarget {
     incarnation: u64,
     route: (CoreId, u64),
     size: Option<f64>,
+    pub(super) band: Option<Band>,
     pub(super) grid_tick: f64,
     pub(super) col_tick: f64,
 }
@@ -643,8 +652,7 @@ pub(super) struct RowBinding {
 }
 
 impl RowBinding {
-    /// Depth has continuous walls. Snap the exact pointer to the chart tick, never to
-    /// the more widely spaced labels on its shared price rail.
+    /// Depth is continuous. Snap the pointer to the native chart tick even at coarse zoom.
     pub(super) fn at_y(target: &Rc<OrderTarget>, band: Band, y: f32) -> Option<Self> {
         let y = y * band.scale;
         if !(band.axis.top..band.axis.bottom).contains(&y) {
@@ -785,6 +793,7 @@ impl BookColumn {
             incarnation: data.operation_incarnation(),
             route: (revision.provider, revision.generation),
             size: self.selected.size_usdt,
+            band: grid.band,
             grid_tick: grid.tick,
             col_tick,
         })
@@ -966,6 +975,7 @@ impl BooksViewModel {
         source: &MarketDataSource,
         previous: Option<&(Instrument, Grid)>,
         press: &RowBinding,
+        band: Option<Band>,
     ) -> Option<OrderTarget> {
         let instrument = self.instrument.as_ref()?;
         let column = self
@@ -980,7 +990,7 @@ impl BooksViewModel {
             &self.columns,
             previous,
             previous?.1.half_rows,
-            previous?.1.band,
+            band,
         )?;
         if !grid
             .rows()
