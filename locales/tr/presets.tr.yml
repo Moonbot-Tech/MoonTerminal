@@ -15,7 +15,6 @@ presets.description.style_moonbot: "Coinler, BTC ve grafiğin üstünde tespit �
 presets.name.full_auto: "Tam"
 presets.description.full_auto: "Tüm otomatik mod kontrolleri ve emir paneli."
 presets.name.mine: "Çalışma alanım"
-presets.description.mine: "Kaydettiğiniz değişikliklerle çalışma alanınız."
 
 presets.title: "Pencere ön ayarı"
 presets.builtins: "Hazır ayarlar"

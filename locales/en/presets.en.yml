@@ -15,7 +15,6 @@ presets.description.style_moonbot: "Coins, BTC and a detection strip above the c
 presets.name.full_auto: "Full"
 presets.description.full_auto: "All Auto mode controls and the orders panel."
 presets.name.mine: "My workspace"
-presets.description.mine: "Your workspace with your saved changes."
 
 presets.title: "Window preset"
 presets.builtins: "Built-in"

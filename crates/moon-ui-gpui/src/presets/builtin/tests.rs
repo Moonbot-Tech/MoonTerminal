@@ -13,7 +13,7 @@ fn every_embedded_definition_has_valid_sections_and_translations() {
     let mut ids = std::collections::HashSet::new();
     let mut keys = vec![
         "presets.name.mine".to_owned(),
-        "presets.description.mine".to_owned(),
+        "presets.migrated".to_owned(),
         "presets.skipped".to_owned(),
     ];
     for file in FILES.files() {

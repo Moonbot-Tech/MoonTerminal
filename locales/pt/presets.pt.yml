@@ -15,7 +15,6 @@ presets.description.style_moonbot: "Moedas, BTC e detecções acima do gráfico.
 presets.name.full_auto: "Completo"
 presets.description.full_auto: "Todos os controles do modo automático e o painel de ordens."
 presets.name.mine: "Meu espaço"
-presets.description.mine: "Seu espaço de trabalho com as alterações salvas."
 
 presets.title: "Predefinição da janela"
 presets.builtins: "Predefinições incluídas"

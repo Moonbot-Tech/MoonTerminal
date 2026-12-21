@@ -15,7 +15,6 @@ presets.description.style_moonbot: "Coin, BTC và dải phát hiện phía trên
 presets.name.full_auto: "Đầy đủ"
 presets.description.full_auto: "Tất cả nút điều khiển chế độ tự động và bảng lệnh."
 presets.name.mine: "Của tôi"
-presets.description.mine: "Không gian làm việc của bạn cùng các thay đổi đã lưu."
 
 presets.title: "Cấu hình cửa sổ"
 presets.builtins: "Có sẵn"

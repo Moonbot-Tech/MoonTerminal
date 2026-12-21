@@ -15,7 +15,6 @@ presets.description.style_moonbot: "Монети, BTC і смуга детект
 presets.name.full_auto: "Повний"
 presets.description.full_auto: "Усі елементи керування авторежимом і панель ордерів."
 presets.name.mine: "Мій"
-presets.description.mine: "Ваш робочий простір зі збереженими змінами."
 
 presets.title: "Пресет вікна"
 presets.builtins: "Готові"

@@ -15,7 +15,6 @@ presets.description.style_moonbot: "左侧显示币种和 BTC，图表上方显�
 presets.name.full_auto: "完整"
 presets.description.full_auto: "显示自动模式的全部控件和订单面板。"
 presets.name.mine: "我的"
-presets.description.mine: "使用已保存更改的个人工作区。"
 
 presets.title: "窗口预设"
 presets.builtins: "内置预设"
