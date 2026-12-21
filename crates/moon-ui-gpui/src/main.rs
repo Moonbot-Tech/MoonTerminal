@@ -301,7 +301,7 @@ struct Backend {
     /// Live docked chart controllers by group, without extending their window lifetimes.
     preset_charts: HashMap<String, gpui::WeakEntity<chart_tabs::ChartTabs>>,
     /// Share the display choice across dock and detached readers without retaining a reader.
-    preset_books: HashMap<String, gpui::WeakEntity<moon_core::config::BookKind>>,
+    preset_books: HashMap<String, gpui::WeakEntity<Option<moon_core::config::BookKind>>>,
     presets_writable: bool,
     /// Weak lifetimes prevent a cancelled drag or dismissed dialog from locking the workspace.
     preset_guards: shell::presets::OrderGuards,

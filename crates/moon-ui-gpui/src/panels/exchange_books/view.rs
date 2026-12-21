@@ -26,13 +26,17 @@ use crate::panels::common::text_tooltip;
 pub(super) const TOOLBAR_W: f32 = 360.;
 
 /// The same compact switch fits a stand-alone header and the dock toolbar.
-pub(super) fn switch(style: &Entity<moon_core::config::BookKind>, width: f32, cx: &App) -> Div {
+pub(super) fn switch(
+    style: &Entity<Option<moon_core::config::BookKind>>,
+    kind: moon_core::config::BookKind,
+    width: f32,
+    cx: &App,
+) -> Div {
     use moon_core::config::BookKind;
     use moon_ui::{
         MoonSegmentDensity, MoonSegmentItem, MoonSegmentSelection, MoonSegmentedControl,
     };
     let style = style.clone();
-    let kind = *style.read(cx);
     let options = [BookKind::Ladder, BookKind::Bars];
     let labels = [t!("exchange_books.ladder"), t!("exchange_books.depth")];
     // fit_width takes design units. The measured dock budget is already in content pixels.
@@ -57,7 +61,7 @@ pub(super) fn switch(style: &Entity<moon_core::config::BookKind>, width: f32, cx
                 .selection(MoonSegmentSelection::Filled)
                 .items(items)
                 .on_click(move |index, _, _, cx| {
-                    super::ExchangeBooksPanel::select_kind(&style, options[index], cx)
+                    super::ExchangeBooksPanel::select_kind(&style, Some(options[index]), cx)
                 }),
         )
 }
@@ -221,20 +225,42 @@ pub(super) fn market_header(model: &BooksViewModel, cx: &App) -> Div {
     let order = t!("exchange_books.order", size = order_size(model.size)).to_string();
     h_flex()
         .debug_selector(|| "books-market".into())
-        .w_full().flex_none().min_w_0()
-        .items_center().justify_between().flex_wrap()
+        .w_full()
+        .flex_none()
+        .min_w_0()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
         .px(design::ui_px(cx, HEADER_PAD))
         .bg(rgb(MoonPalette::active(cx).head_row))
         .text_color(rgb(MoonPalette::active(cx).text))
-        .child(div().debug_selector(|| "books-pair".into()).id("books-pair")
-            .max_w_full().truncate().font_family(design::mono()).font_weight(FontWeight::SEMIBOLD)
-            .text_size(design::t_caption(cx)).line_height(design::micro_control_h(cx))
-            .tooltip(crate::panels::common::text_tooltip_value(model.pair.clone()))
-            .child(model.pair.clone()))
-        .child(div().debug_selector(|| "books-order-size".into()).id("books-order-size")
-            .max_w_full().truncate().font_family(design::ui_font())
-            .text_size(design::t_body_step_px(cx, DETAIL_STEP)).line_height(design::micro_control_h(cx))
-            .tooltip(text_tooltip(order.clone())).child(order))
+        .child(
+            div()
+                .debug_selector(|| "books-pair".into())
+                .id("books-pair")
+                .max_w_full()
+                .truncate()
+                .font_family(design::mono())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(design::t_caption(cx))
+                .line_height(design::micro_control_h(cx))
+                .tooltip(crate::panels::common::text_tooltip_value(
+                    model.pair.clone(),
+                ))
+                .child(model.pair.clone()),
+        )
+        .child(
+            div()
+                .debug_selector(|| "books-order-size".into())
+                .id("books-order-size")
+                .max_w_full()
+                .truncate()
+                .font_family(design::ui_font())
+                .text_size(design::t_body_step_px(cx, DETAIL_STEP))
+                .line_height(design::micro_control_h(cx))
+                .tooltip(text_tooltip(order.clone()))
+                .child(order),
+        )
 }
 
 /// The tooltip and click binding use the same native tick even on an empty spread row.
@@ -249,7 +275,9 @@ fn price_on_hover(line: Div, grid: Grid, ticks: i64, core: CoreId) -> AnyElement
         return line.into_any_element();
     }
     line.id(SharedString::from(format!("book-price-{core}-{ticks}")))
-        .tooltip(crate::panels::common::text_tooltip_value(row_price(grid, ticks)))
+        .tooltip(crate::panels::common::text_tooltip_value(row_price(
+            grid, ticks,
+        )))
         .into_any_element()
 }
 
@@ -623,12 +651,14 @@ fn book(
             } else {
                 body.children(column.rows.iter().map(|row| {
                     let press = press.clone();
-                    let line = cell(cx).debug_selector(|| format!("books-depth-row-{core}-{}", row.price_ticks)).when_some(column.bind(row), |line, binding| {
-                        line.cursor_pointer()
-                            .on_any_mouse_down(move |event, window, cx| {
-                                press(&binding, event, window, cx)
-                            })
-                    });
+                    let line = cell(cx)
+                        .debug_selector(|| format!("books-depth-row-{core}-{}", row.price_ticks))
+                        .when_some(column.bind(row), |line, binding| {
+                            line.cursor_pointer()
+                                .on_any_mouse_down(move |event, window, cx| {
+                                    press(&binding, event, window, cx)
+                                })
+                        });
                     price_on_hover(line, grid, row.price_ticks, core)
                 }))
             }
@@ -643,7 +673,12 @@ fn book(
                     press.clone(),
                     cx,
                 );
-                price_on_hover(place(line, grid, row.price_ticks), grid, row.price_ticks, core)
+                price_on_hover(
+                    place(line, grid, row.price_ticks),
+                    grid,
+                    row.price_ticks,
+                    core,
+                )
             }))
         }
     } else {

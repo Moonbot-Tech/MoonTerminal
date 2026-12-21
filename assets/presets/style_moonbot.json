@@ -12,7 +12,6 @@
   "sections": {
     "mode": "manual",
     "manual_dock": {
-      "exchange_books": "bars",
       "center": {
         "kind": "split",
         "axis": "horizontal",
@@ -110,6 +109,7 @@
     ],
     "chart_view": {
       "main": {
+        "chart_graphics": { "book_kind": "bars" },
         "orderbook_enabled": true,
         "show_zone": true
       },

@@ -68,7 +68,11 @@ fn factory_books_share_chart_height_and_fit_three_venues(cx: &mut gpui::TestAppC
         if let Some(value) = preset.sections.get("manual_dock") {
             let tree: moon_core::config::presets::PresetTopology =
                 serde_json::from_value(value.clone()).expect("manual dock");
-            if tree.panel_names().iter().any(|name| name == "ExchangeBooks") {
+            if tree
+                .panel_names()
+                .iter()
+                .any(|name| name == "ExchangeBooks")
+            {
                 installed_dock(cx, &preset.id, true);
             }
         }
@@ -81,7 +85,11 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
 }
 
 /// Measure real content bounds including the dock's own border.
-fn installed_dock(cx: &mut gpui::TestAppContext, id: &PresetId, check_width: bool) -> moon_ui::DockAreaState {
+fn installed_dock(
+    cx: &mut gpui::TestAppContext,
+    id: &PresetId,
+    check_width: bool,
+) -> moon_ui::DockAreaState {
     use crate::persistence::dock_persist::DOCK_VERSION;
     use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
     use moon_ui::{DockArea, MoonDockPanel, PanelView};
@@ -152,7 +160,10 @@ fn installed_dock(cx: &mut gpui::TestAppContext, id: &PresetId, check_width: boo
     assert_eq!(books.top(), chart.top());
     assert_eq!(books.bottom(), chart.bottom());
     if check_width {
-        assert!((px(396.)..=px(398.)).contains(&books.size.width), "{books:?}");
+        assert!(
+            (px(396.)..=px(398.)).contains(&books.size.width),
+            "{books:?}"
+        );
     }
     if id == &PresetId::builtin("scalping") {
         return dump;
@@ -210,8 +221,14 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     let moon_ui::PanelInfo::Stack { sizes, .. } = &mut resized.center.children[0].info else {
         panic!("left column");
     };
-    sizes[1] = 160.;
+    sizes[1] = 185.;
     assert!(edited(&resized));
+    let mut wider = dump.clone();
+    let moon_ui::PanelInfo::Stack { sizes, .. } = &mut wider.center.info else {
+        panic!("root split");
+    };
+    sizes[0] = 390.;
+    assert!(edited(&wider));
     let mut moved = dump.clone();
     moved.center.children[1].children.swap(0, 1);
     assert!(edited(&moved));
@@ -262,8 +279,8 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
             .find_map(|side| find_books(&mut side.panel))
         })
         .expect("Moonbot preset must contain ExchangeBooks");
-    let style = cx.new(|_| BookKind::Bars);
-    cx.update(|app| ExchangeBooksPanel::select_kind(&style, BookKind::Ladder, app));
+    let style = cx.new(|_| Some(BookKind::Bars));
+    cx.update(|app| ExchangeBooksPanel::select_kind(&style, Some(BookKind::Ladder), app));
     *books = ExchangeBooksPanel::saved_state("GROUP_A", cx.update(|app| *style.read(app)));
     let sections = capture_dock(&dump, &state);
     let preset = user::snapshot("Copy", PresetMode::Manual, sections).expect("snapshot");
@@ -272,38 +289,57 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         serde_json::from_value(restored.sections["manual_dock"].clone()).expect("dock");
     super::manual_dock::available(&mut tree, &[], false);
     assert_eq!(tree.exchange_books, Some(BookKind::Ladder));
-    let other = cx.new(|_| BookKind::Bars);
+    let other = cx.new(|_| Some(BookKind::Bars));
     cx.update(|app| {
         super::manual_dock::apply_book(&tree, &other, app);
-        assert_eq!(*other.read(app), BookKind::Ladder);
+        assert_eq!(*other.read(app), Some(BookKind::Ladder));
     });
     super::manual_dock::available(&mut tree, &["ExchangeBooks".into()], false);
     assert_eq!(tree.exchange_books, None);
 
-    // The user's old file has no style. Capturing the initial ladder must leave Reset hidden.
+    // The user's old file has no style. Capturing the untouched chart preference must leave Reset hidden.
+    *find_books(&mut dump.center).expect("books") =
+        ExchangeBooksPanel::saved_state("GROUP_A", None);
     let mut legacy = restored;
-    legacy.sections.get_mut("manual_dock").expect("dock")
-        .as_object_mut().expect("topology").remove("exchange_books");
+    legacy
+        .sections
+        .get_mut("manual_dock")
+        .expect("dock")
+        .as_object_mut()
+        .expect("topology")
+        .remove("exchange_books");
     let id = legacy.id.clone();
     state.users.push(legacy);
     state.group_mut("GROUP_A").active_manual = id.clone();
     state.remember("GROUP_A", &id, capture_dock(&dump, &state));
     let row = rows(&state, "GROUP_A", PresetMode::Manual, [1280., 720.], &[])
-        .into_iter().find(|row| row.active).expect("user preset");
+        .into_iter()
+        .find(|row| row.active)
+        .expect("user preset");
     assert!(!row.edited);
 
-    // A retained ladder must switch to the shipped bars even with pre-upgrade memory.
+    // A retained ladder must return to following the chart even with pre-upgrade memory.
     let moonbot = PresetId::builtin("style_moonbot");
     let factory = |id: &PresetId| super::factory(PresetMode::Manual, id);
     let mut remembered = factory(&moonbot);
-    remembered.get_mut("manual_dock").expect("dock")
-        .as_object_mut().expect("topology").remove("exchange_books");
+    remembered
+        .get_mut("manual_dock")
+        .expect("dock")
+        .as_object_mut()
+        .expect("topology")
+        .remove("exchange_books");
     state.remember("GROUP_A", &moonbot, remembered);
-    let plan = state.switch_plan("GROUP_A", PresetMode::Manual, &moonbot, Sections::new(), factory);
+    let plan = state.switch_plan(
+        "GROUP_A",
+        PresetMode::Manual,
+        &moonbot,
+        Sections::new(),
+        factory,
+    );
     let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("destination");
     cx.update(|app| {
         super::manual_dock::apply_book(&tree, &other, app);
-        assert_eq!(*other.read(app), BookKind::Bars);
+        assert_eq!(*other.read(app), None);
     });
 }
 

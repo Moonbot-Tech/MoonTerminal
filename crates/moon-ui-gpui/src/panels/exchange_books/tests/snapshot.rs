@@ -122,8 +122,11 @@ pub(super) fn capture_if_requested() {
                 let probe = app.new(|cx| {
                     if depth {
                         let mut probe = Probe::routed(cx);
-                        probe.selector =
-                            Some((cx.new(|_| moon_core::config::BookKind::Bars), mode, width));
+                        probe.selector = Some((
+                            cx.new(|_| Some(moon_core::config::BookKind::Bars)),
+                            mode,
+                            width,
+                        ));
                         probe
                     } else if case == Case::Routed {
                         Probe::routed(cx)

@@ -24,15 +24,17 @@ impl ExchangeBooksPanel {
     const NAME: &'static str = "ExchangeBooks";
 
     /// The group's Main target supplies the instrument again on restore.
-    pub(crate) fn saved_state(group: &str, kind: BookKind) -> PanelState {
+    pub(crate) fn saved_state(group: &str, kind: impl Into<Option<BookKind>>) -> PanelState {
         let mut state = dock_persist::panel_state_with_group(Self::NAME, group);
-        if let moon_ui::PanelInfo::Panel(payload) = &mut state.info {
+        if let Some(kind) = kind.into()
+            && let moon_ui::PanelInfo::Panel(payload) = &mut state.info
+        {
             payload["book_kind"] = serde_json::json!(kind);
         }
         state
     }
 
-    /// Old version-eight dumps had no style. Their factory still defaults to the ladder.
+    /// Missing choices, including old version-eight dumps, track the chart.
     pub(crate) fn saved_kind(info: &moon_ui::PanelInfo) -> Option<BookKind> {
         let moon_ui::PanelInfo::Panel(payload) = info else {
             return None;
@@ -45,19 +47,21 @@ impl ExchangeBooksPanel {
         info: Option<&moon_ui::PanelInfo>,
         detached: &[crate::window::detached::DetachedSpec],
         group: &str,
-    ) -> BookKind {
-        info.and_then(Self::saved_kind)
-            .or_else(|| {
-                detached
-                    .iter()
-                    .find(|spec| spec.key_ref() == (group, Self::NAME))
-                    .and_then(|spec| spec.book_kind)
-            })
-            .unwrap_or(BookKind::Ladder)
+    ) -> Option<BookKind> {
+        info.and_then(Self::saved_kind).or_else(|| {
+            detached
+                .iter()
+                .find(|spec| spec.key_ref() == (group, Self::NAME))
+                .and_then(|spec| spec.book_kind)
+        })
     }
 
     /// Presets and pointer clicks update the same panel-local choice.
-    pub(crate) fn select_kind(style: &Entity<BookKind>, kind: BookKind, cx: &mut App) {
+    pub(crate) fn select_kind(
+        style: &Entity<Option<BookKind>>,
+        kind: Option<BookKind>,
+        cx: &mut App,
+    ) {
         if *style.read(cx) != kind {
             style.update(cx, |current, cx| {
                 *current = kind;
@@ -84,7 +88,7 @@ impl ExchangeBooksPanel {
                     .iter_mut()
                     .find(|spec| spec.key_ref() == (self.group.as_str(), Self::NAME))
                 {
-                    spec.book_kind = Some(kind);
+                    spec.book_kind = kind;
                     b.detached_dirty = true;
                 }
             });
@@ -92,9 +96,27 @@ impl ExchangeBooksPanel {
         cx.notify();
     }
 
+    /// Persist only the user's decision, even if it matches the active chart today.
+    pub(crate) fn resolve_kind(choice: Option<BookKind>, chart: Option<BookKind>) -> BookKind {
+        choice.or(chart).unwrap_or(BookKind::Ladder)
+    }
+
+    /// The view and the model must see the same effective choice after a graphics edit.
+    fn effective_kind(&self, cx: &App) -> BookKind {
+        let choice = *self.kind.read(cx);
+        let chart = self
+            .backend
+            .read(cx)
+            .preset_charts
+            .get(&self.group)
+            .and_then(|weak| weak.upgrade())
+            .map(|tabs| tabs.read(cx).book_kind(cx));
+        Self::resolve_kind(choice, chart)
+    }
+
     /// Keep a detached window and a narrow dock usable without displacing dock controls.
     fn switch(&self, cx: &Context<Self>) -> Div {
-        view::switch(&self.kind, self.width, cx)
+        view::switch(&self.kind, self.effective_kind(cx), self.width, cx)
     }
 
     /// Reconcile subscriptions even while hidden. A visible book also follows any chart
@@ -106,7 +128,8 @@ impl ExchangeBooksPanel {
         let now = self.started.elapsed().as_millis() as u64;
         let backend = self.backend.clone();
         let mut reset_axis = false;
-        let kind = *self.kind.read(cx);
+        let kind = self.effective_kind(cx);
+        let style_changed = visible && self.model.depth_theme.is_some() != (kind == BookKind::Bars);
         let notify = backend.update(cx, |b, _| {
             if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 self.ledger.sync(b, Default::default());
@@ -155,7 +178,7 @@ impl ExchangeBooksPanel {
         if reset_axis {
             self.stop_tracking(cx);
         }
-        if moved || notify || (reset_axis && visible) {
+        if style_changed || moved || notify || (reset_axis && visible) {
             cx.notify();
         }
     }

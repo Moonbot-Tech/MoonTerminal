@@ -13,7 +13,8 @@ fn factory_picker_is_always_visible() {
     use crate::chrome::lite::{LiteControl, LiteView, stored_hides};
     use moon_core::config::WindowLayout;
     for preset in BUILTINS.iter() {
-        let lite: LiteSectionPayload = serde_json::from_value(preset.sections["lite"].clone()).expect("lite");
+        let lite: LiteSectionPayload =
+            serde_json::from_value(preset.sections["lite"].clone()).expect("lite");
         let control = LiteControl::WorkspaceMode;
         for legacy in [false, true] {
             let mut cfg = lite.cfg.clone();
@@ -23,19 +24,24 @@ fn factory_picker_is_always_visible() {
             }
             let mut layout = WindowLayout::default();
             layout.lite_by_group.insert("A".into(), cfg);
-            assert!(LiteView::for_group(&layout, "A").shows(control), "{}", preset.id.0);
+            assert!(
+                LiteView::for_group(&layout, "A").shows(control),
+                "{}",
+                preset.id.0
+            );
             assert!(!stored_hides(layout.lite_for("A"), control));
         }
     }
 }
 
-/// The panel starts independently of the chart's own book preference.
+/// Presets restore chart following, and choosing today's style explicitly pins it.
 #[gpui::test]
 fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppContext) {
+    use crate::panels::ExchangeBooksPanel;
     use crate::shell::presets::sections::manual_dock;
     use gpui::AppContext;
     use moon_core::config::{BookKind, presets::PresetTopology};
-    let style = cx.new(|_| BookKind::Bars);
+    let style = cx.new(|_| Some(BookKind::Bars));
     for (id, kind) in [
         ("scalping", BookKind::Ladder),
         ("style_moonbot", BookKind::Bars),
@@ -43,10 +49,32 @@ fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppCon
         let preset = find(PresetMode::Manual, &PresetId::builtin(id)).expect("built-in");
         let mut tree: PresetTopology =
             serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+        let views: ChartViews =
+            serde_json::from_value(preset.sections["chart_view"].clone()).expect("chart");
+        assert_eq!(views.main.expect("main").chart_graphics.book_kind, kind);
+        assert!(
+            tree.exchange_books.is_none(),
+            "must follow chart until selected"
+        );
         manual_dock::available(&mut tree, &[], false);
         cx.update(|app| {
             manual_dock::apply_book(&tree, &style, app);
-            assert_eq!(*style.read(app), kind, "{id}");
+            assert_eq!(*style.read(app), None, "{id}");
+            for chart in [kind, BookKind::Bars, BookKind::Ladder, BookKind::Bars] {
+                assert_eq!(
+                    ExchangeBooksPanel::resolve_kind(*style.read(app), Some(chart)),
+                    chart
+                );
+            }
+            ExchangeBooksPanel::select_kind(&style, Some(kind), app);
+            for chart in [BookKind::Ladder, BookKind::Bars] {
+                assert_eq!(
+                    ExchangeBooksPanel::resolve_kind(*style.read(app), Some(chart)),
+                    kind
+                );
+            }
+            manual_dock::apply_book(&tree, &style, app);
+            assert_eq!(*style.read(app), None);
         });
     }
 }

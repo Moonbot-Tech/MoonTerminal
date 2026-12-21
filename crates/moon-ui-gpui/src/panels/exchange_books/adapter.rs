@@ -902,7 +902,7 @@ pub(super) struct BooksViewModel {
 }
 
 impl BooksViewModel {
-    /// Only depth uses the chart's wall palette. Ladder remains the legacy default.
+    /// Only depth uses the chart's wall palette. An unpinned panel follows the chart.
     pub(super) fn apply_kind(
         &mut self,
         kind: moon_core::config::BookKind,

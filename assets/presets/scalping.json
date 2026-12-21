@@ -12,7 +12,6 @@
   "sections": {
     "mode": "manual",
     "manual_dock": {
-      "exchange_books": "ladder",
       "center": {
         "kind": "split",
         "axis": "vertical",
