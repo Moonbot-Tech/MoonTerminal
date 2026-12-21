@@ -1,22 +1,20 @@
-//! Coins dock panel: the chart core's exchange coins with their 5m/15m ranges and signed 1h/24h
-//! deltas, sortable by header; a row click opens the coin on the window's chart.
+//! Coins dock panel: the chart core's markets with selectable Screener columns.
 //!
-//! Rows come from `MarketDataSource::openable_market_rows`, the same row build the Screener
-//! uses narrowed to what the chart core itself can open, so the two tables cannot disagree about a
-//! coin. Pure facts (followed core, state, sort, cells, footer) live in [`facts`].
+//! The single-core Screener projection respects the core's Compact catalogue and its own
+//! account. A row click always opens that member's market, even on a shared provider.
 
 mod facts;
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::feed::ConnStatus;
-use moon_core::market::ScreenerRow;
 use moon_core::session::CoreId;
 use moon_ui::{
     DockArea, MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonDataTableState,
-    MoonPalette, MoonTone, Panel, PanelEvent, PanelState, v_flex,
+    MoonPalette, Panel, PanelEvent, PanelState, v_flex,
 };
 use rust_i18n::t;
 
@@ -25,25 +23,15 @@ use crate::design;
 use crate::panels::RenderGate;
 use crate::panels::common::GateStep;
 use crate::persistence::table_persist;
+use crate::screener::{ColumnChoice, OrderCountMemo, table};
 use crate::workspace::scope_marker::ScopeMarker;
-use facts::{CellTone, CoinsState, Generation, Sort, SortKey};
+use facts::{CoinsState, Generation, Sort};
 
 /// Stable panel identity: the persistence key preset files refer to. Never translated.
 pub(crate) const PANEL_NAME: &str = "Coins";
 
 /// Stable across preset rebuilds, with separate dock and window preferences.
 const TABLE_ID: &str = "coins-table";
-
-/// Column base widths in px; together they fill the panel's 330 px minimum exactly.
-fn column_width(key: SortKey) -> f32 {
-    match key {
-        SortKey::Coin => 78.0,
-        SortKey::D5m => 60.0,
-        SortKey::D15m => 63.0,
-        SortKey::D1h => 64.0,
-        SortKey::D24h => 65.0,
-    }
-}
 
 /// The Coins dock panel.
 pub struct CoinsPanel {
@@ -52,15 +40,18 @@ pub struct CoinsPanel {
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     table_state: Entity<MoonDataTableState>,
-    /// Sorted rows of the last accepted scan, all stated for `loaded_for`'s core.
-    rows: Rc<Vec<ScreenerRow>>,
+    /// The accepted publication and the display order shared by painting and clicks.
+    rows: Rc<Vec<table::Entry>>,
+    order: Rc<Vec<usize>>,
+    order_counts: OrderCountMemo,
+    visible: HashSet<String>,
     /// The generation the shown rows belong to; `None` before the first accepted scan.
     loaded_for: Option<Generation>,
     /// The generation a scan started now would carry.
     current: Option<Generation>,
     /// Bumped when the catalog or the workspace moves, so a scan started before is dropped.
     revision: u64,
-    sort_id: String,
+    table_id: String,
     sort: Sort,
     gate: RenderGate,
     scan: Option<Task<()>>,
@@ -76,11 +67,15 @@ impl CoinsPanel {
         detached: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sort_id = table_persist::ctx_id(TABLE_ID, detached);
-        let sort = Sort::restore(table_persist::saved_sort(backend.read(cx), &sort_id));
+        let table_id = table_persist::ctx_id(TABLE_ID, detached);
+        let visible = facts::visible_columns(table_persist::visible(backend.read(cx), &table_id));
+        let sort = Sort::restore(
+            table_persist::saved_sort(backend.read(cx), &table_id),
+            &visible,
+        );
         let table_state = cx.new(|_| {
             let mut s = MoonDataTableState::new();
-            s.set_sort(sort.key.key(), !sort.desc);
+            s.set_sort(sort.key, !sort.desc);
             s
         });
         // Core switches, connects and disconnects arrive with the backend's notify; the gate
@@ -106,10 +101,13 @@ impl CoinsPanel {
             dock: None,
             table_state,
             rows: Rc::new(Vec::new()),
+            order: Rc::new(Vec::new()),
+            order_counts: OrderCountMemo::default(),
+            visible,
             loaded_for: None,
             current: None,
             revision: 0,
-            sort_id,
+            table_id,
             sort,
             gate: RenderGate::default(),
             scan: None,
@@ -157,6 +155,7 @@ impl CoinsPanel {
         let generation = self.current_generation(cx);
         if generation.map(|g| g.core) != self.current.map(|g| g.core) {
             self.rows = Rc::new(Vec::new());
+            self.order = Rc::new(Vec::new());
             self.loaded_for = None;
         }
         self.current = generation;
@@ -176,14 +175,67 @@ impl CoinsPanel {
         let Some(generation) = self.current else {
             return;
         };
-        let source = self.backend.read(cx).session.market_source();
+        let b = self.backend.read(cx);
+        let source = b.session.market_source();
+        let core = generation.core;
+        let name = b
+            .session
+            .sessions()
+            .iter()
+            .find(|s| s.id == core)
+            .map_or_else(|| core.to_string(), |s| s.name.clone());
+        let venue = b
+            .session
+            .core_venues()
+            .get(&core)
+            .map(crate::screener::entry_venue)
+            .unwrap_or_default();
+        let store = b.session.store();
+        self.order_counts
+            .update_fleet_epoch(store.time_offset_epoch());
+        let counts = store.core(core).map(|data| {
+            self.order_counts
+                .counts(core, data.orders_table_rev, &data.orders)
+        });
+        let detailed = facts::needs_member_rows(&self.visible);
         let sort = self.sort;
         self.scan = Some(cx.spawn(async move |this, cx| {
-            let rows = cx
+            let (rows, order) = cx
                 .background_spawn(async move {
-                    let mut rows = source.openable_market_rows(generation.core);
-                    facts::sort_rows(&mut rows, sort);
-                    rows
+                    let markets = if detailed {
+                        // Only a live provider may supply member rows. Otherwise the Screener
+                        // fixture fallback could leak sample markets into the chart picker.
+                        source
+                            .catalog_revision(core)
+                            .map_or_else(Vec::new, |revision| {
+                                let rows = source.screener_rows(revision.0, &[core]);
+                                if source.catalog_revision(core) == Some(revision) {
+                                    rows
+                                } else {
+                                    Vec::new()
+                                }
+                            })
+                    } else {
+                        source
+                            .openable_market_rows(core)
+                            .into_iter()
+                            .map(Into::into)
+                            .collect()
+                    };
+                    let name = SharedString::from(name);
+                    let rows: Vec<_> = markets
+                        .into_iter()
+                        .map(|mut row| {
+                            row.orders = counts
+                                .as_ref()
+                                .and_then(|c| c.get(&row.market))
+                                .copied()
+                                .unwrap_or_default();
+                            table::Entry::single(row, name.clone(), venue.clone())
+                        })
+                        .collect();
+                    let order = facts::sorted_indices(&rows, sort);
+                    (rows, order)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -192,12 +244,14 @@ impl CoinsPanel {
                 // repaint gate's floor must not let the old core's rows publish.
                 this.current = this.current_generation(cx);
                 if facts::accept_scan(this.current, generation) {
+                    // A header click during the scan applies to the new rows before publication.
+                    this.order = Rc::new(if this.sort == sort {
+                        order
+                    } else {
+                        facts::sorted_indices(&rows, this.sort)
+                    });
                     this.rows = Rc::new(rows);
                     this.loaded_for = Some(generation);
-                    // A sort changed while the scan ran applies now rather than on the next scan.
-                    if this.sort != sort {
-                        this.resort();
-                    }
                     cx.notify();
                 }
                 if std::mem::take(&mut this.rescan_pending) {
@@ -207,59 +261,64 @@ impl CoinsPanel {
         }));
     }
 
-    /// Re-sort the shown rows by the current sort.
-    fn resort(&mut self) {
-        let mut rows = (*self.rows).clone();
-        facts::sort_rows(&mut rows, self.sort);
-        self.rows = Rc::new(rows);
-    }
-
-    /// Save the panel's first-click direction, which can differ from the table's default.
-    fn header_clicked(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        self.sort = facts::next_sort(self.sort, key);
-        let sort = self.sort;
-        table_persist::set_sort(&self.backend, &self.sort_id, Some(sort.preference()), cx);
+    /// Rebuild the index without disturbing in-flight scans or the row's chart identity.
+    fn apply_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        self.sort = sort;
+        table_persist::set_sort(&self.backend, &self.table_id, Some(sort.preference()), cx);
         self.table_state.update(cx, |s, cx| {
-            s.set_sort(sort.key.key(), !sort.desc);
+            s.set_sort(sort.key, !sort.desc);
             cx.notify();
         });
-        self.resort();
+        self.order = Rc::new(facts::sorted_indices(&self.rows, sort));
         cx.notify();
     }
-}
 
-/// One table column's definition.
-fn column_def(key: SortKey) -> MoonDataTableColumn {
-    let c = MoonDataTableColumn::new(
-        key.key(),
-        t!(key.title_key()).to_string(),
-        column_width(key),
-    )
-    .sortable(true);
-    // The short range headers carry their full name ("range 5m") on hover.
-    match key {
-        SortKey::Coin => c,
-        SortKey::D5m => c.right().tooltip(t!("dock.coins.d5m_tip").to_string()),
-        SortKey::D15m => c.right().tooltip(t!("dock.coins.d15m_tip").to_string()),
-        _ => c.right(),
+    /// Keep a visible sort indicator and persist the selected set outside the preset payload.
+    fn choose_columns(&mut self, choice: ColumnChoice, cx: &mut Context<Self>) {
+        let had_member_rows = facts::needs_member_rows(&self.visible);
+        facts::choose_columns(&mut self.visible, choice);
+        let keys = self.columns().map(|c| c.0.to_string()).collect();
+        table_persist::set_visible(&self.backend, &self.table_id, keys, cx);
+        if matches!(choice, ColumnChoice::Default) || !self.visible.contains(self.sort.key) {
+            self.apply_sort(Sort::restore(None, &self.visible), cx);
+        }
+        if !had_member_rows && facts::needs_member_rows(&self.visible) {
+            // Do not show neutral account placeholders while an old market-only scan finishes.
+            self.bump_revision(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Header, row cells and persisted keys must agree on canonical order.
+    fn columns(&self) -> impl Iterator<Item = &'static table::ColDef> + '_ {
+        facts::columns().filter(|col| self.visible.contains(col.0))
+    }
+
+    /// The Screener's chooser without its window-specific grouping and selection options.
+    fn columns_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let view = cx.entity();
+        crate::screener::columns_menu(
+            "coins-columns",
+            facts::columns(),
+            &self.visible,
+            [],
+            move |choice, _, app| view.update(app, |this, cx| this.choose_columns(choice, cx)),
+            cx,
+        )
     }
 }
 
-/// One row's cells: ranges neutral, hour and day deltas toned by sign, a muted dash without history.
-fn row_cells(row: &ScreenerRow) -> Vec<MoonDataCell> {
-    SortKey::ALL
-        .into_iter()
-        .map(|key| {
-            let (text, tone) = facts::cell(row, key);
-            let cell = MoonDataCell::text(text);
-            match tone {
-                CellTone::Neutral => cell,
-                CellTone::Positive => cell.tone(MoonTone::Positive),
-                CellTone::Negative => cell.tone(MoonTone::Danger),
-                CellTone::Muted => cell.tone(MoonTone::Muted),
-            }
-        })
-        .collect()
+/// Keep compact captions on the narrow dock, with the Screener's exact labels on hover.
+fn column_def(def: &table::ColDef) -> MoonDataTableColumn {
+    let title = table::column_label(def.0, def.1);
+    let compact = match def.0 {
+        "coin" => t!("dock.coins.coin").to_string(),
+        "d3h" => t!("dock.coins.d3h").to_string(),
+        "d24h" => t!("dock.coins.d24h").to_string(),
+        _ => return table::table_column(def, title),
+    };
+    table::table_column(def, compact.into()).tooltip(title)
 }
 
 impl EventEmitter<PanelEvent> for CoinsPanel {}
@@ -369,24 +428,31 @@ impl Render for CoinsPanel {
             }
             CoinsState::Rows => {
                 let click_rows = rows.clone();
+                let order = self.order.clone();
+                let click_order = order.clone();
+                let columns: Rc<Vec<_>> = Rc::new(self.columns().collect());
+                let row_columns = columns.clone();
+                let style = table::RowStyle::coins(cx);
                 crate::panels::common::data_table_host(
                     "coins-table-host",
                     rows.is_empty(),
-                    t!("dock.coins.loading").to_string(),
+                    t!("screener.empty_no_data").to_string(),
                     p,
                     cx,
-                    MoonDataTable::new(TABLE_ID, rows.len(), move |ix, _w, _app| {
-                        match rows.get(ix) {
-                            Some(row) => {
-                                MoonDataRow::new(row_cells(row)).selected(facts::is_chart_row(
-                                    row,
+                    MoonDataTable::new(TABLE_ID, order.len(), move |ix, _w, _app| {
+                        match order.get(ix).and_then(|i| rows.get(*i)) {
+                            Some(entry) => table::coins_row(entry, &row_columns, &style).selected(
+                                facts::is_chart_row(
+                                    &entry.row,
                                     chart.as_ref().map(|(c, m)| (*c, m.as_str())),
-                                ))
+                                ),
+                            ),
+                            None => {
+                                MoonDataRow::new(row_columns.iter().map(|_| MoonDataCell::text("")))
                             }
-                            None => MoonDataRow::new(SortKey::ALL.map(|_| MoonDataCell::text(""))),
                         }
                     })
-                    .columns(SortKey::ALL.map(column_def))
+                    .columns(columns.iter().map(|def| column_def(def)))
                     .state(&self.table_state)
                     .style(design::table_style(p))
                     // The only highlight is the chart coin, keyed by (core, market) on the row;
@@ -394,19 +460,25 @@ impl Render for CoinsPanel {
                     // a re-sort, so the table owns none.
                     .controlled_row_selection(true)
                     .on_select_row(move |ix, _w, app| {
-                        let Some(row) = click_rows.get(ix) else {
+                        let Some(entry) = click_order.get(ix).and_then(|i| click_rows.get(*i))
+                        else {
                             return;
                         };
-                        let target = facts::click_target(row);
+                        let target = facts::click_target(&entry.row);
                         let group = group.clone();
                         backend.update(app, |b, bcx| {
                             route_click(b, &group, target, || bcx.notify());
                         });
                     })
                     .on_sort(move |key, _ascending, _w, app| {
-                        if let Some(key) = SortKey::from_key(key) {
-                            view.update(app, |this, cx| this.header_clicked(key, cx));
-                        }
+                        view.update(app, |this, cx| {
+                            let key: &str = key;
+                            if let Some(col) = facts::columns().find(|c| c.0 == key)
+                                && this.visible.contains(col.0)
+                            {
+                                this.apply_sort(facts::next_sort(this.sort, col), cx);
+                            }
+                        });
                     }),
                 )
                 .into_any_element()
@@ -417,6 +489,7 @@ impl Render for CoinsPanel {
                 .font_family(design::ui_font())
                 .text_size(design::t_body(cx))
                 .text_color(rgb(p.text_muted))
+                .child(div().flex_none().child(self.columns_menu(cx)))
                 .when(matches!(state, CoinsState::Rows), |band| {
                     band.child(div().flex_none().child(count_text))
                         .child(div().flex_none().child("·"))

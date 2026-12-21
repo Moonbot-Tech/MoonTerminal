@@ -1,113 +1,135 @@
-//! GPUI-free facts of the Coins panel: which core it follows, its state, sort, cells and footer.
+//! Coins table preferences, scan generations and chart identity for the current core.
+
+use std::collections::HashSet;
 
 use moon_core::config::TableSortPreference;
-use moon_core::market::ScreenerRow;
+use moon_core::market::SharedScreenerRow;
 use moon_core::session::CoreId;
-use moon_core::util::fmt::{self, DeltaSign};
 
-/// A sortable Coins column. The column keys double as the table's column keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SortKey {
-    Coin,
-    D5m,
-    D15m,
-    D1h,
-    D24h,
+use crate::screener::ColumnChoice;
+use crate::screener::table::{self, ColDef, Entry};
+
+/// Keep the chart symbol beside the two requested ranges and the day's quote volume.
+const DEFAULT_COLUMNS: [&str; 4] = ["coin", "d3h", "d24h", "vol24"];
+
+/// Put the dock's short default set first, then follow the Screener's catalogue order.
+pub(super) fn columns() -> impl Iterator<Item = &'static ColDef> + Clone {
+    DEFAULT_COLUMNS
+        .into_iter()
+        .filter_map(|key| table::market_columns().find(|c| c.0 == key))
+        .chain(table::market_columns().filter(|c| !DEFAULT_COLUMNS.contains(&c.0)))
 }
 
-impl SortKey {
-    /// Every column in display order.
-    pub(super) const ALL: [SortKey; 5] = [
-        SortKey::Coin,
-        SortKey::D5m,
-        SortKey::D15m,
-        SortKey::D1h,
-        SortKey::D24h,
-    ];
-
-    /// The stable column key the table reports on a header click.
-    pub(super) fn key(self) -> &'static str {
-        match self {
-            SortKey::Coin => "coin",
-            SortKey::D5m => "d5m",
-            SortKey::D15m => "d15m",
-            SortKey::D1h => "d1h",
-            SortKey::D24h => "d24h",
-        }
-    }
-
-    /// The column for a table key, `None` for an unknown one.
-    pub(super) fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.key() == key)
-    }
-
-    /// The locale key of the column's header.
-    pub(super) fn title_key(self) -> &'static str {
-        match self {
-            SortKey::Coin => "dock.coins.coin",
-            SortKey::D5m => "dock.coins.d5m",
-            SortKey::D15m => "dock.coins.d15m",
-            SortKey::D1h => "dock.coins.d1h",
-            SortKey::D24h => "dock.coins.d24h",
-        }
+/// Ignore removed keys without letting an old layout produce a table with no headers.
+pub(super) fn visible_columns(saved: Option<Vec<String>>) -> HashSet<String> {
+    let visible: HashSet<_> = saved
+        .into_iter()
+        .flatten()
+        .filter(|key| columns().any(|c| c.0 == key))
+        .collect();
+    if visible.is_empty() {
+        DEFAULT_COLUMNS.map(String::from).into_iter().collect()
+    } else {
+        visible
     }
 }
 
-/// The panel's sort: one column, one direction.
+/// Apply a menu choice to the latest set, retaining one column even on repeated clicks.
+pub(super) fn choose_columns(visible: &mut HashSet<String>, choice: ColumnChoice) {
+    match choice {
+        ColumnChoice::Default => *visible = visible_columns(None),
+        ColumnChoice::All if columns().all(|c| visible.contains(c.0)) => {
+            *visible = HashSet::from(["coin".to_string()]);
+        }
+        ColumnChoice::All => *visible = columns().map(|c| c.0.to_string()).collect(),
+        ColumnChoice::Toggle(key) if visible.contains(key) => {
+            if visible.len() > 1 {
+                visible.remove(key);
+            }
+        }
+        ColumnChoice::Toggle(key) => {
+            visible.insert(key.to_string());
+        }
+    }
+}
+
+/// Only these columns require the account overlay or the Screener's cross-listing book.
+pub(super) fn needs_member_rows(visible: &HashSet<String>) -> bool {
+    ["listed", "lev", "pos", "pnl", "session_profit"]
+        .iter()
+        .any(|key| visible.contains(*key))
+}
+
+/// The column is always a known, visible Screener key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Sort {
-    pub key: SortKey,
+    pub key: &'static str,
     pub desc: bool,
 }
 
 impl Default for Sort {
-    /// The widest 15-minute range first: what moves now is what a trader opens.
+    /// Rank the widest three-hour ranges first on a fresh panel.
     fn default() -> Self {
         Self {
-            key: SortKey::D15m,
+            key: "d3h",
             desc: true,
         }
     }
 }
 
 impl Sort {
-    /// Old layouts and columns that no longer exist keep the historical 15-minute ranking.
-    pub(super) fn restore(saved: Option<TableSortPreference>) -> Self {
-        saved
-            .and_then(|pref| {
-                SortKey::from_key(&pref.column).map(|key| Self {
-                    key,
-                    desc: !pref.ascending,
-                })
+    /// Prefer the last visible choice, then the default, then the first remaining header.
+    pub(super) fn restore(saved: Option<TableSortPreference>, visible: &HashSet<String>) -> Self {
+        if let Some(pref) = saved
+            && visible.contains(&pref.column)
+            && let Some(col) = columns().find(|c| c.0 == pref.column)
+        {
+            return Self {
+                key: col.0,
+                desc: !pref.ascending,
+            };
+        }
+        if visible.contains(Self::default().key) {
+            return Self::default();
+        }
+        columns()
+            .find(|c| visible.contains(c.0))
+            .map_or_else(Self::default, |c| Self {
+                key: c.0,
+                desc: c.3,
             })
-            .unwrap_or_default()
     }
 
     /// The shared layout and the table arrow use ascending, opposite to the scan comparator.
     pub(super) fn preference(self) -> TableSortPreference {
         TableSortPreference {
-            column: self.key.key().to_string(),
+            column: self.key.to_string(),
             ascending: !self.desc,
         }
     }
 }
 
-/// The sort after a header click.
-///
-/// A click on a new numeric column sorts it largest-first (a coin column A to Z); a click on the
-/// sorted column flips it. The table's own first-click "ascending" is overridden on purpose.
-pub(super) fn next_sort(current: Sort, clicked: SortKey) -> Sort {
-    if clicked == current.key {
-        Sort {
-            key: clicked,
-            desc: !current.desc,
-        }
-    } else {
-        Sort {
-            key: clicked,
-            desc: clicked != SortKey::Coin,
-        }
+/// Toggle a repeated click. Start numeric columns largest first and text columns A to Z.
+pub(super) fn next_sort(current: Sort, clicked: &ColDef) -> Sort {
+    Sort {
+        key: clicked.0,
+        desc: if current.key == clicked.0 {
+            !current.desc
+        } else {
+            clicked.3
+        },
     }
+}
+
+/// Sort indices rather than copying all market rows on every header click.
+pub(super) fn sorted_indices(rows: &[Entry], sort: Sort) -> Vec<usize> {
+    let mut order: Vec<_> = (0..rows.len()).collect();
+    table::sort_indices(rows, &mut order, sort.key, sort.desc);
+    // The Screener orders raw numbers. Coins also keeps its missing-history dashes last.
+    if rows.iter().any(|entry| entry.missing_number(sort.key)) {
+        order.sort_by_key(|&ix| rows[ix].missing_number(sort.key));
+    }
+    order
 }
 
 /// What the panel shows.
@@ -186,83 +208,13 @@ pub(super) fn accept_scan(current: Option<Generation>, scan: Generation) -> bool
     current == Some(scan)
 }
 
-/// The value a numeric column sorts and prints by; `None` means "no history", shown as a dash.
-/// A non-finite value is no measurement either.
-pub(super) fn value(row: &ScreenerRow, key: SortKey) -> Option<f64> {
-    let v = match key {
-        SortKey::Coin => None,
-        SortKey::D5m => row.range_5m_measured.then_some(row.d_5m),
-        SortKey::D15m => row.range_15m_measured.then_some(row.d_15m),
-        SortKey::D1h => row.coin_delta_1h,
-        SortKey::D24h => row.coin_delta_24h,
-    };
-    v.filter(|v| v.is_finite())
-}
-
-/// Sort rows in place; rows without a value always sink to the bottom, in either direction.
-pub(super) fn sort_rows(rows: &mut [ScreenerRow], sort: Sort) {
-    rows.sort_by(|a, b| {
-        if sort.key == SortKey::Coin {
-            let ord = a.coin.cmp(&b.coin);
-            return if sort.desc { ord.reverse() } else { ord };
-        }
-        match (value(a, sort.key), value(b, sort.key)) {
-            (Some(x), Some(y)) => {
-                let ord = x.total_cmp(&y);
-                if sort.desc { ord.reverse() } else { ord }
-            }
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.coin.cmp(&b.coin),
-        }
-    });
-}
-
-/// How a cell's text is coloured.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CellTone {
-    /// Plain text: the coin and the unsigned ranges, which carry no direction.
-    Neutral,
-    Positive,
-    Negative,
-    /// The dash, and a signed value rounding to zero.
-    Muted,
-}
-
-/// The printed text and tone of one cell.
-pub(super) fn cell(row: &ScreenerRow, key: SortKey) -> (String, CellTone) {
-    if key == SortKey::Coin {
-        return (row.coin.clone(), CellTone::Neutral);
-    }
-    let Some(v) = value(row, key) else {
-        return ("—".to_string(), CellTone::Muted);
-    };
-    match key {
-        SortKey::D1h | SortKey::D24h => match fmt::signed_pct(v, compact_decimals(v)) {
-            Some((text, sign)) => (
-                text,
-                match sign {
-                    DeltaSign::Positive => CellTone::Positive,
-                    DeltaSign::Negative => CellTone::Negative,
-                    _ => CellTone::Muted,
-                },
-            ),
-            None => ("—".to_string(), CellTone::Muted),
-        },
-        _ => match fmt::pct(v, compact_decimals(v)) {
-            Some((text, _)) => (text, CellTone::Neutral),
-            None => ("—".to_string(), CellTone::Muted),
-        },
-    }
-}
-
 /// Whether a row is the coin on the window's chart: the same core AND the same market.
-pub(super) fn is_chart_row(row: &ScreenerRow, chart: Option<(CoreId, &str)>) -> bool {
+pub(super) fn is_chart_row(row: &SharedScreenerRow, chart: Option<(CoreId, &str)>) -> bool {
     chart.is_some_and(|(core, market)| row.core == core && row.market == market)
 }
 
 /// What a click on a row opens: the row's own core and canonical market.
-pub(super) fn click_target(row: &ScreenerRow) -> (CoreId, String) {
+pub(super) fn click_target(row: &SharedScreenerRow) -> (CoreId, String) {
     (row.core, row.market.clone())
 }
 
@@ -279,10 +231,4 @@ pub(super) fn footer(count: usize, exchange: &str) -> (String, String) {
         rust_i18n::t!(count_key.as_str(), count = count.to_string()).to_string(),
         rust_i18n::t!("dock.coins.exchange", exchange = exchange).to_string(),
     )
-}
-
-/// Decimals a percentage cell prints: one below 10%, none from 10% on, so a value keeps to five
-/// glyphs («-9.9%», «+142%») and fits its column at the panel's minimum width.
-pub(super) fn compact_decimals(v: f64) -> usize {
-    if v.abs() >= 9.95 { 0 } else { 1 }
 }

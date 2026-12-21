@@ -1,8 +1,7 @@
-// Explicit imports (not `use super::*`): the panel module re-exports `gpui::*`, whose `test`
-// macro would shadow the built-in `#[test]`.
-use super::column_width;
-use super::facts::{self, CellTone, CoinsState, Generation, Sort, SortKey};
+//! Coins table preferences, single-core chart routing and narrow dock regressions.
+use super::facts::{self, CoinsState, Generation, Sort};
 use crate::design;
+use crate::screener::{ColumnChoice, table};
 use crate::workspace::scope_marker::ScopeMarker;
 use gpui::{
     Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
@@ -13,130 +12,128 @@ use moon_core::market::ScreenerRow;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
 
-fn row(coin: &str, d15: f64, history: bool, h1: Option<f64>) -> ScreenerRow {
-    ScreenerRow {
+/// Distinct core and provider catch chart routing through a shared feed.
+fn row(coin: &str, range: f64, volume: f64) -> table::Entry {
+    let market = ScreenerRow {
+        core: 7,
+        provider: 3,
         market: format!("{coin}USDT"),
         coin: coin.into(),
-        d_5m: d15 / 3.0,
-        d_15m: d15,
-        range_5m_measured: history,
-        range_15m_measured: history,
-        coin_delta_1h: h1,
-        coin_delta_24h: h1.map(|v| v * 1.25),
+        identity: coin.into(),
+        d_3h: range,
+        d_24h: range * 2.0,
+        vol_24h: volume,
         ..ScreenerRow::default()
-    }
+    };
+    table::Entry::single(market.into(), "CORE_A".into(), table::EntryVenue::default())
 }
 
-fn coins(rows: &[ScreenerRow]) -> Vec<&str> {
-    rows.iter().map(|r| r.coin.as_str()).collect()
+/// Resolve the same column descriptor the header sends to the panel.
+fn click(sort: Sort, key: &str) -> Sort {
+    facts::next_sort(
+        sort,
+        facts::columns().find(|c| c.0 == key).expect("known column"),
+    )
 }
 
-/// A fresh panel lists the widest 15-minute range first, coins without history last.
+/// A fresh layout ranks the widest three-hour ranges first, independent of daily volume.
 #[test]
-fn default_sort_is_range_15m_desc() {
+fn fresh_columns_and_sort_follow_the_three_hour_range() {
+    let visible = facts::visible_columns(None);
+    let columns: Vec<_> = facts::columns()
+        .filter(|c| visible.contains(c.0))
+        .map(|c| c.0)
+        .collect();
+    assert_eq!(columns, ["coin", "d3h", "d24h", "vol24"]);
+    let sort = Sort::restore(None, &visible);
+    let rows = [row("XALPHA", 2.0, 100.0), row("XBETA", 4.0, 10.0)];
+    assert_eq!(facts::sorted_indices(&rows, sort), [1, 0]);
+    assert_eq!(facts::sorted_indices(&rows, click(sort, "d3h")), [0, 1]);
+    assert_eq!(facts::sorted_indices(&rows, click(sort, "vol24")), [0, 1]);
+    assert_eq!(facts::sorted_indices(&rows, click(sort, "coin")), [0, 1]);
+}
+
+/// Unmeasured and non-finite ranges sort after real prices in either direction.
+#[test]
+fn missing_ranges_are_last_in_both_directions() {
+    let rows = [
+        row("XUNKNOWN", f64::NAN, 1.0),
+        row("XBETA", 4.0, 10.0),
+        row("XALPHA", 0.0, 100.0),
+    ];
+    let sort = Sort::default();
+    assert_eq!(facts::sorted_indices(&rows, sort), [1, 2, 0]);
+    assert_eq!(facts::sorted_indices(&rows, click(sort, "d3h")), [2, 1, 0]);
+}
+
+/// The chooser must expose the same live columns as the Screener, guard the last one and
+/// restore a visible sort after the selected header disappears.
+#[test]
+fn chooser_cannot_empty_the_table_or_keep_an_invisible_sort() {
+    let mut visible = facts::visible_columns(None);
+    let default = visible.clone();
+    assert!(!facts::needs_member_rows(&visible));
+    facts::choose_columns(&mut visible, ColumnChoice::All);
+    assert!(facts::needs_member_rows(&visible));
+    assert_eq!(visible.len(), table::market_columns().count());
+    assert!(table::market_columns().all(|c| visible.contains(c.0)));
+    for key in ["hvol", "vol5m", "d1h", "d15m", "funding", "orders"] {
+        assert!(visible.contains(key));
+    }
+    facts::choose_columns(&mut visible, ColumnChoice::All);
+    facts::choose_columns(&mut visible, ColumnChoice::Toggle("coin"));
+    assert_eq!(visible.len(), 1);
+    let sort = Sort::restore(Some(Sort::default().preference()), &visible);
+    assert_eq!(sort.key, "coin");
+    facts::choose_columns(&mut visible, ColumnChoice::Default);
+    assert_eq!(visible, default);
     assert_eq!(
-        Sort::default(),
-        Sort {
-            key: SortKey::D15m,
-            desc: true
-        }
+        facts::visible_columns(Some(vec!["retired".into()])),
+        default
     );
-    let mut rows = vec![
-        row("XALPHA", 1.0, true, None),
-        row("XBETA", 0.0, false, None),
-        row("XGAMMA", 3.0, true, None),
-    ];
-    facts::sort_rows(&mut rows, Sort::default());
-    assert_eq!(coins(&rows), ["XGAMMA", "XALPHA", "XBETA"]);
 }
 
-/// A NaN value must neither panic the sort nor sort as a number: it sinks with the dashes.
-#[test]
-fn sort_rows_with_nan_row() {
-    let mut rows = vec![
-        row("XNAN", f64::NAN, true, Some(f64::NAN)),
-        row("XALPHA", 1.0, true, Some(1.0)),
-        row("XBETA", 2.0, true, Some(-1.0)),
-    ];
-    facts::sort_rows(&mut rows, Sort::default());
-    assert_eq!(coins(&rows), ["XBETA", "XALPHA", "XNAN"]);
-    facts::sort_rows(
-        &mut rows,
-        Sort {
-            key: SortKey::D1h,
-            desc: false,
-        },
-    );
-    assert_eq!(coins(&rows), ["XBETA", "XALPHA", "XNAN"]);
-    assert_eq!(facts::cell(&rows[2], SortKey::D1h).0, "—");
-}
-
-/// A coin without history prints a dash in every numeric column, never a zero.
-#[test]
-fn no_history_renders_dash_never_zero() {
-    let r = row("XALPHA", 0.0, false, None);
-    for key in [SortKey::D5m, SortKey::D15m, SortKey::D1h, SortKey::D24h] {
-        assert_eq!(
-            facts::cell(&r, key),
-            ("—".into(), CellTone::Muted),
-            "{key:?}"
-        );
-    }
-    // A real zero move with history is a number, not a dash.
-    let flat = row("XBETA", 0.0, true, Some(0.0));
-    assert_ne!(facts::cell(&flat, SortKey::D15m).0, "—");
-}
-
-/// Ranges carry no direction and print neutral; hour and day deltas are toned by their sign.
-#[test]
-fn range_cells_are_neutral_signed_cells_toned() {
-    let r = row("XALPHA", 4.0, true, Some(-2.0));
-    assert_eq!(facts::cell(&r, SortKey::D5m).1, CellTone::Neutral);
-    assert_eq!(facts::cell(&r, SortKey::D15m).1, CellTone::Neutral);
-    assert_eq!(facts::cell(&r, SortKey::D1h).1, CellTone::Negative);
-    let up = row("XBETA", 4.0, true, Some(2.0));
-    assert_eq!(facts::cell(&up, SortKey::D24h).1, CellTone::Positive);
-}
-
-/// The first click on any numeric header sorts it largest-first; a second click flips it.
-#[test]
-fn first_header_click_sorts_largest_first() {
-    for key in [SortKey::D5m, SortKey::D1h, SortKey::D24h] {
-        let s = facts::next_sort(Sort::default(), key);
-        assert_eq!(s, Sort { key, desc: true });
-        assert!(!facts::next_sort(s, key).desc);
-    }
-    assert!(!facts::next_sort(Sort::default(), SortKey::Coin).desc);
-}
-
-/// A preset capture and restore must leave each host's last choice intact across a restart.
-/// Check the stored direction too, so two accidental inversions cannot cancel each other out.
+/// Capturing and applying a preset must not reset a host's independent columns or sort.
 #[test]
 fn sort_survives_preset_columns_and_layout_round_trip() {
     use crate::persistence::table_persist;
     use crate::shell::presets::sections::columns;
     use moon_core::config::WindowLayout;
-
     let mut layout = WindowLayout::default();
     let dock = table_persist::ctx_id(super::TABLE_ID, false);
     let window = table_persist::ctx_id(super::TABLE_ID, true);
-    let desc = facts::next_sort(Sort::default(), SortKey::D24h);
-    let asc = facts::next_sort(desc, SortKey::D24h);
+    let mut visible = facts::visible_columns(None);
+    facts::choose_columns(&mut visible, ColumnChoice::Toggle("funding"));
+    facts::choose_columns(&mut visible, ColumnChoice::Toggle("vol24"));
+    let desc = click(Sort::default(), "d24h");
+    let asc = click(click(desc, "funding"), "funding");
     layout.table_sorts.insert(dock.clone(), asc.preference());
     layout.table_sorts.insert(window.clone(), desc.preference());
-
+    layout
+        .table_visible_columns
+        .insert(dock.clone(), visible.iter().cloned().collect());
     let mine = columns::saved(&layout, "GROUP_A", None);
     assert!(columns::update(&mut layout, "GROUP_A", &mine));
     let encoded = serde_json::to_string(&layout).expect("serialize layout");
     let mut restored: WindowLayout = serde_json::from_str(&encoded).expect("restore layout");
-    assert_eq!(restored.table_sorts[&dock].column, "d24h");
+    let dock_cols = facts::visible_columns(restored.table_visible_columns.remove(&dock));
+    let win_cols = facts::visible_columns(restored.table_visible_columns.remove(&window));
+    assert_eq!(dock_cols, visible);
+    assert!(!win_cols.contains("funding"));
+    assert_eq!(restored.table_sorts[&dock].column, "funding");
     assert!(restored.table_sorts[&dock].ascending);
     assert!(!restored.table_sorts[&window].ascending);
-    assert_eq!(Sort::restore(restored.table_sorts.remove(&dock)), asc);
-    assert_eq!(Sort::restore(restored.table_sorts.remove(&window)), desc);
+    assert_eq!(
+        Sort::restore(restored.table_sorts.remove(&dock), &dock_cols),
+        asc
+    );
+    assert_eq!(
+        Sort::restore(restored.table_sorts.remove(&window), &win_cols),
+        desc
+    );
 }
 
-/// Missing and retired column keys must both keep the original range ranking.
+/// A retired sort must not leave the table ordered on a header that no longer exists.
 #[test]
 fn absent_or_stale_preference_keeps_default_sort() {
     let stale = moon_core::config::TableSortPreference {
@@ -144,51 +141,27 @@ fn absent_or_stale_preference_keeps_default_sort() {
         ascending: true,
     };
     for saved in [None, Some(stale)] {
-        let sort = Sort::restore(saved);
-        assert_eq!(sort.key, SortKey::D15m);
+        let sort = Sort::restore(saved, &facts::visible_columns(None));
+        assert_eq!(sort.key, "d3h");
         assert!(sort.desc);
     }
 }
 
-/// The chart coin highlight is keyed by (core, market), so it follows the coin through a re-sort
-/// and never marks the same market on another core.
+/// A re-sort must carry the chart highlight and the click target together, never to the provider.
 #[test]
 fn single_highlight_after_resort() {
-    let mut rows = vec![
-        row("XALPHA", 1.0, true, None),
-        row("XBETA", 2.0, true, None),
-    ];
-    for r in &mut rows {
-        r.core = 7;
-    }
-    let chart = Some((7, "XALPHAUSDT"));
-    for sort in [
-        Sort::default(),
-        facts::next_sort(Sort::default(), SortKey::Coin),
-    ] {
-        facts::sort_rows(&mut rows, sort);
-        let marked: Vec<&str> = rows
+    let rows = [row("XALPHA", 1.0, 5.0), row("XBETA", 2.0, 2.0)];
+    for sort in [Sort::default(), click(Sort::default(), "vol24")] {
+        let order = facts::sorted_indices(&rows, sort);
+        let marked: Vec<_> = order
             .iter()
-            .filter(|r| facts::is_chart_row(r, chart))
-            .map(|r| r.coin.as_str())
+            .map(|&ix| &rows[ix].row)
+            .filter(|r| facts::is_chart_row(r, Some((7, "XALPHAUSDT"))))
+            .map(facts::click_target)
             .collect();
-        assert_eq!(marked, ["XALPHA"]);
+        assert_eq!(marked, [(7, "XALPHAUSDT".to_string())]);
     }
-    assert!(!facts::is_chart_row(&rows[0], Some((3, "XALPHAUSDT"))));
-}
-
-/// A row read through another core's catalog provider opens and highlights on the chart core.
-#[test]
-fn foreign_provider_rows_bind_to_chart_core() {
-    let r = ScreenerRow {
-        provider: 3,
-        core: 7,
-        market: "XALPHAUSDT".into(),
-        ..ScreenerRow::default()
-    };
-    assert_eq!(facts::click_target(&r), (7, "XALPHAUSDT".to_string()));
-    assert!(facts::is_chart_row(&r, Some((7, "XALPHAUSDT"))));
-    assert!(!facts::is_chart_row(&r, Some((3, "XALPHAUSDT"))));
+    assert!(!facts::is_chart_row(&rows[0].row, Some((3, "XALPHAUSDT"))));
 }
 
 /// The panel follows the window's chart core; an empty or foreign Main falls back to the active
@@ -241,16 +214,6 @@ fn stale_scan_result_is_dropped() {
     assert!(!facts::accept_scan(None, scan));
 }
 
-/// MoonUI's header cell padding (`data_table/header.rs`: 10 px left, 8 px right); the sort mark
-/// is part of the label it draws (" ↑" / " ↓"), measured below as that exact text.
-const HEADER_PAD: f32 = 18.0;
-/// MoonUI's header text size (`data_table/header.rs`: `tokens.font(9.5)`).
-const HEADER_FONT: f32 = 9.5;
-/// MoonUI's body cell text size, drawn in the mono family.
-const CELL_FONT: f32 = 10.5;
-/// Body cells use the same horizontal padding.
-const CELL_PAD: f32 = 20.0;
-
 /// The panel's empty body in a minimum-width dock, with no live connections.
 struct EmptyProbe(ScopeMarker);
 
@@ -291,25 +254,77 @@ fn check_empty_message(cx: &mut TestAppContext, total: usize, title_key: &str, a
     assert!(hint.right() <= px(330.0));
 }
 
-/// At the 330 px minimum every header (sorted or not) and every cell's text fits its column, in
-/// every language and in both themes, for the Rows state sorted by 15m and by 24h; the Loading and
-/// Offline sentences wrap in their own box and are checked only for being localized.
+/// Render the default market cells and the real popup trigger in a narrow footer.
+struct TableProbe;
+
+impl Render for TableProbe {
+    /// The table and menu share the same visible set, just as on a fresh panel.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let visible = facts::visible_columns(None);
+        let defs: Vec<_> = facts::columns().filter(|c| visible.contains(c.0)).collect();
+        let columns: Vec<_> = defs.iter().map(|def| super::column_def(def)).collect();
+        let style = table::RowStyle::coins(cx);
+        let entry = row("XALPHA", 57.0, 1_234_567.0);
+        let menu = crate::screener::columns_menu(
+            "coins-columns",
+            facts::columns(),
+            &visible,
+            [],
+            |_, _, _| {},
+            cx,
+        );
+        moon_ui::v_flex()
+            .size_full()
+            .child(
+                moon_ui::MoonDataTable::new(super::TABLE_ID, 1, move |_, _, _| {
+                    table::coins_row(&entry, &defs, &style)
+                })
+                .columns(columns)
+                .style(design::table_style(moon_ui::MoonPalette::active(cx))),
+            )
+            .child(crate::panels::common::panel_band(cx).child(menu))
+    }
+}
+
+/// At the dock minimum each default column needs room for its sort arrow and cell content.
+fn check_default_table(cx: &mut TestAppContext) {
+    let window = cx.open_window(gpui::size(px(330.0), px(156.0)), |_, _| TableProbe);
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    for _ in 0..3 {
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+    }
+    let mut right = px(0.0);
+    for ((def, selector), value) in facts::columns()
+        .zip([
+            "moon-table-cell-0-0",
+            "moon-table-cell-0-1",
+            "moon-table-cell-0-2",
+            "moon-table-cell-0-3",
+        ])
+        .zip(["XALPHA", "57.0%", "114.0%", "1.23M"])
+    {
+        let cell = visual.debug_bounds(selector).expect("default column");
+        assert!(cell.left() >= right - px(0.5) && cell.right() <= px(330.5));
+        right = cell.right();
+        let header = format!("{} ↓", super::column_def(def).title);
+        let needed = cx.update(|app| {
+            let label = design::ui_text_width(app, &header, 9.5, 400.0, false) + 18.0;
+            let number = design::ui_text_width(app, value, 10.5, 400.0, true) + 20.0;
+            label.max(number)
+        });
+        assert!(
+            cell.size.width + px(0.5) >= px(needed),
+            "{header}: {cell:?} needs {needed}"
+        );
+    }
+}
+
+/// Narrow layout, empty recovery copy and numeric headers must work in every locale.
 #[gpui::test]
 fn coins_all_states_fit_at_330px_light_and_dark(cx: &mut TestAppContext) {
     crate::test_locale::warm();
     cx.update(moon_ui::init);
-    let total: f32 = SortKey::ALL.into_iter().map(column_width).sum();
-    assert!(
-        total <= 330.0,
-        "columns {total} px exceed the 330 px minimum"
-    );
-    let rows = [
-        row("XALPHA", 12.34, true, Some(-9.87)),
-        // The mockup's widest day move.
-        row("XOMEGA", 99.9, true, Some(114.0)),
-        row("XBETA", 0.0, false, None),
-    ];
-    let mut misses = Vec::new();
     for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
         cx.update(|app| {
             MoonTheme::install_config(
@@ -326,47 +341,13 @@ fn coins_all_states_fit_at_330px_light_and_dark(cx: &mut TestAppContext) {
                 "core_status.empty.no_cores_title",
                 "conn.add_core_btn",
             );
-            for sorted in SortKey::ALL {
-                cx.update(|app| {
-                    for key in SortKey::ALL {
-                        let title = t!(key.title_key()).to_string();
-                        // The exact label MoonUI draws for a sorted header.
-                        let label = if key == sorted {
-                            format!("{title} ↓")
-                        } else {
-                            title
-                        };
-                        let w = design::ui_text_width(app, &label, HEADER_FONT, 400.0, false)
-                            + HEADER_PAD;
-                        if w > column_width(key) {
-                            misses.push(format!(
-                                "{}: header {label:?} needs {w:.1} px of {}",
-                                language.code(),
-                                column_width(key)
-                            ));
-                        }
-                    }
-                    for r in &rows {
-                        for key in SortKey::ALL {
-                            let text = facts::cell(r, key).0;
-                            let w = design::ui_text_width(app, &text, CELL_FONT, 400.0, true)
-                                + CELL_PAD;
-                            if w > column_width(key) {
-                                misses.push(format!("cell {text:?} needs {w:.1} px"));
-                            }
-                        }
-                        assert_eq!(super::row_cells(r).len(), SortKey::ALL.len());
-                    }
-                });
-            }
+            check_default_table(cx);
             assert!(!t!("dock.coins.loading").starts_with("dock."));
             assert!(!t!("dock.coins.offline", core = "CORE_A").starts_with("dock."));
             let (count, exchange) = facts::footer(2, "");
             assert!(!count.contains("dock.") && exchange.contains("—"));
         }
     }
-    misses.dedup();
-    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
 /// The footer counts coins with the noun agreeing with the number (ru one/few/many).
@@ -378,18 +359,6 @@ fn footer_noun_agrees_with_count() {
     assert_eq!(facts::footer(3, "X").0, "3 монеты");
     assert_eq!(facts::footer(5, "X").0, "5 монет");
     assert_eq!(facts::footer(11, "X").0, "11 монет");
-}
-
-/// Percentages keep to five glyphs: one decimal under 10%, none from 10% on.
-#[test]
-fn compact_percentages_fit_five_glyphs() {
-    let r = row("XALPHA", 142.5, true, Some(-12.3));
-    for key in [SortKey::D5m, SortKey::D15m, SortKey::D1h, SortKey::D24h] {
-        let text = facts::cell(&r, key).0;
-        assert!(text.chars().count() <= 5, "{key:?}: {text}");
-    }
-    assert_eq!(facts::compact_decimals(9.9), 1);
-    assert_eq!(facts::compact_decimals(-12.3), 0);
 }
 
 /// A fake router that records what it was asked and answers as authorized or not.
