@@ -669,6 +669,67 @@ fn parse_strategy(
             key,
         })
     };
+    let sets = set_keys(row, kinds, &mut issue);
+
+    let mut stop: Option<ListField> = None;
+    let start_list = key_list(row, kinds, ListField::TriggerByKey, &mut stop, &mut issue);
+    let block_list = key_list(row, kinds, ListField::TriggerKeysBL, &mut stop, &mut issue);
+    let sell_list = key_list(
+        row,
+        kinds,
+        ListField::SellByTriggerBL,
+        &mut stop,
+        &mut issue,
+    );
+    let clear_list = key_list(
+        row,
+        kinds,
+        ListField::ClearTriggerKeys,
+        &mut stop,
+        &mut issue,
+    );
+
+    let start_secs = as_u32(get("TriggerSeconds")).unwrap_or(DEFAULT_TRIGGER_SECONDS);
+    let block_secs = as_u32(get("TriggerSecondsBL")).unwrap_or(0);
+    let cancel = as_bool(get("CancelByTriggerBL"));
+    let sells: HashSet<u16> = sell_list.iter().map(|(k, _)| *k).collect();
+
+    let starts = start_keys(start_list, start_secs);
+    let blocks = block_keys(block_list, block_secs, &sells, cancel);
+    window_issues(&starts, &blocks, sells, &mut issue);
+    let clears: Vec<u16> = dedup_by_key(clear_list)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+
+    (
+        StrategyKeys {
+            id,
+            on: row.checked,
+            sets,
+            starts,
+            blocks,
+            clears,
+            clear_below: as_bool(get("ClearTriggersBelow")),
+            clear_above: as_bool(get("ClearTriggersAbove")),
+            all_markets: as_bool(get("TriggerAllMarkets")),
+            all_keys: as_bool(get("TriggerByAllKeys")),
+            idle: None,
+        },
+        stop,
+    )
+}
+
+/// The keys a strategy lights, in `SetVia` order.
+///
+/// Flags an out-of-range key, a manual strategy's signal key without `ActiveTrigger`, and an
+/// `ActiveTrigger` without the key it holds.
+fn set_keys(
+    row: &StrategyRow,
+    kinds: &KindFields<'_>,
+    issue: &mut dyn FnMut(IssueKind, Option<u16>),
+) -> Vec<SetKey> {
+    let get = |name: &str| kinds.value(row, name);
     let active_trigger = as_bool(get("ActiveTrigger"));
     // `ActiveTrigger` holds TriggerKey; a kind without that field (MoonShot) holds TriggerKeyBuy.
     let held_via = if kinds.has(row.kind_ordinal, "TriggerKey") {
@@ -703,58 +764,70 @@ fn parse_strategy(
     if active_trigger && !sets.iter().any(|s| s.via == held_via) {
         issue(IssueKind::ActiveWithoutKey, None);
     }
+    sets
+}
 
-    let mut stop: Option<ListField> = None;
-    let mut list = |field: ListField, issue: &mut dyn FnMut(IssueKind, Option<u16>)| {
-        let text = get(field.field()).unwrap_or("");
-        // `SellByTriggerBL` takes numbers only: any `=time` there is the core's syntax error.
-        let parsed = parse_list(text).filter(|tokens| {
-            field != ListField::SellByTriggerBL || !tokens.iter().any(|t| t.has_time)
-        });
-        match parsed {
-            Some(tokens) => tokens
-                .into_iter()
-                .filter_map(|t| match in_range(t.key) {
-                    Some(key) => Some((key, t.secs)),
-                    None => {
-                        issue(
-                            IssueKind::KeyOutOfRange {
-                                field: field.field(),
-                                key: t.key,
-                            },
-                            None,
-                        );
-                        None
-                    }
-                })
-                .collect::<Vec<_>>(),
-            None => {
-                issue(IssueKind::WrongList(field), None);
-                if field.blocks_entries() && stop.is_none() {
-                    stop = Some(field);
+/// One key list's in-range keys with their own times, in list order.
+///
+/// An out-of-range key is flagged and skipped. A list that does not parse is flagged, yields no
+/// keys and, when it is the first entry-blocking list to fail, becomes `stop`.
+fn key_list(
+    row: &StrategyRow,
+    kinds: &KindFields<'_>,
+    field: ListField,
+    stop: &mut Option<ListField>,
+    issue: &mut dyn FnMut(IssueKind, Option<u16>),
+) -> Vec<(u16, Option<u32>)> {
+    let text = kinds.value(row, field.field()).unwrap_or("");
+    // `SellByTriggerBL` takes numbers only: any `=time` there is the core's syntax error.
+    let parsed = parse_list(text)
+        .filter(|tokens| field != ListField::SellByTriggerBL || !tokens.iter().any(|t| t.has_time));
+    match parsed {
+        Some(tokens) => tokens
+            .into_iter()
+            .filter_map(|t| match in_range(t.key) {
+                Some(key) => Some((key, t.secs)),
+                None => {
+                    issue(
+                        IssueKind::KeyOutOfRange {
+                            field: field.field(),
+                            key: t.key,
+                        },
+                        None,
+                    );
+                    None
                 }
-                Vec::new()
+            })
+            .collect::<Vec<_>>(),
+        None => {
+            issue(IssueKind::WrongList(field), None);
+            if field.blocks_entries() && stop.is_none() {
+                *stop = Some(field);
             }
+            Vec::new()
         }
-    };
-    let start_list = list(ListField::TriggerByKey, &mut issue);
-    let block_list = list(ListField::TriggerKeysBL, &mut issue);
-    let sell_list = list(ListField::SellByTriggerBL, &mut issue);
-    let clear_list = list(ListField::ClearTriggerKeys, &mut issue);
+    }
+}
 
-    let start_secs = as_u32(get("TriggerSeconds")).unwrap_or(DEFAULT_TRIGGER_SECONDS);
-    let block_secs = as_u32(get("TriggerSecondsBL")).unwrap_or(0);
-    let cancel = as_bool(get("CancelByTriggerBL"));
-    let sells: HashSet<u16> = sell_list.iter().map(|(k, _)| *k).collect();
-
-    let starts: Vec<StartKey> = dedup_by_key(start_list)
+/// The start keys, first occurrence of each, with its own time or else `TriggerSeconds`.
+fn start_keys(list: Vec<(u16, Option<u32>)>, start_secs: u32) -> Vec<StartKey> {
+    dedup_by_key(list)
         .into_iter()
         .map(|(key, own)| StartKey {
             key,
             secs: own.unwrap_or(start_secs),
         })
-        .collect();
-    let blocks: Vec<BlockKey> = dedup_by_key(block_list)
+        .collect()
+}
+
+/// The blacklist keys, first occurrence of each, with its own time or else `TriggerSecondsBL`.
+fn block_keys(
+    list: Vec<(u16, Option<u32>)>,
+    block_secs: u32,
+    sells: &HashSet<u16>,
+    cancel: bool,
+) -> Vec<BlockKey> {
+    dedup_by_key(list)
         .into_iter()
         .map(|(key, own)| BlockKey {
             key,
@@ -762,13 +835,22 @@ fn parse_strategy(
             sell: sells.contains(&key),
             cancel,
         })
-        .collect();
-    for st in &starts {
+        .collect()
+}
+
+/// Flag zero start and blacklist windows, then sell keys missing from the blacklist by number.
+fn window_issues(
+    starts: &[StartKey],
+    blocks: &[BlockKey],
+    sells: HashSet<u16>,
+    issue: &mut dyn FnMut(IssueKind, Option<u16>),
+) {
+    for st in starts {
         if st.secs == 0 {
             issue(IssueKind::ZeroStartWindow { key: st.key }, Some(st.key));
         }
     }
-    for bl in &blocks {
+    for bl in blocks {
         if bl.secs == 0 {
             issue(IssueKind::ZeroBlockWindow { key: bl.key }, Some(bl.key));
         }
@@ -780,29 +862,6 @@ fn parse_strategy(
             issue(IssueKind::SellNotInBlacklist { key }, Some(key));
         }
     }
-    let mut clears: Vec<u16> = Vec::new();
-    for (key, _) in clear_list {
-        if !clears.contains(&key) {
-            clears.push(key);
-        }
-    }
-
-    (
-        StrategyKeys {
-            id,
-            on: row.checked,
-            sets,
-            starts,
-            blocks,
-            clears,
-            clear_below: as_bool(get("ClearTriggersBelow")),
-            clear_above: as_bool(get("ClearTriggersAbove")),
-            all_markets: as_bool(get("TriggerAllMarkets")),
-            all_keys: as_bool(get("TriggerByAllKeys")),
-            idle: None,
-        },
-        stop,
-    )
 }
 
 /// The key's use record, created on first touch.
