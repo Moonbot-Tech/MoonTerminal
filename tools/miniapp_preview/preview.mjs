@@ -2176,7 +2176,37 @@ async function assertChartRows(page) {
     return s;
 }
 
+/** Window errors wait behind trade feedback, even if the command takes longer than the notice. */
+async function deferredWindowNotice(p, t) {
+    await openChartTab(p);
+    await p.click(".chart-more");
+    await p.click("#app-fullscreen");
+    await p.keyboard.press("Escape");
+    await pointerAt(p, '[data-trade="long"]', "pointerdown", 1);
+    await p.evaluate(() => window.previewScreen.fail("FAILED"));
+    await p.waitForTimeout(4200);
+    if (await p.isVisible("#fullscreen-status")) throw new Error("window notice interrupted an armed trade");
+    await pointerAt(p, '[data-trade="long"]', "pointerup", 1);
+    await settle(p);
+    if (!await p.isVisible("#fullscreen-status") || await p.innerText("#fullscreen-status") !== t.mini_fullscreen_failed)
+        throw new Error("window failure expired behind a held price pick");
+    await p.waitForSelector("#fullscreen-status", { state: "hidden", timeout: 5000 });
+}
+
+/** Rows retained in the inactive drawer must not offer an empty expansion. */
+async function emptyCoreDrawer(p) {
+    await openChartTab(p);
+    await chartShortcut(p, "positions");
+    await p.waitForSelector(".positions-row");
+    await p.click(".coin-drawer .chart-close:visible");
+    await openCores(p);
+    await p.waitForSelector(".coin-empty");
+    if (await p.isVisible(".drawer-expand")) throw new Error("empty core list offers details from Positions");
+}
+
 const ROWS_SCREENS = [
+    { name: "phone-window-wait", api: () => coinApi(coinFeed()), run: deferredWindowNotice, viewports: CHART_VIEWPORTS },
+    { name: "phone-empty-cores", api: () => coinApi(coinFeed({ mode: "empty" })), run: emptyCoreDrawer, viewports: CHART_VIEWPORTS },
     { name: "phone-identity", before: (p) => p.addInitScript(() => {
         localStorage.setItem("mt_chart_tabs", JSON.stringify([{ c: 2001, m: "UNIT0USDT", n: "UNIT0", f: true }]));
     }), api: () => {
@@ -4141,7 +4171,10 @@ async function tradeInteractions(browser, html, texts) {
     await tapWith(page, "long", x, y);
     await page.waitForTimeout(1500);
     expect(sent("/api/chart/order").length === 1, "a refused order is never resent");
-    const minimum = texts.locale === "ru" ? "объём меньше минимального ордера рынка" : texts.mini_refusal_below_minimum;
+    const minimum = texts.mini_refusal_below_minimum_inline;
+    if (texts.locale === "ru" || texts.locale === "uk")
+        expect(minimum !== texts.mini_refusal_below_minimum && minimum === texts.mini_refusal_below_minimum.toLowerCase(),
+            "a minimum refusal continues the sentence after the colon without changing its standalone form");
     expect((await toastText(page)) === texts.mini_trade_refused.replace("{reason}", minimum + " (5$)"), "a refusal shows its own words");
     await context.close();
     // A late reply (504) cannot tell whether it landed: say so, never resend.
@@ -5392,10 +5425,14 @@ async function pureChecks() {
     fns.mergeRing(tape, [[now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0, 3, 1, 0]], false, now0);
     expect(tape.ring.length === 5 && tape.last === now0, `repeats of held prints are dropped one for one, a third identical one stays: ${JSON.stringify(tape.ring)}`);
     const edge = { ring: [], last: null };
-    const batch = [10, 11, 12, 12].map((price) => [now0, price, 1, 0]);
-    mergeRing(edge, batch, false, now0);
-    mergeRing(edge, [[now0 - 1, 9, 1, 0]], true, now0);
-    expect(JSON.stringify(edge.ring) === JSON.stringify(batch), "a truncated older snapshot must not erase the cursor millisecond");
+    const batch = [];
+    for (const price of [10, 11, 12, 12]) {
+        batch.push([now0, price, 1, 0]);
+        mergeRing(edge, batch, false, now0);
+        mergeRing(edge, batch, false, now0);
+        mergeRing(edge, [[now0 - 1, 9, 1, 0]], true, now0);
+        expect(JSON.stringify(edge.ring) === JSON.stringify(batch), "repeated batches survive a truncated older snapshot without duplicating prints");
+    }
     const book = { at_ms: now0 };
     edge.offset = 15;
     edge.data = { now_ms: now0, last_tick_ms: now0, book, mark_price: 12, state: "live", price_decimals: 2 };

@@ -683,7 +683,8 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
 
 .coin-drawer .drawer-detail,
 .coin-drawer:has(.drawer-expand[aria-pressed="true"]) :is(.coin-core-name, .coin-core-pnl),
-.coin-drawer:not(:has(.coin-core-row)) .drawer-expand {
+.coin-drawer[data-kind="cores"]:not(:has(.coin-cards .coin-core-row)) .drawer-expand,
+.coin-drawer[data-kind="positions"]:not(:has(.positions-row)) .drawer-expand {
     display: none;
 }
 

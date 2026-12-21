@@ -268,12 +268,10 @@ fn compose(
         .saturating_add(1)
         .saturating_mul(step);
     let after = top_up.is_some_and(|top_up| {
-        if !before {
-            if let Some(window) = missing_head(&candles, page, floor) {
-                let bars = ((window.to_ms - window.from_ms) / step).max(0) as u64;
-                if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
-                    top_up.ask(window);
-                }
+        if !before && let Some(window) = missing_head(&candles, page, floor) {
+            let bars = ((window.to_ms - window.from_ms) / step).max(0) as u64;
+            if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
+                top_up.ask(window);
             }
         }
         top_up.fetching()

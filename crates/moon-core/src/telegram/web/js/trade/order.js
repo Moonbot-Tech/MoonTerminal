@@ -9,7 +9,7 @@ import { viewChart, viewLive } from "../chart/coin-view.js";
 import { FETCH_TIMEOUT_MS, api, cancelPending, commandUnresolved, newIntent } from "../core/api.js";
 import { finiteNumber, shortNumber } from "../core/format.js";
 import { haptic } from "../core/haptics.js";
-import { labels, tr, trf } from "../core/i18n.js";
+import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { tradeSay } from "../ui/toast.js";
 import { chartMarket, chartUnavailable, chartViewOnly } from "./market.js";
@@ -33,7 +33,7 @@ const tradeChecks = {};
 
 // The host's refusal keys (`error: "refused"`, `refusal: <key>`), each with its own words.
 const REFUSAL_KEYS = {
-    below_minimum: "mini_refusal_below_minimum",
+    below_minimum: "mini_refusal_below_minimum_inline",
     short_on_spot: "mini_refusal_short_on_spot",
     quote_mismatch: "mini_refusal_quote_mismatch",
     compact_missing: "mini_refusal_compact_missing",
@@ -52,8 +52,6 @@ function tradeRefusal(res, minimum) {
     var d = res.data || {};
     if (d.error === "refused" && typeof d.refusal === "string" && Object.prototype.hasOwnProperty.call(REFUSAL_KEYS, d.refusal)) {
         var reason = tr(REFUSAL_KEYS[d.refusal]);
-        // Russian refusals continue the sentence after the prefix. Keep standalone labels intact.
-        if (labels.locale === "ru" && d.refusal === "below_minimum") reason = reason.charAt(0).toLowerCase() + reason.slice(1);
         if (d.refusal === "below_minimum" && finiteNumber(minimum)) reason += " (" + shortNumber(minimum) + "$)";
         return trf("mini_trade_refused", { reason: reason });
     }
