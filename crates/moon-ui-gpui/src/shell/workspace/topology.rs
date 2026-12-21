@@ -24,7 +24,10 @@ const AUTO_WORKSPACE_TAB_NAMES: &[&str] = &[
 ];
 
 /// Stable panel names retained exclusively for the Classic workspace.
-const AUTO_CLASSIC_ONLY_PANEL_NAMES: &[&str] = &["News", "Alerts"];
+/// Coins, BtcMini and DetectsStrip are opened by hand (presets); Auto never adopts them, so no
+/// group repairs the shared Auto layout around them.
+const AUTO_CLASSIC_ONLY_PANEL_NAMES: &[&str] =
+    &["News", "Alerts", "Coins", "BtcMini", "DetectsStrip"];
 
 /// Return the complete stable-name policy for panels unavailable in Auto.
 ///

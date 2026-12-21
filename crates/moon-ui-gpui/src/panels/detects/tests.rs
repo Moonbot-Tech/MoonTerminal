@@ -980,3 +980,99 @@ fn card_volume_uses_the_screener_form() {
         "a volume is coloured like a delta"
     );
 }
+
+/// The strip lists the admitted detects newest-born first; equal births keep feed order.
+#[test]
+fn strip_orders_by_birth_newest_left() {
+    let items: std::collections::VecDeque<_> = [
+        detect_item(Some(1), "XALPHAUSDT", 1_000.0, 1),
+        detect_item(Some(1), "XBETAUSDT", 3_000.0, 2),
+        detect_item(Some(2), "XGAMMAUSDT", 2_000.0, 3),
+        detect_item(Some(2), "XDELTAUSDT", 2_000.0, 4),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(super::strip::order(&items, &[0, 1, 2, 3]), [1, 2, 3, 0]);
+    // Only what the feed admitted is listed.
+    assert_eq!(super::strip::order(&items, &[0, 2]), [2, 0]);
+}
+
+/// A crowd detect has no server: its mark is the theme accent, a core detect's is its server
+/// colour, exactly as the cards paint them.
+#[test]
+fn strip_marks_crowd_with_accent() {
+    let p = moon_ui::MoonPalette::default();
+    let crowd = detect_item(None, "XALPHA", 0.0, 1);
+    assert_eq!(super::crowd::rail_color(&crowd, p), p.accent);
+    assert_eq!(
+        super::strip::click(&crowd),
+        super::strip::StripClick::Crowd("XALPHA".into())
+    );
+    let core = detect_item(Some(7), "XALPHAUSDT", 0.0, 2);
+    assert_ne!(super::crowd::rail_color(&core, p), p.accent);
+}
+
+/// A click on a foreign core's detect opens that core's market, and in Auto the navigation
+/// selects that core first (the card's own path, `prepare_card_navigation`).
+#[test]
+fn strip_click_on_foreign_core_selects_core_then_opens() {
+    let it = detect_item(Some(22), "XALPHAUSDT", 0.0, 1);
+    assert_eq!(
+        super::strip::click(&it),
+        super::strip::StripClick::Core(22, "XALPHAUSDT".into())
+    );
+    assert!(should_select_detection_core(
+        WorkspaceMode::AutoTrading,
+        Some(11),
+        22
+    ));
+}
+
+/// A detect is highlighted for two seconds and then not, with no event needed: the panel's
+/// one-second prune timer repaints while the queue holds anything, and freshness is read from the
+/// clock at that render.
+#[test]
+fn strip_highlight_expires_without_event() {
+    assert!(super::strip::is_fresh(10_000.0, 10_000.0));
+    assert!(super::strip::is_fresh(10_000.0, 11_999.0));
+    assert!(!super::strip::is_fresh(10_000.0, 12_000.0));
+    let src = include_str!("mod.rs");
+    assert!(
+        src.contains("if self.prune_timer_armed || self.items.is_empty()"),
+        "the prune timer must keep running while the strip holds detects"
+    );
+}
+
+/// The strip's texts are one line in every language and both themes: the empty sentence and the
+/// crowd suffix are localized and never wrap (`whitespace_nowrap` in `strip.rs`); a long feed
+/// scrolls sideways rather than wrapping.
+#[gpui::test]
+fn strip_one_line_states_light_and_dark(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let src = include_str!("strip.rs");
+    assert!(src.contains(".overflow_x_scroll()"));
+    assert!(src.matches(".whitespace_nowrap()").count() >= 3);
+    for mode in [
+        moon_core::config::UiThemeMode::Light,
+        moon_core::config::UiThemeMode::Dark,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in moon_core::config::Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for key in ["dock.detects_strip.empty", "dock.detects_strip.crowd"] {
+                let text = t!(key).to_string();
+                assert!(
+                    !text.starts_with("dock."),
+                    "{key} missing in {}",
+                    language.code()
+                );
+                assert!(!text.contains('\n'));
+            }
+        }
+    }
+}

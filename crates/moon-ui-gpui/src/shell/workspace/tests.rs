@@ -1150,7 +1150,7 @@ fn only_auto_top_strip_surfaces_are_persistable() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(
         classic_only,
-        std::collections::HashSet::from(["News", "Alerts"])
+        std::collections::HashSet::from(["News", "Alerts", "Coins", "BtcMini", "DetectsStrip"])
     );
     for eligible in [
         "ChartTabs",
@@ -1773,4 +1773,14 @@ fn rail_settings_flag_is_cleared_wherever_the_popup_stops_being_drawn() {
         icon.contains("set_rail_settings_open(false, cx)"),
         "Icon density, which draws no gear, must close the popup flag"
     );
+}
+
+/// The hand-opened panels (Coins, BtcMini, DetectsStrip) are never adopted by Auto: they are
+/// Classic-only and never an Auto top tab, so no group repairs the shared Auto layout for them.
+#[test]
+fn auto_topology_excludes_manual_panels() {
+    for name in ["Coins", "BtcMini", "DetectsStrip"] {
+        assert!(auto_classic_only_panel_names().contains(&name), "{name}");
+        assert!(!super::topology::AUTO_PANEL_ORDER.contains(&name), "{name}");
+    }
 }

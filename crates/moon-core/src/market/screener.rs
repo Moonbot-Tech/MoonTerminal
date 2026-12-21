@@ -70,6 +70,19 @@ pub struct ScreenerRow {
     pub d_15m: f64,
     pub d_1m: f64,
     pub d_72h: f64,
+    /// Unsigned 5-minute retained-range magnitude, same contract as the other range periods.
+    pub d_5m: f64,
+    /// Signed 1-hour deviation from the retained average (MoonBot's Coin1hDelta), as the header
+    /// ticker reads it. `None` when the market has no delta state yet.
+    pub coin_delta_1h: Option<f64>,
+    /// Signed 24-hour deviation from the retained average (Coin24hDelta). `None` as above.
+    pub coin_delta_24h: Option<f64>,
+    /// Whether [`Self::d_5m`] is a measurement: retained history covers the 5-minute window
+    /// ([`RangeEvidence::measures`]). False means the field is the neutral zero fallback, which a
+    /// table shows as a dash rather than a real 0.
+    pub range_5m_measured: bool,
+    /// Whether [`Self::d_15m`] is a measurement, by the same rule over the 15-minute window.
+    pub range_15m_measured: bool,
     /// Whether the core these deltas were read from is a Compact core (MoonBot's extreme RAM
     /// savings mode, `extreme_memory_mode` in its Ping).
     ///
@@ -193,11 +206,23 @@ impl ScreenerRow {
     ///
     /// Args:
     ///     deltas: Combined range deltas, or `None` before retained history is available.
+    ///     evidence: What the history store retained, which decides per window whether the short
+    ///         ranges were measured. An allocated but still empty store publishes an all-zero
+    ///         snapshot, which is not a measured flat market.
     ///
     /// Returns:
-    ///     Nothing; all six delta fields are replaced, with missing history becoming neutral zero.
-    fn apply_range_deltas(&mut self, deltas: Option<DerivedDeltaSnapshot>) {
+    ///     Nothing; all seven delta fields are replaced, missing history becoming neutral zero
+    ///     with its window marked unmeasured.
+    fn apply_range_deltas(
+        &mut self,
+        deltas: Option<DerivedDeltaSnapshot>,
+        evidence: RangeEvidence,
+    ) {
+        let has = deltas.is_some();
+        self.range_5m_measured = has && evidence.measures(FIVE_MINUTES_MS);
+        self.range_15m_measured = has && evidence.measures(FIFTEEN_MINUTES_MS);
         let deltas = deltas.unwrap_or_default();
+        self.d_5m = deltas.five_minutes;
         self.d_24h = deltas.twenty_four_hours;
         self.d_3h = deltas.three_hours;
         self.d_1h = deltas.one_hour;
@@ -205,6 +230,78 @@ impl ScreenerRow {
         self.d_1m = deltas.one_minute;
         self.d_72h = deltas.seventy_two_hours;
     }
+
+    /// Apply the market's signed hour and day deltas, read as the header ticker reads them.
+    ///
+    /// Each delta is read through [`measured_signed_delta`].
+    ///
+    /// Args:
+    ///     delta: The market's delta state, or `None` while it is unavailable.
+    fn apply_signed_deltas(&mut self, delta: Option<moonproto::state::MarketDeltaState>) {
+        self.coin_delta_1h =
+            delta.and_then(|d| measured_signed_delta(d.coin_1h_avg, d.coin_1h_delta));
+        self.coin_delta_24h =
+            delta.and_then(|d| measured_signed_delta(d.coin_24h_avg, d.coin_24h_delta));
+    }
+}
+
+/// A market's price with its signed hour and day deltas, each `None` until measured.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeasuredTicker {
+    pub last: f64,
+    pub delta_1h: Option<f64>,
+    pub delta_24h: Option<f64>,
+}
+
+/// The 5-minute short-range window, in milliseconds.
+pub const FIVE_MINUTES_MS: i64 = 5 * 60_000;
+/// The 15-minute short-range window, in milliseconds.
+pub const FIFTEEN_MINUTES_MS: i64 = 15 * 60_000;
+/// Sealed 5-minute candles MoonProto's derived accumulator needs before its candle path counts
+/// (`history_store/derived.rs::closed_candle_derived_one_pass`: fewer leave every candle range 0).
+const MIN_SEALED_CANDLES: usize = 3;
+
+/// What a market's history store retained, as far as the short ranges are concerned.
+///
+/// Mirrors MoonProto's derived accumulator per window: the candle path stands once at least
+/// [`MIN_SEALED_CANDLES`] sealed candles exist, and covers a window only when a candle (stamped at
+/// its period's END) falls inside it; the last-price path covers a window holding two price
+/// points, the least a range can be measured from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RangeEvidence {
+    /// Sealed 5-minute candles retained (counted up to [`MIN_SEALED_CANDLES`]).
+    pub sealed_candles: usize,
+    /// Age of the newest candle, sealed or current, in milliseconds.
+    pub newest_candle_age_ms: Option<i64>,
+    /// Ages of the newest last-price points, newest first, in milliseconds.
+    pub price_ages_ms: [Option<i64>; 2],
+}
+
+impl RangeEvidence {
+    /// Whether a range over the last `window_ms` was measured.
+    pub fn measures(&self, window_ms: i64) -> bool {
+        let in_window = |age: Option<i64>| age.is_some_and(|a| (0..window_ms).contains(&a));
+        let candles =
+            self.sealed_candles >= MIN_SEALED_CANDLES && in_window(self.newest_candle_age_ms);
+        let prices = self.price_ages_ms.iter().all(|a| in_window(*a));
+        candles || prices
+    }
+}
+
+/// A signed coin delta (MoonBot's Coin1hDelta / Coin24hDelta) as a measurement, or `None`.
+///
+/// MoonProto zeroes a delta whose average baseline is unavailable, and on installing a baseline
+/// sets the average without computing the delta until the next price update. The state carries no
+/// marker telling a computed delta from that placeholder, so the rule is: a delta is measured only
+/// over a positive baseline AND when it is not exactly zero. A computed delta is exactly zero only
+/// when the price equals the average to the last bit; that rare case shows as a dash too, which is
+/// the honest cost of never printing an uncomputed 0 as a flat market.
+///
+/// Args:
+///     avg: The delta's retained average (`coin_1h_avg` / `coin_24h_avg`).
+///     value: The delta itself.
+pub fn measured_signed_delta(avg: f64, value: f64) -> Option<f64> {
+    (avg > 0.0 && value.is_finite() && value != 0.0).then_some(value)
 }
 
 impl MarketDataSource {
@@ -293,6 +390,57 @@ impl MarketDataSource {
                 }
                 rows.push(row);
             }
+        }
+        rows
+    }
+
+    /// The header ticker for one market with its signed deltas read as measurements
+    /// ([`measured_signed_delta`]): the price, and each delta only when it was computed.
+    ///
+    /// Args:
+    ///     core: The core the market is read for.
+    ///     market: Its canonical market name.
+    ///
+    /// Returns:
+    ///     `None` when the market's provider, snapshot or price is unavailable.
+    pub fn measured_ticker(&self, core: CoreId, market: &str) -> Option<MeasuredTicker> {
+        let ticker = self.market_ticker(core, market)?;
+        let state = self
+            .provider_of_market(core, market)
+            .and_then(|provider| self.core_client(provider))
+            .and_then(|client| client.snapshot_versioned())
+            .and_then(|snap| snap.markets().delta_state(market));
+        Some(MeasuredTicker {
+            last: ticker.last,
+            delta_1h: state.and_then(|d| measured_signed_delta(d.coin_1h_avg, d.coin_1h_delta)),
+            delta_24h: state.and_then(|d| measured_signed_delta(d.coin_24h_avg, d.coin_24h_delta)),
+        })
+    }
+
+    /// Rows one core can open: its provider's market rows, narrowed to its own Compact catalog
+    /// and stated for that core.
+    ///
+    /// Unlike [`Self::screener_market_rows`] this never answers with fixture sample rows: a core
+    /// with no live client gets an empty list, so a caller cannot show sample data as real.
+    ///
+    /// Args:
+    ///     core: The core whose openable markets are wanted (a chart core).
+    ///
+    /// Returns:
+    ///     Rows in the provider's market order with `core` set to `core`; empty when the core has
+    ///     no provider, its provider no live client, or no snapshot yet.
+    pub fn openable_market_rows(&self, core: CoreId) -> Vec<ScreenerRow> {
+        let Some(provider) = self.provider_of(core) else {
+            return Vec::new();
+        };
+        if self.core_client(provider).is_none() {
+            return Vec::new();
+        }
+        let own = self.compact_catalog(core);
+        let mut rows = self.screener_market_rows(provider);
+        rows.retain(|row| own.as_ref().is_none_or(|own| own.carries(&row.market)));
+        for row in &mut rows {
+            row.core = core;
         }
         rows
     }
@@ -389,7 +537,7 @@ impl MarketDataSource {
                 rows.push(row);
                 continue;
             };
-            handle.with(|m| {
+            let delta_state = handle.with(|m| {
                 row.vol_24h = m.volume;
                 row.ask = m.price.ask;
                 row.max_order = max_order_notional(
@@ -406,9 +554,39 @@ impl MarketDataSource {
                         .then(|| (m.price.mark_price / m.price.p_last - 1.0) * 100.0);
                 row.price_step = m.price.chart_price_step;
                 row.max_leverage = m.max_leverage;
+                m.delta_state
             });
             let derived = data.market_history_derived_snapshot_now(name);
-            row.apply_range_deltas(derived.map(|snapshot| snapshot.deltas));
+            let readers = data.market_history_readers(name);
+            // Evidence per window from the rings, not the snapshot, which an allocated but empty
+            // store also publishes (as all zeros).
+            let now_ms = MoonTime::now().unix_millis();
+            let mut evidence = RangeEvidence::default();
+            if let Some(r) = readers.as_ref() {
+                if let Some(ring) = r.candles_5m.as_ref() {
+                    ring.with_last(MIN_SEALED_CANDLES, |view| {
+                        evidence.sealed_candles = view.len();
+                        view.for_each(|c| {
+                            evidence.newest_candle_age_ms = Some(now_ms - c.time().unix_millis());
+                        });
+                    });
+                }
+                if let Some(ring) = r.last_prices.as_ref() {
+                    ring.with_last(2, |view| {
+                        let mut ages = Vec::with_capacity(2);
+                        view.for_each(|p| ages.push(now_ms - p.unix_millis()));
+                        ages.reverse();
+                        for (slot, age) in evidence.price_ages_ms.iter_mut().zip(ages) {
+                            *slot = Some(age);
+                        }
+                    });
+                }
+            }
+            if let Some(c) = derived.and_then(|d| d.current_candle) {
+                evidence.newest_candle_age_ms = Some(now_ms - c.time().unix_millis());
+            }
+            row.apply_range_deltas(derived.map(|snapshot| snapshot.deltas), evidence);
+            row.apply_signed_deltas(Some(delta_state));
             row.compact_history = data.kernel_health().extreme_memory_mode == Some(true);
             if let Some(d) = derived {
                 row.vol_1h = d.candle_volumes.one_hour;
@@ -419,7 +597,7 @@ impl MarketDataSource {
                     row.high_1h = f64::from(c.high());
                 }
             }
-            if let Some(candles) = data.market_history_readers(name).and_then(|r| r.candles_5m) {
+            if let Some(candles) = readers.and_then(|r| r.candles_5m) {
                 candles.with_last(12, |view| {
                     view.for_each(|c| {
                         if c.time().unix_millis() >= hour_cutoff_ms {

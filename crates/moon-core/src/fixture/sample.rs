@@ -166,6 +166,18 @@ pub fn screener_rows(provider: CoreId) -> Vec<ScreenerRow> {
                 d_15m: d_1h / 2.0,
                 d_1m,
                 d_72h: d_24h * 1.5,
+                d_5m: d_1h / 4.0,
+                // A sample signed move: half the unsigned range, falling on odd coins.
+                coin_delta_1h: Some(
+                    if sample.coin.len() % 2 == 0 {
+                        d_1h
+                    } else {
+                        -d_1h
+                    } / 2.0,
+                ),
+                coin_delta_24h: Some(d_24h / 2.0),
+                range_5m_measured: true,
+                range_15m_measured: true,
                 // Compact only when the run asks every synthetic core to report Compact mode.
                 compact_history: crate::feed::synth::compact_mode(),
                 funding_pct: sample.funding_pct,

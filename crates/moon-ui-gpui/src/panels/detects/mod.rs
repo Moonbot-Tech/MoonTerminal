@@ -28,6 +28,7 @@ pub(crate) use popup::lite_gear_preview;
 mod rules;
 mod selection;
 mod snapshots;
+mod strip;
 
 pub(crate) use moon_app::detects::{FEED_SEATS, feed_admits, newest_per_market};
 
@@ -274,6 +275,11 @@ pub struct DetectsPanel {
     showed_add_to_chart: bool,
     /// Monotonic snapshot incarnation shared by ordinary and crowd cards in this panel.
     snapshot_generation: u64,
+    /// Strip mode («DetectsStrip»): one line of coin names, no card snapshots, no gear.
+    /// Fixed at construction, before the first ingest.
+    strip: bool,
+    /// The strip's repaint gate: a hidden strip defers its clock repaints to one catch-up.
+    strip_gate: crate::panels::RenderGate,
 }
 
 const DEFAULT_SERVER_COLOR: [u8; 3] = [0xff, 0xb3, 0x47];
@@ -295,6 +301,26 @@ impl DetectsPanel {
         backend: Entity<Backend>,
         group: String,
         window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(backend, group, window, false, cx)
+    }
+
+    /// The one-line strip of the same feed («DetectsStrip»); see [`strip`].
+    pub fn new_strip(
+        backend: Entity<Backend>,
+        group: String,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(backend, group, window, true, cx)
+    }
+
+    fn build(
+        backend: Entity<Backend>,
+        group: String,
+        window: AnyWindowHandle,
+        strip: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let initial_sig = detects_sig(backend.read(cx), &group);
@@ -397,6 +423,8 @@ impl DetectsPanel {
             // so it walks the rings regardless.
             showed_add_to_chart: initial_sig.1,
             snapshot_generation: 0,
+            strip,
+            strip_gate: crate::panels::RenderGate::default(),
         };
         // Lite: the toolbar gear follows the terminal-wide Lite choice and flashes when «Show»
         // points at it in this panel's window. Repaints only when the gear's own answer changed.
@@ -590,7 +618,10 @@ impl DetectsPanel {
                     // card painted until some unrelated notification arrived — harmless while an
                     // empty feed drew nothing, but it is now the render that puts the
                     // empty-state sentence on screen.
-                    if pruned || !this.items.is_empty() {
+                    // A hidden strip skips its clock repaint; the gate replays one on activation.
+                    if (pruned || !this.items.is_empty())
+                        && !(this.strip && this.strip_gate.defer_if_inactive())
+                    {
                         cx.notify();
                     }
                     this.arm_prune_timer(cx);
@@ -605,7 +636,7 @@ impl DetectsPanel {
     /// Select a cross-core Auto target through the rail's setter before requesting its chart.
     /// Current availability and preset membership gate the switch. A stale target returns
     /// `false` so the caller leaves both the selection and the retained card alone.
-    fn prepare_card_navigation(
+    pub(crate) fn prepare_card_navigation(
         b: &mut Backend,
         group: &str,
         core: CoreId,
@@ -697,7 +728,11 @@ impl Focusable for DetectsPanel {
 }
 impl Panel for DetectsPanel {
     fn panel_name(&self) -> &'static str {
-        "Detects"
+        if self.strip {
+            "DetectsStrip"
+        } else {
+            "Detects"
+        }
     }
     /// Visible tab caption. `panel_name` is the stable persistence key and stays untouched.
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
@@ -707,7 +742,13 @@ impl Panel for DetectsPanel {
         crate::persistence::panel_meta::panel_title(self.panel_name())
     }
     fn dump(&self, _cx: &App) -> PanelState {
-        crate::persistence::dock_persist::panel_state_with_group("Detects", &self.group)
+        crate::persistence::dock_persist::panel_state_with_group(self.panel_name(), &self.group)
+    }
+    /// The strip honours visibility: hidden, its clock repaints wait for one catch-up.
+    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.strip && self.strip_gate.set_active(active) {
+            cx.notify();
+        }
     }
 }
 
@@ -722,6 +763,24 @@ impl Render for DetectsPanel {
     ///     Toolbar and filtered card grid without discarding out-of-scope retained cards, or the
     ///     toolbar above one centred sentence naming why the feed is empty.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.strip {
+            let now = now_unix_ms();
+            let feed_cores = self
+                .backend
+                .read(cx)
+                .group_workspace_scope(&self.group)
+                .ids()
+                .to_vec();
+            let show_routed = self.view_cfg(cx).show_add_to_chart;
+            let indices = VisibleCards::get(
+                &mut self.visible_cards,
+                &self.items,
+                feed_cores,
+                show_routed,
+            )
+            .to_vec();
+            return strip::render(self, &indices, now, cx);
+        }
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Render, "detects")
             .with_window(|| _window.window_handle().window_id().as_u64());
         crate::diag::bump(&crate::diag::DETECTS_RENDER);
@@ -925,5 +984,6 @@ impl Render for DetectsPanel {
             .children(toolbar)
             .children(divider)
             .child(body)
+            .into_any_element()
     }
 }

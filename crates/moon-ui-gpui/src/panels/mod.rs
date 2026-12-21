@@ -23,7 +23,9 @@ mod alerts;
 mod arb_edit;
 mod assets;
 mod auto_figure_edit;
+mod btc_mini;
 pub(crate) mod chart;
+mod coins;
 /// Shared panel widgets — also reached from `controls`, which builds the same tooltips and chips.
 pub(crate) mod common;
 mod core_status;
@@ -34,6 +36,7 @@ mod log;
 mod news;
 mod order_edit;
 mod orders;
+pub(crate) mod price_line;
 pub(crate) mod registry;
 mod report;
 mod stub;
@@ -64,10 +67,12 @@ pub(crate) use report::columns::{
 
 pub use alerts::AlertsPanel;
 pub use assets::{AssetsView, open as open_assets_window};
+pub use btc_mini::BtcMiniPanel;
 pub use chart::ChartPanel;
 /// Copying the active chart to the clipboard, reached by the hotkey dispatchers in `shell` and
 /// `chart_tabs` rather than from inside this module tree.
 pub(crate) use chart::shot;
+pub use coins::CoinsPanel;
 pub use core_status::CoreStatusView;
 pub(crate) use core_status::open_updates;
 /// Shared with the Auto rail's server headings, so a renamed machine reads the same in both.

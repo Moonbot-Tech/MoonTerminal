@@ -1,0 +1,99 @@
+//! GPUI-free facts of the BTC mini panel: which core and market it shows, what it holds
+//! retained, and its caption.
+
+use moon_core::session::CoreId;
+use moon_core::util::fmt::{self, DeltaSign};
+
+/// One core the panel could read BTC from.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Candidate {
+    pub core: CoreId,
+    /// Whether the core's own feed is ready.
+    pub connected: bool,
+    /// The core's BTC market as its own catalog spells it, `None` when it lists none.
+    pub btc_market: Option<String>,
+}
+
+/// The core and market the panel shows.
+///
+/// The chart core wins when it is connected and lists BTC; otherwise the first such core in the
+/// window's workspace order; otherwise nothing.
+///
+/// Args:
+///     chart_core: The window's chart core, when it has one.
+///     ordered: The workspace's cores in display order.
+pub(super) fn pick_btc(
+    chart_core: Option<CoreId>,
+    ordered: &[Candidate],
+) -> Option<(CoreId, String)> {
+    let usable = |c: &Candidate| {
+        c.connected
+            .then(|| c.btc_market.clone())
+            .flatten()
+            .map(|m| (c.core, m))
+    };
+    chart_core
+        .and_then(|core| ordered.iter().find(|c| c.core == core))
+        .and_then(usable)
+        .or_else(|| ordered.iter().find_map(usable))
+}
+
+/// The one market interest the panel holds: retained exactly once for the current pick.
+#[derive(Debug, Default)]
+pub(super) struct Held {
+    current: Option<(CoreId, String)>,
+}
+
+/// What [`Held::switch`] asks the owner to do with the backend.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct RefChange {
+    pub release: Option<(CoreId, String)>,
+    pub retain: Option<(CoreId, String)>,
+}
+
+impl Held {
+    /// Move the held interest to `next`; nothing changes when it is already held.
+    pub(super) fn switch(&mut self, next: Option<(CoreId, String)>) -> RefChange {
+        if self.current == next {
+            return RefChange::default();
+        }
+        let release = std::mem::replace(&mut self.current, next.clone());
+        RefChange {
+            release,
+            retain: next,
+        }
+    }
+
+    /// Give up the interest for good (the panel is going away).
+    pub(super) fn take(&mut self) -> Option<(CoreId, String)> {
+        self.current.take()
+    }
+
+    /// The held pick.
+    pub(super) fn current(&self) -> Option<&(CoreId, String)> {
+        self.current.as_ref()
+    }
+}
+
+/// One signed caption figure: its text and sign.
+pub(super) type Figure = Option<(String, DeltaSign)>;
+
+/// The caption's three figures: price, signed 1h and 24h deltas.
+/// The deltas arrive already read through `moon_core::market::measured_signed_delta` (the rule
+/// the Coins panel uses), so an unmeasured one is `None` and prints a dash, never 0.
+pub(super) fn caption(
+    last: f64,
+    delta_1h: Option<f64>,
+    delta_24h: Option<f64>,
+) -> (String, Figure, Figure) {
+    let price = if last.is_finite() && last > 0.0 {
+        fmt::adaptive(last)
+    } else {
+        "—".to_string()
+    };
+    (
+        price,
+        delta_1h.and_then(|v| fmt::signed_pct(v, 1)),
+        delta_24h.and_then(|v| fmt::signed_pct(v, 1)),
+    )
+}

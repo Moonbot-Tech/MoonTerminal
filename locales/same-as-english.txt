@@ -5,6 +5,8 @@
 # Translated elsewhere, English here: the likely gaps. Work through these; what really stays English
 # (a term, an abbreviation) moves to the second section with a reason if it is not obvious.
 alerts.col.coin: tr vi
+dock.coins.coin: tr vi
+dock.coins.count_one: tr vi
 alerts.col.core: vi
 alerts.fig.fib_retracement: es tr pt vi
 alerts.fig.mb_fib: es tr pt vi
@@ -392,6 +394,8 @@ iface.theme.obsidian: es tr pt vi
 # Moonbot's English output is quoted verbatim outside Russian and Spanish, its other two languages.
 connect_wizard.by_key.step3_ok: uk tr pt vi zh
 connect_wizard.by_key.step4_ok: uk tr pt vi zh
+# The BTC mini panel's tab is the coin's ticker.
+dock.tab.btc_mini: ru es uk tr pt vi zh
 # "AI" is the Vietnamese word as well.
 connect_wizard.ai.step: vi
 # Auto figures: "Detector" is the native Spanish and Portuguese word as well.

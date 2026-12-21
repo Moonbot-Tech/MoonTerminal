@@ -180,6 +180,16 @@ pub fn register_panels(cx: &mut App, backend: Entity<Backend>, epoch: f64) {
             Rc::new(cx.new(|cx| DetectsPanel::new(backend, group, handle, cx)))
         });
     }
+    // The one-line strip of the same feed: docked only, registered beside its card panel.
+    {
+        let backend = backend.clone();
+        register_panel(cx, "DetectsStrip", move |_state, info, window, cx| {
+            let group = group_of(info);
+            let backend = backend.clone();
+            let handle = window.window_handle();
+            Rc::new(cx.new(|cx| DetectsPanel::new_strip(backend, group, handle, cx)))
+        });
+    }
     // Every detachable panel registers from the single registry: `build_docked` with persisted
     // `PanelInfo` reapplies saved view state (Orders' sort/kind/filter/columns) and recovers the
     // group.

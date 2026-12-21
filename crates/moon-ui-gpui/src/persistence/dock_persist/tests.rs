@@ -39,3 +39,50 @@ fn dock_save_reports_an_atomic_write_failure() {
     assert!(!saved);
     assert!(!path.exists());
 }
+
+/// A v8 layout holding Detects, DetectsStrip, Coins and BtcMini saves and loads back with every
+/// panel under its own stable name and group, and each name has a restore factory: Detects and
+/// DetectsStrip registered by hand, Coins and BtcMini through the shared registry.
+#[test]
+fn new_panels_round_trip_v8_save_load() {
+    use moon_ui::{DockAreaState, PanelInfo, PanelState};
+    let names = ["Detects", "DetectsStrip", "Coins", "BtcMini"];
+    let center = PanelState {
+        panel_name: String::new(),
+        children: names
+            .iter()
+            .map(|n| super::panel_state_with_group(n, "G1"))
+            .collect(),
+        info: PanelInfo::panel(serde_json::json!({})),
+    };
+    let mut map = DockMap::new();
+    map.insert(
+        "G1".to_string(),
+        DockAreaState {
+            version: Some(super::DOCK_VERSION),
+            center,
+            left_dock: None,
+            right_dock: None,
+            bottom_dock: None,
+        },
+    );
+    let path = std::env::temp_dir().join(format!(
+        "moonterminal-docks-roundtrip-{}.json",
+        std::process::id()
+    ));
+    assert!(save_all_to_path(&map, &path));
+    let text = std::fs::read_to_string(&path).expect("saved layout must be readable");
+    std::fs::remove_file(&path).expect("temp layout must be removed");
+    let loaded: DockMap = serde_json::from_str(&text).expect("saved layout must parse");
+    let docked = super::docked_panels(&loaded);
+    for name in names {
+        assert!(docked.contains(&("G1", name)), "{name} lost on reload");
+    }
+    let src = include_str!("../dock_persist.rs");
+    assert!(src.contains("register_panel(cx, \"Detects\""));
+    assert!(src.contains("register_panel(cx, \"DetectsStrip\""));
+    assert!(src.contains("DetectsPanel::new_strip("));
+    for name in ["Coins", "BtcMini"] {
+        assert!(crate::panels::registry::find(name).is_some(), "{name}");
+    }
+}
