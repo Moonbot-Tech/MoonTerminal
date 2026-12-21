@@ -10,24 +10,29 @@ use super::{
     MINE_AUTO, MINE_MANUAL, PRESET_FORMAT_VERSION, PresetId, PresetMode, SectionScope, Sections,
     codec,
 };
-use crate::config::{BookKind, paths, toml_io};
+use crate::config::{paths, toml_io};
 
-/// Fill only the working copy. A legacy dock inherits the destination's style, or
-/// the panel's original ladder when the definition itself predates the option.
-fn resolve_book_style(sections: &mut Sections, defaults: Option<&Sections>) {
+/// A legacy dock inherits an explicit choice in its definition. An absent choice
+/// on both sides means follow the chart, including future graphics edits.
+fn resolve_book_style(sections: &mut Sections, defaults: &Sections) {
     let key = MANUAL_DOCK.key();
+    let Some(style) = defaults
+        .get(key)
+        .and_then(|dock| dock.get("exchange_books"))
+    else {
+        return;
+    };
     let Some(dock) = sections.get_mut(key) else {
         return;
     };
     if dock["exchange_books"].is_null()
-        && super::PresetTopology::deserialize(&*dock)
-            .is_ok_and(|tree| tree.panel_names().iter().any(|name| name == "ExchangeBooks"))
+        && super::PresetTopology::deserialize(&*dock).is_ok_and(|tree| {
+            tree.panel_names()
+                .iter()
+                .any(|name| name == "ExchangeBooks")
+        })
     {
-        dock["exchange_books"] = defaults
-            .and_then(|base| base.get(key))
-            .and_then(|dock| dock.get("exchange_books"))
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!(BookKind::Ladder));
+        dock["exchange_books"] = style.clone();
     }
 }
 
@@ -271,7 +276,6 @@ impl PresetState {
             }
         }
         defaults.retain(|key, _| codec(key).is_some());
-        resolve_book_style(&mut defaults, None);
         defaults
     }
 
@@ -301,7 +305,7 @@ impl PresetState {
                 section.merge_shared(local, shared);
             }
         }
-        resolve_book_style(&mut sections, Some(defaults));
+        resolve_book_style(&mut sections, defaults);
         sections
     }
 

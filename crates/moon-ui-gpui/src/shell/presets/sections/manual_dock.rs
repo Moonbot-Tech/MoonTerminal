@@ -122,11 +122,15 @@ pub(in crate::shell) fn activate_layout(
 /// Update the existing panel even when the preset keeps the exact same topology.
 pub(crate) fn apply_book(
     tree: &PresetTopology,
-    style: &gpui::Entity<moon_core::config::BookKind>,
+    style: &gpui::Entity<Option<moon_core::config::BookKind>>,
     app: &mut gpui::App,
 ) {
-    if let Some(kind) = tree.exchange_books {
-        crate::panels::ExchangeBooksPanel::select_kind(style, kind, app);
+    if tree
+        .panel_names()
+        .iter()
+        .any(|name| name == "ExchangeBooks")
+    {
+        crate::panels::ExchangeBooksPanel::select_kind(style, tree.exchange_books, app);
     }
 }
 

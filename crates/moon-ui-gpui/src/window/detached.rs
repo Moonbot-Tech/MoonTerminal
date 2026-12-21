@@ -138,7 +138,7 @@ impl DetachedSpec {
                 .preset_books
                 .get(&spec.group)
                 .and_then(|kind| kind.upgrade())
-                .map(|kind| *kind.read(app));
+                .and_then(|kind| *kind.read(app));
         }
         if let Some(g) = backend
             .read(app)

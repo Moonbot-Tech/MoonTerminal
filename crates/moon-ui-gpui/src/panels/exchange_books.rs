@@ -99,7 +99,7 @@ pub struct ExchangeBooksPanel {
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     scroll: ScrollHandle,
-    kind: Entity<BookKind>,
+    kind: Entity<Option<BookKind>>,
     width: f32,
     band: Option<alignment::Band>,
     tracking: bool,

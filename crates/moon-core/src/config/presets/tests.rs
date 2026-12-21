@@ -151,13 +151,15 @@ fn legacy_dock_only_marks_an_explicit_style_change_as_edited() {
     let id = preset.id.clone();
     let mut state = PresetState::default();
     state.users.push(preset);
-    for (style, edited) in [("ladder", false), ("bars", true)] {
+    state.remember("A", &id, sections.clone());
+    assert!(!state.is_edited("A", &id, |_| Sections::new()));
+    for style in ["ladder", "bars"] {
         sections.get_mut("manual_dock").expect("dock")["exchange_books"] = json!(style);
         state.remember("A", &id, sections.clone());
-        assert_eq!(state.is_edited("A", &id, |_| Sections::new()), edited);
+        assert!(state.is_edited("A", &id, |_| Sections::new()));
     }
     let reset = state.reset("A", &id, |_| Sections::new());
-    assert_eq!(reset["manual_dock"]["exchange_books"], "ladder");
+    assert!(reset["manual_dock"].get("exchange_books").is_none());
 }
 
 /// The new default belongs to the destination even if its remembered tabs were rearranged.
@@ -166,9 +168,12 @@ fn legacy_dock_inherits_the_destination_style_until_the_user_picks_one() {
     let mut state = PresetState::default();
     let id = PresetId::builtin("style_moonbot");
     let factory = |_: &PresetId| {
-        Sections::from([("manual_dock".into(), json!({
-            "center": {"kind": "panel", "name": "ExchangeBooks"}, "exchange_books": "bars"
-        }))])
+        Sections::from([(
+            "manual_dock".into(),
+            json!({
+                "center": {"kind": "panel", "name": "ExchangeBooks"}, "exchange_books": "bars"
+            }),
+        )])
     };
     let center = json!({"kind": "tabs", "panels": ["Orders", "ExchangeBooks"]});
     let mut dock = json!({"center": center});
@@ -182,9 +187,16 @@ fn legacy_dock_inherits_the_destination_style_until_the_user_picks_one() {
     assert_eq!(state.resolved("A", &id, factory), plan.apply);
     dock["exchange_books"] = json!("ladder");
     remember(&mut state, dock);
-    assert_eq!(state.resolved("A", &id, factory)["manual_dock"]["exchange_books"], "ladder");
+    assert_eq!(
+        state.resolved("A", &id, factory)["manual_dock"]["exchange_books"],
+        "ladder"
+    );
     remember(&mut state, json!({"center": {"kind": "empty"}}));
-    assert!(state.resolved("A", &id, factory)["manual_dock"].get("exchange_books").is_none());
+    assert!(
+        state.resolved("A", &id, factory)["manual_dock"]
+            .get("exchange_books")
+            .is_none()
+    );
 }
 
 /// Impossible sizes and dangling active tabs must fail before either dock is applied.

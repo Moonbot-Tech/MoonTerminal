@@ -19,11 +19,11 @@ fn exchange_books_reopen_and_repin_only_their_own_style() {
     let detached: Vec<DetachedSpec> = serde_json::from_str(&encoded).expect("reload");
     assert_eq!(
         ExchangeBooksPanel::initial_kind(None, &detached, "GROUP_A"),
-        BookKind::Bars
+        Some(BookKind::Bars)
     );
     assert_eq!(
         ExchangeBooksPanel::initial_kind(None, &detached, "GROUP_B"),
-        BookKind::Ladder
+        None
     );
 }
 
