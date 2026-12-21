@@ -1,7 +1,7 @@
 // TickChart's minute history drawn before the first print.
 //
 // Owns: nothing.
-// Exports: historyMethods (prototype methods) and candleList.
+// Exports: historyMethods (prototype methods), candleList, mergeCandles and seriesBounds.
 // Must not: read the host: the view feeds the candles in.
 
 import { finiteNumber } from "../core/format.js";
@@ -16,6 +16,34 @@ export function candleList(value) {
         if (Array.isArray(c) && c.length >= 6 && finiteNumber(c[0]) && finiteNumber(c[2]) && finiteNumber(c[3]) && finiteNumber(c[4])) out.push(c);
     }
     return out;
+}
+
+/** Combine sorted pages by bucket open. A fresh poll replaces the still-forming bucket. */
+export function mergeCandles(held, incoming) {
+    if (!incoming.length) return held;
+    if (!held.length) return incoming;
+    var first = incoming[0][0];
+    var i = held.length;
+    while (i && held[i - 1][0] >= first) i--;
+    var merged = held.slice(0, i);
+    for (var j = 0; j < incoming.length; j++) {
+        while (i < held.length && held[i][0] < incoming[j][0]) merged.push(held[i++]);
+        if (i < held.length && held[i][0] === incoming[j][0]) i++;
+        merged.push(incoming[j]);
+    }
+    return merged.concat(held.slice(i));
+}
+
+/** Match the plotted candle centres and the tape's partial minute at its history cut. */
+export function seriesBounds(live, tf) {
+    var bars = tf ? live.candles : live.history;
+    var tape = live.ring;
+    if (!bars.length && !tape.length) return null;
+    var width = tf || live.historyTf;
+    var first = tape.length ? tape[0][0] : Infinity;
+    if (bars.length && bars[0][0] < first) first = (bars[0][0] + Math.min(first, bars[0][0] + width)) / 2;
+    var last = tape.length ? tape[tape.length - 1][0] : bars[bars.length - 1][0] + width / 2;
+    return { first: first, last: last };
 }
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.

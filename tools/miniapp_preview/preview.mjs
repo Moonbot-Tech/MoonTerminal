@@ -4842,7 +4842,25 @@ async function coinInteractions(browser, html) {
         await opened.page.waitForSelector("#app-nav:not([hidden])");
         return opened;
     };
-    let { page, context } = await open(coinApi(coinFeed()));
+    const feed = coinFeed();
+    let oldest;
+    const pages = [];
+    let { page, context } = await open({
+        ...coinApi((raw) => {
+            const result = feed(raw);
+            if (result.body.candles.length) oldest = result.body.candles[0][0];
+            return result;
+        }),
+        "/api/coin/history": (raw) => {
+            const body = JSON.parse(raw);
+            if (!body.before_ms) return coinHistory()(raw);
+            pages.push(body);
+            const width = 300000;
+            const candles = Array.from({ length: 288 }, (_, i) =>
+                [body.before_ms - (288 - i) * width, COIN_PRICE, COIN_PRICE, COIN_PRICE, COIN_PRICE, 4]);
+            return { body: { tf_ms: width, candles, pending: false, now_ms: Date.now() } };
+        },
+    });
     await openCoinFromOrder(page);
     await page.waitForTimeout(400);
     const first = log.sent.find((s) => s.path === "/api/coin/ticks");
@@ -4855,6 +4873,31 @@ async function coinInteractions(browser, html) {
     await page.click('.chart-screen .coin-modes [data-range="5m"]'); await page.waitForTimeout(600);
     const candle = log.sent.filter((s) => s.path === "/api/coin/ticks").pop();
     expect(candle && JSON.parse(candle.raw).tf === "5m" && !("since_ms" in JSON.parse(candle.raw)), `candle poll body ${candle && candle.raw}`);
+    const boundary = oldest;
+    await page.evaluate(async () => {
+        const { viewChart } = await import("/v/preview/js/chart/coin-view.js");
+        viewChart.zoomSpan(86400000, 0.5, true, null);
+    });
+    await page.waitForFunction(async () => {
+        const { viewChart } = await import("/v/preview/js/chart/coin-view.js");
+        return viewChart.visibleCandles().length >= 259;
+    });
+    expect(pages.length === 1 && pages[0].tf === "5m" && pages[0].before_ms === boundary,
+        "day zoom must request exactly the missing page before the oldest loaded bar");
+    await page.waitForTimeout(1200);
+    const latest = JSON.parse(log.sent.filter((s) => s.path === "/api/coin/ticks").at(-1).raw);
+    expect(latest.tf === "5m" && latest.since_ms > 0, "subsequent candle polls must carry a print cursor");
+    const detached = await page.evaluate(async () => {
+        const { viewChart, viewLive } = await import("/v/preview/js/chart/coin-view.js");
+        viewChart.canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: 100000 }));
+        return !viewChart.follow && viewChart.visibleCandles().length > 0 && viewLive.candles.length >= 378;
+    });
+    expect(detached, "a horizontal wheel pan must retain history through a poll and stop inside the series");
+    await page.waitForFunction(async () => {
+        const { viewLive } = await import("/v/preview/js/chart/coin-view.js");
+        return !viewLive.historyBusy;
+    });
+    expect(pages.length === 2 && pages[1].before_ms === boundary - 86400000, "a pan must page from the new exclusive boundary");
     // Away from the Chart tab its view stops polling.
     await nav(page, "deals");
     const awayAt = log.sent.filter((s) => s.path === "/api/coin/ticks").length;
@@ -4901,8 +4944,8 @@ async function pureChecks() {
     // The label module reads the page's injected labels from `window` when it loads.
     if (typeof globalThis.window === "undefined") globalThis.window = {};
     const load = (rel) => import(pathToFileURL(path.join(WEB, "js", rel)).href);
-    const [{ liveScale }, { tickRadius, relaxLabels }, { mergeRing }] = await Promise.all([
-        load("chart/levels.js"), load("chart/marks.js"), load("chart/data.js"),
+    const [{ liveScale }, { tickRadius, relaxLabels }, { mergeRing, mergeSnapshot }, { viewMethods }, { mergeCandles, seriesBounds }] = await Promise.all([
+        load("chart/levels.js"), load("chart/marks.js"), load("chart/data.js"), load("chart/view.js"), load("chart/history.js"),
     ]);
     const fns = { liveScale, tickRadius, relaxLabels, mergeRing };
     // The tape merge counts like the live channel: two identical prints in one millisecond are
@@ -4913,6 +4956,35 @@ async function pureChecks() {
     expect(tape.ring.length === 3, `two identical prints in one millisecond both stay: ${JSON.stringify(tape.ring)}`);
     fns.mergeRing(tape, [[now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0 - 1, 2, 1, 1], [now0, 3, 1, 0]], false, now0);
     expect(tape.ring.length === 5 && tape.last === now0, `repeats of held prints are dropped one for one, a third identical one stays: ${JSON.stringify(tape.ring)}`);
+    const edge = { ring: [], last: null };
+    const batch = [];
+    for (const price of [10, 11, 12, 12]) {
+        batch.push([now0, price, 1, 0]);
+        mergeRing(edge, batch, false, now0);
+        mergeRing(edge, batch, false, now0);
+        expect(JSON.stringify(edge.ring) === JSON.stringify(batch), "three late arrivals must not multiply the first print");
+    }
+    const book = { at_ms: now0 };
+    edge.offset = 15;
+    edge.data = { now_ms: now0, last_tick_ms: now0, book, mark_price: 12, state: "live" };
+    const old = { now_ms: now0 - 20, last_tick_ms: now0 - 25, truncated: true, book: null, mark_price: 8, state: "stale" };
+    mergeSnapshot(edge, old, now0 + 500);
+    mergeRing(edge, [[now0 - 25, 8, 1, 1]], old.truncated, now0);
+    expect(edge.offset === 15 && old.now_ms === now0 && old.mark_price === 12 && old.state === "live"
+        && old.book === book && !old.truncated && edge.last === now0 && edge.ring.length === 4, "a late truncated poll cannot rewind a push");
+    const emptyBook = { now_ms: now0 + 50, last_tick_ms: now0, book: null };
+    mergeSnapshot(edge, emptyBook, now0 + 35);
+    expect(emptyBook.book === book, "a null poll book cannot erase socket depth");
+    const candles = mergeCandles([[0, 1], [60000, 2]], [[60000, 3], [120000, 4]]);
+    expect(JSON.stringify(candles) === "[[0,1],[60000,3],[120000,4]]", "poll replaces overlap and retains the older page");
+    const chart = Object.assign({}, viewMethods, {
+        view: { from: 60000, to: 180000 }, plotWidth: () => 300,
+        opts: { seriesBounds: () => seriesBounds({ candles, ring: [] }, 60000) }
+    });
+    chart.panX(100000);
+    expect(chart.view.from < 30000 && chart.view.to > 30000, "a left pan must keep the oldest candle on screen");
+    chart.panX(-100000);
+    expect(chart.view.from < 150000 && chart.view.to > 150000, "a right pan must keep the newest candle on screen");
     const r = (() => { let s = 5; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); })();
     for (let round = 0; round < 200; round++) {
         const n = 1 + Math.floor(r() * 16);

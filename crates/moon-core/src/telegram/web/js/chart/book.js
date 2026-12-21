@@ -11,9 +11,9 @@ import { relaxLabels } from "./marks.js";
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const bookMethods = {
-    // The book column's width for a canvas `w` px wide, or 0 while the chart has no book.
+    // Market charts reserve depth even during a book gap. Sheets keep the whole plot.
     bookWidthFor: function (w) {
-        if (!this.book) return 0;
+        if (!this.opts.reserveBook && !this.book) return 0;
         return Math.round(Math.min(w * BOOK_W_CAP, Math.max(BOOK_W_MIN, Math.min(BOOK_W_MAX, w * BOOK_W_SHARE))));
     },
 

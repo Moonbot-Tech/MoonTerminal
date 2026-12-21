@@ -61,17 +61,21 @@ TickChart.prototype.destroy = function () {
     this.observer = null;
 };
 
+/** Keep the scale used to allocate this buffer until the next resize. */
 TickChart.prototype.size = function () {
     var box = this.host.getBoundingClientRect();
-    var ratio = window.devicePixelRatio || 1;
+    var ratio = Math.min(2, window.devicePixelRatio || 1);
     if (!box.width || !box.height) return;
+    this.ratio = ratio;
     this.canvas.width = Math.round(box.width * ratio);
     this.canvas.height = Math.round(box.height * ratio);
     this.draw();
 };
 
+/** Use the same reserved depth column for gestures, anchoring and painting. */
 TickChart.prototype.plotWidth = function () {
-    return Math.max(1, this.canvas.getBoundingClientRect().width - (this.axisWidth || CHART_AXIS_W) - (this.bookWidth || 0));
+    var width = this.canvas.getBoundingClientRect().width;
+    return Math.max(1, width - (this.axisWidth || CHART_AXIS_W) - this.bookWidthFor(width));
 };
 
 // Show where a take of `pct` would sit for a moment (moon-mobile's take flash).

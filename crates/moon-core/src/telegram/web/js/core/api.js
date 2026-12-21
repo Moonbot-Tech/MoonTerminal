@@ -2,7 +2,7 @@
 //
 // Owns: the request queue and the job in flight, the one scheduled background read (setPoll), the
 //   read cadence (POLL_MS, REPORT_POLL_MS) and the retry policy.
-// Exports: api, cancelPending, setPoll / clearPoll, the failure tests (transientFailure,
+// Exports: api, cancelPending, cancelChartReads, setPoll / clearPoll, the failure tests (transientFailure,
 //   commandUnresolved), newIntent and the timing constants.
 // Must not: paint anything or know a tab: callers decide what a reply means.
 
@@ -69,16 +69,28 @@ function settle(job) {
 
 /** Settle dropped reads immediately so their owners can release in-flight guards. */
 export function cancelPending() {
+    clearPoll();
+    cancelReads(function () { return true; });
+}
+
+/** Leave unrelated requests and the current market's metadata alone on a timeframe switch. */
+export function cancelChartReads(leavingMarket) {
+    cancelReads(function (path) {
+        return path === "/api/coin/ticks" || path === "/api/coin/history" || (leavingMarket && path === "/api/chart/market");
+    });
+}
+
+/** Drop only the selected reads, preserving the queue order of all other jobs. */
+function cancelReads(matches) {
     var kept = [];
     var i;
     for (i = 0; i < queue.length; i++) {
-        if (queue[i].keep) kept.push(queue[i]);
+        if (queue[i].keep || !matches(queue[i].path)) kept.push(queue[i]);
         else queue[i].resolve({ ok: false, status: 0, cancelled: true, retry: false, error: "" });
     }
     queue = kept;
-    clearPoll();
     var job = currentJob;
-    if (!job || job.keep) return;
+    if (!job || job.keep || !matches(job.path)) return;
     job.cancelled = true;
     if (job.timer) {
         clearTimeout(job.timer);
@@ -112,8 +124,8 @@ function runJob(job) {
     if (controller) opts.signal = controller.signal;
     var deadline = controller ? setTimeout(function () { controller.abort(); }, FETCH_TIMEOUT_MS) : null;
     fetch(job.path, opts).then(function (response) {
-        if (deadline) clearTimeout(deadline);
         return response.text().then(function (text) {
+            if (deadline) clearTimeout(deadline);
             var parsed = null;
             if (text) {
                 try {

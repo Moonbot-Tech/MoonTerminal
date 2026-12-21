@@ -256,8 +256,8 @@ pub struct ChartCoreDto {
     pub balance: CoreBalanceFigureDto,
 }
 
-/// Answer of `POST /api/coin/history`: the market's minute candles, which the tick chart draws
-/// to the left of its first print, so a pair opened a moment ago is not an empty plot.
+/// Answer of `POST /api/coin/history`: minute history before the first print or an older
+/// page at the selected candle width.
 ///
 /// Its own route rather than a field of [`CoinTicksDto`]: the tape is polled every half second
 /// and the history is asked for about once a minute, so it never rides the tape's poll.
@@ -265,12 +265,9 @@ pub struct ChartCoreDto {
 pub struct CoinHistoryDto {
     /// The host's clock when it composed the answer, UTC ms.
     pub now_ms: i64,
-    /// Candle width in milliseconds (one minute).
+    /// Candle width in milliseconds.
     pub tf_ms: i64,
-    /// `[t_open_ms, open, high, low, close, volume]`, oldest first, the newest one still forming;
-    /// the volume in the base coin, the unit the tape's prints carry. The 1m tab's composition
-    /// (the candle cache's one-minute rows, then the prints the host holds) — on the station over
-    /// the cache the host lends, which its 1m tab does not read.
+    /// `[t_open_ms, open, high, low, close, volume]`, oldest first, with volume in base coins.
     pub candles: Vec<[f64; 6]>,
     /// The venue is still being asked for minutes the answer lacks: ask again shortly rather than
     /// at the next regular refresh.

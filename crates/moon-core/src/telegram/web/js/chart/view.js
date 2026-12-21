@@ -52,6 +52,19 @@ export const viewMethods = {
         return true;
     },
 
+    // Keep at least the first or last plotted point inside a detached market view. A candle
+    // sits at the middle of its bucket, including when a zoom leaves only the edge in view.
+    clampSeries: function () {
+        if (this.follow || !this.opts.seriesBounds) return;
+        var bounds = this.opts.seriesBounds();
+        if (!bounds) return;
+        var span = this.view.to - this.view.from;
+        var pad = span / Math.max(2, this.plotWidth());
+        var left = Math.max(bounds.first + pad - span, Math.min(this.view.from, bounds.last - pad));
+        this.view.from = left;
+        this.view.to = left + span;
+    },
+
     // Pan time by `dx` CSS px, positive toward the past (pan_x_px): never past now, and a step
     // toward now that lands within the rejoin radius goes back on the live edge.
     panX: function (dx) {
@@ -63,6 +76,7 @@ export const viewMethods = {
         this.follow = false;
         this.placeAnchor(next, span);
         if (dx < 0) this.snapToLive();
+        this.clampSeries();
     },
 
     // Zoom time by `factor` (above 1 zooms in) about `fx` of the plot width; see zoomSpan.
@@ -91,6 +105,7 @@ export const viewMethods = {
             this.follow = false;
             this.placeAnchor(right, next);
             this.snapToLive();
+            this.clampSeries();
         }
         this.userMoved();
     },

@@ -233,10 +233,12 @@ export function paintChart() {
             },
             previewLabel: previewLabel,
             scale: function () { return scaleOf(mounted); },
-            onScale: function (pct) {
+            // Pinch changes the chart immediately. Fit the toolbar only when fingers lift.
+            onScale: function (pct, pinching) {
                 setChartScale(mounted, pct);
-                paintScaleButton();
+                if (!pinching) paintScaleButton();
             },
+            onScaleEnd: paintScaleButton,
             grid: function () { return { fixed: chartLayers.gridStatic, level: chartLayers.gridLevel }; },
             layers: function () { return chartLayers; },
             background: function () { return chartLayers.background; },

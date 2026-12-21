@@ -166,14 +166,13 @@ pub enum MiniAppApiRequest {
         session_from_ms: Option<i64>,
         reply: SyncSender<Result<dto::CoinTicksDto, MiniAppApiError>>,
     },
-    /// One market's minute candles for the tick chart's history, read off the owner thread.
-    /// Never coalesced: the page asks for it about once a minute, and once more early when its tape
-    /// has outrun the last answer.
+    /// Minute history for the tape or a page of candles before an exclusive boundary.
     CoinHistory {
         identity: SignedInitData,
         chat_id: i64,
         core: u64,
         market: String,
+        page: Option<(dto::CoinTfDto, i64)>,
         reply: SyncSender<Result<dto::CoinHistoryDto, MiniAppApiError>>,
     },
     /// The Detects feed of every visible core, as the terminal's Detects feed admits it.
@@ -660,6 +659,8 @@ struct CoinTicksBody {
 struct CoinHistoryBody {
     core: u64,
     market: String,
+    tf: Option<dto::CoinTfDto>,
+    before_ms: Option<i64>,
 }
 
 /// Body of `POST /api/detects`. Unknown fields are rejected; an absent switch is `false`, the
@@ -1200,11 +1201,19 @@ impl App {
                     if parsed.market.is_empty() || parsed.market.len() > MAX_MARKET_BYTES {
                         return Err(status_response(StatusCode::BAD_REQUEST, "json"));
                     }
+                    let page = match (parsed.tf, parsed.before_ms) {
+                        (None, None) => None,
+                        (Some(tf), Some(end)) if tf != dto::CoinTfDto::Ticks && end > 0 => {
+                            Some((tf, end))
+                        }
+                        _ => return Err(status_response(StatusCode::BAD_REQUEST, "json")),
+                    };
                     Ok(MiniAppApiRequest::CoinHistory {
                         identity,
                         chat_id,
                         core: parsed.core,
                         market: parsed.market,
+                        page,
                         reply,
                     })
                 })

@@ -39,7 +39,7 @@ export const drawMethods = {
         var cv = this.canvas;
         var g = cv.getContext ? cv.getContext("2d") : null;
         if (!g || !cv.width || !cv.height) return;
-        var ratio = window.devicePixelRatio || 1;
+        var ratio = this.ratio || 1;
         var W = cv.width / ratio;
         var H = cv.height / ratio;
         g.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -99,8 +99,10 @@ export const drawMethods = {
         if (nowPrice != null) labelPrices.push(nowPrice);
         for (i = 0; i < labelPrices.length; i++) axisW = Math.max(axisW, Math.ceil(g.measureText(labelPrices[i].toFixed(dp)).width) + 12);
         this.axisWidth = axisW;
-        var bookW = this.bookWidthFor(W);
-        plotW = Math.max(1, W - axisW - bookW);
+        var reserved = this.bookWidthFor(W);
+        plotW = Math.max(1, W - axisW - reserved);
+        // A reserved but empty column is not an active book hit target.
+        var bookW = this.book ? reserved : 0;
         this.bookWidth = bookW;
         this.bookX = plotW + axisW;
         this.host.setAttribute("data-plot-w", String(Math.round(plotW)));
@@ -231,7 +233,13 @@ export const drawMethods = {
         this.host.setAttribute("data-grid-x", gridXs.join(","));
         this.host.setAttribute("data-book", "");
         this.host.setAttribute("data-book-ends", "");
+        this.host.setAttribute("data-book-stale", "");
         if (bookW) this.drawBook(g, color, Y, plotH, font);
+        // Keep both volume layers in the time plot, including partial edge buckets.
+        g.save();
+        g.beginPath();
+        g.rect(0, 0, plotW, H);
+        g.clip();
         // Candles: one bar per bucket, its volume below in the bar's colour.
         var bars = this.visibleCandles();
         var tf = this.opts.tf || 60000;
@@ -302,6 +310,7 @@ export const drawMethods = {
                 }
             } else {
                 for (i = 0; i < vis.length; i++) {
+                    if (vis[i][0] < v.from || vis[i][0] > v.to) continue;
                     if (vis[i][3] === 1) add(vis[i][0], vis[i][2], 0);
                     else add(vis[i][0], 0, vis[i][2]);
                 }
@@ -328,6 +337,7 @@ export const drawMethods = {
                 g.globalAlpha = 1;
             }
         }
+        g.restore();
         // Order levels, pass 1: the lines, under the prints, each with the terminal's pen for it.
         // Another core's line under a highlighted one only fades; its pen stays the terminal's.
         for (i = 0; i < levels.length; i++) {
@@ -350,6 +360,11 @@ export const drawMethods = {
             g.setLineDash([]);
             g.globalAlpha = 1;
         }
+        // Clip the price line and its overscan before any padded print reaches the depth strip.
+        g.save();
+        g.beginPath();
+        g.rect(0, 0, plotW, plotH);
+        g.clip();
         for (i = 0; i < bars.length; i++) {
             var bx0 = X(bars[i][0] + tf / 2);
             var rising = bars[i][4] >= bars[i][1];
@@ -378,18 +393,22 @@ export const drawMethods = {
         var maxQ = 0;
         for (i = 0; i < vis.length; i++) if (finiteNumber(vis[i][2]) && vis[i][2] > maxQ) maxQ = vis[i][2];
         g.globalAlpha = 0.8;
-        for (i = 0; i < vis.length; i++) {
-            var q = finiteNumber(vis[i][2]) && maxQ > 0 ? vis[i][2] / maxQ : 0;
-            g.fillStyle = color(vis[i][3] === 1 ? "--tick-buy" : "--tick-sell");
+        // One path per side. Paint the newest side last at coincident prices.
+        for (var pass = 0; vis.length && pass < 2; pass++) {
+            var buy = (vis[vis.length - 1][3] === 1) === (pass === 1);
+            g.fillStyle = color(buy ? "--tick-buy" : "--tick-sell");
             g.beginPath();
-            g.arc(X(vis[i][0]), Y(vis[i][1]), tickRadius(q), 0, Math.PI * 2);
+            for (i = 0; i < vis.length; i++) {
+                if ((vis[i][3] === 1) !== buy) continue;
+                var radius = tickRadius(finiteNumber(vis[i][2]) && maxQ > 0 ? vis[i][2] / maxQ : 0);
+                var dotX = X(vis[i][0]);
+                var dotY = Y(vis[i][1]);
+                g.moveTo(dotX + radius, dotY);
+                g.arc(dotX, dotY, radius, 0, Math.PI * 2);
+            }
             g.fill();
         }
         g.globalAlpha = 1;
-        g.save();
-        g.beginPath();
-        g.rect(0, 0, plotW, plotH);
-        g.clip();
         this.host.setAttribute("data-mark-line", "0");
         this.host.setAttribute("data-liq", String(this.liquidations ? this.liquidations.length : 0));
         if (this.markLine && this.markLine.length) this.drawMarkLine(g, color, X, Y, plotW);
@@ -551,14 +570,26 @@ export const drawMethods = {
         var best = null;
         var candle = !!bars.length;
         var pool = candle ? bars : vis;
+        var bestTime;
         if (this.cross && this.cross.x < plotW) {
             var at = v.from + this.cross.x / plotW * span;
+            // A history candle stops at the first print, including a partial final minute.
+            var historical = history.bars.length && at < history.cut;
+            if (historical) {
+                candle = true;
+                pool = history.bars;
+            }
             var gap = Infinity;
             for (i = 0; i < pool.length; i++) {
-                var dd = Math.abs(pool[i][0] + (candle ? tf / 2 : 0) - at);
+                var start = pool[i][0];
+                var end = historical ? Math.min(start + history.tf, history.cut) : start + tf;
+                if (!candle && (start < v.from || start > v.to)) continue;
+                var middle = candle ? (Math.max(start, v.from) + Math.min(end, v.to)) / 2 : start;
+                var dd = Math.abs(middle - at);
                 if (dd < gap) {
                     gap = dd;
                     best = pool[i];
+                    bestTime = middle;
                 }
             }
         }
@@ -566,7 +597,7 @@ export const drawMethods = {
             tip.hidden = true;
             return;
         }
-        var cxp = X(best[0] + (candle ? tf / 2 : 0));
+        var cxp = X(bestTime);
         var cyp = Y(candle ? best[4] : best[1]);
         if (candle) {
             g.strokeStyle = color("--hint");

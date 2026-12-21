@@ -402,6 +402,7 @@ fn chart_trades_are_never_coalesced_and_chart_reads_leave_the_generation_alone()
             chat_id: 7,
             core: 1,
             market: "XALPHAUSDT".into(),
+            page: None,
             reply,
         },
     );

@@ -511,10 +511,9 @@ impl Cursor {
             out.splice(0..0, self.edge.iter().copied());
         }
         if let Some(newest) = out.last().map(|tick| tick.0) {
-            if self.since != Some(newest) {
-                self.since = Some(newest);
-                self.edge.clear();
-            }
+            // Even when time stands still, the outgoing edge already includes the held prints.
+            self.since = Some(newest);
+            self.edge.clear();
             self.edge
                 .extend(out.iter().filter(|tick| tick.0 == newest).copied());
         }

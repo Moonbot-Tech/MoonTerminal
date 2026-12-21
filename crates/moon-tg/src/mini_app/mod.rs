@@ -92,9 +92,10 @@ pub(crate) fn dispatch(host: &mut dyn TgHost, request: MiniAppApiRequest) {
             chat_id,
             core,
             market,
+            page,
             reply,
             ..
-        } => history::mini_coin_history(host, chat_id, core, market, reply),
+        } => history::mini_coin_history(host, chat_id, core, market, page, reply),
         MiniAppApiRequest::Detects {
             chat_id,
             show_add_to_chart,
