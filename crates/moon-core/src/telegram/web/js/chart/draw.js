@@ -682,6 +682,20 @@ export const drawMethods = {
         g.stroke();
         g.setLineDash([]);
         clear(tip);
+        // A closed tape supplies its own compact readout. Keep it inside the plot on both axes.
+        if (this.opts.tickTip) {
+            tip.textContent = this.opts.tickTip({
+                side: tr(best[3] === 1 ? "mini_chart_buy" : "mini_chart_sell"),
+                price: best[1].toFixed(dp),
+                time: clockAt(best[0]) + "." + millisTail(best[0]),
+                qty: qtyText(best[2])
+            });
+            tip.hidden = false;
+            tip.style.maxWidth = Math.max(1, plotW - 8) + "px";
+            placeTip(tip, cxp, cyp, plotW);
+            tip.style.top = Math.max(4, Math.min(cyp - tip.offsetHeight - 6, plotH - tip.offsetHeight - 4)) + "px";
+            return;
+        }
         tip.appendChild(el("b", "num", best[1].toFixed(dp)));
         tip.appendChild(document.createTextNode(" · " + tr(best[3] === 1 ? "mini_chart_buy" : "mini_chart_sell")));
         tip.appendChild(el("br"));

@@ -1,74 +1,208 @@
-// The closed trades pane.
-//
-// Owns: nothing.
-// Exports: TRADES_TAB.
-// Must not: open a chart itself: the trade sheet does.
+// Closed trades own their list, scroll position and optional landscape selection.
+// Exports TRADES_TAB. The shell polls, and the detail owns the tape lifetime.
 
-import { REPORT_POLL_MS } from "../core/api.js";
+import { REPORT_POLL_MS, cancelPending } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
-import { sideClass, sideLabel } from "../core/format.js";
+import { shortDate, sideClass, sideLabel, yearOf } from "../core/format.js";
 import { pluralForm, tr, trf } from "../core/i18n.js";
-import { payloads } from "../core/store.js";
+import { current } from "../core/nav.js";
+import { forgetRead, payloads, setPayload } from "../core/store.js";
+import { landscape } from "../ui/header.js";
 import { applyMoney, tradePct } from "../ui/money.js";
 import { fullName } from "../ui/name.js";
-import { emptyState } from "../ui/state.js";
+import { closeSheet, sheetOpen } from "../ui/sheet.js";
+import { emptyState, showError } from "../ui/state.js";
+import { readState } from "../ui/updated.js";
 import { coinTarget } from "./market-link.js";
+import { clearReports } from "./report.js";
+import { splitPane } from "./report-split.js";
 import { openTradeSheet } from "./sheets/trade-sheet.js";
-import { restoreScroll, sections } from "./shell.js";
+import { addBackStop, sections, syncBackButton, syncStale } from "./shell.js";
 
-/** Keep the full core name separate from the trade's right-aligned figures. */
-function tradeRow(trade) {
-    var row = el("div", "row trade-row");
+let list, detail, split, selected;
+let denied = false;
+
+/** Display and recorder IDs live in separate namespaces. */
+function identity(trade) {
+    return trade.core + (trade.rec_id ? ":id:" + trade.rec_id : ":new:" + trade.new_rec_id);
+}
+
+/** Show grouped closes only when the host supplies its own report clock. */
+function tradeDays(rows) {
+    if (!rows.every(row => "closed_day" in row && "closed_time_text" in row)) return [[null, rows]];
+    const days = new Map();
+    const unknown = [];
+    for (const row of rows) {
+        if (!row.closed_day) {
+            unknown.push(row);
+            continue;
+        }
+        if (!days.has(row.closed_day)) days.set(row.closed_day, []);
+        days.get(row.closed_day).push(row);
+    }
+    if (unknown.length) days.set("", unknown);
+    return days;
+}
+
+/** The live chart target handles its own keyboard events. A plain ticker belongs to the row. */
+function tradeRow(trade, grouped) {
+    const row = el("div", "trade-row");
     row.setAttribute("role", "button");
     row.tabIndex = 0;
-    var left = el("div", "grow");
-    var top = el("div", "order-top");
-    coinTarget(top, trade.coin, trade.market, trade.core);
+    row.dataset.trade = identity(trade);
+    const left = row.appendChild(el("div", "trade-name"));
+    const top = left.appendChild(el("div", "order-top"));
+    if (trade.coin && trade.market && trade.core != null) {
+        coinTarget(top, trade.coin, trade.market, trade.core);
+    } else top.appendChild(el("span", "order-coin", trade.coin));
     top.appendChild(el("span", "badge order-side " + sideClass(trade.side), sideLabel(trade.side)));
-    left.appendChild(top);
-    if (trade.core_name) left.appendChild(fullName(el("div", "sub trade-row-meta"), trade.core_name));
-    row.appendChild(left);
-    var right = el("div", "trade-result");
-    var profit = el("span", "");
-    applyMoney(profit, "num money-col", trade.profit_text, trade.profit);
-    right.appendChild(profit);
-    var detail = el("span", "num fine");
-    detail.appendChild(tradePct(trade, ""));
-    var when = trade.closed_short_text || trade.closed_text;
-    if (when) detail.appendChild(document.createTextNode(" · " + when));
-    right.appendChild(detail);
-    row.appendChild(right);
-    function open() {
-        openTradeSheet(trade);
-    }
-    row.addEventListener("click", open);
-    row.addEventListener("keydown", function (event) {
+    if (trade.core_name) fullName(left.appendChild(el("div", "sub trade-row-meta")), trade.core_name);
+    applyMoney(row.appendChild(el("span")), "num trade-profit", trade.profit_text, trade.profit);
+    row.appendChild(tradePct(trade, "num trade-percent"));
+    const time = grouped ? trade.closed_time_text : trade.closed_short_text || trade.closed_text;
+    row.appendChild(el("span", "num trade-time", time));
+    row.addEventListener("click", () => selectTrade(trade));
+    row.addEventListener("keydown", event => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        open();
+        selectTrade(trade);
     });
     return row;
 }
 
-function paintTrades() {
-    var host = sections.trades;
-    var y = window.pageYOffset || 0;
-    clear(host);
-    var data = payloads.trades || {};
-    var trades = Array.isArray(data.trades) ? data.trades : [];
-    if (!trades.length) {
-        host.appendChild(emptyState(tr("mini_empty_trades")));
-        restoreScroll(y);
-        return;
+/** Mark the selection by key after reordering, never by position in the latest list. */
+function highlight() {
+    for (const row of list.querySelectorAll(".trade-row")) {
+        row.classList.toggle("selected", row.dataset.trade === selected?.key);
     }
-    // The count shown, not the backend's cap.
-    host.appendChild(el("p", "list-caption pane-summary", trf("mini_trades_shown_" + pluralForm(trades.length), { n: trades.length })));
-    var card = el("div", "card");
-    var i;
-    for (i = 0; i < trades.length; i++) card.appendChild(tradeRow(trades[i]));
-    host.appendChild(card);
-    restoreScroll(y);
+    detail.parentElement.classList.toggle("has-selection", !!selected);
+    syncBackButton();
 }
 
-// The closed-trades pane of the deals tab, read at the report's pace.
-export const TRADES_TAB = { paint: paintTrades, path: "/api/trades", pollMs: REPORT_POLL_MS };
+/** Keep the same empty detail on initial display and after eviction. */
+function promptSelection() {
+    const prompt = emptyState(tr("mini_trades_pick"));
+    prompt.appendChild(el("small", "", tr("mini_trades_pick_note")));
+    detail.replaceChildren(prompt);
+}
+
+/** Retire the selected tape before its host disappears. */
+function deselect() {
+    if (!selected) return;
+    selected.stop();
+    selected = null;
+    promptSelection();
+    highlight();
+}
+
+/** A tape denial must retire the list too, including a queued background read. */
+function denyTape(res) {
+    cancelPending();
+    closeSheet();
+    deselect();
+    clearReports();
+    denied = true;
+    forgetRead("trades");
+    setPayload("trades", null);
+    syncStale("trades", null);
+    readState(false, res);
+    dropList();
+    showError(sections.trades, res, false);
+}
+
+/** Landscape is a non-modal detail, so another row and More remain usable. */
+function selectTrade(trade) {
+    if (!landscape.matches) {
+        openTradeSheet(trade, null, denyTape);
+        return;
+    }
+    selected?.stop();
+    clear(detail);
+    selected = { key: identity(trade), ...openTradeSheet(trade, detail, denyTape, deselect) };
+    highlight();
+}
+
+/** Release the split observer with the list it measures. */
+function dropList() {
+    deselect();
+    split?.stop();
+    list = detail = split = null;
+}
+
+/** Only the list is rebuilt on a poll. A surviving tape keeps its view and scroll. */
+function paintTrades() {
+    const host = sections.trades;
+    const trades = payloads.trades.trades || [];
+    if (!trades.length) {
+        dropList();
+        host.replaceChildren(emptyState(tr("mini_empty_trades")));
+        return;
+    }
+    if (!list) {
+        const caption = el("div", "list-caption pane-summary");
+        const panes = el("div", "trade-panes");
+        host.replaceChildren(caption, panes);
+        list = el("div", "trade-list");
+        detail = el("div", "trade-detail closed-detail");
+        detail.dataset.noGestures = "";
+        promptSelection();
+        split = splitPane(panes, list, detail, "trades", tr("mini_trades_width"), () => {
+            const row = list.querySelector(".trade-row");
+            const figures = row && row.offsetWidth ? row.offsetWidth - row.firstChild.offsetWidth : 0;
+            return { left: Math.max(200, 96 + figures), right: 252, limit: 320, start: 240 };
+        });
+    }
+    host.firstChild.textContent = trf("mini_trades_shown_" + pluralForm(trades.length), { n: trades.length });
+    const grid = el("div", "trade-grid");
+    for (const [day, rows] of tradeDays(trades)) {
+        if (day !== null) {
+            const date = shortDate(day, yearOf(day) !== String(new Date().getFullYear()));
+            grid.appendChild(el("div", "trade-day", date || tr("mini_trades_no_close")));
+        }
+        for (const trade of rows) grid.appendChild(tradeRow(trade, day !== null));
+    }
+    const y = list.scrollTop;
+    list.replaceChildren(grid);
+    split.fit();
+    list.scrollTop = y;
+    if (selected) {
+        const trade = trades.find(row => identity(row) === selected.key);
+        if (!trade) deselect();
+        else {
+            selected.update(trade);
+            highlight();
+        }
+    }
+}
+
+/** Back and Escape first dismiss any modal over the landscape selection. */
+function inlineOpen() {
+    return !!selected && !sheetOpen;
+}
+
+addBackStop({ open: inlineOpen, close: deselect });
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && inlineOpen()) deselect();
+});
+landscape.addEventListener("change", () => {
+    if (current !== "trades") return;
+    if (document.querySelector("#sheet .closed-detail")) closeSheet();
+    deselect();
+    split?.fit();
+});
+
+export const TRADES_TAB = {
+    paint: paintTrades,
+    path: "/api/trades",
+    pollMs: REPORT_POLL_MS,
+    denied: () => {
+        setPayload("trades", null);
+        clearReports();
+    },
+    holdReads: () => denied,
+    dropped: dropList,
+    left: () => {
+        deselect();
+        denied = false;
+    }
+};

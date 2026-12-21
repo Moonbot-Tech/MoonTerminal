@@ -1,19 +1,20 @@
-// The Report tab: the period bar, the day table and the money lists.
-//
-// Owns: the period and whether a money list is expanded.
-// Exports: REPORT_TAB and mountReportChrome.
-// Must not: read by itself: the shell reads through REPORT_TAB.
+// The Report tab owns the selected period, its in-memory copies and the two
+// lists. Exports REPORT_TAB, mountReportChrome and clearReports. Only the shell reads.
 
 import { REPORT_POLL_MS } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
 import { shortDate, yearOf } from "../core/format.js";
 import { hapticSelection } from "../core/haptics.js";
-import { tr } from "../core/i18n.js";
-import { payloads } from "../core/store.js";
+import { tr, trf } from "../core/i18n.js";
+import { current } from "../core/nav.js";
+import { forgetRead, hasData, lastRaw, payloads, setPayload, storeRead } from "../core/store.js";
+import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { applyMoney } from "../ui/money.js";
 import { emptyState } from "../ui/state.js";
-import { paneBody, reloadPane, restoreScroll } from "./shell.js";
+import { selectClock } from "../ui/updated.js";
+import { splitPane } from "./report-split.js";
+import { onPageVisibility, onTabChange, reloadPane, restoreScroll, syncStale } from "./shell.js";
 
 const PERIODS = [
     ["today", "mini_period_today"],
@@ -31,64 +32,88 @@ let reportBody = null;
 let reportExpanded = false;
 
 const MONEY_LIST_LIMIT = 8;
+const copies = new Map();
+let scope;
+let split;
+let expiry;
 
-// One row per day, oldest first, the same figures the chat report's day table shows.
-function dayTable(data, days) {
-    var card = el("div", "card day-card");
-    card.appendChild(el("h2", "card-title", tr("report_days")));
-    if (data.from_text && data.to_text) {
-        card.appendChild(el("p", "day-window num", data.from_text + " — " + data.to_text));
-    }
-    var table = el("table", "day-table");
-    var head = el("tr", "");
-    head.appendChild(el("th", "", tr("report_date")));
-    head.appendChild(el("th", "right", "USDT"));
-    head.appendChild(el("th", "right", tr("report_trades")));
-    var thead = el("thead", "");
-    thead.appendChild(head);
-    table.appendChild(thead);
-    var body = el("tbody", "");
-    var i;
-    for (i = 0; i < days.length; i++) {
-        var day = days[i] || {};
-        var row = el("tr", "");
-        row.appendChild(el("td", "num", day.start || ""));
-        var money = el("td", "");
-        applyMoney(money, "right num", day.text, day.usdt);
-        row.appendChild(money);
-        row.appendChild(el("td", "right num", String(typeof day.trades === "number" ? day.trades : 0)));
-        body.appendChild(row);
-    }
-    table.appendChild(body);
-    card.appendChild(table);
-    return card;
+/** Discard all financial snapshots on access loss, including the shell's retained pane. */
+export function clearReports() {
+    clearTimeout(expiry);
+    copies.clear();
+    scope = null;
+    forgetRead("report");
+    setPayload("report", null);
+    split?.stop();
+    clear(reportBody);
 }
 
+/** Never carry a scope or a period across a host that cannot attest it. */
+function remember() {
+    const data = payloads.report;
+    const reusable = typeof data.scope === "string" && data.scope.length > 0
+        && Number.isSafeInteger(data.valid_until_ms) && data.valid_until_ms > Date.now();
+    if (scope !== data.scope || !reusable) copies.clear();
+    scope = data.scope;
+    clearTimeout(expiry);
+    // A skewed device clock must not launch a tight loop of immediately expired reads.
+    if (!reusable) return;
+    copies.set(period, { data, raw: lastRaw.report });
+    expire();
+}
+
+/** Recheck civil deadlines after a suspended WebView and before the shell selects a clock. */
+function expire(reload = true) {
+    clearTimeout(expiry);
+    const copy = copies.get(period);
+    if (!copy || !hasData.report) return;
+    const remaining = copy.data.valid_until_ms - Date.now();
+    if (remaining > 0) {
+        expiry = setTimeout(expire, Math.min(remaining, 2147483647));
+        return;
+    }
+    copies.delete(period);
+    forgetRead("report");
+    if (reload && current === "report" && pageVisible()) reloadPane("report", false);
+}
+
+/** Switch immediately to this period's own data and age, then refresh it silently. */
+function choosePeriod(value, label) {
+    if (value === period) return;
+    hapticSelection();
+    period = value;
+    reportExpanded = false;
+    paintPeriodPressed();
+    clearTimeout(expiry);
+    split?.stop();
+    restoreScroll(0);
+    reportBody.scrollTop = 0;
+    const copy = copies.get(value);
+    if (!copy || copy.data.scope !== scope || copy.data.valid_until_ms <= Date.now()) {
+        copies.delete(value);
+        reloadPane("report", false);
+        return;
+    }
+    storeRead("report", copy.data, copy.raw);
+    selectClock("report:" + value, tr("mini_tab_report") + " · " + tr(label));
+    syncStale("report", null);
+    paintReport(true);
+    expire();
+    reloadPane("report", true);
+}
+
+/** Keep all four choices mounted through loading and recoverable errors. */
 function periodBar() {
-    var bar = el("div", "segments");
-    var i;
-    for (i = 0; i < PERIODS.length; i++) {
-        (function (value, key) {
-            var button = document.createElement("button");
-            button.type = "button";
-            button.className = value === period ? "active" : "";
-            button.textContent = tr(key);
-            button.setAttribute("data-period", value);
-            button.setAttribute("aria-pressed", value === period ? "true" : "false");
-            button.addEventListener("click", function () {
-                if (value === period) return;
-                period = value;
-                reportExpanded = false;
-                hapticSelection();
-                paintPeriodPressed();
-                reloadPane("report", false);
-            });
-            bar.appendChild(button);
-        })(PERIODS[i][0], PERIODS[i][1]);
+    const bar = el("div", "segments");
+    for (const [value, key] of PERIODS) {
+        const option = button("", tr(key), () => choosePeriod(value, key));
+        option.dataset.period = value;
+        bar.appendChild(option);
     }
     return bar;
 }
 
+/** Reflect the current window without replacing the focused button. */
 function paintPeriodPressed() {
     if (!reportPeriod) return;
     var nodes = reportPeriod.querySelectorAll("button");
@@ -114,106 +139,120 @@ function sortedByMoney(rows) {
     return copy.map(function (item) { return item.row; });
 }
 
-// opts: nameClass, sort (by |usdt|), limit (rows before "show all"), meta (row -> text).
-function appendMoneyList(host, label, rows, opts) {
-    if (!Array.isArray(rows) || !rows.length) return;
-    opts = opts || {};
-    var list = opts.sort ? sortedByMoney(rows) : rows;
-    var cut = opts.limit && !reportExpanded && list.length > opts.limit ? opts.limit : list.length;
-    var card = el("div", "card");
-    card.appendChild(el("h2", "card-title", label));
-    var i;
-    var lastSection = null;
-    for (i = 0; i < cut; i++) {
-        var row = list[i];
-        // Per-core rows carry their exchange section and arrive grouped by it.
-        if (typeof row.section === "string" && row.section !== lastSection) {
-            lastSection = row.section;
-            card.appendChild(el("div", "row section-row", row.section));
-        }
-        var line = el("div", "row spread");
-        var left = el("div", "grow");
-        var name = el("div", opts.nameClass || "name", row.name || row.key || "");
-        name.title = row.name || row.key || "";
-        left.appendChild(name);
-        var metaText = typeof opts.meta === "function" ? opts.meta(row) : "";
-        if (metaText) left.appendChild(el("div", "row-meta", metaText));
-        line.appendChild(left);
-        var money = row.money || {};
-        var val = el("span", "");
-        applyMoney(val, "num money-col", money.text, money.usdt);
-        line.appendChild(val);
-        card.appendChild(line);
+/** The host stamps the window in its own timezone. Keep its hours, even on a different device. */
+function reportHero(data, withYear) {
+    const total = data.total;
+    const hero = el("div", "hero pane-summary");
+    hero.appendChild(el("div", "report-label", tr("mini_report_total")));
+    applyMoney(hero.appendChild(el("div")), "hero-value num", total.text, total.usdt);
+    const edges = ["from", "to"].map(key => {
+        const time = (data[key + "_text"] || "").match(/ \d\d:\d\d$/);
+        return shortDate(data[key], withYear) + (time ? time[0] : "");
+    });
+    const facts = hero.appendChild(el("div", "report-facts"));
+    facts.append(el("span", "", edges.filter(Boolean).join(" – ")), " · " + tr("mini_report_col_trades") + " ",
+        el("b", "num", total.orders));
+    if (total.unknown_orders > 0) facts.append(" · " + trf("mini_report_unvalued_n", { n: total.unknown_orders }));
+    return hero;
+}
+
+/** Share column widths across each list, leaving long names the remaining space. */
+function reportTable(host, title, first, count, days = false) {
+    const section = host.appendChild(el("div", "report-section"));
+    section.appendChild(el("h2", "", tr(title)));
+    const table = section.appendChild(el("table", days ? "day-table" : ""));
+    const row = table.createTHead().insertRow();
+    row.appendChild(el("th", "", tr(first)));
+    if (count) row.appendChild(el("th", "", tr("mini_report_col_trades")));
+    row.appendChild(el("th", "", "USDT"));
+    return table.createTBody();
+}
+
+/** Preserve host rounding and distinguish zero from an unvalued amount. */
+function reportRow(body, name, count, money) {
+    const row = body.insertRow();
+    row.appendChild(el("td", "report-name", name));
+    if (count !== null) row.appendChild(el("td", "num", count ?? "—"));
+    applyMoney(row.insertCell(), "num", money.text, money.usdt);
+}
+
+/** Exchanges follow absolute profit. Cores keep the host's section and natural order. */
+function breakdown(host, data) {
+    if (data.by_exchange?.length) {
+        const body = reportTable(host, "mini_report_by_exchange", "mini_report_col_exchange", false);
+        for (const row of sortedByMoney(data.by_exchange)) reportRow(body, row.name || row.key, null, row.money);
     }
-    if (cut < list.length) {
-        card.appendChild(button("show-more", tr("mini_show_all").replace("{n}", String(list.length)), function () {
+    const cores = data.by_core || [];
+    if (!cores.length) return;
+    const body = reportTable(host, "mini_report_by_core", "mini_report_col_core", true);
+    let lastSection;
+    for (const row of reportExpanded ? cores : cores.slice(0, MONEY_LIST_LIMIT)) {
+        if (row.section && row.section !== lastSection) {
+            lastSection = row.section;
+            const section = body.insertRow().insertCell();
+            section.colSpan = 3;
+            section.className = "report-exchange";
+            section.textContent = row.section;
+        }
+        reportRow(body, row.name || row.key, row.money.orders ?? "—", row.money);
+    }
+    if (!reportExpanded && cores.length > MONEY_LIST_LIMIT) {
+        host.appendChild(button("show-more", trf("mini_show_all", { n: cores.length }), () => {
             reportExpanded = true;
             hapticSelection();
             paintReport();
         }));
     }
-    host.appendChild(card);
 }
 
-// The year is shown when the range spans two years or is not the current one.
-function reportRange(data) {
-    var fromYear = yearOf(data.from);
-    var toYear = yearOf(data.to);
-    var thisYear = String(new Date().getFullYear());
-    var withYear = !!((fromYear && toYear && fromYear !== toYear)
-        || (fromYear && fromYear !== thisYear) || (toYear && toYear !== thisYear));
-    var from = shortDate(data.from, withYear);
-    var to = shortDate(data.to, withYear);
-    return !to || from === to ? from : from + "\u2013" + to;
+/** Measure intrinsic figure widths, reserving a readable name column for the breakdown. */
+function minimum(pane, days) {
+    return Math.max(...Array.from(pane.querySelectorAll("table"), table => {
+        const cells = table.tHead.rows[0].cells;
+        return Array.from(cells).slice(1).reduce((sum, cell) => sum + cell.offsetWidth,
+            (days ? table.querySelector(".report-name").firstElementChild.offsetWidth : 96)
+                + 2 * parseFloat(getComputedStyle(table.parentElement).paddingLeft));
+    }), 0);
 }
 
-function coreOrdersMeta(row) {
-    var n = row.money && row.money.orders;
-    return typeof n === "number" ? tr("mini_report_core_orders").replace("{n}", String(n)) : "";
-}
-
-function paintReport() {
-    var host = paneBody("report");
-    var y = window.pageYOffset || 0;
-    clear(host);
-    var data = payloads.report || {};
-    var total = data.total || {};
-    var orders = typeof total.orders === "number" ? total.orders : 0;
-    if (!orders) {
-        host.appendChild(emptyState(tr("mini_empty_report")));
-        restoreScroll(y);
+/** Preserve both independent scroll offsets on polls and expansion, never on a period switch. */
+function paintReport(reset = false) {
+    const data = payloads.report;
+    const scroll = reset ? [] : Array.from(reportBody.querySelectorAll(".report-list, .hero"), node => node.scrollTop);
+    const top = reset ? 0 : reportBody.scrollTop;
+    split?.stop();
+    clear(reportBody);
+    if (!data.total?.orders) {
+        reportBody.appendChild(emptyState(tr("mini_empty_report")));
         return;
     }
-    var hero = el("div", "card hero pane-summary");
-    hero.appendChild(el("p", "label", tr("mini_report_total")));
-    var big = el("p", "");
-    applyMoney(big, "hero-value num", total.text, total.usdt);
-    hero.appendChild(big);
-    var bits = [];
-    var range = reportRange(data);
-    if (range) bits.push(range);
-    bits.push(tr("mini_report_orders") + ": " + orders);
-    if (total.unknown_orders > 0) {
-        bits.push(tr("mini_report_unvalued_n").replace("{n}", String(total.unknown_orders)));
-    }
-    hero.appendChild(el("p", "hero-sub num", bits.join(" \u00B7 ")));
-    host.appendChild(hero);
-    var days = Array.isArray(data.days) ? data.days : [];
-    // A one-day window (today, yesterday) has one row that only repeats the total above.
-    if (days.length > 1) host.appendChild(dayTable(data, days));
-    appendMoneyList(host, tr("mini_report_by_exchange"), data.by_exchange, { sort: true });
-    appendMoneyList(host, tr("mini_report_by_core"), data.by_core, {
-        nameClass: "name core-name",
-        limit: MONEY_LIST_LIMIT,
-        meta: coreOrdersMeta
-    });
-    restoreScroll(y);
+    const withYear = [data.from, data.to].some(date => yearOf(date) && yearOf(date) !== String(new Date().getFullYear()));
+    reportBody.appendChild(reportHero(data, withYear));
+    const lists = reportBody.appendChild(el("div", "report-lists"));
+    const groups = el("div", "report-list");
+    breakdown(groups, data);
+    if (data.days?.length > 1) {
+        const days = el("div", "report-list");
+        const body = reportTable(days, "report_days", "report_date", true, true);
+        for (const day of data.days) {
+            reportRow(body, "", day.trades, day);
+            body.lastChild.cells[0].appendChild(el("span", "num", shortDate(day.start, withYear)));
+        }
+        split = splitPane(lists, days, groups, "report", tr("report_days"), () => ({
+            left: minimum(days, true), right: minimum(groups, false), start: 240
+        }));
+    } else lists.appendChild(groups);
+    reportBody.scrollTop = top;
+    reportBody.querySelectorAll(".report-list, .hero").forEach((node, i) => { node.scrollTop = scroll[i] || 0; });
 }
 
 // The Report tab: a period's report, read every REPORT_POLL_MS; loading and errors replace only
 // its body, under the period bar.
 export const REPORT_TAB = {
     paint: paintReport,
+    afterRead: remember,
+    denied: clearReports,
+    dropped: () => split?.stop(),
     path: "/api/report",
     body: function () { return { period: period }; },
     clock: function () { return [period, tr(PERIODS.find(function (p) { return p[0] === period; })[1])]; },
@@ -225,5 +264,11 @@ export const REPORT_TAB = {
 export function mountReportChrome() {
     reportPeriod = document.getElementById("report-period");
     reportBody = document.getElementById("report-body");
-    if (reportPeriod) reportPeriod.appendChild(periodBar());
+    reportPeriod.appendChild(periodBar());
+    paintPeriodPressed();
+    onPageVisibility(expire);
+    onTabChange(name => { if (name === "report") expire(false); });
+    new ResizeObserver(() => {
+        reportBody.style.setProperty("--period-h", reportPeriod.offsetHeight + "px");
+    }).observe(reportPeriod);
 }
