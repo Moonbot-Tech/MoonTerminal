@@ -76,7 +76,7 @@ button {
 }
 
 #app-more:is(.active, [aria-expanded="true"]) {
-    color: var(--shell-link);
+    color: var(--shell-selected);
     background-color: color-mix(in srgb, var(--shell-link) 14%, transparent);
 }
 

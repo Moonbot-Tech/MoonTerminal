@@ -3690,7 +3690,56 @@ async function shellRail(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Measure the browser's resolved text and layered backgrounds, including translucent selections. */
+async function shellContrast(p) {
+    const samples = [];
+    /** Paint each ancestor down to the actual control before computing relative luminance. */
+    async function measure(selectors) {
+        samples.push(...await p.evaluate(selectors => {
+            const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+            const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+            const luminance = () => {
+                const channels = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => {
+                    const x = v / 255;
+                    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+                });
+                return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+            };
+            return selectors.map(selector => {
+                const element = document.querySelector(selector);
+                if (!element?.getClientRects().length) throw new Error("Missing contrast sample " + selector);
+                const layers = [];
+                for (let n = element; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
+                ctx.clearRect(0, 0, 1, 1);
+                layers.forEach(paint);
+                const bg = luminance();
+                paint(getComputedStyle(element).color);
+                const fg = luminance();
+                return [selector, (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)];
+            });
+        }, selectors));
+    }
+    await p.waitForSelector("#report-body .hero");
+    await measure(["#app-nav button.active", "#report-period button.active", "#report-period button:not(.active)"]);
+    await nav(p, "settings");
+    await p.waitForSelector(".settings-category");
+    await shellShot(p, "contrast-settings");
+    await measure(["#app-more.active"]);
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    await openFirstGroup(p, "orders");
+    await p.click(".order-row .chev");
+    await p.waitForSelector(".chart-actions .cmd-danger:enabled");
+    await settle(p);
+    await measure(["#sheet .trade-meta", "#sheet .trade-meta .name-part", "#sheet .trade-when", "#sheet .cmd-danger:enabled",
+        "#sheet .chart-chip.on:not(.chart-follow)", "#sheet .chart-follow.on", "#sheet .chart-chip:not(.on)"]);
+    console.log("Contrast", await p.evaluate(() => window.Telegram.WebApp.colorScheme), JSON.stringify(samples));
+    const failed = samples.filter(([, ratio]) => ratio < 4.5);
+    if (failed.length) throw new Error("Below 4.5:1 " + JSON.stringify(failed));
+}
+
 const SCREENS = [
+    { name: "shell-contrast", run: shellContrast },
     { name: "shell-rail", run: shellRail },
     { name: "shell-intent", api: () => coinApi(coinFeed()), run: shellIntent },
     { name: "shell-reads", clock: true, run: shellReads },

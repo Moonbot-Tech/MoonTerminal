@@ -34,6 +34,7 @@
     --shell-warn: #8a5a00;
     --shell-danger: #c4313a;
     --shell-link: #1d5fd1;
+    --shell-selected: var(--shell-link);
     --shell-button: #2f6fe0;
     --shell-inverse: #ffffff;
     --shell-caution: rgba(224, 160, 58, 0.12);
@@ -198,6 +199,7 @@
     --shell-warn: #e0a03a;
     --shell-danger: #ff7a80;
     --shell-link: #4a8cf7;
+    --shell-selected: #75aaff;
     --page: #131416;
     --card: #1a1c1f;
     --card-high: #22252b;

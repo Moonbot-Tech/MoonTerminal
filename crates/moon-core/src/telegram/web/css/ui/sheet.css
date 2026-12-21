@@ -106,6 +106,14 @@ html:has(#sheet:not([hidden])) { overflow: hidden; }
     overflow: hidden;
 }
 
+/* Keep the trading plot's palette independent of the sheet controls around it. */
+.side-sheet .trade-meta { color: var(--shell-muted); }
+.side-sheet .order-actions .cmd-danger { --danger: var(--shell-danger); }
+.side-sheet .chart-chip.on {
+    --accent: var(--shell-selected);
+    --tint: color-mix(in srgb, var(--shell-link) 10%, transparent);
+}
+
 .side-sheet::before, .side-sheet .sheet-head, .side-sheet .chart-actions { flex: none; }
 .sheet-scroll { overflow-y: auto; min-height: 0; scrollbar-width: none; }
 .sheet-scroll .chart-tf { flex-wrap: wrap; padding-inline: var(--sp-2); }
