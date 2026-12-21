@@ -2,7 +2,8 @@
 # Installs a MoonBot core as a systemd instance, as root: a moved core (moon-remote's core_move)
 # or a fresh one (core_new). One step per call:
 #   check   <udp port>                          — the server can run MoonBot and the port is free;
-#                                                 CHECK_* lines tell its OS, memory and firewall
+#                                                 CHECK_* lines tell its OS, memory and firewall,
+#                                                 and whether it is a Vultr instance
 #   install <work dir> <instance dir> <udp port> <package url>
 #                                               — package + settings and the service, not started
 #   install-fresh <instance dir> <udp port> <package url> [settings]
@@ -81,6 +82,8 @@ SYSTEMD_DIR=${MB_SYSTEMD_DIR:-/etc/systemd/system}
 BIN_DIR=${MB_BIN_DIR:-/usr/local/bin}
 SWAP_FILE=${MB_SWAP_FILE:-/swapfile}
 FSTAB=${MB_FSTAB:-/etc/fstab}
+# Who made the machine: a Vultr server is offered a static IPv4 (`check` says so).
+SYS_VENDOR=${MB_SYS_VENDOR:-/sys/class/dmi/id/sys_vendor}
 # A server with this much memory or less gets swap before its first core starts (MiB)...
 SWAP_MAX_MEM_MB=1024
 # ...a swap file this big (MiB)...
@@ -1154,6 +1157,7 @@ check)
     awk '/^MemTotal:/ { printf "CHECK_MEM_TOTAL_MB=%d\n", $2 / 1024 }
          /^MemAvailable:/ { printf "CHECK_MEM_AVAILABLE_MB=%d\n", $2 / 1024 }' "$PROC/meminfo"
     if ufw_active; then echo CHECK_UFW=active; else echo CHECK_UFW=off; fi
+    if test "$(cat "$SYS_VENDOR" 2>/dev/null || true)" = Vultr; then echo CHECK_VULTR=1; fi
     print_egress_options
     echo CHECK_OK
     ;;

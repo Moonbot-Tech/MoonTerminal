@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn the_check_reports_what_the_server_has() {
     let out = "Installing: unzip\nCHECK_OS=Debian GNU/Linux 13 (trixie)\nCHECK_GLIBC=2.41\n\
-               CHECK_MEM_TOTAL_MB=961\nCHECK_MEM_AVAILABLE_MB=540\nCHECK_UFW=active\nCHECK_OK\n";
+               CHECK_MEM_TOTAL_MB=961\nCHECK_MEM_AVAILABLE_MB=540\nCHECK_UFW=active\n\
+               CHECK_VULTR=1\nCHECK_OK\n";
     assert_eq!(
         ServerCheck::parse(out),
         ServerCheck {
@@ -13,6 +14,7 @@ fn the_check_reports_what_the_server_has() {
             mem_available_mb: 540,
             ufw_active: true,
             egress: Default::default(),
+            vultr: true,
         }
     );
 }

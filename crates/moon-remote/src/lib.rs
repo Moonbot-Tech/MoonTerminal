@@ -4,8 +4,9 @@
 //!
 //! The mechanics of `docs-internal/STATION.md` §4.6 and §5.1, without the UI yet: the `moon-remote`
 //! binary drives them from a command line; the terminal's "Server" page will call the same
-//! functions. The server-side half is two POSIX scripts under `remote/`, carried inside this
-//! crate so the binary that runs a setup is the one whose scripts run on the server.
+//! functions. The server-side half is the scripts under `remote/` — POSIX shell, and one Python
+//! script for a Vultr server's static address (`vultr_ipv4`) — carried inside this crate so the
+//! binary that runs a setup is the one whose scripts run on the server.
 
 pub mod app_key;
 pub mod core_cmds;
@@ -22,3 +23,4 @@ pub mod script;
 pub mod setup;
 pub mod ssh;
 pub mod station;
+pub mod vultr_ipv4;

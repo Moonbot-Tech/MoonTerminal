@@ -279,6 +279,9 @@ impl ConnectWizardView {
         if let Some(egress) = self.egress_choice(check, cx) {
             facts = facts.child(egress);
         }
+        if check.vultr {
+            facts = facts.child(self.static_ipv4_choice(cx));
+        }
         facts = facts.child(note(t!("connect_wizard.check.outside"), cx));
         facts = facts.pb(design::ui_px(cx, 6.0));
         let eula = self.eula.is_none().then(|| self.eula_block(true, cx));
@@ -298,6 +301,29 @@ impl ConnectWizardView {
                     .render(),
             )
             .with_log()
+    }
+
+    /// The choice to pin a Vultr server's address statically, with what it does to the network
+    /// while it is set up ([`moon_remote::vultr_ipv4`]).
+    fn static_ipv4_choice(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap(design::ui_px(cx, 4.0))
+            .child(
+                MoonCheckbox::new("cw-static-ipv4")
+                    .checked(self.static_ipv4)
+                    .label(t!("connect_wizard.check.static_ipv4").to_string())
+                    .on_change(cx.listener(|this, v: &bool, _, cx| {
+                        this.static_ipv4 = *v;
+                        cx.notify();
+                    })),
+            )
+            .child(note(
+                t!(
+                    "connect_wizard.check.static_ipv4_note",
+                    secs = moon_remote::vultr_ipv4::ROLLBACK.as_secs()
+                ),
+                cx,
+            ))
     }
 
     /// The outgoing-address choice: on a server with more than one address a select, or why the
