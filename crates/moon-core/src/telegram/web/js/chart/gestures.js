@@ -118,12 +118,17 @@ export const gesturesMethods = {
                 }
             }
             if (cursorMode() && e.pointerType === "mouse") {
-                // The mouse's cursor is the pointer: a click on the book trades (right: Short).
-                self.cursor = at;
-                self.draw();
+                // A book quote can expire between hover and press. Only the tag already
+                // painted at this pointer can trade; a new position needs another press.
+                var match = self.cursor && self.cursor.x === at.x && self.cursor.y === at.y;
+                if (!match) {
+                    self.cursor = at;
+                    self.draw();
+                }
                 if (self.orderZone(at.x, at.y)) {
                     var twice = lastTap && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(at.y - lastTap.y) <= CHART_DOUBLE_TAP_PX;
                     lastTap = twice ? null : { at: Date.now(), x: at.x, y: at.y };
+                    if (!match) return;
                     if (e.button === 2) tradeAtCursor("short");
                     else if (twice || (self.opts.spotSingle && self.opts.spotSingle())) tradeAtCursor("long");
                     return;

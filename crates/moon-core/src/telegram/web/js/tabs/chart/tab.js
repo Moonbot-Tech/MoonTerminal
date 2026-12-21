@@ -269,6 +269,7 @@ export function paintChart() {
                 if (width == null) feedback.style.removeProperty("--chart-plot-width");
                 else feedback.style.setProperty("--chart-plot-width", width + "px");
             },
+            /** Revoke the current market before a pending read can rearm its controls. */
             onDenied: function () {
                 chartMarketGen += 1;
                 clearTimeout(marketRetryTimer);
@@ -346,7 +347,7 @@ export function initChartTab(settings) {
         paintNotes: paintChartNotes,
         paintStage: function () {
             var watch = chartViewOnly();
-            if (watch && document.querySelector(".chart-more-grid [data-mode]")) closeSheet();
+            if (watch && document.querySelector(".chart-more-grid [data-mode], .lev-grid")) closeSheet();
             sections.chart.classList.toggle("watch-only", watch);
             paintSideButtons();
             paintTradeBusy();
