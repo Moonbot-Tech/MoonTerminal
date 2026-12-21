@@ -3069,6 +3069,28 @@ async function shellFrames(p, t) {
     await p.keyboard.press("Escape");
     await nav(p, "deals");
     await p.waitForSelector("#cmd-status:empty", { state: "attached" });
+    // Deliver a refusal after the original sheet closed and another order took its place.
+    await p.unroute("**/api/order/cancel");
+    let release;
+    await p.route("**/api/order/cancel", route => { release = () => route.fulfill({ status: 503, json: { error: "unavailable" } }); });
+    const orders = p.locator(".order-row .chev");
+    await orders.first().click();
+    const original = await p.innerText("#sheet-title");
+    await p.click(".chart-actions .cmd-cancel");
+    await p.waitForSelector(".sheet-outcomes .pending");
+    await p.keyboard.press("Escape");
+    await orders.nth(1).click();
+    await settle(p);
+    await release();
+    await p.waitForSelector("#cmd-status .neg");
+    await shot("late-order");
+    const late = await p.innerText("#cmd-status");
+    const result = await p.locator("#cmd-status .neg").boundingBox();
+    const close = await p.locator("#sheet .sheet-close").boundingBox();
+    if (original === await p.innerText("#sheet-title") || !late.includes(original) || !late.includes(t.mini_cmd_failed) ||
+        await p.textContent(".sheet-outcomes") || (result.y + result.height > close.y && result.x + result.width > close.x))
+        throw new Error("A late answer must identify the original order and leave the new sheet controls clear");
+    await p.keyboard.press("Escape");
     await p.route("**/api/orders", route => route.fulfill({ status: 401, json: {} }));
     await p.clock.fastForward(3000);
     await p.waitForSelector("section:not([hidden]) .error h3");
@@ -3899,6 +3921,10 @@ async function shoot(browser, html, opts, texts) {
             if (screen.name === "shell") await shellOutcomes(page);
             if (screen.name === "shell" || screen.name === "session-expired") {
                 const actual = log.errors.splice(errorsFrom).filter(e => !/status of 401|net::ERR_FAILED/.test(e));
+                if (screen.name === "shell") {
+                    const rejected = actual.findIndex(e => e.includes("status of 503"));
+                    if (rejected !== -1) actual.splice(rejected, 1);
+                }
                 log.errors.push(...actual);
             }
             shots.push(file);

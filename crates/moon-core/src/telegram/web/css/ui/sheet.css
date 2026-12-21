@@ -118,10 +118,25 @@
 .view-only { margin: var(--sp-2) var(--sp-4); }
 .sheet .chart-actions .cmd { white-space: normal; overflow-wrap: anywhere; min-width: var(--tap); }
 
+/* A result for the previous target belongs over the backdrop. Keep the replacement
+   sheet's title and close button clear, even at the shortest landscape width. */
+body:has(.side-sheet:not([hidden])) .cstack {
+    right: calc(var(--inset-right) + var(--tap) + var(--sp-4));
+}
+
+.side-nav {
+    --detail-width: min(100%, max(52%, calc(300 * var(--px) + var(--inset-right))));
+}
+
+.side-nav:has(.side-sheet:not([hidden])) .cstack {
+    left: calc(var(--inset-left) + var(--sp-3));
+    right: calc(var(--detail-width) + var(--sp-3));
+}
+
 .side-nav .sheet.side-sheet {
     left: auto;
     top: var(--inset-top);
-    width: min(100%, max(52%, calc(300 * var(--px) + var(--inset-right))));
+    width: var(--detail-width);
     max-height: none;
     padding-left: 0;
     border-radius: 0;
