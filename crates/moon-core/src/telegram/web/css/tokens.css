@@ -397,8 +397,11 @@
     --chart-selected: #2868ce;
     --chart-selected-ink: #fff;
     --tint: #203453;
-    --accent: #4a8cf7;
-    --link: #4a8cf7;
+    --accent: #77adff;
+    --link: #77adff;
+    --hint: #adb6c4;
+    --pos: #53c692;
+    --neg: #ff8287;
     --warn: #e0a03a;
     --page: #0f1216;
     --card: #161a20;

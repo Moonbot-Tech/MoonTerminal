@@ -106,6 +106,10 @@ export const bookMethods = {
         var dp = this.opts.dp;
         var mono = color("--font-mono");
         var ui = color("--font-ui");
+        /** Keep the terminal's stop line but give its numbers the chart's readable red. */
+        function labelInk(level) {
+            return color(level.kind === "stop" ? "--neg" : level.color);
+        }
         var labs = [];
         var i;
         drawn.labels = [];
@@ -126,7 +130,7 @@ export const bookMethods = {
         g.textBaseline = "middle";
         for (i = 0; i < labs.length; i++) {
             var l = labs[i].tag.level;
-            var col = color(l.color);
+            var col = labelInk(l);
             var tw = g.measureText(l.label).width + 10;
             // The connector runs to where the line is drawn: a pinned exit's edge row, or for a
             // line off the plot the edge its label stands at, never off the canvas.
@@ -157,7 +161,7 @@ export const bookMethods = {
         for (i = 0; i < tags.length; i++) {
             var t = tags[i];
             // The current price has no order level and keeps its neutral colour.
-            var tagCol = t.level ? color(t.level.color) : color("--ink");
+            var tagCol = t.level ? labelInk(t.level) : color("--ink");
             g.globalAlpha = t.level ? this.dim(t.level.core, 0.35) : 1;
             if (Math.abs(t.y - t.want) > 1.5) {
                 g.strokeStyle = tagCol;

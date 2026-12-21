@@ -35,6 +35,12 @@ export function mergeSnapshot(live, d, receivedAt) {
     else if (finiteNumber(d.now_ms)) live.offset = held ? Math.max(live.offset, d.now_ms - receivedAt) : d.now_ms - receivedAt;
     if (held && held.book && (!d.book || !finiteNumber(d.book.at_ms) || d.book.at_ms < held.book.at_ms)) d.book = held.book;
     var olderPrint = held && finiteNumber(held.last_tick_ms) && finiteNumber(d.last_tick_ms) && d.last_tick_ms < held.last_tick_ms;
+    if (late && finiteNumber(d.last_tick_ms) && (!finiteNumber(held.last_tick_ms) || d.last_tick_ms > held.last_tick_ms)) {
+        // A slower sample can have read farther along the recorder than the socket.
+        d.state = retainedState(d.now_ms, d.last_tick_ms, d.state);
+        d.truncated = false;
+        return;
+    }
     if (late || olderPrint || (live.stream && live.stream.up() && held && held.last_tick_ms != null && d.last_tick_ms == null)) {
         d.mark_price = held.mark_price;
         d.last_tick_ms = held.last_tick_ms;

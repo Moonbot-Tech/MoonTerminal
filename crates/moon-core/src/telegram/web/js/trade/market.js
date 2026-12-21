@@ -1,7 +1,7 @@
 // What is known of the active tab's market: its trading data and availability.
 //
 // Owns: the market reply and the unavailable flag.
-// Exports: chartMarket and chartUnavailable (read-only), their setters, and chartViewOnly.
+// Exports: chartMarket and chartUnavailable (read-only), their setters, displayCoreName and chartViewOnly.
 // Must not: read the market: the Chart tab does.
 
 import { payloads } from "../core/store.js";
@@ -10,6 +10,12 @@ import { payloads } from "../core/store.js";
 // without the trading routes, "forbidden" for a chat that may only watch, "error" when the
 // first read failed transiently, "rejected" for a failed read without a retry.
 export let chartMarket = null;
+
+/** A numeric core id is a routing key, never a display name. */
+export function displayCoreName(name) {
+    var text = String(name || "").trim();
+    return /^\d+$/.test(text) ? "" : text;
+}
 
 /** Replace what is known of the active tab's market. */
 export function setChartMarket(market) {
