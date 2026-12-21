@@ -129,7 +129,7 @@ button:enabled:active {
 
 .updated.manual::before { background: var(--shell-muted); }
 .updated.manual b { color: var(--shell-muted); }
-.updated.failed, .updated.overdue b, .updated.overdue:not(.refreshing) { color: var(--shell-danger); }
+.updated.failed:not(.manual), .updated.overdue b, .updated.overdue:not(.refreshing) { color: var(--shell-danger); }
 .updated.overdue::before { background: var(--shell-danger); }
 .updated.none::before, .updated.failed::before {
     background: transparent;

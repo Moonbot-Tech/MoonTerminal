@@ -11,7 +11,7 @@
 
 import { clear, el } from "../core/dom.js";
 import { hapticSelection } from "../core/haptics.js";
-import { tr, trf } from "../core/i18n.js";
+import { pluralForm, tr, trf } from "../core/i18n.js";
 import { prefJson, prefRead, prefWrite } from "../core/storage.js";
 import { payloads } from "../core/store.js";
 import { button } from "../ui/button.js";
@@ -21,7 +21,8 @@ import { emptyState } from "../ui/state.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { coinTarget } from "./market-link.js";
 import { reloadPane, restoreScroll, sections } from "./shell.js";
-import { closeStrategyEditor, openStrategyEditor, refreshStrategyEditor, strategyEditorShown } from "./strategy-editor.js";
+import { disable, splitColumns } from "./settings-controls.js";
+import { lockStrategyEditor, closeStrategyEditor, openStrategyEditor, refreshStrategyEditor, strategyEditorShown } from "./strategy-editor.js";
 
 // Most strategies one group edit may name; the host refuses more (dto::MAX_STRATEGY_TARGETS).
 const MAX_EDIT_TARGETS = 100;
@@ -29,9 +30,8 @@ const MAX_EDIT_TARGETS = 100;
 // The selection, or null: `core` is the core id, `ids` the ticked strategy ids in list order.
 let picking = null;
 
-// From this width the editor sits beside the tree. The only place the width lives: the
-// stylesheet keys the two columns on the section's `strategy-split` class this module sets.
-const WIDE = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 720px)") : null;
+let split = false;
+let divider;
 
 // The tab's two columns: the list the poll repaints, and the pane column (its label and the pane
 // the editor owns). The pane is never cleared by a repaint, so a setting being typed keeps its
@@ -39,11 +39,6 @@ const WIDE = typeof window.matchMedia === "function" ? window.matchMedia("(min-w
 let listBox = null;
 let paneCol = null;
 let pane = null;
-
-/** Whether the editor opens beside the tree rather than as a sheet. */
-function wide() {
-    return !!(WIDE && WIDE.matches);
-}
 
 /** The pane with nothing open: where the editor will appear. */
 function paintPaneEmpty() {
@@ -59,41 +54,39 @@ function paintPaneEmpty() {
 function listColumn(host) {
     if (!listBox) {
         listBox = el("div", "strategy-list");
-        // The pane's own label, in the exchange labels' style: both columns' cards start on one
-        // line.
         paneCol = el("aside", "strategy-pane-col");
         paneCol.setAttribute("aria-label", tr("mini_editor_params"));
         paneCol.appendChild(el("h2", "section-label", tr("mini_editor_params")));
         pane = paneCol.appendChild(el("div", "strategy-pane"));
         paintPaneEmpty();
+        // Landscape also reserves Telegram's side insets. Large text needs a wider window.
+        divider = splitColumns(host, "mt_strategy_width", tr("mini_editor_params"), 240, Infinity, 0, 280, 835, function (wide) {
+            split = wide;
+            if (!split && strategyEditorShown()?.pane) closeStrategyEditor();
+        });
     }
-    if (listBox.parentNode !== host || paneCol.parentNode !== host) {
-        clear(host);
-        host.appendChild(listBox);
-        host.appendChild(paneCol);
-    }
-    host.classList.toggle("strategy-split", wide());
+    if (listBox.parentNode !== host) host.replaceChildren(listBox, divider, paneCol);
     return listBox;
 }
 
-/** Whether `id` on `core` is in the editor open beside the tree. */
+/** Whether this row is in the editor open beside the tree. */
 function inPane(core, id) {
     var shown = strategyEditorShown();
-    return !!(shown && shown.pane && shown.core === core.core && shown.ids.indexOf(id) >= 0);
+    return !!(shown?.pane && shown.core === core.core && shown.ids.includes(id));
 }
 
-// Crossing the width: the columns follow, and an editor in a pane that no longer shows closes,
-// keeping its drafts for its selection (a tap opens it again, as a sheet). It does not pop up as
-// a sheet by itself: that would land over whatever tab or sheet is showing. A sheet editor stays
-// a sheet on a widened screen.
-if (WIDE && typeof WIDE.addEventListener === "function") {
-    WIDE.addEventListener("change", function () {
-        var host = sections.strategies;
-        if (host && listBox && listBox.parentNode === host) host.classList.toggle("strategy-split", wide());
-        var shown = strategyEditorShown();
-        if (shown && shown.pane && !wide()) closeStrategyEditor();
-    });
+/** The shared command queue owns native availability between list reads. */
+function commandControl(node, reason) {
+    /** Mirror native changes without enabling a viewer or a pending strategy. */
+    function sync() {
+        node.setAttribute("aria-disabled", String(node.disabled));
+        node.title = node.disabled ? tr(reason || "mini_cmd_sending") : "";
+    }
+    sync();
+    new MutationObserver(sync).observe(node, { attributes: true, attributeFilter: ["disabled"] });
 }
+
+/** A stable key even when the owner renames a core. */
 
 function strategyCoreKey(core) {
     return "id:" + String(core.core);
@@ -141,19 +134,22 @@ function strategyGroupSummary(items) {
             if (list[j].active === true) running += 1;
         }
     }
-    var text = trf("mini_on_of", { on: on, total: total });
-    if (reported) text += " · " + trf("mini_strategies_running", { n: running });
-    return el("span", "sub strategy-sum", text);
+    var summary = el("span", "strategy-sum num");
+    summary.appendChild(el("span", "", trf("mini_on_of", { on, total })));
+    if (reported) summary.appendChild(el("span", "", trf("mini_strategies_running", { n: running })));
+    return summary;
 }
+
+/** A narrow editor stays a sheet even after rotation. */
 
 function openEditor(core, ids) {
     var opts = { onSaved: function () { reloadPane("strategies", true); } };
-    if (wide() && pane) {
+    if (split && pane) {
         opts.pane = pane;
         // Closed in the pane: show where the next one will open, and drop the row's mark.
         opts.onClose = function () {
             paintPaneEmpty();
-            paintStrategies();
+            if (!listBox.querySelector(".error")) paintStrategies();
         };
     }
     openStrategyEditor(core.core, core.core_name, ids, opts);
@@ -224,7 +220,7 @@ function strategyRow(core, strategy, canControl, depth) {
         box.checked = on;
         box.disabled = !canControl || waiting || commandBusy;
         box.setAttribute("aria-label", strategy.name || "");
-        if (waiting) box.title = tr("mini_strategy_pending");
+        commandControl(box, !canControl ? "mini_editor_read_only" : waiting ? "mini_strategy_pending" : "");
         box.addEventListener("change", function () {
             // The box shows what the core confirms: it flips back until the core says so.
             box.checked = on;
@@ -253,7 +249,11 @@ function strategyRow(core, strategy, canControl, depth) {
         name.classList.add("neg");
         name.title = tr("mini_strategy_timed_out");
     }
-    line.appendChild(name);
+    var details = line.appendChild(el("div", "strategy-details"));
+    details.appendChild(name);
+    if (waiting || strategy.pending === "timed_out") {
+        details.appendChild(el("div", waiting ? "strategy-wait" : "strategy-timeout", tr(waiting ? "mini_strategy_pending" : "mini_strategy_timed_out")));
+    }
     if (strategy.kind) line.appendChild(el("span", "strategy-kind", strategy.kind));
     row.appendChild(line);
     // The coins this strategy holds orders or positions on, each opening its market's chart.
@@ -269,7 +269,7 @@ function strategyRow(core, strategy, canControl, depth) {
             coinTarget(coins, ref.coin, ref.market, core.core);
             coinCount += 1;
         }
-        if (coinCount) row.appendChild(coins);
+        if (coinCount) details.appendChild(coins);
     }
     return row;
 }
@@ -314,7 +314,7 @@ function strategyCoreTools(core) {
             }
             openEditor(core, picking.ids);
         });
-        edit.disabled = n === 0;
+        disable(edit, n ? "" : tr("mini_select"));
         line.appendChild(edit);
         line.appendChild(button("cmd text-btn", tr("mini_select_done"), function () {
             picking = null;
@@ -322,13 +322,15 @@ function strategyCoreTools(core) {
         }));
         return line;
     }
+    line.appendChild(el("span", "strategy-trading", tr("mini_strategy_trading")));
     [true, false].forEach(function (turnOn) {
-        var btn = button("cmd group-action strategy-run" + (turnOn ? "" : " cmd-danger"), tr(turnOn ? "mini_start_all" : "mini_stop_all"), function () {
+        var btn = button("cmd group-action strategy-run" + (turnOn ? "" : " cmd-danger"), tr(turnOn ? "mini_strategy_start" : "mini_strategy_stop"), function () {
             if (commandBusy) return;
             var ask = trf(turnOn ? "mini_strategies_start_confirm" : "mini_strategies_stop_confirm", { core: core.core_name || "" });
             runCommand(ask, "/api/core/switch", { core: core.core, switch: "trading", on: turnOn });
         });
         btn.disabled = commandBusy;
+        commandControl(btn);
         line.appendChild(btn);
     });
     line.appendChild(button("cmd text-btn group-action", tr("mini_select"), function () {
@@ -471,6 +473,7 @@ function strategyCoreBody(core, canControl) {
 /** Rebuild the grouped list, keeping the open editor and scroll position. */
 function paintStrategies() {
     var y = window.pageYOffset || 0;
+    var top = listBox?.scrollTop || 0;
     // The list column only: the editor's pane beside it is left as it is.
     var host = listColumn(sections.strategies);
     clear(host);
@@ -484,10 +487,19 @@ function paintStrategies() {
     if (data.can_control) prunePicking(withRows);
     else picking = null;
     if (!withRows.length) {
-        host.appendChild(emptyState(tr("mini_empty_strategies")));
+        host.appendChild(emptyState(tr("mini_empty_strategies"), {
+            label: tr("mini_refresh"), run: () => reloadPane("strategies", false)
+        }));
         restoreScroll(y);
         return;
     }
+    var rows = withRows.flatMap(strategiesOf);
+    var summary = el("div", "pane-summary strategy-summary", trf("mini_coin_cores_n", { n: withRows.length })
+        + " · " + trf("mini_editor_group_" + pluralForm(rows.length), { n: rows.length }));
+    if (rows.some(s => typeof s.active === "boolean")) {
+        summary.appendChild(el("div", "", trf("mini_strategies_running", { n: rows.filter(s => s.active).length })));
+    }
+    host.appendChild(summary);
     // A core carries dozens of strategies, so its group starts folded.
     ensureCollapse("strategies", withRows, strategyCoreKey);
     var sectionsOf = groupBy(withRows, function (core) { return String(core.exchange || ""); });
@@ -503,10 +515,23 @@ function paintStrategies() {
             paintStrategies,
             strategyCoreKey,
             strategyCoreLabel,
-            "name grow core-name core-full",
+            "name grow core-name",
             strategyGroupSummary
         );
     }
+    // A sticky heading cannot outlive its own core. Selection controls remain local to it.
+    for (var head of host.querySelectorAll(".group-head")) {
+        var card = head.parentElement;
+        var sticky = el("div", "strategy-sticky");
+        card.prepend(sticky);
+        sticky.appendChild(head);
+        if (card.querySelector(".strategy-edit-picked")) {
+            var banner = sticky.appendChild(el("div", "strategy-banner",
+                trf("mini_strategy_select", { core: head.querySelector(".name").textContent })));
+            banner.appendChild(el("span", "", tr("mini_strategy_local")));
+        }
+    }
+    host.scrollTop = top;
     restoreScroll(y);
 }
 
@@ -526,5 +551,6 @@ export const STRATEGIES_TAB = {
     pane: function () {
         return sections.strategies ? listColumn(sections.strategies) : null;
     },
+    denied: lockStrategyEditor,
     path: "/api/strategies"
 };

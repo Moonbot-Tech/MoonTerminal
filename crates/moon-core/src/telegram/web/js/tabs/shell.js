@@ -5,10 +5,10 @@
 // Exports: defineTab, onTabChange, onPageVisibility, addBackStop, selectTab, reloadPane,
 //   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, syncStale,
 //   syncBackButton, the nav order (NAV_ORDER, navTabOf) and, read-only, main, sections,
-//   dealsSegment and sessionOk.
+//   dealsSegment, settingsOrigin and sessionOk.
 // Must not: import a tab: tabs register with it (app.js wires them).
 
-import { POLL_MS, api, cancelPending, clearPoll, setPoll, transientFailure } from "../core/api.js";
+import { POLL_MS, api, cancelPending, clearPoll, failure, setPoll, transientFailure } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
 import { hapticImpact, hapticSelection } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
@@ -40,6 +40,11 @@ const TAB_KEYS = {
 
 const more = document.getElementById("app-more");
 let settingsSource = "report";
+
+/** Fallback Back uses the exact Deals segment while its label names the visible tab. */
+export function settingsOrigin() {
+    return { tab: settingsSource, label: tr(TAB_KEYS[navTabOf(settingsSource)]) };
+}
 const stale = {};
 
 const startup = document.getElementById("startup");
@@ -73,6 +78,8 @@ export function restoreScroll(y) {
  * - `load()` replaces the read for a tab that polls its own data;
  * - `holdReads()` true keeps a read from replacing local edits;
  * - `pane()` is the node loading and errors replace, when not the whole section;
+ * - `loading()` and `failed(res)` keep local settings accessible without remote data.
+ *   `valid(data)` checks the payload before dating it. A truthy `denied(res)` retains a locked sheet;
  * - `clock()` optionally supplies [key, caption] for subviews. Mark the tab's summary with
  *   .pane-summary for the landscape rail. The shell owns age, More, Retry and stale feedback;
  * - `missing()` paints a host without the route (a 404 before any good read);
@@ -181,7 +188,8 @@ function loadTab(name, token, silent) {
     clearPoll();
     if (!silent) {
         syncStale(name, null);
-        showLoading(paneBody(name));
+        if (spec.loading) spec.loading();
+        else showLoading(paneBody(name));
     }
     readState(true);
     var ticket = {};
@@ -192,6 +200,7 @@ function loadTab(name, token, silent) {
             if (name === current) setSpinning(false);
         }
         if (res.cancelled || token !== loadToken || name !== current) return;
+        if (res.ok && spec.valid && !spec.valid(res.data)) res = failure(res.status, null, spec.path);
         if (holdsReads(spec) && res.status !== 401 && res.status !== 403) {
             readState(false);
             if (!res.ok && res.retry) syncStale(name, res);
@@ -216,15 +225,16 @@ function loadTab(name, token, silent) {
             }
             forgetRead(name);
             if (res.status === 401 || res.status === 403) {
-                if (!document.querySelector("#sheet .chart-more-grid")) closeSheet();
-                if (spec.denied) spec.denied();
+                var locked = spec.denied?.(res);
+                if (!locked && !document.querySelector("#sheet .chart-more-grid")) closeSheet();
             }
             syncStale(name, null);
             if (spec.dropped) spec.dropped();
             // A live feed outlives a busy channel or a dropped connection: the busy note stays
             // up, unrebuilt so a tap on Retry is not lost, and the 2 s timer keeps asking.
             var keepFeed = !!spec.liveFeed && transientFailure(res);
-            showError(paneBody(name), res, keepFeed);
+            if (spec.failed) spec.failed(res);
+            else showError(paneBody(name), res, keepFeed);
             syncBackButton();
             if (keepFeed) schedulePoll(name, token);
             return;
@@ -357,7 +367,7 @@ export function bindChrome(settingsNavigate) {
     more.addEventListener("click", function () {
         openMore(function () {
             selectTab("settings");
-            settingsNavigate(null);
+            settingsNavigate(null, true);
         });
     });
     var nodes = nav.querySelectorAll("button[data-tab]");

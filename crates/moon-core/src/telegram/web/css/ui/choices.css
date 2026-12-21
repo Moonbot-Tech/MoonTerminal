@@ -1,59 +1,31 @@
-/* Choice rows: the scale and mode menus, Settings → Chart.
-   Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
-   so a rule moves to another sheet only if no earlier rule it could meet changes order. */
-
-/* Choice rows: the scale and mode menus, Settings → Chart. */
+/* Segmented choices shared by the scale, chart preferences and notification scope. */
 .settings-choices {
     display: grid;
-    gap: var(--sp-1);
-    margin-bottom: var(--sp-2-5);
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    border: 1px solid var(--shell-line);
+    border-radius: var(--sp-2-5);
+    overflow: hidden;
 }
-
-.settings-sub {
-    margin-top: var(--sp-2-5);
-}
-
-/* Inside a settings card a group's title and its choices keep the card's inset, as its rows do;
-   without it they ran into the card's edge. */
-.settings-card > .settings-sub,
-.settings-card > .settings-choices {
-    padding-left: var(--sp-4);
-    padding-right: var(--sp-4);
-}
-
-/* Short choices (the grid's brightness, the tape's window) sit side by side. */
-.settings-choices.short {
-    grid-template-columns: repeat(auto-fit, minmax(calc(72 * var(--px)), 1fr));
-}
-
-/* Four scale modes form complete rows even when only three short labels would fit. */
-[data-settings-scale] .settings-choices.short {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@media (min-width: 540px) {
-    [data-settings-scale] .settings-choices.short {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-}
-
-.settings-choices.short .settings-choice {
-    justify-items: center;
-    text-align: center;
-}
-
 .settings-choice {
-    display: grid;
-    gap: var(--sp-0-5);
-    width: 100%;
     min-height: var(--tap);
-    padding: var(--sp-1-5) var(--sp-2-5);
-    border: 1px solid var(--line);
-    border-radius: var(--sp-2);
-    text-align: left;
+    min-width: var(--tap);
+    padding: var(--sp-1) var(--sp-0-5);
+    box-shadow: -1px 0 var(--shell-line);
 }
-
 .settings-choice.on {
-    border-color: var(--accent);
-    background: var(--tint);
+    background-color: var(--shell-button);
+    color: var(--shell-inverse);
+    font-weight: 600;
+}
+.settings-choice:focus-visible { outline: solid var(--sp-0-5) currentColor; outline-offset: calc(-1 * var(--sp-1)); }
+@container (max-width: 22em) {
+    .settings-choices.short { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
+    .settings-choice:nth-child(n+3) { border-top: 1px solid var(--shell-line); }
+}
+@container (max-width: 25em) {
+    [data-settings-chart] .settings-choices:has(:nth-child(3)) {
+        grid-template-columns: 1fr 1fr;
+        grid-auto-flow: row;
+    }
 }

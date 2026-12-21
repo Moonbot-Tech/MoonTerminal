@@ -582,8 +582,8 @@ async function assertSettingsDefault(page) {
             note: !!document.querySelector("[data-settings-note]"),
             hint: !!document.querySelector("[data-settings-hint]"),
             switches: document.querySelectorAll('[data-settings-card] [role="switch"][aria-label]').length,
-            disabledFields: document.querySelectorAll('[data-settings-card="trades"] input:disabled[placeholder]').length,
-            chips: document.querySelectorAll(".settings-chips .chip").length,
+            disabledFields: document.querySelectorAll('[data-settings-card="trades"] textarea:disabled[placeholder]').length,
+            chips: document.querySelectorAll(".settings-chips .settings-choice").length,
             trades: pressed('[data-settings-card="trades"] [data-settings="card-on"]'),
             down: pressed('[data-settings-card="down"] [data-settings="card-on"]'),
             all: pressed('[data-settings="scope-all"]'),
@@ -591,7 +591,7 @@ async function assertSettingsDefault(page) {
             saveDisabled: save ? save.disabled : null,
         };
     });
-    if (state.cards !== 2 || state.switches !== 2 || state.disabledFields !== 3 || !state.note || !state.hint || state.chips !== 1
+    if (state.cards !== 2 || state.switches !== 2 || state.disabledFields !== 3 || !state.note || !state.hint || state.chips !== 2
         || state.trades !== "false" || state.down !== "false"
         || state.all !== "true"
         || !state.minutes || state.minutes.value !== "5" || !state.minutes.disabled
@@ -3232,13 +3232,16 @@ async function shellOutcomes(page) {
         if (last() !== t.mini_cmd_unknown_core) throw new Error(last());
         reportRead("cores", { cores: [{ id: 8 }] });
         if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("fresh core did not settle unknown");
-        commandResult("/api/strategy/toggle", { core: 8, id: "77", on: true }, failure(0), target);
+        const toggle = { action: t.mini_strategy_toggle, target: "UNIT_01 · CORE_A", alwaysLabel: true };
+        const expected = t.mini_cmd_late.replace("{action}", toggle.action).replace("{target}", toggle.target)
+            .replace("{result}", t.mini_strategy_unknown);
+        commandResult("/api/strategy/toggle", { core: 8, id: "77", on: true }, failure(0), toggle);
         reportRead("cores", { cores: [{ id: 8 }] });
         const strategy = (core, id) => ({ core, folders: [{ strategies: [{ id }] }] });
         reportRead("strategies", { cores: [strategy(8, "76"), strategy(9, "77")] });
-        if (last() !== t.mini_cmd_unknown_core) throw new Error("unrelated read cleared a strategy result");
+        if (last() !== expected) throw new Error("unrelated read cleared a strategy result");
         reportRead("strategies", { cores: [strategy(8, "77")] });
-        if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("matching strategy did not settle unknown");
+        if (stack.textContent.includes(t.mini_strategy_unknown)) throw new Error("matching strategy did not settle unknown");
         commandResult("/api/core/switch", body, success, target);
     }, ASSET_BASE);
     await page.clock.fastForward(11000);
@@ -3772,7 +3775,13 @@ async function shellContrast(p) {
     await nav(p, "settings");
     await p.waitForSelector(".settings-category");
     await shellShot(p, "contrast-settings");
-    await measure(["#app-more.active"]);
+    await measure(["#app-more.active", ".settings-category-title", ".settings-choice.on .settings-label"]);
+    await p.click('[data-settings-category="notifications"]');
+    await p.click('[data-settings-card="trades"] [role=switch]');
+    await measure([".settings-chips .on", ".settings-save"]);
+    await nav(p, "strategies");
+    await openFirstGroup(p, "strategies");
+    await measure([".strategy-run", ".strategy-run.cmd-danger", ".strategy-tools .text-btn", ".strategy-open"]);
     await nav(p, "deals");
     await p.click('[data-seg="orders"]');
     await openFirstGroup(p, "orders");
@@ -3786,7 +3795,95 @@ async function shellContrast(p) {
     if (failed.length) throw new Error("Below 4.5:1 " + JSON.stringify(failed));
 }
 
+/** Capture both tabs using the real navigation and controls, including narrow pane layouts. */
+async function preferenceFrames(p, t) {
+    const { width, height } = p.viewportSize();
+    const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
+    /** Check visible targets inside each independent scroll container, including offscreen rows. */
+    async function frame(name) {
+        await settle(p);
+        const issues = await p.evaluate(width => {
+            const bad = [];
+            if (innerWidth !== width || document.documentElement.scrollWidth > width) bad.push("viewport");
+            for (const host of document.querySelectorAll('section[data-tab="settings"], section[data-tab="strategies"], .strategy-sheet')) {
+                if (!host.getClientRects().length) continue;
+                for (const el of host.querySelectorAll('input, textarea, select, button, [role=separator]')) {
+                    if (!el.getClientRects().length) continue;
+                    const box = el.getBoundingClientRect();
+                    if (box.width < 43.99 || box.height < 43.99 || box.right > width + 1 || box.left < -1 ||
+                        (el.matches("button, textarea") && el.scrollWidth > el.clientWidth + 1)) {
+                        bad.push([el.className, box.width, box.height, box.right, el.scrollWidth]);
+                    }
+                }
+            }
+            return bad;
+        }, width);
+        await p.screenshot({ path: path.join(SHOTS_OUT, name + "-" + width + "x" + height + "-" + theme + ".png") });
+        if (issues.length) throw new Error(name + " targets: " + JSON.stringify(issues.slice(0, 5)));
+    }
+    await nav(p, "settings");
+    await frame("preferences-root");
+    await p.click("#app-more");
+    if (await p.isVisible('[data-shortcut="settings"]')) throw new Error("recursive settings shortcut");
+    await frame("preferences-more");
+    await p.keyboard.press("Escape");
+    for (const id of ["detects", "chart", "notifications"]) {
+        await p.click('[data-settings-category="' + id + '"]');
+        await frame("preferences-" + id);
+        if (id === "notifications") break;
+        if (id === "chart") {
+            await p.locator('[data-settings="chart-span:600000"]').scrollIntoViewIfNeeded();
+            await frame("preferences-chart-end");
+        }
+        if (!await p.isVisible(".settings-menu")) await p.evaluate(() => window.previewBack());
+    }
+    await p.click('[data-settings-card="trades"] [role=switch]');
+    await p.click('[data-settings="scope-only"]');
+    await p.click('[data-settings-core="1"]');
+    await p.fill("[data-settings-search]", "Beta");
+    await frame("preferences-filtered");
+    await p.fill('[data-settings="min-volume"]', "0." + "0".repeat(49) + "1");
+    await frame("preferences-long");
+    await p.fill('[data-settings="profit"]', "-1");
+    await frame("preferences-invalid");
+    await nav(p, "strategies");
+    await openFirstGroup(p, "strategies");
+    await frame("tree-open");
+    await p.locator(".strategy-open").first().click();
+    await p.waitForSelector(".strategy-form");
+    await p.fill('[aria-label="OrderSize"]', "75");
+    await frame("editor-draft");
+    await p.fill(".strategy-editor-search", "size");
+    await frame("editor-search");
+    const note = await p.locator(".strategy-sec-note").first().textContent();
+    if (!note.includes(t.mini_editor_found.replace("{n}", "1").replace("{total}", "5"))) throw new Error(note);
+    await p.fill(".strategy-editor-search", "xyz");
+    await frame("editor-no-match");
+    await p.click(".strategy-editor-tools .settings-search button");
+    await p.click(".sheet-head .sheet-close");
+    await p.click(".strategy-tools .text-btn");
+    await p.locator(".strategy-pick").first().check();
+    await frame("tree-selecting");
+    await p.locator(".strategy-folder .strategy-pick").first().check();
+    await p.click(".strategy-edit-picked");
+    await p.waitForSelector(".strategy-form");
+    await frame("editor-group");
+    await p.click(".strategy-field-empty");
+    await frame("editor-empty");
+    const empty = await p.locator(".strategy-field-pair small").textContent();
+    if (!empty.includes("3") || await p.locator('[aria-label="StrategyName"]').count()) throw new Error("unsafe group editor");
+    await p.click(".sheet-head .sheet-close");
+    const grip = p.locator("section[data-tab=strategies] .settings-divider");
+    if (await grip.isVisible()) {
+        await grip.press("End");
+        await frame("tree-wide");
+        await grip.press("Home");
+        await frame("tree-narrow");
+    }
+}
+
 const SCREENS = [
+    { name: "preference-frames", run: preferenceFrames },
     { name: "shell-contrast", run: shellContrast },
     { name: "shell-rail", run: shellRail },
     { name: "shell-intent", api: () => coinApi(coinFeed()), run: shellIntent },
@@ -4376,7 +4473,7 @@ const SCREENS = [
         if (!state.inPane || state.sheet || state.current !== 1 || state.pane === "none") {
             throw new Error(`the editor must open beside the tree: ${JSON.stringify(state)}`);
         }
-        const input = p.locator('.strategy-pane .strategy-field-value input:not([type="checkbox"])').first();
+        const input = p.locator('.strategy-pane .strategy-field-value textarea').first();
         await input.click();
         await input.fill("31");
         // Repaint the list column while typing (the poll does the same on new data; a script
@@ -4565,8 +4662,8 @@ const SCREENS = [
     }, run: async (p, t) => {
         await openNotifications(p);
         await p.fill('[data-settings="profit"]', "5");
-        const hint = await p.innerText("[data-settings-hint]");
-        if (hint !== t.mini_settings_err_cores || !await p.isDisabled("[data-settings-save]")) {
+        const hint = await p.innerText(".settings-core-error");
+        if (hint !== t.mini_settings_missing || !await p.isDisabled("[data-settings-save]")) {
             throw new Error("unavailable cores allowed: " + hint);
         }
         await p.click('[data-settings-core="1"]');
@@ -4593,7 +4690,7 @@ const SCREENS = [
             const status = await p.textContent("[data-settings-status]");
             if (await p.isDisabled('[data-settings="profit"]') || await p.locator(".settings-spin").count()
                 || await p.isDisabled("[data-settings-save]") === fail
-                || status !== (fail ? SETTINGS_SAVE_ERROR : t.mini_settings_saved)) {
+                || status !== (fail ? t.mini_settings_err_save : t.mini_settings_saved)) {
                 throw new Error("save did not settle on return: " + status);
             }
         },
@@ -4608,6 +4705,204 @@ const SCREENS = [
         const value = await p.inputValue('[data-settings="profit"]');
         await p.fill('[data-settings="loss"]', "1");
         if (value !== "0.0000001" || await p.isDisabled("[data-settings-save]")) throw new Error("invalid adopted threshold " + value);
+    } },
+    // Both endpoints can act before a 504. Do not retry a write to discover its result.
+    { name: "notify-timeout", api: () => {
+        let saved = fixture("notify");
+        return {
+            "/api/notify": () => ({ body: saved, delay: saved.revision ? 800 : 0 }),
+            "/api/notify/save": raw => {
+                saved = { ...saved, revision: saved.revision + 1, settings: JSON.parse(raw).settings };
+                return { status: 504 };
+            },
+            "/api/strategy/toggle": () => ({ status: 504 }),
+        };
+    }, run: async (p, t) => {
+        const writes = [];
+        p.on("request", req => {
+            const route = new URL(req.url()).pathname;
+            if (route === "/api/strategy/toggle" || route === "/api/notify/save") writes.push(route);
+        });
+        await nav(p, "strategies");
+        await openFirstGroup(p, "strategies");
+        const fresh = p.waitForResponse("**/api/strategies");
+        await p.locator(".strategy-check").first().click();
+        await fresh;
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        await p.click("[data-settings-save]");
+        await p.waitForSelector(".settings-status button");
+        if (!(await p.innerText(".settings-status")).includes(t.mini_settings_unconfirmed)) throw new Error("lost receipt");
+        await p.fill('[data-settings="loss"]', "4");
+        await p.click(".settings-status button");
+        if (!await p.isDisabled("[data-settings-save]")) throw new Error("Save during verification");
+        await p.fill('[data-settings="profit"]', "2");
+        await p.waitForSelector(".settings-status.saved");
+        if (await p.inputValue('[data-settings="loss"]') !== "4" || await p.inputValue('[data-settings="profit"]') !== "2" ||
+            await p.isDisabled("[data-settings-save]") || await p.innerText(".settings-status") !== t.mini_settings_verified ||
+            writes.join() !== "/api/strategy/toggle,/api/notify/save") throw new Error("unexpected writes " + writes);
+    } },
+    { name: "strategy-editor-denied", run: async (p, t) => {
+        await openStrategyEditor(p);
+        await p.fill('[aria-label="OrderSize"]', "99");
+        await p.route("**/api/strategies", route => route.fulfill({ status: 403, json: {} }));
+        await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+        await p.waitForSelector(".strategy-editor-msg.neg");
+        if (await p.innerText(".strategy-editor-msg") !== t.mini_shell_denied ||
+            !await p.isDisabled('[aria-label="OrderSize"]') || !await p.isDisabled(".strategy-editor-save"))
+            throw new Error("access loss must lock an open editor");
+    } },
+    // The pending value is the host's echo. It cannot confirm acceptance by the core.
+    ...["applied", "reverted", "lost"].map(result => ({
+        name: "editor-" + result,
+        api: () => {
+            let reads = 0;
+            let sent = false;
+            return {
+                "/api/strategy/edit": () => {
+                    sent = true;
+                    return result === "lost" ? { status: 504 } : { body: EDIT_OK };
+                },
+                "/api/strategy/params": raw => {
+                    const body = strategyParamsReply(raw);
+                    if (sent) {
+                        body.targets[0].pending = result !== "lost" && reads++ === 0;
+                        if (result !== "reverted" || body.targets[0].pending)
+                            body.sections[0].fields.find(f => f.name === "OrderSize").value = "71";
+                    }
+                    return { body };
+                },
+            };
+        },
+        run: async (p, t) => {
+            await openStrategyEditor(p);
+            await p.fill('[aria-label="OrderSize"]', "71");
+            await p.click(".strategy-editor-save");
+            if (result !== "lost") {
+                await p.waitForFunction(text => document.querySelector(".sheet-head .sub").textContent.includes(text), t.mini_strategy_pending);
+                if (await p.innerText(".strategy-editor-msg") !== t.mini_editor_sent) throw new Error("pending echo confirmed an edit");
+            }
+            const text = { applied: t.mini_editor_applied, reverted: t.mini_editor_unconfirmed, lost: t.mini_editor_delivered }[result];
+            await p.waitForFunction(text => document.querySelector(".strategy-editor-msg").textContent === text, text);
+            if (!await p.isDisabled(".strategy-editor-save")) throw new Error("matching or accepted draft still submittable");
+        },
+    })),
+    { name: "strategy-editor-partial", api: () => {
+        let sent = false;
+        return {
+            "/api/strategy/edit": () => { sent = true; return { body: EDIT_OK }; },
+            "/api/strategy/params": raw => {
+                const body = strategyParamsReply(raw);
+                if (sent) body.sections[0].fields.find(f => f.name === "OrderSize").values = ["31", "25"];
+                return { body };
+            },
+        };
+    }, run: async (p, t) => {
+        await selectFirstFolder(p);
+        await p.click(".strategy-edit-picked");
+        await p.fill('[aria-label="OrderSize"]', "31");
+        if (await p.locator('[aria-label="StrategyName"]').count()) throw new Error("group can rename");
+        await submitStrategyEdit(p);
+        await p.waitForSelector(".strategy-editor-msg.warn");
+        const names = await p.locator(".strategy-row.picked .strategy-open").allTextContents();
+        const expected = t.mini_editor_partial.replace("{n}", "1").replace("{m}", "2").replace("{name}", names[1].replace("●", ""));
+        if (await p.innerText(".strategy-editor-msg") !== expected) throw new Error("wrong partial result: " + expected);
+    } },
+    // A verification read can fail, disagree, or match the older baseline. Only a match with
+    // the submitted draft can advance the revision used by the next write.
+    ...["failed", "other", "old"].map(outcome => ({
+        name: "notify-check-" + outcome,
+        api: () => {
+            let lost = false;
+            const data = fixture("notify");
+            return {
+                "/api/notify": () => {
+                    if (!lost) return { body: data };
+                    if (outcome === "failed") return { status: 500 };
+                    if (outcome === "other") return { body: { ...notifyTradesOn(), revision: 3 } };
+                    return { body: data };
+                },
+                "/api/notify/save": () => { lost = true; return { status: 504 }; },
+            };
+        },
+        run: async (p, t) => {
+            await openNotifications(p);
+            await p.click('[data-settings-card="trades"] [role=switch]');
+            await p.click("[data-settings-save]");
+            await p.click(".settings-status button");
+            const message = { failed: t.mini_settings_check_failed, other: t.mini_settings_other, old: t.mini_settings_not_saved }[outcome];
+            await p.waitForFunction(text => document.querySelector(".settings-status").textContent.startsWith(text), message);
+            if (await p.isVisible(".settings-status button") !== (outcome === "failed")) throw new Error("incorrect check action");
+            const request = p.waitForRequest("**/api/notify/save");
+            await p.click("[data-settings-save]");
+            const retry = (await request).postDataJSON();
+            if (retry.revision !== 0 || !retry.settings.trades.on) throw new Error("overwrote a draft or advanced its revision");
+            await p.waitForSelector(".settings-status button");
+        },
+    })),
+    { name: "notify-denied", api: { "/api/notify": () => ({ status: 403 }) }, run: async (p, t) => {
+        await nav(p, "settings");
+        await p.waitForSelector(".settings-category-error");
+        if (!(await p.innerText(".settings-category-error")).includes(t.mini_shell_denied) ||
+            await p.isVisible(".settings-category-error .retry") || await p.isVisible("[data-settings-save]") ||
+            !await p.isVisible('[data-settings-category="chart"]')) throw new Error("denied notifications exposed stale data or hid local settings");
+    } },
+    { name: "notify-gone", api: () => {
+        const saved = notifyTradesOn();
+        return {
+            "/api/notify": saved,
+            "/api/notify/save": { ...saved, cores: saved.cores.slice(2), fault: "cores", error: "internal" },
+        };
+    }, run: async (p) => {
+        await openNotifications(p);
+        await p.fill('[data-settings="profit"]', "99");
+        await p.click("[data-settings-save]");
+        await p.waitForSelector(".settings-core-error");
+        if (!await p.isDisabled("[data-settings-save]") || await p.textContent(".settings-status") ||
+            await p.inputValue('[data-settings="profit"]') !== "99" || await p.locator("[data-settings-core]").count() !== 1)
+            throw new Error("refusal must keep draft and remove missing cores");
+    } },
+    // A malformed first reply cannot date Settings or take away local preferences.
+    { name: "notify-unreadable", api: { "/api/notify": { settings: {} } }, run: async (p, t) => {
+        await nav(p, "settings");
+        await p.waitForSelector("#app-updated.manual.failed");
+        if (await p.innerText("#app-updated") !== t.mini_age_failed ||
+            !await p.isVisible(".settings-category-error .retry") || !await p.isVisible('[data-settings-category="chart"]')) {
+            throw new Error("failed read must leave Retry in Notifications and local settings available");
+        }
+        await checkManualClock(p);
+    } },
+    { name: "notify-revert", api: { "/api/notify": () => ({ body: notifyTradesOn() }) }, run: async (p) => {
+        await openNotifications(p);
+        const toggle = kind => p.click('[data-settings-card="' + kind + '"] [role=switch]');
+        await p.fill('[data-settings="profit"]', "-1");
+        await p.fill('[data-settings="loss"]', "4");
+        await toggle("trades");
+        await toggle("down");
+        await p.fill('[data-settings="minutes"]', "1441");
+        await toggle("down");
+        if (await p.inputValue('[data-settings="profit"]') !== "5" ||
+            await p.inputValue('[data-settings="loss"]') !== "4" ||
+            await p.inputValue('[data-settings="minutes"]') !== "5" ||
+            await p.locator(".settings-reverted").count() !== 2 || await p.isDisabled("[data-settings-save]")) {
+            throw new Error("muting must restore only bad fields from the saved snapshot");
+        }
+        await p.evaluate(async base => {
+            const { paintUpdated } = await import(base + "/js/ui/updated.js");
+            const now = Date.now;
+            Date.now = () => now() + 120000;
+            try { paintUpdated(); } finally { Date.now = now; }
+        }, ASSET_BASE);
+        await checkManualClock(p);
+    } },
+    { name: "notify-empty-selection", api: { "/api/notify": () => ({ body: notifyTradesOn() }) }, run: async p => {
+        await openNotifications(p);
+        await p.click('[data-settings-core="1"]');
+        await p.click('[data-settings-core="2"]');
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        if (await p.getAttribute('[data-settings="scope-all"]', "aria-pressed") !== "false" ||
+            !await p.isVisible(".settings-core-error") || !await p.isDisabled("[data-settings-save]") ||
+            await p.isDisabled('[data-settings-core="1"]')) throw new Error("empty selection must remain explicit and repairable");
     } },
     { name: "settings-default", run: async (p) => {
         await openNotifications(p);
@@ -4635,7 +4930,7 @@ const SCREENS = [
     } },
     { name: "settings-save-error", api: {
         "/api/notify/save": () => ({ body: Object.assign({}, fixture("notify"), { error: SETTINGS_SAVE_ERROR }) }),
-    }, run: async (p) => {
+    }, run: async (p, t) => {
         await openNotifications(p);
         await p.waitForSelector('[data-settings-card="trades"] [data-settings="card-on"]');
         await p.click('[data-settings-card="trades"] [data-settings="card-on"]');
@@ -4644,7 +4939,7 @@ const SCREENS = [
         await p.waitForFunction((wanted) => {
             const node = document.querySelector("[data-settings-status]");
             return node && !node.hidden && node.textContent === wanted;
-        }, SETTINGS_SAVE_ERROR);
+        }, t.mini_settings_err_save);
         const pressed = await p.getAttribute('[data-settings-card="trades"] [data-settings="card-on"]', "aria-checked");
         if (pressed !== "true") throw new Error("a refused save must keep the draft switch on");
         if (await p.locator("[data-settings-save]").isDisabled()) {
@@ -4846,25 +5141,43 @@ async function checkGroupLayout(page, tab) {
             }
         } else {
             const summary = head.querySelector(".strategy-sum");
-            if (summary.getBoundingClientRect().top < box.bottom || !summary.textContent.includes(" · ")) {
-                throw new Error("strategy counts must share a caption below the name");
+            if (summary.children.length !== 2 || summary.scrollWidth > summary.clientWidth + 1 ||
+                (summary.getBoundingClientRect().left < box.right - 1 && summary.getBoundingClientRect().top < box.bottom - 1)) {
+                throw new Error("strategy counters must fit beside or below the full name");
             }
         }
         const actions = root.querySelectorAll(".mass-pair button, .strategy-tools button");
         if (actions.length !== (tab === "cores" ? 4 : 3)) throw new Error("missing group actions");
         for (const action of actions) {
-            if (action.getBoundingClientRect().height < 44 || parseFloat(getComputedStyle(action).borderTopWidth)) {
-                throw new Error(`${action.textContent} must be borderless and at least 44px tall`);
+            if (action.getBoundingClientRect().height < 44 || action.getBoundingClientRect().width < 44 ||
+                (tab === "cores" && parseFloat(getComputedStyle(action).borderTopWidth))) {
+                throw new Error(`${action.textContent} has the wrong target size or core action border`);
             }
         }
     }, tab);
+}
+
+/** The manual clock must stay neutral, including its dot and its elapsed number. */
+async function checkManualClock(p) {
+    const wrong = await p.evaluate(() => {
+        const clock = document.querySelector("#app-updated");
+        const probe = document.createElement("span");
+        probe.style.color = "var(--shell-muted)";
+        clock.append(probe);
+        const grey = getComputedStyle(probe).color;
+        probe.remove();
+        return getComputedStyle(clock).color !== grey ||
+            (clock.querySelector("b") && (getComputedStyle(clock.querySelector("b")).color !== grey ||
+                getComputedStyle(clock, "::before").backgroundColor !== grey));
+    });
+    if (wrong) throw new Error("manual Settings clock changed colour");
 }
 
 /** Capture the actual write so an unchanged section count cannot hide a destructive payload. */
 async function submitStrategyEdit(page) {
     const sent = page.waitForRequest("**/api/strategy/edit");
     await page.click(".strategy-editor-save");
-    await page.waitForSelector(".strategy-editor-msg.pos");
+    await page.waitForSelector(".strategy-editor-msg.info");
     return (await sent).postDataJSON();
 }
 
@@ -4877,27 +5190,19 @@ function checkSectionCountText(actual, total, texts, n) {
     }
 }
 
-/** A phone field fills the line below its label, while the tablet keeps both cells side by side. */
+/** Regular fields share a row. Long values can use the entire width without clipping. */
 async function checkEditorLayout(page) {
-    await page.evaluate((tap) => {
-        const field = document.querySelector('.strategy-field-input[aria-label="OrderSize"]');
-        const row = field.closest("tr");
-        const name = row.querySelector(".strategy-field-name");
-        const label = name.getBoundingClientRect();
-        const input = field.getBoundingClientRect();
-        if (window.innerWidth < 720) {
-            for (const control of document.querySelectorAll(".strategy-field-input")) {
-                const height = control.getBoundingClientRect().height;
-                if (height < tap) throw new Error(`phone ${control.tagName} target is only ${height}px`);
-            }
-            if (input.top < label.bottom || input.width < row.clientWidth * 0.85 ||
-                getComputedStyle(name).fontFamily !== getComputedStyle(document.body).fontFamily) {
-                throw new Error("phone field must fill the row below a UI-font label");
-            }
-        } else if (input.left < label.right || input.top >= label.bottom) {
-            throw new Error("tablet must keep the two editor columns");
+    await page.evaluate(() => {
+        for (const control of document.querySelectorAll(".strategy-field-input")) {
+            const row = control.closest("tr");
+            const label = row.querySelector(".strategy-field-name").getBoundingClientRect();
+            const input = control.getBoundingClientRect();
+            if (input.height < 44 || input.width < 44 || input.right > window.innerWidth + 1 ||
+                (input.left < label.right && input.top < label.bottom)) throw new Error("strategy field clipped: " + control.getAttribute("aria-label"));
+            if (control.getAttribute("aria-label") === "OrderSize" && input.top >= label.bottom)
+                throw new Error("regular value must share its label row");
         }
-    }, sz(page, 44));
+    });
 }
 
 /** Open the Strategies tab's first core and the editor of its first strategy. */
@@ -4951,7 +5256,9 @@ async function interactions(browser, html, texts) {
         const node = document.getElementById("cmd-status");
         return node && !node.hidden ? node.textContent : null;
     });
-    expect(line === texts.mini_cmd_failed, `400 reply shows ${JSON.stringify(line)}, expected ${JSON.stringify(texts.mini_cmd_failed)}`);
+    const labelled = texts.mini_cmd_late.replace("{action}", texts.mini_strategy_toggle)
+        .replace("{target}", target.name + " · " + core.core_name).replace("{result}", texts.mini_cmd_failed);
+    expect(line === labelled, "400 reply lost the action, target or failure: " + line);
     reject = false;
 
     // The editor saves only the changed setting, with the revision it read; a typo blocks Save.
@@ -5019,7 +5326,7 @@ async function interactions(browser, html, texts) {
     await page.fill('[data-settings="min-volume"]', "");
     await page.fill('[data-settings="profit"]', "0");
     // Losing the search-independent scope or turning an empty explicit scope into All must fail.
-    await page.click('[data-settings="scope-all"]');
+    await page.click('[data-settings="scope-only"]');
     expect(await page.locator("[data-settings-save]").isDisabled(), "an empty explicit core scope must not save as All");
     await page.fill("[data-settings-search]", "Beta");
     await page.click('[data-settings-core="2"]');

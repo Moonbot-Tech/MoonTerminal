@@ -4,6 +4,7 @@
 import { commandUnresolved } from "../core/api.js";
 import { clockAt } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
+import { current } from "../core/nav.js";
 import { payloads } from "../core/store.js";
 import { showCmdLine } from "../ui/cmd-line.js";
 import { sheetToken } from "../ui/sheet.js";
@@ -28,7 +29,17 @@ export function commandTarget(path, body, order) {
     else if (body.switch) {
         var setting = body.switch === "trading" ? tr("mini_core_trading") : tr("mini_autodetect");
         action = trf(body.on ? "mini_core_enable" : "mini_core_disable", { setting });
-    } else if (path === "/api/strategy/toggle") action = tr("mini_tab_strategies");
+        if (current === "strategies" && body.switch === "trading") {
+            return { action: tr(body.on ? "mini_strategy_start" : "mini_strategy_stop"), target, alwaysLabel: true };
+        }
+    } else if (path === "/api/strategy/toggle") {
+        var row = strategyCore?.folders?.flatMap(folder => folder.strategies).find(s => s.id === body.id);
+        return {
+            action: tr("mini_strategy_toggle"),
+            target: (row?.name || body.id) + " · " + (strategyCore?.core_name || target || body.core),
+            alwaysLabel: true
+        };
+    }
     return { action, target: body.cores ? tr("mini_all_cores") : target };
 }
 
@@ -53,7 +64,7 @@ function coresRead(ids) {
 function followSwitch(body, context) {
     var start = Date.now();
     var { action, target: core } = context;
-    var detail = core + ": " + action + " · " + tr("mini_cmd_wait_cores");
+    var detail = context.alwaysLabel ? tr("mini_cmd_wait_cores") : core + ": " + action + " · " + tr("mini_cmd_wait_cores");
     var waiting = false;
     /** Ignore unrelated or indeterminate reads, including a core temporarily offline. */
     function observe(pane, data) {
@@ -71,7 +82,7 @@ function followSwitch(body, context) {
         } else return false;
         return true;
     }
-    showCmdLine(tr("mini_cmd_sent"), "pos", { detail, until: observe });
+    showCmdLine(tr("mini_cmd_sent"), "pos", { ...context, detail, until: observe });
 }
 
 /** The host drops unknown ids before counting requested cores, and counts already separately. */
@@ -109,13 +120,14 @@ function strategyRead(body) {
 /** Render a reply once and return whether the caller can apply its existing success callback. */
 export function commandResult(path, body, res, context) {
     var core = path.startsWith("/api/core") || path === "/api/strategy/toggle";
-    if (commandUnresolved(res) && res.status !== 504) {
+    var toggle = path === "/api/strategy/toggle";
+    if (commandUnresolved(res) && (toggle || res.status !== 504)) {
         var until;
         if (path === "/api/strategy/toggle") until = strategyRead(body);
         else if (core) until = coresRead(body.cores || [body.core]);
         else until = (pane, data) => pane === "orders" && Array.isArray(data.orders);
         var detail = core ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
-        showCmdLine(tr(core ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
+        showCmdLine(tr(toggle ? "mini_strategy_unknown" : core ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
         return false;
     }
     if (!res.ok) {
@@ -128,7 +140,7 @@ export function commandResult(path, body, res, context) {
     if (!data.ok) {
         var key = "mini_cmd_failed";
         if (data.error === "offline") key = "mini_cmd_offline";
-        if (data.error === "not_found") key = core ? "mini_cmd_core_not_found" : "mini_cmd_not_found";
+        if (data.error === "not_found") key = toggle ? "mini_strategy_missing" : core ? "mini_cmd_core_not_found" : "mini_cmd_not_found";
         showCmdLine(tr(key), "neg", context);
         return false;
     }
