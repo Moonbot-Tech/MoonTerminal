@@ -197,11 +197,8 @@ pub struct ScreenerLevels {
     /// Whether a cell draws turnover bars.
     #[serde(deserialize_with = "de_lenient")]
     pub volume_bars: Option<bool>,
-    /// Whether coins are picked by auto figures, and drawn with them; `None` for yes. The rows are
-    /// the marked ones of `WindowLayout::auto_figures`.
-    #[serde(deserialize_with = "de_lenient")]
-    pub figures: Option<bool>,
-    /// The opacity of those figures in a cell; `None` for the shipped one.
+    /// The opacity of the auto figures in a cell; `None` for the shipped one. Which they are is in
+    /// `WindowLayout::auto_figures`.
     #[serde(deserialize_with = "de_lenient")]
     pub figures_opacity: Option<f32>,
 }

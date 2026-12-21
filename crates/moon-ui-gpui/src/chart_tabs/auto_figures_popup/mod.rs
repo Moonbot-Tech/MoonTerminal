@@ -12,8 +12,9 @@
 //!
 //! Main's list serves two places ([`AutoFigureSet`]): the chart, and the Screener's Levels tab, which
 //! shows this same popup. Opened from either it has the same rows, each with two switches side by
-//! side — drawn on the chart, picking coins in the Levels tab. The master switch and the opacity are
-//! the place's own, and the line under the title says whose.
+//! side — drawn on the chart, picking coins in the Levels tab. The opacity is the place's own, and the
+//! line under the title says whose. The master switch is the chart's: in the Levels tab the marks
+//! alone say which rows pick.
 //!
 //! Master switch off keeps every row — dimmed and still editable — and stops the detectors.
 //!
@@ -402,14 +403,7 @@ fn render_popup<T: FigureSetHost>(
     let master = {
         let entity = entity.clone();
         MoonCheckbox::new(SharedString::from(format!("{id}-enabled")))
-            .label(
-                t!(if picking {
-                    "auto_figures.enabled_level_grid"
-                } else {
-                    "auto_figures.enabled"
-                })
-                .to_string(),
-            )
+            .label(t!("auto_figures.enabled").to_string())
             .checked(cfg.enabled)
             .on_change(move |on: &bool, _w, app| {
                 let on = *on;
@@ -523,14 +517,7 @@ fn render_popup<T: FigureSetHost>(
                 .w_full()
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.orange))
-                .child(
-                    t!(if picking {
-                        "auto_figures.off_hint_level_grid"
-                    } else {
-                        "auto_figures.off_hint"
-                    })
-                    .to_string(),
-                ),
+                .child(t!("auto_figures.off_hint").to_string()),
         );
     }
     list_group = list_group.child(rows::row_list(&entity, set, &cfg, &statuses, &theme, p, cx));
@@ -541,9 +528,9 @@ fn render_popup<T: FigureSetHost>(
         .gap(design::ui_px(cx, 8.0))
         .child(header)
         .child(scope)
-        .child(master)
-        // How the lines take the mouse means nothing where they never do: the grid's cells.
-        .when(!picking, |popup| popup.child(modifier_only))
+        // Neither says anything of the Levels tab: its rows are told by their marks, and the lines
+        // in its cells never take the mouse.
+        .when(!picking, |popup| popup.child(master).child(modifier_only))
         .child(opacity)
         .child(popup_group("af-list", t!("auto_figures.frame_rows")).child(list_group))
         .child(

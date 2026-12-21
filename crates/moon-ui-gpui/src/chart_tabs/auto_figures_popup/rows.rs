@@ -203,8 +203,8 @@ fn row_line<T: FigureSetHost>(
         .child(name_btn)
         .child(tf)
         .child(remove);
-    // The mark under the line, in words: a tooltip inside a popover is invisible in this fork, and
-    // a glyph alone would leave the reader guessing which of four problems it means.
+    // The mark under the line, in words: a glyph alone would leave the reader guessing which of four
+    // problems it means.
     let note = match (&row.detector, status) {
         (moon_core::config::auto_figures::RowDetector::Unknown(u), _) => {
             Some(t!("auto_figures.unknown", kind = u.kind()).to_string())

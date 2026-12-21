@@ -28,6 +28,10 @@ pub(super) trait ScreenerPage: Focusable + Render {
     /// A setting of the window's gear changed. Told to hidden pages too; a page that reads its
     /// settings as it acts has nothing to do.
     fn settings_changed(&mut self, _cx: &mut Context<Self>) {}
+
+    /// The window put its own popup up: take down one the page left open, or the two would lie one
+    /// over the other.
+    fn close_popup(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// One tab of the Screener window.
@@ -111,6 +115,7 @@ pub(super) struct TabPage {
     pub(super) focus: FocusHandle,
     set_shown: Box<dyn Fn(bool, &mut App)>,
     settings_changed: Box<dyn Fn(&mut App)>,
+    pub(super) close_popup: Box<dyn Fn(&mut App)>,
 }
 
 impl TabPage {
@@ -123,9 +128,11 @@ impl TabPage {
                 let page = page.clone();
                 move |shown, cx| page.update(cx, |page, cx| page.set_shown(shown, cx))
             }),
-            settings_changed: Box::new(move |cx| {
-                page.update(cx, |page, cx| page.settings_changed(cx));
+            settings_changed: Box::new({
+                let page = page.clone();
+                move |cx| page.update(cx, |page, cx| page.settings_changed(cx))
             }),
+            close_popup: Box::new(move |cx| page.update(cx, |page, cx| page.close_popup(cx))),
         }
     }
 }

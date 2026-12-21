@@ -46,12 +46,12 @@ use wire::{CfgRead, CfgWrite, RowWire};
 /// The Screener's Levels tab is not a [`ChartTabKind`]: the captions, the candles, the graphics and
 /// every "apply to these kinds" list are walks over that enum, and none of them means anything for a
 /// cell of its grid. It has no rows of its own: it uses the ones of Main's list that are marked
-/// [`AutoFigureRow::picks_coins`], under a switch and an opacity of its own.
+/// [`AutoFigureRow::picks_coins`], at an opacity of its own, whatever Main's switch says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoFigureSet {
     /// A kind of chart tab, with its own rows, switch and opacity.
     Chart(ChartTabKind),
-    /// The Screener's Levels tab: Main's rows, with a switch and an opacity of its own.
+    /// The Screener's Levels tab: Main's rows, with an opacity of its own and no switch.
     LevelGrid,
 }
 

@@ -1,7 +1,7 @@
 //! The grid's scan: how near each offered market is to a level, on every timeframe judged.
 //!
 //! The detectors, the rules and the read path are the auto-figures column's ([`ScanSource`],
-//! `moon_chart::auto_figures::scan`): this file only runs them over the grid's own rows, once per
+//! `moon_chart::auto_figures::scan`): this file only runs them over the rows coins are picked by, once per
 //! timeframe — two rows that follow the cell draw other lines on each — and keeps the distances. It
 //! reads the local cache, never a core and never the network.
 
@@ -25,13 +25,13 @@ pub(super) struct TfRows {
 }
 
 impl TfRows {
-    /// The rows of `figures` (`Prefs::figures`) for a cell on `tf`; none while the switch is off.
+    /// The rows of `figures` (`Prefs::figures`) for a cell on `tf`.
     pub(super) fn new(figures: &moon_core::config::auto_figures::AutoFiguresCfg, tf: TfId) -> Self {
-        let set: &[AutoFigureRow] = if figures.enabled { &figures.rows } else { &[] };
+        let follows = |row: &AutoFigureRow| row.tf == TfSource::Auto;
         Self {
             tf,
-            rows: ScanRow::from_rows_on(set, tf),
-            follows: set.iter().map(|row| row.tf == TfSource::Auto).collect(),
+            rows: ScanRow::from_rows_on(&figures.rows, tf),
+            follows: figures.rows.iter().map(follows).collect(),
         }
     }
 

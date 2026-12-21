@@ -1774,7 +1774,6 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
             most_volatile: Some(50),
             grid: Some("4x3".into()),
             volume_bars: Some(false),
-            figures: Some(false),
             figures_opacity: Some(0.8),
         })),
         ..WindowLayout::default()

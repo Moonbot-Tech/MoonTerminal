@@ -330,8 +330,8 @@ impl WindowLayout {
         self.set_auto_figures_default(kind, value)
     }
 
-    /// What the auto-figures popup opened for `set` shows and edits: the rows, with the switch and
-    /// the opacity of that place. The Levels tab's rows are Main's, all of them.
+    /// What the auto-figures popup opened for `set` shows and edits. The Levels tab's rows are Main's,
+    /// all of them; its opacity is its own, and it has no switch: the marks on the rows say it all.
     pub fn auto_figures_of(
         &self,
         set: super::auto_figures::AutoFigureSet,
@@ -342,7 +342,7 @@ impl WindowLayout {
             AutoFigureSet::LevelGrid => {
                 let own = self.screener_levels.as_deref();
                 AutoFiguresCfg {
-                    enabled: own.and_then(|own| own.figures).unwrap_or(true),
+                    enabled: true,
                     opacity: own
                         .and_then(|own| own.figures_opacity)
                         .unwrap_or(AF_OPACITY_DEFAULT),
@@ -353,8 +353,8 @@ impl WindowLayout {
     }
 
     /// Store what [`Self::auto_figures_of`] gave out for `set`, reporting whether it moved. From the
-    /// Levels tab the rows reach Main's list; Main's switch and opacity stay, and the other way
-    /// round.
+    /// Levels tab the rows reach Main's list; Main's switch and opacity stay, and from Main the
+    /// tab's opacity does.
     pub fn set_auto_figures_of(
         &mut self,
         set: super::auto_figures::AutoFigureSet,
@@ -367,7 +367,6 @@ impl WindowLayout {
                 let moved = self.auto_figures_of(set) != value;
                 if moved {
                     let own = self.screener_levels.get_or_insert_default();
-                    own.figures = (!value.enabled).then_some(false);
                     own.figures_opacity =
                         (value.opacity != AF_OPACITY_DEFAULT).then_some(value.opacity);
                     let main = AutoFiguresCfg {
@@ -390,9 +389,8 @@ impl WindowLayout {
             AutoFigureSet::Chart(kind) => self.reset_auto_figures_default(kind),
             AutoFigureSet::LevelGrid => {
                 let mut shipped = AutoFiguresCfg {
-                    enabled: true,
                     opacity: AF_OPACITY_DEFAULT,
-                    ..self.auto_figures.clone()
+                    ..self.auto_figures_of(set)
                 };
                 shipped.reset_picking();
                 self.set_auto_figures_of(set, shipped)
@@ -401,9 +399,11 @@ impl WindowLayout {
     }
 
     /// What the Levels tab picks coins by and draws in its cells: the marked rows of Main's list,
-    /// each as drawn, under the tab's own switch and opacity.
+    /// each as drawn, at the tab's own opacity.
     pub fn picking_figures(&self) -> super::auto_figures::AutoFiguresCfg {
         let mut cfg = self.auto_figures_of(super::auto_figures::AutoFigureSet::LevelGrid);
+        // The chart's alone: its change is no change here.
+        cfg.modifier_only = true;
         cfg.rows.retain(|row| row.picks_coins);
         for row in &mut cfg.rows {
             row.visible = true;

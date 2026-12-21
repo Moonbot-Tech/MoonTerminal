@@ -189,7 +189,9 @@ fn reseed_inputs(
 ///
 /// The write is guarded against the list moving under the open dialog — another window removing
 /// or reordering rows: the row is written where the ORIGINAL still stands (at `row_ix` when it is
-/// still there, else wherever it moved), and dropped with a log line when it is gone.
+/// still there, else wherever it moved), and dropped with a log line when it is gone. Where the row
+/// is used is the popup's to say, not the editor's, so a mark pressed meanwhile neither hides the
+/// original nor is written back.
 ///
 /// Args:
 ///     backend: Application state holding the layout.
@@ -234,12 +236,8 @@ pub(crate) fn open_auto_figure_row_editor(
         move |edited, cx| {
             let mut landed = true;
             write_auto_figures(&target, set, cx, |cfg| {
-                let at = match cfg.rows.get(row_ix) == Some(&kept) {
-                    true => Some(row_ix),
-                    false => cfg.rows.iter().position(|r| *r == kept),
-                };
-                match at {
-                    Some(at) => cfg.rows[at] = edited,
+                match row_position(&cfg.rows, row_ix, &kept) {
+                    Some(at) => cfg.rows[at] = used_like(&cfg.rows[at], edited),
                     None => landed = false,
                 }
             });
@@ -252,6 +250,29 @@ pub(crate) fn open_auto_figure_row_editor(
         on_dismiss,
     );
     true
+}
+
+/// `row`, used in the places `like` is used in.
+fn used_like(like: &AutoFigureRow, row: AutoFigureRow) -> AutoFigureRow {
+    AutoFigureRow {
+        visible: like.visible,
+        picks_coins: like.picks_coins,
+        ..row
+    }
+}
+
+/// Where `kept` stands in `rows` now: at `row_ix`, else wherever it moved, else still at `row_ix`
+/// with other marks. A row elsewhere that differs by its marks is another row: the list may hold one
+/// for the chart and one for picking coins.
+fn row_position(rows: &[AutoFigureRow], row_ix: usize, kept: &AutoFigureRow) -> Option<usize> {
+    let held = rows.get(row_ix);
+    if held == Some(kept) {
+        return Some(row_ix);
+    }
+    rows.iter().position(|row| row == kept).or_else(|| {
+        held.is_some_and(|row| *row == used_like(row, kept.clone()))
+            .then_some(row_ix)
+    })
 }
 
 /// Open the editor on a NEW row of `detector`, added to `set` only if OK accepts it.

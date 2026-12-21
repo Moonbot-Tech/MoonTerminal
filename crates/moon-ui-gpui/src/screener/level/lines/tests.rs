@@ -3,7 +3,7 @@
 use moon_chart::auto_figures::events::EventSet;
 use moon_chart::auto_figures::scan::{MarketLine, ScanLine};
 use moon_chart::auto_figures::{Found, FoundShape};
-use moon_core::config::auto_figures::{CaptionShow, TfId};
+use moon_core::config::auto_figures::{AutoFigureRow, CaptionShow, TfId};
 use moon_core::config::{ChartTheme, WindowLayout};
 
 use super::{NearLevel, dress, nearest};
@@ -84,9 +84,10 @@ fn a_sloped_level_moves_with_the_clock() {
 fn the_nearest_line_stands_out() {
     let _locale = test_locale::force("en");
     let mut cfg = WindowLayout::default().picking_figures();
-    assert!(cfg.rows[0].caption.show == CaptionShow::OnHover);
+    let on_hover = |row: &AutoFigureRow| row.caption.show == CaptionShow::OnHover;
+    let row = cfg.rows.iter().position(on_hover).expect("one is shipped");
     cfg.opacity = 0.4;
-    let lines = [level(0, 105.0, Some(1.0)), level(0, 99.0, Some(1.0))];
+    let lines = [level(row, 105.0, Some(1.0)), level(row, 99.0, Some(1.0))];
     let dressed = dress(&lines, &cfg, &ChartTheme::default(), 10.0, None);
     assert_eq!(
         dressed.near.and_then(|near| near.price(100.0, 10.0)),

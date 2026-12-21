@@ -10,7 +10,7 @@ use super::fields::{NumField, parse_number, unit_of_mut};
 use super::preview::{
     MAX_BARS, MIN_BARS, compute, demo_bars, demo_formation_bars, demo_swing, preview_tf,
 };
-use super::{row_title, switch_detector};
+use super::{row_position, row_title, switch_detector, used_like};
 
 /// A fixed Wednesday noon, UTC: well inside a day and a week, so "today" and "this week" both
 /// have closed bars.
@@ -449,4 +449,33 @@ fn a_comma_is_decimal_only_when_it_is_the_only_separator() {
     assert_eq!(parse_number("1,000.5", false), Some(1000.5));
     assert_eq!(parse_number("1,000,000", false), Some(1_000_000.0));
     assert_eq!(parse_number("1 000,5", false), Some(1000.5));
+}
+
+/// Main's list has two popups, on the chart and in the Screener: a mark pressed in one while the
+/// row's editor is open over the other must not lose what the editor accepts, nor be undone by it.
+#[test]
+fn a_mark_pressed_under_the_open_editor_loses_no_edit() {
+    let kept = AutoFigurePreset::Extremes24h.row();
+    let other = row_of(DetectorKind::Trend);
+    let pressed = AutoFigureRow {
+        visible: false,
+        picks_coins: true,
+        ..kept.clone()
+    };
+    let rows = [other, pressed.clone()];
+    assert_eq!(row_position(&rows, 1, &kept), Some(1));
+    assert_eq!(row_position(&rows[..1], 0, &kept), None);
+    // The same figure for the other place is a row of its own, and never takes this one's edit.
+    assert_eq!(
+        row_position(&[pressed.clone(), kept.clone()], 0, &kept),
+        Some(1)
+    );
+    assert_eq!(row_position(&rows, 0, &kept), None, "removed, not moved");
+    let edited = AutoFigureRow {
+        name: "Mine".into(),
+        ..kept
+    };
+    let written = used_like(&pressed, edited);
+    assert!(!written.visible && written.picks_coins);
+    assert_eq!(written.name, "Mine");
 }

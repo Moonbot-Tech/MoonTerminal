@@ -203,14 +203,14 @@ fn an_older_build_in_between_doubles_nothing() {
     }
 }
 
-/// The two places share the rows and nothing else.
+/// The two places share the rows and nothing else: the opacity is each one's own, and the chart's
+/// master switch says nothing of what coins are picked by.
 ///
-/// Breakage: switching the figures off on the chart emptying the grid, or the other way round.
+/// Breakage: switching the figures off on the chart emptying the grid.
 #[test]
 fn rows_are_shared_and_the_switch_and_opacity_are_not() {
     let mut layout = WindowLayout::default();
     let mut from_levels = layout.auto_figures_of(LEVELS);
-    from_levels.enabled = false;
     from_levels.opacity = 0.8;
     from_levels.rows.push(LEVELS.added(own_row("Mine")));
     assert!(layout.set_auto_figures_of(LEVELS, from_levels.clone()));
@@ -223,13 +223,15 @@ fn rows_are_shared_and_the_switch_and_opacity_are_not() {
 
     let mut from_chart = main;
     from_chart.modifier_only = false;
+    from_chart.enabled = false;
     from_chart.rows.last_mut().expect("the new row").visible = true;
     assert!(layout.set_auto_figures_of(MAIN, from_chart));
     assert_eq!(drawn(&layout).len(), 3);
     let back = loaded(&saved(&layout));
     assert_eq!(back.auto_figures, layout.auto_figures);
     let levels = back.picking_figures();
-    assert_eq!((levels.enabled, levels.opacity), (false, 0.8));
+    assert!(!back.auto_figures.enabled);
+    assert_eq!((levels.enabled, levels.opacity), (true, 0.8));
     // Both marks and neither are all kept, and what picks coins is drawn in the cell.
     assert_eq!(levels.rows.len(), 4);
     assert!(levels.rows.iter().all(AutoFigureRow::is_drawn));
@@ -248,7 +250,7 @@ fn a_reset_keeps_the_other_places_rows() {
     let edited = || {
         let mut layout = WindowLayout::default();
         let mut cfg = layout.auto_figures_of(LEVELS);
-        cfg.enabled = false;
+        cfg.opacity = 1.0;
         cfg.rows.remove(0);
         // Used in both places, and no longer the shipped one.
         cfg.rows[0] = AutoFigureRow {
@@ -266,7 +268,7 @@ fn a_reset_keeps_the_other_places_rows() {
     assert!(layout.reset_auto_figures_of(MAIN));
     assert_eq!(drawn(&layout), AutoFiguresCfg::shipped().rows);
     assert_eq!(picking(&layout), picked);
-    assert!(!layout.picking_figures().enabled);
+    assert_eq!(layout.picking_figures().opacity, 1.0);
 
     let mut layout = edited();
     let on_chart = drawn(&layout);
@@ -274,7 +276,7 @@ fn a_reset_keeps_the_other_places_rows() {
     assert_eq!(drawn(&layout), on_chart);
     let shipped = WindowLayout::default().picking_figures();
     let reset = layout.picking_figures();
-    assert_eq!(reset.enabled, shipped.enabled);
+    assert_eq!(reset.opacity, shipped.opacity);
     assert_eq!(reset.rows.len(), shipped.rows.len());
     assert!(shipped.rows.iter().all(|row| reset.rows.contains(row)));
 

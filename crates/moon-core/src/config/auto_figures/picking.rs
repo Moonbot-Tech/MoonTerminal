@@ -2,8 +2,8 @@
 //!
 //! There is ONE list. The Screener's Levels tab looks for coins by the rows that carry the mark and
 //! draws them in its cells; the chart draws the rows that are [`AutoFigureRow::visible`]; a row may
-//! be either, both or neither. What acts on the whole list from one of the two places вЂ” a reset, a
-//! set copied over from another kind of chart вЂ” goes through here, because it must leave the other
+//! be either, both or neither. What acts on the whole list from one of the two places — a reset, a
+//! set copied over from another kind of chart — goes through here, because it must leave the other
 //! place's rows alone.
 
 use super::{

@@ -163,7 +163,7 @@ right-click menu pins it as a figure, hides it or opens its row; an eye in
 the chart's captions shows or hides the auto figures on that coin until the coin changes; on by default on Main, shipped
 switched off on the other kinds; Main's list is one for the chart and the Screener, each row with two
 marks — on the chart, and the coins in the Screener's Levels tab picked by it —, and the same popup
-opens from both, with a switch and an opacity of each place's own; the Screener also scans every
+opens from both, with an opacity of each place's own; the master switch is the chart's alone; the Screener also scans every
 market with the rows of Main's chart on a button press and filters by the event found), liquidation count, news marks (gems by
 tags, Ctrl-hover card), own-trade markers, chart stacks/columns,
 detach into separate windows, chart screenshot to the clipboard (with the header baked in), favourite
@@ -262,9 +262,8 @@ the cores of the clicked core's group. The Levels tab is a grid of mini charts o
 nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest auto
 figure in ATRs, of the rows marked for picking coins and drawn in the cell so that it shows why the
-coin is there; with no such row, or picking switched off, the tab says so over the grid and orders by
-turnover — or by turnover, or by the 24-hour or 1-hour range —, out of all the coins or of the N
-most volatile over 24 hours, a coin once however many
+coin is there, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are all of them or
+the N most volatile over 24 hours, a coin once however many
 exchanges list it, a chart keeping its cell while the coin still ranks close, the whole grid laid out
 anew in the ranking's order once a filter, the order, the timeframe, the grid or what coins are
 picked by is changed; timeframe Auto (each

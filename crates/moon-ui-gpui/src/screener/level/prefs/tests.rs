@@ -106,8 +106,8 @@ fn a_small_window_drops_charts_instead_of_shrinking_them() {
     assert_eq!(fit(10.0, 0.0), "1x1");
 }
 
-/// What coins are picked by is Main's marked rows, on or off the chart, under the tab's own switch
-/// and opacity: an edit of what only the chart does changes nothing here, so it starts no scan.
+/// What coins are picked by is Main's marked rows, on or off the chart and whatever its master
+/// switch says, at the tab's own opacity: an edit of what only the chart does changes nothing here, so it starts no scan.
 #[test]
 fn coins_are_picked_by_the_marked_rows_of_the_one_list() {
     let mut layout = WindowLayout::default();
@@ -118,6 +118,7 @@ fn coins_are_picked_by_the_marked_rows_of_the_one_list() {
     let mut on_chart = layout.auto_figures_of(main);
     on_chart.enabled = false;
     on_chart.opacity = 1.0;
+    on_chart.modifier_only = false;
     on_chart.rows.remove(0);
     for row in &mut on_chart.rows {
         row.visible = !row.visible;

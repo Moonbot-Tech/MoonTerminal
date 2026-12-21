@@ -195,13 +195,13 @@ fn a_market_is_read_once_for_every_timeframe() {
     assert_eq!(reads, expected);
 }
 
-/// A set that is switched off, or has nothing to draw, costs no read.
+/// A set with nothing to look for costs no read.
 #[test]
 fn no_figures_no_reads() {
     let source = Fake::until(T0);
-    let mut off = set(vec![round_row(TfSource::Auto)]);
-    off.enabled = false;
-    for cfg in [off, set(Vec::new())] {
+    let mut hidden = round_row(TfSource::Auto);
+    hidden.visible = false;
+    for cfg in [set(vec![hidden]), set(Vec::new())] {
         let scan = run(&source, &["AUSDT"], on(&cfg, &[TfId::M15]), T0);
         assert!(scan.into_near().is_empty());
         // Nor does what an earlier set found stand under this one.
@@ -229,9 +229,7 @@ fn a_restyled_set_finds_the_same_lines() {
     hidden.rows[0].visible = false;
     let mut pinned = shipped.clone();
     pinned.rows[0].tf = TfSource::Fixed(TfId::H1);
-    let mut off = shipped.clone();
-    off.enabled = false;
-    for other in [hidden, pinned, off] {
+    for other in [hidden, pinned] {
         assert_ne!(rows(&other), rows(&shipped));
     }
 }

@@ -50,6 +50,7 @@ use moon_ui::{MoonInputEvent, MoonInputState, MoonPalette, v_flex};
 use super::auto_figures::{CacheSource, SLICE};
 use super::open::open_coin;
 use super::tabs::ScreenerPage;
+use crate::chart_tabs::auto_figures_popup::FigureSetHost;
 use crate::workspace::DisplayOwner;
 use crate::{Backend, design};
 
@@ -639,12 +640,18 @@ impl ScreenerPage for LevelView {
         } else {
             self.pulse_task = None;
             self.rank_task = None;
+            // Stored now, acted on when the tab is back.
+            self.take_coins(cx);
             self.typed_task = None;
             self.figures_popup = None;
             for cell in &self.cells {
                 cell.update(cx, |cell, _| cell.rest());
             }
         }
+    }
+
+    fn close_popup(&mut self, cx: &mut Context<Self>) {
+        self.show_figure_popup(false, cx);
     }
 }
 

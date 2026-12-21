@@ -37,6 +37,9 @@ impl ScreenerWindow {
     fn show_settings(&mut self, show: bool, cx: &mut Context<Self>) {
         if self.settings_open != show {
             self.settings_open = show;
+            if show {
+                (self.deck.page().close_popup)(cx);
+            }
             cx.notify();
         }
     }
