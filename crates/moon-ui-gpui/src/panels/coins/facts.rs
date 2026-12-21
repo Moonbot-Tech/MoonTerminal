@@ -174,25 +174,29 @@ pub(super) fn state(core_name: Option<&str>, connected: bool, loaded: bool) -> C
     }
 }
 
-/// Return a short explanation and the matching settings path. A hidden core already exists,
-/// so sending the user to add another one would be misleading.
-pub(super) fn no_core_text(hidden: bool) -> (String, String) {
+/// Split the recovery path at the Cores page so the disclosure stays beside its setting.
+pub(super) fn no_core_text(hidden: bool) -> (String, String, String) {
     use rust_i18n::t;
 
-    let (title, action) = if hidden {
-        (t!("dock.coins.hidden"), t!("conn.card.preset"))
-    } else {
-        (
-            t!("core_status.empty.no_cores_title"),
-            t!("conn.add_core_btn"),
-        )
-    };
-    let path = format!(
-        "{} → {} → {action}",
+    let page = format!(
+        "{} → {} → {} →",
         t!("settings.title"),
+        t!("settings.nav.group.connections"),
         t!("settings.page.cores.title")
     );
-    (title.to_string(), path)
+    if hidden {
+        (
+            t!("dock.coins.hidden").to_string(),
+            page,
+            format!("{} → {}", t!("conn.card.advanced"), t!("conn.card.preset")),
+        )
+    } else {
+        (
+            t!("core_status.empty.no_cores_title").to_string(),
+            page,
+            t!("conn.add_core_btn").to_string(),
+        )
+    }
 }
 
 /// What one scan was started for. A finished scan whose generation is no longer current is

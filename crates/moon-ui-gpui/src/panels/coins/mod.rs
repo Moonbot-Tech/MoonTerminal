@@ -551,10 +551,10 @@ pub(super) fn route_click(
     routed
 }
 
-/// Keep the recovery path short at dock width and offer the full visibility instructions on hover.
+/// Keep the full path visible, wrapping between the page and its control in a narrow dock.
 fn no_core_message(marker: ScopeMarker, p: MoonPalette, cx: &App) -> impl IntoElement {
     let hidden = marker.hides_everything();
-    let (title, path) = facts::no_core_text(hidden);
+    let (title, page, action) = facts::no_core_text(hidden);
     let content = v_flex()
         .id("coins-no-core")
         .gap_1()
@@ -574,10 +574,20 @@ fn no_core_message(marker: ScopeMarker, p: MoonPalette, cx: &App) -> impl IntoEl
                 .child(title),
         )
         .child(
-            div()
-                .debug_selector(|| "coins-no-core-path".into())
+            moon_ui::h_flex()
+                .flex_wrap()
+                .gap_x_1()
                 .text_size(design::t_caption(cx))
-                .child(path),
+                .child(
+                    div()
+                        .debug_selector(|| "coins-no-core-page".into())
+                        .child(page),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "coins-no-core-path".into())
+                        .child(action),
+                ),
         );
     message(content, p, cx)
 }

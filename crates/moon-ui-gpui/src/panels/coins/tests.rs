@@ -232,9 +232,11 @@ impl Render for EmptyProbe {
 /// A longer translation that wraps the recovery path would displace it in a short dock.
 fn check_empty_message(cx: &mut TestAppContext, total: usize, title_key: &str, action_key: &str) {
     let marker = ScopeMarker::new(Some(WorkspaceMode::Classic), 0, total);
-    let (title, path) = facts::no_core_text(marker.hides_everything());
+    let (title, page, path) = facts::no_core_text(marker.hides_everything());
     assert_eq!(title, t!(title_key));
-    assert_ne!(title, t!("dock.coins.loading"));
+    assert!(page.contains(t!("settings.nav.group.connections").as_ref()));
+    assert!(page.contains(t!("settings.page.cores.title").as_ref()));
+    assert_eq!(path.contains(t!("conn.card.advanced").as_ref()), total > 0);
     assert!(path.contains(t!(action_key).as_ref()));
     let window = cx.add_window(|_, _| EmptyProbe(marker));
     let mut visual = VisualTestContext::from_window(window.into(), cx);
@@ -245,8 +247,11 @@ fn check_empty_message(cx: &mut TestAppContext, total: usize, title_key: &str, a
         style.line_height_in_pixels(window.rem_size())
     });
     let heading = visual.debug_bounds("coins-no-core-title").expect("title");
+    let page_box = visual.debug_bounds("coins-no-core-page").expect("page");
     let hint = visual.debug_bounds("coins-no-core-path").expect("path");
-    assert!(heading.bottom() <= hint.top());
+    assert!(heading.bottom() <= page_box.top());
+    assert!(page_box.bottom() <= hint.top() || page_box.right() <= hint.left());
+    assert!(page_box.right() <= px(330.0));
     assert!(
         (hint.size.height - line).abs() <= px(0.5),
         "wrapped path: {path}"
