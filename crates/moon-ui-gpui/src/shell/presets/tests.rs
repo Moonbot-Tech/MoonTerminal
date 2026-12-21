@@ -19,6 +19,71 @@ use super::sections::{columns, manual_dock};
 use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
+/// A pre-upgrade journal stored visibility separately and only the report's live schema.
+/// Reading the same dock through the smaller host must not turn either personal row dirty.
+#[test]
+fn legacy_personal_picker_ignores_absent_report_keys_but_tracks_real_edits() {
+    let group = "GROUP_A";
+    let mut layout = WindowLayout::default();
+    layout.groups.insert(group.into(), serde_json::from_value(json!({
+        "x": 0, "y": 0, "w": 1600, "h": 1200
+    })).expect("window"));
+    let extent = [1500., 1080.];
+    let columns = json!({
+        "orders": {"order":["core", "side"], "visible":["core"]},
+        "report": {"order":["buydate", "id", "coin"], "visible":["buydate", "coin"]}
+    });
+    let mut live = columns.clone();
+    live["orders"]["visible"] = json!([]);
+    live["report"]["visible"] = json!([]);
+    live["report"]["order"] = json!(["buydate", "coin"]);
+    let dock = |active: Option<&str>, height: f32| json!({"center":{
+        "kind":"split", "axis":"vertical", "children":[
+            [{"kind":"tabs", "panels":["ChartTabs","Report"], "active":active},null],
+            [{"kind":"panel","name":"Orders"}, 240.0_f32 / height]
+        ]
+    }});
+    let journal = json!({
+        "active_auto": MINE_AUTO,
+        "auto_baselines": {(MINE_AUTO): {"auto_dock":dock(None, 1200.)}},
+        "auto_memory": {(MINE_AUTO): {"auto_dock":dock(Some("Report"), extent[1])}},
+        "groups": {(group): {"personal_auto_tab":"Report", "memory":{
+            (MINE_AUTO): {"columns":live}, (MINE_MANUAL): {"columns":live}
+        }}},
+        "baselines": {(group): {
+            (MINE_AUTO): {"columns":columns}, (MINE_MANUAL): {"columns":columns}
+        }}
+    });
+    let (mut state, _, _) = boot_state(
+        LoadResult::Loaded(serde_json::from_value(journal).expect("old profile")),
+        ProfileAge::Established, &[group.into()], &layout, &Default::default(), None,
+        &DetectViewFile::default(),
+    );
+    super::migration::measure_personal(&mut state, group, PresetMode::Auto, extent);
+    for mode in [PresetMode::Auto, PresetMode::Manual] {
+        let id = state.active(group, mode);
+        let edited = |s: &PresetState| s.edited_with(group, &id, |_| Sections::new(), |key, value| {
+            if key == "auto_dock" {
+                topology::effective(value, extent, &[], true);
+            }
+        });
+        assert!(!edited(&state), "{mode:?} after reload");
+        let mut captured = columns.clone();
+        captured["report"]["order"] = live["report"]["order"].clone();
+        let remember = |s: &mut PresetState, cols| {
+            s.remember(group, &id, Sections::from([("columns".into(), cols)]));
+        };
+        remember(&mut state, captured.clone());
+        assert!(!edited(&state), "{mode:?} after live capture");
+        for (field, value) in [("order", json!(["coin", "buydate"])), ("visible", json!(["coin"]))] {
+            let mut changed = captured.clone();
+            changed["report"][field] = value;
+            remember(&mut state, changed);
+            assert!(edited(&state), "{mode:?} missed {field}");
+        }
+    }
+}
+
 /// Migration sees a window rectangle, but both live hosts exclude the chrome.
 #[test]
 fn picker_upgrade_preserves_unmoved_splits() {
