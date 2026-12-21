@@ -6,6 +6,33 @@ use moon_core::config::presets::{
     BUILTIN_LITE, PresetId, PresetMode, PresetName, PresetState, Sections,
 };
 
+/// File names and the active selection must not reorder the picker in either mode.
+#[test]
+fn picker_orders_builtins_before_the_personal_snapshot() {
+    use moon_core::config::presets::{BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, MINE_AUTO};
+
+    crate::test_locale::warm();
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = BUILTIN_LITE.into();
+    let ids = |mode| {
+        rows(&state, "GROUP_A", mode, [1280., 720.], &[])
+            .into_iter()
+            .map(|row| row.id.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(PresetMode::Auto), [BUILTIN_FULL_AUTO, MINE_AUTO]);
+    assert_eq!(
+        ids(PresetMode::Manual),
+        [
+            BUILTIN_FULL,
+            BUILTIN_LITE,
+            BUILTIN_DETECTS,
+            "builtin.scalping",
+            "builtin.style_moonbot",
+        ]
+    );
+}
+
 /// Exercise the same installation and dump that supply the picker and Save As.
 fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
     use crate::persistence::dock_persist::DOCK_VERSION;

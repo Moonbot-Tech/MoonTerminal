@@ -109,9 +109,9 @@ fn lite_is_the_newcomer_and_detects_streams_to_main() {
     assert!(!lite(BUILTIN_FULL).cfg.on);
 }
 
-/// Resolve the actual chrome defaults so a newcomer change cannot hide a trading control.
+/// Resolve the actual chrome defaults so Lite trims only the header and trade row.
 #[test]
-fn scalping_keeps_the_full_header_except_strategies_and_only_the_trade_row() {
+fn scalping_keeps_the_full_chart_strip_and_trims_the_header_and_trade_row() {
     use crate::chrome::lite::{LiteControl, LiteSection, LiteView};
     use moon_core::config::{BookKind, TradeKind, WindowLayout};
 
@@ -131,7 +131,8 @@ fn scalping_keeps_the_full_header_except_strategies_and_only_the_trade_row() {
                     | LiteControl::SellButtons
                     | LiteControl::Settings
             ),
-            _ => continue,
+            LiteSection::ChartStrip => true,
+            LiteSection::Panels => continue,
         };
         assert_eq!(view.shows(control), expected, "{control:?}");
     }
@@ -150,21 +151,6 @@ fn scalping_keeps_the_full_header_except_strategies_and_only_the_trade_row() {
         dock.panel_names(),
         ["ChartTabs", "ExchangeBooks", "Orders", "Log"]
     );
-}
-
-/// The picker follows file order, so a rename must not move either new layout ahead of the originals.
-#[test]
-fn manual_catalogue_appends_scalping_then_moonbot() {
-    let mut ids = BUILTINS
-        .iter()
-        .filter(|preset| preset.mode == PresetMode::Manual)
-        .map(|preset| preset.id.0.as_str());
-    let originals = ids.by_ref().take(3).collect::<Vec<_>>();
-    for id in [BUILTIN_FULL, BUILTIN_LITE, BUILTIN_DETECTS] {
-        assert!(originals.contains(&id), "missing initial preset {id}");
-    }
-    assert_eq!(ids.next(), Some("builtin.scalping"));
-    assert_eq!(ids.next(), Some("builtin.style_moonbot"));
 }
 
 /// A failed catalogue parse cannot silently shorten the embedded set.

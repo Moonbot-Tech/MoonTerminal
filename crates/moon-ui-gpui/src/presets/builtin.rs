@@ -1,14 +1,27 @@
 //! Shipped presets are ordinary versioned files parsed through the trusted local codec.
 
 use include_dir::{Dir, include_dir};
-use moon_core::config::presets::{Preset, PresetId, PresetMode, parse_local_preset};
+use moon_core::config::presets::{
+    BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, BUILTIN_LITE, Preset, PresetId, PresetMode,
+    parse_local_preset,
+};
 use std::sync::LazyLock;
 
 pub(crate) static FILES: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../assets/presets");
 
-/// Validate once. An invalid definition must never apply a partial layout.
+/// The picker filters by mode, so each family keeps its order across file and label changes.
+const PICKER_ORDER: &[&str] = &[
+    BUILTIN_FULL,
+    BUILTIN_LITE,
+    BUILTIN_DETECTS,
+    "builtin.scalping",
+    "builtin.style_moonbot",
+    BUILTIN_FULL_AUTO,
+];
+
+/// Validate and order the catalogue once. Invalid definitions must never apply partial layouts.
 pub(crate) static BUILTINS: LazyLock<Vec<Preset>> = LazyLock::new(|| {
-    FILES
+    let mut presets: Vec<_> = FILES
         .files()
         .filter_map(|file| {
             let parsed = file
@@ -19,7 +32,14 @@ pub(crate) static BUILTINS: LazyLock<Vec<Preset>> = LazyLock::new(|| {
             }
             parsed
         })
-        .collect()
+        .collect();
+    presets.sort_by_key(|preset| {
+        PICKER_ORDER
+            .iter()
+            .position(|id| *id == preset.id.0)
+            .unwrap_or(PICKER_ORDER.len())
+    });
+    presets
 });
 
 /// A selection never crosses workspace families.

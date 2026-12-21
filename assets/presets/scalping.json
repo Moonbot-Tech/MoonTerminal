@@ -68,7 +68,17 @@
           "toolbar.take_profit": true,
           "toolbar.live": false,
           "toolbar.screener": false,
-          "toolbar.strategies": false
+          "toolbar.strategies": false,
+          "chart.fig_tools": true,
+          "chart.history_all_cores": true,
+          "chart.gather_windows": true,
+          "chart.candles": true,
+          "chart.graphics": true,
+          "chart.history": true,
+          "chart.labels": true,
+          "chart.auto_figures": true,
+          "chart.volumes": true,
+          "chart.layout": true
         }
       },
       "silence_hidden_hotkeys": false
