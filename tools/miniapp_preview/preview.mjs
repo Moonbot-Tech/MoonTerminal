@@ -3106,6 +3106,8 @@ async function shellOutcomes(page) {
             if (!expected || last() !== expected) throw new Error(reason + ": " + last());
         }
         const scope = data => commandResult("/api/cores/switch", { cores: [1, 2, 3, 4, 5] }, { ok: true, data }, {});
+        scope({ ok: true, sent: 5, already: 0, requested: 5 });
+        if (last() !== t.mini_cmd_sent) throw new Error("All sent: " + last());
         scope({ ok: true, sent: 2, already: 3, requested: 5 });
         if (last() !== t.mini_cmd_split.replace("{sent}", 2).replace("{already}", 3)) throw new Error(last());
         scope({ ok: false, sent: 1, already: 2, requested: 5 });
@@ -3131,6 +3133,13 @@ async function shellOutcomes(page) {
         if (last() !== t.mini_cmd_unknown_core) throw new Error(last());
         reportRead("cores", { cores: [{ id: 8 }] });
         if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("fresh core did not settle unknown");
+        commandResult("/api/strategy/toggle", { core: 8, id: "77", on: true }, failure(0), target);
+        reportRead("cores", { cores: [{ id: 8 }] });
+        const strategy = (core, id) => ({ core, folders: [{ strategies: [{ id }] }] });
+        reportRead("strategies", { cores: [strategy(8, "76"), strategy(9, "77")] });
+        if (last() !== t.mini_cmd_unknown_core) throw new Error("unrelated read cleared a strategy result");
+        reportRead("strategies", { cores: [strategy(8, "77")] });
+        if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("matching strategy did not settle unknown");
         commandResult("/api/core/switch", body, success, target);
     }, ASSET_BASE);
     await page.clock.fastForward(11000);
