@@ -88,6 +88,8 @@ function scopeResult(body, data, context) {
     var failed = n - done;
     if (offline) {
         showCmdLine(trf("mini_cmd_partial_offline", { sent: done, n, offline }), "warn", context);
+    } else if (data.ok && !failed && !already && !k) {
+        showCmdLine(tr("mini_cmd_sent"), "pos", context);
     } else if (already == null && failed) {
         showCmdLine(trf("mini_cmd_partial", { sent, n }), "warn", context);
     } else {
@@ -97,11 +99,21 @@ function scopeResult(body, data, context) {
     return data.ok && !failed && !k;
 }
 
+/** A core status alone cannot tell the owner whether a particular strategy changed. */
+function strategyRead(body) {
+    return (pane, data) => pane === "strategies" && data.cores?.some(core =>
+        core.core === body.core && core.folders?.some(folder =>
+            folder.strategies?.some(strategy => strategy.id === body.id)));
+}
+
 /** Render a reply once and return whether the caller can apply its existing success callback. */
 export function commandResult(path, body, res, context) {
     var core = path.startsWith("/api/core") || path === "/api/strategy/toggle";
     if (commandUnresolved(res) && res.status !== 504) {
-        var until = core ? coresRead(body.cores || [body.core]) : (pane, data) => pane === "orders" && Array.isArray(data.orders);
+        var until;
+        if (path === "/api/strategy/toggle") until = strategyRead(body);
+        else if (core) until = coresRead(body.cores || [body.core]);
+        else until = (pane, data) => pane === "orders" && Array.isArray(data.orders);
         var detail = core ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
         showCmdLine(tr(core ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
         return false;
