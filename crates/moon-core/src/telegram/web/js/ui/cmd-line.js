@@ -16,6 +16,34 @@ const screen = document.getElementById("fullscreen-status");
 const lines = new Set();
 let stopScreenExpiry;
 
+/** Reveal the new result, keeping the start of even a very long target in view. */
+function reveal(list) {
+    var last = list.lastElementChild;
+    var overflow = list.scrollHeight > list.clientHeight + 1;
+    list.classList.toggle("more-lines", overflow);
+    if (overflow && last) {
+        list.tabIndex = 0;
+        list.scrollTop = list.scrollHeight - Math.max(list.clientHeight, last.offsetHeight);
+    } else list.removeAttribute("tabindex");
+}
+
+/** Rotation, text size and native failure rows can all change the available space. */
+function sizeFeedback() {
+    var host = stack.parentNode;
+    host.style.setProperty("--sheet-h", sheet.offsetHeight + "px");
+    document.documentElement.style.setProperty("--feedback-h", host.offsetHeight + "px");
+    reveal(stack);
+    var slot = sheet.querySelector(".sheet-outcomes");
+    if (slot) reveal(slot);
+}
+
+if (typeof ResizeObserver === "function") {
+    var sizes = new ResizeObserver(sizeFeedback);
+    sizes.observe(sheet);
+    sizes.observe(stack.parentNode);
+    sizes.observe(stack);
+}
+
 /** Never put a delayed answer into a replacement sheet, even for the same market. */
 function place(line) {
     var { node, text, context } = line;
@@ -25,9 +53,13 @@ function place(line) {
     node.textContent = late ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
     (slot || stack).appendChild(node);
+    reveal(slot || stack);
 }
 
-onSheetToggle(function () { lines.forEach(place); });
+onSheetToggle(function () {
+    lines.forEach(place);
+    sizeFeedback();
+});
 
 /** Expire ordinary results independently. Another command cannot dismiss an unresolved write. */
 export function showCmdLine(text, tone, context) {
@@ -46,7 +78,9 @@ export function showCmdLine(text, tone, context) {
     function dismiss() {
         if (stopExpiry) stopExpiry();
         lines.delete(line);
+        var list = node.parentNode;
         node.remove();
+        if (list) reveal(list);
     }
     var stopExpiry = context.until ? null : visibleExpiry(node, dismiss);
     return dismiss;

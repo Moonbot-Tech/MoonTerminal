@@ -98,6 +98,7 @@
     right: calc(var(--inset-right) + var(--sp-3));
     z-index: 10;
     pointer-events: none;
+    max-height: 40vh;
 }
 
 .cstack, #cmd-status, .sheet-outcomes {
@@ -106,14 +107,44 @@
     gap: var(--sp-1-5);
 }
 
-.side-nav .cstack {
-    left: calc(var(--rail) + var(--sp-3));
-    bottom: calc(var(--inset-bottom) + var(--sp-3));
+/* Use the rail outside the command column. Give the summary its normal place in the
+   list while feedback needs the rail, so even its controls remain reachable. */
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack {
+    left: calc(var(--inset-left) + var(--sp-1));
+    width: calc(var(--shell-side) - var(--sp-2));
+    right: auto;
+    bottom: calc(var(--nav-h) + var(--sp-1));
+    max-height: calc(100dvh - var(--inset-top) - var(--tap) - var(--nav-h) - var(--sp-2));
+}
+
+.side-nav:has(.cstack > :not(:empty)) .pane-summary {
+    position: static;
+    width: auto;
+}
+
+body:not(.side-nav):not(:has(.chart-screen:not([hidden]))) main {
+    padding-bottom: calc(var(--nav-reserve) + var(--inset-bottom) + var(--feedback-h, 0px));
 }
 
 body:has(#sheet:not([hidden])) .cstack {
     bottom: auto;
     top: calc(var(--inset-top) + var(--sp-2));
+    max-height: calc(100dvh - var(--inset-top) - var(--sheet-h, 0px) - var(--sp-3));
+}
+
+#cmd-status:not(:empty), #fullscreen-status:not(:empty), .sheet-outcomes {
+    pointer-events: auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+#cmd-status > .cmd-status { flex: none; }
+
+/* Keep an overflow cue on touch platforms where scrollbars disappear. */
+.more-lines {
+    scrollbar-color: var(--shell-muted) transparent;
+    mask-image: linear-gradient(transparent, black var(--sp-2), black calc(100% - var(--sp-1)), transparent);
 }
 
 .cmd-status:empty, #cmd-status:empty, .sheet-outcomes:empty { display: none; }

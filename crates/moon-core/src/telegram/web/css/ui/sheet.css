@@ -112,7 +112,7 @@
     padding-inline: var(--sp-1);
 }
 
-.sheet-outcomes { max-height: 30vh; overflow-y: auto; }
+.sheet-outcomes { max-height: 42vh; }
 .sheet-outcomes .cmd-status { flex: none; }
 
 .view-only { margin: var(--sp-2) var(--sp-4); }
@@ -120,8 +120,8 @@
 
 /* A result for the previous target belongs over the backdrop. Keep the replacement
    sheet's title and close button clear, even at the shortest landscape width. */
-body:has(.side-sheet:not([hidden])) .cstack {
-    right: calc(var(--inset-right) + var(--tap) + var(--sp-4));
+body:has(#cmd-status:not(:empty)) #sheet:not([hidden], .side-nav .side-sheet) {
+    max-height: calc(100dvh - var(--inset-top) - var(--tap) - var(--sp-4));
 }
 
 .side-nav {
@@ -131,6 +131,7 @@ body:has(.side-sheet:not([hidden])) .cstack {
 .side-nav:has(.side-sheet:not([hidden])) .cstack {
     left: calc(var(--inset-left) + var(--sp-3));
     right: calc(var(--detail-width) + var(--sp-3));
+    max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - var(--sp-4));
 }
 
 .side-nav .sheet.side-sheet {
