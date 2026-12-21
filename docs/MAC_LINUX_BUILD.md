@@ -178,7 +178,8 @@ For live smoke, launch the `.app` through a GUI session.
 
 Releases carry the terminal for x86_64 Linux as one executable, `MoonTerminal-linux-x86_64`,
 beside the `.exe` and the `.dmg`, in every release newer than `v0.66.0`
-(the `moon-station-*` files there are a different program, the server-side station). The release
+(the `moon-station-*` files there, and `MoonBotAI.exe` from `v0.73.0` on, are a different program:
+the station, for a server and for MoonBot Classic on Windows). The release
 builds it in a bare `ubuntu:22.04` container and starts it on a virtual display before anything
 is published. The diagnostic `Linux probe` workflow (`.github/workflows/linux-probe.yml`) does
 the same on every pull request and every push to `main`: it builds the terminal in a bare

@@ -25,7 +25,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
    `auto_figures_chart` — their captions, hover card and line menu on the chart), dialogs, crowd,
    assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
    dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
-   lines, horizontal_ray, tick_volume, coin_bl_places and moon_streamer.
+   lines, horizontal_ray, tick_volume, coin_bl_places, moon_streamer, key_change (changing a
+   core's connection key), lite (Lite mode's Controls display popup) and tour (the newcomer tour).
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
    trading, Core order, Classic/Auto, venue directory, editing strategies,
@@ -56,7 +57,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-station` — headless server: report replication, order traces,
   trade tape and market-price recording, the strategy version archive (Account profile), optional
   Telegram bot/Mini App hosting, and an optional MCP service that lets an owner-approved AI client
-  work with its cores.
+  work with its cores. Its Windows build ships as `MoonBotAI.exe`, through which one local MoonBot
+  Classic gives an AI client on the same computer those tools (`classic.rs`).
 - `crates/moon-remote` — Linux server setup, station administration and a Linux core's
   server commands (`core_cmds`: find its service by its MoonProto port, control it; `egress`: bind
   its outgoing connections to one of the server's IPv4 addresses through systemd `NFTSet=` and an
@@ -128,13 +130,19 @@ feature — a row in the map, a new user word — a row in the dictionary.
 **Workspaces**: Classic and Auto (AUTO mode — an overview of Auto cores:
 core rail grouped by exchange and, when switched on, by server above that, their own panels,
 problem cores highlighted); a core can be assigned
-to a workspace preset.
+to a workspace preset. When a newly added core makes a MANUAL group two active cores, the
+terminal offers to switch that group's window to AUTO.
 
 **Header**: MANUAL/AUTO mode, the active core, the Real/Emulator badge, balance,
 the MS toggle, SPR, Hook, Buy/Sell percentages, SL/TS, BTC rate and deltas, the clock with
 city picker (the whole terminal lives in the chosen zone), Sleep mode on a
 schedule. Second row — order size, leverage, MAX, SL/TP, sell
-percentages. Clusters with dividers; on a narrow window it compresses in a cascade.
+percentages. Clusters with dividers; on a narrow window it compresses in a cascade. An eye
+button at the header's right end opens the Controls display popup: its switch picks Full or Lite,
+and Lite hides the header, trading-bar, chart-strip and Detects-gear controls left unticked there
+(a brand-new profile starts in Lite and MANUAL). The popup's Tour button replays the newcomer tour
+— up to ten steps beside the main controls, a control not on screen skipped — which starts by
+itself after the first-run connect wizard unless "Don't show again" is ticked.
 
 **Chart**: tick trail + candles with TF, history is pulled from the core's
 archives, a “trades only” zone, the order book on the sides (walls + level lines,
