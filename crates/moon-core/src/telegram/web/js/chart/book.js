@@ -108,6 +108,7 @@ export const bookMethods = {
         var ui = color("--font-ui");
         /** Keep the terminal's stop line but give its numbers the chart's readable red. */
         function labelInk(level) {
+            if (level.captionInk) return color(level.captionInk);
             return color(level.kind === "stop" ? "--neg" : level.color);
         }
         var labs = [];

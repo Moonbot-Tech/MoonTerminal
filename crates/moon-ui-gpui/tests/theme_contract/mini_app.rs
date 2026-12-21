@@ -497,10 +497,11 @@ fn mini_list_groups_start_collapsed_until_the_user_toggles() {
         "row count and problems must not decide the default"
     );
     assert!(
-        js.contains("ensureCollapse(\"orders\", orders, orderCoreKey);")
+        js.contains("ensureCollapse(\"orders\", orders, orderCoreKey, true);")
+            && ensure.contains("if (expanded) collapse[pane][slot] = false;")
             && js.contains("ensureCollapse(\"strategies\", withRows, strategyCoreKey);")
             && js.contains("ensureCollapse(\"cores\", cores, null);"),
-        "orders, strategies and cores must seed the collapsed default"
+        "orders open by default while strategies and cores start collapsed"
     );
     assert!(
         js.contains(

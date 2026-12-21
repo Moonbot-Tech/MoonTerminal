@@ -15,13 +15,18 @@ import { reloadPane } from "./shell.js";
 
 export let commandBusy = false;
 
+/** Retain the disabled state of unavailable or already selected actions after a write. */
 function setCommandsDisabled(disabled) {
     var nodes = document.querySelectorAll(".order-actions .cmd, .mass-actions .cmd, .strategy-row .cmd, .strategy-tools .strategy-run, .core-detail .cmd");
     var i;
     for (i = 0; i < nodes.length; i++) {
         // A chip with no known state, or a strategy awaiting its core, stays off whatever the busy flag says.
         var cls = nodes[i].className;
-        nodes[i].disabled = !!disabled || cls.indexOf("unknown") >= 0 || cls.indexOf("pending") >= 0;
+        nodes[i].disabled = !!disabled || cls.indexOf("unknown") >= 0 || cls.indexOf("pending") >= 0 || nodes[i].hasAttribute("data-locked");
+        if (nodes[i].closest(".core-detail, .mass-actions, .order-actions")) {
+            nodes[i].setAttribute("aria-disabled", String(nodes[i].disabled));
+            if (!disabled && !nodes[i].classList.contains("pending")) nodes[i].removeAttribute("aria-busy");
+        }
     }
 }
 
@@ -42,15 +47,17 @@ function finishCommand(path, body, res, context, onSuccess) {
     commandBusy = false;
     setCommandsDisabled(false);
     var success = commandResult(path, body, res, context);
+    if (res.status === 401 || res.status === 403) context.denied?.(res);
     if (success && onSuccess) onSuccess(res.data);
     if (!commandUnresolved(res) && !(success && path === "/api/core/reconnect")) haptic(success ? "success" : "error");
     reloadAfterCommand(!commandUnresolved(res));
 }
 
 /** Confirm once unless confirmText is null, then report a full success to the optional caller. */
-export function runCommand(confirmText, path, body, onSuccess, order) {
+export function runCommand(confirmText, path, body, onSuccess, order, feedback) {
     if (commandBusy) return;
     var context = commandTarget(path, body, order);
+    if (feedback) Object.assign(context, feedback);
     commandBusy = true;
     setCommandsDisabled(true);
     /** Keep this command through navigation and deliver its result to the original caller. */

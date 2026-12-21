@@ -9,11 +9,12 @@
 import { clear, el, svgEl } from "../core/dom.js";
 import { finiteNumber } from "../core/format.js";
 import { hapticImpact } from "../core/haptics.js";
-import { tr, trf } from "../core/i18n.js";
+import { pluralForm, tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { prefRead, prefWrite } from "../core/storage.js";
 import { forgetRead, payloads } from "../core/store.js";
 import { pageVisible } from "../core/telegram.js";
+import { button } from "../ui/button.js";
 import { emptyState } from "../ui/state.js";
 import { openMarketTab } from "./market-link.js";
 import { sections } from "./shell.js";
@@ -35,6 +36,18 @@ let detectsOffset = 0;
 let detectsCards = {};
 
 const detectsSeen = {};
+const expanded = new Set();
+
+/** Measure the rendered text, including font and scale changes, independently of chart eligibility. */
+function measureText(text) {
+    var control = text.closest(".detect-card").querySelector(".detect-more");
+    if (control) control.hidden = text.scrollHeight <= 2 * parseFloat(getComputedStyle(text).lineHeight) + 1;
+}
+
+const textSizes = new ResizeObserver(entries => entries.forEach(entry => measureText(entry.target)));
+document.fonts?.addEventListener("loadingdone", function () {
+    sections.detects?.querySelectorAll(".detect-text").forEach(measureText);
+});
 
 // Bound on remembered keys; past it the ones ending soonest are forgotten first.
 const DETECTS_SEEN_MAX = 512;
@@ -95,45 +108,55 @@ function detectGlyph(d) {
 /** Build one detect card; a tap opens that market's coin chart for the core that saw it. */
 function detectCard(d, key) {
     var tone = d.is_alert ? "alert" : d.is_short ? "short" : "long";
-    var card = el("button", "detect-card detect-" + tone);
-    card.type = "button";
+    var card = el("div", "detect-card detect-" + tone);
+    var core = detectCoreId(d.core);
+    var linked = core != null && !!d.coin && !!d.market;
+    var main = card.appendChild(el(linked ? "button" : "div", "detect-main"));
+    if (linked) {
+        main.type = "button";
+        main.setAttribute("aria-label", [trf("mini_coin_open", { coin: d.coin }), d.kind_label, d.core_name].filter(Boolean).join(" · "));
+        main.addEventListener("click", () => openMarketTab({ coin: d.coin, market: d.market, core }));
+    }
     card.setAttribute("data-key", key);
     // The arrival flash plays once; a later move in the list must not replay it.
     card.addEventListener("animationend", function () { card.classList.remove("fresh"); });
     var top = el("span", "detect-top");
-    top.appendChild(el("span", "name detect-coin", d.coin || d.market || ""));
-    // An empty label means the user switched that kind's badge off: no pill at all; the
-    // card's edge colour still tells long, short and alert apart.
-    if (d.kind_label) {
-        var kind = el("span", "detect-kind");
-        kind.appendChild(detectGlyph(d));
-        kind.appendChild(el("span", "", d.kind_label));
-        top.appendChild(kind);
-    }
+    top.appendChild(detectGlyph(d));
+    top.appendChild(el("span", "detect-coin", d.coin || d.market || ""));
+    if (d.kind_label) top.appendChild(el("span", "detect-kind", d.kind_label));
     var age = el("span", "detect-age");
     top.appendChild(age);
-    card.appendChild(top);
+    top.appendChild(el("span", "detect-go", linked ? "›" : ""));
+    main.appendChild(top);
     var src = el("span", "detect-src");
     var strat = d.strat_name ? d.strat_name : (d.is_alert ? tr("mini_detects_alert") : "");
     if (strat) src.appendChild(el("span", "detect-strat", strat));
     if (strat && d.core_name) src.appendChild(document.createTextNode(" · "));
     if (d.core_name) src.appendChild(el("span", "detect-core", d.core_name));
-    card.appendChild(src);
-    if (d.text) card.appendChild(el("span", "detect-text", d.text));
+    main.appendChild(src);
+    if (d.text) {
+        var text = main.appendChild(el("span", "detect-text", d.text));
+        var more = card.appendChild(button("detect-more", "", function () {
+            if (expanded.has(key)) expanded.delete(key);
+            else expanded.add(key);
+            disclose();
+        }));
+        /** A successful poll may evict and then reintroduce the same live card. */
+        function disclose() {
+            var open = expanded.has(key);
+            text.classList.toggle("expanded", open);
+            more.setAttribute("aria-expanded", String(open));
+            more.textContent = tr(open ? "mini_detect_less" : "mini_detect_more");
+        }
+        disclose();
+        more.hidden = true;
+        textSizes.observe(text);
+    }
     var life = el("span", "detect-life");
     life.setAttribute("aria-hidden", "true");
     var bar = el("span", "detect-life-bar");
     life.appendChild(bar);
     card.appendChild(life);
-    var core = detectCoreId(d.core);
-    if (core == null || !d.coin || !d.market) {
-        card.disabled = true;
-    } else {
-        card.setAttribute("aria-label", trf("mini_coin_open", { coin: d.coin }) + " · " + (d.kind_label || ""));
-        card.addEventListener("click", function () {
-            openMarketTab({ coin: d.coin, market: d.market, core: core });
-        });
-    }
     return { node: card, bar: bar, age: age, start: d.time_ms, end: d.time_ms + d.ttl_ms, ttl: d.ttl_ms };
 }
 
@@ -163,7 +186,9 @@ function paintDetects() {
     var rows = Array.isArray(data.detects) ? data.detects : [];
     var list = host.querySelector(".detect-list");
     if (!list) {
+        textSizes.disconnect();
         clear(host);
+        host.appendChild(el("div", "pane-summary detect-summary"));
         list = host.appendChild(el("div", "detect-list"));
         detectsCards = {};
     }
@@ -178,7 +203,10 @@ function paintDetects() {
         var entry = detectsCards[key];
         if (!entry) {
             entry = detectCard(d, key);
-            if (!detectTickCard(entry, now)) continue;
+            if (!detectTickCard(entry, now)) {
+                removeCard(entry);
+                continue;
+            }
             if (detectsPrimed && !detectsSeen[key]) {
                 entry.node.classList.add("fresh");
                 fresh += 1;
@@ -195,7 +223,7 @@ function paintDetects() {
     }
     Object.keys(detectsCards).forEach(function (key) {
         if (keep[key]) return;
-        if (detectsCards[key].node.parentNode) detectsCards[key].node.parentNode.removeChild(detectsCards[key].node);
+        removeCard(detectsCards[key]);
         delete detectsCards[key];
     });
     forgetSeenDetects(now);
@@ -216,8 +244,16 @@ export const DETECTS_TAB = {
     dropped: dropDetectCards
 };
 
+/** A detached card must no longer receive resize callbacks. */
+function removeCard(entry) {
+    var text = entry.node.querySelector(".detect-text");
+    if (text) textSizes.unobserve(text);
+    entry.node.remove();
+}
+
 /** The cards went with the pane; their ticker stops until a list is painted. */
 function dropDetectCards() {
+    textSizes.disconnect();
     detectsCards = {};
     syncDetectsTicker();
 }
@@ -226,12 +262,13 @@ function dropDetectCards() {
 function forgetSeenDetects(now) {
     var keys = Object.keys(detectsSeen).filter(function (key) {
         if (detectsSeen[key] > now) return true;
+        expanded.delete(key);
         delete detectsSeen[key];
         return false;
     });
     if (keys.length <= DETECTS_SEEN_MAX) return;
     keys.sort(function (a, b) { return detectsSeen[a] - detectsSeen[b]; });
-    keys.slice(0, keys.length - DETECTS_SEEN_MAX).forEach(function (key) { delete detectsSeen[key]; });
+    keys.slice(0, keys.length - DETECTS_SEEN_MAX).forEach(function (key) { delete detectsSeen[key]; expanded.delete(key); });
 }
 
 /** Show the empty note when no card is left, and remove it once one arrives. */
@@ -240,12 +277,19 @@ function paintDetectsEmpty() {
     var list = host && host.querySelector(".detect-list");
     if (!list) return;
     var note = host.querySelector(".detect-empty");
-    if (list.children.length) {
+    var count = list.children.length;
+    var summary = host.querySelector(".detect-summary");
+    summary.hidden = !count;
+    summary.textContent = count ? trf("mini_detect_count_" + pluralForm(count), { n: count }) : "";
+    if (count) {
         if (note) host.removeChild(note);
         return;
     }
-    if (note) return;
-    note = emptyState(tr("mini_empty_detects"));
+    var failed = document.querySelector("#pane-status .stale-bar");
+    var message = tr(failed && payloads.detects?.detects?.length ? "mini_detect_expired" : "mini_empty_detects");
+    if (note?.textContent === message) return;
+    note?.remove();
+    note = emptyState(message);
     note.classList.add("detect-empty");
     host.appendChild(note);
 }
@@ -268,10 +312,15 @@ function detectsTick() {
     Object.keys(detectsCards).forEach(function (key) {
         var entry = detectsCards[key];
         if (detectTickCard(entry, now)) return;
-        if (entry.node.parentNode) entry.node.parentNode.removeChild(entry.node);
+        removeCard(entry);
         delete detectsCards[key];
     });
+    forgetSeenDetects(now);
     paintDetectsEmpty();
+    if (!Object.keys(detectsCards).length && detectsTicker) {
+        clearInterval(detectsTicker);
+        detectsTicker = null;
+    }
 }
 
 /** Run the lifetime ticker only while the Detects tab is shown on a visible page. */

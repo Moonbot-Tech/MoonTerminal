@@ -2,7 +2,7 @@
 // Exports commandTarget, commandResult and orderNotice for the tabs that own the actions.
 
 import { commandUnresolved } from "../core/api.js";
-import { clockAt } from "../core/format.js";
+import { clockAt, sideLabel } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { payloads } from "../core/store.js";
@@ -18,7 +18,7 @@ export function commandTarget(path, body, order) {
             kind: path === "/api/panic" ? "market" : "order",
             identity: JSON.stringify([body.core, path === "/api/panic" ? body.market : body.uid]),
             action: tr(path === "/api/panic" ? panic : "mini_cmd_cancel_order"),
-            target: [order.coin, order.core_name].filter(Boolean).join(" · ")
+            target: [path === "/api/panic" ? order.coin : [order.coin, sideLabel(order.side)].join(" "), order.core_name].filter(Boolean).join(" · ")
         };
     }
     var core = payloads.cores?.cores?.find(c => c.id === body.core);
@@ -64,25 +64,47 @@ function coresRead(ids) {
 function followSwitch(body, context) {
     var start = Date.now();
     var { action, target: core } = context;
+    if (context.slot) core = tr(body.switch === "trading" ? "mini_trading" : "mini_autodetect") + " " + core;
+    context.waiting?.(true);
     var detail = context.alwaysLabel ? tr("mini_cmd_wait_cores") : core + ": " + action + " · " + tr("mini_cmd_wait_cores");
     var waiting = false;
-    /** Ignore unrelated or indeterminate reads, including a core temporarily offline. */
+    var lastState;
+    var timer;
+    /** A missing observation never justifies claiming the requested value was applied. */
+    function expire() {
+        dismiss();
+        context.waiting(false);
+        var result = lastState ? trf("mini_core_timeout", { state: lastState }) : tr("mini_read_missing");
+        showCmdLine(core + ": " + result, "warn", context);
+    }
+    /** An explicit card can show an unknown state. Other callers wait for a definite reading. */
     function observe(pane, data) {
         if (pane !== "cores") return false;
         var value = data.cores?.find(c => c.id === body.core)?.[body.switch];
-        if (typeof value !== "boolean") return false;
+        if (typeof value !== "boolean") {
+            if (!context.waiting) return false;
+            clearTimeout(timer);
+            context.waiting(false);
+            showCmdLine(core + ": " + tr("mini_read_missing"), "warn", context);
+            return true;
+        }
         var state = tr(value ? "mini_settings_on" : "mini_settings_off");
+        lastState = state;
         if (value === body.on) {
-            showCmdLine(trf("mini_core_read", { core, state, time: clockAt(Date.now()) }), "pos");
+            showCmdLine(trf("mini_core_read", { core, state, time: clockAt(Date.now()) }), "pos", context);
         } else if (Date.now() - start >= 10000) {
-            showCmdLine(core + ": " + trf("mini_core_timeout", { state }), "warn");
+            showCmdLine(core + ": " + trf("mini_core_timeout", { state }), "warn", context);
         } else if (!waiting) {
             waiting = true;
-            showCmdLine(trf("mini_core_still", { core, state }), "warn", { until: observe });
+            dismiss = showCmdLine(trf("mini_core_still", { core, state }), "warn", { ...context, until: observe });
+            return true;
         } else return false;
+        clearTimeout(timer);
+        context.waiting?.(false);
         return true;
     }
-    showCmdLine(tr("mini_cmd_sent"), "pos", { ...context, detail, until: observe });
+    var dismiss = showCmdLine(tr("mini_cmd_sent"), "pos", { ...context, detail, until: observe });
+    if (context.waiting) timer = setTimeout(expire, 10000);
 }
 
 /** The host drops unknown ids before counting requested cores, and counts already separately. */
@@ -90,7 +112,7 @@ function scopeResult(body, data, context) {
     var { sent, already, requested: n, offline = 0 } = data;
     var selected = new Set(body.cores).size;
     var k = selected - n;
-    if (k > 0) showCmdLine(trf(k === 1 ? "mini_cmd_vanished" : "mini_cmd_vanished_many", { k, n: selected }), "warn");
+    if (k > 0) showCmdLine(trf(k === 1 ? "mini_cmd_vanished" : "mini_cmd_vanished_many", { k, n: selected }), "warn", context);
     if (!n) {
         if (!k) showCmdLine(tr("mini_cmd_core_not_found"), "neg", context);
         return false;
@@ -121,13 +143,17 @@ function strategyRead(body) {
 export function commandResult(path, body, res, context) {
     var core = path.startsWith("/api/core") || path === "/api/strategy/toggle";
     var toggle = path === "/api/strategy/toggle";
+    var cancelAll = path === "/api/core/cancel_all";
+    if (context.kind === "market" || context.kind === "order") {
+        context = { ...context, receipt: context.action + " · " + context.target };
+    }
     if (commandUnresolved(res) && (toggle || res.status !== 504)) {
         var until;
         if (path === "/api/strategy/toggle") until = strategyRead(body);
-        else if (core) until = coresRead(body.cores || [body.core]);
+        else if (core && !cancelAll) until = coresRead(body.cores || [body.core]);
         else until = (pane, data) => pane === "orders" && Array.isArray(data.orders);
-        var detail = core ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
-        showCmdLine(tr(toggle ? "mini_strategy_unknown" : core ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
+        var detail = core && !cancelAll ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
+        showCmdLine(tr(toggle ? "mini_strategy_unknown" : core && !cancelAll ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
         return false;
     }
     if (!res.ok) {
@@ -139,6 +165,7 @@ export function commandResult(path, body, res, context) {
     if (body.cores && typeof data.sent === "number" && typeof data.requested === "number") return scopeResult(body, data, context);
     if (!data.ok) {
         var key = "mini_cmd_failed";
+        if (cancelAll && data.error === "unavailable") key = "mini_cancel_partial";
         if (data.error === "offline") key = "mini_cmd_offline";
         if (data.error === "not_found") key = toggle ? "mini_strategy_missing" : core ? "mini_cmd_core_not_found" : "mini_cmd_not_found";
         showCmdLine(tr(key), "neg", context);
@@ -147,7 +174,11 @@ export function commandResult(path, body, res, context) {
     if (path === "/api/core/switch") followSwitch(body, context);
     else if (path === "/api/core/reconnect") {
         var detail = context.action + " " + context.target + " · " + tr("mini_cmd_wait_core");
-        showCmdLine(tr("mini_cmd_sent"), "pos", { detail, until: coresRead([body.core]) });
+        showCmdLine(tr("mini_cmd_sent"), "pos", { ...context, detail, until: coresRead([body.core]) });
+    } else if (cancelAll) {
+        showCmdLine(tr("mini_cmd_sent") + " · " + tr("mini_check_open"), "pos", context);
+    } else if (path === "/api/panic" && typeof data.armed === "boolean" && context.kind === "market") {
+        showCmdLine(tr("mini_cmd_sent") + " · " + tr(data.armed ? "mini_panic_armed" : "mini_panic_disabled"), "pos", context);
     } else showCmdLine(tr("mini_cmd_sent"), "pos", context);
     return true;
 }

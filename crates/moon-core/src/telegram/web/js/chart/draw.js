@@ -73,7 +73,8 @@ export const drawMethods = {
         // An unwatched market has order prices but no sampled time or volume yet.
         var waiting = this.opts.shortVolume && !this.opts.live;
         if (this.opts.onWatchScale) this.opts.onWatchScale(!waiting || !!this.watchScale);
-        var volH = waiting ? 0 : chartVolH(H, this.opts.shortVolume);
+        var compactOrder = this.opts.orderSheet && this.host.closest(".side-nav");
+        var volH = waiting || compactOrder ? 0 : chartVolH(H, this.opts.shortVolume);
         var plotH = H - volH - 18;
         // The band's height this frame, for the cursor's time tag.
         this.volH = volH;
@@ -283,7 +284,7 @@ export const drawMethods = {
             }
             g.globalAlpha = 1;
             g.fillStyle = color("--hint");
-            if (waiting) continue;
+            if (waiting || (this.opts.orderSheet && plotH < 70)) continue;
             var timeLabel = columns[i].label;
             var halfTime = g.measureText(timeLabel).width / 2;
             var lx = Math.max(halfTime, Math.min(plotW - halfTime, tx));
@@ -412,7 +413,7 @@ export const drawMethods = {
             var pen = lineStyle(color, levels[i].color);
             g.globalAlpha = this.dim(levels[i].core, 0.22);
             g.strokeStyle = color(levels[i].color);
-            g.setLineDash(pen.dashed ? [5, 4] : []);
+            g.setLineDash(levels[i].dash || (pen.dashed ? [5, 4] : []));
             g.lineWidth = pen.width;
             g.beginPath();
             g.moveTo(0, ly);

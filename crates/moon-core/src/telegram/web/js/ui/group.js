@@ -41,15 +41,23 @@ function groupKeyOf(item, keyFn) {
     return item && item.exchange ? String(item.exchange) : "";
 }
 
-// Every pane's groups start collapsed, including on a later refresh. A group the
-// user has toggled keeps that choice while the popup stays open.
-export function ensureCollapse(pane, items, keyFn) {
+/** Seed untouched groups only. Back and manual toggles override the pane default. */
+export function ensureCollapse(pane, items, keyFn, expanded = false) {
     var groups = groupBy(items, function (item) { return groupKeyOf(item, keyFn); });
     var i;
     for (i = 0; i < groups.length; i++) {
         var slot = "k:" + groups[i].key;
         if (collapseUser[pane][slot]) continue;
-        collapse[pane][slot] = true;
+        if (expanded) collapse[pane][slot] = false;
+        else collapse[pane][slot] = true;
+    }
+}
+
+/** Reveal just the groups named by an explicit navigation action. */
+export function revealGroups(pane, keys) {
+    for (var key of keys) {
+        collapse[pane]["k:" + key] = false;
+        collapseUser[pane]["k:" + key] = true;
     }
 }
 

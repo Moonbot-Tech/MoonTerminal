@@ -434,6 +434,10 @@ const openNotifications = async (page) => {
     await settle(page);
 };
 const openFirstGroup = async (page, tab) => {
+    if (tab === "orders") {
+        await page.waitForSelector('section[data-tab="orders"] .order-row');
+        return;
+    }
     await page.waitForSelector(`section[data-tab="${tab}"] .group-head`);
     await page.click(`section[data-tab="${tab}"] .group-head`);
     await settle(page);
@@ -1060,11 +1064,13 @@ const CHART_SCREENS = [
     } },
     { name: "orders-long-core-name", api: () => longOrders(liveFeed()), run: async (p) => {
         await nav(p, "deals"); await p.click('[data-seg="orders"]'); await openFirstGroup(p, "orders");
-        await fullNameProblems(p, 'section[data-tab="orders"] .group-head .core-name');
+        await fullNameProblems(p, 'section[data-tab="orders"] .order-owner');
+        if (await p.locator('section[data-tab="orders"] .group-head').count()) throw new Error("Repeated single-core total");
         await glyphProblems(p, 'section[data-tab="orders"] .order-row');
     } },
     { name: "order-sheet-long-core-name", api: () => longOrders(liveFeed()), run: async (p) => {
         await openChartOrder(p); await chartDrawn(p); await settle(p);
+        if (await p.isVisible(".order-details-toggle")) await p.click(".order-details-toggle");
         await fullNameProblems(p, "#sheet .trade-meta");
     } },
     { name: "chart-trade-error", api: { ...CHART_TRADES, "/api/trade/ticks": () => ({ status: 500, body: {} }) }, run: async (p, t) => {
@@ -1120,7 +1126,9 @@ const CHART_SCREENS = [
         await openChartOrder(p); await chartDrawn(p);
         // Closed: the banner shows and the order's actions are gone.
         await p.waitForFunction(() => !!document.querySelector("#sheet .chart-banner:not([hidden])")
+            && document.querySelector("#sheet .chart-provenance").textContent === window.telegramLabels.mini_chart_frozen
             && !document.querySelector("#sheet .chart-actions .cmd"), null, { timeout: 8000 });
+        if (await p.isVisible(".order-details-toggle")) await p.click(".order-details-toggle");
         const text = await p.locator("#sheet").innerText();
         if (!text.includes(t.mini_trade_exit) || !text.includes("2.4390")) throw new Error("closed sheet must show the trade's exit");
         if ((await p.locator("#sheet .chart-provenance").innerText()) !== t.mini_chart_frozen) throw new Error("closed chart must say frozen");
@@ -3261,6 +3269,15 @@ async function shellOutcomes(page) {
         if (last() !== t.mini_cmd_unknown_core) throw new Error(last());
         reportRead("cores", { cores: [{ id: 8 }] });
         if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("fresh core did not settle unknown");
+        commandResult("/api/core/cancel_all", { core: 8 }, failure(0), target);
+        reportRead("cores", { cores: [{ id: 8 }] });
+        if (!last().includes(t.mini_cmd_unknown)) throw new Error("A status read cannot settle a lost cancellation");
+        reportRead("orders", { orders: [] });
+        if (stack.textContent.includes(t.mini_cmd_unknown)) throw new Error("Lost cancellation survived a complete snapshot");
+        commandResult("/api/core/cancel_all", { core: 8 }, success, target);
+        if (!last().includes(t.mini_check_open)) throw new Error("Cancellation cannot promise a count");
+        commandResult("/api/core/reconnect", { core: 8 }, failure(504), target);
+        if (!last().includes(t.mini_error_timeout)) throw new Error("Reconnect timeout is not a rejection");
         const toggle = { action: t.mini_strategy_toggle, target: "UNIT_01 · CORE_A", alwaysLabel: true };
         const expected = t.mini_cmd_late.replace("{action}", toggle.action).replace("{target}", toggle.target)
             .replace("{result}", t.mini_strategy_unknown);
@@ -3822,8 +3839,17 @@ async function shellContrast(p) {
     await p.click(".order-row .chev");
     await p.waitForSelector(".chart-actions .cmd-danger:enabled");
     await settle(p);
-    await measure(["#sheet .trade-meta", "#sheet .trade-meta .name-part", "#sheet .trade-when", "#sheet .cmd-danger:enabled",
+    await measure([".order-row .order-side.pos", ".order-row .order-side.neg", "#sheet .cmd-danger:enabled",
         "#sheet .chart-chip.on:not(.chart-follow)", "#sheet .chart-follow.on", "#sheet .chart-chip:not(.on)"]);
+    if (await p.isVisible(".order-details-toggle")) {
+        await measure(["#sheet .compact-core"]);
+        await p.click(".order-details-toggle");
+    }
+    await measure(["#sheet .trade-meta", "#sheet .trade-meta .name-part", "#sheet .trade-when"]);
+    await p.keyboard.press("Escape");
+    await nav(p, "detects");
+    await p.waitForSelector(".detect-kind");
+    await measure([".detect-kind"]);
     console.log("Contrast", await p.evaluate(() => window.Telegram.WebApp.colorScheme), JSON.stringify(samples));
     const failed = samples.filter(([, ratio]) => ratio < 4.5);
     if (failed.length) throw new Error("Below 4.5:1 " + JSON.stringify(failed));
@@ -3916,8 +3942,200 @@ async function preferenceFrames(p, t) {
     }
 }
 
+/** Capture the grouped lists and exercise their commands through the actual request queue. */
+async function listScreens(p, t) {
+    /** Check actual hit targets and numeric overflow before saving each state. */
+    async function shot(name) {
+        const issues = await p.evaluate(() => {
+            const issues = [];
+            for (const root of document.querySelectorAll("section[data-tab]:not([hidden]), #sheet:not([hidden])")) {
+                for (const node of root.querySelectorAll("button, [role=button], [role=separator], .num, .split-list, .split-detail, .sheet-scroll")) {
+                    if (!node.getClientRects().length) continue;
+                    const r = node.getBoundingClientRect();
+                    if (node.matches("button, [role=button], [role=separator]") && (r.width < 43.99 || r.height < 43.99))
+                        issues.push(node.className + " " + r.width + "x" + r.height);
+                    if (node.clientWidth && node.scrollWidth > node.clientWidth + 1)
+                        issues.push(node.className + " overflows " + node.scrollWidth + "/" + node.clientWidth);
+                }
+            }
+            return issues;
+        });
+        if (issues.length) throw new Error(name + ": " + issues.slice(0, 5).join(", "));
+        await shellShot(p, "lists-" + name);
+    }
+    await nav(p, "cores");
+    if (!await p.isVisible(".core-attention")) throw new Error("Missing unhealthy core link");
+    await shot("masked");
+    const mass = p.waitForRequest("**/api/cores/switch");
+    await p.click(".mass-pair .cmd-danger");
+    const group = (await mass).postDataJSON();
+    if (group.on !== false || group.switch !== "trading" || group.cores.length !== fixture("cores").cores.length)
+        throw new Error("Mass switch scope must include every core");
+    await p.waitForSelector(".mass-actions .core-outcomes .warn");
+    await shot("mass");
+    await p.click(".eye-btn");
+    await openFirstGroup(p, "cores");
+    await p.click(".coin-chev");
+    await shot("coins");
+    await p.click(".core-row");
+    await p.waitForSelector(".detail-switch");
+    await shot("core");
+    const request = p.waitForRequest("**/api/core/switch");
+    await p.click('.detail-switch button[aria-pressed="false"]');
+    const sent = (await request).postDataJSON();
+    if (sent.core !== 1001 || sent.switch !== "trading" || sent.on !== false) throw new Error("Wrong switch target");
+    await p.waitForSelector(".core-outcomes .pending");
+    await shot("switch");
+    await p.waitForFunction(() => document.querySelector(".detail-switch button:last-child").getAttribute("aria-pressed") === "true");
+    if (!(await p.innerText(".detail-controls .core-outcomes")).includes(t.mini_settings_off)) throw new Error("Unconfirmed switch");
+    await shot("switched");
+    await p.click(".detail-actions .cmd-danger");
+    await p.waitForSelector(".detail-controls .core-outcomes .neg");
+    if (!(await p.innerText(".detail-controls .core-outcomes")).includes(t.mini_cancel_partial)) throw new Error("Missing partial cancellation");
+    await shot("partial");
+    await p.click(".detail-actions .cmd:not(.cmd-danger)");
+    await p.waitForFunction(text => document.querySelector(".detail-controls .core-outcomes").textContent.includes(text), t.mini_cmd_wait_core);
+    await shot("reconnect");
+    await p.waitForSelector(".detail-controls .core-outcomes:empty", { state: "attached" });
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    await p.waitForSelector(".order-row");
+    if (await p.locator('section[data-tab="orders"] .group-head[aria-expanded="true"]').count() < 2)
+        throw new Error("Order groups must open on first visit");
+    await shot("orders");
+    await p.click(".order-row .chev");
+    await p.waitForSelector(".chart-wrap[data-ticks]");
+    await settle(p);
+    await shot("order");
+    const trail = await p.evaluate(() => ({
+        text: document.querySelector("#sheet canvas").previewFrame.texts.some(x => x.label === "2.4270"),
+        dotted: [...document.querySelectorAll("#sheet .chart-legend i")].some(i => getComputedStyle(i).borderTopStyle === "dotted"),
+    }));
+    if (!trail.text || !trail.dotted) throw new Error("Missing trailing take: " + JSON.stringify(trail));
+    const grip = p.locator('section[data-tab="orders"] .list-grip');
+    if (await grip.isVisible()) {
+        const reachable = await grip.evaluate(g => {
+            const box = g.getBoundingClientRect();
+            return [0.5, 43.5].every(offset => document.elementFromPoint(box.left + offset, box.top + box.height / 2) === g);
+        });
+        if (!reachable) throw new Error("The sheet or list stole part of the 44px drag target");
+        const before = await grip.getAttribute("aria-valuenow");
+        await grip.press("ArrowLeft");
+        if (+await grip.getAttribute("aria-valuenow") !== +before - 10) throw new Error("Keyboard resize failed");
+        await p.click("#app-more");
+        await p.keyboard.press("Escape");
+        await p.waitForSelector("#sheet .chart-wrap[data-ticks]");
+        if (!await p.isVisible(".order-row.selected-row")) throw new Error("More lost the selected order");
+    }
+    if (await p.isVisible(".order-details-toggle")) {
+        await p.click(".order-details-toggle");
+        await shot("details");
+        await p.click(".order-details-toggle");
+    }
+    await p.click(".order-actions .cmd-danger");
+    await p.waitForSelector(".sheet-outcomes .pos");
+    if (!(await p.innerText(".sheet-outcomes")).includes(t.mini_panic_armed)) throw new Error("Missing armed reply");
+    await shot("armed");
+    await p.click(".order-actions .cmd-cancel");
+    await p.waitForSelector(".sheet-outcomes .neg");
+    if (!(await p.innerText(".sheet-outcomes")).includes(t.mini_cmd_not_found)) throw new Error("Missing not_found");
+    await shot("gone");
+    await p.keyboard.press("Escape");
+    await p.route("**/api/detects", route => route.fulfill({ status: 504, json: {} }));
+    await nav(p, "detects");
+    await p.waitForSelector(".auto-note");
+    if (await p.textContent(".auto-note") !== t.mini_error_auto_note) throw new Error("No automatic retry notice");
+    await shot("detect-retry");
+    await p.unroute("**/api/detects");
+    await p.click(".retry");
+    const expand = p.locator(".detect-more:visible").first();
+    await expand.waitFor();
+    await shot("detects");
+    await expand.click();
+    if (!await p.isVisible('.detect-more[aria-expanded="true"]')) throw new Error("Missing disclosure");
+}
+
+/** Reflect the switch on the next poll and delay reconnect confirmation independently. */
+function listReplies() {
+    const cores = fixture("cores");
+    const orders = fixture("orders");
+    const detects = fixture("detects");
+    let reconnect = false;
+    return {
+        "/api/cores": () => ({ body: cores, delay: reconnect ? 900 : 0 }),
+        "/api/cores/switch": { ok: false, requested: cores.cores.length, sent: cores.cores.length - 2, already: 1, offline: 1 },
+        "/api/core/switch": raw => {
+            cores.cores[0].trading = JSON.parse(raw).on;
+            return { body: OK, delay: 500 };
+        },
+        "/api/core/cancel_all": { ok: false, error: "unavailable" },
+        "/api/core/reconnect": () => { reconnect = true; return { body: OK }; },
+        "/api/orders": orders,
+        "/api/order/ticks": liveFeed({ trail: 2.427 }),
+        "/api/order/cancel": { ok: false, error: "not_found" },
+        "/api/panic": () => {
+            orders.orders[0].panic_armed = true;
+            return { body: { ok: true, armed: true } };
+        },
+        "/api/detects": () => {
+            const now = Date.now();
+            return { body: { ...detects, now_ms: now, detects: detects.detects.map((d, i) => ({
+                ...d, time_ms: now - 1000 * (i + 1), ttl_ms: 60000,
+                text: i ? d.text : "ALPHA ".repeat(33), market: i ? d.market : ""
+            })) } };
+        },
+    };
+}
+
+/** Validate terminal and viewer states against changing snapshots of the same selected order. */
+async function listStates(p, t) {
+    const orders = { orders: [CHART_ORDER], can_control: true };
+    const feed = liveFeed({ mode: "stale" });
+    let mode = "stale";
+    await p.route("**/api/orders", route => route.fulfill({ json: orders }));
+    await p.route("**/api/order/ticks", route => {
+        const { body } = feed(route.request().postData());
+        if (mode === "denied") return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { ...body, state: mode } });
+    });
+    await openChartOrder(p);
+    await p.waitForSelector("#sheet .live-tag.stale");
+    if (await p.locator('section[data-tab="orders"] .group-head').count()) throw new Error("Repeated single-core total");
+    await shellShot(p, "lists-stale-tick");
+    orders.can_control = false;
+    await p.waitForFunction(text => document.querySelector(".order-scope")?.textContent === text, t.mini_view_only);
+    if (await p.locator("#sheet .order-actions button").count()) throw new Error("Actions after permission loss");
+    await shellShot(p, "lists-viewer");
+    orders.can_control = true;
+    await p.waitForSelector("#sheet .order-actions button");
+    mode = "closing";
+    await p.waitForSelector("#sheet .chart-banner");
+    if (await p.locator("#sheet .order-actions button").count()) throw new Error("Closing left commands available");
+    await shellShot(p, "lists-closing");
+    mode = "closed";
+    await p.waitForFunction(text => document.querySelector("#sheet .chart-banner").textContent === text, t.mini_chart_closing_late);
+    await shellShot(p, "lists-no-result");
+    await p.keyboard.press("Escape");
+    mode = "denied";
+    await p.click(".order-row");
+    await p.waitForSelector("#sheet .chart-state-title");
+    if (await p.locator("#sheet .order-actions, #sheet .chart-retry, #sheet .chart-details .num, #sheet .hero-value").count())
+        throw new Error("Denied tape left sensitive numbers, a retry or commands");
+    await shellShot(p, "lists-denied");
+    await p.keyboard.press("Escape");
+    mode = "stale";
+    orders.orders = [{ ...CHART_ORDER, market: "" }];
+    await p.waitForSelector(".order-row:not(:has(.coin-btn))");
+    await p.click(".order-row");
+    if (!await p.isVisible("#sheet .cmd-cancel") || await p.isVisible("#sheet .cmd-danger, #sheet .order-chart"))
+        throw new Error("Marketless order should only offer cancellation");
+    await settle(p);
+}
+
 const SCREENS = [
     { name: "preference-frames", run: preferenceFrames },
+    { name: "lists-states", run: listStates },
+    { name: "lists", run: listScreens, api: listReplies },
     { name: "shell-contrast", run: shellContrast },
     { name: "shell-rail", run: shellRail },
     { name: "shell-intent", api: () => coinApi(coinFeed()), run: shellIntent },
@@ -4648,7 +4866,7 @@ const SCREENS = [
             if (!shown.includes(label)) throw new Error("stale Panic Sell label: " + shown + " targets " + targets);
         }
         const confirms = await p.evaluate(() => window.confirms);
-        if (targets.join() !== "true,false" || confirms[1] !== t.mini_panic_off_confirm.replace("{coin}", CHART_ORDER.coin)) {
+        if (targets.join() !== "true,false" || confirms[1] !== t.mini_panic_off_confirm.replace("{coin}", CHART_ORDER.coin).replace("{core}", CHART_ORDER.core_name)) {
             throw new Error("stale Panic Sell confirmation or target: " + JSON.stringify({ confirms, targets }));
         }
     } },
@@ -5258,7 +5476,7 @@ async function volumeChecks(page, screen, texts) {
         }
     }
     if (screen === "trades-open-group-open") {
-        const rows = page.locator('section[data-tab="orders"] .order-row');
+        const rows = page.locator('section[data-tab="orders"] .card:has(.group-head)').first().locator(".order-row");
         if (await rows.locator(".order-actions, .cmd").count() || await rows.locator(".chev").count() !== 3
             || await rows.locator(".order-armed").count() !== 1
             || !(await rows.nth(1).innerText()).includes(texts.mini_panic_armed)
@@ -5437,16 +5655,16 @@ async function checkGroupLayout(page, tab) {
         if (tab === "cores") {
             const badges = [...head.querySelectorAll(".badge")].filter((badge) => badge.getClientRects().length);
             const expanded = head.getAttribute("aria-expanded") === "true";
-            if (badges.length !== (expanded ? 2 : 1) || badges[0].getBoundingClientRect().top < box.bottom) {
-                throw new Error("only an open exchange shows exclusions under its name");
+            if (badges.length !== 2 || badges[0].getBoundingClientRect().top < box.bottom) {
+                throw new Error("both exchange warnings belong under its name even when folded");
             }
             if (expanded) {
                 const rows = root.querySelectorAll(".core-row");
                 const status = rows[0].querySelector(".core-sub");
                 const balance = rows[0].querySelector(".balance-figure");
-                if (balance.getBoundingClientRect().bottom > status.getBoundingClientRect().top ||
-                    status.textContent.split(" · ").length !== 4 || !status.textContent.includes("6.3")) {
-                    throw new Error("the first trading core needs its balance above status, both pings and CPU");
+                if (!balance.getBoundingClientRect().width || status.textContent.split(" · ").length !== 2 ||
+                    !status.textContent.includes("25") || status.textContent.includes("6.3")) {
+                    throw new Error("the list shows balance and ping, CPU and exchange ping belong in detail");
                 }
                 if (!rows[3].querySelector(".trading-off")) {
                     throw new Error("a stopped core must show the trading warning");

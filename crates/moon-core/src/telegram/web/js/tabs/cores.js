@@ -9,19 +9,21 @@ import { clear, el } from "../core/dom.js";
 import { hapticSelection } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
-import { payloads } from "../core/store.js";
+import { hasData, payloads } from "../core/store.js";
 import { headerBackAvailable } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { detailLine } from "../ui/detail-line.js";
-import { appendGroups, coreProblem, ensureCollapse } from "../ui/group.js";
+import { appendGroups, coreProblem, ensureCollapse, revealGroups } from "../ui/group.js";
 import { balanceRevealed, eyeIcon, paintFigure, setBalanceRevealed } from "../ui/money.js";
 import { emptyState } from "../ui/state.js";
-import { onOffPill } from "../ui/toggle.js";
+import { syncInlineFeedback } from "../ui/cmd-line.js";
+import { listSplit } from "./list-split.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { restoreScroll, sections, syncBackButton } from "./shell.js";
 
 // Which core ids have their coin list open. Survives a repaint; not persisted.
 const coinsOpen = {};
+const waitingForRead = new Set();
 
 // Today's realised profit on the Cores hero. A cancelled read leaves no line.
 // `at` is the last completed fetch. A Cores poll or selecting the Cores tab
@@ -30,9 +32,7 @@ let coresTodayGen = 0;
 
 let coresTodayFlight = false;
 
-let coresTodayShown = false;
-
-let coresTodayPending = false;
+let missingCore = false;
 
 let coresToday = { phase: "idle", line: null, at: 0 };
 
@@ -77,6 +77,7 @@ function coreGroupSummary(items) {
         }
         if (warnings.childNodes.length) wrap.appendChild(warnings);
     }
+    if (!found) figures.appendChild(el("span", "hint", tr("mini_unvalued")));
     return wrap;
 }
 
@@ -91,6 +92,7 @@ function exchangeBalance(name) {
     return null;
 }
 
+/** Match connection dots to the current fault or lifecycle state. */
 function dotClass(core) {
     if (core.fault || core.conn === "failed" || core.conn === "disconnected") return "dot dot-bad";
     if (core.conn === "ready") return "dot dot-ok";
@@ -109,14 +111,7 @@ function coreStatus(core) {
     if (typeof core.ping_ms === "number") {
         parts.push(tr("mini_ping").toLowerCase() + " " + unitText(core.ping_ms, "mini_unit_ms"));
     }
-    if (typeof core.exch_ping_ms === "number") {
-        parts.push(tr("report_exchange_menu").toLowerCase() + " " + unitText(core.exch_ping_ms, "mini_unit_ms"));
-    }
-    var cpu = typeof core.cpu_proc === "number" ? core.cpu_proc : core.cpu_sys;
-    if (typeof cpu === "number") {
-        parts.push(tr("mini_cpu") + " " + Math.round(cpu * 10) / 10 + tr("mini_unit_pct"));
-    }
-    var sub = el("div", "sub core-sub", parts.join(" · "));
+    var sub = el("span", "sub core-sub", parts.join(" · "));
     if (core.trading !== true) {
         if (parts.length) sub.appendChild(document.createTextNode(" · "));
         var off = core.trading === false;
@@ -126,74 +121,47 @@ function coreStatus(core) {
     return sub;
 }
 
-/** Build a navigable `core` row with its balance and a separate coin-list toggle. */
+/** Keep the labelled coin toggle separate from the button that opens the core. */
+function coinToggle(core) {
+    var coins = core.coins || [];
+    if (!coins.length) return null;
+    var toggle = button("coin-chev", tr("mini_coins"), function () {
+        coinsOpen[core.id] = !coinsOpen[core.id];
+        hapticSelection();
+        paintCores();
+    });
+    toggle.appendChild(el("b", "num", coins.length));
+    toggle.setAttribute("aria-expanded", String(!!coinsOpen[core.id]));
+    toggle.setAttribute("aria-label", tr("mini_coins") + " · " + coins.map(c => c.coin).join(", "));
+    return toggle;
+}
+
+/** A row selects a stable id even if two cores share their name. */
 function coreRow(core) {
-    var row = el("div", "row core-row");
-    row.setAttribute("role", "button");
-    row.tabIndex = 0;
-    row.addEventListener("click", function () {
-        openCoreDetail(core.id);
-    });
-    row.addEventListener("keydown", function (event) {
-        if (event.target !== row) return;
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        openCoreDetail(core.id);
-    });
+    var row = button("core-row", "", () => openCoreDetail(core.id));
+    row.dataset.core = core.id;
     row.appendChild(el("span", dotClass(core)));
-    var top = row.appendChild(el("div", "core-top"));
-    var name = top.appendChild(el("div", "name core-name", core.name || ""));
-    name.title = core.name || "";
-    var figure = core.balance;
-    var coins = Array.isArray(core.coins) ? core.coins : [];
-    if (figure) {
-        var money = el("div", "core-balance");
-        var badge = balanceBadge(figure.state);
-        if (badge) money.appendChild(badge);
-        var total = el("span", "");
-        paintFigure(total, figure.total_text, figure.total, "num balance-figure");
-        money.appendChild(total);
-        top.appendChild(money);
-    }
-    if (coins.length) {
-        var open = !!coinsOpen[core.id];
-        var toggle = document.createElement("button");
-        toggle.type = "button";
-        toggle.className = "coin-chev";
-        toggle.setAttribute("aria-expanded", open ? "true" : "false");
-        toggle.setAttribute("aria-label", coinNames(coins));
-        toggle.textContent = open ? "\u25BE" : "\u25B8";
-        toggle.addEventListener("click", function (event) {
-            event.stopPropagation();
-            coinsOpen[core.id] = !coinsOpen[core.id];
-            hapticSelection();
-            paintCores();
-        });
-        top.appendChild(toggle);
-    }
+    var top = row.appendChild(el("span", "core-top"));
+    top.appendChild(el("span", "name core-name", core.name));
+    var figure = core.balance || {};
+    var badge = balanceBadge(figure.state);
+    if (badge) top.appendChild(badge);
+    var total = row.appendChild(el("span"));
+    paintFigure(total, figure.total_text, figure.total, "num balance-figure");
     row.appendChild(coreStatus(core));
-    // Per-core controls live on the detail screen the row opens.
-    row.appendChild(el("span", "row-chev", "\u203A"));
     return row;
 }
 
-/** Return the non-empty names in `coins` as the coin-toggle's accessible label. */
-function coinNames(coins) {
-    var names = [];
-    var i;
-    for (i = 0; i < coins.length; i++) {
-        if (coins[i] && coins[i].coin) names.push(coins[i].coin);
-    }
-    return names.join(", ");
-}
-
-/** Return `core`'s row and its coin list when this popup has that list expanded. */
+/** Keep the coin list under the row when expanding it in either orientation. */
 function coreBlock(core) {
-    var coins = Array.isArray(core.coins) ? core.coins : [];
-    if (!coinsOpen[core.id] || !coins.length) return coreRow(core);
     var block = el("div", "core-block");
-    block.appendChild(coreRow(core));
-    block.appendChild(coinList(coins, core.balance));
+    var line = block.appendChild(el("div", "core-line"));
+    line.classList.toggle("selected-row", core.id === coreDetailId);
+    line.appendChild(coreRow(core));
+    var toggle = coinToggle(core);
+    if (toggle) line.appendChild(toggle);
+    line.appendChild(el("span", "row-chev", "›"));
+    if (toggle && coinsOpen[core.id]) block.appendChild(coinList(core.coins, core.balance));
     return block;
 }
 
@@ -201,7 +169,8 @@ function coreBlock(core) {
 function coinList(coins, figure) {
     var list = el("div", "coin-list");
     var i;
-    for (i = 0; i < coins.length; i++) list.appendChild(coinLine(coins[i], figure));
+    var ordered = coins.slice().sort((a, b) => Number(a.value == null) - Number(b.value == null));
+    for (i = 0; i < ordered.length; i++) list.appendChild(coinLine(ordered[i], figure));
     return list;
 }
 
@@ -243,6 +212,8 @@ function massActions(cores) {
     card.setAttribute("role", "group");
     card.setAttribute("aria-label", tr("mini_all_cores"));
     card.appendChild(el("span", "mass-title", tr("mini_all_cores")));
+    card.appendChild(feedbackSlot("all"));
+    card.appendChild(el("div", "mass-scope", trf("mini_all_scope", { n: ids.length })));
     // One line per switch: its name and how many cores have it on, then two actions for
     // every core. Neither button is a selected state; Stop only carries the danger tone.
     function addPair(label, key, onConfirm, offConfirm) {
@@ -261,100 +232,145 @@ function massActions(cores) {
             var btn = document.createElement("button");
             btn.type = "button";
             btn.className = "cmd group-action" + (turnOn ? "" : " cmd-danger");
-            btn.textContent = tr(turnOn ? "mini_start_all" : "mini_stop_all");
+            btn.textContent = key === "trading" ? tr(turnOn ? "mini_command_start" : "mini_command_stop")
+                : tr(turnOn ? "mini_start_all" : "mini_stop_all");
             btn.setAttribute("aria-label", label + ": " + btn.textContent);
             btn.disabled = commandBusy || !ids.length;
+            btn.setAttribute("aria-disabled", String(commandBusy));
             btn.addEventListener("click", function () {
                 if (commandBusy || !ids.length) return;
                 var ask = trf(turnOn ? onConfirm : offConfirm, { n: ids.length });
-                runCommand(ask, "/api/cores/switch", { cores: ids, switch: key, on: turnOn });
+                runCommand(ask, "/api/cores/switch", { cores: ids, switch: key, on: turnOn }, null, null, { slot: feedbackFor("all") });
             });
             pair.appendChild(btn);
         });
         card.appendChild(group);
     }
-    addPair(tr("mini_trading"), "trading", "mini_cores_trading_on_confirm", "mini_cores_trading_off_confirm");
+    addPair(tr("mini_core_trade_label"), "trading", "mini_cores_trading_on_confirm", "mini_cores_trading_off_confirm");
     addPair(tr("mini_autodetect"), "auto_detect", "mini_cores_auto_on_confirm", "mini_cores_auto_off_confirm");
     return card;
 }
 
-/** Repaint the core list or open detail, retaining scroll and requesting today's profit. */
+/** A late result belongs to its original card, never to the next selected core. */
+function feedbackFor(key) {
+    return function () {
+        if (current !== "cores") return null;
+        return Array.from(sections.cores.querySelectorAll(".core-outcomes"))
+            .find(slot => slot.dataset.target === String(key) && slot.parentElement.getClientRects().length);
+    };
+}
+
+/** Keep the idle scope out of the result stack so that pending messages replace it. */
+function feedbackSlot(key) {
+    var slot = el("div", "core-outcomes");
+    slot.dataset.target = key;
+    slot.setAttribute("role", "status");
+    return slot;
+}
+
+/** Reveal all affected exchanges or jump straight to the only unhealthy core. */
+function attention(problems) {
+    var link = button("core-attention", "", function () {
+        if (problems.length === 1) return openCoreDetail(problems[0].id);
+        revealGroups("cores", problems.map(c => c.exchange || ""));
+        paintCores();
+        var rows = sections.cores.querySelectorAll(".core-row");
+        var first = Array.from(rows).find(row => row.dataset.core === String(problems[0].id));
+        first.scrollIntoView({ block: "center" });
+        first.focus({ preventScroll: true });
+    });
+    var caption = link.appendChild(el("span", "", trf("mini_attention", { n: problems.length })));
+    caption.appendChild(el("span", "", problems.map(c => c.name).join(" · ")));
+    link.appendChild(el("span", "", "›"));
+    return link;
+}
+
+/** Rebuild the snapshots inside stable scroll owners, preserving focus and scroll across polls. */
 function paintCores() {
     var host = sections.cores;
-    var y = window.pageYOffset || 0;
-    clear(host);
+    var y = window.scrollY;
     var data = payloads.cores || {};
-    var cores = Array.isArray(data.cores) ? data.cores : [];
-    if (coreDetailId != null) {
-        var shownCore = findCore(cores, coreDetailId);
-        if (shownCore) {
-            coresTodayPending = false;
-            paintCoreDetail(host, shownCore, data);
-            restoreScroll(y);
-            return;
-        }
-        // The core left the list (grant or config change): back to the list at its
-        // old scroll; restoreScroll below scrolls there and syncs the Back button.
+    var cores = data.cores || [];
+    var shown = coreDetailId == null ? null : findCore(cores, coreDetailId);
+    if (coreDetailId != null && !shown) {
         coreDetailId = null;
+        missingCore = true;
         y = coreListY;
     }
-    var online = 0;
-    var problems = 0;
-    var i;
-    for (i = 0; i < cores.length; i++) {
-        if (cores[i].conn === "ready") online += 1;
-        if (coreProblem(cores[i])) problems += 1;
-    }
     if (!cores.length) {
-        coresTodayPending = false;
-        host.appendChild(emptyState(tr("mini_empty_cores")));
+        clear(host);
+        host.appendChild(emptyState(tr(data.can_control ? "mini_empty_cores" : "mini_no_grants")));
+        syncInlineFeedback();
         restoreScroll(y);
         return;
     }
-    coresTodayPending = false;
-    ensureCoresToday();
-    var summary = host.appendChild(el("div", "pane-summary"));
-    summary.appendChild(coresHero(data));
-    var strip = el("div", "stat-strip");
-    strip.setAttribute("role", "group");
-    strip.setAttribute(
-        "aria-label",
-        tr("mini_cores_online").replace("{online}", String(online)).replace("{total}", String(cores.length))
-    );
-    strip.appendChild(el("span", "stat-value num", online + "/" + cores.length));
-    strip.appendChild(el("span", "stat-label", tr("mini_online")));
-    if (problems > 0) {
-        strip.appendChild(el("span", "neg", tr("mini_cores_problems").replace("{n}", String(problems))));
+    if (!host.querySelector(".list-split")) clear(host);
+    var root = listSplit(host, 320, paintCores);
+    var list = root.querySelector(".split-list");
+    var detail = root.querySelector(".split-detail");
+    var split = root.classList.contains("split");
+    var listY = list.scrollTop;
+    var detailY = detail.dataset.core === String(coreDetailId) ? detail.scrollTop : 0;
+    var active = document.activeElement;
+    var focusKey = host.contains(active) ? active.dataset.focus : null;
+    host.querySelector(".pane-summary")?.remove();
+    if (!shown || split) {
+        var summary = el("div", "pane-summary");
+        summary.appendChild(coresHero(data, cores));
+        host.prepend(summary);
     }
-    summary.appendChild(strip);
-    if (data.can_control) host.appendChild(massActions(cores));
-    // Exchange groups start folded; the header summary says how many cores are online.
+    clear(list);
+    clear(detail);
+    detail.dataset.core = coreDetailId;
+    var problems = cores.filter(coreProblem);
+    if (problems.length) list.appendChild(attention(problems));
+    if (data.can_control && !split) list.appendChild(massActions(cores));
     ensureCollapse("cores", cores, null);
-    appendGroups(
-        host, "cores", cores, coreProblem,
-        coreBlock,
-        paintCores, null, null, null, coreGroupSummary
-    );
+    appendGroups(list, "cores", cores, coreProblem, coreBlock, paintCores, null, null, null, coreGroupSummary);
+    if (shown) paintCoreDetail(detail, shown, data);
+    else if (split) {
+        if (data.can_control) detail.appendChild(massActions(cores));
+        detail.appendChild(el("p", "choose-item", tr(missingCore ? "mini_core_removed" : "mini_choose_core")));
+    }
+    for (var node of host.querySelectorAll("button")) {
+        var row = node.closest(".core-block")?.querySelector(".core-row");
+        node.dataset.focus = [row?.dataset.core, node.className, node.getAttribute("aria-label") || node.dataset.value,
+            node.querySelector(".name")?.textContent].join("|");
+        if (node.dataset.focus === focusKey && !node.disabled) node.focus({ preventScroll: true });
+    }
+    list.scrollTop = listY;
+    detail.scrollTop = detailY;
+    var pin = detail.querySelector(".core-pin");
+    /** Pin the name only after the overview has left the reading area. */
+    function pinTarget() {
+        pin.classList.toggle("stuck", detail.scrollTop > detail.querySelector(".detail-head").offsetHeight);
+    }
+    detail.onscroll = split && pin ? pinTarget : null;
+    if (detail.onscroll) pinTarget();
+    syncInlineFeedback();
     restoreScroll(y);
 }
 
-// The Cores tab. A profit line that arrived (or is owed) since the last paint needs one even
-// when the core list's bytes did not change; every read and every selection asks for today's
-// profit, and an explicit refresh forgets it first.
+/** Snapshot reads and explicit refreshes share the same profit cache. */
 export const CORES_TAB = {
     paint: paintCores,
     path: "/api/cores",
-    repaintSame: function () {
-        return !!((coreDetailId == null && coresToday.line && !coresTodayShown) || coresTodayPending);
-    },
     afterRead: ensureCoresToday,
-    shown: ensureCoresToday,
+    shown: function () {
+        if (hasData.cores) paintCores();
+        ensureCoresToday();
+    },
+    dropped: function () {
+        dropCoreDetail();
+        resetCoresToday();
+        queueMicrotask(syncInlineFeedback);
+    },
     refresh: resetCoresToday
 };
 
 /** Return the Cores total from `data`, trust badges, and any cached profit line. */
-function coresHero(data) {
-    var hero = el("div", "card hero");
+function coresHero(data, cores) {
+    var hero = el("div", "card hero cores-hero");
     var head = el("div", "hero-head");
     head.appendChild(el("p", "label", tr("mini_cores_total")));
     var eye = document.createElement("button");
@@ -388,67 +404,41 @@ function coresHero(data) {
         }
         hero.appendChild(meta);
     }
+    var today = hero.appendChild(el("div", "core-today", tr("mini_cores_today") + " "));
     var line = coresToday.line;
-    if (line && line.text) {
-        var today = el("p", "hero-sub");
-        today.appendChild(document.createTextNode(tr("mini_cores_today") + ": "));
-        var profit = el("span", "");
-        paintFigure(profit, line.text, line.usdt, "num");
-        today.appendChild(profit);
-        hero.appendChild(today);
-        coresTodayShown = true;
-    } else {
-        coresTodayShown = false;
-    }
+    var value = today.appendChild(el("span"));
+    if (coresToday.phase !== "ready") value.textContent = tr("mini_counting");
+    else if (!line) value.textContent = tr("mini_today_failed");
+    else if (!balanceRevealed && (line.unknown_orders > 0 || line.text)) paintFigure(value, line.text || String(line.unknown_orders), null, "num");
+    else if (line.unknown_orders > 0) value.textContent = trf("mini_today_unpriced", { n: line.unknown_orders });
+    else if (!line.text || line.usdt == null) value.textContent = tr("mini_unvalued");
+    else paintFigure(value, line.text, line.usdt, "num");
+    var online = cores.filter(c => c.conn === "ready").length;
+    hero.appendChild(el("div", "hero-sub", online + "/" + cores.length + " " + tr("mini_online")));
     return hero;
 }
 
-/** Invalidate old profit callbacks and clear the line before an explicit Cores refresh. */
+/** Invalidate pending callbacks when the user explicitly refreshes or loses access. */
 function resetCoresToday() {
-    coresTodayGen += 1;
+    coresTodayGen++;
     coresTodayFlight = false;
-    coresTodayShown = false;
-    coresTodayPending = true;
     coresToday = { phase: "idle", line: null, at: 0 };
 }
 
-/** Return `res`'s formatted report total, or null on failure or any unknown order. */
-function todayLine(res) {
-    if (!res.ok || !res.data || !res.data.total) return null;
-    var total = res.data.total;
-    if (typeof total.unknown_orders === "number" && total.unknown_orders > 0) return null;
-    if (!total.text) return null;
-    return { text: total.text, usdt: total.usdt };
-}
-
-/** Return whether a completed profit fetch is younger than REPORT_POLL_MS. */
-function coresTodayFresh() {
-    return coresToday.phase === "ready" && Date.now() - coresToday.at < REPORT_POLL_MS;
-}
-
-// One report read for today's profit. A cancel leaves no line. A completed read is kept
-// until it is older than REPORT_POLL_MS. The Cores poll and selecting the Cores tab both
-// call this. Do not start another read from the cancel callback: selectTab cancels before
-// it changes the current tab, and a replacement read would outlive the switch.
+/** Reserve the profit row during a read. Never rebuild a live control for an unrelated total. */
 function ensureCoresToday() {
-    if (coresTodayFlight || coresTodayFresh()) return;
+    if (coresTodayFlight || Date.now() - coresToday.at < REPORT_POLL_MS) return;
     coresTodayFlight = true;
     var gen = coresTodayGen;
     api("/api/report", { period: "today" }).then(function (res) {
         if (gen !== coresTodayGen) return;
         coresTodayFlight = false;
-        if (res.cancelled) {
-            coresToday = { phase: "idle", line: null, at: 0 };
-            return;
-        }
-        var line = todayLine(res);
-        var show = !!(line && line.text);
-        var prev = coresToday.line;
-        var textChanged = (!line) !== (!prev)
-            || (!!line && !!prev && (line.text !== prev.text || line.usdt !== prev.usdt));
-        coresToday = { phase: "ready", line: line, at: Date.now() };
-        if (current === "cores" && coreDetailId == null && (show !== coresTodayShown || textChanged)) {
-            paintCores();
+        if (res.cancelled) return;
+        coresToday = { phase: "ready", line: res.ok && res.data?.total, at: Date.now() };
+        var hero = sections.cores.querySelector(".cores-hero");
+        if (current === "cores" && hero && hasData.cores) {
+            var data = payloads.cores;
+            hero.replaceWith(coresHero(data, data.cores));
         }
     });
 }
@@ -464,7 +454,8 @@ function findCore(cores, id) {
 function openCoreDetail(id) {
     if (coreDetailId === id) return;
     hapticSelection();
-    coreListY = window.pageYOffset || 0;
+    missingCore = false;
+    if (coreDetailId == null) coreListY = window.pageYOffset || 0;
     coreDetailId = id;
     paintCores();
     window.scrollTo(0, 0);
@@ -484,6 +475,7 @@ export function closeCoreDetail() {
 /** Forget the open core detail when another tab is selected (a tab-change listener). */
 export function dropCoreDetail() {
     coreDetailId = null;
+    missingCore = false;
 }
 
 /** True while a core's detail screen is open: Back returns to the list. */
@@ -496,46 +488,78 @@ function unitText(value, unitKey) {
     return String(value) + " " + tr(unitKey);
 }
 
-// One core in full: state, build, memory, CPU and pings; the owner also gets its controls.
-// One switch row of the detail screen: label left, ON / OFF pill right.
-function detailSwitch(core, label, field, key) {
-    var line = el("div", "row spread detail-switch");
-    line.appendChild(el("span", "grow", label));
-    var state = core[field];
-    var known = state === true || state === false;
-    var pill = onOffPill(known ? state : null, true, false, commandBusy);
-    pill.setAttribute("aria-label", label);
-    pill.addEventListener("click", function () {
-        if (commandBusy || !known) return;
-        runCommand(null, "/api/core/switch", { core: core.id, switch: key, on: !state });
-    });
-    line.appendChild(pill);
+/** Keep the last host state selected while the opposite action waits for a new snapshot. */
+function detailSwitch(core, label, key) {
+    var line = el("div", "detail-switch");
+    var name = line.appendChild(el("span", "", label));
+    var state = core[key];
+    var known = typeof state === "boolean";
+    if (!known) name.appendChild(el("small", "", tr("mini_state_unknown")));
+    var pair = line.appendChild(el("div", "switch-pair"));
+    for (let on of [true, false]) {
+        let text = tr(on ? "mini_settings_on" : "mini_settings_off");
+        let target = JSON.stringify([core.id, key, on]);
+        /** The acknowledgement releases the global lock. Only this segment awaits its read. */
+        function waiting(active) {
+            if (active) waitingForRead.add(target);
+            else waitingForRead.delete(target);
+            if (coreDetailId !== core.id || current !== "cores") return;
+            var displayed = sections.cores.querySelector('[data-value="' + key + on + '"]');
+            if (!displayed) return;
+            displayed.setAttribute("aria-busy", String(active));
+            displayed.classList.toggle("pending", active);
+            displayed.disabled = active || commandBusy || displayed.hasAttribute("data-locked");
+            displayed.setAttribute("aria-disabled", String(displayed.disabled));
+        }
+        let control = button("cmd", text, function () {
+            control.setAttribute("aria-busy", "true");
+            runCommand(null, "/api/core/switch", { core: core.id, switch: key, on }, null, null, { slot: feedbackFor(core.id), waiting });
+        });
+        control.dataset.value = key + on;
+        control.setAttribute("aria-label", label + " · " + text);
+        control.setAttribute("aria-pressed", String(state === on));
+        if (!known || state === on) control.dataset.locked = "";
+        if (waitingForRead.has(target)) {
+            control.classList.add("pending");
+            control.setAttribute("aria-busy", "true");
+        }
+        control.disabled = commandBusy || !known || state === on || waitingForRead.has(target);
+        control.setAttribute("aria-disabled", String(control.disabled));
+        if (!known) control.setAttribute("aria-description", tr("mini_state_unknown"));
+        pair.appendChild(control);
+    }
     return line;
 }
 
-// Owner controls of the detail screen: two switch rows, then full-width actions.
+/** One-tap switches and reconnect retain their original semantics. Cancel still asks once. */
 function detailControls(core) {
     var controls = el("div", "card detail-controls");
-    controls.appendChild(detailSwitch(core, tr("mini_trading"), "trading", "trading"));
-    controls.appendChild(detailSwitch(core, tr("mini_autodetect"), "auto_detect", "auto_detect"));
-    var line = el("div", "detail-actions");
+    controls.appendChild(el("div", "core-live", tr("mini_switch_live")));
+    controls.appendChild(feedbackSlot(core.id));
+    controls.appendChild(detailSwitch(core, tr("mini_trading"), "trading"));
+    controls.appendChild(detailSwitch(core, tr("mini_autodetect"), "auto_detect"));
+    var line = controls.appendChild(el("div", "detail-actions"));
     var cancel = button("cmd action-btn cmd-danger", tr("mini_cancel_all"), function () {
-        if (commandBusy) return;
-        // The desktop asks a second click for the same action; the page asks one confirm.
-        runCommand(tr("mini_cancel_all_confirm"), "/api/core/cancel_all", { core: core.id });
+        runCommand(tr("mini_cancel_all_confirm"), "/api/core/cancel_all", { core: core.id }, null, null, { slot: feedbackFor(core.id) });
     });
-    cancel.disabled = commandBusy;
     line.appendChild(cancel);
+    if (core.conn !== "ready") {
+        cancel.dataset.locked = "";
+        cancel.setAttribute("aria-description", tr("mini_cancel_offline"));
+        line.appendChild(el("small", "", tr("mini_cancel_offline")));
+    }
     var reconnect = button("cmd action-btn", tr("mini_reconnect"), function () {
-        if (commandBusy) return;
-        runCommand(null, "/api/core/reconnect", { core: core.id });
+        runCommand(null, "/api/core/reconnect", { core: core.id }, null, null, { slot: feedbackFor(core.id) });
     });
-    reconnect.disabled = commandBusy;
     line.appendChild(reconnect);
-    controls.appendChild(line);
+    for (var action of [cancel, reconnect]) {
+        action.disabled = commandBusy || action.hasAttribute("data-locked");
+        action.setAttribute("aria-disabled", String(action.disabled));
+    }
     return controls;
 }
 
+/** Keep the selected core's identity above the controls when its balance scrolls out of view. */
 function paintCoreDetail(host, core, data) {
     var wrap = el("div", "core-detail");
     // Telegram's header back arrow already closes the screen; the text link is only for a
@@ -543,7 +567,7 @@ function paintCoreDetail(host, core, data) {
     if (!headerBackAvailable()) {
         wrap.appendChild(button("cmd text-btn detail-back", "‹ " + tr("mini_back"), closeCoreDetail));
     }
-    var head = el("div", "card");
+    var head = el("div", "card core-overview");
     var top = el("div", "row detail-head");
     top.appendChild(el("span", dotClass(core)));
     var body = el("div", "grow");
@@ -555,8 +579,20 @@ function paintCoreDetail(host, core, data) {
     if (sub.length) body.appendChild(el("div", core.fault ? "sub neg" : "sub", sub.join(" · ")));
     top.appendChild(body);
     head.appendChild(top);
+    var balance = core.balance || {};
+    var money = head.appendChild(el("div", "detail-money"));
+    var badge = balanceBadge(balance.state);
+    if (badge) money.appendChild(badge);
+    paintFigure(money.appendChild(el("span")), balance.total_text, balance.total, "num balance-figure");
+    var toggle = coinToggle(core);
+    if (toggle) money.appendChild(toggle);
+    if (toggle && coinsOpen[core.id]) head.appendChild(coinList(core.coins, balance));
     wrap.appendChild(head);
-    var facts = el("div", "card");
+    var identity = el("div", "core-pin");
+    wrap.prepend(identity);
+    var pin = identity.appendChild(el("div", "", core.name));
+    pin.appendChild(el("small", "", core.exchange));
+    var facts = el("div", "card core-facts");
     detailLine(facts, tr("mini_version"), core.version);
     detailLine(facts, tr("mini_memory"), unitText(core.mem_mb, "mini_unit_mb"));
     detailLine(facts, tr("mini_free_memory"), unitText(core.free_mem_mb, "mini_unit_mb"));
@@ -567,6 +603,6 @@ function paintCoreDetail(host, core, data) {
     wrap.appendChild(facts);
     if (data && data.can_control) {
         wrap.appendChild(detailControls(core));
-    }
+    } else wrap.appendChild(el("p", "view-only", tr("mini_view_only")));
     host.appendChild(wrap);
 }
