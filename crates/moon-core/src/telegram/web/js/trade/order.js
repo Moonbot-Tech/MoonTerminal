@@ -87,14 +87,18 @@ function writeContext(path, body, lineCore) {
     return { action, key, target: body.market + suffix, label: (d?.market_display || body.market) + suffix };
 }
 
-/** Re-evaluate the source on remount. The shared stack handles its own late-action prefix. */
+/** Keep the source captured at submission. Unresolved actions stay on the shared stack
+ * until an Orders snapshot, even after the trader leaves the chart.
+ */
 function outcome(context, line, tone, refusal) {
     orderView.closeDrawer();
+    if (context.until) {
+        if (chartReceiptsActive()) return tradeSay(context.label + " · " + line, tone, context);
+        return tradeSay(line, tone, { ...context, kind: "trade" });
+    }
     // Outside Chart the standalone message must not quote a cached market minimum.
-    if (refusal === "below_minimum" && !chartReceiptsActive()) return tradeSay(tr("mini_cmd_below_minimum"), tone);
-    return tradeSay(function () {
-        return current === "chart" && chartActive !== context.key ? context.label + " · " + line : line;
-    }, tone, chartReceiptsActive() ? context : { ...context, kind: "trade" });
+    var standalone = refusal === "below_minimum" ? tr("mini_cmd_below_minimum") : null;
+    return tradeSay(line, tone, { ...context, standalone });
 }
 
 /**

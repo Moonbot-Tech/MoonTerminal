@@ -2478,10 +2478,18 @@ const ROWS_SCREENS = [
             c.book = { bids: [], asks: [{ price: 100.02, text: "100.020", qty: 1 }] };
             let sent;
             c.opts.onTradeTap = (price, side, exact) => { sent = exact; };
-            cv.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse",
-                clientX: r.right - 5, clientY: r.top + y, pointerId: 7 }));
-            if (sent !== "100.020" || c.host.dataset.cursor !== sent || !cv.previewFrame.texts.some(t => t.label === sent))
-                errors.push("cursor " + c.host.dataset.cursor + " submitted " + sent);
+            const mouse = { bubbles: true, pointerType: "mouse", clientX: r.right - 5, clientY: r.top + y, pointerId: 7 };
+            cv.dispatchEvent(new PointerEvent("pointermove", mouse));
+            const painted = c.host.dataset.cursor;
+            if (painted !== "100.020" || !cv.previewFrame.texts.some(t => t.label === painted))
+                errors.push("missing quote before the press " + painted);
+            // The book expires between the hover and its next scheduled repaint.
+            c.book.stale = true;
+            cv.dispatchEvent(new PointerEvent("pointerdown", mouse));
+            if (sent !== painted) errors.push("cursor " + painted + " submitted " + sent);
+            sent = null;
+            cv.dispatchEvent(new PointerEvent("pointerdown", { ...mouse, button: 2, clientY: mouse.clientY + 10 }));
+            if (sent) errors.push("traded an unpainted mouse position " + sent);
             c.cursor = null;
             c.book = null;
             c.draw();
@@ -2525,6 +2533,17 @@ const ROWS_SCREENS = [
         ...coinApi(coinFeed()),
         "/api/chart/order": () => ({ delay: 600, body: fixture("chart_order_sent") }),
     }), run: chartGuards, viewports: [{ width: 568, height: 320 }] },
+    { name: "phone-leverage-denied", api: () => coinApi(coinFeed()), run: async p => {
+        await openChartTab(p);
+        await p.click('[data-trade="leverage"]');
+        await p.waitForSelector('[data-lev="5"]:enabled');
+        await p.route("**/api/coin/ticks", route => route.fulfill({ status: 403, body: "{}" }));
+        await p.evaluate(async () => (await import("/v/preview/js/chart/coin-view.js")).viewLive.poll());
+        await p.waitForSelector("#coin-view .chart-state-title");
+        if (await p.isVisible("#sheet [data-lev]:enabled")) throw new Error("leverage still actionable after denial");
+    }, viewports: CHART_VIEWPORTS },
+    { name: "phone-leverage-results", api: receiptApi, run: p => checkQueuedResults(p, false), viewports: CHART_VIEWPORTS },
+    { name: "phone-detached-results", api: receiptApi, run: p => checkQueuedResults(p, true), viewports: CHART_VIEWPORTS },
     { name: "phone-two-results", api: () => {
         const feed = coinFeed();
         return {
@@ -5057,6 +5076,73 @@ async function volumeChecks(page, screen, texts) {
     }
 }
 
+/** Give each market its own displayed quote pair and core name. */
+function receiptFeed() {
+    const feed = coinFeed();
+    return raw => {
+        const reply = feed(raw);
+        if (JSON.parse(raw).market === "XBETAUSDT") {
+            reply.body.market_display = "XBETA/USDT";
+            reply.body.chart_core.name = "CORE_B";
+        }
+        return reply;
+    };
+}
+
+/** Two distinct futures markets, with the first write resolved only by its intent. */
+function receiptApi() {
+    return {
+        ...coinApi(receiptFeed()),
+        "/api/chart/market": raw => ({ body: { ...fixture("chart_market_futures"), ...JSON.parse(raw) } }),
+        "/api/chart/join": () => ({ status: 504, body: {} }),
+    };
+}
+
+/** Resolve A under B's leverage picker, or both writes under More after the last tab closes. */
+async function checkQueuedResults(p, detached) {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await p.route("**/api/chart/intent", async route => {
+        await pending;
+        await route.fulfill({ json: { state: "done", result: { ok: false, error: "refused", refusal: "not_ready" } } });
+    });
+    await openChartTab(p);
+    const checking = p.waitForRequest("**/api/chart/intent");
+    await p.click('[data-trade="join"]');
+    await p.waitForSelector("[data-trade-checking]");
+    await p.evaluate(async () => {
+        const { openMarketTab } = await import("/v/preview/js/tabs/market-link.js");
+        openMarketTab({ core: 2002, market: "XBETAUSDT", coin: "XBETA", futures: true });
+    });
+    await p.click('[data-trade="leverage"]:enabled');
+    await p.waitForSelector('[data-lev="5"]:enabled');
+    await checking;
+    const leverage = p.waitForResponse("**/api/chart/leverage");
+    if (detached) {
+        await p.click('[data-lev="5"]');
+        await p.click(".market-tab.on .market-tab-close");
+        await p.click(".market-tab.on .market-tab-close");
+        await p.click(".chart-more");
+        if (await p.isVisible(".app-header") || await p.locator(".trade-toast").count()) throw new Error("expected hidden header and no chart");
+    }
+    release();
+    if (!detached) {
+        await p.waitForFunction(async () => !(await import("/v/preview/js/trade/order.js")).writeLocked(2001, "XALPHAUSDT"));
+        await p.click('[data-lev="5"]');
+    }
+    await leverage;
+    await settle(p);
+    if (detached) await p.keyboard.press("Escape");
+    const line = p.locator(detached ? "#cmd-status" : ".trade-toast");
+    await p.waitForSelector(detached ? "#cmd-status:visible" : ".trade-toast:visible");
+    const first = await line.innerText();
+    if (!first.includes("XALPHA/USDT") || !first.includes("BinF1")) throw new Error("lost first receipt: " + first);
+    await shotAt(p, detached ? "detached-first" : "leverage-first");
+    await p.waitForFunction(sel => document.querySelector(sel).textContent.includes("XBETA/USDT"),
+        detached ? "#cmd-status" : ".trade-toast", { timeout: 8000 });
+    if (!await line.isVisible() || !(await line.innerText()).includes("CORE_B")) throw new Error("missing second receipt source");
+}
+
 // Every screen at every viewport and theme; returns the files and unexpected page errors.
 async function shoot(browser, html, opts, texts) {
     const shots = [];
@@ -5847,7 +5933,8 @@ async function tradeInteractions(browser, html, texts) {
     expect(orders.length === 1, `one Long gesture sends one order, got ${orders.length}`);
     const okLine = await toastText(page);
     const hostSent = fixture("chart_order_sent").sent;
-    expect(okLine === texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
+    const source = "XALPHA/USDT · BinF1 · ";
+    expect(okLine === source + texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
         `the success line repeats what the host sent: ${okLine}`);
     if (orders.length) {
         const body = JSON.parse(orders[0].raw);
@@ -6008,7 +6095,7 @@ async function tradeInteractions(browser, html, texts) {
     await page.waitForTimeout(1500);
     expect(sent("/api/chart/order").length === 1, "a refused order is never resent");
     const minimum = texts.mini_refusal_below_minimum;
-    expect((await toastText(page)) === texts.mini_trade_refused.replace("{reason}", minimum + " (5$)"), "a refusal shows its own words");
+    expect((await toastText(page)) === source + texts.mini_trade_refused.replace("{reason}", minimum + " (5$)"), "a refusal shows its own words");
     await context.close();
     // A late reply (504) cannot tell whether it landed: say so, never resend.
     ({ page, context } = await open({ "/api/chart/order": () => ({ status: 504, body: {} }) }));
@@ -6024,7 +6111,7 @@ async function tradeInteractions(browser, html, texts) {
 
     // The picker: a search on the tab's own core, a spot result opens a tab with Buy and no Short.
     const pickerCores = fixture("cores");
-    ({ page, context } = await open({ "/api/cores": { ...pickerCores, cores: [{ ...pickerCores.cores[0], id: COIN.core, name: "CORE_A" }, ...pickerCores.cores] } }));
+    ({ page, context } = await open({ "/api/coin/ticks": receiptFeed(), "/api/cores": { ...pickerCores, cores: [{ ...pickerCores.cores[0], id: COIN.core, name: "CORE_A" }, ...pickerCores.cores] } }));
     log.sent.length = 0;
     await page.click("[data-market-pick]");
     await page.waitForSelector('[data-picker-core="1001"]');
@@ -6057,7 +6144,7 @@ async function tradeInteractions(browser, html, texts) {
     const buys = sent("/api/chart/order").filter((o) => JSON.parse(o.raw).side === "buy");
     const buySent = fixture("chart_buy_sent").sent;
     const buyLine = await toastText(page);
-    expect(buys.length === 1 && buyLine === texts.mini_trade_sent.replace("{side}", "Buy").replace("{usd}", String(buySent.usd)).replace("{price}", buySent.price),
+    expect(buys.length === 1 && buyLine === "XBETA/USDT · CORE_B · " + texts.mini_trade_sent.replace("{side}", "Buy").replace("{usd}", String(buySent.usd)).replace("{price}", buySent.price),
         `a spot Buy shows the host's buy report: ${buyLine}`);
     // The × closes the tab and the other one becomes active.
     await page.click('[data-market-tab="1001|XBETAUSDT"] .market-tab-close');
@@ -6096,7 +6183,7 @@ async function tradeInteractions(browser, html, texts) {
     const intents = sent("/api/chart/intent").map((x) => JSON.parse(x.raw).intent);
     const ordered = sent("/api/chart/order").map((x) => JSON.parse(x.raw).intent);
     expect(intents.length >= 3 && intents.every((i) => i === ordered[0]), `the check asks about the order's own intent: ${JSON.stringify({ intents, ordered })}`);
-    expect((await toastText(page)) === texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
+    expect((await toastText(page)) === source + texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
         "a done check shows the host's answer");
     expect(!(await page.locator('[data-trade="long"]').isDisabled()), "a done check unlocks the market");
     expect(sent("/api/chart/order").length === 1, "the lost order is never sent again");
@@ -6111,7 +6198,7 @@ async function tradeInteractions(browser, html, texts) {
     await page.clock.runFor(20000);
     await page.waitForFunction(() => !document.querySelector("[data-trade-checking]"), null, { timeout: 8000 })
         .catch(() => failures.push("an intent still absent after its slot must end the check"));
-    expect((await cmdLines(page)).includes(texts.mini_trade_not_sent), "an absent intent says the order was not sent");
+    expect((await cmdLines(page)).includes(source + texts.mini_trade_not_sent), "an absent intent says the order was not sent");
     expect(sent("/api/chart/order").length === 1, "an absent intent is never resent by the page");
     await context.close();
     // No answer for 120 s: unknown, check your orders; unlocked; nothing resent.
@@ -6128,7 +6215,7 @@ async function tradeInteractions(browser, html, texts) {
     await page.clock.runFor(120500);
     await page.waitForFunction(() => !document.querySelector("[data-trade-checking]"), null, { timeout: 8000 })
         .catch(() => failures.push("the check must give up after 120 s"));
-    expect((await cmdLines(page)).includes(texts.mini_trade_unknown_check), "a check that never got an answer says to check the orders");
+    expect((await cmdLines(page)).includes(source + texts.mini_trade_unknown_check), "a check that never got an answer says to check the orders");
     expect(sent("/api/chart/order").length === 1, "an order whose outcome stays unknown is never resent");
     await context.close();
 
@@ -6365,7 +6452,7 @@ async function bookInteractions(browser, html, texts) {
     // The confirmation: a toast over the chart with the host's own report, green.
     const hostSent = fixture("chart_order_sent").sent;
     const toast = await page.evaluate(() => { const t = document.querySelector(".trade-toast"); return { text: t.textContent, hidden: t.hidden, tone: t.getAttribute("data-tone"), box: t.getBoundingClientRect().height }; });
-    expect(!toast.hidden && toast.tone === "pos" && toast.box > 20 && toast.text === texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
+    expect(!toast.hidden && toast.tone === "pos" && toast.box > 20 && toast.text === "XALPHA/USDT · BinF1 · " + texts.mini_trade_sent.replace("{side}", "Long").replace("{usd}", String(hostSent.usd)).replace("{price}", hostSent.price),
         `a placed order shows its confirmation toast: ${JSON.stringify(toast)}`);
     // Sliding off the book before release cancels: nothing sent.
     log.sent.length = 0;
