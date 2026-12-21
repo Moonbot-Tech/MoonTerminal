@@ -963,7 +963,7 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
     .expect("window");
 }
 
-/// The shipped layouts retain real Classic and Auto membership and the default 220/360 px splits.
+/// Auto Full keeps the operational tabs above Orders, which gets a fifth or its minimum.
 #[test]
 fn builtins_match_the_shell_defaults() {
     use moon_core::config::presets::{BUILTIN_FULL_AUTO, BUILTIN_LITE};
@@ -979,10 +979,20 @@ fn builtins_match_the_shell_defaults() {
     assert_eq!(lite.panel_names(), ["ChartTabs", "Orders", "Report"]);
     assert!(detects.panel_names().contains(&"Detects".to_owned()));
     let auto = tree(PresetMode::Auto, BUILTIN_FULL_AUTO, "auto_dock");
-    assert_eq!(
-        auto,
-        crate::shell::workspace::topology::default_auto_workspace_topology().normalized()
-    );
+    let mut expected =
+        crate::shell::workspace::topology::default_auto_workspace_topology().normalized();
+    let DockTopologyNode::Split { sizes, .. } = &mut expected.center else {
+        panic!("missing Auto split")
+    };
+    sizes[1] = Some(crate::persistence::panel_meta::min_extent("Orders"));
+    assert_eq!(auto, expected);
+    let sections = super::factory(PresetMode::Auto, &BUILTIN_FULL_AUTO.into());
+    let dock = serde_json::from_value(sections["auto_dock"].clone()).expect("Auto Full");
+    let tall = topology::pixels(dock, [1920., 1300.]);
+    let DockTopologyNode::Split { sizes, .. } = tall.center else {
+        panic!("missing Auto split")
+    };
+    assert_eq!(sizes, [None, Some(260.)]);
 }
 
 /// The strip shares only Main's width, while the coin column spans the bottom tabs too.
