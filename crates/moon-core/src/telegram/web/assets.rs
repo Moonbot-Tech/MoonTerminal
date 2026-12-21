@@ -136,7 +136,6 @@ pub(super) const ASSETS: &[Asset] = &[
     js!("js/ui/slider.js"),
     js!("js/ui/state.js"),
     js!("js/ui/toast.js"),
-    js!("js/ui/toggle.js"),
     js!("js/ui/updated.js"),
     css!("css/tokens.css"),
     css!("css/base.css"),
