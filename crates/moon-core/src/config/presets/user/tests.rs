@@ -1,0 +1,379 @@
+//! File-level journeys with independent temporary profile roots.
+
+use super::*;
+use serde_json::json;
+
+/// A file rejected before registration cannot update the journal, controls or chart settings.
+#[test]
+fn failed_import_keeps_the_entire_profile_untouched() {
+    let root = tempfile::tempdir().expect("profile");
+    let path = root.path().join("input.json");
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = mode_default(PresetMode::Manual);
+    let before = state.clone();
+    let mut doc = json!({"format":1,"id":"user.sample","name":{"text":"Sample"},"mode":"manual","sections":{"chart_tabs":["main",3]}});
+    let malformed = doc.to_string();
+    doc["format"] = json!(2);
+    for input in ["{".to_owned(), malformed, doc.to_string()] {
+        fs::write(&path, &input).expect("fixture");
+        let result = read(&path).and_then(|preset| state.add_user(root.path(), preset, &[], true));
+        assert!(result.is_err());
+        assert_eq!(before, state);
+        assert_eq!(fs::read_to_string(&path).expect("read"), input);
+        assert_eq!(
+            fs::read_dir(root.path()).expect("profile entries").count(),
+            1
+        );
+    }
+}
+
+/// A fresh profile can consume a portable capture without learning the source's local settings.
+#[test]
+fn export_import_and_name_collision() {
+    let temp = tempfile::tempdir().expect("profile");
+    let path = temp.path().join("example.json");
+    let mut preset = snapshot(
+        "Example",
+        PresetMode::Auto,
+        Sections::from([("chart_tabs".into(), json!(["main", "add"]))]),
+    )
+    .expect("capture");
+    let portable = preset.clone();
+    preset.sections.insert(
+        "future".into(),
+        json!({"path":"C:/example","core_uid":420043}),
+    );
+    export(&path, &preset).expect("export");
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(!text.contains("C:/") && !text.contains("420043") && !text.contains("core_uid"));
+    let mut state = PresetState::default();
+    let before = state.active_auto.clone();
+    for _ in 0..2 {
+        state
+            .add_user(temp.path(), read(&path).expect("portable"), &[], true)
+            .expect("import");
+    }
+    assert_eq!(state.users[0], portable);
+    assert_eq!(state.users[1].name, PresetName::Text("Example 2".into()));
+    assert_ne!(state.users[0].id, state.users[1].id);
+    assert_eq!(state.active_auto, before);
+}
+
+/// Save, reload, edit, reset, undo and delete in each workspace family.
+#[test]
+fn user_round_trip_with_two_undo_paths() {
+    for mode in [PresetMode::Manual, PresetMode::Auto] {
+        let temp = tempfile::tempdir().expect("profile");
+        let root = temp.path();
+        let group = "GROUP_A";
+        let base = Sections::from([("chart_tabs".into(), json!(["main"]))]);
+        let edited = Sections::from([("chart_tabs".into(), json!(["main", "add"]))]);
+        let mut state = PresetState::default();
+        let id = state
+            .add_user(
+                root,
+                snapshot("Example", mode, base.clone()).expect("snapshot"),
+                &[],
+                false,
+            )
+            .expect("save");
+        state.users.clear();
+        state.load_users(root);
+        let empty = |_: &PresetId| Sections::new();
+        assert_eq!(
+            state
+                .switch_plan(group, mode, &id, Sections::new(), empty)
+                .apply,
+            base
+        );
+        state.remember(group, &id, edited.clone());
+        assert_eq!(state.reset(group, &id, empty), base);
+        state
+            .undo_reset(state.reset_generation)
+            .expect("reset undo");
+        assert_eq!(state.resolved(group, &id, empty), edited);
+        let fallback = mode_default(mode);
+        assert!(state.remove_user(root, &fallback).is_err());
+        assert!(state.remove_user(root, &"mine.manual".into()).is_err());
+        state.switch_plan(group, mode, &fallback, edited.clone(), empty);
+        let removed = state.remove_user(root, &id).expect("delete");
+        assert!(state.users.is_empty());
+        assert_eq!(state.active(group, mode), fallback);
+        let name = state.restore_user(root, &removed).expect("undo");
+        assert_eq!(name, PresetName::Text("Example".into()));
+        assert_eq!(
+            state
+                .switch_plan(group, mode, &id, Sections::new(), empty)
+                .apply,
+            edited
+        );
+        assert_eq!(state.active(group, mode), id);
+        assert!(state.restore_user(root, &removed).is_err());
+    }
+}
+
+/// A repaired boot layout still needs protection. Explicit edits must be kept on departure.
+#[test]
+fn user_auto_edit_disarms_recovery_but_repair_does_not() {
+    let mut state = PresetState {
+        applied_auto: Some(1),
+        skip_auto_capture: true,
+        ..Default::default()
+    };
+    assert!(!state.refresh_auto_signature(2, false));
+    assert!(state.skip_auto_capture);
+    assert!(state.refresh_auto_signature(3, true));
+    assert_eq!(state.applied_auto, Some(3));
+    let active = state.active_auto.clone();
+    let fields = Sections::from([(
+        "auto_dock".into(),
+        json!({"center":{"kind":"panel","name":"Report"}}),
+    )]);
+    state.remember("GROUP_A", &active, fields.clone());
+    assert_eq!(state.auto_memory[&active], fields);
+}
+
+/// A vanished definition may still be selected until the next journal flush.
+#[test]
+fn p3_fix_missing_file_deletes_but_changed_file_is_protected() {
+    let root = tempfile::tempdir().expect("profile");
+    let mut state = PresetState::default();
+    let preset = snapshot("Example", PresetMode::Manual, Sections::new()).expect("definition");
+    let id = state
+        .add_user(root.path(), preset.clone(), &[], false)
+        .expect("add");
+    state.group_mut("GROUP_A").active_manual = id.clone();
+    let path = file(root.path(), &id).expect("local");
+    let mut changed = preset;
+    changed.name = PresetName::Text("Changed".into());
+    fs::write(&path, to_json(&changed)).expect("external edit");
+    let before = state.clone();
+    assert!(state.remove_user(root.path(), &id).is_err());
+    assert_eq!(state, before);
+    assert_eq!(read(&path).expect("unchanged"), changed);
+    fs::remove_file(path).expect("missing");
+    assert!(state.remove_user(root.path(), &id).is_ok());
+    assert!(state.users.is_empty());
+}
+
+/// A fallback processed in another open Manual group must remain reversible.
+#[test]
+fn p3_fix_consumed_sibling_fallback_restores_selection() {
+    let root = tempfile::tempdir().expect("profile");
+    let mut state = PresetState::default();
+    let id = state
+        .add_user(
+            root.path(),
+            snapshot("Example", PresetMode::Manual, Sections::new()).expect("definition"),
+            &[],
+            false,
+        )
+        .expect("add");
+    for g in ["GROUP_A", "GROUP_B"] {
+        state.group_mut(g).active_manual = id.clone();
+    }
+    let removed = state.remove_user(root.path(), &id).expect("remove");
+    assert!(std::mem::take(
+        &mut state.group_mut("GROUP_B").pending_manual_apply
+    ));
+    let edits = Sections::from([("lite".into(), json!({"cfg":{"on":true}}))]);
+    state
+        .group_mut("GROUP_B")
+        .deleted_manual
+        .as_mut()
+        .expect("pending capture")
+        .1 = Some(edits.clone());
+    state.restore_user(root.path(), &removed).expect("undo");
+    assert_eq!(state.groups["GROUP_B"].memory[&id], edits);
+    assert_eq!(state.groups["GROUP_B"].active_manual, id);
+    assert!(state.groups["GROUP_B"].pending_manual_apply);
+    assert_eq!(state.groups["GROUP_A"].active_manual, id);
+    assert!(!state.groups["GROUP_A"].pending_manual_apply);
+}
+
+/// Loading skips non-canonical and foreign files, then repairs both interrupted selections.
+#[test]
+fn p3_fix_reconcile_invalid_catalogue_selections() {
+    let root = tempfile::tempdir().expect("profile");
+    let mut state = PresetState::default();
+    let id = state
+        .add_user(
+            root.path(),
+            snapshot("Example", PresetMode::Manual, Sections::new()).expect("definition"),
+            &[],
+            true,
+        )
+        .expect("add");
+    let wire = to_json(&state.users[0]);
+    for name in [
+        "foreign.json",
+        "preset.txt",
+        "00000000000000000000000000000000.json",
+        "malformed.json",
+    ] {
+        fs::write(
+            root.path().join(name),
+            if name == "malformed.json" { "{" } else { &wire },
+        )
+        .expect("fixture");
+    }
+    let missing = new_id().expect("missing");
+    let broken = new_id().expect("broken");
+    fs::write(file(root.path(), &broken).expect("name"), "{").expect("corrupt");
+    state.group_mut("GROUP_A").active_manual = missing;
+    state.active_auto = broken;
+    let mut state: PresetState = serde_json::from_value(json!(state)).expect("restart");
+    state.load_users(root.path());
+    assert_eq!(state.users.len(), 1);
+    assert!(state.imported.contains(&id));
+    assert_eq!(state.active_auto, mode_default(PresetMode::Auto));
+    assert_eq!(
+        state.groups["GROUP_A"].active_manual,
+        mode_default(PresetMode::Manual)
+    );
+    assert!(state.groups["GROUP_A"].pending_manual_apply);
+}
+
+/// Undo resolves a name that another Save As occupied while the toast was up.
+#[test]
+fn p3_fix_undo_resolves_new_name_collision() {
+    let root = tempfile::tempdir().expect("profile");
+    let mut state = PresetState::default();
+    let add = |s: &mut PresetState| {
+        s.add_user(
+            root.path(),
+            snapshot("Example", PresetMode::Manual, Sections::new()).expect("snapshot"),
+            &[],
+            false,
+        )
+        .expect("add")
+    };
+    let id = add(&mut state);
+    let removed = state.remove_user(root.path(), &id).expect("delete");
+    add(&mut state);
+    let restored = state.restore_user(root.path(), &removed).expect("undo");
+    assert_eq!(restored, PresetName::Text("Example 2".into()));
+    assert_eq!(
+        read(&file(root.path(), &id).expect("path"))
+            .expect("read")
+            .name,
+        PresetName::Text("Example 2".into())
+    );
+}
+
+/// Reject invalid card geometry and display settings even when JSON primitive types match.
+#[test]
+fn p3_fix_detects_import_domains() {
+    for fields in [
+        json!({"medium":{"w":0,"h":0}}),
+        json!({"mini":{"w":321}}),
+        json!({"large":{"h":19}}),
+        json!({"size":255}),
+        json!({"delta_decimals":3}),
+        json!({"mini":{"rail_w":6}}),
+    ] {
+        let p = snapshot(
+            "Example",
+            PresetMode::Manual,
+            Sections::from([("detects".into(), fields)]),
+        )
+        .expect("snapshot");
+        assert!(parse_preset(&to_json(&p)).is_err(), "{:?}", p.sections);
+    }
+}
+
+/// Preserve known settings but drop arbitrary route-like strings in every portable map and list.
+#[test]
+fn p3_fix_export_filters_machine_keys() {
+    let table =
+        json!({"order":["core","coin","C:/example"],"visible":["core","coin","device_0001"]});
+    let preset = snapshot(
+        "Example",
+        PresetMode::Manual,
+        Sections::from([
+            (
+                "lite".into(),
+                json!({"cfg":{"controls":{"header.clock":true,"C:/example":true}}}),
+            ),
+            ("columns".into(), json!({"orders":table,"report":table})),
+        ]),
+    )
+    .expect("snapshot");
+    let exported = to_export_json(&preset);
+    let parsed = parse_preset(&exported).expect("portable");
+    assert_eq!(
+        parsed.sections["lite"]["cfg"]["controls"],
+        json!({"header.clock":true})
+    );
+    for key in ["order", "visible"] {
+        assert_eq!(parsed.sections["columns"]["orders"][key], json!(["core"]));
+        assert_eq!(parsed.sections["columns"]["report"][key], json!(["coin"]));
+    }
+}
+
+/// Another group's Manual gesture does not make this window's reset irreversible.
+#[test]
+fn p3_fix_reset_undo_survives_other_group() {
+    let mut state = PresetState::default();
+    let id = state.active("GROUP_A", PresetMode::Manual);
+    state.reset("GROUP_A", &id, |_| Sections::new());
+    let generation = state.reset_generation;
+    state.switch_plan(
+        "GROUP_B",
+        PresetMode::Manual,
+        &mode_default(PresetMode::Manual),
+        Sections::new(),
+        |_| Sections::new(),
+    );
+    assert!(state.undo_reset(generation).is_some());
+}
+
+/// A user preset only resets the sections it defines.
+#[test]
+fn p3_fix_partial_user_reset_is_clean() {
+    let mut state = PresetState::default();
+    let preset = snapshot(
+        "Example",
+        PresetMode::Manual,
+        Sections::from([("chart_tabs".into(), json!(["main"]))]),
+    )
+    .expect("capture");
+    let id = preset.id.clone();
+    state.users.push(preset);
+    state.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([
+            ("mode".into(), json!("manual")),
+            ("chart_tabs".into(), json!(["main"])),
+        ]),
+    );
+    assert!(!state.is_edited("GROUP_A", &id, |_| Sections::new()));
+}
+
+/// A later schema may replace every field except its envelope version.
+#[test]
+fn p3_fix_version_precedes_schema() {
+    assert_eq!(
+        parse_preset(r#"{"format":2,"mode":"future"}"#),
+        Err(PresetError::UnsupportedFormat(2))
+    );
+}
+
+/// The imported origin lives in the journal and survives a normal disk reload.
+#[test]
+fn p3_fix_import_marker_and_long_names() {
+    let root = tempfile::tempdir().expect("profile");
+    let mut state = PresetState::default();
+    let mut p = snapshot("Example", PresetMode::Auto, Sections::new()).expect("capture");
+    let id = state
+        .add_user(root.path(), p.clone(), &[], true)
+        .expect("import");
+    let mut loaded: PresetState = serde_json::from_value(json!(state)).expect("restart");
+    loaded.load_users(root.path());
+    assert!(loaded.imported.contains(&id));
+    p.name = PresetName::Text("W".repeat(65));
+    let input = root.path().join("input.json");
+    fs::write(&input, to_json(&p)).expect("fixture");
+    assert!(read(&input).is_err());
+}

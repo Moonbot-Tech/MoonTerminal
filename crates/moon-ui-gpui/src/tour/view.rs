@@ -81,23 +81,23 @@ pub(super) fn overlay(window: &mut Window, cx: &mut App) -> AnyElement {
                         super::close(window, cx);
                     }
                 })
-                .content(card(shown.step, shown.disabled, cx)),
+                .content(card(shown.step, shown.progress, shown.disabled, cx)),
         )
         .into_any_element()
 }
 
 /// The popup's body: «N of M», the title, the text, «Don't show again» and the buttons.
-fn card(step: usize, disabled: bool, cx: &App) -> AnyElement {
+fn card(step: usize, (ordinal, total): (usize, usize), disabled: bool, cx: &App) -> AnyElement {
     let p = MoonPalette::active(cx);
     let Some(entry) = STEPS.get(step) else {
         return div().into_any_element();
     };
-    let last = step + 1 == STEPS.len();
+    let last = ordinal == total;
     let buttons = h_flex()
         .w_full()
         .items_center()
         .gap(design::ui_px(cx, BUTTON_GAP))
-        .when(step > 0, |row| {
+        .when(ordinal > 1, |row| {
             row.child(
                 MoonButton::new("tour-back")
                     .label(t!("tour.back").to_string())
@@ -133,7 +133,7 @@ fn card(step: usize, disabled: bool, cx: &App) -> AnyElement {
             div()
                 .text_size(design::t_body(cx))
                 .text_color(rgb(p.text_muted))
-                .child(t!("tour.progress", n = step + 1, m = STEPS.len()).to_string()),
+                .child(t!("tour.progress", n = ordinal, m = total).to_string()),
         )
         .child(
             div()

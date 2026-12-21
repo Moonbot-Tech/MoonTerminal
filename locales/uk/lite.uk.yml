@@ -1,12 +1,5 @@
-# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.lite: "Лайт"
-lite.switch_tip: "Фулл — усі кнопки головного вікна. Лайт — лише позначені нижче, для новачків."
-lite.button_tip_full: "Фулл: видно всі кнопки. Налаштувати режим Лайт"
-lite.button_tip_lite: "Лайт: частину кнопок приховано. Налаштувати, що показувати"
-lite.title: "Відображення контролів"
-lite.hint: "Позначте, що показувати в режимі Лайт; клік по назві або картинці покаже, де кнопка. У Фулл видно все."
 lite.section.header: "Шапка"
 lite.section.toolbar: "Торговий рядок"
 lite.section.chart_strip: "Рядок графіка"
@@ -46,5 +39,3 @@ lite.control.detects_gear: "Налаштування детектів"
 lite.show_narrow: "Вікно занадто вузьке: кнопка зараз не вміщується. Розширте вікно."
 lite.show_not_here: "Цієї кнопки немає в цьому вікні: її панель відкріплено у власне вікно або вона не входить до розкладки режиму АВТО."
 lite.preview_absent: "зараз немає"
-lite.reset: "Скидання за замовчуванням"
-lite.reset_tip: "Повернути набір кнопок для новачка"

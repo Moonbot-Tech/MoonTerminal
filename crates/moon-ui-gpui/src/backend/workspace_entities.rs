@@ -124,6 +124,18 @@ impl Backend {
         self.auto_dock_topology.as_ref()
     }
 
+    /// Keep a normal post-switch edit paired with its new persisted authority.
+    /// A startup repair must not adopt a stale dock during crash recovery.
+    fn refresh_auto_fingerprint(&mut self, user_edit: bool) {
+        if self.presets_writable
+            && self.presets.applied_auto.is_some()
+            && let Some(tree) = self.auto_dock_topology()
+        {
+            let hash = crate::shell::presets::auto_fingerprint(tree);
+            self.presets_dirty |= self.presets.refresh_auto_signature(hash, user_edit);
+        }
+    }
+
     /// Accept a user-edited shared Auto dock topology when its normalized value changed.
     ///
     /// Args:
@@ -143,6 +155,7 @@ impl Backend {
         }
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_topology = Some(topology);
+        self.refresh_auto_fingerprint(true);
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
         true
@@ -165,6 +178,7 @@ impl Backend {
         cx: &mut Context<Self>,
     ) {
         self.auto_dock_topology = Some(topology.normalized());
+        self.refresh_auto_fingerprint(false);
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
@@ -183,9 +197,31 @@ impl Backend {
         if self.workspace_mode(&group) == WorkspaceMode::AutoTrading {
             return false;
         }
-        self.dock_states.insert(group, state);
+        if self.presets_writable
+            && let Some(entry) = self.presets.groups.get_mut(&group)
+            && entry.applied_manual.is_some()
+            && !entry.skip_manual_capture
+        {
+            let hash = crate::shell::presets::fingerprint(&state);
+            if entry.applied_manual != Some(hash) {
+                entry.applied_manual = Some(hash);
+                self.presets_dirty = true;
+            }
+        }
+        self.dock_states.entry(group).or_default().dock = state;
         self.dock_dirty = true;
         true
+    }
+
+    /// Only a user layout event supersedes a mismatched boot dump. Panel payload writes do not.
+    pub(crate) fn store_manual_edit(&mut self, group: String, state: DockAreaState) {
+        if self.presets_writable
+            && self.workspace_mode(&group) == WorkspaceMode::Classic
+            && let Some(entry) = self.presets.groups.get_mut(&group)
+        {
+            entry.skip_manual_capture = false;
+        }
+        self.store_classic_dock_state(group, state);
     }
 
     /// Reconcile topology produced by a programmatic Auto install or name-based repair.
@@ -210,6 +246,7 @@ impl Backend {
             return false;
         }
         self.auto_dock_topology = Some(topology);
+        self.refresh_auto_fingerprint(false);
         if self.auto_dock_automatic_persistence_allowed {
             self.auto_dock_dirty = true;
         }
@@ -315,6 +352,9 @@ impl Backend {
             return false;
         }
         let mode_changed = self.workspace_mode(group) != mode;
+        if mode_changed && self.preset_guards.blocked(group) {
+            return false;
+        }
         let focus_changed = match mode {
             WorkspaceMode::Classic => false,
             WorkspaceMode::AutoTrading => {
@@ -332,6 +372,20 @@ impl Backend {
         }
         self.publish_workspace_revision(cx);
         true
+    }
+
+    /// Ask one Classic group to reveal an on-demand panel on its next window update.
+    pub(crate) fn request_open_dock_panel(
+        &mut self,
+        group: &str,
+        name: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace_mode(group) != WorkspaceMode::Classic {
+            return;
+        }
+        self.dock_open_requests.push((group.to_owned(), name));
+        self.publish_workspace_revision(cx);
     }
 
     /// Ask every open group window to reset the current workspace mode's dock layout once.
@@ -408,7 +462,7 @@ impl Backend {
     ///     cx: Backend context used to publish one revision.
     ///
     /// Returns:
-    ///     `true` when the validated transition changed state.
+    ///     `true` when activation is allowed, including an already active destination.
     pub(crate) fn activate_auto_workspace_core(
         &mut self,
         group: &str,
@@ -419,11 +473,14 @@ impl Backend {
             return false;
         }
         let mode_changed = self.workspace_mode(group) != WorkspaceMode::AutoTrading;
+        if mode_changed && self.preset_guards.blocked(group) {
+            return false;
+        }
         let selection_changed = self.valid_auto_workspace_core(group) != Some(core);
         let focus_changed =
             crate::workspace::focus_workspace_owner(&mut self.workspace_focus, group);
         if !mode_changed && !selection_changed && !focus_changed {
-            return false;
+            return true;
         }
         self.layout
             .workspace_mode_by_group
@@ -480,6 +537,7 @@ impl Backend {
             .find(|(_, handle)| handle.window_id() == closed_id)
             .map(|(group, _)| group.clone())?;
         self.group_windows.remove(&group)?;
+        self.preset_charts.remove(&group);
         self.opening_group_windows.remove(&group);
         super::header_coins::remove_group_suggestions(&mut self.coin_suggest, &group);
         crate::workspace::close_workspace_owner(&mut self.workspace_focus, &group);

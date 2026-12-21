@@ -1,0 +1,602 @@
+//! Exercise the real picker layout at the group window's resize floor.
+
+use super::{LiteControl, MoonPalette, editable, popup_width, presets};
+use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W};
+use gpui::{
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    Window, div, px,
+};
+use moon_core::config::presets::PresetId;
+use std::rc::Rc;
+
+/// Real picker cells with inert preview slots, at the same width as the popup content.
+struct LabelProbe(f32);
+
+impl Render for LabelProbe {
+    /// Keep the group insets and preview breakpoint identical to the settings popup.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = popup_width(self.0, cx) - 26.;
+        let inner = width
+            - f32::from(crate::design::font_w_px(
+                cx,
+                crate::panels::common::POPUP_GROUP_INSET,
+            ));
+        let palette = MoonPalette::active(cx);
+        let row = presets::Row {
+            id: PresetId::builtin("detects"),
+            name: rust_i18n::t!("presets.name.detects").to_string(),
+            description: rust_i18n::t!("presets.description.detects").to_string(),
+            active: false,
+            edited: true,
+            own: false,
+        };
+        let mut body = moon_ui::v_flex()
+            .w(px(width))
+            .font_family(crate::design::ui_font())
+            .child(presets::catalogue(
+                &[row],
+                None,
+                None,
+                Rc::new(|_, _, _| {}),
+                width,
+                palette,
+                cx,
+            ));
+        for control in [LiteControl::SizeButtons, LiteControl::ChartLayout] {
+            body = body.child(
+                div().w(px(inner)).child(super::lite_columns(
+                    div().w(px(22.)).into_any_element(),
+                    super::control_name(control.key(), palette, cx)
+                        .child(rust_i18n::t!(control.label_key()).to_string())
+                        .into_any_element(),
+                    div().into_any_element(),
+                    super::stack_preview(inner, cx),
+                    cx,
+                )),
+            );
+        }
+        body
+    }
+}
+
+/// Shape the full strings independently of any ellipsis or line limit used by their cells.
+#[gpui::test]
+fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
+    use crate::design;
+    use gpui::{Font, FontWeight, TextRun, font};
+    use moon_core::config::{Language, UiThemeMode};
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for viewport in [GROUP_WINDOW_MIN_W / 2., GROUP_WINDOW_MIN_W, 2090.] {
+            let window = cx.add_window(move |_, _| LabelProbe(viewport));
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            visual.update(|w, c| {
+                let _ = w.draw(c);
+            });
+            let name = visual.debug_bounds("preset-name-0").expect("name");
+            let desc = visual
+                .debug_bounds("preset-description-0")
+                .expect("description");
+            assert!(name.right() <= desc.left() || name.bottom() <= desc.top());
+            for (id, key) in [
+                ("preset-name-0", "presets.name.detects"),
+                ("preset-description-0", "presets.description.detects"),
+                (
+                    "lite-name-toolbar.size_buttons",
+                    LiteControl::SizeButtons.label_key(),
+                ),
+                (
+                    "lite-name-chart.layout",
+                    LiteControl::ChartLayout.label_key(),
+                ),
+            ] {
+                let cell = visual.debug_bounds(id).expect("label");
+                let text = rust_i18n::t!(key).to_string();
+                let (width, height) = visual.update(|window, app| {
+                    let size = if id.starts_with("preset") {
+                        design::t_body_lg(app)
+                    } else {
+                        design::t_body(app)
+                    };
+                    let runs = [TextRun {
+                        len: text.len(),
+                        font: Font {
+                            weight: if id == "preset-name-0" {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            },
+                            ..font(design::ui_font())
+                        },
+                        ..TextRun::default()
+                    }];
+                    let lines = window
+                        .text_system()
+                        .shape_text(
+                            text.clone().into(),
+                            size,
+                            &runs,
+                            Some(cell.size.width),
+                            None,
+                        )
+                        .expect("shape label");
+                    let height = lines
+                        .iter()
+                        .map(|line| f32::from(line.size(design::line_px(app, 14.)).height))
+                        .sum::<f32>();
+                    (popup_width(viewport, app) - 26., height)
+                });
+                assert!(
+                    cell.left() >= px(0.)
+                        && cell.right() <= px(width + 0.5)
+                        && cell.size.width > px(0.)
+                        && cell.size.height >= px(height - 0.5),
+                    "{language:?} at {viewport}: {text} needs {height}, got {cell:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A real catalogue with a long user name and every action available.
+struct Probe(Entity<moon_ui::MoonInputState>, f32);
+
+impl Render for Probe {
+    /// Reserve the same two borders and 12 px insets as the picker popover.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = GROUP_WINDOW_MIN_W / self.1;
+        let width = popup_width(viewport, cx) - 26.;
+        let list = [
+            presets::Row {
+                id: PresetId::builtin("full"),
+                name: "Full".into(),
+                description: "All controls".into(),
+                active: false,
+                edited: false,
+                own: false,
+            },
+            presets::Row {
+                id: PresetId::user("example"),
+                name: "界".repeat(64),
+                description: "W".repeat(160),
+                active: true,
+                edited: true,
+                own: true,
+            },
+        ];
+        div()
+            .w(px(viewport))
+            .h(px(GROUP_WINDOW_MIN_H / self.1))
+            .child(
+                div()
+                    .debug_selector(|| "picker".into())
+                    .w(px(popup_width(viewport, cx)))
+                    .border_1()
+                    .p(px(12.))
+                    .child(presets::catalogue(
+                        &list,
+                        Some(&self.0),
+                        None,
+                        Rc::new(|_, _, _| {}),
+                        width,
+                        MoonPalette::active(cx),
+                        cx,
+                    )),
+            )
+    }
+}
+
+/// Long names grow the scrollable list without overlapping rows or displacing actions sideways.
+#[gpui::test]
+fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("ru");
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.,
+            ),
+            app,
+        )
+    });
+    for zoom in [1., 1.25, 2.] {
+        let window =
+            cx.add_window(move |w, c| Probe(c.new(|cx| moon_ui::MoonInputState::new(w, cx)), zoom));
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        for _ in 0..3 {
+            visual.update(|w, c| {
+                let _ = w.draw(c);
+            });
+        }
+        let popup = visual.debug_bounds("picker").expect("picker");
+        assert!(popup.size.width <= px(GROUP_WINDOW_MIN_W / zoom));
+        let a = visual.debug_bounds("preset-row-0").expect("first row");
+        let b = visual.debug_bounds("preset-row-1").expect("long row");
+        assert!(
+            b.top() >= a.bottom() && b.size.height > a.size.height,
+            "{a:?} {b:?}"
+        );
+        let actions = [
+            "preset-import",
+            "preset-export",
+            "preset-save-as",
+            "preset-reset",
+            "preset-save",
+            "preset-cancel",
+        ];
+        for (i, key) in actions.iter().enumerate() {
+            let hit = visual.debug_bounds(key).expect("action");
+            assert!(
+                hit.size.width > px(0.)
+                    && hit.left() >= popup.left()
+                    && hit.right() <= popup.right(),
+                "{key} {hit:?} {popup:?}"
+            );
+            for other in &actions[..i] {
+                let prev = visual.debug_bounds(other).expect("earlier action");
+                assert!(
+                    hit.left() >= prev.right()
+                        || prev.left() >= hit.right()
+                        || hit.top() >= prev.bottom()
+                        || prev.top() >= hit.bottom(),
+                    "{key} and {other}"
+                );
+            }
+        }
+    }
+}
+
+/// Hiding a single Full control cannot silently turn on the newcomer's other restrictions.
+#[test]
+fn editing_full_starts_from_everything_visible() {
+    let cfg = editable(Default::default());
+    assert_eq!(cfg.sell_buttons(), 6);
+    assert_eq!(cfg.size_buttons(), 6);
+    assert!(
+        LiteControl::ALL
+            .iter()
+            .all(|c| !crate::chrome::lite::stored_hides(Some(&cfg), *c))
+    );
+}
+
+/// Inspect the actual picker dispatch boundaries that require a live window to execute.
+fn picker_source() -> &'static str {
+    include_str!("presets.rs")
+}
+
+/// The real Shell must schedule a repaint when a layout event drops the cache.
+#[test]
+fn picker_regression_layout_repaints_visible_rows() {
+    let init = include_str!("../init.rs");
+    let layout = init
+        .split_once("DockEvent::LayoutChanged =>")
+        .expect("layout event")
+        .1;
+    let arm = layout.split_once("if auto").expect("dock persistence").0;
+    assert!(arm.contains("picker.invalidate()") && arm.contains("cx.notify()"));
+    let select = picker_source()
+        .split_once("Action::Select(id) =>")
+        .unwrap()
+        .1
+        .split_once("Action::SaveAs =>")
+        .unwrap()
+        .0;
+    assert!(!select.contains(".cached"));
+    assert!(picker_source().contains("key.accepts("));
+}
+
+/// A chrome repaint alone reuses the old edited marker and Reset action.
+#[test]
+fn picker_regression_order_and_lite_notifications_refresh_rows() {
+    let order = include_str!("../init.rs")
+        .split_once("let size_changed =")
+        .unwrap()
+        .1
+        .split_once("let due =")
+        .unwrap()
+        .0;
+    let lite = include_str!("../lite.rs")
+        .split_once("fn on_lite_bus(")
+        .unwrap()
+        .1
+        .split_once("cx.notify()")
+        .unwrap()
+        .0;
+    assert!(lite.contains("picker.invalidate()"));
+    assert!(order.contains("if size_changed") && order.contains("picker.invalidate()"));
+}
+
+/// The real dispatch must forward the results to the tested message builders.
+#[test]
+fn picker_regression_dispatch_forwards_restore_and_activation_results() {
+    let source = picker_source();
+    let register = source
+        .split_once("fn register_preset(")
+        .expect("register")
+        .1
+        .split_once("fn import_preset(")
+        .expect("import")
+        .0;
+    assert!(register.contains("Problem::Unavailable(reason)"));
+    let undo = source
+        .split_once("fn undo_picker(")
+        .expect("undo")
+        .1
+        .split_once("fn preset_toast(")
+        .expect("toast")
+        .0;
+    assert!(undo.contains("restore_notice("));
+    assert!(!undo.contains("label(&removed.preset.name)"));
+}
+
+/// No view change, including the Lite slot clamp, can precede a successful file operation.
+#[test]
+fn p3_fix_delete_commits_disk_first() {
+    let arm = picker_source()
+        .split_once("Action::Delete(id) =>")
+        .expect("delete")
+        .1
+        .split_once("Action::Reset(id) =>")
+        .expect("reset")
+        .0;
+    assert!(!arm.contains("self.switch_preset("));
+    let transition = include_str!("../presets.rs")
+        .split_once("fn transition(")
+        .expect("delete transaction")
+        .1;
+    assert!(
+        transition.find(".remove_user(").expect("commit")
+            < transition.find("ctx.apply(").expect("apply")
+    );
+}
+
+/// Save-as must only select, never install a representative chart over other stacks.
+#[test]
+fn p3_fix_save_as_does_not_reapply() {
+    let register = picker_source()
+        .split_once("fn register_preset(")
+        .expect("register")
+        .1
+        .split_once("fn import_preset(")
+        .expect("import")
+        .0;
+    assert!(!register.contains("self.switch_preset("));
+    let adopt = include_str!("../presets.rs")
+        .split_once("fn adopt_copy(")
+        .expect("adopt")
+        .1
+        .split_once("fn switch_preset(")
+        .expect("switch")
+        .0;
+    assert!(!adopt.contains("ctx.apply("));
+}
+
+/// A shared personal selection must appear even if the initiating group alone was migrated.
+#[test]
+fn p3_fix_shared_personal_selection_is_listed() {
+    let rows = picker_source()
+        .split_once("fn rows(")
+        .expect("catalogue")
+        .1
+        .split_once("for p in state.users")
+        .expect("users")
+        .0;
+    assert!(rows.contains("active == personal"));
+    crate::test_locale::warm();
+    use moon_core::config::presets::{PresetMode, PresetState};
+    let mut state = PresetState::default();
+    let id = state.active_auto.clone();
+    state
+        .baselines
+        .entry("GROUP_B".into())
+        .or_default()
+        .insert(id.clone(), Default::default());
+    let list = presets::rows(&state, "GROUP_A", PresetMode::Auto, [520., 340.], &[]);
+    assert_eq!(list.iter().find(|r| r.active).expect("selection").id, id);
+}
+
+/// Skip messages must not admit hard line breaks from foreign identifiers.
+#[test]
+fn p3_fix_unknown_names_are_one_line() {
+    use moon_core::config::presets::{PresetMode, Sections, user};
+    let preset = user::snapshot(
+        "Example",
+        PresetMode::Manual,
+        Sections::from([("chart_tabs".into(), serde_json::json!(["main", "x\ny"]))]),
+    )
+    .expect("definition");
+    let text = moon_core::config::presets::to_json(&preset);
+    assert!(moon_core::config::presets::parse_preset(&text).is_err());
+}
+
+/// A blocked gesture must display a localized explanation.
+#[test]
+fn p3_fix_order_guard_feedback() {
+    assert!(picker_source().contains("presets.blocked"));
+}
+
+/// A cached render cannot capture and clone the whole profile before looking up the revision.
+#[test]
+fn p3_fix_picker_reuses_capture() {
+    let render = picker_source()
+        .split_once("fn preset_picker(")
+        .expect("render")
+        .1;
+    assert!(
+        render
+            .split("self.preset_snapshot(")
+            .next()
+            .expect("cache check")
+            .contains("revision")
+    );
+}
+
+/// An import notification cannot reset the original expiry or erase the undo slot.
+#[test]
+fn p3_fix_import_does_not_replace_undo() {
+    let notice = picker_source()
+        .split_once("fn picker_notice(")
+        .expect("notice")
+        .1
+        .split_once("fn show_notice(")
+        .expect("undo")
+        .0;
+    assert!(!notice.contains("self.show_notice(text, None"));
+}
+
+/// File restoration is final even when the subsequent optional selection fails.
+#[test]
+fn p3_fix_delete_undo_is_single_use() {
+    assert!(!picker_source().contains("restored && (!switch || self.switch_preset"));
+}
+
+/// A consumed or superseded reset may not leave its old button actionable.
+#[test]
+fn p3_fix_toast_checks_reset_generation() {
+    let toast = picker_source()
+        .split_once("fn preset_toast(")
+        .expect("toast")
+        .1;
+    assert!(toast.contains("generation"));
+}
+
+/// A native save prompt uses the OS user directory, including nonstandard home locations.
+#[test]
+fn p3_fix_native_home() {
+    assert!(!picker_source().contains("USERPROFILE"));
+}
+
+/// The two modes share the approved Full name in every dictionary.
+#[test]
+fn p3_fix_locale_names_and_aggregate_notices() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    for code in ["ru", "en", "tr", "es", "pt", "vi", "zh", "uk"] {
+        let text = std::fs::read_to_string(root.join(code).join(format!("presets.{code}.yml")))
+            .expect("locale");
+        let value = |key: &str| text.lines().find_map(|s| s.strip_prefix(key)).expect("key");
+        assert_eq!(
+            value("presets.name.full: "),
+            value("presets.name.full_auto: ")
+        );
+    }
+}
+
+/// Aggregate notices cannot describe a list with singular grammar.
+#[test]
+fn p3_fix_aggregate_messages() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    for (code, singular) in [("es", "no está disponible"), ("pt", "indisponível nesta")] {
+        let text = std::fs::read_to_string(root.join(code).join(format!("presets.{code}.yml")))
+            .expect("locale");
+        assert!(
+            !text
+                .lines()
+                .find(|line| line.starts_with("presets.skipped:"))
+                .expect("notice")
+                .contains(singular)
+        );
+    }
+}
+
+/// Render a real stepper and both notice types in the logical viewport after content zoom.
+struct CompactProbe(f32);
+
+impl Render for CompactProbe {
+    /// Keep a full-width undo hitbox even with a long collision suffix in another message.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = GROUP_WINDOW_MIN_W / self.0;
+        let inner = popup_width(width, cx)
+            - 26.
+            - f32::from(crate::design::font_w_px(
+                cx,
+                crate::panels::common::POPUP_GROUP_INSET,
+            ));
+        let undo = div()
+            .flex_none()
+            .debug_selector(|| "undo-hit".into())
+            .child("Undo")
+            .into_any_element();
+        let preview = div()
+            .debug_selector(|| "stepper-hit".into())
+            .flex_none()
+            .child(moon_ui::MoonStepper::new("probe-count").render())
+            .into_any_element();
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(GROUP_WINDOW_MIN_H / self.0))
+            .debug_selector(|| "viewport".into())
+            .child(
+                div()
+                    .w(px(inner))
+                    .debug_selector(|| "controls".into())
+                    .child(super::lite_columns(
+                        div().into_any_element(),
+                        div().truncate().child("W".repeat(80)).into_any_element(),
+                        preview,
+                        super::stack_preview(inner, cx),
+                        cx,
+                    )),
+            )
+            .child(presets::notices(
+                Some(&format!("{} 2 AUTO", "界".repeat(64))),
+                Some((&"W".repeat(64), undo)),
+                MoonPalette::active(cx),
+                cx,
+            ))
+    }
+}
+
+/// The deferred popup closes before a toast appears. No row or undo hitbox crosses the window.
+#[gpui::test]
+fn p3_fix_scaled_picker_overlays(cx: &mut gpui::TestAppContext) {
+    let source = picker_source();
+    for method in ["fn picker_notice(", "fn show_notice("] {
+        let body = source
+            .split_once(method)
+            .expect("notification")
+            .1
+            .split_once("cx.notify()")
+            .expect("repaint")
+            .0;
+        assert!(body.contains("self.lite_settings_open = false"));
+    }
+    for theme in [
+        moon_core::config::UiThemeMode::Light,
+        moon_core::config::UiThemeMode::Dark,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(theme, 1.),
+                app,
+            )
+        });
+        for zoom in [1., 1.25, 2.] {
+            let window = cx.add_window(move |_, _| CompactProbe(zoom));
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            for _ in 0..3 {
+                visual.update(|w, c| {
+                    let _ = w.draw(c);
+                });
+            }
+            for (host, control) in [("viewport", "undo-hit"), ("controls", "stepper-hit")] {
+                let parent = visual.debug_bounds(host).expect("host");
+                let child = visual.debug_bounds(control).expect("control");
+                assert!(
+                    child.size.width > px(0.)
+                        && child.left() >= parent.left()
+                        && child.right() <= parent.right()
+                        && child.bottom() <= parent.bottom(),
+                    "{control} {zoom} {parent:?} {child:?}"
+                );
+            }
+        }
+    }
+}

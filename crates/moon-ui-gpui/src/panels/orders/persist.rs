@@ -3,6 +3,64 @@
 use super::*;
 
 impl OrdersPanel {
+    /// Listen only in the dock context so detached tables keep their own widths and columns.
+    pub(super) fn observe_preset_columns(backend: &Entity<Backend>, cx: &mut Context<Self>) {
+        cx.subscribe(
+            backend,
+            |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
+                if this.widths_id
+                    != crate::persistence::table_persist::ctx_id("orders-table", false)
+                {
+                    return;
+                }
+                if event.orders_visibility {
+                    this.apply_ctx_columns(cx);
+                    let backend = this.backend.clone();
+                    this.rebuild_cache(backend.read(cx));
+                    cx.notify();
+                }
+                if this.group == event.group && !event.orders.is_empty() {
+                    let known = OrdCol::ALL.map(OrdCol::key);
+                    let order = crate::persistence::table_persist::merge_column_order(
+                        &event.orders,
+                        &known,
+                    );
+                    this.col_order_cache = order.into_iter().map(SharedString::from).collect();
+                    this.table_state.update(cx, |state, _| {
+                        state.column_order = this.col_order_cache.clone()
+                    });
+                    cx.notify();
+                    let view = cx.entity();
+                    cx.defer(move |app| Self::persist(&view, app));
+                }
+            },
+        )
+        .detach();
+    }
+
+    /// Capture the retained Classic order when Auto owns the live dock.
+    pub(crate) fn preset_columns(
+        info: Option<&PanelInfo>,
+    ) -> moon_core::config::presets::sections::columns::TableColumns {
+        let view = info.map(view_from_info).unwrap_or_default();
+        let order = info.map(column_order_from_info).unwrap_or_default();
+        moon_core::config::presets::sections::columns::TableColumns {
+            visible: view
+                .visible_columns()
+                .iter()
+                .map(|col| col.key().to_string())
+                .collect(),
+            order: if order.is_empty() {
+                OrdCol::ALL
+                    .iter()
+                    .map(|col| col.key().to_string())
+                    .collect()
+            } else {
+                order.iter().map(ToString::to_string).collect()
+            },
+        }
+    }
+
     /// Reconstruct the panel from `docks.json` by applying the `PanelInfo` view state after `new`.
     ///
     /// Sorting, order kind and origin, current-market filtering, and column settings are restored. The core
@@ -244,7 +302,7 @@ fn text_from_info(info: &PanelInfo, key: &str) -> Option<String> {
 ///
 /// Ignoring unknown keys tolerates stale or malformed persistence data. An empty result leaves the
 /// table's default [`OrdCol::ALL`] order in effect.
-fn column_order_from_info(info: &PanelInfo) -> Vec<SharedString> {
+pub(super) fn column_order_from_info(info: &PanelInfo) -> Vec<SharedString> {
     let PanelInfo::Panel(j) = info else {
         return Vec::new();
     };

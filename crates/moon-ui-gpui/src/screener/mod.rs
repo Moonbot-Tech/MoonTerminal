@@ -23,11 +23,14 @@
 
 mod auto_figures;
 mod coin_copy;
+mod columns;
 mod grouped;
 mod keys;
 mod prepared;
-mod table;
+pub(crate) mod table;
 mod view;
 
+pub(crate) use columns::{ColumnChoice, columns_menu};
 pub use view::open;
+pub(crate) use view::{OrderCountMemo, entry_venue};
 pub(crate) use view::{ScreenerSelection, ScreenerView};

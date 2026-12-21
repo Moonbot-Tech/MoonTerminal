@@ -1,0 +1,436 @@
+//! Dock integration, timer-driven sampling and guarded press dispatch for exchange books.
+
+use gpui::*;
+use moon_core::config::{HotkeysConfig, Placement};
+use moon_core::session::CoreId;
+use moon_ui::{
+    DockArea, MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _, Panel, PanelEvent,
+    PanelState,
+};
+
+use super::ExchangeBooksPanel;
+use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
+use super::lifecycle::{OrderStatus, SentOrder};
+use super::view;
+use crate::display_text::flatten_lines;
+use crate::panels::chart::click_series::{ClickSeries, press_is_close_residue};
+use crate::panels::chart::{
+    BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, send_book_order,
+};
+use crate::persistence::{dock_persist, panel_meta};
+
+impl ExchangeBooksPanel {
+    /// Stable dock key shared between the reconstructed panel and its saved group payload.
+    const NAME: &'static str = "ExchangeBooks";
+
+    /// The group's Main target supplies the instrument again on restore.
+    pub(crate) fn saved_state(group: &str) -> PanelState {
+        dock_persist::panel_state_with_group(Self::NAME, group)
+    }
+
+    /// Reconcile subscriptions on catalog and membership wakes even while hidden. A quiet
+    /// timer tick only ages feedback and samples visible depth, including its freshness.
+    pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
+        let visible = !self.gate.defer_if_inactive();
+        let half_rows = view::half_rows(&self.scroll, cx);
+        let now = self.started.elapsed().as_millis() as u64;
+        let backend = self.backend.clone();
+        let notify = backend.update(cx, |b, _| {
+            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
+                self.ledger.sync(b, Default::default());
+                self.click.reset();
+                self.last_press = None;
+                self.catalog_dirty = true;
+                self.market_dirty = true;
+                self.model.observe(b.session.store(), &mut self.status, now);
+                return false;
+            }
+            if self.catalog_dirty
+                || self
+                    .catalog
+                    .target_changed(b.main_chart_target_ref(&self.group))
+            {
+                let source = b.session.market_source();
+                let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
+                model.retain_offline(&self.model);
+                self.ledger.sync(b, model.desired());
+                model.reconcile_feedback(&self.model, &mut self.status);
+                if model.instrument != self.model.instrument {
+                    self.click.reset();
+                    self.last_press = None;
+                    self.last_grid = None;
+                } else {
+                    model.take_depth(&mut self.model);
+                }
+                self.model = model;
+                self.catalog_dirty = false;
+            }
+            if visible {
+                self.model.sample(
+                    &BookFeed::live(b, &b.session.market_source()),
+                    &mut self.last_grid,
+                    half_rows,
+                    std::mem::take(&mut self.market_dirty),
+                );
+            }
+            self.model.observe(b.session.store(), &mut self.status, now);
+            visible && self.gate.should_notify(self.model.signature(b), now as f64)
+        });
+        if notify {
+            cx.notify();
+        }
+    }
+
+    /// Keep a picker bound to the displayed venue and coin while its menu is open.
+    fn open_picker(
+        &mut self,
+        selected: CoreId,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(column) = self
+            .model
+            .columns
+            .iter()
+            .find(|c| c.selected.core == selected)
+        else {
+            return;
+        };
+        if column.cores.len() < 2 || column.feedback.locked() {
+            return;
+        }
+        let b = self.backend.read(cx);
+        let items: Vec<_> = column
+            .cores
+            .iter()
+            .filter_map(|&core| {
+                let server = b.config.servers.iter().find(|server| server.id == core)?;
+                if !b.workspace_action_allows_core(Some(&self.group), core) {
+                    return None;
+                }
+                let panel = cx.weak_entity();
+                let instrument = self.model.instrument.clone();
+                let venue = column.selected.venue.clone();
+                Some(
+                    MoonMenuItem::with_key(
+                        format!("book-core-{core}"),
+                        flatten_lines(&server.name),
+                    )
+                    .checked(core == selected)
+                    .on_click(move |_, window: &mut Window, app: &mut App| {
+                        window.close_context_menu(app);
+                        let _ = panel.update(app, |this, cx| {
+                            this.catalog_dirty = true;
+                            this.poll(cx);
+                            if core == selected
+                                || this.model.instrument != instrument
+                                || !this.model.columns.iter().any(|c| {
+                                    c.selected.venue == venue
+                                        && c.selected.core == selected
+                                        && !c.feedback.locked()
+                                        && c.cores.contains(&core)
+                                })
+                            {
+                                return;
+                            }
+                            this.picks.insert(venue.clone(), core);
+                            this.click.reset();
+                            this.last_press = None;
+                            this.catalog_dirty = true;
+                            this.market_dirty = true;
+                            this.poll(cx);
+                            cx.notify();
+                        });
+                    }),
+                )
+            })
+            .collect();
+        if !items.is_empty() {
+            window.open_fitted_moon_context_menu(
+                cx,
+                "exchange-books-cores",
+                event.position(),
+                items,
+                view::COLUMN_W,
+                360.0,
+            );
+        }
+    }
+
+    /// Match chart gestures in screen coordinates, then re-read the destination before enqueue.
+    fn press(
+        &mut self,
+        binding: &RowBinding,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gate.defer_if_inactive() {
+            return;
+        }
+        let button = match event.button {
+            MouseButton::Left => TradeMouseButton::Left,
+            MouseButton::Middle => TradeMouseButton::Middle,
+            MouseButton::Right => TradeMouseButton::Right,
+            MouseButton::Navigate(NavigationDirection::Back) => TradeMouseButton::Back,
+            MouseButton::Navigate(NavigationDirection::Forward) => TradeMouseButton::Forward,
+        };
+        let origin = window.bounds().origin;
+        let zoom = window.content_zoom();
+        let pos = (f32::from(event.position.x), f32::from(event.position.y));
+        let screen = (
+            f32::from(origin.x) + pos.0 * zoom,
+            f32::from(origin.y) + pos.1 * zoom,
+        );
+        let target = &binding.target;
+        let backend = self.backend.clone();
+        let Some(BookOrderSent {
+            placed,
+            quote_refusal,
+        }) = backend.update(cx, |b, bcx| {
+            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group))
+                || self
+                    .status
+                    .get(&target.venue)
+                    .is_some_and(OrderStatus::is_locked)
+            {
+                return None;
+            }
+            let clicks = press_count(
+                &mut self.click,
+                &mut self.last_press,
+                binding,
+                event,
+                moon_chart::paint::now_unix_ms(),
+                screen,
+                &mut b.last_chart_close,
+            )?;
+            let cfg = b.preview.as_ref().unwrap_or(&b.config);
+            let intent = book_placement(&cfg.hotkeys, button, event.modifiers, clicks)?;
+            let source = b.session.market_source();
+            // Dispatch reads current facts even before their observer fires. Reconcile this
+            // uncached result on the next poll even if the previous binding is now invalid.
+            self.catalog_dirty = true;
+            let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
+            let current = live.current_target(b, &source, self.last_grid.as_ref(), binding);
+            let core = target.core;
+            let market = &target.market;
+            let known = known_uids(b.session.store().core(core)?, market);
+            let (short, pending, price, sent) = match intent {
+                Placement::Market { short } => {
+                    let Some(price) = binding.submit_market(
+                        current.as_ref(),
+                        &self.group,
+                        short,
+                        |target, group, side| {
+                            crate::hotkeys::market_entry(b, bcx, Some(target), Some(group), side)
+                        },
+                    ) else {
+                        // Market entry already displays its own refusal. Do not start a lock.
+                        return Some(BookOrderSent::default());
+                    };
+                    let sent = BookOrderSent {
+                        placed: true,
+                        quote_refusal: None,
+                    };
+                    (short, false, price, sent)
+                }
+                Placement::AtPrice { short, pending } => {
+                    let price = binding.price(current.as_ref(), short)?;
+                    let sent =
+                        send_book_order(b, Some(&self.group), core, market, price, intent, pos);
+                    (short, pending, price, sent)
+                }
+            };
+            if sent.placed {
+                self.status.entry(target.venue.clone()).or_default().begin(
+                    binding.price_ticks,
+                    SentOrder {
+                        side_short: short,
+                        pending,
+                        price,
+                        col_tick: target.col_tick,
+                        grid_tick: target.grid_tick,
+                    },
+                    self.started.elapsed().as_millis() as u64,
+                    known,
+                );
+            }
+            Some(sent)
+        })
+        else {
+            return;
+        };
+        if let Some(reason) = quote_refusal {
+            crate::hotkeys::warn_in_active_window(cx, reason);
+        }
+        if placed {
+            self.click.reset();
+            if let Some(column) = self
+                .model
+                .columns
+                .iter_mut()
+                .find(|c| c.selected.venue == target.venue)
+            {
+                column.feedback = Feedback::Placing(binding.price_ticks);
+            }
+            cx.notify();
+        }
+        cx.stop_propagation();
+    }
+}
+
+/// Match chart precedence: New Long and New Short place at the clicked book price. Other
+/// bound actions consume their gesture without falling through to a placement slot.
+pub(super) fn book_placement(
+    hotkeys: &HotkeysConfig,
+    button: TradeMouseButton,
+    modifiers: Modifiers,
+    clicks: usize,
+) -> Option<Placement> {
+    let Some(slot) = hotkeys.action_for_gesture(|binding| {
+        ChartPanel::gesture_matches(binding, button, modifiers, clicks)
+    }) else {
+        return placement_intent(hotkeys, button, modifiers, clicks);
+    };
+    let short = match crate::hotkeys::action_of(slot, hotkeys) {
+        crate::hotkeys::HotkeyAction::NewLong => false,
+        crate::hotkeys::HotkeyAction::NewShort => true,
+        _ => return None,
+    };
+    Some(Placement::AtPrice {
+        short,
+        pending: false,
+    })
+}
+
+/// A window-wide second click must not extend a press on a different market or row.
+/// Track a drifting close gesture's position without extending the original deadline.
+pub(super) fn press_count(
+    click: &mut ClickSeries,
+    last: &mut Option<RowBinding>,
+    binding: &RowBinding,
+    event: &MouseDownEvent,
+    now: f64,
+    screen: (f32, f32),
+    closed: &mut Option<(f64, (f32, f32))>,
+) -> Option<usize> {
+    if last.as_ref() != Some(binding) {
+        click.reset();
+        *last = Some(binding.clone());
+    }
+    let count = click.observe(event.button, event.click_count, now, screen);
+    if press_is_close_residue(*closed, now, screen) {
+        if let Some((_, pos)) = closed {
+            *pos = screen;
+        }
+        return None;
+    }
+    Some(count)
+}
+
+impl EventEmitter<PanelEvent> for ExchangeBooksPanel {}
+
+impl Focusable for ExchangeBooksPanel {
+    /// Hand focus back to this panel when the dock selects its tab.
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Panel for ExchangeBooksPanel {
+    /// A hidden tab owes one fresh snapshot on return.
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if self.gate.set_active(active) {
+            self.catalog_dirty = true;
+            self.market_dirty = true;
+            self.poll(cx);
+            cx.notify();
+        }
+    }
+
+    /// Keep persisted identity independent of language.
+    fn panel_name(&self) -> &'static str {
+        Self::NAME
+    }
+
+    /// Use the same localized label on the tab and detached window.
+    fn tab_name(&self, _: &App) -> Option<SharedString> {
+        panel_meta::tab_label(self.panel_name())
+    }
+
+    /// Closing a books panel frees both subscriptions.
+    fn closable(&self, _: &App) -> bool {
+        true
+    }
+
+    /// A split with one panel still needs the close and detach actions.
+    fn show_dock_header(&self, _: &App) -> bool {
+        true
+    }
+
+    /// Localize the standalone split header.
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        panel_meta::panel_title(self.panel_name())
+    }
+
+    /// Save the owning group without serializing runtime picks or live orders.
+    fn dump(&self, _: &App) -> PanelState {
+        Self::saved_state(&self.group)
+    }
+
+    /// The shared detach control uses this handle to remove its source tab.
+    fn on_added_to(
+        &mut self,
+        dock_area: WeakEntity<DockArea>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.dock = Some(dock_area);
+    }
+
+    /// Use the standard group-panel detach action.
+    fn toolbar_buttons(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        Some(vec![crate::panels::detach_button(
+            self.panel_name(),
+            self.group.clone(),
+            self.backend.clone(),
+            self.dock.clone(),
+            cx,
+        )])
+    }
+}
+
+impl Render for ExchangeBooksPanel {
+    /// Bind prices and picker gestures weakly so obsolete cells cannot keep the panel subscribed.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = cx.weak_entity();
+        let picker = panel.clone();
+        view::books(
+            &self.model,
+            &self.scroll,
+            move |binding, event, window, cx| {
+                let _ = panel.update(cx, |this, cx| this.press(binding, event, window, cx));
+            },
+            move |selected, event, window, cx| {
+                let _ = picker.update(cx, |this, cx| this.open_picker(selected, event, window, cx));
+            },
+            cx.listener(|this, _, window, cx| {
+                crate::connect_wizard::open(
+                    this.backend.clone(),
+                    Some(window.window_handle()),
+                    window.display(cx).map(|display| display.id()),
+                    cx,
+                );
+            }),
+            window,
+            cx,
+        )
+        .track_focus(&self.focus)
+    }
+}

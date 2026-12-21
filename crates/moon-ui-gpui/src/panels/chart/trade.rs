@@ -6,12 +6,13 @@
 use gpui::*;
 use std::time::{Duration, Instant};
 
-use moon_core::config::{GestureSlot, MouseGestureBinding, Placement};
+use moon_core::config::{MouseGestureBinding, Placement};
 use moon_core::feed::OrderLinePriceKind;
 use moon_core::session::CoreId;
 use moon_core::session::order_lines::LineKind;
 
 use super::ChartPanel;
+use crate::Backend;
 use crate::hotkeys::cancel_hold::{self, CancelRefusal, PressKind};
 
 mod pick;
@@ -38,8 +39,9 @@ pub(super) fn hover_probe_due(prev: Option<(f32, f32)>, pos: (f32, f32)) -> bool
     }
 }
 
+/// Physical mouse button used to resolve trading gestures.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum TradeMouseButton {
+pub(crate) enum TradeMouseButton {
     Left,
     Middle,
     Right,
@@ -49,7 +51,9 @@ pub(super) enum TradeMouseButton {
     Forward,
 }
 
+/// Held line and the lifetime of its workspace switch guard.
 pub(super) struct OrderDrag {
+    _preset_guard: std::rc::Rc<()>,
     core: CoreId,
     uid: u64,
     kind: LineKind,
@@ -120,28 +124,21 @@ struct OrderHit {
     on_start_cross: bool,
 }
 
-/// Resolve a press against the four configured placement gestures, or `None` for a press that is
-/// not order placement at all.
-///
-/// The four are tried in `GestureSlot::OWN`'s order — immediate long, immediate short, pending
-/// long, pending short — which is the order the settings page lists them in, and the first match is
-/// what fires. `settings::hotkeys::clash::same_layer_rank` reads the same list to caption which of
-/// two rows holding one gesture wins, so the two cannot disagree about it.
-pub(super) fn placement_intent(
+/// Offer this panel's own click sequence to the shared book placement resolver.
+pub(crate) fn placement_intent(
     hotkeys: &moon_core::config::HotkeysConfig,
     button: TradeMouseButton,
     modifiers: Modifiers,
     click_count: usize,
 ) -> Option<Placement> {
-    let matches = |binding| ChartPanel::gesture_matches(binding, button, modifiers, click_count);
-    GestureSlot::OWN.into_iter().find_map(|slot| {
-        let placement = slot.placement()?;
-        matches(hotkeys.gesture(slot)).then_some(placement)
+    crate::hotkeys::book_placement(hotkeys, modifiers, |binding| {
+        ChartPanel::gesture_matches(binding, button, modifiers, click_count)
     })
 }
 
 impl ChartPanel {
-    pub(super) fn gesture_matches(
+    /// Match a configured gesture against the button, modifiers and local click count.
+    pub(crate) fn gesture_matches(
         binding: MouseGestureBinding,
         button: TradeMouseButton,
         modifiers: Modifiers,
@@ -196,8 +193,7 @@ impl ChartPanel {
         }
     }
 
-    /// Place an order when the press matches one of the four configured placement gestures: buy-set,
-    /// short-set, or either pending slot. [`placement_intent`] says which, and in what order.
+    /// Resolve the configured placement and pass the press through the common book gate.
     ///
     /// `click_count` must be the count from this panel's own [`super::ClickSeries`], never the
     /// window's native one: the native count pairs presses by time and distance across the whole
@@ -448,7 +444,7 @@ impl ChartPanel {
             // own, only the two gesture slots.
             Some(pos) => self.place_order_at_pos(
                 pos,
-                Placement {
+                Placement::AtPrice {
                     short,
                     pending: false,
                 },
@@ -466,10 +462,10 @@ impl ChartPanel {
 
     /// Place a manual order at slot-pixel position `pos`, as `intent` asks for it.
     ///
-    /// `intent.short` selects the position side. This shared mouse/hotkey path resolves pane, price,
-    /// and `(core, market)`, then converts the core group's visible USD-equivalent size.
+    /// Every placement uses the clicked pane and the toolbar size. Market entries take only
+    /// the binding's side and the pane target, so even a spread row works without a price.
     ///
-    /// `intent.pending` sends the price as a TRIGGER CONDITION instead of an entry: the core holds
+    /// A pending placement sends the price as a TRIGGER CONDITION instead of an entry: the core holds
     /// the order until the market reaches it and prices the order itself then, applying its own
     /// pending spread. Every absolute PRICE the terminal would derive from an entry is therefore
     /// withheld on that path — see the branch below — and the core supplies the exits from the
@@ -487,7 +483,6 @@ impl ChartPanel {
         intent: Placement,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Placement { short, pending } = intent;
         // Place only from the order-book zone; a click on the plot never sends an order.
         let pane = self.glass_pane_at(pos);
         let Some(pane) = pane else {
@@ -525,6 +520,18 @@ impl ChartPanel {
             );
             return false;
         };
+        let Some((core, market)) = self.chart.pane_target(pane) else {
+            log::debug!("manual order refused: pane {pane} carries no core and market");
+            return false;
+        };
+
+        let workspace_group = self.workspace_group.as_deref();
+        if let Placement::Market { short } = intent {
+            self.backend.update(cx, |b, bcx| {
+                crate::hotkeys::market_entry(b, bcx, Some((core, market)), workspace_group, short);
+            });
+            return true;
+        }
         let Some(price) = self.price_at_pane_y(pane, pos.1) else {
             log::debug!(
                 "manual order refused: pane {pane} maps y={:.1} to no finite positive price",
@@ -532,118 +539,15 @@ impl ChartPanel {
             );
             return false;
         };
-        let Some((core, market)) = self
-            .chart
-            .with_container(|container| container.target(pane))
-        else {
-            log::debug!("manual order refused: pane {pane} carries no core and market");
-            return false;
-        };
-
-        let workspace_group = self.workspace_group.clone();
-        let mut quote_refusal = None;
-        let placed = self.backend.update(cx, |b, _| {
-            // Warn, not debug, and for the reason the identical guard on `move_orders_to_price`
-            // states: a window that may not trade this core looks exactly like a gesture that
-            // missed. The other refusals here really are "you aimed wrong" and stay on the channel.
-            if !b.workspace_action_allows_core(workspace_group.as_deref(), core) {
-                log::warn!(
-                    "manual order refused: core={} market={market} is outside this window's \
-                     workspace, nothing sent",
-                    moon_core::feed::core_label(core)
-                );
-                return false;
-            }
-            let terms = match b.manual_order_terms(core, &market, price, short, None) {
-                Ok(terms) => terms,
-                Err(reason) => {
-                    log::warn!("manual order refused: {reason}");
-                    quote_refusal = Some(reason);
-                    return false;
-                }
-            };
-            let Some(terms) = terms else {
-                // The reason itself is stated by whichever guard refused, on the line immediately
-                // above this one. Listing every possible cause here as well only competes with it.
-                log::warn!(
-                    "manual chart order blocked: core={} market={market} — see the refusal above",
-                    moon_core::feed::core_label(core)
-                );
-                return false;
-            };
-            let Some(usd) = terms.size_usd else {
-                log::debug!(
-                    "manual order refused: core={} market={market} has no visible USD-equivalent \
-                     order size",
-                    moon_core::feed::core_label(core)
-                );
-                return false;
-            };
-            let sent = if pending {
-                // NOTHING derived from an entry price rides with a pending, because it has no entry
-                // yet: the core prices it at the trigger moved by its own pending spread
-                // (`pending_orders_spread` ships at 0.5%, more than a whole take profit on many
-                // manual orders). That rules out `planned_sell`, an absolute price on the wire, and
-                // it rules out queueing the visible stop, which is written onto the published order
-                // as an absolute level computed from the entry. The core applies the exits it holds
-                // when the order really opens: the generation this one waits behind, or its
-                // strategy.
-                //
-                // KNOWN GAP, and the slot's hint states it rather than leaving the trader to find
-                // it: `queue_visible_stop` is what carries an EDITED panel SL onto a manual-strategy
-                // order, and pins a bare order's stop at its fill, so a pending gets neither: it
-                // takes the strategy's stop, or the core's shared general level. Queueing it here
-                // would not fix that — an intent matches the next order to appear within seconds,
-                // while a pending may wait hours and then open at a price this side never saw. The real fix
-                // is a per-order stop intent that survives until its own uid leaves the pending
-                // state and is computed from the entry the core actually used; that is a feature,
-                // and `docs-internal/HOTKEYS_UNIFIED_PLAN.md` carries it.
-                b.session.place_pending_order(
-                    core,
-                    market.clone(),
-                    short,
-                    price,
-                    terms.size_base,
-                    terms.strategy_id,
-                    terms.exit,
-                    terms.sync_exit,
-                )
-            } else {
-                // The visible stop rides with it, and a failed send takes it back: the step every
-                // manual entry shares, the New Long key's market entry included.
-                crate::hotkeys::send_manual_limit(b, core, &market, price, short, &terms)
-            };
-            match sent {
-                Ok(()) => {
-                    // The pointer position is in the SUCCESS line too, so a log holding both
-                    // outcomes shows where the accepting zone actually starts — a refusal alone
-                    // gives one side of the boundary and leaves the other to guesswork.
-                    log::info!(
-                        "manual chart order: core={} market={market} side={} {}={price:.8} size={} usd={usd} at ({:.1}, {:.1})",
-                        moon_core::feed::core_label(core),
-                        if short { "short" } else { "long" },
-                        if pending { "trigger" } else { "price" },
-                        terms.size_base,
-                        pos.0,
-                        pos.1
-                    );
-                    true
-                }
-                Err(err) => {
-                    log::warn!(
-                        "manual chart order failed: core={} market={market} price={price:.8}: {err:#}",
-                        moon_core::feed::core_label(core)
-                    );
-                    false
-                }
-            }
+        let sent = self.backend.update(cx, |b, _| {
+            send_book_order(b, workspace_group, core, &market, price, intent, pos)
         });
-        if let Some(reason) = quote_refusal {
+        if let Some(reason) = sent.quote_refusal {
             crate::hotkeys::warn_in_active_window(cx, reason);
         }
         // Per-window/tab auto-pin keeps a chart that accepted an order from expiring through TTL
         // or inactivity.
-        if placed
+        if sent.placed
             && self.auto_pin
             && self.chart.pane_is_pinnable(pane)
             && !self.chart.pane_pinned(pane)
@@ -652,7 +556,7 @@ impl ChartPanel {
             self.view_dirty = true;
             self.arm_ttl_timer(cx);
         }
-        placed
+        sent.placed
     }
 
     /// Hit-test interactive order lines under the cursor.
@@ -1357,7 +1261,11 @@ impl ChartPanel {
             return false;
         }
         let price = hit.price as f64;
+        let guard = self.backend.update(cx, |b, _| {
+            b.preset_guards.hold(self.workspace_group.clone())
+        });
         self.order_drag = Some(OrderDrag {
+            _preset_guard: guard,
             core: hit.core,
             uid: hit.uid,
             kind: hit.kind,
@@ -1553,6 +1461,132 @@ impl ChartPanel {
         let source = self.backend.read(cx).session.market_source();
         let measured = self.chart.sync_cursor_volumes(&source);
         moved || measured
+    }
+}
+
+/// The session's send result and any quote refusal the originating window should display.
+#[derive(Default)]
+pub(crate) struct BookOrderSent {
+    /// A successful send does not confirm that the order has filled.
+    pub(crate) placed: bool,
+    pub(crate) quote_refusal: Option<String>,
+}
+
+/// Check workspace access and manual terms before sending an order at the selected book price.
+///
+/// The caller resolves the target and price. The pointer position is only used for logging.
+pub(crate) fn send_book_order(
+    b: &mut Backend,
+    workspace_group: Option<&str>,
+    core: CoreId,
+    market: &str,
+    price: f64,
+    intent: Placement,
+    pos: (f32, f32),
+) -> BookOrderSent {
+    // A market gesture must never turn into a limit at the cursor price.
+    let Placement::AtPrice { short, pending } = intent else {
+        return BookOrderSent::default();
+    };
+    // Warn, not debug, and for the reason the identical guard on `move_orders_to_price`
+    // states: a window that may not trade this core looks exactly like a gesture that
+    // missed. The other refusals here really are "you aimed wrong" and stay on the channel.
+    if !b.workspace_action_allows_core(workspace_group, core) {
+        log::warn!(
+            "manual order refused: core={} market={market} is outside this window's \
+             workspace, nothing sent",
+            moon_core::feed::core_label(core)
+        );
+        return BookOrderSent::default();
+    }
+    let terms = match b.manual_order_terms(core, market, price, short, None) {
+        Ok(terms) => terms,
+        Err(reason) => {
+            log::warn!("manual order refused: {reason}");
+            return BookOrderSent {
+                placed: false,
+                quote_refusal: Some(reason),
+            };
+        }
+    };
+    let Some(terms) = terms else {
+        // The reason itself is stated by whichever guard refused, on the line immediately
+        // above this one. Listing every possible cause here as well only competes with it.
+        log::warn!(
+            "manual chart order blocked: core={} market={market} — see the refusal above",
+            moon_core::feed::core_label(core)
+        );
+        return BookOrderSent::default();
+    };
+    let Some(usd) = terms.size_usd else {
+        log::debug!(
+            "manual order refused: core={} market={market} has no visible USD-equivalent \
+             order size",
+            moon_core::feed::core_label(core)
+        );
+        return BookOrderSent::default();
+    };
+    let sent = if pending {
+        // NOTHING derived from an entry price rides with a pending, because it has no entry
+        // yet: the core prices it at the trigger moved by its own pending spread
+        // (`pending_orders_spread` ships at 0.5%, more than a whole take profit on many
+        // manual orders). That rules out `planned_sell`, an absolute price on the wire, and
+        // it rules out queueing the visible stop, which is written onto the published order
+        // as an absolute level computed from the entry. The core applies the exits it holds
+        // when the order really opens: the generation this one waits behind, or its
+        // strategy.
+        //
+        // KNOWN GAP, and the slot's hint states it rather than leaving the trader to find
+        // it: `queue_visible_stop` is what carries an EDITED panel SL onto a manual-strategy
+        // order, and pins a bare order's stop at its fill, so a pending gets neither: it
+        // takes the strategy's stop, or the core's shared general level. Queueing it here
+        // would not fix that — an intent matches the next order to appear within seconds,
+        // while a pending may wait hours and then open at a price this side never saw. The real fix
+        // is a per-order stop intent that survives until its own uid leaves the pending
+        // state and is computed from the entry the core actually used; that is a feature,
+        // and `docs-internal/HOTKEYS_UNIFIED_PLAN.md` carries it.
+        b.session.place_pending_order(
+            core,
+            market.to_owned(),
+            short,
+            price,
+            terms.size_base,
+            terms.strategy_id,
+            terms.exit,
+            terms.sync_exit,
+        )
+    } else {
+        // The visible stop rides with it, and a failed send takes it back: the step every
+        // manual entry shares, the New Long key's market entry included.
+        crate::hotkeys::send_manual_limit(b, core, market, price, short, &terms)
+    };
+    let placed = match sent {
+        Ok(()) => {
+            // The pointer position is in the SUCCESS line too, so a log holding both
+            // outcomes shows where the accepting zone actually starts — a refusal alone
+            // gives one side of the boundary and leaves the other to guesswork.
+            log::info!(
+                "manual chart order: core={} market={market} side={} {}={price:.8} size={} usd={usd} at ({:.1}, {:.1})",
+                moon_core::feed::core_label(core),
+                if short { "short" } else { "long" },
+                if pending { "trigger" } else { "price" },
+                terms.size_base,
+                pos.0,
+                pos.1
+            );
+            true
+        }
+        Err(err) => {
+            log::warn!(
+                "manual chart order failed: core={} market={market} price={price:.8}: {err:#}",
+                moon_core::feed::core_label(core)
+            );
+            false
+        }
+    };
+    BookOrderSent {
+        placed,
+        quote_refusal: None,
     }
 }
 

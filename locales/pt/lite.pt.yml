@@ -1,12 +1,5 @@
-# Lite mode: the Controls display popup behind the header's Lite button, with the Full/Lite switch inside it.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
-lite.lite: "Leve"
-lite.switch_tip: "Completo mostra todos os controles da janela principal. Leve mostra só os marcados abaixo, para iniciantes."
-lite.button_tip_full: "Completo: todos os controles visíveis. Configurar o modo Leve"
-lite.button_tip_lite: "Leve: alguns controles estão ocultos. Escolha o que mostrar"
-lite.title: "Exibição dos controles"
-lite.hint: "Marque o que o modo Leve mostra; clique num nome ou numa imagem para ver onde fica o controle. Completo mostra tudo."
 lite.section.header: "Cabeçalho"
 lite.section.toolbar: "Barra de negociação"
 lite.section.chart_strip: "Barra do gráfico"
@@ -46,5 +39,3 @@ lite.control.detects_gear: "Ajustes de detecções"
 lite.show_narrow: "A janela está estreita demais: este controle não cabe agora. Alargue a janela."
 lite.show_not_here: "Este controle não está nesta janela: o painel dele foi destacado para a própria janela ou não faz parte do layout AUTO."
 lite.preview_absent: "não visível agora"
-lite.reset: "Restaurar padrão"
-lite.reset_tip: "Restaura o conjunto de controles para iniciantes"

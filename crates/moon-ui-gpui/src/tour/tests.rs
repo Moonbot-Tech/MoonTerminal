@@ -55,3 +55,59 @@ fn every_step_key_is_in_every_language() {
         }
     }
 }
+
+/// The hold would expose the hidden mode selector, so skip before publishing a reveal.
+#[test]
+fn preset_skips_hidden_controls_in_both_directions() {
+    use crate::chrome::lite::LiteControl;
+    let mode = STEPS
+        .iter()
+        .position(|s| s.target == super::TourTarget::Lite(LiteControl::WorkspaceMode))
+        .expect("workspace");
+    let mut cfg = moon_core::config::LiteCfg {
+        on: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        super::visible_step(mode, Dir::Back, Some(&cfg)),
+        Some((0, Dir::Back))
+    );
+    assert!(
+        super::visible_step(mode, Dir::Forward, Some(&cfg)).is_some_and(|(next, _)| next > mode)
+    );
+    cfg.set_shown(LiteControl::WorkspaceMode.key(), false, true);
+    assert_eq!(
+        super::visible_step(mode, Dir::Forward, Some(&cfg)),
+        Some((mode, Dir::Forward))
+    );
+}
+
+/// Ordinals and the final button must follow the same filtered steps as navigation.
+#[test]
+fn p3_fix_progress_uses_visible_steps() {
+    use crate::chrome::lite::LiteControl;
+    let mut cfg = moon_core::config::LiteCfg {
+        on: true,
+        ..Default::default()
+    };
+    cfg.set_shown(
+        LiteControl::Settings.key(),
+        LiteControl::Settings.lite_default(),
+        false,
+    );
+    cfg.set_shown(
+        LiteControl::Screener.key(),
+        LiteControl::Screener.lite_default(),
+        true,
+    );
+    let (n, total) = super::progress(STEPS.len() - 2, Some(&cfg));
+    assert_eq!(n, total);
+    assert!(total < STEPS.len());
+    let first = super::visible_step(1, Dir::Forward, Some(&cfg))
+        .expect("second visible")
+        .0;
+    assert_eq!(super::progress(first, Some(&cfg)).0, 2);
+    let view = include_str!("view.rs");
+    assert!(!view.contains("step + 1 == STEPS.len()"));
+    assert!(!view.contains("m = STEPS.len()"));
+}

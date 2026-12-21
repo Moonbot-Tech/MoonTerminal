@@ -23,7 +23,7 @@ key space — splitting into files is purely organisational, by UI area:
 | `auto_figures_chart.<lang>.yml` | auto-figure captions, hover and the right-click menu on the chart |
 | `update.<lang>.yml`          | the header update button: self-update, and the macOS `.dmg`  |
 | `crowd.<lang>.yml`           | crowd stats on empty Main and its toggle                      |
-| `lite.<lang>.yml`            | Lite mode: the Controls display popup behind the header's eye button, with the Full/Lite switch inside it |
+| `lite.<lang>.yml`            | Control visibility and previews in the window preset picker |
 | `tour.<lang>.yml`            | the newcomer tour: its step popups and the Tour button in the eye popup |
 | `strategies.<lang>.yml`      | the Strategies window (tree, filter, parameters, context menu)|
 | `screener.<lang>.yml`        | the Screener window's coin table                              |

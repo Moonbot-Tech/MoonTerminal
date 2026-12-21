@@ -155,44 +155,10 @@ pub(super) fn migrate_visible_sets(
     );
 }
 
-/// Restore those columns into every saved per-context visible set of one table, exactly once.
-///
-/// `db::load_visible` carries the same migration for the `app_meta` seed, but a per-context set
-/// OVERRIDES that seed wherever one exists — so without this half, the only users who never see a
-/// new column are the ones who care enough about columns to have arranged them.
-///
-/// The completion marker lives in the window layout beside the sets it guards, for the reason
-/// given on `WindowLayout::report_columns_migration`. The layout is marked dirty unconditionally:
-/// the marker must reach disk even when no stored set needed rewriting, or this reruns forever.
-///
-/// Args:
-///     backend: Shared application backend owning the window layout.
-///     ctx_id: Any context id of the table to migrate; every context of it is covered.
-///     cx: Application context used to update the layout.
-///
-/// Returns:
-///     Nothing.
-fn migrate_ctx_visible(backend: &Entity<Backend>, ctx_id: &str, cx: &mut App) {
-    // The base id is recovered rather than spelled out: `theme_contract` pins how many places that
-    // literal may appear, and a third copy is exactly the drift that pin exists to catch.
-    let Some(base) = crate::persistence::table_persist::base_of(ctx_id) else {
-        return;
-    };
-    let prefix = format!("{base}:");
-    backend.update(cx, |backend, _| {
-        if backend.layout.report_columns_migration.unwrap_or(0) >= REPORT_COLUMNS_MIGRATION {
-            return;
-        }
-        migrate_visible_sets(&mut backend.layout.table_visible_columns, &prefix);
-        backend.layout.report_columns_migration = Some(REPORT_COLUMNS_MIGRATION);
-        backend.layout_dirty = true;
-    });
-}
-
 /// Initial Report metadata loaded away from the GPUI application thread.
 struct ReportInitialMetadata {
     cores: Vec<(u64, String)>,
-    visible: HashSet<String>,
+    visible: Option<Vec<String>>,
     columns: Vec<String>,
     sort_key: String,
     sort_desc: bool,
@@ -213,14 +179,7 @@ impl ReportInitialMetadata {
             .unwrap_or_default();
         let visible = connection
             .as_ref()
-            .and_then(|c| db::load_visible(c))
-            .map(|saved| saved.into_iter().collect())
-            .unwrap_or_else(|| {
-                DEFAULT_VISIBLE
-                    .iter()
-                    .map(|column| column.to_string())
-                    .collect()
-            });
+            .map(|c| db::load_visible(c).unwrap_or_default());
         let columns = connection
             .as_ref()
             .and_then(|connection| db::display_columns(connection).ok())
@@ -427,6 +386,23 @@ fn metadata_apply_plan(
 }
 
 impl ReportPanel {
+    /// Resolve a missing preference or an unsupported import exactly like the dock.
+    pub(crate) fn preset_visible_columns(keys: &[String]) -> Vec<String> {
+        let local: Vec<_> = keys
+            .iter()
+            .filter(|name| db::DISPLAY_COLUMNS.contains(&name.as_str()))
+            .cloned()
+            .collect();
+        if local.is_empty() {
+            DEFAULT_VISIBLE
+                .iter()
+                .map(|name| name.to_string())
+                .collect()
+        } else {
+            local
+        }
+    }
+
     /// Refresh the comment-pane preference after this panel changes host context.
     ///
     /// Args:
@@ -507,8 +483,35 @@ impl ReportPanel {
                         expected_revisions,
                         allow_app_visible,
                     );
-                    if apply_visible {
-                        this.visible = visible;
+                    // Never promote temporary defaults from an unavailable database to
+                    // a dock preference. A newer panel edit still outranks this read.
+                    if let Some(keys) = visible {
+                        let keys = Self::preset_visible_columns(&keys);
+                        if allow_app_visible && !this.detached {
+                            this.backend.update(cx, |b, _| {
+                                if b.presets_writable {
+                                    b.presets_dirty |=
+                                        crate::shell::presets::sections::columns::seed_report(
+                                            &mut b.presets,
+                                            &keys,
+                                        );
+                                }
+                                if apply_visible
+                                    && b.layout
+                                        .table_visible_columns
+                                        .get(&this.widths_id)
+                                        .is_none_or(Vec::is_empty)
+                                {
+                                    b.layout
+                                        .table_visible_columns
+                                        .insert(this.widths_id.clone(), keys.clone());
+                                    b.layout_dirty = true;
+                                }
+                            });
+                        }
+                        if apply_visible {
+                            this.visible = keys.into_iter().collect();
+                        }
                     }
                     if apply_sort {
                         this.sort_key = sort_key;
@@ -638,14 +641,16 @@ impl ReportPanel {
                     .unwrap_or(0),
             );
         // Restore visible column names from `app_meta`, or use the defaults when never saved.
-        let default_visible: HashSet<String> = DEFAULT_VISIBLE
-            .iter()
-            .map(|column| column.to_string())
-            .collect();
+        let default_visible: HashSet<String> =
+            Self::preset_visible_columns(&[]).into_iter().collect();
         let init_cols = Vec::new();
         let (sort_key, sort_desc) = ("buydate".to_string(), true);
         let widths_id = crate::persistence::table_persist::ctx_id("report-table-v2", false);
-        migrate_ctx_visible(&backend, &widths_id, cx);
+        if let Some(base) = crate::persistence::table_persist::base_of(&widths_id) {
+            backend.update(cx, |b, _| {
+                b.layout_dirty |= Self::migrate_ctx_visible(&mut b.layout, base)
+            });
+        }
         let context_visible =
             crate::persistence::table_persist::visible(backend.read(cx), &widths_id)
                 .filter(|columns| !columns.is_empty());
@@ -659,8 +664,11 @@ impl ReportPanel {
         complete_widths(&mut saved_widths, &init_cols);
         // Schema is still empty here. Keep the saved ids verbatim; the metadata load merges them
         // once the real columns exist.
-        let saved_order =
-            crate::persistence::table_persist::restored_order(backend.read(cx), &widths_id, &[]);
+        let saved_order: Vec<SharedString> =
+            crate::persistence::table_persist::report_order(&backend.read(cx).layout, &group)
+                .into_iter()
+                .map(SharedString::from)
+                .collect();
         let col_order_cache = saved_order.clone();
         let table_state = cx.new(|_| MoonDataTableState::new());
         table_state.update(cx, |state, _| {
@@ -673,14 +681,47 @@ impl ReportPanel {
         // The cache skips a resize or a click, so another open report on this id keeps its drag.
         cx.observe(&table_state, |this, state, cx| {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
+            let order_id = if this.detached {
+                this.widths_id.clone()
+            } else {
+                crate::persistence::table_persist::report_order_id(&this.group)
+            };
             crate::persistence::table_persist::persist_order(
                 &this.backend,
-                &this.widths_id,
+                &order_id,
                 &state,
                 &mut this.col_order_cache,
                 cx,
             );
         })
+        .detach();
+
+        cx.subscribe(
+            &backend,
+            |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
+                if this.detached {
+                    return;
+                }
+                if event.report_visibility {
+                    this.preference_revisions.visible =
+                        this.preference_revisions.visible.wrapping_add(1);
+                    this.apply_ctx_columns(cx);
+                    cx.notify();
+                }
+                if event.report && event.group == this.group {
+                    let order = crate::persistence::table_persist::report_order(
+                        &this.backend.read(cx).layout,
+                        &this.group,
+                    );
+                    this.col_order_cache = order.into_iter().map(SharedString::from).collect();
+                    this.table_state.update(cx, |state, _| {
+                        state.column_order = this.col_order_cache.clone()
+                    });
+                    this.reconcile_column_order(cx);
+                    cx.notify();
+                }
+            },
+        )
         .detach();
 
         let strategy_name_mask = String::new();
@@ -1591,6 +1632,20 @@ impl ReportPanel {
             .detach();
         }
         cx.notify();
+    }
+
+    /// Restore new columns to all per-context sets before either migration capture or
+    /// panel construction. The layout stores both the sets and their completion marker.
+    pub(crate) fn migrate_ctx_visible(
+        layout: &mut moon_core::config::WindowLayout,
+        base: &str,
+    ) -> bool {
+        if layout.report_columns_migration.unwrap_or(0) >= REPORT_COLUMNS_MIGRATION {
+            return false;
+        }
+        migrate_visible_sets(&mut layout.table_visible_columns, &format!("{base}:"));
+        layout.report_columns_migration = Some(REPORT_COLUMNS_MIGRATION);
+        true
     }
 
     /// Apply a saved per-context visible-column set for `widths_id`, when non-empty.

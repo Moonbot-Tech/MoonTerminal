@@ -46,6 +46,8 @@ iface.book_level_is_auto: "авто"
 iface.book_level_width: "Толщина линий уровней, пкс"
 
 
+iface.open_exchange_books: "Открыть «Стаканы бирж»"
+iface.open_exchange_books_hint: "В режиме MANUAL панель откроется справа от графика в этой группе."
 # Settings redesign (phases 3-5)
 iface.theme.title: "Тема интерфейса"
 iface.theme.light: "Светлая"

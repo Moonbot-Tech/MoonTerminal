@@ -1,4 +1,4 @@
-//! Lite mode: a terminal-wide switch between the full main window and a trimmed one for newcomers.
+//! Each window's active preset chooses the visible controls and button counts.
 //!
 //! Full mode is the terminal exactly as it always was. Lite shows only the header and toolbar
 //! controls the operator ticked in the "Controls display" popup, plus a chosen number of order-size
@@ -8,18 +8,16 @@
 //! Visibility is stored as OVERRIDES over a per-control default the UI registry owns
 //! (`moon-ui-gpui` `chrome::lite`), keyed by a stable control id. A control added in a later build
 //! is therefore absent from every saved map and resolves to its own newcomer default, with no
-//! migration; resetting to the newcomer set is clearing the map.
+//! migration. Reset restores the definition or this group's original personal snapshot.
 //!
 //! Persisted in `layout.toml` as an `Option` on purpose: an ABSENT section is a profile that
 //! predates Lite and resolves to Full, so an upgrade never hides what an existing user reads,
-//! while a brand-new profile is seeded with Lite on ([`first_run_lite`]) — a seed, never an
-//! override of a stored value.
+//! while a new profile receives its Lite settings from the first workspace preset.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::ProfileAge;
 use super::groups::GroupTradeSettings;
 
 /// Fewest order-size buttons Lite may show. Never zero: an order always has a size, and a size the
@@ -109,14 +107,6 @@ impl LiteCfg {
             self.controls.insert(key.to_string(), shown);
         }
     }
-
-    /// Restore the newcomer set: every control at its default and both counts at theirs. The
-    /// Full/Lite switch itself is left where it is.
-    pub fn reset_to_newcomer(&mut self) {
-        self.controls.clear();
-        self.size_buttons = SIZE_BUTTONS_DEFAULT;
-        self.sell_buttons = SELL_BUTTONS_DEFAULT;
-    }
 }
 
 /// Resolve the stored section into the configuration in force.
@@ -142,28 +132,6 @@ pub fn lite_limits(stored: Option<&LiteCfg>) -> Option<(usize, usize)> {
     stored
         .filter(|cfg| cfg.on)
         .map(|cfg| (cfg.size_buttons(), cfg.sell_buttons()))
-}
-
-/// Decide the Lite section a layout should be seeded with, if any.
-///
-/// The twin of `first_run_workspace_mode`: a brand-new profile opens in Lite, because a newcomer
-/// meets the terminal there first; an established profile with no section stays in Full, because
-/// hiding controls an existing user relies on would be a regression they never asked for.
-///
-/// Args:
-///     age: Whether any file of a configured profile existed at launch.
-///     stored: The section already in the layout, if the file carried one.
-///
-/// Returns:
-///     `Some` section to write into the layout, or `None` to leave it exactly as loaded.
-pub fn first_run_lite(age: ProfileAge, stored: Option<&LiteCfg>) -> Option<LiteCfg> {
-    match (age, stored) {
-        (ProfileAge::FirstRun, None) => Some(LiteCfg {
-            on: true,
-            ..LiteCfg::default()
-        }),
-        (ProfileAge::FirstRun, Some(_)) | (ProfileAge::Established, _) => None,
-    }
 }
 
 /// Bound one manual-trading generation to the buttons Lite shows.

@@ -993,13 +993,19 @@ pub struct WindowLayout {
     /// the header toggle. Terminal-wide rather than per group — one operator, one pair of ears.
     #[serde(default)]
     pub quiet: crate::config::quiet::QuietCfg,
-    /// Lite mode: the Full/Lite switch and what Lite shows. Terminal-wide like `quiet`.
+    /// Fallback for group windows without their own visibility settings.
     ///
     /// `None` is a profile written before Lite existed and resolves to Full, so an upgrade hides
-    /// nothing; a brand-new profile is seeded with Lite on (`lite::first_run_lite`). Read
+    /// nothing. New profiles use their first workspace preset. Read
     /// leniently: a malformed hand edit costs only this section, never the whole window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub lite: Option<crate::config::lite::LiteCfg>,
+    /// Window-specific controls override the original terminal-wide section.
+    #[serde(default, deserialize_with = "de_lenient_map")]
+    pub lite_by_group: HashMap<String, crate::config::lite::LiteCfg>,
+    /// Presets may allow shortcuts to controls hidden in this group.
+    #[serde(default, deserialize_with = "de_lenient_map")]
+    pub lite_silence_by_group: HashMap<String, bool>,
     /// The newcomer tour's «Don't show again» (`tour::TourCfg`). `None` is a profile that never
     /// ticked it, and the tour keeps starting by itself there. Read leniently, like `lite`.
     #[serde(default, deserialize_with = "de_lenient")]
@@ -1029,6 +1035,19 @@ pub struct WindowLayout {
 }
 
 impl WindowLayout {
+    /// Preserve the original visibility until this group makes its own choice.
+    pub fn lite_for(&self, group: &str) -> Option<&crate::config::lite::LiteCfg> {
+        self.lite_by_group.get(group).or(self.lite.as_ref())
+    }
+
+    /// Existing profiles silence hidden controls until a preset opts out.
+    pub fn lite_silences(&self, group: &str) -> bool {
+        self.lite_silence_by_group
+            .get(group)
+            .copied()
+            .unwrap_or(true)
+    }
+
     /// Loads layout.toml. A missing file yields the default; a corrupt file is logged and yields the default.
     ///
     /// Takes the profile's age rather than probing the filesystem for it, so the result stays a
@@ -1058,9 +1077,6 @@ impl WindowLayout {
         }
         if let Some(mode) = first_run_workspace_mode(age, self.default_workspace_mode) {
             self.default_workspace_mode = Some(mode);
-        }
-        if let Some(lite) = crate::config::lite::first_run_lite(age, self.lite.as_ref()) {
-            self.lite = Some(lite);
         }
     }
 

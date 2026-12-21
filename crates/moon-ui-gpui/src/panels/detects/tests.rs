@@ -980,3 +980,203 @@ fn card_volume_uses_the_screener_form() {
         "a volume is coloured like a delta"
     );
 }
+
+/// A tight price range still spans the drawable height: the line scales to what it observed.
+#[test]
+fn tight_range_line_fills_height() {
+    let prices: Vec<f32> = (0..100).map(|k| 97_000.0 + (k % 7) as f32 * 0.5).collect();
+    let h = 60.0;
+    let pts = crate::panels::price_line::line_points(&prices, 240.0, h);
+    let ys: Vec<f32> = pts.iter().map(|p| p.1).collect();
+    let top = ys.iter().copied().fold(f32::INFINITY, f32::min);
+    let bottom = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let pad = h * 0.18;
+    assert!((top - pad).abs() < 0.5, "top {top}");
+    assert!((bottom - (h - pad)).abs() < 0.5, "bottom {bottom}");
+}
+
+/// Names only, with a crowd chip and enough other cores to require horizontal scrolling.
+struct StripProbe(bool);
+
+impl gpui::Render for StripProbe {
+    /// Build the same strip both ways, including a feed with no admitted rows.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let items = [
+            detect_item(Some(1), "XALPHA", 10_000., 1),
+            detect_item(None, "XBETA", 9_000., 2),
+            detect_item(Some(2), "XGAMMA", 7_000., 3),
+            detect_item(Some(3), "XDELTA", 5_000., 4),
+            detect_item(Some(4), "XEPSILON", 4_000., 5),
+        ]
+        .into_iter()
+        .collect();
+        let indices: &[usize] = if self.0 { &[] } else { &[0, 1, 2, 3, 4] };
+        super::strip::render(&items, indices, 10_500., cx, |_| |_, _, _| {})
+    }
+}
+
+/// The empty sentence fits one row. An overflowing feed keeps every chip whole on that same row.
+#[gpui::test]
+fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+    use moon_core::config::UiThemeMode;
+    crate::test_locale::warm();
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in moon_core::config::Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for empty in [true, false] {
+                let window = cx.open_window(size(px(300.), px(90.)), move |_, _| StripProbe(empty));
+                let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+                view.update(|window, app| {
+                    let _ = window.draw(app);
+                });
+                let strip = view.debug_bounds("detects-strip").expect("strip");
+                assert_eq!(strip.size.height, px(26.));
+                if empty {
+                    let text = view.debug_bounds("detects-strip-empty").expect("empty");
+                    assert!(text.bottom() <= strip.bottom() && text.right() <= strip.right());
+                    assert!(view.debug_bounds("strip-row").is_none());
+                    continue;
+                }
+                assert!(view.debug_bounds("detects-strip-empty").is_none());
+                let row = view.debug_bounds("strip-row").expect("row");
+                let first = view.debug_bounds("strip-chip-0").expect("first");
+                let crowd = view.debug_bounds("strip-chip-1").expect("crowd");
+                assert!(first.right() <= crowd.origin.x && first.origin.x >= row.origin.x);
+                assert!(first.bottom() <= strip.bottom() && crowd.bottom() <= strip.bottom());
+                assert!(first.origin.y < crowd.bottom() && crowd.origin.y < first.bottom());
+                view.update(|_, app| {
+                    let width = crate::design::mono_body_text_width(app, "XALPHA", 700.);
+                    assert!(width <= f32::from(first.size.width));
+                });
+                let last = view.debug_bounds("strip-chip-4").expect("overflow chip");
+                assert!(last.right() > row.right());
+                view.simulate_event(gpui::ScrollWheelEvent {
+                    position: row.center(),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(-10000.), px(0.))),
+                    ..Default::default()
+                });
+                view.update(|window, app| {
+                    let _ = window.draw(app);
+                });
+                let seen = view.debug_bounds("strip-chip-4").expect("scrolled chip");
+                assert!(seen.origin.x < last.origin.x && seen.right() <= row.right());
+                assert_eq!(seen.size.width, last.size.width);
+                assert_eq!(seen.origin.y, first.origin.y);
+            }
+        }
+    }
+}
+
+/// The strip lists the admitted detects newest-born first; equal births keep feed order.
+#[test]
+fn strip_orders_by_birth_newest_left() {
+    let items: std::collections::VecDeque<_> = [
+        detect_item(Some(1), "XALPHAUSDT", 1_000.0, 1),
+        detect_item(Some(1), "XBETAUSDT", 3_000.0, 2),
+        detect_item(Some(2), "XGAMMAUSDT", 2_000.0, 3),
+        detect_item(Some(2), "XDELTAUSDT", 2_000.0, 4),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(super::strip::order(&items, &[0, 1, 2, 3]), [1, 2, 3, 0]);
+    // Only what the feed admitted is listed.
+    assert_eq!(super::strip::order(&items, &[0, 2]), [2, 0]);
+}
+
+/// A crowd detect has no server: its mark is the theme accent, a core detect's is its server
+/// colour, exactly as the cards paint them.
+#[test]
+fn strip_marks_crowd_with_accent() {
+    let p = moon_ui::MoonPalette::default();
+    let crowd = detect_item(None, "XALPHA", 0.0, 1);
+    assert_eq!(super::crowd::rail_color(&crowd, p), p.accent);
+    assert_eq!(
+        super::strip::click(&crowd),
+        super::strip::StripClick::Crowd("XALPHA".into())
+    );
+    let core = detect_item(Some(7), "XALPHAUSDT", 0.0, 2);
+    assert_ne!(super::crowd::rail_color(&core, p), p.accent);
+}
+
+/// A click on a foreign core's detect opens that core's market, and in Auto the navigation
+/// selects that core first (the card's own path, `prepare_card_navigation`).
+#[test]
+fn strip_click_on_foreign_core_selects_core_then_opens() {
+    let it = detect_item(Some(22), "XALPHAUSDT", 0.0, 1);
+    assert_eq!(
+        super::strip::click(&it),
+        super::strip::StripClick::Core(22, "XALPHAUSDT".into())
+    );
+    assert!(should_select_detection_core(
+        WorkspaceMode::AutoTrading,
+        Some(11),
+        22
+    ));
+}
+
+/// A detect is highlighted for two seconds and then not, with no event needed: the panel's
+/// one-second prune timer repaints while the queue holds anything, and freshness is read from the
+/// clock at that render.
+#[test]
+fn strip_highlight_expires_without_event() {
+    assert!(super::strip::is_fresh(10_000.0, 10_000.0));
+    assert!(super::strip::is_fresh(10_000.0, 11_999.0));
+    assert!(!super::strip::is_fresh(10_000.0, 12_000.0));
+    let src = include_str!("mod.rs");
+    assert!(
+        src.contains("if self.prune_timer_armed || self.items.is_empty()"),
+        "the prune timer must keep running while the strip holds detects"
+    );
+}
+
+/// The strip's texts are one line in every language and both themes: the empty sentence and the
+/// crowd suffix are localized and never wrap (`whitespace_nowrap` in `strip.rs`); a long feed
+/// scrolls sideways rather than wrapping.
+#[gpui::test]
+fn strip_one_line_states_light_and_dark(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let src = include_str!("strip.rs");
+    assert!(src.contains(".overflow_x_scroll()"));
+    assert!(src.matches(".whitespace_nowrap()").count() >= 3);
+    for mode in [
+        moon_core::config::UiThemeMode::Light,
+        moon_core::config::UiThemeMode::Dark,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in moon_core::config::Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for key in ["dock.detects_strip.empty", "dock.detects_strip.crowd"] {
+                let text = t!(key).to_string();
+                assert!(
+                    !text.starts_with("dock."),
+                    "{key} missing in {}",
+                    language.code()
+                );
+                assert!(!text.contains('\n'));
+            }
+        }
+    }
+}

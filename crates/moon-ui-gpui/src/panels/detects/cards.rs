@@ -769,10 +769,8 @@ fn candle_canvas(
     )
 }
 
-/// Draw a vector sparkline against the element's actual bounds with a fixed-width stroke.
-///
-/// Binning keeps roughly one point per 3px; the high/low range uses the smoothed series with 18%
-/// vertical padding.
+/// Draw the card's price sparkline, coloured by the series' direction
+/// ([`crate::panels::price_line`] owns the geometry).
 fn line_canvas(line: &[f32], theme: &moon_core::config::ChartTheme) -> Option<AnyElement> {
     if line.len() < 2 {
         return None;
@@ -782,59 +780,7 @@ fn line_canvas(line: &[f32], theme: &moon_core::config::ChartTheme) -> Option<An
     } else {
         theme.candle_down
     };
-    let color = rgba_from(design::rgb_to_u32(rgb3), 1.0);
-    let prices: Vec<f32> = line.to_vec();
-    Some(
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let w = f32::from(bounds.size.width);
-                let h = f32::from(bounds.size.height);
-                if w < 2.0 || h < 2.0 {
-                    return;
-                }
-                let target = ((w / 3.0) as usize).clamp(2, prices.len());
-                let pts: Vec<f32> = (0..target)
-                    .map(|k| {
-                        let a = k * prices.len() / target;
-                        let b = (((k + 1) * prices.len() / target).max(a + 1)).min(prices.len());
-                        let sl = &prices[a..b];
-                        sl.iter().copied().filter(|v| v.is_finite()).sum::<f32>()
-                            / (sl.iter().filter(|v| v.is_finite()).count().max(1) as f32)
-                    })
-                    .collect();
-                let (mut hi, mut lo) = (f32::NEG_INFINITY, f32::INFINITY);
-                for &v in &pts {
-                    if v.is_finite() {
-                        hi = hi.max(v);
-                        lo = lo.min(v);
-                    }
-                }
-                if !hi.is_finite() || !lo.is_finite() {
-                    return;
-                }
-                let span = (hi - lo).max(1e-9);
-                let pad = (h * 0.18).max(2.0);
-                let usable = (h - 2.0 * pad).max(1.0);
-                let n = pts.len();
-                let mut pb = PathBuilder::stroke(px(2.0));
-                for (k, &v) in pts.iter().enumerate() {
-                    let x = bounds.origin.x + px(k as f32 / ((n - 1).max(1) as f32) * w);
-                    let y = bounds.origin.y + px(pad + (hi - v) / span * usable);
-                    if k == 0 {
-                        pb.move_to(gpui::point(x, y));
-                    } else {
-                        pb.line_to(gpui::point(x, y));
-                    }
-                }
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, color);
-                }
-            },
-        )
-        .size_full()
-        .into_any_element(),
-    )
+    crate::panels::price_line::line_canvas(line, rgba_from(design::rgb_to_u32(rgb3), 1.0))
 }
 
 /// Return whether a slot is effectively overlaid, which requires an enabled chart.

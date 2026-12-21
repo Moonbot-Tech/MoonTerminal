@@ -1,0 +1,289 @@
+//! Cached rows and user feedback without a live trading backend.
+
+use super::{Action, Picker, PresetRefusal, Problem, RowKey, restore_notice, rows};
+use moon_core::config::presets::sections::lite::LiteSectionPayload;
+use moon_core::config::presets::{
+    BUILTIN_LITE, PresetId, PresetMode, PresetName, PresetState, Sections,
+};
+
+/// File names and the active selection must not reorder the picker in either mode.
+#[test]
+fn picker_orders_builtins_before_the_personal_snapshot() {
+    use moon_core::config::presets::{BUILTIN_DETECTS, BUILTIN_FULL, BUILTIN_FULL_AUTO, MINE_AUTO};
+
+    crate::test_locale::warm();
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = BUILTIN_LITE.into();
+    let ids = |mode| {
+        rows(&state, "GROUP_A", mode, [1280., 720.], &[])
+            .into_iter()
+            .map(|row| row.id.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(PresetMode::Auto), [BUILTIN_FULL_AUTO, MINE_AUTO]);
+    assert_eq!(
+        ids(PresetMode::Manual),
+        [
+            BUILTIN_FULL,
+            BUILTIN_LITE,
+            BUILTIN_DETECTS,
+            "builtin.scalping",
+            "builtin.style_moonbot",
+        ]
+    );
+}
+
+/// Exercise the same installation and dump that supply the picker and Save As.
+fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
+    use crate::persistence::dock_persist::DOCK_VERSION;
+    use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
+    use moon_ui::{DockArea, MoonDockPanel, PanelView};
+    use std::rc::Rc;
+
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        )
+    });
+    let mut area = None;
+    let window = cx.open_window(size(px(1280.), px(720.)), |window, cx| {
+        let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));
+        area = Some(dock.clone());
+        moon_ui::Root::new(dock, window, cx)
+    });
+    let area = area.expect("dock");
+    let dump = cx
+        .update_window(window.into(), |_, window, cx| {
+            let id = PresetId::builtin("style_moonbot");
+            let preset = super::factory(PresetMode::Manual, &id);
+            let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
+            assert!(
+                super::manual_dock::available(&mut tree, &[], false)
+                    .skipped
+                    .is_empty()
+            );
+            let mut hidden: Vec<Rc<dyn PanelView>> = tree
+                .panel_names()
+                .into_iter()
+                .map(|name| {
+                    let selector = name.clone();
+                    let header =
+                        name == "BtcMini" && crate::panels::BtcMiniPanel::standalone_header(&id);
+                    Rc::new(
+                        MoonDockPanel::new(name.clone(), name, move |_, _| {
+                            div()
+                                .size_full()
+                                .debug_selector(|| selector.clone())
+                                .into_any_element()
+                        })
+                        .show_dock_header(header),
+                    ) as Rc<dyn PanelView>
+                })
+                .collect();
+            area.update(cx, |dock, app| {
+                assert!(super::manual_dock::install(
+                    dock,
+                    app,
+                    window,
+                    &tree,
+                    [1280., 720.],
+                    &mut hidden,
+                    |_| panic!("missing stand-in")
+                ));
+                dock.dump(app)
+            })
+        })
+        .expect("window");
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let strip = visual.debug_bounds("DetectsStrip").expect("strip");
+    let chart = visual.debug_bounds("ChartTabs").expect("chart");
+    let books = visual.debug_bounds("ExchangeBooks").expect("books");
+    let btc = visual.debug_bounds("BtcMini").expect("BTC");
+    // The flat dock spends one pixel per side on its frame.
+    assert!(
+        (px(24.)..=px(26.)).contains(&strip.size.height),
+        "{strip:?}"
+    );
+    assert_eq!(strip.origin.x, chart.origin.x);
+    assert_eq!(strip.right(), books.right());
+    assert!(strip.bottom() <= chart.origin.y && strip.bottom() <= books.origin.y);
+    assert!((px(118.)..=px(120.)).contains(&btc.size.height), "{btc:?}");
+    dump
+}
+
+/// Capture against the selected definition, including a previously saved user copy.
+fn capture_dock(dump: &moon_ui::DockAreaState, state: &PresetState) -> Sections {
+    let tree = crate::shell::presets::topology::snapshot(
+        dump,
+        [1280., 720.],
+        state,
+        "GROUP_A",
+        PresetMode::Manual,
+        &[],
+    );
+    Sections::from([("manual_dock".into(), serde_json::json!(tree))])
+}
+
+/// Follow the chart column in the serialized preset, including its split sizes.
+fn chart_slots(sections: &Sections) -> &serde_json::Value {
+    &sections["manual_dock"]["center"]["children"][1][0]["children"]
+}
+
+/// A fresh installation is clean, while a move or a closed panel still enables Reset.
+#[gpui::test]
+fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let dump = moonbot_dock(cx);
+    let id = PresetId::builtin("style_moonbot");
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = id.clone();
+    let mut edited = |dock: &moon_ui::DockAreaState| {
+        state.remember("GROUP_A", &id, capture_dock(dock, &state));
+        rows(&state, "GROUP_A", PresetMode::Manual, [1280., 720.], &[])
+            .into_iter()
+            .find(|row| row.active)
+            .expect("active preset")
+            .edited
+    };
+    assert!(!edited(&dump));
+    let mut resized = dump.clone();
+    let moon_ui::PanelInfo::Stack { sizes, .. } = &mut resized.center.children[0].info else {
+        panic!("left column");
+    };
+    sizes[1] = 160.;
+    assert!(edited(&resized));
+    let mut moved = dump.clone();
+    moved.center.children[1].children.swap(0, 1);
+    assert!(edited(&moved));
+    let mut closed = dump.clone();
+    closed.center.children[1].children[2].children.pop();
+    assert!(edited(&closed));
+    assert!(!edited(&dump));
+    let moved = capture_dock(&moved, &state);
+    let slots = chart_slots(&moved);
+    assert_eq!(slots[1][0]["name"], "DetectsStrip");
+    for i in [0, 1] {
+        assert!(slots[i][0].get("fixed_px").is_none());
+        assert!(slots[i][0].get("bare").is_none());
+    }
+}
+
+/// The saved definition and subsequent captures from it retain the strip's presentation.
+#[gpui::test]
+fn moonbot_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::presets::{parse_preset, to_json, user};
+    let dump = moonbot_dock(cx);
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
+    let saved =
+        user::snapshot("Copy", PresetMode::Manual, capture_dock(&dump, &state)).expect("snapshot");
+    let copy = parse_preset(&to_json(&saved)).expect("saved preset");
+    let node = &chart_slots(&copy.sections)[0][0];
+    assert_eq!(node["name"], "DetectsStrip");
+    assert_eq!(node["fixed_px"], 26.0);
+    assert_eq!(node["bare"], true);
+    state.group_mut("GROUP_A").active_manual = copy.id.clone();
+    state.users.push(copy);
+    assert_eq!(capture_dock(&dump, &state), saved.sections);
+}
+
+/// Layout invalidation must repaint once without swallowing a click on the visible row.
+#[test]
+fn picker_regression_click_survives_eviction_but_not_catalogue_changes() {
+    let key = RowKey {
+        revision: 7,
+        mode: PresetMode::Manual,
+        blocked: false,
+    };
+    let mut picker = Picker {
+        cached: Some((key, Vec::new())),
+        ..Default::default()
+    };
+    let click = Action::Select(PresetId::from(BUILTIN_LITE));
+    assert!(picker.invalidate());
+    assert!(!picker.invalidate());
+    assert!(key.accepts(&click, PresetMode::Manual, 7));
+    assert!(!key.accepts(&click, PresetMode::Manual, 8));
+    assert!(!key.accepts(&click, PresetMode::Auto, 7));
+}
+
+/// Rebuild real rows on the same catalogue revision, including when reverting an edit.
+#[test]
+fn picker_regression_live_edits_replace_cached_rows() {
+    crate::test_locale::warm();
+    let group = "GROUP_A";
+    let id = PresetId::from(BUILTIN_LITE);
+    let mut state = PresetState::default();
+    state.group_mut(group).active_manual = id.clone();
+    let key = RowKey {
+        revision: state.revision,
+        mode: PresetMode::Manual,
+        blocked: false,
+    };
+    let initial: LiteSectionPayload =
+        serde_json::from_value(super::factory(key.mode, &id)["lite"].clone()).expect("lite");
+    let mut toggle = initial.clone();
+    toggle.cfg.on = !toggle.cfg.on;
+    let mut sizes = initial.clone();
+    sizes.cfg.set_size_buttons(5);
+    let mut sells = initial.clone();
+    sells.cfg.set_sell_buttons(1);
+    let capture = |state: &PresetState| rows(state, group, key.mode, [800., 600.], &[]);
+    let mut picker = Picker {
+        cached: Some((key, capture(&state))),
+        ..Default::default()
+    };
+    for edited in [toggle, sizes, sells] {
+        for (next, expected) in [(&edited, true), (&initial, false)] {
+            state.remember(
+                group,
+                &id,
+                Sections::from([("lite".into(), serde_json::json!(next))]),
+            );
+            assert!(picker.invalidate());
+            assert!(picker.rows_for(key).is_none());
+            picker.cached = Some((key, capture(&state)));
+            let active = picker
+                .rows_for(key)
+                .expect("refilled")
+                .iter()
+                .find(|r| r.active)
+                .expect("active");
+            assert_eq!(active.edited, expected);
+        }
+    }
+}
+
+/// A collision must be named even when reselection fails. Only an order guard suggests editing.
+#[test]
+fn picker_regression_notices_use_actual_outcomes() {
+    let _locale = crate::test_locale::force("en");
+    let original = PresetName::Text("Example".into());
+    let renamed = PresetName::Text("Example 2".into());
+    assert!(restore_notice(&original, &original, false).is_none());
+    for failed in [false, true] {
+        let text = restore_notice(&original, &renamed, failed).expect("rename notice");
+        assert!(text.contains("Example 2"));
+        assert_eq!(text.contains("unchanged"), failed);
+    }
+    for (reason, clue) in [
+        (PresetRefusal::ReadOnly, "read-only"),
+        (PresetRefusal::MissingGroup, "group"),
+        (PresetRefusal::ModeChanged, "mode"),
+        (PresetRefusal::OrderEdit, "order"),
+    ] {
+        let (title, details) = Problem::Unavailable(reason).message();
+        assert!(
+            !title.is_empty() && details.contains(clue),
+            "{title}: {details}"
+        );
+        assert!(!details.contains('\n'));
+    }
+}

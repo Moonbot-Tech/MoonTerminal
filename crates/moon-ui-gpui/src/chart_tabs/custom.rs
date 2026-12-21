@@ -686,6 +686,15 @@ impl ChartTabs {
     /// load and pin its tickers, and apply its layout, orientation, scale, and name. Restore into
     /// the strip rather than a window.
     pub(super) fn restore_custom_tabs(&mut self, cx: &mut Context<Self>) {
+        self.restore_selected_custom(None, cx);
+    }
+
+    /// Presets can reopen a missing custom tab only from this profile's own saved inputs.
+    pub(super) fn restore_selected_custom(
+        &mut self,
+        only: Option<(u32, ChartBucket)>,
+        cx: &mut Context<Self>,
+    ) {
         #[allow(clippy::type_complexity)]
         let specs: Vec<(
             u32,
@@ -713,7 +722,13 @@ impl ChartTabs {
         )> = {
             let all = &self.backend.read(cx).chart_specs;
             all.iter()
-                .filter(|s| s.group == self.group && s.detached.is_none())
+                .filter(|s| {
+                    s.group == self.group
+                        && s.detached.is_none()
+                        && only
+                            .as_ref()
+                            .is_none_or(|(n, b)| s.num == *n && s.bucket() == *b)
+                })
                 .filter_map(|s| {
                     s.custom_coins.clone().map(|coins| {
                         (
@@ -840,7 +855,7 @@ impl ChartTabs {
             if let Some(label) = label {
                 self.custom_labels.insert(num, label);
             }
-            self.next_custom_num = self.next_custom_num.max(num + 1);
+            self.next_custom_num = self.next_custom_num.max(num.saturating_add(1));
         }
         if !self.custom.is_empty() {
             self.refresh_orderbook_gates(cx);

@@ -1,0 +1,293 @@
+// Explicit imports (not `use super::*`): the panel module re-exports `gpui::*`, whose `test`
+// macro would shadow the built-in `#[test]`.
+use super::facts::{self, Candidate, Held, RefChange};
+use crate::design;
+use gpui::{
+    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
+    div, px, size,
+};
+use moon_core::config::UiThemeMode;
+use moon_ui::MoonTheme;
+use rust_i18n::t;
+
+fn cand(core: u64, connected: bool, btc: Option<&str>) -> Candidate {
+    Candidate {
+        core,
+        connected,
+        btc_market: btc.map(str::to_string),
+    }
+}
+
+/// The chart core wins when it is connected and lists BTC; otherwise the first such core in
+/// workspace order; otherwise nothing.
+#[test]
+fn pick_prefers_chart_core_then_first_allowed_core_then_none() {
+    let cores = [
+        cand(1, false, Some("BTCUSDT")),
+        cand(2, true, None),
+        cand(3, true, Some("BTC-USDT")),
+        cand(4, true, Some("BTCUSDC")),
+    ];
+    assert_eq!(
+        facts::pick_btc(Some(4), &cores),
+        Some((4, "BTCUSDC".to_string()))
+    );
+    // A disconnected or BTC-less chart core falls through to workspace order.
+    assert_eq!(
+        facts::pick_btc(Some(1), &cores),
+        Some((3, "BTC-USDT".to_string()))
+    );
+    assert_eq!(
+        facts::pick_btc(Some(2), &cores),
+        Some((3, "BTC-USDT".to_string()))
+    );
+    assert_eq!(
+        facts::pick_btc(
+            None,
+            &[cand(1, false, Some("BTCUSDT")), cand(2, true, None)]
+        ),
+        None
+    );
+}
+
+/// One retain per pick: a switch releases the old and retains the new, an unchanged pick does
+/// nothing, no BTC releases, and the panel's teardown gives back what it holds.
+#[test]
+fn retain_lifecycle_switch_none_and_drop() {
+    let a = (1, "BTCUSDT".to_string());
+    let b = (2, "BTCUSDT".to_string());
+    let mut held = Held::default();
+    assert_eq!(
+        held.switch(Some(a.clone())),
+        RefChange {
+            release: None,
+            retain: Some(a.clone())
+        }
+    );
+    assert_eq!(held.switch(Some(a.clone())), RefChange::default());
+    assert_eq!(
+        held.switch(Some(b.clone())),
+        RefChange {
+            release: Some(a),
+            retain: Some(b.clone())
+        }
+    );
+    assert_eq!(
+        held.switch(None),
+        RefChange {
+            release: Some(b.clone()),
+            retain: None
+        }
+    );
+    assert_eq!(held.take(), None);
+    held.switch(Some(b.clone()));
+    assert_eq!(held.take(), Some(b));
+    assert_eq!(held.take(), None);
+}
+
+/// At 240 px the one-line caption fits with a large BTC price and wide deltas, in every language
+/// and both themes; the no-BTC sentence is localized.
+#[gpui::test]
+fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in moon_core::config::Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            let window = cx.add_window(|_, _| CaptionProbe);
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let row = visual.debug_bounds("btc-mini-caption").expect("caption");
+            let line = visual
+                .debug_bounds("btc-mini-caption-price")
+                .expect("price");
+            assert!(
+                line.size.height > px(0.0)
+                    && row.top() <= line.top()
+                    && row.bottom() >= line.bottom(),
+                "caption {row:?} clips the price line {line:?}"
+            );
+            let window = cx.open_window(size(px(240.), px(92.)), |_, _| MiniProbe);
+            let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+            view.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let price = view.debug_bounds("btc-mini-caption-price").expect("price");
+            let end = view.debug_bounds("btc-caption-end").expect("24h change");
+            let caption = view.debug_bounds("btc-mini-caption").expect("caption");
+            assert!(price.origin.x >= caption.origin.x && end.right() <= caption.right());
+            assert!(price.origin.y < end.bottom() && end.origin.y < price.bottom());
+            view.update(|_, app| {
+                assert!(
+                    design::mono_caption_text_width(app, "123456.78", 600.)
+                        <= f32::from(price.size.width) + 1.
+                );
+            });
+            assert!(!t!("dock.btc_mini.empty").starts_with("dock."));
+        }
+    }
+}
+
+/// An unmeasured delta prints a dash, never a zero, by the same rule the Coins panel reads.
+#[test]
+fn caption_shows_unmeasured_delta_as_dash() {
+    crate::test_locale::warm();
+    let (_, d1h, d24h) = facts::caption(
+        100.0,
+        None,
+        moon_core::market::measured_signed_delta(5.0, 0.0),
+        moon_core::market::measured_signed_delta(5.0, 1.5),
+    );
+    assert_eq!(d1h, None);
+    assert!(d24h.is_some());
+    let text = super::caption_text("100", &d1h, &d24h);
+    assert!(text.contains("—"));
+}
+
+/// Exercise the production plot and both captions with a short, irregular tape.
+struct MiniProbe;
+
+impl gpui::Render for MiniProbe {
+    /// Include a six-digit price, both signed changes and a distinct day reference.
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let line = super::history::Line {
+            samples: (0..240)
+                .map(|i| {
+                    let x = i as f32;
+                    (
+                        i * 30_000,
+                        123_800. - x * 1.6 + (x * 0.1).sin() * 85. + (x * 3.4).sin() * 21.,
+                    )
+                })
+                .collect(),
+            day: Some(123_700.),
+        };
+        let ticker = moon_core::market::MeasuredTicker {
+            last: 123_456.7,
+            delta_1h: Some(-12.34),
+            delta_24h: Some(45.6),
+        };
+        super::body(
+            "BTC-USDT".into(),
+            Some(ticker),
+            std::rc::Rc::new(line),
+            Some(0.01),
+            moon_ui::MoonPalette::active(cx).red,
+            window,
+            cx,
+        )
+    }
+}
+
+/// At the preset minimum the plot and gutter are disjoint, and both captions are visible in full.
+#[gpui::test]
+fn btc_mini_plot_at_300px(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in moon_core::config::Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            let window = cx.open_window(size(px(300.), px(118.)), |_, _| MiniProbe);
+            let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+            view.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let mut bounds = |id| view.debug_bounds(id).expect(id);
+            let caption = bounds("btc-mini-caption");
+            let pair = bounds("btc-pair");
+            let price = bounds("btc-mini-caption-price");
+            let end = bounds("btc-caption-end");
+            let chart = bounds("btc-plot");
+            let axis = bounds("btc-axis");
+            let last = bounds("btc-last");
+            let legend = bounds("btc-legend");
+            assert!(pair.right() <= price.origin.x);
+            assert!(
+                price.right() <= end.origin.x && end.right() <= caption.right(),
+                "{language:?} {caption:?} {end:?}"
+            );
+            assert!(price.origin.y < end.bottom() && end.origin.y < price.bottom());
+            assert!(chart.size.height >= px(74.), "{chart:?}");
+            assert!(chart.size.width >= px(180.) && chart.right() <= axis.origin.x);
+            assert!(last.origin.x >= chart.right() && last.right() <= px(300.));
+            assert!(last.origin.y >= caption.bottom() && last.bottom() <= legend.origin.y);
+            assert!(legend.bottom() <= px(118.) && legend.right() <= px(300.));
+            let levels: Vec<_> = ["btc-level-0", "btc-level-1", "btc-level-2", "btc-level-3"]
+                .into_iter()
+                .filter_map(|id| view.debug_bounds(id))
+                .collect();
+            assert!(levels.len() >= 2);
+            for level in levels {
+                assert!(level.origin.x >= chart.right() && level.right() <= px(300.));
+                assert!(
+                    level.bottom() <= last.origin.y || level.origin.y >= last.bottom(),
+                    "price tag overlaps a label: {last:?}, {level:?}"
+                );
+            }
+            view.update(|_, app| {
+                assert!(
+                    design::mono_caption_text_width(app, "BTC-USDT", 400.)
+                        <= f32::from(pair.size.width) + 1.,
+                    "{language:?} {pair:?}"
+                );
+                let full = format!(
+                    "{} · {}",
+                    t!("dock.btc_mini.ticks"),
+                    t!("dock.btc_mini.reference")
+                );
+                assert!(
+                    design::ui_caption_text_width(app, &full, 400.) <= 288.,
+                    "{language:?} {full}"
+                );
+                assert!(
+                    design::mono_caption_text_width(app, "123456.78", 400.)
+                        <= f32::from(last.size.width)
+                );
+            });
+        }
+    }
+}
+
+/// Lay out the real caption with the panel's padding and fractional losses.
+struct CaptionProbe;
+
+impl Render for CaptionProbe {
+    /// Keep the natural height of the price as the reference for a complete line.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonTheme::active_tokens(cx).palette;
+        let (price, hour, day) = facts::caption(45_376.0, None, Some(-0.5), Some(-2.0));
+        div().w(px(240.0)).px_1p5().child(super::caption_row(
+            "BTC-USDT".into(),
+            price,
+            hour,
+            day,
+            p,
+            window,
+            cx,
+        ))
+    }
+}

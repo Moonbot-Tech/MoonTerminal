@@ -30,6 +30,7 @@ mod lite;
 pub(crate) use lite::lite_preview;
 mod main_stack;
 mod popup_slot;
+pub(crate) mod presets;
 mod settings;
 mod sig;
 mod stack;
@@ -597,7 +598,7 @@ impl ChartTabs {
         if group_x_ppm.is_some() {
             main.update(cx, |s, c| s.set_x_ppm(group_x_ppm, false, c));
         }
-        // Lite: the strip's right cluster follows the terminal-wide Lite choice and flashes a
+        // Lite: the strip's right cluster follows the group's Lite choice and flashes a
         // control «Show» points at in this window. Repaints only when what the strip draws
         // changed, never on a header-only tick in the popup.
         cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
@@ -606,6 +607,7 @@ impl ChartTabs {
                 this,
                 cx,
                 &backend,
+                |this| &this.group,
                 window,
                 &crate::chrome::lite::LiteControl::CHART_STRIP,
                 |this| &mut this.lite,
@@ -827,6 +829,11 @@ impl ChartTabs {
         let owner_display = crate::window::windowing::window_display_id(window, cx);
         this.restore_detached(owner_display, cx);
         this.restore_custom_tabs(cx);
+        this.restore_pending_preset_tabs(cx);
+        let strip = cx.entity().downgrade();
+        this.backend.update(cx, |b, _| {
+            b.preset_charts.insert(this.group.clone(), strip);
+        });
         // A request can predate this group window. Consume it after the observers and child stacks
         // exist, but leave startup window/tab presentation to Shell's seeded revision cursor.
         this.handle_open_request(false, cx);

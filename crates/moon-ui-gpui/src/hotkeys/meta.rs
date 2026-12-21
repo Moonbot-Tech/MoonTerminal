@@ -285,8 +285,7 @@ pub fn gesture_slot_meta(slot: GestureSlot) -> SlotMeta {
         | S::ShortSellMove
         | S::ShortBuyMove2
         | S::ShortSellMove2 => meta(Origin::Shared, Scope::BOOK),
-        // The one gesture with no counterpart anywhere: `feed::GestureSettings` carries the twelve
-        // order gestures and no figure gesture at all, so there is nothing to import.
+        S::MarketLong | S::MarketShort => meta(Origin::Local, Scope::BOOK),
         S::FigDelete => meta(Origin::Local, Scope::FIGURE),
     }
 }

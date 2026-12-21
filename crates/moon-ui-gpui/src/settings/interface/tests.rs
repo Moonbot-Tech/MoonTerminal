@@ -10,7 +10,7 @@ use super::{
     set_note_key, slider_ctl, theme_card_meta, visible_modes,
 };
 use crate::settings::general::probe_host::{all_open, host, stub};
-use crate::settings::layout_probe::{ProbeSpec, sweep};
+use crate::settings::layout_probe::{ProbeSpec, TextFace, sweep};
 
 const ALL_MODES: [UiThemeMode; 6] = [
     UiThemeMode::Light,
@@ -89,7 +89,7 @@ fn the_set_note_names_the_chart_table_of_every_mode() {
 }
 
 /// The Appearance page with every help unfolded keeps the theme row, zoom, colour groups,
-/// preview and the book box inside the body and apart, without cutting the set note or the
+/// preview and both localized dock actions inside the body and apart, without cutting the note or
 /// unfolded help, in every language at the default and the minimum window.
 #[gpui::test]
 fn appearance_page_fits_the_body(cx: &mut gpui::TestAppContext) {
@@ -127,7 +127,14 @@ fn appearance_page_fits_the_body(cx: &mut gpui::TestAppContext) {
                     .into_iter()
                     .collect(),
                 preview: chart_preview(&theme, cx),
-                dock_reset: stub("probe-dock-reset", 200.0, 28.0),
+                dock_reset: gpui::div()
+                    .debug_selector(|| "probe-dock-reset".into())
+                    .child(super::dock_reset_button().render())
+                    .into_any_element(),
+                open_books: gpui::div()
+                    .debug_selector(|| "probe-open-books".into())
+                    .child(super::open_books_button().render())
+                    .into_any_element(),
             };
             appearance_body(parts, &all_open, cx).into_any_element()
         }),
@@ -144,6 +151,8 @@ fn appearance_page_fits_the_body(cx: &mut gpui::TestAppContext) {
                     "iface-preview",
                     "iface-dock-reset",
                     "probe-dock-reset",
+                    "iface-open-books",
+                    "probe-open-books",
                 ]
                 .map(String::from),
             );
@@ -152,13 +161,27 @@ fn appearance_page_fits_the_body(cx: &mut gpui::TestAppContext) {
             ProbeSpec {
                 container: "probe-body",
                 inside,
+                fits: vec![
+                    (
+                        "probe-dock-reset".into(),
+                        rust_i18n::t!("iface.dock_reset_btn").to_string(),
+                        TextFace::Ui,
+                    ),
+                    (
+                        "probe-open-books".into(),
+                        rust_i18n::t!("iface.open_exchange_books").to_string(),
+                        TextFace::Ui,
+                    ),
+                ],
                 no_overlap: vec![
                     apart,
+                    vec!["probe-dock-reset".into(), "probe-open-books".into()],
                     [
                         "iface-themes",
                         "iface-zoom",
                         "iface-colors",
                         "iface-dock-reset",
+                        "iface-open-books",
                     ]
                     .map(String::from)
                     .to_vec(),
@@ -239,7 +262,8 @@ fn colour_labels_wrap_inside_their_card(cx: &mut gpui::TestAppContext) {
                             .into_iter()
                             .collect(),
                         preview: chart_preview(&theme, cx),
-                        dock_reset: stub("probe-dock-reset", 200.0, 28.0),
+                        dock_reset: super::dock_reset_button().render().into_any_element(),
+                        open_books: super::open_books_button().render().into_any_element(),
                     };
                     appearance_body(parts, &all_open, cx).into_any_element()
                 }),
@@ -274,7 +298,8 @@ fn the_zoom_slider_sits_beside_its_label(cx: &mut gpui::TestAppContext) {
                     set_note: String::new(),
                     groups: Vec::new(),
                     preview: stub("probe-preview", 300.0, 200.0),
-                    dock_reset: stub("probe-dock-reset", 200.0, 28.0),
+                    dock_reset: super::dock_reset_button().render().into_any_element(),
+                    open_books: super::open_books_button().render().into_any_element(),
                 };
                 appearance_body(parts, &all_open, cx).into_any_element()
             });

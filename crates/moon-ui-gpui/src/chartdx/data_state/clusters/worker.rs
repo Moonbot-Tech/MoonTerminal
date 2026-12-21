@@ -9,26 +9,35 @@ use std::sync::{
 use moon_chart::clusters::{self, DiscRadii, Print, PrintDisc, PrintScale};
 use moon_chart::layers::{MARKER_SHAPE_KNOT, MarkerInstance};
 
-use super::{FoldKey, LayoutKey};
+use super::{FoldKey, LayoutKey, Visible};
 use crate::chartdx::types::{ChartCross, MarkerGpu, mk_of};
 
-/// Immutable inputs whose equality makes a completed layout safe to publish.
+/// Snapshot identity and the independent display scale carried across live updates and pans.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::chartdx) struct Request {
     pub fold: FoldKey,
     pub layout: LayoutKey,
     pub range: (f64, f64),
+    pub visible: Visible,
+    pub disc_scale: Option<PrintScale>,
     pub epoch: f64,
     pub generation: u64,
 }
 
 impl Request {
-    /// A pan inside the captured reach uses the same prints; other input changes reject it.
-    pub fn matches(self, current: Self, visible: (f64, f64)) -> bool {
+    /// A zoom, density or source change starts a new display scale. Colour changes do not.
+    pub(super) fn same_geometry(self, current: Self) -> bool {
         self.fold == current.fold
-            && self.layout == current.layout
             && self.epoch == current.epoch
             && self.generation == current.generation
+            && self.layout.time_to_px == current.layout.time_to_px
+            && self.layout.ppp == current.layout.ppp
+    }
+
+    /// A pan inside the captured reach uses the same prints; other input changes reject it.
+    pub fn matches(self, current: Self, visible: (f64, f64)) -> bool {
+        self.same_geometry(current)
+            && self.layout.colors == current.layout.colors
             && visible.0 >= self.range.0
             && visible.1 <= self.range.1
     }
@@ -142,12 +151,13 @@ fn executor() -> &'static Result<mpsc::Sender<Job>, String> {
     })
 }
 
-/// Compute the original fold, hysteresis, stable painter order and native marker conversion.
-pub(super) fn prepare(request: Request, source: Source) -> Prepared {
+/// Merge on the retained print scale, then size both labels and markers from this view's discs.
+pub(super) fn prepare(mut request: Request, source: Source) -> Prepared {
+    let mut scratch = Vec::new();
     let folded = match source {
         Source::Fold(folded) => folded,
         Source::Tape(samples, previous) => {
-            let (mut prints, mut order, mut scratch) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut prints, mut order) = (Vec::new(), Vec::new());
             let samples = samples.iter().filter(|c| c.side < 2).map(|c| {
                 (
                     request.epoch + f64::from(c.time_rel),
@@ -181,8 +191,8 @@ pub(super) fn prepare(request: Request, source: Source) -> Prepared {
         }
     };
     let mut discs = Vec::new();
+    let radii = DiscRadii::at(request.layout.ppp);
     if let Some(scale) = folded.scale {
-        let radii = DiscRadii::at(request.layout.ppp);
         clusters::merge_overlapping(
             &folded.prints,
             &folded.order,
@@ -191,6 +201,14 @@ pub(super) fn prepare(request: Request, source: Source) -> Prepared {
             &mut discs,
         );
     }
+    request.disc_scale = clusters::size_visible_discs(
+        &mut discs,
+        |d| request.visible.contains(d.time_ms, d.price),
+        request.fold.small_pct,
+        request.disc_scale,
+        radii,
+        &mut scratch,
+    );
     let [buy, sell] = request.layout.colors.map(|c| [c[0], c[1], c[2], 0.85]);
     let mut markers: Vec<_> = discs
         .iter()

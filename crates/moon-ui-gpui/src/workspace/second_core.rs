@@ -111,12 +111,16 @@ impl Backend {
         if groups.is_empty() {
             return;
         }
-        if self.lite_cfg().on {
-            let control = LiteControl::WorkspaceMode;
-            self.edit_lite(
-                |cfg| cfg.set_shown(control.key(), control.lite_default(), true),
-                cx,
-            );
+        // Lite is per window group, so reveal the mode picker in each group that gained a core.
+        for group in &groups {
+            if self.lite_cfg(group).on {
+                let control = LiteControl::WorkspaceMode;
+                self.edit_lite(
+                    group,
+                    |cfg| cfg.set_shown(control.key(), control.lite_default(), true),
+                    cx,
+                );
+            }
         }
         let backend = cx.entity();
         for group in groups {

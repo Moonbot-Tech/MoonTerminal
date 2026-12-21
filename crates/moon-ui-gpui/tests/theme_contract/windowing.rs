@@ -1388,6 +1388,7 @@ fn trade_detail_window_keeps_geometry_and_native_chrome_wiring() {
 
 /// Restoring the old windowed-only reader or constant-false restore flags loses maximized charts;
 /// applying the DPI size correction to a maximized window overwrites its native placement.
+/// Dirty charts must reach the next autosave or the earlier preset switch snapshot.
 #[test]
 fn detached_chart_state_uses_the_existing_geometry_and_flush_paths() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1409,7 +1410,7 @@ fn detached_chart_state_uses_the_existing_geometry_and_flush_paths() {
     assert!(!quit.contains("chart_specs_dirty"));
     let dispatch = code_only(&read_src("startup.rs"));
     let dispatch = braced_body(&dispatch, "fn dispatch_live_persistence(");
-    assert!(dispatch.contains("let save_charts = autosave_due && backend.chart_specs_dirty"));
+    assert!(dispatch.contains("let save_charts = backend.chart_specs_dirty && (autosave_due || backend.preset_switch_pending)"));
     assert!(
         braced_body(dispatch, "if save_charts {")
             .contains("snapshot.with_charts(backend.chart_specs.clone())")

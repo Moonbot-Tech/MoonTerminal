@@ -46,6 +46,8 @@ iface.book_level_is_auto: "自动"
 iface.book_level_width: "价位线粗细，px"
 
 
+iface.open_exchange_books: "打开“交易所订单簿”"
+iface.open_exchange_books_hint: "在 MANUAL 模式下，面板会在本组图表右侧打开。"
 # Settings redesign (phases 3-5)
 iface.theme.title: "界面主题"
 iface.theme.light: "浅色"

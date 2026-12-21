@@ -1,9 +1,5 @@
-//! Lite mode on the Backend: the persisted configuration's writer, and the rule that no order goes
-//! out at a size or sell preset the operator cannot see.
-//!
-//! The configuration itself is `layout.lite` — one copy, persisted with the layout. A change is
-//! published on [`crate::chrome::lite::LiteBus`] rather than through the backend notify, so it
-//! wakes the chrome that observes it and nothing else.
+//! Each window owns its Lite edits and hidden-control shortcut policy.
+//! Changes wake chrome through [`crate::chrome::lite::LiteBus`].
 //!
 //! # Why the selection is bounded on a tick as well
 //!
@@ -13,40 +9,56 @@
 //! `Backend::config` wholesale, and a core switching on its own manual sizes with a generation
 //! stored before Lite. Hooking each of those writers would spread one rule over eight files that
 //! know nothing about Lite. So [`Backend::bound_lite_selection`] runs at every Lite change (the
-//! immediate case) AND on the 100 ms coordination tick, where it costs one `Option` check in Full
-//! mode and a few integer compares per group and core in Lite, and dirties nothing unless it
-//! actually moved a selection. The hotkeys refuse a hidden slot outright (`hotkeys::apply`).
+//! immediate case) and on the 100 ms coordination tick. Only windows that silence hidden
+//! shortcuts restrict selections. Each server inherits the limits of its owning group.
 //!
 //! A moved selection stays where it was moved when the operator switches back to Full: it really
 //! changed, and orders already went out with it, so Full shows the selection in force rather than
 //! restoring the one Lite displaced.
 
-use moon_core::config::LiteCfg;
 use moon_core::config::lite::{self, bound_trade_selection};
+use moon_core::config::{GroupConfig, GroupTradeSettings, LiteCfg, WindowLayout};
 
 use crate::Backend;
+use crate::chrome::lite::{LiteControl, stored_hides};
+use crate::hotkeys::HotkeyAction;
 
 impl Backend {
-    /// The Lite configuration in force: the stored section, or Full mode when there is none.
-    pub(crate) fn lite_cfg(&self) -> LiteCfg {
-        lite::resolve(self.layout.lite.as_ref())
+    /// Resolve this group's stored section or the legacy terminal-wide choice.
+    pub(crate) fn lite_cfg(&self, group: &str) -> LiteCfg {
+        lite::resolve(self.layout.lite_for(group))
     }
 
-    /// Whether the F-slot `index` (zero-based) has a button on screen.
-    ///
-    /// Full mode shows all six; Lite shows the first `size_buttons`.
-    pub(crate) fn lite_size_slot_on_screen(&self, index: usize) -> bool {
-        lite::lite_limits(self.layout.lite.as_ref()).is_none_or(|(sizes, _)| index < sizes)
-    }
-
-    /// Whether the S-slot `index` (zero-based) has a button on screen.
-    pub(crate) fn lite_sell_slot_on_screen(&self, index: usize) -> bool {
-        lite::lite_limits(self.layout.lite.as_ref()).is_none_or(|(_, sells)| index < sells)
+    /// Only a silencing preset consumes a hidden action. Slot limits use the exact
+    /// counts used by the toolbar, independently of temporary control reveals.
+    pub(crate) fn hotkey_silenced(
+        layout: &WindowLayout,
+        group: &str,
+        action: HotkeyAction,
+    ) -> bool {
+        if !layout.lite_silences(group) {
+            return false;
+        }
+        let stored = layout.lite_for(group);
+        match action {
+            HotkeyAction::OrderSize(i) => {
+                stored.is_some_and(|cfg| cfg.on && i >= cfg.size_buttons())
+            }
+            HotkeyAction::SellPreset(i) => {
+                stored.is_some_and(|cfg| cfg.on && i >= cfg.sell_buttons())
+            }
+            HotkeyAction::ManualStrategy(_) => stored_hides(stored, LiteControl::ManualStrategy),
+            HotkeyAction::FigTool(_) | HotkeyAction::SwitchFigure | HotkeyAction::SellsToRect => {
+                stored_hides(stored, LiteControl::ChartFigTools)
+            }
+            _ => false,
+        }
     }
 
     /// Apply one edit to the Lite configuration, persist it and publish it.
     ///
     /// Args:
+    ///     group: Window that owns the edited configuration.
     ///     edit: The change, applied to the configuration in force.
     ///     cx: Backend context, for the publication and a repaint when a selection had to move.
     ///
@@ -54,15 +66,16 @@ impl Backend {
     ///     Nothing; an edit that changes nothing writes and publishes nothing.
     pub(crate) fn edit_lite(
         &mut self,
+        group: &str,
         edit: impl FnOnce(&mut LiteCfg),
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut cfg = self.lite_cfg();
+        let mut cfg = self.lite_cfg(group);
         edit(&mut cfg);
-        if self.layout.lite.as_ref() == Some(&cfg) {
+        if self.layout.lite_for(group) == Some(&cfg) {
             return;
         }
-        self.layout.lite = Some(cfg);
+        self.layout.lite_by_group.insert(group.to_owned(), cfg);
         self.layout_dirty = true;
         // Bounded BEFORE the publication, so the first frame that draws fewer buttons already draws
         // the selection that the next order will use.
@@ -72,29 +85,20 @@ impl Backend {
         crate::chrome::lite::publish_change(cx);
     }
 
-    /// Move every selected size and engaged sell preset onto the buttons Lite shows.
-    ///
-    /// Every generation an order can be sized from is bounded: each group's, and each core's own
-    /// (enabled or not, since the switch can flip back on and the active core can change), in the
-    /// live config and in an open Settings draft alike — the draft would otherwise put the hidden
-    /// slot back when applied.
-    ///
-    /// Returns:
-    ///     Whether anything moved; the caller repaints. Full mode returns `false` at once.
+    /// Limit both live and preview selections according to each core's owner.
     pub(crate) fn bound_lite_selection(&mut self) -> bool {
-        let Some((sizes, sells)) = lite::lite_limits(self.layout.lite.as_ref()) else {
-            return false;
-        };
         let mut changed = false;
         for config in std::iter::once(&mut self.config).chain(self.preview.as_mut()) {
-            for group in &mut config.groups {
-                changed |= bound_trade_selection(&mut group.trade, sizes, sells);
-            }
-            for server in &mut config.servers {
-                if let Some(trade) = server.trade.as_mut() {
-                    changed |= bound_trade_selection(trade, sizes, sells);
-                }
-            }
+            changed |= bound_selections(
+                &self.layout,
+                &mut config.groups,
+                config.servers.iter_mut().filter_map(|server| {
+                    server
+                        .trade
+                        .as_mut()
+                        .map(|trade| (server.group.as_str(), trade))
+                }),
+            );
         }
         if changed {
             self.config_dirty = true;
@@ -104,3 +108,27 @@ impl Backend {
         changed
     }
 }
+
+/// A different group's shortcut policy has no bearing on the slots available here.
+fn bound_selections<'a>(
+    layout: &WindowLayout,
+    groups: &'a mut [GroupConfig],
+    servers: impl Iterator<Item = (&'a str, &'a mut GroupTradeSettings)>,
+) -> bool {
+    let mut changed = false;
+    for (group, trade) in groups
+        .iter_mut()
+        .map(|group| (group.name.as_str(), &mut group.trade))
+        .chain(servers)
+    {
+        if layout.lite_silences(group)
+            && let Some((sizes, sells)) = lite::lite_limits(layout.lite_for(group))
+        {
+            changed |= bound_trade_selection(trade, sizes, sells);
+        }
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests;

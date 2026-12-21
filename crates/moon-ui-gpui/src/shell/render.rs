@@ -276,6 +276,7 @@ impl Render for Shell {
         // before its content is built, and hands focus back like the Overview case above.
         let mut lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
+            &self.group,
             window.window_handle(),
             cx,
         );
@@ -300,7 +301,7 @@ impl Render for Shell {
         // And for the Lite popup, whose previews are real controls and not free to build.
         let lite_settings_content = self
             .lite_settings_open
-            .then(|| self.lite_settings_content(p, cx));
+            .then(|| self.lite_settings_content(p, window, cx));
 
         // Read the persisted header-ticker selection or its cached default without mutating Backend.
         let ticker_sel = self.backend.read(cx).header_ticker();
@@ -460,6 +461,7 @@ impl Render for Shell {
             // Header price-ticker source picker and its dismiss layer.
             .children(ticker_dismiss)
             .children(ticker_overlay)
+            .children(self.preset_toast(p, cx))
             // The window-level input hooks, installed when these are painted.
             .child(activity_hook)
             .child(modifier_hook)

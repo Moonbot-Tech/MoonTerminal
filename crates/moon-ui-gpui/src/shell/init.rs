@@ -63,10 +63,17 @@ impl Shell {
         // Restore a version-compatible saved layout through `DockArea::load`; PanelRegistry
         // recreates panels from panel name and group. Build the default layout only when no
         // compatible saved state exists. This ports full dock persistence.
+        // Late groups must freeze the old raw state before compatibility repair too.
+        if backend.read(cx).presets_writable
+            && !backend.read(cx).presets.groups.contains_key(&group)
+        {
+            backend.update(cx, |b, _| super::presets::migrate_group(b, &group));
+        }
         let saved = backend
             .read(cx)
             .dock_states
             .get(&group)
+            .map(|s| &s.dock)
             .filter(|s| is_compatible_version(s.version))
             .cloned();
 
@@ -190,6 +197,9 @@ impl Shell {
             let follow_changed = follow != this.last_follow;
             let scale_changed = price_scale != this.last_price_scale;
             let size_changed = order_size_rev != this.last_order_size_rev;
+            if size_changed {
+                this.picker.invalidate();
+            }
             this.last_follow = follow;
             this.last_price_scale = price_scale;
             this.last_order_size_rev = order_size_rev;
@@ -258,6 +268,22 @@ impl Shell {
         })
         .detach();
 
+        cx.subscribe_in(
+            &backend,
+            window,
+            |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
+                if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
+                    this.sync_auto_dock_topology(None, window, cx);
+                    this.dock.update(cx, |dock, app| {
+                        super::presets::sections::manual_dock::activate_layout(
+                            &event.0, dock, window, app,
+                        );
+                    });
+                }
+            },
+        )
+        .detach();
+
         // Route one dock's events to its current mode authority. Classic dumps retain panel payload
         // and group-local state in `docks.json`; Auto publishes only normalized name topology to
         // the process-wide `auto_dock.json` authority.
@@ -313,7 +339,11 @@ impl Shell {
                         );
                         return;
                     }
-                    DockEvent::LayoutChanged => {}
+                    DockEvent::LayoutChanged => {
+                        if this.picker.invalidate() {
+                            cx.notify();
+                        }
+                    }
                 }
                 if auto {
                     if !super::workspace::auto_workspace_topology_is_persistable(
@@ -333,13 +363,16 @@ impl Shell {
                 let state = dock.read(cx).dump(cx);
                 let group = this.group.clone();
                 this.backend.update(cx, |b, _| {
-                    b.store_classic_dock_state(group, state);
+                    b.store_manual_edit(group, state);
                 });
             },
         )
         .detach();
 
         cx.observe_window_bounds(window, |this, window, cx| {
+            if this.picker.invalidate() {
+                cx.notify();
+            }
             this.persist_group_geometry(window, cx);
             // MoonUI proportionally repairs live panel sizes when the native viewport changes.
             // Reapply the global preference with this window's fit clamp after that local repair.
@@ -558,6 +591,9 @@ impl Shell {
             dock,
             classic_dock_layout: None,
             classic_only_panels: Vec::new(),
+            preset_hidden: Vec::new(),
+            first_preset_scheduled: false,
+            dock_extent: Default::default(),
             auto_only_panels: Vec::new(),
             exchange_logo_prewarm_started: false,
             exchange_logos_ready: false,
@@ -617,6 +653,7 @@ impl Shell {
             core_settings_bl_highlight: None,
             quiet_settings_open: false,
             lite_settings_open: false,
+            picker: Default::default(),
             lite_reveal_armed: false,
             // All set: the first frame sees no edge, so a popup a request opened before it stays.
             lite_hidden_popup_controls: u64::MAX,
@@ -635,6 +672,7 @@ impl Shell {
         // Every Shell is constructed from its saved/default Classic dock first. Persisted Auto then
         // captures that local named layout and applies the process-wide topology before first frame.
         shell.apply_workspace_mode(initial_workspace_mode, window, cx);
+        shell.defer_first_preset(window, cx);
         shell
     }
 

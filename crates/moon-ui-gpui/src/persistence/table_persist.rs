@@ -31,6 +31,36 @@ use moon_ui::{MoonButton, MoonDataTableState};
 
 use crate::Backend;
 
+/// Preset visibility is shared, but drag order is independent in each docked report.
+pub(crate) fn report_order_id(group: &str) -> String {
+    format!("report-table-v2:{group}:dock")
+}
+
+/// Fall back to the old order without migrating widths, sort or filters.
+pub(crate) fn report_order(layout: &moon_core::config::WindowLayout, group: &str) -> Vec<String> {
+    layout
+        .table_column_order
+        .get(&report_order_id(group))
+        .or_else(|| {
+            layout
+                .table_column_order
+                .get(&ctx_id("report-table-v2", false))
+        })
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Wake docked tables after the shared visibility and group order have both been updated.
+pub(crate) struct PresetColumns {
+    pub group: String,
+    pub orders: Vec<String>,
+    pub report: bool,
+    pub orders_visibility: bool,
+    pub report_visibility: bool,
+}
+
+impl gpui::EventEmitter<PresetColumns> for Backend {}
+
 /// Returns a context-qualified storage ID for a table and its sibling preferences.
 ///
 /// A docked tab uses `base:dock`; a detached or separately opened window uses `base:win`.

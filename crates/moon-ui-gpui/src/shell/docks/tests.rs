@@ -1,6 +1,169 @@
 // NOT `use super::*`: the glob would pull in the `gpui::test` macro, and `#[test]` would
 // expand into itself (recursion limit).
-use super::dock_placement_key_belongs_to;
+use std::rc::Rc;
+
+use gpui::{AppContext as _, IntoElement as _};
+use moon_core::config::WorkspaceMode::{AutoTrading, Classic};
+use moon_ui::{DockArea, DockItem, MoonDockPanel, PanelView};
+
+use super::{
+    OpenAction, Shell, dock_placement_key_belongs_to, insert_beside_charts, on_demand_panel,
+    open_action, open_dock_panel, tree_outline,
+};
+
+/// Home tabs must still re-home on close, and an unknown name must never create a panel.
+#[test]
+fn only_registered_panels_without_a_home_open_beside_charts_and_close_for_good() {
+    assert!(on_demand_panel("ExchangeBooks").is_some());
+    assert!(on_demand_panel("Orders").is_none());
+    for kind in crate::panels::registry::DOCK_PANELS {
+        let expected = kind.home_order.is_none();
+        assert_eq!(
+            on_demand_panel(kind.name).is_some(),
+            expected,
+            "{}",
+            kind.name
+        );
+    }
+    assert!(on_demand_panel("Unknown").is_none());
+}
+
+/// Re-homing a closed book would recreate its subscriptions. Repinning must keep Main visible.
+#[test]
+fn on_demand_close_precedes_rehome_and_repin_uses_the_chart_split() {
+    let docks = include_str!("../docks.rs");
+    let workspace = include_str!("../workspace.rs");
+    let classic = docks
+        .split_once("fn defer_restore_closed_panel(")
+        .and_then(|(_, tail)| tail.split_once("\n    }"))
+        .expect("Classic close handler")
+        .0;
+    let auto = workspace
+        .split_once("fn rehome_auto_panel_from_user(")
+        .and_then(|(_, tail)| tail.split_once("\n    }"))
+        .expect("Auto close handler")
+        .0;
+    let remove = classic
+        .split_once("restore_panel_in_workspace(")
+        .and_then(|(before, _)| before.split_once("on_demand_panel(&panel_name).is_some()"))
+        .and_then(|(_, branch)| branch.split_once("return;"))
+        .expect("on-demand close must return before ordinary re-home")
+        .0;
+    assert!(remove.contains("remove_panel_by_name("));
+    assert!(auto.contains("rehome_auto_panel("));
+    assert!(!auto.contains("defer_restore_closed_panel("));
+    let repin = docks
+        .split_once("fn restore_panel_to_home_tabs(")
+        .and_then(|(_, tail)| tail.split_once("\n}"))
+        .and_then(|(body, _)| body.split_once("if on_demand_panel(panel_name).is_some()"))
+        .and_then(|(_, tail)| tail.split_once("return true;"))
+        .expect("repin must handle on-demand panels separately")
+        .0;
+    assert!(repin.contains("insert_beside_charts("));
+}
+
+/// A pending open must neither survive Auto entry nor duplicate a detached window.
+#[test]
+fn dock_open_respects_mode_and_existing_instances() {
+    for docked in [false, true] {
+        for detached in [false, true] {
+            assert_eq!(open_action(AutoTrading, docked, detached), OpenAction::Drop);
+        }
+    }
+    assert_eq!(open_action(Classic, true, false), OpenAction::Activate);
+    assert_eq!(open_action(Classic, true, true), OpenAction::Activate);
+    assert_eq!(open_action(Classic, false, true), OpenAction::Leave);
+    assert_eq!(open_action(Classic, false, false), OpenAction::Insert);
+}
+
+/// Minimal named surface for testing the real MoonUI tree without a trading session.
+fn panel(name: &'static str) -> Rc<dyn PanelView> {
+    Rc::new(MoonDockPanel::new(name, name, |_, _| {
+        gpui::div().into_any_element()
+    }))
+}
+
+/// Reopening a preset-hidden book must recover its original entity exactly once without
+/// stealing the other hidden panel from the same workspace.
+#[gpui::test]
+fn reopening_a_parked_book_preserves_the_view(cx: &mut gpui::TestAppContext) {
+    cx.update(moon_ui::init);
+    cx.update(|cx| {
+        let books = panel("ExchangeBooks");
+        let coins = panel("Coins");
+        let mut parked = vec![coins.clone(), books.clone()];
+        let resumed =
+            super::take_parked_panel(&mut parked, "ExchangeBooks", cx).expect("parked book");
+        assert!(Rc::ptr_eq(&resumed, &books));
+        assert!(super::take_parked_panel(&mut parked, "ExchangeBooks", cx).is_none());
+        assert_eq!(parked.len(), 1);
+        assert!(Rc::ptr_eq(&parked[0], &coins));
+    });
+}
+
+/// A tab insertion hides the chart, while an indexed insertion can move other splits.
+/// Both first open and repin must wrap only the chart slot and leave the rest in place.
+#[gpui::test]
+fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppContext) {
+    cx.update(moon_ui::init);
+    let handle = cx.add_window(|window, cx| DockArea::new("dock-test", None, window, cx));
+    let dock = handle.root(cx).expect("live test dock");
+    cx.update_window(handle.into(), |_, window, cx| {
+        let weak = dock.downgrade();
+        let center = Shell::default_classic_center(
+            panel("ChartTabs"),
+            panel("Detects"),
+            vec![panel("Orders"), panel("Log")],
+            &weak,
+            window,
+            cx,
+        );
+        dock.update(cx, |area, cx| area.set_center(center, window, cx));
+        open_dock_panel(
+            &dock,
+            "Books",
+            Classic,
+            None,
+            |_, _| panel("Books"),
+            window,
+            cx,
+        );
+        let expected = "Split(V)[Split(H)[Split(H)[Panel(ChartTabs), Panel(Books)], Panel(Detects)], Tabs@0[Orders,Log]]";
+        assert_eq!(tree_outline(&dock.read(cx).dump(cx).center), expected);
+        open_dock_panel(
+            &dock,
+            "Books",
+            Classic,
+            None,
+            |_, _| panic!("repeat open rebuilt the panel"),
+            window,
+            cx,
+        );
+        assert_eq!(tree_outline(&dock.read(cx).dump(cx).center), expected);
+        dock.update(cx, |area, cx| {
+            assert!(area.remove_panel_by_name("Books", window, cx));
+        });
+        insert_beside_charts(&dock, panel("Books"), window, cx);
+        assert_eq!(tree_outline(&dock.read(cx).dump(cx).center), expected);
+
+        let tabs = DockItem::tabs(vec![panel("Log"), panel("ChartTabs")], &weak, window, cx);
+        dock.update(cx, |area, cx| area.set_center(tabs, window, cx));
+        insert_beside_charts(&dock, panel("Books"), window, cx);
+        assert_eq!(
+            tree_outline(&dock.read(cx).dump(cx).center),
+            "Split(H)[Tabs@1[Log,ChartTabs], Panel(Books)]"
+        );
+
+        let tabs = DockItem::tabs(vec![panel("Orders"), panel("Log")], &weak, window, cx);
+        dock.update(cx, |area, cx| area.set_center(tabs, window, cx));
+        insert_beside_charts(&dock, panel("Books"), window, cx);
+        assert_eq!(
+            tree_outline(&dock.read(cx).dump(cx).center),
+            "Tabs@2[Orders,Log,Books]"
+        );
+    })
+    .expect("test window update");
+}
 
 /// Removing the `quitting` gate from `docks.rs:drain_repin_requests` must fail: a detached panel
 /// window dies with the application, and draining its release-queued repin at that moment docks the

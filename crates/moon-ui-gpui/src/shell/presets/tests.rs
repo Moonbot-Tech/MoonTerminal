@@ -1,0 +1,1541 @@
+//! Workspace transitions against the real MoonUI dock and isolated startup authorities.
+
+use std::rc::Rc;
+
+use gpui::{AppContext, IntoElement, div, px, size};
+use moon_core::config::presets::sections::columns::ColumnsSection;
+use moon_core::config::presets::{
+    Axis, BUILTIN_DETECTS, BUILTIN_FULL, LoadResult, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode,
+    PresetNode, PresetState, PresetTopology, Sections,
+};
+use moon_core::config::{DetectViewFile, LiteCfg, ProfileAge, WindowLayout};
+use moon_ui::{
+    DockArea, DockAreaState, DockTopologyByName, DockTopologyNode, MoonDockPanel, PanelInfo,
+    PanelState, PanelView,
+};
+use serde_json::json;
+
+use super::sections::{columns, manual_dock};
+use super::{OrderGuards, boot_state, topology};
+use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
+
+/// Migration sees a window rectangle, but both live hosts exclude the chrome.
+#[test]
+fn picker_upgrade_preserves_unmoved_splits() {
+    let group = "GROUP_A";
+    let mut layout = WindowLayout::default();
+    layout.groups.insert(
+        group.into(),
+        serde_json::from_value(json!({"x":0,"y":0,"w":1800,"h":1200})).expect("window"),
+    );
+    let mut changed = Vec::new();
+    for (mode, key, height) in [
+        (PresetMode::Manual, "manual_dock", 300.),
+        (PresetMode::Auto, "auto_dock", 240.),
+    ] {
+        let dump = |h| DockAreaState {
+            version: Some(DOCK_VERSION),
+            center: PanelState::new("stack")
+                .info(PanelInfo::Stack {
+                    axis: 1,
+                    sizes: vec![0., h],
+                })
+                .child(
+                    PanelState::new("tabs")
+                        .info(PanelInfo::tabs(1))
+                        .child(PanelState::new("ChartTabs"))
+                        .child(PanelState::new("Report")),
+                )
+                .child(PanelState::new("Orders")),
+            ..Default::default()
+        };
+        let docks =
+            crate::persistence::dock_persist::DockMap::from([(group.into(), dump(height).into())]);
+        let auto = DockTopologyByName {
+            center: DockTopologyNode::Split {
+                horizontal: false,
+                items: vec![
+                    DockTopologyNode::Tabs {
+                        names: vec!["ChartTabs".into(), "Report".into()],
+                    },
+                    DockTopologyNode::Panel {
+                        name: "Orders".into(),
+                    },
+                ],
+                sizes: vec![None, Some(height)],
+            },
+            left: None,
+            right: None,
+            bottom: None,
+        };
+        let (state, _, _) = boot_state(
+            LoadResult::Absent,
+            ProfileAge::Established,
+            &[group.into()],
+            &layout,
+            &docks,
+            Some(&auto),
+            &DetectViewFile::default(),
+        );
+        // Reload the pre-upgrade journal, which stored fractions without their coordinate basis.
+        let mut journal = json!(state);
+        journal
+            .as_object_mut()
+            .expect("profile")
+            .remove("auto_basis");
+        journal["groups"][group]
+            .as_object_mut()
+            .expect("group")
+            .remove("manual_basis");
+        let (mut state, dirty, _) = boot_state(
+            LoadResult::Loaded(serde_json::from_value(journal).expect("old profile")),
+            ProfileAge::Established,
+            &[group.into()],
+            &layout,
+            &docks,
+            Some(&auto),
+            &DetectViewFile::default(),
+        );
+        assert!(dirty);
+        let id = state.active(group, mode);
+        let extent = [1500., 1080.];
+        assert!(super::migration::measure_personal(
+            &mut state, group, mode, extent
+        ));
+        assert!(!super::migration::measure_personal(
+            &mut state, group, mode, extent
+        ));
+        for h in [height, height + 5.] {
+            let live = topology::snapshot(&dump(h), extent, &state, group, mode, &[]);
+            state.remember(group, &id, Sections::from([(key.into(), json!(live))]));
+            let edited = state.edited_with(
+                group,
+                &id,
+                |_| Sections::new(),
+                |section, value| {
+                    if section == key {
+                        topology::effective(value, extent, &[], mode == PresetMode::Auto);
+                    }
+                },
+            );
+            if h == height && edited {
+                changed.push(key);
+            } else if h != height {
+                assert!(edited, "missed a real resize in {mode:?}");
+            }
+        }
+    }
+    assert!(changed.is_empty(), "false edits in {changed:?}");
+}
+
+/// Returning from two built-ins must restore both inheritance and explicit Full overrides.
+#[test]
+fn picker_upgrade_lite_round_trip() {
+    // The full Shell needs a live backend. Pin the two handoffs into the tested layout writer.
+    let apply = include_str!("../presets.rs")
+        .split_once("fn apply(")
+        .expect("preset application")
+        .1
+        .split_once("for glue in GLUES")
+        .expect("section dispatch")
+        .0;
+    assert!(apply.contains("self.inherit_lite =") && apply.contains("sections::lite::inherits("));
+    let glue = include_str!("sections/lite.rs")
+        .split_once("fn apply(")
+        .expect("Lite adapter")
+        .1;
+    assert!(glue.contains("restore(&mut b.layout, &cx.group, lite, cx.inherit_lite)"));
+    let group = "GROUP_A";
+    let mode = PresetMode::Manual;
+    for (explicit, legacy) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut layout = WindowLayout::default();
+        if legacy {
+            layout.lite = Some(LiteCfg {
+                on: true,
+                ..Default::default()
+            });
+        }
+        if explicit {
+            layout
+                .lite_by_group
+                .insert(group.into(), LiteCfg::default());
+        }
+        let before = layout.lite_by_group.clone();
+        let (mut state, _, _) = boot_state(
+            LoadResult::Absent,
+            ProfileAge::Established,
+            &[group.into()],
+            &layout,
+            &Default::default(),
+            None,
+            &DetectViewFile::default(),
+        );
+        let mine = state.active(group, mode);
+        let mut fields = state.resolved(group, &mine, |_| Sections::new());
+        for id in [
+            PresetId::builtin("scalping"),
+            PresetId::builtin("style_moonbot"),
+            mine,
+        ] {
+            fields = state
+                .switch_plan(group, mode, &id, fields, |id| super::factory(mode, id))
+                .apply;
+            let lite = serde_json::from_value(fields["lite"].clone()).expect("lite");
+            let inherited = super::sections::lite::inherits(&state, group, &id);
+            super::sections::lite::restore(&mut layout, group, lite, inherited);
+        }
+        assert_eq!(layout.lite_by_group, before);
+    }
+}
+
+/// A panel slot without a fixed-height or header override.
+fn panel(name: &str) -> PresetNode {
+    PresetNode::Panel {
+        name: name.into(),
+        fixed_px: None,
+        bare: false,
+    }
+}
+
+/// The fraction is relative to the parent even after a missing panel collapses.
+fn layout(fraction: f32) -> PresetTopology {
+    PresetTopology {
+        center: PresetNode::Split {
+            axis: Axis::Horizontal,
+            children: vec![
+                (panel("ChartTabs"), None),
+                (panel("Detects"), Some(fraction)),
+            ],
+        },
+        ..Default::default()
+    }
+}
+
+/// A missing panel is reported once. A detached one disappears quietly with its whole slot.
+#[test]
+fn unavailable_slots_do_not_leave_holes() {
+    let mut tree = layout(0.25);
+    tree.left = Some((panel("FuturePanel"), 0.1));
+    tree.bottom = Some((panel("Orders"), 0.2));
+    let report = manual_dock::available(&mut tree, &["Orders".into()], false);
+    assert_eq!(report.skipped, ["FuturePanel"]);
+    assert_eq!(tree, layout(0.25));
+}
+
+/// A held line or edit dialog must block the owning group until the last owner is dropped.
+#[test]
+fn order_lifetimes_guard_switches() {
+    let mut guards = OrderGuards::default();
+    let drag = guards.hold(Some("GROUP_A".into()));
+    assert!(guards.blocked("GROUP_A"));
+    assert!(!guards.blocked("GROUP_B"));
+    let dialog = guards.hold(None);
+    drop(drag);
+    assert!(guards.blocked("GROUP_A"));
+    drop(dialog);
+    assert!(!guards.blocked("GROUP_A"));
+}
+
+/// A switch must capture and park opt-in panels, then restore them on return and reset undo.
+#[gpui::test]
+fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        );
+    });
+    for (width, expected) in [(800., 220.), (1600., 400.)] {
+        let mut area = None;
+        let window = cx.open_window(size(px(width), px(600.)), |window, cx| {
+            let dock = cx.new(|cx| DockArea::new("workspace", Some(DOCK_VERSION), window, cx));
+            area = Some(dock.clone());
+            moon_ui::Root::new(dock, window, cx)
+        });
+        let area = area.expect("live dock");
+        cx.update_window(window.into(), |_, window, cx| {
+            let optional = ["Coins", "BtcMini", "DetectsStrip"];
+            let mut hidden: Vec<Rc<dyn PanelView>> = ["ChartTabs", "Detects", "Orders"]
+                .into_iter()
+                .chain(optional)
+                .map(|name| {
+                    Rc::new(MoonDockPanel::new(name, name, |_, _| {
+                        div().into_any_element()
+                    })) as Rc<dyn PanelView>
+                })
+                .collect();
+            let extent = [width, 600.];
+            let full = PresetId::from(BUILTIN_FULL);
+            let detects = PresetId::from(BUILTIN_DETECTS);
+            let mut state = PresetState::default();
+            let mode = PresetMode::Manual;
+            let group = "GROUP_A";
+            state.group_mut(group).active_manual = full.clone();
+            let factory = |id: &PresetId| {
+                let tree = if id == &full {
+                    layout(0.25)
+                } else {
+                    PresetTopology {
+                        center: panel("ChartTabs"),
+                        ..Default::default()
+                    }
+                };
+                Sections::from([("manual_dock".into(), json!(tree))])
+            };
+            let mut apply = |sections: Sections, cx: &mut gpui::App| {
+                let mut tree =
+                    serde_json::from_value(sections["manual_dock"].clone()).expect("topology");
+                assert!(
+                    manual_dock::available(&mut tree, &[], false)
+                        .skipped
+                        .is_empty()
+                );
+                let installed = area.update(cx, |dock, app| {
+                    manual_dock::install(dock, app, window, &tree, extent, &mut hidden, |name| {
+                        panic!("lost retained panel {name}")
+                    })
+                });
+                assert!(
+                    installed,
+                    "a live Classic change must queue a synchronous dump"
+                );
+                area.read(cx).topology_by_name(cx)
+            };
+            let mut custom = layout(0.5);
+            custom.bottom = Some((
+                PresetNode::Tabs {
+                    panels: optional.map(String::from).into(),
+                    active: Some("DetectsStrip".into()),
+                },
+                0.3,
+            ));
+            let moved = apply(Sections::from([("manual_dock".into(), json!(custom))]), cx);
+            assert_eq!(moved.panel_names(), custom.panel_names());
+            let captured = Sections::from([(
+                "manual_dock".into(),
+                json!(topology::raw(&area.read(cx).dump(cx), extent)),
+            )]);
+            let lean = state.switch_plan(group, mode, &detects, captured, factory);
+            assert_eq!(apply(lean.apply, cx).panel_names(), ["ChartTabs"]);
+            let back = state.switch_plan(group, mode, &full, Sections::new(), factory);
+            assert_eq!(apply(back.apply, cx), moved);
+            let reset = apply(state.reset(group, &full, factory), cx);
+            let DockTopologyNode::Split { sizes, .. } = reset.center else {
+                panic!("split lost")
+            };
+            assert_eq!(sizes, [None, Some(expected)]);
+            assert_eq!(
+                apply(
+                    state
+                        .undo_reset(state.reset_generation)
+                        .expect("prior position")
+                        .2,
+                    cx
+                ),
+                moved
+            );
+        })
+        .expect("live window");
+    }
+}
+
+/// A size-only change must invalidate the view without relying on another detection.
+#[test]
+fn size_only_change_repaints_once() {
+    let mut previous = moon_core::config::DetectViewCfg::default();
+    let mut next = previous;
+    next.medium.w += 1;
+    assert!(crate::panels::DetectsPanel::view_changed(
+        &mut previous,
+        next
+    ));
+    assert!(!crate::panels::DetectsPanel::view_changed(
+        &mut previous,
+        next
+    ));
+}
+
+/// Shared visibility must not leak a report drag across groups or overwrite window columns.
+#[test]
+fn report_order_is_local_and_visibility_is_shared() {
+    let mut layout = WindowLayout::default();
+    layout
+        .table_column_order
+        .insert("report-table-v2:dock".into(), vec!["buydate".into()]);
+    let mut columns = ColumnsSection::default();
+    columns.report.order = vec!["closedate".into()];
+    columns.report.visible = vec!["core_name".into()];
+    assert!(columns::update(&mut layout, "GROUP_A", &columns));
+    assert_eq!(table_persist::report_order(&layout, "GROUP_B"), ["buydate"]);
+    columns.report.order = vec!["sellsetdate".into()];
+    assert!(columns::update(&mut layout, "GROUP_B", &columns));
+    assert_eq!(
+        table_persist::report_order(&layout, "GROUP_A"),
+        ["closedate"]
+    );
+    assert_eq!(
+        columns::saved(&layout, "GROUP_B", None).report.visible,
+        ["core_name"]
+    );
+    assert!(
+        !layout
+            .table_visible_columns
+            .contains_key("report-table-v2:win")
+    );
+}
+
+/// Migration must precede the destructive version check and ordinary restore must never replay it.
+#[test]
+fn boot_preserves_upgrade_and_queues_only_fresh_profiles() {
+    let groups = ["GROUP_A".to_owned(), "GROUP_B".to_owned()];
+    let mut layout = WindowLayout::default();
+    layout.lite = Some(LiteCfg {
+        on: true,
+        ..Default::default()
+    });
+    layout
+        .lite_by_group
+        .insert(groups[1].clone(), LiteCfg::default());
+    let mut detects = DetectViewFile::default();
+    let mut view = detects.group(&groups[0]);
+    view.medium.w += 2;
+    detects.set_group(&groups[0], view);
+    let mut dock = DockAreaState {
+        version: Some(7),
+        center: PanelState::new("tabs")
+            .info(PanelInfo::tabs(1))
+            .child(PanelState::new("ChartTabs"))
+            .child(PanelState::new("Report")),
+        ..Default::default()
+    };
+    let mut docks = crate::persistence::dock_persist::DockMap::new();
+    docks.insert(groups[0].clone(), dock.clone().into());
+    dock.version = Some(DOCK_VERSION);
+    docks.insert(groups[1].clone(), dock.into());
+    let auto_bytes = br#"{ "center": { "kind":"tabs", "names":["ChartTabs","Orders"] } }"#;
+    let auto: DockTopologyByName = serde_json::from_slice(auto_bytes).expect("auto fixture");
+    let boot =
+        |result, age| boot_state(result, age, &groups, &layout, &docks, Some(&auto), &detects);
+    let (state, dirty, writable) = boot(LoadResult::Absent, ProfileAge::Established);
+    assert!(dirty && writable);
+    assert_eq!(DOCK_VERSION, 8);
+    assert!(state.pending_first_apply.is_empty());
+    assert_eq!(
+        state.auto_baselines[&MINE_AUTO.into()]["auto_dock"]["center"]["panels"],
+        json!(["ChartTabs", "Orders"])
+    );
+    for group in &groups {
+        assert_eq!(state.active(group, PresetMode::Manual).0, MINE_MANUAL);
+        assert_eq!(state.active(group, PresetMode::Auto).0, MINE_AUTO);
+        let baseline = &state.baselines[group][&MINE_MANUAL.into()];
+        let enabled = group == "GROUP_A";
+        assert_eq!(baseline["lite"]["silence_hidden_hotkeys"], enabled);
+        assert_eq!(baseline["lite"]["cfg"]["on"], enabled);
+        assert_eq!(
+            state.baselines[group][&MINE_AUTO.into()]["lite"]["silence_hidden_hotkeys"],
+            enabled
+        );
+        assert_eq!(baseline["manual_dock"]["center"]["active"], "Report");
+        assert_eq!(baseline["detects"], json!(detects.group(group)));
+    }
+    let (extended, changed, _) = boot_state(
+        LoadResult::Loaded(Box::new(state.clone())),
+        ProfileAge::Established,
+        &["GROUP_C".into()],
+        &layout,
+        &docks,
+        Some(&auto),
+        &detects,
+    );
+    assert!(changed);
+    assert_eq!(
+        extended.active("GROUP_C", PresetMode::Manual).0,
+        MINE_MANUAL
+    );
+    assert!(extended.baselines.contains_key("GROUP_C"));
+    let restored = boot(
+        LoadResult::Loaded(Box::new(state.clone())),
+        ProfileAge::Established,
+    );
+    assert_eq!(restored, (state, false, true));
+    let (fresh, _, _) = boot(LoadResult::Absent, ProfileAge::FirstRun);
+    assert_eq!(fresh.pending_first_apply.len(), 2);
+    assert_eq!(
+        fresh.active(&groups[0], PresetMode::Manual).0,
+        "builtin.style_moonbot"
+    );
+    assert_eq!(fresh.active_auto.0, "builtin.full_auto");
+    let (fallback, dirty, writable) = boot(LoadResult::Unreadable, ProfileAge::FirstRun);
+    assert!(!dirty && !writable);
+    assert_eq!(fallback.active_auto.0, MINE_AUTO);
+}
+
+/// Closed sides retain their reopening size without consuming the center while collapsed.
+#[test]
+fn phase_one_regression_closed_side() {
+    let auto: DockTopologyByName = serde_json::from_value(json!({
+        "center":{"kind":"split","horizontal":true,"items":[{"kind":"panel","name":"Orders"},{"kind":"panel","name":"Report"}],"sizes":[null,300.0]},
+        "right":{"item":{"kind":"panel","name":"Detects"},"size":300.0,"open":false}
+    })).expect("collapsed dock");
+    let captured = topology::capture(&auto, [1200., 700.]);
+    let restored = topology::pixels(captured, [1600., 700.]);
+    assert!(!restored.right.expect("side").open);
+    let DockTopologyNode::Split { sizes, .. } = restored.center else {
+        panic!("split")
+    };
+    assert_eq!(sizes, [None, Some(400.)]);
+}
+
+/// Reset must restore a real initial layout even when neither file has been written.
+#[test]
+fn phase_one_regression_default_baselines() {
+    let (state, _, _) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::Established,
+        &["GROUP_A".into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    for (id, key) in [(MINE_MANUAL, "manual_dock"), (MINE_AUTO, "auto_dock")] {
+        let resolved = state.resolved("GROUP_A", &id.into(), |_| Sections::new());
+        let dock: PresetTopology =
+            serde_json::from_value(resolved.get(key).expect("frozen dock").clone())
+                .expect("topology");
+        assert!(dock.panel_names().contains(&"ChartTabs".to_owned()));
+        assert!(dock.panel_names().contains(&"Orders".to_owned()));
+    }
+}
+
+/// Without a dock preference, pending Report metadata must remain authoritative.
+#[test]
+fn phase_one_regression_absent_report_visibility() {
+    let captured = columns::saved(&WindowLayout::default(), "GROUP_A", None);
+    assert!(captured.report.visible.is_empty());
+}
+
+/// A partial write leaves the old dock on disk. It must not replace the target's memory.
+#[test]
+fn crash_mismatch_skips_only_the_first_departure() {
+    let group = "GROUP_A";
+    let id = PresetId::from(MINE_MANUAL);
+    let mut state = PresetState::default();
+    let dock = DockAreaState {
+        center: PanelState::new("Report"),
+        ..Default::default()
+    };
+    state.group_mut(group).applied_manual = Some(topology::fingerprint(&dock));
+    let target = Sections::from([(
+        "manual_dock".into(),
+        json!(topology::raw(&dock, [1280., 720.])),
+    )]);
+    let other = Sections::from([(
+        "manual_dock".into(),
+        json!({"center":{"kind":"panel","name":"Orders"}}),
+    )]);
+    state.remember(group, &id, target.clone());
+    for matches in [true, false] {
+        let mut docks = crate::persistence::dock_persist::DockMap::new();
+        if matches {
+            docks.insert(group.to_owned(), dock.clone().into());
+        }
+        let (mut current, _, _) = boot_state(
+            LoadResult::Loaded(Box::new(state.clone())),
+            ProfileAge::Established,
+            &[group.into()],
+            &WindowLayout::default(),
+            &docks,
+            None,
+            &DetectViewFile::default(),
+        );
+        current.remember(group, &id, other.clone());
+        assert_eq!(
+            &current.groups[group].memory[&id],
+            if matches { &other } else { &target }
+        );
+        current.remember(group, &id, other.clone());
+        assert_eq!(current.groups[group].memory[&id], other);
+    }
+}
+
+/// A missing Report key is resolved by metadata once, including reset and unswitched memory.
+#[test]
+fn personal_migration_seeds_policy_and_late_report_metadata() {
+    let mut layout = WindowLayout::default();
+    layout.lite_by_group.insert(
+        "B".into(),
+        LiteCfg {
+            on: true,
+            ..Default::default()
+        },
+    );
+    let (mut state, _, _) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::Established,
+        &["A".into(), "B".into()],
+        &layout,
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    assert!(super::seed_policies(&state, &mut layout));
+    assert!(!layout.lite_silences("A"));
+    assert!(layout.lite_silences("B"));
+    assert!(columns::seed_report(&mut state, &["core_name".into()]));
+    assert!(!columns::seed_report(&mut state, &["buydate".into()]));
+    for id in [MINE_MANUAL, MINE_AUTO] {
+        let id = id.into();
+        let initial = state.resolved("A", &id, |_| Sections::new());
+        assert_eq!(
+            initial["columns"]["report"]["visible"],
+            json!(["core_name"])
+        );
+        assert_eq!(state.reset("A", &id, |_| Sections::new()), initial);
+    }
+}
+
+/// Hidden payloads survive JSON but never count as a second live docked copy.
+#[test]
+fn hidden_panel_payload_survives_restart() {
+    use crate::persistence::dock_persist::{
+        DockMap, StoredDock, docked_panels, panel_state_with_group,
+    };
+    let dock = DockAreaState {
+        version: Some(DOCK_VERSION),
+        center: PanelState::new("ChartTabs"),
+        ..Default::default()
+    };
+    let raw = serde_json::to_string(&dock).expect("old dock");
+    let mut stored: StoredDock = serde_json::from_str(&raw).expect("legacy dock");
+    let orders = PanelState::new("Orders").info(PanelInfo::panel(
+        json!({"group":"A","coin":"XALPHA","column_order":["price"]}),
+    ));
+    stored.hidden.insert("Orders".into(), orders.clone());
+    let optional = ["Coins", "BtcMini", "DetectsStrip"];
+    for name in optional {
+        stored
+            .hidden
+            .insert(name.into(), panel_state_with_group(name, "A"));
+    }
+    let json = serde_json::to_string(&DockMap::from([("A".into(), stored)])).expect("saved");
+    let read: DockMap = serde_json::from_str(&json).expect("restored");
+    assert_eq!(read["A"].hidden["Orders"], orders);
+    assert!(!docked_panels(&read).contains(&("A", "Orders")));
+    for name in optional {
+        assert_eq!(read["A"].hidden[name], panel_state_with_group(name, "A"));
+        assert!(!docked_panels(&read).contains(&("A", name)));
+    }
+    assert!(docked_panels(&read).contains(&("A", "ChartTabs")));
+}
+
+/// The cross-window path reads group orders even without an eligible Classic dump.
+#[test]
+fn auto_order_survives_with_closed_sibling() {
+    let layout = WindowLayout::default();
+    let mut docks = crate::persistence::dock_persist::DockMap::new();
+    let state = DockAreaState {
+        version: Some(DOCK_VERSION),
+        center: PanelState::new("Orders")
+            .info(PanelInfo::panel(json!({"coin":"XALPHA","group":"A"}))),
+        ..Default::default()
+    };
+    docks.insert("A".into(), state.into());
+    for (group, key) in [("A", "side"), ("B", "size")] {
+        columns::store_order(&mut docks, group, &[key.into()]);
+        assert_eq!(
+            columns::saved(&layout, group, docks.get(group))
+                .orders
+                .order,
+            [key]
+        );
+    }
+    let PanelInfo::Panel(payload) = &docks["A"].dock.center.info else {
+        panic!("orders")
+    };
+    assert_eq!(payload.get("coin"), Some(&json!("XALPHA")));
+    assert_eq!(docks["B"].dock.version, None);
+}
+
+/// Navigation must stop before moving Main or activating a window after a refused transition.
+#[test]
+fn guarded_navigation_stops_before_side_effects() {
+    for (source, call, stop, effect) in [
+        (
+            include_str!("../../backend/trade_sound.rs"),
+            "if !self.activate_auto_workspace_core(",
+            "return;",
+            "self.open_on_main_if_authorized(",
+        ),
+        (
+            include_str!("../workspace/status.rs"),
+            "if !backend.activate_auto_workspace_core(",
+            "return None;",
+            "backend.group_windows.get(",
+        ),
+    ] {
+        let after = source.split_once(call).expect("activation must be gated").1;
+        let before = after.split_once(effect).expect("navigation path").0;
+        assert!(before.contains(stop));
+    }
+}
+
+/// Auto must not append the omitted panel, retain zoom, or ignore a tab-only change.
+#[gpui::test]
+fn auto_replaces_panel_set_and_active_tab(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        )
+    });
+    let mut area = None;
+    let window = cx.open_window(size(px(960.), px(600.)), |window, cx| {
+        let dock = cx.new(|cx| DockArea::new("auto", Some(DOCK_VERSION), window, cx));
+        area = Some(dock.clone());
+        moon_ui::Root::new(dock, window, cx)
+    });
+    let area = area.expect("area");
+    cx.update_window(window.into(), |_, window, cx| {
+        area.update(cx, |dock, app| {
+            let panels: Vec<Rc<dyn PanelView>> = ["ChartTabs", "Orders", "Report"]
+                .into_iter()
+                .map(|name| {
+                    Rc::new(MoonDockPanel::new(name, name, |_, _| {
+                        div().into_any_element()
+                    })) as Rc<dyn PanelView>
+                })
+                .collect();
+            let tabs = |names: &[&str]| PresetTopology {
+                center: PresetNode::Tabs {
+                    panels: names.iter().map(|n| n.to_string()).collect(),
+                    active: Some("Report".into()),
+                },
+                ..Default::default()
+            };
+            let full = topology::pixels(tabs(&["ChartTabs", "Orders", "Report"]), [960., 600.]);
+            dock.apply_topology_by_name(&full, panels, window, app);
+            let tree = tabs(&["ChartTabs", "Report"]);
+            let lean = topology::pixels(tree.clone(), [960., 600.]);
+            let mut retained = Vec::new();
+            crate::shell::workspace::park_omitted(dock, &lean, &mut retained, window, app);
+            dock.apply_topology_by_name(&lean, Vec::new(), window, app);
+            assert_eq!(
+                dock.topology_by_name(app).panel_names(),
+                ["ChartTabs", "Report"]
+            );
+            assert_eq!(retained.len(), 1);
+            assert!(dock.activate_panel_by_name("Report", window, app));
+            let expected = dock.named_layout(app);
+            dock.activate_panel_by_name("ChartTabs", window, app);
+            dock.toggle_zoom_panel("ChartTabs", window, app);
+            manual_dock::activate_layout(&tree, dock, window, app);
+            assert_eq!(dock.named_layout(app), expected);
+        });
+    })
+    .expect("window");
+}
+
+/// Switching the shared Auto id reaches an offline group without touching Classic.
+#[test]
+fn shared_auto_switch_includes_closed_groups() {
+    use moon_core::config::WorkspaceMode;
+    let mut state = PresetState::default();
+    for group in ["A", "B", "C"] {
+        state.group_mut(group);
+    }
+    let others = super::other_auto_groups(&state, "A", |g| {
+        if g == "C" {
+            WorkspaceMode::Classic
+        } else {
+            WorkspaceMode::AutoTrading
+        }
+    });
+    assert_eq!(others, ["B"]);
+}
+
+/// Both reset and undo share visibility, but B must keep its own Report drag.
+#[test]
+fn reset_and_undo_broadcast_visibility_without_order() {
+    let mut state = PresetState::default();
+    let mut layout = WindowLayout::default();
+    let id = PresetId::from(BUILTIN_FULL);
+    let columns = |visible: &str, order: &str| {
+        let mut c = ColumnsSection::default();
+        c.report.visible = vec![visible.into()];
+        c.report.order = vec![order.into()];
+        c
+    };
+    let section = |v: &str| Sections::from([("columns".into(), json!(columns(v, "buydate")))]);
+    columns::update(&mut layout, "B", &columns("core_name", "closedate"));
+    state.remember("A", &id, section("core_name"));
+    let reset = state.reset("A", &id, |_| section("buydate"));
+    let undo = state
+        .undo_reset(state.reset_generation)
+        .expect("current notification")
+        .2;
+    for (fields, expected) in [(reset, "buydate"), (undo, "core_name")] {
+        let shared = super::shared_fields(&fields);
+        let shared: ColumnsSection =
+            serde_json::from_value(shared["columns"].clone()).expect("columns");
+        columns::update(&mut layout, "B", &shared);
+        let current = columns::saved(&layout, "B", None);
+        assert_eq!(current.report.visible, [expected]);
+        assert_eq!(current.report.order, ["closedate"]);
+    }
+}
+
+/// Preserve migration before any destructive version check and retry from window sync only.
+#[test]
+fn migration_precedes_repair_and_pending_apply_uses_window_sync() {
+    let init = include_str!("../init.rs");
+    let boot = include_str!("../../startup/boot.rs");
+    let presets = include_str!("../presets.rs");
+    let sync = include_str!("../workspace/window_sync.rs");
+    assert!(
+        init.find("presets::migrate_group(").expect("late group")
+            < init
+                .find("is_compatible_version(s.version)")
+                .expect("repair")
+    );
+    assert!(
+        boot.find("presets.save()").expect("sync migration")
+            < boot
+                .find("let backend = cx.new(")
+                .expect("backend creation")
+    );
+    let flip = presets
+        .split_once("fn flip_preset_mode(")
+        .expect("mode switch")
+        .1;
+    assert!(
+        flip.find("!backend.presets_writable")
+            .expect("unreadable guard")
+            < flip.find("state.remember(").expect("capture")
+    );
+    assert!(sync.contains("self.defer_first_preset(window, cx)"));
+    assert!(!flip.contains(".timer("));
+}
+
+/// Check the installed pixel heights and the parent-relative fractions independently.
+fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f32; 2]) {
+    if let PresetNode::Split { axis, children } = node {
+        let DockTopologyNode::Split {
+            horizontal,
+            items,
+            sizes,
+        } = live
+        else {
+            panic!("split lost")
+        };
+        assert_eq!(*horizontal, *axis == Axis::Horizontal);
+        assert_eq!(items.len(), children.len());
+        let index = usize::from(!*horizontal);
+        let free = children
+            .iter()
+            .filter(|(_, size)| size.is_none())
+            .count()
+            .max(1);
+        let remaining = (extent[index] - sizes.iter().flatten().sum::<f32>()) / free as f32;
+        for ((child, fraction), (item, size)) in children.iter().zip(items.iter().zip(sizes)) {
+            let mut slot = extent;
+            if let PresetNode::Panel {
+                fixed_px: Some(height),
+                ..
+            } = child
+                && *axis == Axis::Vertical
+            {
+                assert_eq!(*size, Some(*height));
+                slot[index] = *height;
+            } else if let Some(f) = fraction {
+                let px = size.expect("fixed extent");
+                let min = child_minimum(child);
+                assert!((px - (f * extent[index]).max(min)).abs() < 1.0, "{px} {f}");
+                slot[index] = px;
+            } else {
+                slot[index] = remaining;
+            }
+            assert_preset_extents(child, item, slot);
+        }
+    }
+}
+
+/// A split must leave enough room for its largest child, even at this fixed viewport.
+fn child_minimum(node: &PresetNode) -> f32 {
+    use crate::persistence::panel_meta::min_extent;
+    match node {
+        PresetNode::Panel { name, .. } => min_extent(name),
+        PresetNode::Tabs { panels, .. } => panels
+            .iter()
+            .map(|name| min_extent(name))
+            .fold(112., f32::max),
+        PresetNode::Split { children, .. } => children
+            .iter()
+            .map(|(child, _)| child_minimum(child))
+            .fold(112., f32::max),
+        PresetNode::Empty => 112.,
+    }
+}
+
+/// Exercise every embedded definition with live views, including future optional panels.
+#[gpui::test]
+fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext) {
+    use crate::presets::builtin::BUILTINS;
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        )
+    });
+    let extent = [1280., 720.];
+    let mut area = None;
+    let window = cx.open_window(size(px(extent[0]), px(extent[1])), |window, cx| {
+        let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));
+        area = Some(dock.clone());
+        moon_ui::Root::new(dock, window, cx)
+    });
+    let area = area.expect("dock");
+    cx.update_window(window.into(), |_, window, cx| {
+        let mut hidden: Vec<Rc<dyn PanelView>> = Vec::new();
+        for preset in BUILTINS.iter() {
+            let auto = preset.mode == PresetMode::Auto;
+            let key = if auto { "auto_dock" } else { "manual_dock" };
+            let mut tree: PresetTopology =
+                serde_json::from_value(preset.sections[key].clone()).expect("dock section");
+            let requested = tree.panel_names();
+            let skipped = manual_dock::available(&mut tree, &[], auto).skipped;
+            let expected: Vec<_> = requested
+                .into_iter()
+                .filter(|name| !skipped.contains(name))
+                .collect();
+            let live = area.read(cx).topology_by_name(cx).panel_names();
+            for name in &expected {
+                if !live.contains(name)
+                    && !hidden
+                        .iter()
+                        .any(|panel| panel.panel_name(cx).as_ref() == name)
+                {
+                    hidden.push(Rc::new(MoonDockPanel::new(
+                        name.clone(),
+                        name.clone(),
+                        |_, _| div().into_any_element(),
+                    )));
+                }
+            }
+            if expected.is_empty() {
+                assert!(!skipped.is_empty());
+                continue;
+            }
+            area.update(cx, |dock, app| {
+                if auto {
+                    let target = topology::pixels(tree.clone(), extent);
+                    let extra = hidden
+                        .iter()
+                        .filter(|panel| {
+                            expected
+                                .iter()
+                                .any(|name| name == panel.panel_name(app).as_ref())
+                        })
+                        .cloned()
+                        .collect();
+                    crate::shell::workspace::park_omitted(dock, &target, &mut hidden, window, app);
+                    dock.apply_topology_by_name(&target, extra, window, app);
+                    manual_dock::activate_layout(&tree, dock, window, app);
+                } else {
+                    assert!(manual_dock::install(
+                        dock,
+                        app,
+                        window,
+                        &tree,
+                        extent,
+                        &mut hidden,
+                        |_| panic!("missing stand-in")
+                    ));
+                }
+            });
+            let actual = area.read(cx).topology_by_name(cx);
+            assert_eq!(actual.panel_names(), expected, "{}", preset.id.0);
+            let mut center = extent;
+            for (saved, side, index, closed) in [
+                (&tree.left, &actual.left, 0, tree.left_closed),
+                (&tree.right, &actual.right, 0, tree.right_closed),
+                (&tree.bottom, &actual.bottom, 1, tree.bottom_closed),
+            ] {
+                assert_eq!(saved.is_some(), side.is_some());
+                if let (Some((node, f)), Some(side)) = (saved, side) {
+                    assert_eq!(side.open, !closed);
+                    assert!((side.size - (f * extent[index]).max(child_minimum(node))).abs() < 1.);
+                    if side.open {
+                        center[index] -= side.size;
+                    }
+                }
+            }
+            assert_preset_extents(&tree.center, &actual.center, center);
+        }
+    })
+    .expect("window");
+}
+
+/// Auto Full keeps the operational tabs above Orders, which gets a fifth or its minimum.
+#[test]
+fn builtins_match_the_shell_defaults() {
+    use moon_core::config::presets::{BUILTIN_FULL_AUTO, BUILTIN_LITE};
+    let tree = |mode, id: &str, key: &str| {
+        let sections = super::factory(mode, &PresetId::from(id));
+        let portable: PresetTopology = serde_json::from_value(sections[key].clone()).expect("dock");
+        topology::pixels(portable, [1280., 720.])
+    };
+    let full = tree(PresetMode::Manual, BUILTIN_FULL, "manual_dock");
+    let lite = tree(PresetMode::Manual, BUILTIN_LITE, "manual_dock");
+    let detects = tree(PresetMode::Manual, BUILTIN_DETECTS, "manual_dock");
+    assert_eq!(full, super::migration::default_classic().normalized());
+    assert_eq!(lite.panel_names(), ["ChartTabs", "Orders", "Report"]);
+    assert!(detects.panel_names().contains(&"Detects".to_owned()));
+    let auto = tree(PresetMode::Auto, BUILTIN_FULL_AUTO, "auto_dock");
+    let mut expected =
+        crate::shell::workspace::topology::default_auto_workspace_topology().normalized();
+    let DockTopologyNode::Split { sizes, .. } = &mut expected.center else {
+        panic!("missing Auto split")
+    };
+    sizes[1] = Some(crate::persistence::panel_meta::min_extent("Orders"));
+    assert_eq!(auto, expected);
+    let sections = super::factory(PresetMode::Auto, &BUILTIN_FULL_AUTO.into());
+    let dock = serde_json::from_value(sections["auto_dock"].clone()).expect("Auto Full");
+    let tall = topology::pixels(dock, [1920., 1300.]);
+    let DockTopologyNode::Split { sizes, .. } = tall.center else {
+        panic!("missing Auto split")
+    };
+    assert_eq!(sizes, [None, Some(260.)]);
+}
+
+/// The strip spans Main and the books, while the coin column spans the bottom tabs too.
+#[test]
+fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
+    let preset =
+        crate::presets::builtin::find(PresetMode::Manual, &PresetId::builtin("style_moonbot"))
+            .expect("Like Moonbot");
+    let mut dock: PresetTopology =
+        serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+    assert!(
+        manual_dock::available(&mut dock, &[], false)
+            .skipped
+            .is_empty()
+    );
+    assert_eq!(
+        dock.panel_names(),
+        [
+            "Coins",
+            "BtcMini",
+            "DetectsStrip",
+            "ChartTabs",
+            "ExchangeBooks",
+            "Orders",
+            "Report",
+            "Log"
+        ]
+    );
+    /// Keep a misplaced strip from passing just because panel traversal order is unchanged.
+    fn split(node: &PresetNode, expected: Axis) -> &[(PresetNode, Option<f32>)] {
+        let PresetNode::Split { axis, children } = node else {
+            panic!("missing {expected:?} split");
+        };
+        assert_eq!(*axis, expected);
+        children
+    }
+
+    let columns = split(&dock.center, Axis::Horizontal);
+    assert_eq!(columns.len(), 2);
+    let left = split(&columns[0].0, Axis::Vertical);
+    assert_eq!(left.len(), 2);
+    assert_eq!(
+        left[1].0,
+        PresetNode::Panel {
+            name: "BtcMini".into(),
+            fixed_px: Some(120.),
+            bare: false
+        }
+    );
+    let rows = split(&columns[1].0, Axis::Vertical);
+    assert_eq!(rows.len(), 3);
+    let chart = split(&rows[1].0, Axis::Horizontal);
+    assert_eq!(chart.len(), 2);
+    assert_eq!(chart[0].0, panel("ChartTabs"));
+    assert_eq!(chart[1].0, panel("ExchangeBooks"));
+    assert_eq!(rows[0].1, Some(0.0));
+    assert_eq!(
+        rows[0].0,
+        PresetNode::Panel {
+            name: "DetectsStrip".into(),
+            fixed_px: Some(26.0),
+            bare: true,
+        }
+    );
+}
+
+/// First-run selection and remembered edits live in presets, never an old layout-wide Lite seed.
+#[test]
+fn first_run_round_trip_preserves_moonbot_edits_and_full_auto_trade_row() {
+    use moon_core::config::presets::BUILTIN_FULL_AUTO;
+    use moon_core::config::presets::sections::lite::LiteSectionPayload;
+    let group = "GROUP_A";
+    let (mut state, _, _) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::FirstRun,
+        &[group.into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    assert!(state.pending_first_apply.remove(group));
+    let read = |state: &PresetState, mode| {
+        let id = state.active(group, mode);
+        let sections = state.resolved(group, &id, |id| super::factory(mode, id));
+        let lite =
+            serde_json::from_value::<LiteSectionPayload>(sections["lite"].clone()).expect("lite");
+        (id, lite)
+    };
+    let (manual, mut lite) = read(&state, PresetMode::Manual);
+    assert_eq!(manual.0, "builtin.style_moonbot");
+    assert!(!lite.cfg.on && !lite.silence_hidden_hotkeys);
+    lite.cfg.on = true;
+    lite.cfg.set_size_buttons(5);
+    state.remember(
+        group,
+        &manual,
+        Sections::from([("lite".into(), json!(lite))]),
+    );
+    let (auto, full) = read(&state, PresetMode::Auto);
+    assert_eq!(auto.0, BUILTIN_FULL_AUTO);
+    assert!(!full.cfg.on && !full.silence_hidden_hotkeys);
+    let mut layout = WindowLayout::default();
+    layout.lite_by_group.insert(group.into(), full.cfg.clone());
+    let row = crate::chrome::lite::LiteView::for_group(&layout, group);
+    assert_eq!((row.size_buttons(), row.sell_buttons()), (6, 6));
+    state.remember(group, &auto, Sections::from([("lite".into(), json!(full))]));
+    assert_eq!(read(&state, PresetMode::Manual), (manual, lite));
+}
+
+/// Migration freezes the same projection used by the glues. Even an exported personal
+/// snapshot must contain no numbers, buckets, markets, compare anchor or private titles.
+#[test]
+fn personal_chart_capture_exports_only_generic_kinds_and_display_settings() {
+    use crate::persistence::chart_persist::ChartTabSpec;
+    use moon_core::config::presets::{Preset, PresetName, parse_preset, to_export_json};
+    use moon_core::config::{ChartBucket, ChartLabelsCfg};
+    let mut specs = Vec::new();
+    let mut main = ChartTabSpec::new("A".into(), 0, ChartBucket::Shared);
+    let mut labels = ChartLabelsCfg::default();
+    labels.rows[0].name = "Private row".into();
+    main.chart_labels = Some(labels);
+    main.main_detects = Some(true);
+    specs.push(main);
+    specs.push(ChartTabSpec::new("A".into(), 7, ChartBucket::Core(420043)));
+    let mut custom = ChartTabSpec::new("A".into(), 810023, ChartBucket::Shared);
+    custom.custom_coins = Some(vec![(420043, "XALPHA".to_string())]);
+    custom.custom_label = Some("Private title".into());
+    specs.push(custom);
+    let mut compare = ChartTabSpec::new("A".into(), 812324, ChartBucket::Shared);
+    compare.compare_anchor = Some((420043, "XBETA".into()));
+    specs.push(compare);
+    let layout = WindowLayout::default();
+    let (mut state, _, _) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::Established,
+        &["A".into()],
+        &layout,
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    assert!(super::seed_charts(&mut state, &layout, &specs));
+    assert!(!super::seed_charts(&mut state, &layout, &[]));
+    let sections = state.reset("A", &MINE_MANUAL.into(), |_| Sections::new());
+    assert_eq!(sections["chart_tabs"], json!(["main", "custom"]));
+    assert!(sections["chart_view"].to_string().contains("Private row"));
+    let text = to_export_json(&Preset {
+        id: PresetId::user("example"),
+        name: PresetName::Text("Sample".into()),
+        description: PresetName::default(),
+        mode: PresetMode::Manual,
+        builtin_version: 0,
+        sections,
+    });
+    for private in [
+        "420043",
+        "810023",
+        "812324",
+        "XALPHA",
+        "XBETA",
+        "Private",
+        "bucket",
+        "custom_coins",
+        "compare_anchor",
+    ] {
+        assert!(!text.contains(private), "{private}");
+    }
+    // A built-in display toggle is a caption field, distinct from the private
+    // drawing configuration. Keep the former and reject the latter at any depth.
+    assert!(text.contains(r#""act_auto_figures""#));
+    assert!(!text.contains(r#""auto_figures""#));
+    let parsed = parse_preset(&text).expect("portable preset");
+    assert_eq!(parsed.sections["chart_tabs"], json!(["main", "custom"]));
+    assert_eq!(parsed.sections["chart_view"]["main_detects"], true);
+}
+
+/// Persist the exact FNV-1a 64 signature for the canonical one-panel tree.
+#[test]
+fn p2_fix_stable_manual_fingerprint() {
+    let dock = DockAreaState {
+        center: PanelState::new("Report"),
+        ..Default::default()
+    };
+    assert_eq!(topology::fingerprint(&dock), 0x1f2ecbbbe184ba1c);
+}
+
+/// Simulate a crash after the destination selection landed but before the Auto dock did.
+#[test]
+fn p2_fix_unmatched_auto_snapshot_does_not_replace_destination() {
+    let saved = json!({"center":{"kind":"panel","name":"Report"}});
+    let stale = json!({"center":{"kind":"panel","name":"ChartTabs"}});
+    let state:PresetState=serde_json::from_value(json!({"active_auto":"user.sample","groups":{"GROUP_A":{}},"applied_auto":0x1f2ecbbbe184ba1cu64,
+        "auto_memory":{"user.sample":{"auto_dock":saved}}})).expect("selection");
+    let good: DockTopologyByName =
+        serde_json::from_value(saved.clone()).expect("matching topology");
+    assert_eq!(topology::auto_fingerprint(&good), 0x1f2ecbbbe184ba1c);
+    let (matching, _, _) = boot_state(
+        LoadResult::Loaded(Box::new(state.clone())),
+        ProfileAge::Established,
+        &["GROUP_A".into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        Some(&good),
+        &DetectViewFile::default(),
+    );
+    assert!(!matching.skip_auto_capture);
+    let live = serde_json::from_value(stale.clone()).expect("stale topology");
+    let (mut current, _, _) = boot_state(
+        LoadResult::Loaded(Box::new(state)),
+        ProfileAge::Established,
+        &["GROUP_A".into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        Some(&live),
+        &DetectViewFile::default(),
+    );
+    let id = current.active_auto.clone();
+    current.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([("chart_tabs".into(), json!(["main"]))]),
+    );
+    current.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([
+            ("auto_dock".into(), stale.clone()),
+            ("lite".into(), json!({"cfg":{"on":true}})),
+        ]),
+    );
+    assert_eq!(current.auto_memory[&id]["auto_dock"], saved);
+    assert_eq!(
+        current.groups["GROUP_A"].memory[&id]["lite"]["cfg"]["on"],
+        true
+    );
+    current.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([("auto_dock".into(), stale.clone())]),
+    );
+    assert_eq!(current.auto_memory[&id]["auto_dock"], stale);
+}
+
+/// Retained settings alone never resurrect closed Add tabs on a personal mode flip.
+#[test]
+fn p2_fix_retained_add_is_not_open_membership() {
+    use crate::persistence::chart_persist::ChartTabSpec;
+    use moon_core::config::{ChartBucket, presets::sections::chart_tabs::TabKind};
+    let spec = ChartTabSpec::new("GROUP_A".into(), 7, ChartBucket::Core(11));
+    assert_eq!(
+        super::sections::chart_tabs::saved("GROUP_A", &[spec]),
+        [TabKind::Main]
+    );
+}
+
+/// The strip must consume delayed Auto requests after restoring local Custom inputs.
+#[test]
+fn p2_fix_closed_auto_reopens_pending_tabs() {
+    let mut state = PresetState::default();
+    let requests = super::sections::chart_tabs::requests_add;
+    let destination = Sections::from([("chart_tabs".into(), json!(["main", "add"]))]);
+    state.group_mut("GROUP_A").pending_auto_add = requests(&destination);
+    let mut restored: PresetState = serde_json::from_value(json!(state)).expect("profile");
+    use crate::chart_tabs::presets::take_pending_add;
+    use moon_core::config::WorkspaceMode::{AutoTrading, Classic};
+    assert!(!take_pending_add(&mut restored, "GROUP_B", AutoTrading));
+    assert!(!take_pending_add(&mut restored, "GROUP_A", Classic));
+    assert!(take_pending_add(&mut restored, "GROUP_A", AutoTrading));
+    assert!(!take_pending_add(&mut restored, "GROUP_A", AutoTrading));
+    assert!(!requests(&Sections::new()));
+    let source = include_str!("../../chart_tabs/mod.rs");
+    let startup = source
+        .split_once("this.restore_custom_tabs(cx);")
+        .expect("local inputs")
+        .1
+        .split_once("this.handle_open_request(")
+        .expect("market routing")
+        .0;
+    assert!(startup.contains("this.restore_pending_preset_tabs(cx)"));
+}
+
+/// Each group has its own selected top tab even though Auto geometry is shared.
+#[test]
+fn p2_fix_personal_auto_reset_uses_saved_top_tab() {
+    let mut layout = WindowLayout::default();
+    layout
+        .auto_workspace_tab_by_group
+        .insert("GROUP_A".into(), "Assets".into());
+    layout
+        .auto_workspace_tab_by_group
+        .insert("GROUP_B".into(), "Report".into());
+    let auto = serde_json::from_value(
+        json!({"center":{"kind":"tabs","names":["ChartTabs","Report","Assets"]}}),
+    )
+    .expect("auto fixture");
+    let (mut state, _, _) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::Established,
+        &["GROUP_A".into(), "GROUP_B".into()],
+        &layout,
+        &Default::default(),
+        Some(&auto),
+        &DetectViewFile::default(),
+    );
+    for (group, name) in [("GROUP_A", "Assets"), ("GROUP_B", "Report")] {
+        let initial = state.resolved(group, &MINE_AUTO.into(), |_| Sections::new());
+        assert_eq!(initial["auto_dock"]["center"]["active"], name);
+        let sections = state.reset(group, &MINE_AUTO.into(), |_| Sections::new());
+        assert_eq!(sections["auto_dock"]["center"]["active"], name);
+    }
+}
+
+/// A successful metadata read without a preference freezes the actual Report defaults.
+#[test]
+fn p2_fix_healthy_report_without_preference_resets_visible_columns() {
+    let layout = WindowLayout::default();
+    let (mut state, _, _) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::Established,
+        &["GROUP_A".into()],
+        &layout,
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    columns::seed_report(&mut state, &[]);
+    let reset = state.reset("GROUP_A", &MINE_MANUAL.into(), |_| Sections::new());
+    let cols: ColumnsSection = serde_json::from_value(reset["columns"].clone()).expect("columns");
+    assert!(cols.report.visible.iter().any(|name| name == "buydate"));
+}
+
+/// Captures expand compact files and contain settings outside the built-in's remit.
+#[test]
+fn p2_fix_untouched_builtin_is_not_edited() {
+    use moon_core::config::presets::sections::{chart_view::ChartViews, lite::LiteSectionPayload};
+    for preset in crate::presets::builtin::BUILTINS.iter() {
+        let mut state = PresetState::default();
+        let mut captured = preset.sections.clone();
+        for key in ["manual_dock", "auto_dock"] {
+            if let Some(value) = captured.get_mut(key) {
+                *value =
+                    json!(serde_json::from_value::<PresetTopology>(value.clone()).expect("dock"));
+            }
+        }
+        captured.insert("chart_tabs".into(), json!(["main", "add"]));
+        let mut lite: LiteSectionPayload =
+            serde_json::from_value(captured["lite"].clone()).expect("Lite");
+        let mut chart: ChartViews =
+            serde_json::from_value(captured["chart_view"].clone()).expect("chart");
+        captured.insert("lite".into(), json!(lite));
+        chart.add_to = Some(Default::default());
+        captured.insert("chart_view".into(), json!(chart));
+        captured.insert(
+            "columns".into(),
+            json!(columns::saved(&WindowLayout::default(), "GROUP_A", None)),
+        );
+        captured.insert(
+            "detects".into(),
+            json!(DetectViewFile::default().group("GROUP_A")),
+        );
+        state.remember("GROUP_A", &preset.id, captured);
+        let factory = |id: &PresetId| super::factory(preset.mode, id);
+        assert!(
+            !state.is_edited("GROUP_A", &preset.id, factory),
+            "{}",
+            preset.id.0
+        );
+        lite.cfg.on = !lite.cfg.on;
+        state.remember(
+            "GROUP_A",
+            &preset.id,
+            Sections::from([("lite".into(), json!(lite))]),
+        );
+        assert!(state.is_edited("GROUP_A", &preset.id, factory));
+    }
+}
+
+/// All-unknown future visibility must never suppress every local Report column.
+#[test]
+fn p2_fix_unknown_report_visibility_uses_local_defaults() {
+    let mut layout = WindowLayout::default();
+    let mut cols = ColumnsSection::default();
+    cols.report.visible = vec!["future_column".into()];
+    assert!(columns::update(&mut layout, "GROUP_A", &cols));
+    let visible = columns::saved(&layout, "GROUP_A", None).report.visible;
+    assert!(visible.iter().any(|name| name == "buydate"));
+    cols.report.visible = vec!["future_column".into(), "coin".into()];
+    columns::update(&mut layout, "GROUP_A", &cols);
+    assert_eq!(
+        columns::saved(&layout, "GROUP_A", None).report.visible,
+        ["coin"]
+    );
+}
+
+/// Transient migration switches must not escape into either live or stored captures.
+#[test]
+fn p2_fix_capture_clears_legacy_candle_lines() {
+    let mut layout = WindowLayout::default();
+    layout.candle_view.carried_lines = Some(moon_core::market::candles::CarriedLines::SHIPPED);
+    let view = super::sections::chart_view::saved("GROUP_A", &layout, &[]);
+    assert!(
+        view.main
+            .as_ref()
+            .expect("Main")
+            .candle_view
+            .carried_lines
+            .is_none()
+    );
+    assert!(
+        moon_core::config::presets::codec("chart_view")
+            .expect("view")
+            .validate(&json!(view), PresetMode::Manual)
+            .is_ok()
+    );
+}
+
+/// With no local stacks the saved view, like the live strip, contains only Main.
+#[test]
+fn p2_fix_saved_view_omits_absent_kinds() {
+    let view = super::sections::chart_view::saved("GROUP_A", &WindowLayout::default(), &[]);
+    assert!(view.main.is_some() && view.add_to.is_none() && view.compare.is_none());
+    use crate::chart_tabs::presets::kind_view;
+    use moon_core::config::{ChartTabKind, presets::sections::chart_view::ChartViews};
+    let live = ChartViews {
+        main: Some(kind_view(
+            &WindowLayout::default(),
+            ChartTabKind::Main,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )),
+        main_detects: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(view, live);
+}
+
+/// A burst of observations before the defer runs must enqueue at most one attempt.
+#[test]
+fn p2_fix_first_apply_is_coalesced_until_the_callback() {
+    let source = include_str!("../presets.rs");
+    let body = source
+        .split_once("fn defer_first_preset(")
+        .expect("deferred apply")
+        .1;
+    let (queue, callback) = body.split_once("window.defer(").expect("window queue");
+    assert!(
+        queue.contains("self.first_preset_scheduled")
+            && queue.contains("self.first_preset_scheduled = true")
+    );
+    assert!(
+        callback
+            .split_once("shell.preset_context(")
+            .expect("guard")
+            .0
+            .contains("shell.first_preset_scheduled = false")
+    );
+}
+
+/// User-originated LayoutChanged must disarm recovery before storing the new Classic dump.
+#[test]
+fn p3_fix_manual_drag_refreshes_signature() {
+    let init = include_str!("../init.rs");
+    let branch = init
+        .split_once("DockEvent::LayoutChanged =>")
+        .expect("layout event")
+        .1
+        .split_once("cx.observe_window_bounds")
+        .expect("bounds")
+        .0;
+    assert!(branch.contains("manual_edit"));
+}
+
+/// At 600 px Lite's minimum forces the lower panel beyond its ideal fractional size.
+#[test]
+fn p3_fix_effective_dock_comparison() {
+    let id = PresetId::from(moon_core::config::presets::BUILTIN_LITE);
+    let mode = PresetMode::Manual;
+    let extent = [900., 600.];
+    let base = super::factory(mode, &id);
+    let tree: PresetTopology = serde_json::from_value(base["manual_dock"].clone()).expect("tree");
+    let installed = topology::pixels(tree.clone(), extent);
+    let mut captured = topology::capture(&installed, extent);
+    if let (PresetNode::Split { children: a, .. }, PresetNode::Split { children: b, .. }) =
+        (&tree.center, &mut captured.center)
+    {
+        for ((orig, _), (now, _)) in a.iter().zip(b) {
+            if matches!(orig, PresetNode::Tabs { .. }) {
+                *now = orig.clone();
+            }
+        }
+    }
+    let mut state = PresetState::default();
+    state.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([("manual_dock".into(), json!(captured))]),
+    );
+    assert!(state.is_edited("GROUP_A", &id, |_| base.clone()));
+    assert!(!state.edited_with(
+        "GROUP_A",
+        &id,
+        |_| base.clone(),
+        |key, v| if key == "manual_dock" {
+            topology::effective(v, extent, &[], false)
+        }
+    ));
+}
+
+/// Export must follow the actual control and order registries as new options ship.
+#[test]
+fn p3_fix_portable_keys_track_live_registries() {
+    use crate::chrome::lite::LiteControl;
+    use moon_core::config::presets::sections::{columns::ORDER_KEYS, lite::CONTROL_KEYS};
+    let controls = LiteControl::ALL.map(LiteControl::key);
+    assert_eq!(controls.len(), CONTROL_KEYS.len());
+    assert!(controls.iter().all(|key| CONTROL_KEYS.contains(key)));
+    let orders = crate::panels::OrdersPanel::preset_columns(None).order;
+    assert_eq!(orders.len(), ORDER_KEYS.len());
+    assert!(orders.iter().all(|key| ORDER_KEYS.contains(&key.as_str())));
+}

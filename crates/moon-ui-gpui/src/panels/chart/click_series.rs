@@ -67,7 +67,7 @@ const CLOSE_RESIDUE_MS: f64 = 3_000.0;
 ///
 /// Returns:
 ///     Whether a trading gesture must refuse this press.
-pub(super) fn press_is_close_residue(
+pub(in crate::panels) fn press_is_close_residue(
     close: Option<(f64, (f32, f32))>,
     now_ms: f64,
     pos: (f32, f32),
@@ -97,7 +97,7 @@ struct Seen {
 
 /// Click-series state for one chart panel.
 #[derive(Default)]
-pub(super) struct ClickSeries {
+pub(in crate::panels) struct ClickSeries {
     last: Option<Seen>,
     /// Whether the series in progress was claimed by a gesture that owns the whole of it.
     claimed: bool,
@@ -115,7 +115,7 @@ impl ClickSeries {
     /// Returns:
     ///     1 for a press that starts a series here, or one more than the previous press this panel
     ///     saw when this press continues that same series.
-    pub(super) fn observe(
+    pub(in crate::panels) fn observe(
         &mut self,
         button: MouseButton,
         native: usize,
@@ -169,7 +169,7 @@ impl ClickSeries {
     ///
     /// A vacated stack slot keeps its panel and takes the next coin, so without this the press that
     /// landed on the previous market could chain into a double click that trades the new one.
-    pub(super) fn reset(&mut self) {
+    pub(in crate::panels) fn reset(&mut self) {
         self.last = None;
         self.claimed = false;
     }

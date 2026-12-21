@@ -13,6 +13,10 @@ mod tests;
 impl DetectsPanel {
     /// Queue history reads only for surviving cards; replacing or pruning a card cancels its task.
     pub(super) fn start_snapshots(&mut self, cx: &mut Context<Self>) {
+        // The strip draws names only: it never pays for a card's history thumbnail.
+        if self.strip {
+            return;
+        }
         let source = self.backend.read(cx).session.market_source().clone();
         for item in &mut self.items {
             if !item.snapshot_pending {

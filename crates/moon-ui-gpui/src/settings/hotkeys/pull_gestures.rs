@@ -76,10 +76,11 @@ fn core_gesture(g: &GestureSettings, slot: GestureSlot) -> Option<u8> {
         GestureSlot::ShortSet => g.short_set_click,
         GestureSlot::PendingLong => g.pending_order_set_click,
         GestureSlot::PendingShort => g.pending_short_set_click,
-        // Deleting a figure by pointing is the Terminal's own: `GestureSettings` carries the twelve
-        // order gestures and no figure gesture at all, so a pull has nothing to say about this row.
-        // Nor about a key's click half: Moonbot has no such gesture.
-        GestureSlot::FigDelete | GestureSlot::ForKey(_) => return None,
+        // A core pull must leave the terminal's own mouse bindings untouched.
+        GestureSlot::MarketLong
+        | GestureSlot::MarketShort
+        | GestureSlot::FigDelete
+        | GestureSlot::ForKey(_) => return None,
         // Every move half was answered above; the arm is here so a new variant has to say which
         // side of the wire it is on. Should `move_half` ever stop covering one of these, the row
         // drops out of the pull — and `registry::tests` fails, because its mark still says the

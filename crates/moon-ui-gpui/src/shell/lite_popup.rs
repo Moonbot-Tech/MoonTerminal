@@ -1,15 +1,11 @@
-//! Content of the header's Lite "Controls display" popover.
-//!
-//! The title row carries the Full/Lite switch (`chrome::lite::lite_mode_toggle`). Under it, one
-//! table per screen strip (`chrome::lite::LiteSection`): two halves side by side, split by a
-//! vertical rule, each half three strict columns — checkbox, the control's name, a LIVE preview of
-//! the real control — and a thin line between rows (the group frame closes the last one). The
-//! column widths are the same constants in
-//! every section, so all of them line up. A strip of numbered buttons has no checkbox; its stepper
-//! takes the preview column. A click on the name or the preview closes the popup and flashes the
-//! real control where it stands; the checkbox only toggles. Editing works in both modes; it decides
-//! what Lite shows. A Shell method like the sleep popup's, because the previews call builders that
-//! take Shell's own entities.
+//! The workspace picker and the existing per-control preview editor share one header popup.
+
+mod presets;
+pub(super) use presets::Picker;
+pub(crate) use presets::active_name;
+
+#[cfg(test)]
+mod tests;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -26,7 +22,7 @@ use crate::panels::{popup_close_button, popup_group, popup_title};
 /// Checkbox column width, font-scaled units.
 const CHECK_W: f32 = 22.0;
 
-/// Name column width, font-scaled units: a short control name; a longer one truncates.
+/// Name column width in font-scaled units. Longer labels grow the row vertically.
 const NAME_W: f32 = 132.0;
 
 /// Preview column width, font-scaled units: an icon button, a pill, a short readout or a stepper.
@@ -44,14 +40,41 @@ const HALF_W: f32 = CHECK_W + NAME_W + PREVIEW_W + 4.0 * COL_GAP;
 /// frame (`POPUP_GROUP_INSET`: its padding and border on both sides).
 pub(crate) const CONTENT_W: f32 = 2.0 * HALF_W + 1.0 + crate::panels::common::POPUP_GROUP_INSET;
 
-/// Tallest the table list grows before it scrolls, so the popup stays inside a short window.
-const LIST_MAX_H: f32 = 460.0;
+/// Leave space for the popover's viewport margin and its own border.
+pub(crate) fn popup_width(viewport: f32, cx: &App) -> f32 {
+    (f32::from(design::font_w_px(cx, CONTENT_W)) + 28.).min((viewport - 24.).max(1.))
+}
+
+/// Stack the preview when preserving its width would leave no room for a readable label.
+fn stack_preview(inner: f32, cx: &App) -> bool {
+    inner
+        < f32::from(design::font_w_px(
+            cx,
+            CHECK_W + PREVIEW_W + 4. * COL_GAP + 44.,
+        ))
+}
+
+/// In Full, start editing from every visible control and the complete button strips.
+/// Enabling overrides must not hide unrelated controls or change the shortcut policy.
+fn editable(mut cfg: moon_core::config::LiteCfg) -> moon_core::config::LiteCfg {
+    if !cfg.on {
+        cfg.on = true;
+        for control in LiteControl::ALL {
+            if matches!(control.kind(), LiteKind::Toggle) {
+                cfg.set_shown(control.key(), control.lite_default(), true);
+            }
+        }
+        cfg.set_size_buttons(moon_core::config::lite::SIZE_BUTTONS_MAX);
+        cfg.set_sell_buttons(moon_core::config::lite::SELL_BUTTONS_MAX);
+    }
+    cfg
+}
 
 /// Vertical padding of a row around its tallest cell, UI-scaled units.
 const ROW_PAD_Y: f32 = 3.0;
 
 impl Shell {
-    /// Build the Lite popup content for the header's Lite button.
+    /// Build the settings popup for the header's preset selector.
     ///
     /// Args:
     ///     p: Active palette.
@@ -60,11 +83,28 @@ impl Shell {
     /// Returns:
     ///     The complete popup body.
     pub(crate) fn lite_settings_content(
-        &self,
+        &mut self,
         p: MoonPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let cfg = self.backend.read(cx).lite_cfg();
+        let width = popup_width(window.viewport_size().width.into(), cx);
+        let columns = if width - 26. >= f32::from(design::font_w_px(cx, CONTENT_W)) {
+            2
+        } else {
+            1
+        };
+        let available = width - 26.;
+        let stack = stack_preview(
+            available
+                - f32::from(design::font_w_px(
+                    cx,
+                    crate::panels::common::POPUP_GROUP_INSET,
+                )),
+            cx,
+        );
+        let (picker, name) = self.preset_picker(p, window, cx);
+        let cfg = editable(self.backend.read(cx).lite_cfg(&self.group));
         let (max_order, quote) = self.lite_max_order(cx);
         let ctx = LitePreviewCtx {
             group: &self.group,
@@ -80,14 +120,14 @@ impl Shell {
                 .into_iter()
                 .filter(|c| c.section() == section)
                 .collect();
-            let rows = controls.len().div_ceil(2);
+            let rows = controls.len().div_ceil(columns);
             // Row-major pairs, so the table reads left to right in the strip's own order.
-            let table = controls.chunks(2).enumerate().map(|(row, pair)| {
-                let left = self.lite_half(pair[0], &cfg, &ctx, p, cx);
-                let right = match pair.get(1) {
-                    Some(&control) => self.lite_half(control, &cfg, &ctx, p, cx),
+            let table = controls.chunks(columns).enumerate().map(|(row, pair)| {
+                let left = self.lite_half(pair[0], &cfg, &ctx, p, stack, cx);
+                let right = (columns == 2).then(|| match pair.get(1) {
+                    Some(&control) => self.lite_half(control, &cfg, &ctx, p, stack, cx),
                     None => lite_empty_half(cx),
-                };
+                });
                 h_flex()
                     .w_full()
                     .items_stretch()
@@ -96,12 +136,14 @@ impl Shell {
                     })
                     .child(
                         div()
-                            .flex_none()
-                            .border_r_1()
-                            .border_color(rgb(p.border_hover))
+                            .min_w_0()
+                            .when(columns == 1, |el| el.w_full())
+                            .when(columns == 2, |el| {
+                                el.border_r_1().border_color(rgb(p.border_hover))
+                            })
                             .child(left),
                     )
-                    .child(right)
+                    .children(right)
             });
             popup_group(
                 SharedString::from(format!("lite-section-{section:?}")),
@@ -109,23 +151,26 @@ impl Shell {
             )
             .child(v_flex().w_full().children(table))
         });
-        let reset_backend = self.backend.clone();
         let tour_backend = self.backend.clone();
         let tour_shell = cx.entity();
         v_flex()
             .id("lite-settings-popup")
-            // `w_full`: the popover owns the box width (`content_width_font(CONTENT_W)`), see the
-            // sleep popup for why restating it here drifts.
             .w_full()
-            .gap(design::ui_px(cx, 6.0))
+            .max_h(px(
+                (f32::from(window.viewport_size().height) - 84.).max(100.)
+            ))
+            .overflow_y_scroll()
+            .gap(design::ui_px(cx, 8.))
             .child(
                 h_flex()
+                    .flex_none()
                     .w_full()
                     .items_center()
-                    .gap(design::ui_px(cx, 8.0))
-                    .child(popup_title(t!("lite.title").to_string(), p, cx))
-                    // The mode itself, beside the title: the header keeps only its bare button.
-                    .child(crate::chrome::lite::lite_mode_toggle(&self.backend, cx))
+                    .child(
+                        popup_title(t!("presets.title").to_string(), p, cx)
+                            .text_size(design::t_body_step_px(cx, 2.))
+                            .font_weight(FontWeight::BOLD),
+                    )
                     .child(popup_close_button(
                         "header-lite-close",
                         cx.listener(|this, _ev, window, cx| {
@@ -133,31 +178,32 @@ impl Shell {
                         }),
                     )),
             )
-            .child(
-                div()
-                    .text_size(design::t_caption(cx))
-                    .text_color(rgb(p.text_muted))
-                    .child(t!("lite.hint").to_string()),
-            )
+            .child(picker)
             .child(
                 v_flex()
-                    .id("lite-settings-list")
+                    .flex_none()
                     .w_full()
-                    .max_h(design::ui_px(cx, LIST_MAX_H))
-                    .overflow_y_scroll()
-                    .gap(design::ui_px(cx, 6.0))
+                    .gap(design::ui_px(cx, 6.))
+                    .child(
+                        div()
+                            .whitespace_normal()
+                            .text_size(design::t_body(cx))
+                            .text_color(rgb(p.text_muted))
+                            .child(t!("presets.controls", name = name).to_string()),
+                    )
                     .children(sections),
             )
             .child(
                 h_flex()
                     .w_full()
+                    .flex_none()
                     .justify_end()
                     .gap(design::ui_px(cx, 6.0))
                     // The newcomer tour again, from its first step, whatever its «Don't show
-                    // again» says: the popup closes so the tour's first step can point at the eye.
+                    // again» says. Close first so the tour can point at the preset selector.
                     .child(
                         MoonButton::new("lite-tour")
-                            .label(t!("tour.start").to_string())
+                            .label(t!("presets.tour").to_string())
                             .variant(MoonButtonVariant::Soft)
                             .padding_x(12.0)
                             .tooltip(t!("tour.start_tip").to_string())
@@ -166,19 +212,6 @@ impl Shell {
                                     shell.set_lite_settings_open(false, window, cx)
                                 });
                                 crate::tour::start(&tour_backend, window, app);
-                            })
-                            .render(),
-                    )
-                    .child(
-                        MoonButton::new("lite-reset")
-                            .label(t!("lite.reset").to_string())
-                            .variant(MoonButtonVariant::Soft)
-                            .padding_x(12.0)
-                            .tooltip(t!("lite.reset_tip").to_string())
-                            .on_click(move |_, _window, app| {
-                                reset_backend.update(app, |b, cx| {
-                                    b.edit_lite(|c| c.reset_to_newcomer(), cx)
-                                });
                             })
                             .render(),
                     ),
@@ -199,6 +232,7 @@ impl Shell {
         cfg: &moon_core::config::LiteCfg,
         ctx: &LitePreviewCtx<'_>,
         p: MoonPalette,
+        stack: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = control.key();
@@ -258,14 +292,7 @@ impl Shell {
                 true,
             ),
         };
-        let name_cell = div()
-            .id(SharedString::from(format!("lite-name-{key}")))
-            .w_full()
-            .truncate()
-            .text_size(design::t_body(cx))
-            .text_color(rgb(p.text));
-        // A truncated name keeps its full text on hover; a name that fits says it twice, which is
-        // harmless and cheaper than measuring every label to decide.
+        let name_cell = control_name(key, p, cx);
         let name_cell = if present {
             self.lite_reveal_on_activate(
                 name_cell
@@ -279,9 +306,8 @@ impl Shell {
         } else {
             name_cell
         }
-        .tooltip(crate::panels::common::text_tooltip(name.clone()))
         .child(name);
-        lite_columns(check, name_cell.into_any_element(), picture, cx)
+        lite_columns(check, name_cell.into_any_element(), picture, stack, cx)
     }
 
     /// Make `el` reveal `control` on a click, or on Enter / Space while it holds the focus.
@@ -307,6 +333,7 @@ impl Shell {
     /// The checkbox of a control Lite shows or hides.
     fn lite_check(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> MoonCheckbox {
         let backend = self.backend.clone();
+        let group = self.group.clone();
         let key = control.key();
         let default = control.lite_default();
         MoonCheckbox::new(SharedString::from(format!("lite-check-{key}")))
@@ -314,7 +341,14 @@ impl Shell {
             .on_change(move |value, _window, app| {
                 let shown = *value;
                 backend.update(app, |b, cx| {
-                    b.edit_lite(|c| c.set_shown(key, default, shown), cx)
+                    b.edit_lite(
+                        &group,
+                        |c| {
+                            *c = editable(std::mem::take(c));
+                            c.set_shown(key, default, shown)
+                        },
+                        cx,
+                    )
                 });
             })
     }
@@ -322,6 +356,7 @@ impl Shell {
     /// The stepper of a numbered strip: how many of its buttons Lite shows.
     fn lite_stepper(&self, control: LiteControl, cfg: &moon_core::config::LiteCfg) -> AnyElement {
         let backend = self.backend.clone();
+        let group = self.group.clone();
         let key = control.key();
         match control.kind() {
             // A toggle has no count; the caller only asks for a counted strip.
@@ -343,9 +378,13 @@ impl Shell {
                         let count = value.round().max(0.0) as usize;
                         backend.update(app, |b, cx| {
                             b.edit_lite(
-                                |c| match control {
-                                    LiteControl::SellButtons => c.set_sell_buttons(count),
-                                    _ => c.set_size_buttons(count),
+                                &group,
+                                |c| {
+                                    *c = editable(std::mem::take(c));
+                                    match control {
+                                        LiteControl::SellButtons => c.set_sell_buttons(count),
+                                        _ => c.set_size_buttons(count),
+                                    }
                                 },
                                 cx,
                             )
@@ -358,10 +397,50 @@ impl Shell {
     }
 }
 
+/// Share the label geometry with the layout probe without constructing live trading controls.
+fn control_name(key: &'static str, p: MoonPalette, cx: &App) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("lite-name-{key}")))
+        .debug_selector(move || format!("lite-name-{key}"))
+        .w_full()
+        .whitespace_normal()
+        .text_size(design::t_body(cx))
+        .text_color(rgb(p.text))
+}
+
 /// Lay one half of a row out in the three fixed columns, the same widths in every section.
-fn lite_columns(check: AnyElement, name: AnyElement, preview: AnyElement, cx: &App) -> AnyElement {
+fn lite_columns(
+    check: AnyElement,
+    name: AnyElement,
+    preview: AnyElement,
+    stack: bool,
+    cx: &App,
+) -> AnyElement {
+    if stack {
+        return v_flex()
+            .w_full()
+            .min_w_0()
+            .py(design::ui_px(cx, ROW_PAD_Y))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(design::ui_px(cx, COL_GAP))
+                    .child(check)
+                    .child(div().min_w_0().flex_1().child(name)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(design::action_control_h_value(cx)))
+                    .overflow_hidden()
+                    .child(preview),
+            )
+            .into_any_element();
+    }
     h_flex()
-        .flex_none()
+        .max_w_full()
+        .min_w_0()
         .w(design::font_w_px(cx, HALF_W))
         .min_h(px(
             design::action_control_h_value(cx) + 2.0 * design::ui_value(cx, ROW_PAD_Y)
@@ -377,14 +456,7 @@ fn lite_columns(check: AnyElement, name: AnyElement, preview: AnyElement, cx: &A
                 .justify_center()
                 .child(check),
         )
-        .child(
-            div()
-                .flex_none()
-                .w(design::font_w_px(cx, NAME_W))
-                .min_w_0()
-                .overflow_hidden()
-                .child(name),
-        )
+        .child(div().w(design::font_w_px(cx, NAME_W)).min_w_0().child(name))
         .child(
             div()
                 .flex_none()

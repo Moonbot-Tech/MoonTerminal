@@ -50,6 +50,24 @@ impl CatalogLookup {
         self.snapshot.markets().markets_version()
     }
 
+    /// Resolve a raw coin and quote together in this catalog, independent of the account quote
+    /// and of any autocomplete limit. An indexed or folded market can have an unrelated name.
+    pub fn exact_pair(&self, coin: &str, quote: &str) -> Option<String> {
+        let catalog = self.snapshot.markets();
+        let aliases = catalog.iter().filter_map(|handle| {
+            let possible = handle.with(|market| {
+                let raw = market.market_currency.trim();
+                raw.is_empty() || raw == coin
+            });
+            possible.then(|| handle.name())
+        });
+        exact_pair_in(self.exchange, coin, quote, aliases, |name| {
+            // label_in also parses absent names for historical readers. Only listed keys count.
+            catalog.get(name)?;
+            Some(label_in(Some(catalog), name, self.exchange))
+        })
+    }
+
     /// The catalog-verified market a report row's `coin` names, from this snapshot alone.
     ///
     /// The rules are [`MarketDataSource::resolve_market`]'s, which calls this.
@@ -133,6 +151,24 @@ impl CatalogLookup {
         }
         spellings_on(self.exchange, quote, traded_quote, coin)
     }
+}
+
+/// Check the exchange's common spellings by key first, then any remaining raw catalog aliases.
+/// Neither a folded identity nor a market name alone can establish price-scale compatibility.
+fn exact_pair_in<'a>(
+    exchange: Exchange,
+    coin: &str,
+    quote: &str,
+    mut aliases: impl Iterator<Item = &'a str>,
+    mut label: impl FnMut(&str) -> Option<MarketLabel>,
+) -> Option<String> {
+    if coin.is_empty() || quote.is_empty() {
+        return None;
+    }
+    let mut exact = |name: &str| label(name).is_some_and(|l| l.coin == coin && l.quote == quote);
+    crate::symbol::parse::market_names_for(coin, quote, exchange)
+        .find(|name| exact(name))
+        .or_else(|| aliases.find(|name| exact(name)).map(str::to_owned))
 }
 
 /// How `coin` is spelled into a market on `exchange`, by the exchange's naming rules alone.
