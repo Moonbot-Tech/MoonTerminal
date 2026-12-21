@@ -60,6 +60,33 @@ impl Render for LabelProbe {
     }
 }
 
+/// Mount the same disclosure as the popup, with an inert preview instead of a live backend.
+struct ControlsProbe;
+
+impl Render for ControlsProbe {
+    /// Only the heading should take space until the operator asks for previews.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        super::controls_section(
+            rust_i18n::t!("presets.name.mine").to_string(),
+            &editable(Default::default()), MoonPalette::active(cx), window, cx,
+            [div().debug_selector(|| "preview-probe".into()).h(px(32.))],
+        )
+    }
+}
+
+/// Check the first opening separately from toggling an already mounted section.
+fn check_controls_disclosure(cx: &mut gpui::TestAppContext) {
+    let window = cx.open_window(gpui::size(px(GROUP_WINDOW_MIN_W / 2.), px(250.)), |_, _| ControlsProbe);
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    for expanded in [false, true, false] {
+        visual.update(|w, c| { let _ = w.draw(c); });
+        let heading = visual.debug_bounds("preset-controls-heading").expect("summary");
+        assert_eq!(visual.debug_bounds("preview-probe").is_some(), expanded);
+        visual.simulate_click(heading.center(), gpui::Modifiers::none());
+    }
+    visual.update(|w, _| w.remove_window());
+}
+
 /// Shape the full strings independently of any ellipsis or line limit used by their cells.
 #[gpui::test]
 fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
@@ -75,6 +102,7 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
     });
     for language in Language::ALL {
         let _locale = crate::test_locale::force(language.code());
+        check_controls_disclosure(cx);
         for (viewport, writable) in [
             (GROUP_WINDOW_MIN_W / 2., true),
             (GROUP_WINDOW_MIN_W, true),
