@@ -23,11 +23,35 @@ impl gpui::Render for PresetHeader {
             .child(crate::chrome::terminal_chrome::workspace_pill(
                 "header-workspace-mode-pill",
                 "MANUAL".into(),
-                crate::design::ui_value(cx, 84.),
                 moon_ui::MoonPalette::active(cx),
                 cx,
             ))
             .child(super::preset_trigger(self.1.clone(), self.2, false, cx))
+    }
+}
+
+/// The label and arrow are one centered row with the same spacing in both pickers.
+fn assert_selector_spacing(visual: &mut gpui::VisualTestContext) {
+    let mut previous = None;
+    for (pill, label, caret) in [
+        ("header-workspace-mode-pill", "header-workspace-mode-pill-label", "header-workspace-mode-pill-caret"),
+        ("header-preset-pill", "header-preset-pill-label", "header-preset-pill-caret"),
+    ] {
+        let pill = visual.debug_bounds(pill).expect("pill");
+        let label = visual.debug_bounds(label).expect("label");
+        let caret = visual.debug_bounds(caret).expect("caret");
+        let close = |a: gpui::Pixels, b: gpui::Pixels| assert!((a - b).abs() <= gpui::px(1.), "{a:?} vs {b:?}");
+        close(label.center().y, caret.center().y);
+        close(pill.center().y, caret.center().y);
+        let gap = caret.left() - label.right();
+        let pad = label.left() - pill.left();
+        assert!(gap > gpui::px(0.) && gap <= pad);
+        close(pad, pill.right() - caret.right());
+        if let Some((other_pad, other_gap)) = previous {
+            close(pad, other_pad);
+            close(gap, other_gap);
+        }
+        previous = Some((pad, gap));
     }
 }
 
@@ -68,6 +92,7 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
                 assert!(preset.left() > mode.right() && preset.right() <= px(width));
                 assert_eq!(preset.size.height, mode.size.height);
                 assert!(preset.size.width >= px(120.) && preset.size.width < px(210.));
+                assert_selector_spacing(&mut visual);
                 if let Some(bounds) = plain {
                     assert_eq!(preset, bounds);
                 }

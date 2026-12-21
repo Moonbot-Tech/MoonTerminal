@@ -613,14 +613,13 @@ impl LiteView {
     }
 }
 
-/// Leave the full label budget available for long names, with separate room for padding and caret.
+/// Bound only the preset name. The shared pill supplies padding and the dropdown glyph.
 fn preset_trigger(name: String, highlight: bool, open: bool, cx: &App) -> impl IntoElement {
     let p = MoonPalette::active(cx);
-    let (label, width) = design::fit_text(&name, design::font_w(cx, 120.).max(120.), |text| {
+    let (label, _) = design::fit_text(&name, design::font_w(cx, 120.).max(120.), |text| {
         design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., true)
     });
-    let pill_width = (width + design::ui_value(cx, 36.)).ceil();
-    crate::chrome::terminal_chrome::workspace_pill("header-preset-pill", label, pill_width, p, cx)
+    crate::chrome::terminal_chrome::workspace_pill("header-preset-pill", label, p, cx)
         .id("header-preset-tip")
         .tooltip(crate::panels::common::text_tooltip(
             t!("presets.tooltip", name = name).to_string(),

@@ -653,37 +653,51 @@ fn header_trade_mode_tag(emu_mode: Option<bool>) -> Option<AnyElement> {
     )
 }
 
-/// Share the selector shape, typography and caret between the two workspace pickers.
+/// Use the pill's own surface with a centered label and dropdown glyph in normal flow.
+/// Fixed caret offsets would move the glyph above the baseline as the control tier changes.
 pub(super) fn workspace_pill(
     id: &'static str,
     label: String,
-    trigger_w: f32,
     p: MoonPalette,
     cx: &App,
 ) -> Div {
-    // Same geometry rules as the core pill: `bounds` takes final pixels, while `height` and
-    // `radius` take design units that the pill scales itself.
-    let trigger_h = design::action_control_h_value(cx);
-    let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
-    div()
+    let metrics = design::CONTROL_TIER.control_metrics();
+    h_flex()
         .debug_selector(move || id.into())
         .relative()
         .flex_none()
-        .w(px(trigger_w))
-        .h(px(trigger_h))
+        .items_center()
+        .h(design::action_control_h_px(cx))
+        .px(design::ui_px(cx, metrics.pad_x))
+        .gap(design::ui_px(cx, MoonSize::Xs.control_metrics().gap))
         .child(
-            MoonSelectorPill::new(id)
-                .bounds(MoonRect::new(0.0, 0.0, trigger_w, trigger_h))
-                .height(trigger_h_units)
-                .radius(trigger_h_units / 2.0)
-                .caret(true)
-                .segment(
-                    MoonSelectorSegment::new(label)
-                        .color(p.text)
-                        .weight(500.0)
-                        .font_size(design::body_font_base(cx, 0.0)),
-                )
-                .render(),
+            div().absolute().inset_0().flex().flex_col().child(
+                MoonSelectorPill::new(id)
+                    .height(metrics.height)
+                    .radius(metrics.height / 2.)
+                    .padding(0., 0.)
+                    .caret(false),
+            ),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("{id}-label"))
+                .flex_none()
+                .whitespace_nowrap()
+                .font_family(design::mono())
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(design::t_body(cx))
+                .line_height(design::ui_px(cx, metrics.line_height))
+                .text_color(rgb(p.text))
+                .child(label),
+        )
+        .child(
+            h_flex()
+                .debug_selector(move || format!("{id}-caret"))
+                .flex_none()
+                .child(moon_ui::MoonDisclosure::glyph(false)
+                    .direction(moon_ui::MoonDisclosureDirection::DownUp)
+                    .size(moon_ui::MoonButtonSize::tier_icon_size(MoonSize::Xs))),
         )
 }
 
@@ -698,9 +712,8 @@ pub(super) fn workspace_pill(
 /// Built on the same `MoonSelectorPill` + controlled `MoonPopover` pair as [`core_selector`], with
 /// its open state on `Shell`, rather than on `MoonDropdown`: on macOS the dropdown in this header
 /// did nothing when used while the core selector beside it worked, so the mode control runs
-/// through the one popup path this header has proven on every platform. The trigger takes a
-/// FIXED `MODE_TRIGGER_W` rather than a fitted width, so the two labels render at one width and
-/// the control cannot twitch as the mode changes.
+/// through the one popup path this header has proven on every platform. Each label takes
+/// its natural width so both pickers have the same padding and caret gap.
 ///
 /// Args:
 ///     group: Group whose preset is selected.
@@ -720,13 +733,6 @@ fn workspace_mode_selector(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    /// Design-unit trigger width, FIXED rather than fitted: it holds the longer of the two SHORT
-    /// mode names (`MANUAL`) in every locale plus the pill's caret and padding,
-    /// at the narrowest supported UI font, so neither mode truncates and neither is narrower
-    /// than the other. The trigger shows only the bare name to keep the header short; the rows
-    /// below spell out «… режим» / «… mode» because a menu has the room to say what it selects.
-    const MODE_TRIGGER_W: f32 = 84.0;
-
     let mode = backend.read(cx).workspace_mode(group);
     let auto = mode == WorkspaceMode::AutoTrading;
     let auto_label = t!("workspace.mode.auto").to_string();
@@ -775,7 +781,6 @@ fn workspace_mode_selector(
     let pill = workspace_pill(
         "header-workspace-mode-pill",
         label,
-        design::ui_value(cx, MODE_TRIGGER_W),
         p,
         cx,
     );
