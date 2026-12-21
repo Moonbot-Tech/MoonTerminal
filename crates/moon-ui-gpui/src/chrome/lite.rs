@@ -387,7 +387,8 @@ impl LiteControl {
     /// Whether a new Lite preset shows the control before any overrides.
     pub(crate) fn lite_default(self) -> bool {
         match self {
-            LiteControl::MarketBadge
+            LiteControl::WorkspaceMode
+            | LiteControl::MarketBadge
             | LiteControl::Balance
             | LiteControl::SizeButtons
             | LiteControl::Leverage
@@ -397,8 +398,7 @@ impl LiteControl {
             | LiteControl::Settings
             | LiteControl::ChartCoinSearch
             | LiteControl::ChartScale => true,
-            LiteControl::WorkspaceMode
-            | LiteControl::CoreGear
+            LiteControl::CoreGear
             | LiteControl::ManualStrategy
             | LiteControl::Ticker
             | LiteControl::Quiet
@@ -531,7 +531,7 @@ impl LiteView {
             LiteKind::Toggle => match &self.cfg {
                 None => true,
                 Some(cfg) => {
-                    cfg.shows(control.key(), control.lite_default())
+                    !stored_hides(Some(cfg), control)
                         || self.flashing(control)
                         || self.pinned & control.bit() != 0
                         || self.held(control)
@@ -640,7 +640,7 @@ fn preset_trigger(name: String, highlight: bool, open: bool, cx: &App) -> impl I
         })
 }
 
-/// Anchor the existing picker to the active preset, including when Lite hides the mode.
+/// Anchor the picker to the active preset beside the persistent mode selector.
 pub(crate) fn header_preset_picker(
     shell: Entity<Shell>,
     name: String,
@@ -802,9 +802,10 @@ pub(crate) fn config_hides(backend: &Backend, group: &str, control: LiteControl)
     stored_hides(backend.layout.lite_for(group), control)
 }
 
-/// [`config_hides`] on the stored section itself.
+/// A legacy override must never strand a window in its current workspace mode.
 pub(crate) fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
-    matches!(control.kind(), LiteKind::Toggle)
+    control != LiteControl::WorkspaceMode
+        && matches!(control.kind(), LiteKind::Toggle)
         && stored.is_some_and(|cfg| cfg.on && !cfg.shows(control.key(), control.lite_default()))
 }
 

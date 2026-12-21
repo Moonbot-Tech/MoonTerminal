@@ -34,13 +34,23 @@ impl gpui::Render for PresetHeader {
 fn assert_selector_spacing(visual: &mut gpui::VisualTestContext) {
     let mut previous = None;
     for (pill, label, caret) in [
-        ("header-workspace-mode-pill", "header-workspace-mode-pill-label", "header-workspace-mode-pill-caret"),
-        ("header-preset-pill", "header-preset-pill-label", "header-preset-pill-caret"),
+        (
+            "header-workspace-mode-pill",
+            "header-workspace-mode-pill-label",
+            "header-workspace-mode-pill-caret",
+        ),
+        (
+            "header-preset-pill",
+            "header-preset-pill-label",
+            "header-preset-pill-caret",
+        ),
     ] {
         let pill = visual.debug_bounds(pill).expect("pill");
         let label = visual.debug_bounds(label).expect("label");
         let caret = visual.debug_bounds(caret).expect("caret");
-        let close = |a: gpui::Pixels, b: gpui::Pixels| assert!((a - b).abs() <= gpui::px(1.), "{a:?} vs {b:?}");
+        let close = |a: gpui::Pixels, b: gpui::Pixels| {
+            assert!((a - b).abs() <= gpui::px(1.), "{a:?} vs {b:?}")
+        };
         close(label.center().y, caret.center().y);
         close(pill.center().y, caret.center().y);
         let gap = caret.left() - label.right();
@@ -178,6 +188,7 @@ fn the_newcomer_set_matches_the_specification() {
     assert_eq!(
         shown,
         vec![
+            LiteControl::WorkspaceMode,
             LiteControl::MarketBadge,
             LiteControl::Balance,
             LiteControl::SizeButtons,
