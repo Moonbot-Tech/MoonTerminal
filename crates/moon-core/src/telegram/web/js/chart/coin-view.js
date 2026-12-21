@@ -13,7 +13,7 @@ import { current } from "../core/nav.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { chartChips, pressChip } from "../ui/chip.js";
-import { markUpdated } from "../ui/updated.js";
+import { chartRead } from "../ui/updated.js";
 import { BOOK_STALE_MS, CHART_LOAD_WAIT_MS, CHART_MIN_SPAN_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, HISTORY_MAX_SPAN_MS, HISTORY_PENDING_MS, HISTORY_REFRESH_MS, HISTORY_RETRY_MS, LIVE_MAX_SPAN_MS, STREAM_GLIDE_MIN_MS, STREAM_POLL_MS } from "./constants.js";
 import { mergeRing, mergeSnapshot, retainedState } from "./data.js";
 import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient, setLiveTag, staleSeconds } from "./frame.js";
@@ -404,8 +404,9 @@ export function mountCoinView(host, ref, hooks) {
             received(res.data);
         });
     }
-    /** Keep specific connection and access errors, replacing the generic read failure. */
+    /** A denial also removes the last successful time in an open More sheet. */
     function failed(res) {
+        if (current === "chart" && (res.status === 401 || res.status === 403)) chartRead("ticks", res.status);
         if (!live.okAt && chartTransient(res) && live.transient < CHART_TRANSIENT_TRIES) {
             live.transient += 1;
             next(CHART_LOAD_WAIT_MS * 2);
@@ -766,7 +767,7 @@ export function mountCoinView(host, ref, hooks) {
     function received(d) {
         live.okAt = Date.now();
         live.transient = 0;
-        if (current === "chart") markUpdated("chart");
+        chartRead("ticks", 200);
         mergeSnapshot(live, d, live.okAt);
         live.data = d;
         if (Object.prototype.hasOwnProperty.call(d, "book")) live.sessionKnown = true;

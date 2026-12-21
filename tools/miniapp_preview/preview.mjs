@@ -3174,7 +3174,65 @@ async function shellOutcomes(page) {
     }, ASSET_BASE);
 }
 
+/** Capture intermediate states before the next navigation or four-second dismissal. */
+async function shellShot(p, name) {
+    const { width, height } = p.viewportSize();
+    const theme = await p.evaluate(() => window.Telegram.WebApp.colorScheme);
+    await p.screenshot({ path: path.join(SHOTS_OUT, `shell-${name}-${width}x${height}-${theme}.png`) });
+}
+
+/** Release actual holds and intent checks after leaving the chart. The next read must still paint. */
+async function shellTrade(p, t) {
+    await openChartTab(p);
+    for (const kind of ["refused", "intent", "late"]) {
+        const intent = kind === "intent";
+        const route = intent ? "**/api/chart/intent" : "**/api/panic";
+        if (intent) await p.route("**/api/chart/cancel_buys", r => r.fulfill({ status: 504, json: {} }));
+        let pending;
+        await p.route(route, r => { pending = r; }, { times: 1 });
+        const request = p.waitForRequest(route, { timeout: 6000 });
+        const control = intent ? '[data-trade="cancel"]' : '[data-trade="panic"]';
+        await p.waitForSelector(control + ":enabled");
+        await pointerAt(p, control, "pointerdown", 7);
+        await request;
+        await pointerAt(p, control, "pointerup", 7);
+        await nav(p, "report");
+        if (kind === "late") await p.click("#app-more");
+        await pending.fulfill(kind === "refused" ? { status: 503, json: { error: "unavailable" } }
+            : { json: intent ? { state: "done", result: { ok: true } } : { ok: true } });
+        await settle(p);
+        await shellShot(p, "panic-" + kind);
+        const line = await p.locator("#cmd-status").innerText();
+        const words = kind === "refused" ? [t.mini_cmd_failed] : [t.mini_cmd_sent];
+        if (kind === "late") words.push(t.mini_panic_sell, "XALPHAUSDT", "BinF1");
+        if (words.some(w => !line.includes(w))) throw new Error(kind + " lost trade outcome " + line);
+        if (kind === "late") await p.keyboard.press("Escape");
+        await nav(p, "cores");
+        await p.waitForSelector(".group-head:visible", { timeout: 3000 });
+        await nav(p, "chart");
+    }
+    await p.click(".chart-more");
+    if (await p.textContent("#sheet .chart-updated") === t.mini_more_no_read)
+        throw new Error("Missing successful Chart read");
+    const denial = p.waitForResponse(r => r.url().endsWith("/api/coin/ticks") && r.status() === 403);
+    await p.route("**/api/coin/ticks", r => r.fulfill({ status: 403, json: {} }));
+    await denial;
+    await settle(p);
+    if (await p.textContent("#sheet .chart-updated") !== t.mini_more_no_read)
+        throw new Error("Open More kept the clock after tick access was lost");
+    await p.keyboard.press("Escape");
+    await nav(p, "report");
+    if (!await p.getAttribute("#app-updated", "title")) throw new Error("Chart denial erased Report time");
+    await p.route("**/api/chart/market", r => r.fulfill({ status: 403, json: {} }));
+    await nav(p, "chart");
+    await p.click(".chart-more");
+    await settle(p);
+    if (await p.textContent("#sheet .chart-updated") !== t.mini_more_no_read)
+        throw new Error("Denied Chart kept its last clock");
+}
+
 const SCREENS = [
+    { name: "shell-trade", api: () => coinApi(coinFeed()), run: shellTrade },
     { name: "shell", clock: true, run: shellFrames },
     { name: "shell-start", ready: "#startup .skeleton", api: { "/api/session": () => ({ delay: 5000, body: { ok: true } }) }, run: async () => {} },
     { name: "shell-check-failed", ready: "#startup .error", api: { "/api/session": () => ({ status: 500 }) }, run: async (p, t) => {
@@ -3919,9 +3977,9 @@ async function shoot(browser, html, opts, texts) {
             }
             await page.screenshot({ path: file });
             if (screen.name === "shell") await shellOutcomes(page);
-            if (screen.name === "shell" || screen.name === "session-expired") {
+            if (screen.name === "shell" || screen.name === "shell-trade" || screen.name === "session-expired") {
                 const actual = log.errors.splice(errorsFrom).filter(e => !/status of 401|net::ERR_FAILED/.test(e));
-                if (screen.name === "shell") {
+                if (screen.name === "shell" || screen.name === "shell-trade") {
                     const rejected = actual.findIndex(e => e.includes("status of 503"));
                     if (rejected !== -1) actual.splice(rejected, 1);
                 }

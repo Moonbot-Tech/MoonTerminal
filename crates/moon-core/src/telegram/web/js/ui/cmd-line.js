@@ -30,7 +30,8 @@ function place(line) {
 onSheetToggle(function () { lines.forEach(place); });
 
 /** Expire ordinary results independently. Another command cannot dismiss an unresolved write. */
-export function showCmdLine(text, tone, context = {}) {
+export function showCmdLine(text, tone, context) {
+    context = context || {};
     // Starting another action supersedes ordinary feedback, never a pending read or a native reply.
     if (tone === "pending") {
         for (var old of lines) {
@@ -39,8 +40,8 @@ export function showCmdLine(text, tone, context = {}) {
     }
     var node = el("div", "cmd-status " + (tone || "pos"));
     var line = { node, text, context, dismiss };
-    lines.add(line);
     place(line);
+    lines.add(line);
     /** A timer and a matching read may race each other. */
     function dismiss() {
         if (stopExpiry) stopExpiry();

@@ -9,6 +9,7 @@ import { pageVisible } from "../core/telegram.js";
 
 const updated = document.getElementById("app-updated");
 const lastOk = new Map();
+const chartDenied = new Set();
 let pane = "";
 let caption = "";
 let reading = false;
@@ -30,6 +31,18 @@ export function readState(busy, error) {
     failed = !!error && error.retry;
     if (error && (error.status === 401 || error.status === 403)) lastOk.delete(pane);
     paintUpdated();
+}
+
+/** A healthy stream cannot restore the clock while the other chart read is forbidden. */
+export function chartRead(source, status) {
+    if (status === 401 || status === 403) {
+        chartDenied.add(source);
+        lastOk.delete("chart");
+        if (current === "chart") paintUpdated();
+    } else if (status === 200 && current === "chart") {
+        chartDenied.delete(source);
+        if (!chartDenied.size) markUpdated("chart");
+    }
 }
 
 /** Keep elapsed time compact and independent of the longer Detects captions. */
