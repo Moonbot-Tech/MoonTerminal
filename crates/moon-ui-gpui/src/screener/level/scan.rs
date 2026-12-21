@@ -95,8 +95,9 @@ impl LevelScan {
     /// The scan of `offers` with one set of rows per timeframe judged.
     ///
     /// Args:
-    ///     held: What the last ranking found of the markets on screen. One that cannot be read this
-    ///         time — the cache's worker was busy for a moment — keeps it, and with it its cell.
+    ///     held: What the last ranking found of the markets on screen (`Ranking::held_over`), by the
+    ///         same rows and timeframes. One that cannot be read this time — the cache's worker was
+    ///         busy for a moment — keeps it, and with it its cell.
     pub(super) fn new(
         offers: Vec<Offer>,
         sets: Vec<TfRows>,
@@ -111,8 +112,9 @@ impl LevelScan {
             .map(|s| read_span_ms(&s.rows))
             .max()
             .unwrap_or(0);
-        // No row to run finds no line: nothing is read for it, and nothing found before stands.
-        let (offers, near) = match span_ms > 0 {
+        // No row to run finds no line: nothing is read for it. And a scan that reads nothing has no
+        // failed read for an earlier distance to stand in for.
+        let (offers, near) = match span_ms > 0 && !offers.is_empty() {
             true => (offers, held),
             false => Default::default(),
         };

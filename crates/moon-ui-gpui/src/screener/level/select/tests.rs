@@ -42,7 +42,7 @@ fn near(offers: &[(&Offer, f64)]) -> HashMap<MarketId, Near> {
         .map(|(offer, distance)| {
             let near = Near {
                 distance: Some(*distance),
-                by_tf: Vec::new(),
+                ..Near::default()
             };
             (offer.id.clone(), near)
         })
@@ -148,6 +148,7 @@ fn the_timeframe_of_a_cell() {
                 (TfId::H1, Some(0.40)),
                 (TfId::H4, Some(3.0)),
             ],
+            held: false,
         },
     )]);
     let unknown = offer(BINANCE, "BBB", 1e6);

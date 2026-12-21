@@ -118,6 +118,9 @@ pub(super) struct Near {
     pub(super) distance: Option<f64>,
     /// The nearest line of the rows that follow the cell, per timeframe judged.
     pub(super) by_tf: Vec<(TfId, Option<f64>)>,
+    /// Found by the ranking before this one, for a market that could not be read this time. It
+    /// stands in for one failed read and goes no further.
+    pub(super) held: bool,
 }
 
 /// The offers best first, and what is known of their levels.
@@ -164,11 +167,24 @@ impl Ranking {
         }
     }
 
-    /// What is known of the levels of `ids`.
-    pub(super) fn near_of(&self, ids: &[MarketId]) -> HashMap<MarketId, Near> {
+    /// What this ranking itself found of the levels of `ids`, to be held over by the next one.
+    pub(super) fn held_over(&self, ids: &[MarketId]) -> HashMap<MarketId, Near> {
         ids.iter()
-            .filter_map(|id| Some((id.clone(), self.near.get(id)?.clone())))
+            .filter_map(|id| Some((id, self.near.get(id).filter(|near| !near.held)?)))
+            .map(|(id, near)| {
+                let near = Near {
+                    held: true,
+                    ..near.clone()
+                };
+                (id.clone(), near)
+            })
             .collect()
+    }
+
+    /// Other figures or other timeframes are judged from now on: what was found says nothing of
+    /// them. The order stays until the next ranking, and so does every cell's timeframe under Auto.
+    pub(super) fn forget_levels(&mut self) {
+        self.near.clear();
     }
 
     pub(super) fn offer(&self, id: &MarketId) -> Option<&Offer> {

@@ -14,7 +14,7 @@ use moon_core::market::{ChartCandle, ScreenerRow};
 use moon_core::session::CoreId;
 
 use super::super::super::auto_figures::ScanSource;
-use super::super::prefs::SortBy;
+use super::super::prefs::{CellTf, SortBy};
 use super::super::select::{MarketId, Near, Offer, Ranking};
 use super::{LevelScan, TfRows};
 
@@ -235,25 +235,65 @@ fn a_restyled_set_finds_the_same_lines() {
     }
 }
 
-/// The cache was busy for a moment when the coin on screen was read: it keeps the distance of a
-/// minute ago, and with it its cell.
-///
-/// Breakage: a failed read counted as "no level" — the coin falls behind every coin that has one,
-/// and another takes its cell and the zoom in it.
-#[test]
-fn a_failed_read_does_not_cost_a_coin_its_cell() {
+/// Four markets, equally near, ranked over `source` after a ranking that left `held`.
+fn ranked(source: &Fake, held: HashMap<MarketId, Near>) -> Ranking {
     let markets = ["AUSDT", "BUSDT", "CUSDT", "DUSDT"];
     let cfg = set(vec![round_row(TfSource::Auto)]);
-    let ranked = |scan: LevelScan| Ranking::new(offers(&markets), scan.into_near(), SortBy::Level);
-    let mut source = Fake::until(T0);
-    let before = ranked(run(&source, &markets, on(&cfg, &[TfId::M15]), T0));
+    let scan = run_after(source, &markets, on(&cfg, &[TfId::M15]), held, T0);
+    Ranking::new(offers(&markets), scan.into_near(), SortBy::Level)
+}
+
+/// The one market on screen, and whether `ranking` leaves it in the grid's one cell: it does while
+/// the coin is among the best two.
+fn keeps_its_cell(ranking: &Ranking, shown: &MarketId) -> bool {
+    let picked = fill_cells(&ranking.order, &[Some(shown.clone())], 1);
+    picked[0].is_some_and(|ix| ranking.order[ix].market == *shown)
+}
+
+/// The cache was busy for a moment when the coin on screen was read: it keeps the distance of a
+/// minute ago, and with it its cell. The next failed read in a row leaves nothing to keep: the
+/// distance would be of two minutes ago, then of three, and the coin would never leave.
+///
+/// Breakage: a failed read counted as "no level" — another coin takes the cell and the zoom in it;
+/// or a held distance handed on by every ranking after.
+#[test]
+fn a_distance_stands_in_for_one_failed_read() {
     let shown = offers(&["BUSDT"]).remove(0).id;
+    let ids = std::slice::from_ref(&shown);
+    let mut source = Fake::until(T0);
+    let read = ranked(&source, HashMap::new());
     source.lost = Some("BUSDT");
-    let held = before.near_of(std::slice::from_ref(&shown));
-    let sets = on(&cfg, &[TfId::M15]);
-    let after = ranked(run_after(&source, &markets, sets, held, T0));
-    // One cell keeps a coin within the best two of the ranking; the four are equally near.
-    let picked = fill_cells(&after.order, &[Some(shown.clone())], 1);
-    let market = picked[0].map(|ix| after.order[ix].market.clone());
-    assert_eq!(market, Some(shown));
+    let once = ranked(&source, read.held_over(ids));
+    assert!(keeps_its_cell(&once, &shown));
+    let twice = ranked(&source, once.held_over(ids));
+    assert!(!keeps_its_cell(&twice, &shown));
+    // Read again, it can be held over again.
+    source.lost = None;
+    assert_eq!(ranked(&source, once.held_over(ids)).held_over(ids).len(), 1);
+}
+
+/// The figure set or the timeframe was changed and the first read after it failed: the distance to
+/// a line of the old set is not a distance to one of the new.
+#[test]
+fn a_change_of_what_is_judged_leaves_nothing_to_hold() {
+    let shown = offers(&["BUSDT"]).remove(0).id;
+    let ids = std::slice::from_ref(&shown);
+    let mut source = Fake::until(T0);
+    let mut before = ranked(&source, HashMap::new());
+    before.forget_levels();
+    // Until the new ranking is there, a cell under Auto stays on the timeframe it has.
+    assert_eq!(before.tf(&shown, CellTf::Auto, Some(TfId::H4)), TfId::H4);
+    source.lost = Some("BUSDT");
+    let after = ranked(&source, before.held_over(ids));
+    assert!(!keeps_its_cell(&after, &shown));
+}
+
+/// An order that reads no level judges nothing, so it hands on nothing it was given.
+#[test]
+fn a_scan_of_nothing_holds_nothing() {
+    let id = offers(&["AUSDT"]).remove(0).id;
+    let held = HashMap::from([(id, Near::default())]);
+    let cfg = set(vec![round_row(TfSource::Auto)]);
+    let scan = run_after(&Fake::until(T0), &[], on(&cfg, &[TfId::H1]), held, T0);
+    assert!(scan.into_near().is_empty());
 }

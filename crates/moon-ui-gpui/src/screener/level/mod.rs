@@ -206,7 +206,7 @@ impl LevelView {
             .iter()
             .filter_map(|cell| Some(cell.read(cx).holds()?.0.clone()))
             .collect();
-        let held = self.ranking.near_of(&shown);
+        let held = self.ranking.held_over(&shown);
         self.progress = None;
         self.rank_task = Some(cx.spawn(async move |this, cx| {
             let (offers, listed, mut scan, mut reader) = cx
@@ -392,6 +392,7 @@ impl LevelView {
         self.set_style(self.style.logos_ready, cx);
         // What needs no ranking is on screen at once: another timeframe, other figures.
         if (figures || was.tf != self.prefs.tf) && !self.cells.is_empty() {
+            self.ranking.forget_levels();
             self.fill(cx);
         }
         if figures || was.reranks(&self.prefs) {
