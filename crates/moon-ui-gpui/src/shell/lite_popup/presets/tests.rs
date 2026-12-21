@@ -36,7 +36,7 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
 /// Exercise the same installation and dump that supply the picker and Save As.
 fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
     use crate::persistence::dock_persist::DOCK_VERSION;
-    use gpui::{AppContext, IntoElement, div, px, size};
+    use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
     use moon_ui::{DockArea, MoonDockPanel, PanelView};
     use std::rc::Rc;
 
@@ -56,37 +56,60 @@ fn moonbot_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
         moon_ui::Root::new(dock, window, cx)
     });
     let area = area.expect("dock");
-    cx.update_window(window.into(), |_, window, cx| {
-        let preset = super::factory(PresetMode::Manual, &PresetId::builtin("style_moonbot"));
-        let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
-        assert!(
-            super::manual_dock::available(&mut tree, &[], false)
-                .skipped
-                .is_empty()
-        );
-        let mut hidden: Vec<Rc<dyn PanelView>> = tree
-            .panel_names()
-            .into_iter()
-            .map(|name| {
-                Rc::new(MoonDockPanel::new(name.clone(), name, |_, _| {
-                    div().into_any_element()
-                })) as Rc<dyn PanelView>
+    let dump = cx
+        .update_window(window.into(), |_, window, cx| {
+            let preset = super::factory(PresetMode::Manual, &PresetId::builtin("style_moonbot"));
+            let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
+            assert!(
+                super::manual_dock::available(&mut tree, &[], false)
+                    .skipped
+                    .is_empty()
+            );
+            let mut hidden: Vec<Rc<dyn PanelView>> = tree
+                .panel_names()
+                .into_iter()
+                .map(|name| {
+                    let selector = name.clone();
+                    Rc::new(MoonDockPanel::new(name.clone(), name, move |_, _| {
+                        div()
+                            .size_full()
+                            .debug_selector(|| selector.clone())
+                            .into_any_element()
+                    })) as Rc<dyn PanelView>
+                })
+                .collect();
+            area.update(cx, |dock, app| {
+                assert!(super::manual_dock::install(
+                    dock,
+                    app,
+                    window,
+                    &tree,
+                    [1280., 720.],
+                    &mut hidden,
+                    |_| panic!("missing stand-in")
+                ));
+                dock.dump(app)
             })
-            .collect();
-        area.update(cx, |dock, app| {
-            assert!(super::manual_dock::install(
-                dock,
-                app,
-                window,
-                &tree,
-                [1280., 720.],
-                &mut hidden,
-                |_| panic!("missing stand-in")
-            ));
-            dock.dump(app)
         })
-    })
-    .expect("window")
+        .expect("window");
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let strip = visual.debug_bounds("DetectsStrip").expect("strip");
+    let chart = visual.debug_bounds("ChartTabs").expect("chart");
+    let books = visual.debug_bounds("ExchangeBooks").expect("books");
+    let btc = visual.debug_bounds("BtcMini").expect("BTC");
+    // The flat dock spends one pixel per side on its frame.
+    assert!(
+        (px(24.)..=px(26.)).contains(&strip.size.height),
+        "{strip:?}"
+    );
+    assert_eq!(strip.origin.x, chart.origin.x);
+    assert_eq!(strip.right(), books.right());
+    assert!(strip.bottom() <= chart.origin.y && strip.bottom() <= books.origin.y);
+    assert!((px(118.)..=px(120.)).contains(&btc.size.height), "{btc:?}");
+    dump
 }
 
 /// Capture against the selected definition, including a previously saved user copy.
@@ -104,11 +127,7 @@ fn capture_dock(dump: &moon_ui::DockAreaState, state: &PresetState) -> Sections 
 
 /// Follow the chart column in the serialized preset, including its split sizes.
 fn chart_slots(sections: &Sections) -> &serde_json::Value {
-    let mut node = &sections["manual_dock"]["center"];
-    for i in [1, 0, 0] {
-        node = &node["children"][i][0];
-    }
-    &node["children"]
+    &sections["manual_dock"]["center"]["children"][1][0]["children"]
 }
 
 /// A fresh installation is clean, while a move or a closed panel still enables Reset.
@@ -128,13 +147,17 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
             .edited
     };
     assert!(!edited(&dump));
+    let mut resized = dump.clone();
+    let moon_ui::PanelInfo::Stack { sizes, .. } = &mut resized.center.children[0].info else {
+        panic!("left column");
+    };
+    sizes[1] = 160.;
+    assert!(edited(&resized));
     let mut moved = dump.clone();
-    moved.center.children[1].children[0].children[0]
-        .children
-        .swap(0, 1);
+    moved.center.children[1].children.swap(0, 1);
     assert!(edited(&moved));
     let mut closed = dump.clone();
-    closed.center.children[1].children[1].children.pop();
+    closed.center.children[1].children[2].children.pop();
     assert!(edited(&closed));
     assert!(!edited(&dump));
     let moved = capture_dock(&moved, &state);
@@ -158,7 +181,7 @@ fn moonbot_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
     let copy = parse_preset(&to_json(&saved)).expect("saved preset");
     let node = &chart_slots(&copy.sections)[0][0];
     assert_eq!(node["name"], "DetectsStrip");
-    assert_eq!(node["fixed_px"], 28.0);
+    assert_eq!(node["fixed_px"], 26.0);
     assert_eq!(node["bare"], true);
     state.group_mut("GROUP_A").active_manual = copy.id.clone();
     state.users.push(copy);

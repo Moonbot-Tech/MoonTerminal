@@ -823,7 +823,7 @@ fn migration_precedes_repair_and_pending_apply_uses_window_sync() {
     assert!(!flip.contains(".timer("));
 }
 
-/// Check the sizes actually installed by MoonUI against the file's parent-relative fractions.
+/// Check the installed pixel heights and the parent-relative fractions independently.
 fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f32; 2]) {
     if let PresetNode::Split { axis, children } = node {
         let DockTopologyNode::Split {
@@ -845,7 +845,15 @@ fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f3
         let remaining = (extent[index] - sizes.iter().flatten().sum::<f32>()) / free as f32;
         for ((child, fraction), (item, size)) in children.iter().zip(items.iter().zip(sizes)) {
             let mut slot = extent;
-            if let Some(f) = fraction {
+            if let PresetNode::Panel {
+                fixed_px: Some(height),
+                ..
+            } = child
+                && *axis == Axis::Vertical
+            {
+                assert_eq!(*size, Some(*height));
+                slot[index] = *height;
+            } else if let Some(f) = fraction {
                 let px = size.expect("fixed extent");
                 let min = child_minimum(child);
                 assert!((px - (f * extent[index]).max(min)).abs() < 1.0, "{px} {f}");
@@ -1009,7 +1017,7 @@ fn builtins_match_the_shell_defaults() {
     assert_eq!(sizes, [None, Some(260.)]);
 }
 
-/// The strip shares only Main's width, while the coin column spans the bottom tabs too.
+/// The strip spans Main and the books, while the coin column spans the bottom tabs too.
 #[test]
 fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
     let preset =
@@ -1036,29 +1044,38 @@ fn moonbot_strip_stays_over_main_at_the_dock_minimum() {
         ]
     );
     /// Keep a misplaced strip from passing just because panel traversal order is unchanged.
-    fn pair(node: &PresetNode, expected: Axis) -> &[(PresetNode, Option<f32>)] {
+    fn split(node: &PresetNode, expected: Axis) -> &[(PresetNode, Option<f32>)] {
         let PresetNode::Split { axis, children } = node else {
             panic!("missing {expected:?} split");
         };
         assert_eq!(*axis, expected);
-        assert_eq!(children.len(), 2);
         children
     }
 
-    let columns = pair(&dock.center, Axis::Horizontal);
-    let left = pair(&columns[0].0, Axis::Vertical);
-    assert_eq!(left[1].0, panel("BtcMini"));
-    let rows = pair(&columns[1].0, Axis::Vertical);
-    let top = pair(&rows[0].0, Axis::Horizontal);
-    assert_eq!(top[1].0, panel("ExchangeBooks"));
-    let chart = pair(&top[0].0, Axis::Vertical);
-    assert_eq!(chart[1].0, panel("ChartTabs"));
-    assert_eq!(chart[0].1, Some(0.0));
+    let columns = split(&dock.center, Axis::Horizontal);
+    assert_eq!(columns.len(), 2);
+    let left = split(&columns[0].0, Axis::Vertical);
+    assert_eq!(left.len(), 2);
     assert_eq!(
-        chart[0].0,
+        left[1].0,
+        PresetNode::Panel {
+            name: "BtcMini".into(),
+            fixed_px: Some(120.),
+            bare: false
+        }
+    );
+    let rows = split(&columns[1].0, Axis::Vertical);
+    assert_eq!(rows.len(), 3);
+    let chart = split(&rows[1].0, Axis::Horizontal);
+    assert_eq!(chart.len(), 2);
+    assert_eq!(chart[0].0, panel("ChartTabs"));
+    assert_eq!(chart[1].0, panel("ExchangeBooks"));
+    assert_eq!(rows[0].1, Some(0.0));
+    assert_eq!(
+        rows[0].0,
         PresetNode::Panel {
             name: "DetectsStrip".into(),
-            fixed_px: Some(28.0),
+            fixed_px: Some(26.0),
             bare: true,
         }
     );

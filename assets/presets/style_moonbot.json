@@ -31,9 +31,10 @@
                 [
                   {
                     "kind": "panel",
-                    "name": "BtcMini"
+                    "name": "BtcMini",
+                    "fixed_px": 120
                   },
-                  0.25
+                  0
                 ]
               ]
             },
@@ -46,31 +47,22 @@
               "children": [
                 [
                   {
+                    "kind": "panel",
+                    "name": "DetectsStrip",
+                    "fixed_px": 26,
+                    "bare": true
+                  },
+                  0
+                ],
+                [
+                  {
                     "kind": "split",
                     "axis": "horizontal",
                     "children": [
                       [
                         {
-                          "kind": "split",
-                          "axis": "vertical",
-                          "children": [
-                            [
-                              {
-                                "kind": "panel",
-                                "name": "DetectsStrip",
-                                "fixed_px": 28,
-                                "bare": true
-                              },
-                              0
-                            ],
-                            [
-                              {
-                                "kind": "panel",
-                                "name": "ChartTabs"
-                              },
-                              null
-                            ]
-                          ]
+                          "kind": "panel",
+                          "name": "ChartTabs"
                         },
                         null
                       ],

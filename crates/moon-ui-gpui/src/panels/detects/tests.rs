@@ -97,6 +97,82 @@ impl gpui::Render for BenchDetectGrid {
     }
 }
 
+/// Names only, with a crowd chip and enough other cores to require horizontal scrolling.
+struct StripProbe(bool);
+
+impl gpui::Render for StripProbe {
+    /// Build the same strip both ways, including a feed with no admitted rows.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let items = [
+            detect_item(Some(1), "XALPHA", 10_000., 1),
+            detect_item(None, "XBETA", 9_000., 2),
+            detect_item(Some(2), "XGAMMA", 7_000., 3),
+            detect_item(Some(3), "XDELTA", 5_000., 4),
+            detect_item(Some(4), "XEPSILON", 4_000., 5),
+        ]
+        .into_iter()
+        .collect();
+        let indices: &[usize] = if self.0 { &[] } else { &[0, 1, 2, 3, 4] };
+        super::strip::render(&items, indices, 10_500., cx, |_| |_, _, _| {})
+    }
+}
+
+/// The empty sentence fits one row. An overflowing feed keeps every chip whole on that same row.
+#[gpui::test]
+fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+    use moon_core::config::UiThemeMode;
+    crate::test_locale::warm();
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                app,
+            )
+        });
+        for language in moon_core::config::Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for empty in [true, false] {
+                let window = cx.open_window(size(px(300.), px(26.)), move |_, _| StripProbe(empty));
+                let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+                view.update(|window, app| {
+                    let _ = window.draw(app);
+                });
+                let strip = view.debug_bounds("detects-strip").expect("strip");
+                assert_eq!(strip.size.height, px(26.));
+                if empty {
+                    let text = view.debug_bounds("detects-strip-empty").expect("empty");
+                    assert!(text.bottom() <= strip.bottom() && text.right() <= strip.right());
+                    assert!(view.debug_bounds("strip-row").is_none());
+                    continue;
+                }
+                assert!(view.debug_bounds("detects-strip-empty").is_none());
+                let row = view.debug_bounds("strip-row").expect("row");
+                let first = view.debug_bounds("strip-chip-0").expect("first");
+                let crowd = view.debug_bounds("strip-chip-1").expect("crowd");
+                assert!(first.right() <= crowd.origin.x && first.origin.x >= row.origin.x);
+                assert!(first.bottom() <= strip.bottom() && crowd.bottom() <= strip.bottom());
+                assert!(first.origin.y < crowd.bottom() && crowd.origin.y < first.bottom());
+                view.update(|_, app| {
+                    let width = crate::design::mono_body_text_width(app, "XALPHA", 700.);
+                    assert!(width <= f32::from(first.size.width));
+                });
+            }
+        }
+    }
+}
+
 /// Run the capped headless draw, with the optional one-second expiry/countdown stimulus.
 fn bench_detects_draw(name: &'static str, tick: bool) {
     use crate::test_support::{bench, fixtures};

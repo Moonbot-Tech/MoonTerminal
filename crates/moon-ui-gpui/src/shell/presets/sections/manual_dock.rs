@@ -32,10 +32,6 @@ pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bo
     report
 }
 
-/// MoonUI exposes these only at construction of particular panel types, not on live DockArea slots.
-/// Wire the dock's per-panel fixed height and header override here when available.
-fn apply_panel_options(_dock: &mut DockArea, _name: &str, _fixed_px: Option<f32>, _bare: bool) {}
-
 /// Select the requested tab in every strip even when its topology stayed unchanged.
 fn activate(
     node: &PresetNode,
@@ -44,11 +40,6 @@ fn activate(
     cx: &mut Context<DockArea>,
 ) {
     match node {
-        PresetNode::Panel {
-            name,
-            fixed_px,
-            bare,
-        } => apply_panel_options(dock, name, *fixed_px, *bare),
         PresetNode::Tabs { panels, active } => {
             if let Some(name) = active.as_ref().or_else(|| panels.first()) {
                 dock.activate_panel_by_name(name, window, cx);
@@ -59,7 +50,8 @@ fn activate(
                 activate(child, dock, window, cx);
             }
         }
-        PresetNode::Empty => {}
+        // Standalone panels own their header policy. Split sizes were resolved by topology::pixels.
+        PresetNode::Panel { .. } | PresetNode::Empty => {}
     }
 }
 

@@ -15,7 +15,7 @@ use moon_core::session::CoreId;
 use moon_ui::{MoonPalette, MoonTooltipView, h_flex, rgba_from};
 use rust_i18n::t;
 
-use super::{DetectItem, DetectsPanel};
+use super::DetectItem;
 use crate::design;
 
 /// Alpha of the accent wash behind a new detect.
@@ -54,25 +54,29 @@ pub(super) fn click(it: &DetectItem) -> StripClick {
 }
 
 /// Render the strip: one scrolling line of coin names, or the empty sentence.
-pub(super) fn render(
-    panel: &mut DetectsPanel,
+pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
+    items: &VecDeque<DetectItem>,
     indices: &[usize],
     now_ms: f64,
-    cx: &mut Context<DetectsPanel>,
+    cx: &App,
+    on_click: impl Fn(StripClick) -> F,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
     let base = h_flex()
         .id("detects-strip")
-        .size_full()
-        .min_h(px(0.0))
-        .items_start()
+        .debug_selector(|| "detects-strip".into())
+        .w_full()
+        .h(px(26.0))
+        .max_h_full()
+        .overflow_hidden()
+        .items_center()
+        .whitespace_nowrap()
         .font_family(design::ui_font())
         .text_size(design::t_body(cx))
         .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)));
     if indices.is_empty() {
         return base
             .px_2()
-            .py_1()
             .child(
                 div()
                     .id("detects-strip-empty")
@@ -92,20 +96,22 @@ pub(super) fn render(
     }
     let mut row = h_flex()
         .id("detects-strip-row")
-        .w_full()
-        .flex_none()
+        .debug_selector(|| "strip-row".into())
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
         .gap_1p5()
         .px_2()
-        .py_1()
         .overflow_x_scroll();
-    for index in order(&panel.items, indices) {
-        let it = &panel.items[index];
+    for index in order(items, indices) {
+        let it = &items[index];
         let mark = super::crowd::rail_color(it, p);
         let fresh = is_fresh(it.born_ms, now_ms);
         let action = click(it);
         let crowd = matches!(action, StripClick::Crowd(_));
         let item = h_flex()
             .id(SharedString::from(format!("strip:{}", it.key())))
+            .debug_selector(|| format!("strip-chip-{index}"))
             .flex_none()
             .items_center()
             .gap_1()
@@ -114,7 +120,11 @@ pub(super) fn render(
             .cursor_pointer()
             // An accent wash, not a surface token: Light paints panel_high and the strip ground
             // the same white, so only a tint of the accent reads as «new» in every theme.
-            .when(fresh, |d| d.bg(rgba_from(p.accent, FRESH_WASH)))
+            .when(fresh, |d| {
+                d.bg(rgba_from(p.accent, FRESH_WASH))
+                    .font_weight(FontWeight::BOLD)
+            })
+            .hover(|d| d.bg(rgb(p.table_hover)))
             .child(div().w(px(3.0)).h(px(14.0)).flex_none().bg(rgb(mark)))
             .child(
                 div()
@@ -130,16 +140,20 @@ pub(super) fn render(
                         // accent stays on the mark.
                         .text_color(rgb(p.text_soft))
                         .whitespace_nowrap()
-                        .child(t!("dock.detects_strip.crowd").to_string()),
+                        .child(format!("· {}", t!("dock.detects_strip.crowd"))),
                 )
             })
-            .on_click(
-                cx.listener(move |this, event: &ClickEvent, window, cx| match &action {
-                    StripClick::Core(core, market) => this.open(*core, market.clone(), cx),
-                    StripClick::Crowd(coin) => this.open_crowd(coin, event.position(), window, cx),
-                }),
-            );
+            .on_click(on_click(action));
         row = row.child(item);
     }
-    base.child(row).into_any_element()
+    base.child(
+        div()
+            .flex_none()
+            .pl_2()
+            .text_color(rgb(p.text_muted))
+            .whitespace_nowrap()
+            .child(t!("dock.tab.detects").to_string()),
+    )
+    .child(row)
+    .into_any_element()
 }

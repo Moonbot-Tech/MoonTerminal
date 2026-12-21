@@ -58,7 +58,14 @@ fn raw_node(state: &PanelState) -> Node {
 
 /// Read the raw dump even when its version would preclude reconstructing live panel instances.
 pub(super) fn raw(state: &DockAreaState, extent: Extent) -> PresetTopology {
-    let mut tree = PresetTopology {
+    let mut tree = raw_pixels(state);
+    scale(&mut tree, extent, true);
+    tree
+}
+
+/// Keep live pixel sizes until the snapshot has recovered each panel's sizing policy.
+fn raw_pixels(state: &DockAreaState) -> PresetTopology {
+    PresetTopology {
         center: raw_node(&state.center),
         left_closed: state.left_dock.as_ref().is_some_and(|s| !s.open),
         right_closed: state.right_dock.as_ref().is_some_and(|s| !s.open),
@@ -75,9 +82,7 @@ pub(super) fn raw(state: &DockAreaState, extent: Extent) -> PresetTopology {
             .bottom_dock
             .as_ref()
             .map(|s| (raw_node(&s.panel), s.size)),
-    };
-    scale(&mut tree, extent, true);
-    tree
+    }
 }
 
 /// Capture the active layout for the preset picker and Save As.
@@ -89,7 +94,7 @@ pub(in crate::shell) fn snapshot(
     mode: PresetMode,
     detached: &[String],
 ) -> PresetTopology {
-    let mut tree = raw(dump, extent);
+    let mut tree = raw_pixels(dump);
     let id = state.active(group, mode);
     let key = match mode {
         PresetMode::Manual => "manual_dock",
@@ -111,11 +116,12 @@ pub(in crate::shell) fn snapshot(
             }
         }
     }
+    scale(&mut tree, extent, true);
     tree
 }
 
-/// MoonUI omits fixed height and header overrides. Only the same panel at the same
-/// split path may recover them, leaving all live sizes and tab choices intact.
+/// Only matching panel paths inherit the sizing policy. A dragged divider replaces the
+/// preset height with the live pixel basis so that switching presets preserves the edit.
 fn inherit_options(live: &mut Node, saved: &Node) {
     match (live, saved) {
         (
@@ -140,8 +146,17 @@ fn inherit_options(live: &mut Node, saved: &Node) {
                 children: slots,
             },
         ) if axis == original => {
-            for ((child, _), (slot, _)) in children.iter_mut().zip(slots) {
+            for ((child, size), (slot, _)) in children.iter_mut().zip(slots) {
                 inherit_options(child, slot);
+                if *axis == Axis::Vertical
+                    && let Node::Panel {
+                        fixed_px: Some(height),
+                        ..
+                    } = child
+                    && let Some(live) = size
+                {
+                    *height = *live;
+                }
             }
         }
         _ => {}
@@ -308,15 +323,15 @@ fn convert(size: &mut f32, extent: f32, node: &Node, capturing: bool) -> f32 {
     }
 }
 
-/// Divide the remainder among flexible children before descending into nested splits.
+/// Resolve vertical panel heights before dividing the remaining space among flexible children.
+/// MoonUI accepts a pixel basis on a split child even below the usual panel minimum.
 fn split(node: &mut Node, extent: Extent, capturing: bool) {
     let Node::Split { axis, children } = node else {
         return;
     };
     let i = usize::from(*axis == Axis::Vertical);
-    let fixed = children.iter().filter_map(|(_, s)| *s).sum::<f32>();
-    let flexible = children.iter().filter(|(_, s)| s.is_none()).count().max(1);
     let length = if capturing {
+        let fixed = children.iter().filter_map(|(_, s)| *s).sum::<f32>();
         extent[i].max(fixed)
     } else {
         extent[i]
@@ -324,10 +339,21 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
     let sizes: Vec<_> = children
         .iter_mut()
         .map(|(child, size)| {
+            if !capturing
+                && *axis == Axis::Vertical
+                && let Node::Panel {
+                    fixed_px: Some(height),
+                    ..
+                } = child
+            {
+                *size = Some(*height);
+                return *size;
+            }
             size.as_mut()
                 .map(|value| convert(value, length, child, capturing))
         })
         .collect();
+    let flexible = sizes.iter().filter(|s| s.is_none()).count().max(1);
     let remaining = (length - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible as f32;
     for ((child, _), size) in children.iter_mut().zip(sizes) {
         let mut slot = extent;

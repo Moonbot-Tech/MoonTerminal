@@ -789,7 +789,14 @@ impl Render for DetectsPanel {
                 show_routed,
             )
             .to_vec();
-            return strip::render(self, &indices, now, cx);
+            return strip::render(&self.items, &indices, now, cx, |action| {
+                cx.listener(move |this, event: &ClickEvent, window, cx| match &action {
+                    strip::StripClick::Core(core, market) => this.open(*core, market.clone(), cx),
+                    strip::StripClick::Crowd(coin) => {
+                        this.open_crowd(coin, event.position(), window, cx)
+                    }
+                })
+            });
         }
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Render, "detects")
             .with_window(|| _window.window_handle().window_id().as_u64());
