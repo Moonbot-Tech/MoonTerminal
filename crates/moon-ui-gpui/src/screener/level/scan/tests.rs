@@ -191,3 +191,26 @@ fn no_figures_no_reads() {
     }
     assert!(source.reads.borrow().is_empty());
 }
+
+/// Rows are the same rows while their lines only look different, and other rows the moment a
+/// detector reads something else. The page reloads every cell and ranks every market anew on the
+/// second, so taking the first for it makes each step of the opacity a scan of all exchanges.
+#[test]
+fn a_restyled_set_finds_the_same_lines() {
+    let shipped = AutoFiguresCfg::shipped_level_grid();
+    let rows = |cfg: &AutoFiguresCfg| TfRows::new(cfg, TfId::M15);
+    let mut restyled = shipped.clone();
+    restyled.opacity = 1.0;
+    restyled.rows[0].style.thickness += 1.0;
+    restyled.rows[1].name = "Mine".into();
+    assert_eq!(rows(&restyled), rows(&shipped));
+    let mut hidden = shipped.clone();
+    hidden.rows[0].visible = false;
+    let mut pinned = shipped.clone();
+    pinned.rows[0].tf = TfSource::Fixed(TfId::H1);
+    let mut off = shipped.clone();
+    off.enabled = false;
+    for other in [hidden, pinned, off] {
+        assert_ne!(rows(&other), rows(&shipped));
+    }
+}

@@ -15,7 +15,9 @@ use moon_core::market::mini_bars::MarketRows;
 use super::super::auto_figures::{ScanSource, read_span_ms};
 use super::select::{MarketId, Near, Offer};
 
-/// The scan rows of one timeframe, and which of them follow it.
+/// The scan rows of one timeframe, and which of them follow it. Equal rows find the same lines,
+/// whatever the lines look like.
+#[derive(Debug, PartialEq)]
 pub(super) struct TfRows {
     pub(super) tf: TfId,
     pub(super) rows: Vec<ScanRow>,

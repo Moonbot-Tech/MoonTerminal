@@ -5,6 +5,8 @@
 //! price that moved, and the pointer. The page's one-second pulse asks each cell and nothing else
 //! drives it, so a cell nobody shows costs nothing.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -72,6 +74,10 @@ pub(super) struct Shown {
     pub(super) tf: TfId,
 }
 
+/// The coins and timeframes whose missing history was asked for, shared by the cells of one page: a
+/// coin that leaves the grid and comes back is not asked about again.
+pub(super) type Asked = Rc<RefCell<HashSet<(MarketId, TfId)>>>;
+
 /// What a click on a coin does.
 pub(super) type OpenCoin = Rc<dyn Fn((CoreId, String), &mut App)>;
 
@@ -81,8 +87,7 @@ pub(super) struct LevelCell {
     style: Rc<CellStyle>,
     shown: Option<Shown>,
     rows: Arc<TfRows>,
-    /// The history this coin lacks has not been asked for yet.
-    ask: bool,
+    asked: Asked,
     loaded: Loaded,
     near: Option<NearLevel>,
     /// A read in flight; dropping it cancels its result.
@@ -103,6 +108,7 @@ impl LevelCell {
         source: MarketDataSource,
         style: Rc<CellStyle>,
         rows: Arc<TfRows>,
+        asked: Asked,
     ) -> Self {
         Self {
             open,
@@ -110,7 +116,7 @@ impl LevelCell {
             style,
             shown: None,
             rows,
-            ask: false,
+            asked,
             loaded: Loaded::default(),
             near: None,
             loading: None,
@@ -132,16 +138,8 @@ impl LevelCell {
     ///
     /// Args:
     ///     rows: The figure rows of its timeframe; other rows read the market again.
-    ///     ask: Whether the history it lacks is still to be asked for.
-    pub(super) fn show(
-        &mut self,
-        shown: Option<Shown>,
-        rows: Arc<TfRows>,
-        ask: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn show(&mut self, shown: Option<Shown>, rows: Arc<TfRows>, cx: &mut Context<Self>) {
         let same = self.holds() == shown.as_ref().map(|shown| (&shown.id, shown.tf));
-        self.ask = ask || (same && self.ask);
         if same && self.shown == shown && Arc::ptr_eq(&self.rows, &rows) {
             return;
         }
@@ -209,7 +207,7 @@ impl LevelCell {
             core: shown.core,
             market: shown.id.market.clone(),
             rows: self.rows.clone(),
-            ask: self.ask,
+            ask: !self.asked.borrow().contains(&(shown.id.clone(), shown.tf)),
             now_ms,
         };
         self.loading = Some(cx.spawn(async move |this, cx| {
@@ -227,12 +225,15 @@ impl LevelCell {
         };
         let tf_ms = self.rows.tf.ms();
         self.due_ms = (read_ms.div_euclid(tf_ms) + 1) * tf_ms + CLOSE_LAG_MS;
-        self.ask = false;
+        // The read that happened is the one that asked.
+        if let Some(shown) = &self.shown {
+            self.asked.borrow_mut().insert((shown.id.clone(), shown.tf));
+        }
         let first = self.loaded.bars.bars.is_empty();
         let changed = first
             || loaded.bars.revision != self.loaded.bars.revision
             || loaded.lines != self.loaded.lines
-            || loaded.day_ago != self.loaded.day_ago;
+            || loaded.price_a_day_ago(read_ms) != self.loaded.price_a_day_ago(read_ms);
         let bars = std::mem::replace(&mut self.loaded, loaded).bars;
         if changed {
             self.follow(&bars.bars);
@@ -273,14 +274,17 @@ impl LevelCell {
     /// Hand the chart everything it shows.
     fn redraw(&mut self) {
         let style = &self.style;
+        let now_ms = moon_core::util::time::now_unix_ms_i64() as f64;
         let dressed = dress(
             &self.loaded.lines,
             &style.figures,
             &style.theme,
-            moon_core::util::time::now_unix_ms_i64() as f64,
+            now_ms,
             self.loaded.tick,
         );
         self.near = dressed.near;
+        let price = f64::from(self.loaded.price.unwrap_or_default());
+        let level = self.near.and_then(|near| near.price(price, now_ms));
         self.chart.edit(|spec| {
             spec.bars = self.loaded.bars.bars.clone();
             spec.tf_ms = self.rows.tf.ms();
@@ -288,7 +292,7 @@ impl LevelCell {
             spec.theme = style.theme.clone();
             spec.lines = dressed.figures;
             spec.bands = dressed.bands;
-            spec.keep_prices = dressed.near.iter().map(|near| near.price).collect();
+            spec.keep_prices = level.into_iter().collect();
             spec.keep_reach = LEVEL_REACH;
             spec.volume = style.volume_bars;
             spec.axes = true;
@@ -368,13 +372,15 @@ impl LevelCell {
             .and_then(crate::media::exchange_logos::exchange_logo);
         let venue = shown.venue.clone();
         let edge = design::ui_px(cx, 12.0);
+        let now_ms = moon_core::util::time::now_unix_ms_i64();
         let price = self.loaded.price.map(f64::from).filter(|p| *p > 0.0);
         let change = price
-            .zip(self.loaded.day_ago)
+            .zip(self.loaded.price_a_day_ago(now_ms))
             .and_then(|(price, before)| fmt::signed_pct((price / before - 1.0) * 100.0, 2));
         let distance = price
             .zip(self.near)
-            .and_then(|(price, near)| distance_text(near.distance(price)));
+            .and_then(|(price, near)| near.distance(price, now_ms as f64))
+            .and_then(distance_text);
         h_flex()
             .flex_none()
             .w_full()

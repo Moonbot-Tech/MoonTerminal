@@ -32,6 +32,15 @@ fn rows(real: Vec<ChartCandle>, ring: Vec<ChartCandle>) -> MarketRows {
     }
 }
 
+/// The bars and the missing stretches of `read`, over its own base.
+fn bars_of(read: &MarketRows, tf_ms: i64, from_ms: i64, now_ms: i64) -> MiniBars {
+    read.bars(&read.base(), tf_ms, from_ms, now_ms)
+}
+
+fn missing_of(read: &MarketRows, tf_ms: i64, from_ms: i64, now_ms: i64) -> Vec<FillWindow> {
+    read.missing(&read.base(), tf_ms, from_ms, now_ms)
+}
+
 fn hourly(rows: Vec<ChartCandle>) -> Vec<NativeRows> {
     vec![NativeRows { kind_min: 60, rows }]
 }
@@ -45,7 +54,7 @@ fn hourly(rows: Vec<ChartCandle>) -> Vec<NativeRows> {
 fn a_half_recorded_hour_keeps_the_range_of_both_halves() {
     let real = (0..6).map(|n| candle(n, 100.0)).collect();
     let ring = (4..12).map(|n| candle(n, 120.0)).collect();
-    let bars = rows(real, ring).bars(H1, T0, T0 + H1);
+    let bars = bars_of(&rows(real, ring), H1, T0, T0 + H1);
     let [hour] = bars.bars[..] else {
         panic!("one hour, got {}", bars.bars.len());
     };
@@ -71,7 +80,7 @@ fn the_exchange_candle_wins_a_closed_bucket_it_covers_whole() {
         bar(T0 + H1, 100.0, 100.5, 99.8, 100.2),
         bar(T0 + 2 * H1, 100.0, 100.1, 99.9, 100.0),
     ]);
-    let bars = read.bars(H1, T0, T0 + 2 * H1 + 3 * M5).bars;
+    let bars = bars_of(&read, H1, T0, T0 + 2 * H1 + 3 * M5).bars;
     let seen: Vec<_> = bars.iter().map(|b| (b.high, b.low, b.close)).collect();
     assert_eq!(
         seen,
@@ -83,13 +92,28 @@ fn the_exchange_candle_wins_a_closed_bucket_it_covers_whole() {
     );
 }
 
+/// An exchange candle stored in the middle of its hour, whose rest only the ring saw: the bar reaches
+/// everywhere the hour traded. Breakage: the half-hour candle as it is — the hour's real low, and
+/// the level it made, are not on the chart.
+#[test]
+fn a_candle_stored_early_is_widened_to_what_the_ring_saw() {
+    let real = (0..3).map(|n| candle(n, 100.0));
+    let ring = (3..12).map(|n| candle(n, 90.0));
+    let mut read = rows(real.collect(), ring.collect());
+    read.native = hourly(vec![bar(T0, 100.0, 101.5, 99.5, 100.5)]);
+    let [hour] = bars_of(&read, H1, T0, T0 + H1).bars[..] else {
+        panic!("one hour");
+    };
+    assert_eq!((hour.open, hour.high, hour.low), (100.0, 101.5, 89.0));
+}
+
 /// What the exchange has and nothing else does is in the series too, in its place.
 #[test]
 fn bars_older_than_the_recording_come_from_the_exchange() {
     let mut read = rows((0..12).map(|n| candle(n, 100.0)).collect(), Vec::new());
     read.native = hourly(vec![bar(T0 - 2 * H1, 90.0, 91.0, 89.0, 90.5)]);
     let opens = |from| -> Vec<i64> {
-        let bars = read.bars(H1, from, T0 + H1).bars;
+        let bars = bars_of(&read, H1, from, T0 + H1).bars;
         bars.iter()
             .map(|b| (b.t_open_ms as i64 - T0) / H1)
             .collect()
@@ -106,7 +130,7 @@ fn bars_without_an_open_and_close_are_asked_for_in_one_request() {
     let now = T0 + 100 * M5 + 60_000;
     let ring: Vec<_> = (0..100).map(|n| candle(n, 100.0)).collect();
     let real: Vec<_> = (40..50).map(|n| candle(n, 100.0)).collect();
-    let windows = rows(real, ring).missing(M5, T0, now);
+    let windows = missing_of(&rows(real, ring), M5, T0, now);
     let [w] = windows[..] else {
         panic!("one window, got {windows:?}");
     };
@@ -120,7 +144,7 @@ fn a_quiet_market_is_not_asked_about() {
     let now = T0 + 100 * M5;
     // Trades every 50 minutes, the last of them five hours ago.
     let real: Vec<_> = (0..40).step_by(10).map(|n| candle(n, 100.0)).collect();
-    assert_eq!(rows(real, Vec::new()).missing(M5, T0, now), []);
+    assert_eq!(missing_of(&rows(real, Vec::new()), M5, T0, now), []);
 }
 
 /// More than an hour of nothing between two bars is a stretch neither the core nor the terminal
@@ -128,7 +152,7 @@ fn a_quiet_market_is_not_asked_about() {
 #[test]
 fn hours_of_nothing_are_missing() {
     let real = vec![candle(0, 100.0), candle(30, 100.0)];
-    let windows = rows(real, Vec::new()).missing(M5, T0, T0 + 31 * M5);
+    let windows = missing_of(&rows(real, Vec::new()), M5, T0, T0 + 31 * M5);
     let [w] = windows[..] else {
         panic!("one window, got {windows:?}");
     };
@@ -138,7 +162,7 @@ fn hours_of_nothing_are_missing() {
 /// A market nothing is known of is missing whole, up to the last closed bar.
 #[test]
 fn an_unknown_market_is_missing_whole() {
-    let windows = MarketRows::default().missing(4 * H1, T0 - 40 * H1, T0 + H1);
+    let windows = missing_of(&MarketRows::default(), 4 * H1, T0 - 40 * H1, T0 + H1);
     let [w] = windows[..] else {
         panic!("one window, got {windows:?}");
     };
@@ -152,14 +176,14 @@ fn hours_are_asked_as_hours_and_asked_once() {
     let ring: Vec<_> = (0..120).map(|n| candle(n, 100.0)).collect();
     let mut read = rows(Vec::new(), ring);
     let now = T0 + 10 * H1;
-    let windows = read.missing(H1, T0, now);
+    let windows = missing_of(&read, H1, T0, now);
     let [w] = windows[..] else {
         panic!("one window, got {windows:?}");
     };
     assert_eq!((w.kind_min, w.from_ms, w.to_ms), (60, T0, now));
     let hours = (0..10).map(|h| bar(T0 + h * H1, 100.0, 101.0, 99.0, 100.5));
     read.native = hourly(hours.collect());
-    assert_eq!(read.missing(H1, T0, now), []);
+    assert_eq!(missing_of(&read, H1, T0, now), []);
 }
 
 /// An hour the terminal recorded the ends of and slept through the middle of is not a bar, though
@@ -176,8 +200,8 @@ fn a_bar_with_hours_missing_inside_it_is_missing() {
     );
     let whole = rows((0..144).map(|n| candle(n, 100.0)).collect(), Vec::new());
     let now = T0 + 12 * H1;
-    assert_eq!(whole.missing(H1, T0, now), []);
-    let windows = read.missing(H1, T0, now);
+    assert_eq!(missing_of(&whole, H1, T0, now), []);
+    let windows = missing_of(&read, H1, T0, now);
     let [w] = windows[..] else {
         panic!("one window, got {windows:?}");
     };
@@ -207,7 +231,7 @@ fn a_past_price_is_a_close_or_the_middle_of_a_range() {
 fn a_live_price_moves_only_the_last_bar() {
     let read = rows((0..3).map(|n| candle(n, 100.0)).collect(), Vec::new());
     let now = T0 + 2 * M5 + 1_000;
-    let bars = read.bars(M5, T0, now);
+    let bars = bars_of(&read, M5, T0, now);
     let same = bars.with_price(100.5, M5, now);
     assert_eq!(same.revision, bars.revision, "the bar already closes there");
     let up = bars.with_price(105.0, M5, now);
@@ -253,12 +277,12 @@ fn an_answer_in_the_cache_turns_ranges_into_candles() {
         || MarketRows::read(&cache, "4:00000000", "BTCUSDT", &[], first, now).expect("a read");
     cache.merge_batch_blocking(vec![item(RING_5M_KIND)]);
     let before = read();
-    assert_eq!(before.missing(M5, first, now).len(), 1);
-    assert!(before.bars(M5, first, now).bars[0].open.is_nan());
+    assert_eq!(missing_of(&before, M5, first, now).len(), 1);
+    assert!(bars_of(&before, M5, first, now).bars[0].open.is_nan());
     assert_eq!(cache.fill_missing_confirmed(vec![item(5)]), [true]);
     let after = read();
-    assert_eq!(after.missing(M5, first, now), []);
-    let bars = after.bars(M5, first, now).bars;
+    assert_eq!(missing_of(&after, M5, first, now), []);
+    let bars = bars_of(&after, M5, first, now).bars;
     assert_eq!(bars.len(), 24);
     assert!(bars.iter().all(|b| b.open == 100.0 && b.close == 100.5));
     drop(cache);

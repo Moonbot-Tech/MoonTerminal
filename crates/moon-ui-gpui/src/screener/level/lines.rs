@@ -1,6 +1,7 @@
 //! A market's lines as a cell draws them, and the one it stands on the grid for.
 
 use gpui::SharedString;
+use moon_chart::auto_figures::FoundShape;
 use moon_chart::auto_figures::draw::{ResolvedStyle, append_shapes};
 use moon_chart::auto_figures::scan::MarketLine;
 use moon_chart::figures::FigureBand;
@@ -18,15 +19,22 @@ const NEAREST_EXTRA_PX: f32 = 1.0;
 /// of ONE line, so the two numbers in a cell's header never speak of different levels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct NearLevel {
-    pub(super) price: f64,
-    pub(super) atr: Option<f64>,
+    shape: FoundShape,
+    atr: Option<f64>,
 }
 
 impl NearLevel {
-    /// The distance from `price` in percent and, where there is one, in ATRs; positive above.
-    pub(super) fn distance(self, price: f64) -> (f64, Option<f64>) {
-        let away = self.price - price;
-        (away / price * 100.0, self.atr.map(|atr| away / atr))
+    /// Where the level is at `now_ms` for a market at `price`: a sloped one moves with the clock,
+    /// of two sides it is the nearer.
+    pub(super) fn price(self, price: f64, now_ms: f64) -> Option<f64> {
+        self.shape.price_near(now_ms, price)
+    }
+
+    /// The distance from `price` at `now_ms`, in percent and, where there is one, in ATRs; positive
+    /// above. `None` when the line has run out of prices.
+    pub(super) fn distance(self, price: f64, now_ms: f64) -> Option<(f64, Option<f64>)> {
+        let away = self.price(price, now_ms)? - price;
+        Some((away / price * 100.0, self.atr.map(|atr| away / atr)))
     }
 }
 
@@ -65,7 +73,7 @@ pub(super) fn dress(
     let main = nearest(lines);
     let mut out = Dressed {
         near: main.map(|ix| NearLevel {
-            price: lines[ix].line.price,
+            shape: lines[ix].found.shape,
             atr: lines[ix].atr,
         }),
         ..Dressed::default()

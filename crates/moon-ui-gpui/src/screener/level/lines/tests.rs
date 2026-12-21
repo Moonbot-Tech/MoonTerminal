@@ -51,13 +51,30 @@ fn the_nearest_line_is_the_one_the_grid_ranks_by() {
 #[test]
 fn both_distances_are_of_the_same_line() {
     let near = NearLevel {
-        price: 99.0,
+        shape: FoundShape::Horizontal { price: 99.0 },
         atr: Some(2.0),
     };
-    assert_eq!(near.distance(100.0), (-1.0, Some(-0.5)));
-    let (pct, atr) = near.distance(98.0);
+    assert_eq!(near.distance(100.0, 0.0), Some((-1.0, Some(-0.5))));
+    let (pct, atr) = near.distance(98.0, 0.0).expect("a level has a price");
     assert!((pct - 100.0 / 98.0).abs() < 1e-9);
     assert_eq!(atr, Some(0.5));
+}
+
+/// A trend line is measured where it stands NOW, not where it stood when the bars were last read:
+/// on a four-hour cell that is hours ago, and the line has moved on.
+#[test]
+fn a_sloped_level_moves_with_the_clock() {
+    let near = NearLevel {
+        shape: FoundShape::Sloped {
+            t0_ms: 0.0,
+            p0: 100.0,
+            t1_ms: 1_000.0,
+            p1: 101.0,
+        },
+        atr: Some(1.0),
+    };
+    assert_eq!(near.distance(100.0, 2_000.0), Some((2.0, Some(2.0))));
+    assert_eq!(near.distance(100.0, 4_000.0), Some((4.0, Some(4.0))));
 }
 
 /// The nearest line is drawn first — of two captions that would overlap the chart keeps the first —
@@ -71,7 +88,10 @@ fn the_nearest_line_stands_out() {
     cfg.opacity = 0.4;
     let lines = [level(0, 105.0, Some(1.0)), level(0, 99.0, Some(1.0))];
     let dressed = dress(&lines, &cfg, &ChartTheme::default(), 10.0, None);
-    assert_eq!(dressed.near.map(|near| near.price), Some(99.0));
+    assert_eq!(
+        dressed.near.and_then(|near| near.price(100.0, 10.0)),
+        Some(99.0)
+    );
     let [main, other] = &dressed.figures[..] else {
         panic!("two lines, got {}", dressed.figures.len());
     };

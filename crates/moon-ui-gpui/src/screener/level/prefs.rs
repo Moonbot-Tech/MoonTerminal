@@ -195,13 +195,13 @@ impl Prefs {
     }
 
     /// Whether a change from `self` to `next` moves which coins the grid shows, or on which
-    /// timeframe — the changes a new ranking answers.
+    /// timeframe — the changes a new ranking answers. The figures are not judged here: most edits of
+    /// a set change how its lines look (`LevelView::adopt`).
     pub(super) fn reranks(&self, next: &Self) -> bool {
         self.exchange != next.exchange
             || self.tf != next.tf
             || self.sort != next.sort
             || self.min_volume != next.min_volume
-            || self.figures != next.figures
     }
 }
 

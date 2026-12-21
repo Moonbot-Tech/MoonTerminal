@@ -484,12 +484,13 @@ diag_counters!(
     //     so this is CPU and cache wait, not frame time.
     AUTOFIGURES_SCAN_MARKETS => "autofigures_scan_markets",
     AUTOFIGURES_SCAN_US => "autofigures_scan_us",
-    // The Screener's Levels grid (`screener::level`) and the mini charts it is made of. Every one of
-    // them is legitimately 0 while the tab is hidden or the window closed, `level_topup` on a grid
-    // that has been open for a while too.
+    // The Screener's Levels grid (`screener::level`) and the mini charts it is made of. Every
+    // `level_*` is legitimately 0 while the tab is hidden or the window closed, `level_topup` on a
+    // grid that has been open for a while too.
     //
-    //   * `level_scan` — rankings finished: at most one a minute while the tab is on screen, one
-    //     more per change of what it shows.
+    //   * `level_scan` — rankings finished: one a minute while the tab is on screen, one more per
+    //     change of what it shows or of the connected exchanges, and one in five seconds while the
+    //     exchanges offer nothing yet.
     //   * `level_scan_markets` — markets read and scanned for them, one per exchange and market
     //     that passed the volume floor: none for a sort that reads no level on a fixed timeframe.
     //   * `level_scan_us` — microseconds of those slices on the background executor, the wait on

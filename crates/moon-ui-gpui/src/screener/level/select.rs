@@ -126,6 +126,9 @@ pub(super) struct Ranking {
     pub(super) order: Vec<Candidate<MarketId, String>>,
     offers: HashMap<MarketId, Offer>,
     near: HashMap<MarketId, Near>,
+    /// Whether the exchanges listed any market at all. An empty order without it is a listing that
+    /// has not arrived, not a filter nothing passes.
+    pub(super) listed: bool,
 }
 
 impl Ranking {
@@ -157,6 +160,7 @@ impl Ranking {
             order,
             offers: offers.into_iter().map(|o| (o.id.clone(), o)).collect(),
             near,
+            listed: true,
         }
     }
 

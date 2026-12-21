@@ -1,6 +1,6 @@
 //! The stored keys, what stands for one that is not there, and how much of a grid fits a window.
 
-use moon_core::config::auto_figures::{AutoFigureSet, TfId};
+use moon_core::config::auto_figures::TfId;
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
 use super::{CellTf, Grid, Prefs, SortBy, store_grid, store_sort, store_timeframe};
@@ -62,20 +62,17 @@ fn an_unusable_setting_is_the_shipped_one() {
     assert_eq!(odd, shipped);
 }
 
-/// Changing how a cell looks ranks nothing anew; changing the figures does, since the lines are
-/// what the coins are ranked by.
+/// Changing how a cell looks, or how many there are, ranks nothing anew.
 #[test]
 fn only_what_moves_the_coins_asks_for_a_ranking() {
     let shipped = Prefs::saved(&WindowLayout::default());
     let mut looks = shipped.clone();
     looks.volume_bars = false;
     looks.grid = Grid::ALL[5];
+    looks.figures.opacity = 1.0;
     assert!(!shipped.reranks(&looks));
-    let mut edited = WindowLayout::default();
-    let mut figures = edited.auto_figures_of(AutoFigureSet::LevelGrid).clone();
-    figures.rows.pop();
-    assert!(edited.set_auto_figures_of(AutoFigureSet::LevelGrid, figures));
-    assert!(shipped.reranks(&Prefs::saved(&edited)));
+    looks.min_volume = 0.0;
+    assert!(shipped.reranks(&looks));
 }
 
 /// A window too small for the grid shows fewer charts, columns and rows on their own, and at least

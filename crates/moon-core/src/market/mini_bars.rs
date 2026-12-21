@@ -27,7 +27,8 @@
 //!   close stay unknown (`NaN`) and the bar is drawn without one until the top-up brings them;
 //! - the chart corrects a native candle that was stored while it was still forming with the core's
 //!   live history. There is none here, so such a candle — one that does not reach the prices the
-//!   recorded candles of its own bucket traded at — gives way to them.
+//!   5-minute rows of its own bucket traded at — gives way to recorded ones, and is widened to what
+//!   only the ring saw.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -39,8 +40,9 @@ use super::source::MarketDataSource;
 use crate::session::CoreId;
 
 /// The longest empty stretch, ms, that is still a market nobody traded in rather than bars that are
-/// missing — the length the auto figures draw the same line at (`auto_figures::coverage`).
-const QUIET_MS: i64 = 3_600_000;
+/// missing. The auto figures draw the line here too (`auto_figures::coverage`, which says why an
+/// hour).
+pub const QUIET_MS: i64 = 3_600_000;
 
 /// How far back the trade ring is folded at most, ms: the restart gap the recorder's own first pass
 /// reaches over.
@@ -175,12 +177,11 @@ impl MarketRows {
     }
 
     /// The bars of `tf_ms`, a multiple of five minutes, from the bucket `from_ms` is in up to the
-    /// one still forming at `now_ms` (module doc).
-    pub fn bars(&self, tf_ms: i64, from_ms: i64, now_ms: i64) -> MiniBars {
-        MiniBars::new(self.assemble(&self.base(), tf_ms, from_ms, now_ms))
+    /// one still forming at `now_ms` (module doc), over the 5-minute `base` of these rows.
+    pub fn bars(&self, base: &[ChartCandle], tf_ms: i64, from_ms: i64, now_ms: i64) -> MiniBars {
+        MiniBars::new(self.assemble(base, tf_ms, from_ms, now_ms))
     }
 
-    /// [`Self::bars`] over an assembled 5-minute `base`.
     fn assemble(
         &self,
         base: &[ChartCandle],
@@ -196,8 +197,7 @@ impl MarketRows {
                 continue;
             }
             match bars[..made].binary_search_by(|b| b.t_open_ms.total_cmp(&own.t_open_ms)) {
-                Ok(at) if stored_while_forming(own, &bars[at]) => {}
-                Ok(at) => bars[at] = *own,
+                Ok(at) => bars[at] = settled(own, &bars[at]),
                 Err(_) => bars.push(*own),
             }
         }
@@ -208,22 +208,28 @@ impl MarketRows {
     }
 
     /// What a top-up has to bring for the bars of `tf_ms` in `[from_ms, now_ms)` to be real
-    /// candles: at most one window per kind, in the terms of the chart's service.
+    /// candles: at most one window per kind, in the terms of the chart's service. `base` is the
+    /// 5-minute base of these rows.
     ///
     /// Missing are buckets with no bar, and buckets whose open or close only the ring stands for.
     /// Two kinds of empty stretch are not: one of up to an hour, which is a market nobody traded in
     /// while the bars around it are there, and the stretch after the newest bar of any source,
     /// which the terminal is receiving right now. A market nothing is known of is missing whole.
-    pub fn missing(&self, tf_ms: i64, from_ms: i64, now_ms: i64) -> Vec<FillWindow> {
+    pub fn missing(
+        &self,
+        base: &[ChartCandle],
+        tf_ms: i64,
+        from_ms: i64,
+        now_ms: i64,
+    ) -> Vec<FillWindow> {
         let kind_min = deep_kind_min_for_tf(u32::try_from(tf_ms / 60_000).unwrap_or(5));
         let kind_ms = i64::from(kind_min) * 60_000;
-        let base = self.base();
-        let bars = self.assemble(&base, kind_ms, from_ms, now_ms);
+        let bars = self.assemble(base, kind_ms, from_ms, now_ms);
         let own = self.native_of(kind_ms);
         let whole = |b: &ChartCandle| {
             has_open_and_close(b)
                 && (own.iter().any(|n| n.t_open_ms == b.t_open_ms)
-                    || !holds_a_hole(&base, b.t_open_ms, kind_ms, now_ms))
+                    || !holds_a_hole(base, b.t_open_ms, kind_ms, now_ms))
         };
         let settled: Vec<(ChartCandle, f32)> = bars
             .iter()
@@ -244,10 +250,24 @@ impl MarketRows {
     }
 }
 
-/// Whether `own`, the exchange's candle of a closed bucket, was stored before the bucket ended: the
-/// recorded candles of the same bucket (`recorded`) traded outside it.
-fn stored_while_forming(own: &ChartCandle, recorded: &ChartCandle) -> bool {
-    has_open_and_close(recorded) && (recorded.high > own.high || recorded.low < own.low)
+/// The bar of a closed bucket that has both the exchange's candle and the terminal's own rows.
+///
+/// The exchange's, unless the bucket traded outside it: such a candle was stored before the bucket
+/// ended. The recorded bar then takes its place where it knows its own open and close; where it is
+/// only a range, the candle is widened to it — its body is of the bucket's first part, its extremes
+/// are the bucket's.
+fn settled(own: &ChartCandle, recorded: &ChartCandle) -> ChartCandle {
+    if recorded.high <= own.high && recorded.low >= own.low {
+        *own
+    } else if has_open_and_close(recorded) {
+        *recorded
+    } else {
+        ChartCandle {
+            high: own.high.max(recorded.high),
+            low: own.low.min(recorded.low),
+            ..*own
+        }
+    }
 }
 
 /// Whether a bar carries more than a range.
@@ -270,9 +290,19 @@ fn holds_a_hole(base: &[ChartCandle], open_ms: f64, len_ms: i64, now_ms: i64) ->
     end - covered > QUIET_MS as f64
 }
 
-/// The price a market stood at `at_ms`, from its 5-minute `base`: the close of the last bar that
-/// had closed by then, or the middle of its range when it has none — a ring bar's placeholder close
-/// is its low and its open its high, either of which would misstate the change measured from here.
+/// The price a bar left the market at: its close, or the middle of its range when it has none — a
+/// ring bar's placeholder close is its low and its open its high, and either would misstate a change
+/// measured from it. `None` for a bar without a usable price.
+pub fn price_of(bar: &ChartCandle) -> Option<f64> {
+    let price = match has_open_and_close(bar) {
+        true => f64::from(bar.close),
+        false => (f64::from(bar.high) + f64::from(bar.low)) / 2.0,
+    };
+    (price.is_finite() && price > 0.0).then_some(price)
+}
+
+/// The price a market stood at `at_ms`, from its 5-minute `base`: that of the last bar that had
+/// closed by then ([`price_of`]).
 ///
 /// `None` when that bar is more than an hour older than the moment asked about.
 pub fn price_at(base: &[ChartCandle], at_ms: i64) -> Option<f64> {
@@ -281,11 +311,7 @@ pub fn price_at(base: &[ChartCandle], at_ms: i64) -> Option<f64> {
     if at_ms - (bar.t_open_ms as i64 + KIND_5M_MS) > QUIET_MS {
         return None;
     }
-    let price = match has_open_and_close(bar) {
-        true => f64::from(bar.close),
-        false => (f64::from(bar.high) + f64::from(bar.low)) / 2.0,
-    };
-    (price.is_finite() && price > 0.0).then_some(price)
+    price_of(bar)
 }
 
 /// Bars of one timeframe, ascending, the last one still forming, with a number that changes when

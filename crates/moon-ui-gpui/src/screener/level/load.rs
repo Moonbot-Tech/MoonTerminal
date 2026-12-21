@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use moon_chart::auto_figures::scan::{MarketLine, ScanResult};
+use moon_core::market::kline_cache::KIND_5M_MS;
 use moon_core::market::kline_fill;
-use moon_core::market::mini_bars::{MiniBars, price_at, request_missing};
+use moon_core::market::mini_bars::{MiniBars, price_at, price_of, request_missing};
 use moon_core::market::{ChartCandle, MarketDataSource};
 use moon_core::session::CoreId;
 
@@ -39,8 +40,9 @@ pub(super) struct Loaded {
     pub(super) bars: MiniBars,
     /// Every line the grid's rows keep on this market.
     pub(super) lines: Vec<MarketLine>,
-    /// The price a day before the load.
-    pub(super) day_ago: Option<f64>,
+    /// The 5-minute bars a price a day ago is read from until the next load: the hour before that
+    /// moment and one bar of the cell after it.
+    pub(super) day_ago: Vec<ChartCandle>,
     pub(super) price: Option<f32>,
     pub(super) tick: Option<f64>,
     /// `kline_fill::market_key` of the market, and its landing count before the rows were read: a
@@ -48,19 +50,21 @@ pub(super) struct Loaded {
     pub(super) topup: (u64, u64),
 }
 
-/// Read one market. `None` when its rows could not be read now; try again.
+impl Loaded {
+    /// The price a day before `now_ms`.
+    pub(super) fn price_a_day_ago(&self, now_ms: i64) -> Option<f64> {
+        price_at(&self.day_ago, now_ms - DAY_MS)
+    }
+}
+
+/// Read one market. `None` when its rows could not be read now — its exchange is not known yet, or
+/// the cache was busy; try again.
 pub(super) fn load(job: &Job) -> Option<Loaded> {
     let tf_ms = job.rows.tf.ms();
     let now_ms = job.now_ms;
     let source = CacheSource::new(job.source.clone());
     let live_price = job.source.latest_price(job.core, &job.market).ok();
-    // No address yet: nothing is stored for this market, and nothing can be asked.
-    let Some((cache, exchange)) = job.source.kline_address(job.core, &job.market) else {
-        return Some(Loaded {
-            price: live_price,
-            ..Loaded::default()
-        });
-    };
+    let (cache, exchange) = job.source.kline_address(job.core, &job.market)?;
     let key = kline_fill::market_key(&exchange, &job.market);
     let landed = kline_fill::shared().landed(key);
     let series_from = (now_ms.div_euclid(tf_ms) + 1 - SERIES_BARS) * tf_ms;
@@ -80,18 +84,17 @@ pub(super) fn load(job: &Job) -> Option<Loaded> {
             .live_rows(job.core, &job.market, recorded_to, now_ms),
     );
     let base = rows.base();
-    let last = base.last().map(|b| middle(b) as f32);
-    let price = live_price.or(last);
+    let price = live_price.or_else(|| Some(price_of(base.last()?)? as f32));
     let tick = source.price_tick(job.core, &job.market);
     let mut result = ScanResult::default();
     job.rows
         .scan(&rows, now_ms, price.map(f64::from), tick, &mut result);
     if job.ask {
-        let windows = rows.missing(tf_ms, series_from, now_ms);
+        let windows = rows.missing(&base, tf_ms, series_from, now_ms);
         let asked = request_missing(&cache, &exchange, &job.market, &windows);
         crate::diag::bump_by(&crate::diag::LEVEL_TOPUP, asked as u64);
     }
-    let bars = rows.bars(tf_ms, series_from, now_ms);
+    let bars = rows.bars(&base, tf_ms, series_from, now_ms);
     Some(Loaded {
         // A price from the tape moves the forming bar; one read out of the bars is in them.
         bars: match live_price {
@@ -99,17 +102,16 @@ pub(super) fn load(job: &Job) -> Option<Loaded> {
             None => bars,
         },
         lines: result.market_lines(),
-        day_ago: price_at(&base, now_ms - DAY_MS),
+        day_ago: base
+            .iter()
+            .filter(|b| {
+                let since = b.t_open_ms as i64 - (now_ms - DAY_READ_MS);
+                (-KIND_5M_MS..=DAY_READ_MS - DAY_MS + tf_ms).contains(&since)
+            })
+            .copied()
+            .collect(),
         price,
         tick,
         topup: (key, landed),
     })
-}
-
-/// A bar's close, or the middle of its range where only the ring stands for it.
-fn middle(b: &ChartCandle) -> f64 {
-    match b.close.is_finite() {
-        true => f64::from(b.close),
-        false => (f64::from(b.high) + f64::from(b.low)) / 2.0,
-    }
 }

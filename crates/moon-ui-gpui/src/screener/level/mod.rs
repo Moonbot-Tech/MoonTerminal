@@ -31,9 +31,9 @@ use std::time::Duration;
 
 use gpui::*;
 use moon_chart::auto_figures::rank::fill_cells;
-use moon_core::config::ScreenerLevels;
 use moon_core::config::auto_figures::TfId;
 use moon_core::config::trade_sounds::exchange_key;
+use moon_core::config::{ChartTheme, ScreenerLevels};
 use moon_core::feed::ExchangeId;
 use moon_core::market::MarketDataSource;
 use moon_core::session::CoreId;
@@ -55,7 +55,7 @@ mod press;
 mod scan;
 mod select;
 
-use cell::{CellStyle, LevelCell, OpenCoin, Shown};
+use cell::{Asked, CellStyle, LevelCell, OpenCoin, Shown};
 use prefs::{Grid, Prefs};
 use scan::{LevelScan, TfRows};
 use select::{MarketId, Offer, Ranking, to_scan};
@@ -106,8 +106,7 @@ pub(super) struct LevelView {
     rank_due_ms: i64,
     rank_task: Option<Task<()>>,
     pulse_task: Option<Task<()>>,
-    /// The coins and timeframes whose missing history was asked for.
-    asked: HashSet<(MarketId, TfId)>,
+    asked: Asked,
     shown: bool,
 }
 
@@ -149,7 +148,7 @@ impl LevelView {
             rank_due_ms: 0,
             rank_task: None,
             pulse_task: None,
-            asked: HashSet::new(),
+            asked: Asked::default(),
             shown: true,
         };
         this.start(cx);
@@ -174,11 +173,18 @@ impl LevelView {
         let exchanges = exchanges_of(self.backend.read(cx));
         if exchanges != self.exchanges {
             self.exchanges = exchanges;
+            // Also instead of a ranking that is running without the exchange that just came.
+            self.rank_task = None;
             self.rank_due_ms = 0;
             cx.notify();
         }
         // A theme or a language chosen in the settings window.
-        self.set_style(self.style.logos_ready, cx);
+        let drawn = &self.style;
+        if chart_theme(self.backend.read(cx)) != &drawn.theme
+            || *rust_i18n::locale() != *drawn.locale
+        {
+            self.set_style(self.style.logos_ready, cx);
+        }
         if self.rank_task.is_none() && moon_core::util::time::now_unix_ms_i64() >= self.rank_due_ms
         {
             self.rank(cx);
@@ -190,12 +196,7 @@ impl LevelView {
 
     /// Rank the markets and fill the grid. Replaces a ranking still being worked on.
     fn rank(&mut self, cx: &mut Context<Self>) {
-        let chosen: Vec<Exchange> = self
-            .exchanges
-            .iter()
-            .filter(|e| self.prefs.exchange.as_ref().is_none_or(|key| *key == e.key))
-            .cloned()
-            .collect();
+        let chosen: Vec<Exchange> = self.chosen().cloned().collect();
         let source = self.source(cx);
         let prefs = self.prefs.clone();
         let sort = prefs.sort;
@@ -207,9 +208,9 @@ impl LevelView {
             .collect();
         self.progress = None;
         self.rank_task = Some(cx.spawn(async move |this, cx| {
-            let (offers, mut scan, mut reader) = cx
+            let (offers, listed, mut scan, mut reader) = cx
                 .background_spawn(async move {
-                    let offers = offers_of(&source, &chosen, prefs.min_volume);
+                    let (offers, listed) = offers_of(&source, &chosen, prefs.min_volume);
                     let wanted = to_scan(&offers, prefs.sort, prefs.tf, cells, &shown);
                     let sets = prefs
                         .tf
@@ -219,7 +220,7 @@ impl LevelView {
                         .collect();
                     let now_ms = moon_core::util::time::now_unix_ms_i64();
                     let scan = LevelScan::new(wanted, sets, now_ms);
-                    (offers, scan, CacheSource::new(source))
+                    (offers, listed, scan, CacheSource::new(source))
                 })
                 .await;
             while !scan.finished() {
@@ -236,9 +237,10 @@ impl LevelView {
                 }
             }
             crate::diag::bump(&crate::diag::LEVEL_SCAN);
-            let ranking = cx
+            let mut ranking = cx
                 .background_spawn(async move { Ranking::new(offers, scan.into_near(), sort) })
                 .await;
+            ranking.listed = listed;
             let _ = this.update(cx, |this, cx| this.take_ranking(ranking, cx));
         }));
     }
@@ -251,19 +253,33 @@ impl LevelView {
         }
     }
 
+    /// The connected exchanges the grid is to show; none when the chosen one is not connected.
+    fn chosen(&self) -> impl Iterator<Item = &Exchange> {
+        let key = self.prefs.exchange.as_ref();
+        self.exchanges
+            .iter()
+            .filter(move |e| key.is_none_or(|key| *key == e.key))
+    }
+
     /// Whether the grid is empty because its first ranking is still being worked on.
     fn waits(&self) -> bool {
-        !self.ranked && !self.exchanges.is_empty() && self.ranking.order.is_empty()
+        !self.ranked && self.ranking.order.is_empty() && self.chosen().next().is_some()
     }
 
     fn take_ranking(&mut self, ranking: Ranking, cx: &mut Context<Self>) {
         let empty = ranking.order.is_empty();
-        let looks_other = !self.ranked || empty != self.ranking.order.is_empty();
+        // Over a listing that has not arrived it is still the first one.
+        let listed = ranking.listed;
+        let looks_other = self.ranked != listed || empty != self.ranking.order.is_empty();
         self.rank_due_ms = moon_core::util::time::now_unix_ms_i64()
             + if empty { RANK_AGAIN_MS } else { RANK_EVERY_MS };
         self.rank_task = None;
         self.progress = None;
-        self.ranked = true;
+        // A core that reconnects has no listing for a moment: the coins stay, zooms and all.
+        if !listed && !self.ranking.order.is_empty() && self.chosen().next().is_some() {
+            return;
+        }
+        self.ranked = listed;
         self.ranking = ranking;
         self.fill(cx);
         if looks_other {
@@ -289,10 +305,10 @@ impl LevelView {
         let open: OpenCoin = Rc::new(move |target, app| open_coin(&backend, target, app));
         self.cells.truncate(count);
         while self.cells.len() < count {
-            let (open, source) = (open.clone(), source.clone());
+            let (open, source, asked) = (open.clone(), source.clone(), self.asked.clone());
             let (style, rows) = (self.style.clone(), self.rows_on(TfId::M15));
             self.cells
-                .push(cx.new(|_| LevelCell::new(open, source, style, rows)));
+                .push(cx.new(|_| LevelCell::new(open, source, style, rows, asked)));
         }
         for (ix, pick) in picked.into_iter().enumerate() {
             let next = pick
@@ -304,11 +320,8 @@ impl LevelView {
                     let tf = self.ranking.tf(&offer.id, self.prefs.tf, held);
                     self.shown_as(offer, tf)
                 });
-            let ask = next
-                .as_ref()
-                .is_some_and(|next| self.asked.insert((next.id.clone(), next.tf)));
             let rows = self.rows_on(next.as_ref().map_or(TfId::M15, |next| next.tf));
-            self.cells[ix].update(cx, |cell, cx| cell.show(next, rows, ask, cx));
+            self.cells[ix].update(cx, |cell, cx| cell.show(next, rows, cx));
         }
     }
 
@@ -367,16 +380,20 @@ impl LevelView {
             return;
         }
         let was = std::mem::replace(&mut self.prefs, next);
-        let figures = was.figures != self.prefs.figures;
-        if figures {
-            self.rows = rows_of(&self.prefs);
+        // Only what the detectors read: a line drawn in another colour is found just the same.
+        let mut figures = false;
+        for (tf, rows) in rows_of(&self.prefs) {
+            if self.rows.get(&tf).is_none_or(|held| *held != rows) {
+                figures = true;
+                self.rows.insert(tf, rows);
+            }
         }
         self.set_style(self.style.logos_ready, cx);
         // What needs no ranking is on screen at once: another timeframe, other figures.
         if (figures || was.tf != self.prefs.tf) && !self.cells.is_empty() {
             self.fill(cx);
         }
-        if was.reranks(&self.prefs) {
+        if figures || was.reranks(&self.prefs) {
             self.ranked &=
                 was.exchange == self.prefs.exchange && was.min_volume == self.prefs.min_volume;
             self.rank_task = None;
@@ -421,17 +438,16 @@ fn rows_of(prefs: &Prefs) -> HashMap<TfId, Arc<TfRows>> {
         .collect()
 }
 
-/// The style of the cells under `prefs`, in the colours the charts are drawn with now: the
-/// settings window's draft while one is open.
+/// The colours the charts are drawn with now: the settings window's draft while one is open.
+fn chart_theme(b: &Backend) -> &ChartTheme {
+    b.preview.as_ref().unwrap_or(&b.config).chart_theme()
+}
+
+/// The style of the cells under `prefs`.
 fn style_of(backend: &Entity<Backend>, prefs: &Prefs, logos_ready: bool, cx: &App) -> CellStyle {
     let b = backend.read(cx);
     CellStyle {
-        theme: b
-            .preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .chart_theme()
-            .clone(),
+        theme: chart_theme(b).clone(),
         figures: prefs.figures.clone(),
         volume_bars: prefs.volume_bars,
         logos_ready,
@@ -483,9 +499,14 @@ fn exchanges_of(b: &Backend) -> Vec<Exchange> {
     out
 }
 
-/// Every market of `exchanges` the grid may show, each once, on the first core that carries it. A
-/// pass over the whole listing: off the UI thread.
-fn offers_of(source: &MarketDataSource, exchanges: &[Exchange], min_volume: f64) -> Vec<Offer> {
+/// Every market of `exchanges` the grid may show, each once, on the first core that carries it, and
+/// whether they listed any market at all. A pass over the whole listing: off the UI thread.
+fn offers_of(
+    source: &MarketDataSource,
+    exchanges: &[Exchange],
+    min_volume: f64,
+) -> (Vec<Offer>, bool) {
+    let mut listed = false;
     let mut seen = HashSet::new();
     let mut offers = Vec::new();
     for exchange in exchanges {
@@ -498,6 +519,7 @@ fn offers_of(source: &MarketDataSource, exchanges: &[Exchange], min_volume: f64)
             // The rate is a property of the quote currency; a listing has a handful of them.
             let mut rates: HashMap<String, Option<f64>> = HashMap::new();
             for row in source.screener_market_rows(*provider) {
+                listed = true;
                 let core = cores
                     .iter()
                     .find(|(_, own)| own.as_ref().is_none_or(|own| own.carries(&row.market)));
@@ -512,7 +534,7 @@ fn offers_of(source: &MarketDataSource, exchanges: &[Exchange], min_volume: f64)
             }
         }
     }
-    offers
+    (offers, listed)
 }
 
 impl ScreenerPage for LevelView {
