@@ -4,7 +4,7 @@ use std::collections::{HashMap, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window};
+use gpui::{AppContext, Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window};
 use moon_core::config::{AppConfig, BookKind};
 use moon_core::session::{CoreId, CoreStore};
 use moon_core::venue::CoreVenue;
@@ -99,7 +99,7 @@ pub struct ExchangeBooksPanel {
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     scroll: ScrollHandle,
-    kind: BookKind,
+    kind: Entity<BookKind>,
     width: f32,
     band: Option<alignment::Band>,
     tracking: bool,
@@ -121,10 +121,22 @@ impl ExchangeBooksPanel {
     pub(crate) fn new(
         backend: Entity<Backend>,
         group: String,
-        kind: BookKind,
+        info: Option<&moon_ui::PanelInfo>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let b = backend.read(cx);
+        let saved = Self::initial_kind(info, &b.detached, &group);
+        let kind = b
+            .preset_books
+            .get(&group)
+            .and_then(|kind| kind.upgrade())
+            .unwrap_or_else(|| cx.new(|_| saved));
+        backend.update(cx, |b, _| {
+            b.preset_books.insert(group.clone(), kind.downgrade());
+        });
+        cx.observe(&kind, |this, _, cx| this.style_changed(cx))
+            .detach();
         let mut panel = Self {
             backend: backend.clone(),
             group,

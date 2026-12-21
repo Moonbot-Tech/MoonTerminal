@@ -205,6 +205,7 @@ fn moonbot_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
 /// A switched book in a split survives Save As and decoding for a different group.
 #[gpui::test]
 fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext;
     crate::test_locale::warm();
     use crate::panels::ExchangeBooksPanel;
     use moon_core::config::{
@@ -216,7 +217,9 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
     let books = &mut dump.center.children[1].children[0].children[1];
     assert_eq!(books.panel_name, "ExchangeBooks");
-    *books = ExchangeBooksPanel::saved_state("GROUP_A", BookKind::Ladder);
+    let style = cx.new(|_| BookKind::Bars);
+    cx.update(|app| ExchangeBooksPanel::select_kind(&style, BookKind::Ladder, app));
+    *books = ExchangeBooksPanel::saved_state("GROUP_A", cx.update(|app| *style.read(app)));
     let sections = capture_dock(&dump, &state);
     let preset = user::snapshot("Copy", PresetMode::Manual, sections).expect("snapshot");
     let restored = parse_preset(&to_json(&preset)).expect("saved preset");
@@ -224,6 +227,11 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         serde_json::from_value(restored.sections["manual_dock"].clone()).expect("dock");
     super::manual_dock::available(&mut tree, &[], false);
     assert_eq!(tree.exchange_books, Some(BookKind::Ladder));
+    let other = cx.new(|_| BookKind::Bars);
+    cx.update(|app| {
+        super::manual_dock::apply_book(&tree, &other, app);
+        assert_eq!(*other.read(app), BookKind::Ladder);
+    });
     super::manual_dock::available(&mut tree, &["ExchangeBooks".into()], false);
     assert_eq!(tree.exchange_books, None);
 }

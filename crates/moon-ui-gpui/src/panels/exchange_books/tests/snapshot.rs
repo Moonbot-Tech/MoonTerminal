@@ -123,12 +123,8 @@ pub(super) fn capture_if_requested() {
                 let probe = app.new(|cx| {
                     if depth {
                         let mut probe = Probe::routed(cx);
-                        probe.books.depth_theme = Some(
-                            moon_core::config::ChartThemeSet::default()
-                                .for_mode(mode)
-                                .clone(),
-                        );
-                        probe.selector = Some((moon_core::config::BookKind::Bars, mode, width));
+                        probe.selector =
+                            Some((cx.new(|_| moon_core::config::BookKind::Bars), mode, width));
                         probe
                     } else if case == Case::Routed {
                         Probe::routed(cx)

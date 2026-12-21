@@ -277,26 +277,11 @@ pub(crate) const DOCK_PANELS: &[DockPanelKind] = &[
         tab_counters: false,
         tab_colour_split: false,
         mk_docked: |b, g, info, w, cx| {
-            let kind = info
-                .and_then(ExchangeBooksPanel::saved_kind)
-                .unwrap_or(moon_core::config::BookKind::Ladder);
-            let panel = cx.new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), kind, w, cx));
-            b.update(cx, |b, _| {
-                b.preset_books.insert(g.to_string(), panel.downgrade());
-            });
-            Rc::new(panel)
+            Rc::new(cx.new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), info, w, cx)))
         },
         mk_detached: |b, g, w, cx| DetachedContent {
             view: cx
-                .new(|cx| {
-                    ExchangeBooksPanel::new(
-                        b.clone(),
-                        g.to_string(),
-                        moon_core::config::BookKind::Ladder,
-                        w,
-                        cx,
-                    )
-                })
+                .new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), None, w, cx))
                 .into(),
             widths_reset: None,
         },

@@ -8,14 +8,24 @@ use moon_core::config::presets::{
 };
 
 /// The panel starts independently of the chart's own book preference.
-#[test]
-fn exchange_books_start_in_the_presets_requested_style() {
-    for (id, kind) in [("scalping", "ladder"), ("style_moonbot", "bars")] {
+#[gpui::test]
+fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppContext) {
+    use crate::shell::presets::sections::manual_dock;
+    use gpui::AppContext;
+    use moon_core::config::{BookKind, presets::PresetTopology};
+    let style = cx.new(|_| BookKind::Bars);
+    for (id, kind) in [
+        ("scalping", BookKind::Ladder),
+        ("style_moonbot", BookKind::Bars),
+    ] {
         let preset = find(PresetMode::Manual, &PresetId::builtin(id)).expect("built-in");
-        assert_eq!(
-            preset.sections["manual_dock"]["exchange_books"], kind,
-            "{id}"
-        );
+        let mut tree: PresetTopology =
+            serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+        manual_dock::available(&mut tree, &[], false);
+        cx.update(|app| {
+            manual_dock::apply_book(&tree, &style, app);
+            assert_eq!(*style.read(app), kind, "{id}");
+        });
     }
 }
 

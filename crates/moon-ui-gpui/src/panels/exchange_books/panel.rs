@@ -40,13 +40,34 @@ impl ExchangeBooksPanel {
         serde_json::from_value(payload.get("book_kind")?.clone()).ok()
     }
 
-    /// A preset can change style without moving any panels. Repaint the header and
-    /// persist that change even when the dock would otherwise emit no layout event.
-    pub(crate) fn select_kind(&mut self, kind: BookKind, cx: &mut Context<Self>) {
-        if self.kind == kind {
-            return;
+    /// Repinning constructs the reader before removing the detached window record.
+    pub(crate) fn initial_kind(
+        info: Option<&moon_ui::PanelInfo>,
+        detached: &[crate::window::detached::DetachedSpec],
+        group: &str,
+    ) -> BookKind {
+        info.and_then(Self::saved_kind)
+            .or_else(|| {
+                detached
+                    .iter()
+                    .find(|spec| spec.key_ref() == (group, Self::NAME))
+                    .and_then(|spec| spec.book_kind)
+            })
+            .unwrap_or(BookKind::Ladder)
+    }
+
+    /// Presets and pointer clicks update the same panel-local choice.
+    pub(crate) fn select_kind(style: &Entity<BookKind>, kind: BookKind, cx: &mut App) {
+        if *style.read(cx) != kind {
+            style.update(cx, |current, cx| {
+                *current = kind;
+                cx.notify();
+            });
         }
-        self.kind = kind;
+    }
+
+    /// Persist the change in the host currently responsible for this panel.
+    pub(super) fn style_changed(&mut self, cx: &mut Context<Self>) {
         self.click.reset();
         self.last_press = None;
         self.poll(cx);
@@ -55,16 +76,25 @@ impl ExchangeBooksPanel {
                 cx.emit(DockEvent::LayoutChanged);
                 cx.notify();
             });
+        } else {
+            let kind = *self.kind.read(cx);
+            self.backend.update(cx, |b, _| {
+                if let Some(spec) = b
+                    .detached
+                    .iter_mut()
+                    .find(|spec| spec.key_ref() == (self.group.as_str(), Self::NAME))
+                {
+                    spec.book_kind = Some(kind);
+                    b.detached_dirty = true;
+                }
+            });
         }
         cx.notify();
     }
 
     /// Keep a detached window and a narrow dock usable without displacing dock controls.
     fn switch(&self, cx: &Context<Self>) -> Div {
-        let panel = cx.weak_entity();
-        view::switch(self.kind, self.width, cx, move |kind, cx| {
-            let _ = panel.update(cx, |this, cx| this.select_kind(kind, cx));
-        })
+        view::switch(&self.kind, self.width, cx)
     }
 
     /// Reconcile subscriptions on catalog and membership wakes even while hidden. A quiet
@@ -75,6 +105,7 @@ impl ExchangeBooksPanel {
         let now = self.started.elapsed().as_millis() as u64;
         let backend = self.backend.clone();
         let mut reset_axis = false;
+        let kind = *self.kind.read(cx);
         let notify = backend.update(cx, |b, _| {
             if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 self.ledger.sync(b, Default::default());
@@ -107,13 +138,8 @@ impl ExchangeBooksPanel {
                 self.catalog_dirty = false;
             }
             if visible {
-                self.model.depth_theme = (self.kind == BookKind::Bars).then(|| {
-                    b.preview
-                        .as_ref()
-                        .unwrap_or(&b.config)
-                        .chart_theme()
-                        .clone()
-                });
+                self.model
+                    .apply_kind(kind, b.preview.as_ref().unwrap_or(&b.config).chart_theme());
                 self.model.sample(
                     &BookFeed::live(b, &b.session.market_source()),
                     &mut self.last_grid,
@@ -431,8 +457,8 @@ impl Panel for ExchangeBooksPanel {
     }
 
     /// Save the owning group without serializing runtime picks or live orders.
-    fn dump(&self, _: &App) -> PanelState {
-        Self::saved_state(&self.group, self.kind)
+    fn dump(&self, cx: &App) -> PanelState {
+        Self::saved_state(&self.group, *self.kind.read(cx))
     }
 
     /// The shared detach control uses this handle to remove its source tab.

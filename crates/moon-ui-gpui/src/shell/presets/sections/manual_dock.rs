@@ -119,6 +119,17 @@ pub(in crate::shell) fn activate_layout(
     }
 }
 
+/// Update the existing panel even when the preset keeps the exact same topology.
+pub(crate) fn apply_book(
+    tree: &PresetTopology,
+    style: &gpui::Entity<moon_core::config::BookKind>,
+    app: &mut gpui::App,
+) {
+    if let Some(kind) = tree.exchange_books {
+        crate::panels::ExchangeBooksPanel::select_kind(style, kind, app);
+    }
+}
+
 impl SectionGlue for ManualDock {
     /// Match the Classic layout codec.
     fn key(&self) -> &'static str {
@@ -162,8 +173,7 @@ impl SectionGlue for ManualDock {
             )
         });
         if cx.manual_applied
-            && let Some(kind) = tree.exchange_books
-            && let Some(panel) = cx
+            && let Some(style) = cx
                 .shell
                 .backend
                 .read(cx.app)
@@ -171,7 +181,7 @@ impl SectionGlue for ManualDock {
                 .get(&cx.group)
                 .and_then(|p| p.upgrade())
         {
-            panel.update(cx.app, |panel, app| panel.select_kind(kind, app));
+            apply_book(&tree, &style, cx.app);
         }
         report
     }

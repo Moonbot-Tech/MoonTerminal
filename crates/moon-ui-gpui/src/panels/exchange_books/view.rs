@@ -26,16 +26,13 @@ use crate::panels::common::text_tooltip;
 pub(super) const TOOLBAR_W: f32 = 360.;
 
 /// The same compact switch fits a stand-alone header and the dock toolbar.
-pub(super) fn switch(
-    kind: moon_core::config::BookKind,
-    width: f32,
-    cx: &App,
-    select: impl Fn(moon_core::config::BookKind, &mut App) + 'static,
-) -> Div {
+pub(super) fn switch(style: &Entity<moon_core::config::BookKind>, width: f32, cx: &App) -> Div {
     use moon_core::config::BookKind;
     use moon_ui::{
         MoonSegmentDensity, MoonSegmentItem, MoonSegmentSelection, MoonSegmentedControl,
     };
+    let style = style.clone();
+    let kind = *style.read(cx);
     let options = [BookKind::Ladder, BookKind::Bars];
     let labels = [t!("exchange_books.ladder"), t!("exchange_books.depth")];
     // fit_width takes design units. The measured dock budget is already in content pixels.
@@ -59,7 +56,9 @@ pub(super) fn switch(
                 .density(MoonSegmentDensity::Compact)
                 .selection(MoonSegmentSelection::Filled)
                 .items(items)
-                .on_click(move |index, _, _, cx| select(options[index], cx)),
+                .on_click(move |index, _, _, cx| {
+                    super::ExchangeBooksPanel::select_kind(&style, options[index], cx)
+                }),
         )
 }
 

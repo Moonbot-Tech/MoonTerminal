@@ -911,6 +911,15 @@ pub(super) struct BooksViewModel {
 }
 
 impl BooksViewModel {
+    /// Only depth uses the chart's wall palette. Ladder remains the legacy default.
+    pub(super) fn apply_kind(
+        &mut self,
+        kind: moon_core::config::BookKind,
+        theme: &moon_core::config::ChartTheme,
+    ) {
+        self.depth_theme = (kind == moon_core::config::BookKind::Bars).then(|| theme.clone());
+    }
+
     /// Keep a disconnected venue's last verified key while the source elects a provider again.
     /// A reconnected core must supply a fresh listing before it becomes clickable.
     pub(super) fn retain_offline(&mut self, previous: &Self) {

@@ -320,7 +320,7 @@ fn model(case: Case) -> BooksViewModel {
 
 /// Render the real panel content and record its actionable controls without a terminal backend.
 struct Probe {
-    selector: Option<(moon_core::config::BookKind, UiThemeMode, f32)>,
+    selector: Option<(gpui::Entity<moon_core::config::BookKind>, UiThemeMode, f32)>,
     books: BooksViewModel,
     scroll: ScrollHandle,
     pressed: Rc<Cell<Option<(CoreId, i64)>>>,
@@ -361,6 +361,12 @@ impl Render for Probe {
         let pressed = self.pressed.clone();
         let picked = self.picked.clone();
         let connect = self.connect.clone();
+        if let Some((kind, mode, _)) = &self.selector {
+            self.books.apply_kind(
+                *kind.read(cx),
+                moon_core::config::ChartThemeSet::default().for_mode(*mode),
+            );
+        }
         let body = view::books(
             &self.books,
             &self.scroll,
@@ -372,20 +378,8 @@ impl Render for Probe {
         );
         use gpui::{ParentElement, Styled};
         let mut root = moon_ui::v_flex().size_full();
-        if let Some((kind, mode, width)) = self.selector {
-            let probe = cx.weak_entity();
-            root = root.child(view::switch(kind, width, cx, move |next, cx| {
-                let _ = probe.update(cx, |this, cx| {
-                    this.selector = Some((next, mode, width));
-                    this.books.depth_theme =
-                        (next == moon_core::config::BookKind::Bars).then(|| {
-                            moon_core::config::ChartThemeSet::default()
-                                .for_mode(mode)
-                                .clone()
-                        });
-                    cx.notify();
-                });
-            }));
+        if let Some((kind, _, width)) = &self.selector {
+            root = root.child(view::switch(kind, *width, cx));
         }
         root.child(gpui::div().w_full().flex_1().min_h_0().child(body))
     }
@@ -1062,8 +1056,11 @@ fn check_routed_book() {
 /// A real MoonUI click switches the native render in both directions. The minimum
 /// split still leaves both actions reachable, with the full label in the tooltip.
 fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
+    use gpui::AppContext;
+    use moon_core::config::BookKind;
     let mut probe = cx.update(|app| Probe::routed(app));
-    probe.selector = Some((moon_core::config::BookKind::Ladder, mode, width));
+    let style = cx.new(|_| BookKind::Ladder);
+    probe.selector = Some((style.clone(), mode, width));
     let window = cx.open_window(size(px(width), px(HEIGHT)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
@@ -1077,12 +1074,20 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     assert!(visual.debug_bounds("books-depth-2").is_none());
     visual.simulate_click(second.center(), Modifiers::default());
     draw(visual);
+    assert_eq!(visual.update(|_, app| *style.read(app)), BookKind::Bars);
+    let saved =
+        super::ExchangeBooksPanel::saved_state("GROUP_A", visual.update(|_, app| *style.read(app)));
+    assert_eq!(
+        super::ExchangeBooksPanel::initial_kind(Some(&saved.info), &[], "GROUP_A"),
+        BookKind::Bars
+    );
     if width > 112. {
         bounds(visual, "books-depth-2");
         assert!(visual.debug_bounds("books-value-2-633").is_none());
     }
     visual.simulate_click(first.center(), Modifiers::default());
     draw(visual);
+    assert_eq!(visual.update(|_, app| *style.read(app)), BookKind::Ladder);
     if width > 112. {
         bounds(visual, "books-value-2-633");
         assert!(visual.debug_bounds("books-depth-2").is_none());

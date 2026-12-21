@@ -8,6 +8,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Sequence making every unwritable test path unique inside one process.
 static NEXT_TEMP_PATH: AtomicU64 = AtomicU64::new(1);
 
+/// A reopened window and a repin both start from the detached owner's last selection.
+#[test]
+fn exchange_books_reopen_and_repin_only_their_own_style() {
+    use crate::panels::ExchangeBooksPanel;
+    use moon_core::config::BookKind;
+    let mut spec = DetachedSpec::new("GROUP_A".into(), "ExchangeBooks".into());
+    spec.book_kind = Some(BookKind::Bars);
+    let encoded = serde_json::to_string(&[spec]).expect("save");
+    let detached: Vec<DetachedSpec> = serde_json::from_str(&encoded).expect("reload");
+    assert_eq!(
+        ExchangeBooksPanel::initial_kind(None, &detached, "GROUP_A"),
+        BookKind::Bars
+    );
+    assert_eq!(
+        ExchangeBooksPanel::initial_kind(None, &detached, "GROUP_B"),
+        BookKind::Ladder
+    );
+}
+
 /// Return a destination below a path that is deliberately a file, not a directory.
 ///
 /// Returns:
