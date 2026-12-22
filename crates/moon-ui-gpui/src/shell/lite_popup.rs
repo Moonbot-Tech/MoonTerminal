@@ -1,5 +1,6 @@
 //! The workspace picker and the existing per-control preview editor share one header popup.
 
+pub(crate) mod picker;
 mod presets;
 pub(super) use presets::Picker;
 pub(crate) use presets::active_name;
@@ -15,7 +16,7 @@ use rust_i18n::t;
 use super::Shell;
 use crate::chrome::lite::{LiteControl, LiteKind, LitePreviewCtx, LiteSection};
 use crate::design;
-use crate::panels::{popup_close_button, popup_group};
+use crate::panels::popup_group;
 
 /// Checkbox column width, font-scaled units.
 const CHECK_W: f32 = 22.0;
@@ -169,8 +170,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = popup_width(window.viewport_size().width.into(), cx);
-        let available = width - 26.;
+        let available = picker::content_limit(window.viewport_size().width.into(), cx);
         let stack = stack_preview(
             available
                 - f32::from(design::font_w_px(
@@ -216,36 +216,20 @@ impl Shell {
         if self.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
             title.push_str(&format!(" · {}", t!("presets.auto_scope")));
         }
-        v_flex()
+        picker::body(cx)
             .id("lite-settings-popup")
             .w_full()
             .max_h(px(
                 (f32::from(window.viewport_size().height) - 84.).max(100.)
             ))
             .overflow_y_scroll()
-            .gap(design::ui_px(cx, 8.))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .w_full()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .text_color(rgb(p.text))
-                            .child(title)
-                            .text_size(design::t_body_step_px(cx, 2.))
-                            .font_weight(FontWeight::BOLD),
-                    )
-                    .child(popup_close_button(
-                        "header-lite-close",
-                        cx.listener(|this, _ev, window, cx| {
-                            this.set_lite_settings_open(false, window, cx)
-                        }),
-                    )),
-            )
+            .child(picker::heading(
+                title,
+                "header-lite-close",
+                cx.listener(|this, _ev, window, cx| this.set_lite_settings_open(false, window, cx)),
+                p,
+                cx,
+            ))
             .child(picker)
             .child(controls_section(name, &cfg, p, window, cx, sections))
             .into_any_element()

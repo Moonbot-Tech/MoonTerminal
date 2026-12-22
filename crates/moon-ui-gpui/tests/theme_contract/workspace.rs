@@ -88,50 +88,54 @@ fn auto_workspace_keeps_one_dock_and_the_chart_route() {
 }
 
 /// Catches swapping the `WorkspaceMode` values in
-/// `chrome/terminal_chrome.rs:workspace_mode_selector`'s picker rows; choosing AUTO or MANUAL
+/// `chrome/terminal_chrome.rs:workspace_mode_picker`'s picker rows; choosing AUTO or MANUAL
 /// would silently save the opposite workspace mode.
 #[test]
 fn header_workspace_mode_maps_dropdown_rows_and_current_trigger() {
     let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
     let selector = code_only(braced_body(&chrome, "fn workspace_mode_selector("));
+    let picker = code_only(braced_body(&chrome, "fn workspace_mode_picker("));
     let trigger = chain_between(
-        &selector,
+        &picker,
         "let (label, tooltip) = if auto {",
-        "    let backend = backend.clone();",
+        "    let pill = workspace_pill(",
         "workspace-mode trigger label",
     );
     let row_for = |row_id: &str| {
-        let id_at = selector
+        let id_at = picker
             .find(row_id)
             .unwrap_or_else(|| panic!("workspace-mode dropdown row must contain `{row_id}`"));
-        let start = selector[..id_at]
+        let start = picker[..id_at]
             .rfind("(\n")
             .unwrap_or_else(|| panic!("workspace-mode dropdown row `{row_id}` must start a tuple"));
-        let end = selector[id_at..]
+        let end = picker[id_at..]
             .find("\n            ),")
             .unwrap_or_else(|| panic!("workspace-mode dropdown row `{row_id}` must end a tuple"));
-        &selector[start..id_at + end]
+        &picker[start..id_at + end]
     };
     let auto_row = row_for("header-workspace-mode-auto");
     let manual_row = row_for("header-workspace-mode-manual");
 
     assert!(
-        selector.contains("let auto = mode == WorkspaceMode::AutoTrading;")
-            && selector.contains("t!(\"workspace.mode.auto_item\").to_string()")
-            && selector.contains("t!(\"workspace.mode.classic_item\").to_string()")
+        picker.contains("let auto = mode == WorkspaceMode::AutoTrading;")
+            && picker.contains("let auto_label = t!(\"workspace.mode.auto\")")
+            && picker.contains("let manual_label = t!(\"workspace.mode.classic\")")
             && trigger.contains("auto_label.clone()")
             && trigger.contains("manual_label.clone()"),
         "the trigger must name AUTO for AutoTrading and MANUAL for Classic"
     );
     assert!(
         auto_row.contains("WorkspaceMode::AutoTrading")
-            && auto_row.contains("auto_label.into()")
+            && auto_row.contains("auto_label,")
+            && auto_row.contains("workspace.mode.auto_description")
             && manual_row.contains("WorkspaceMode::Classic")
-            && manual_row.contains("manual_label.into()"),
+            && manual_row.contains("manual_label,")
+            && manual_row.contains("workspace.mode.classic_description"),
         "AUTO and MANUAL dropdown rows must retain their distinct workspace-mode mappings"
     );
     assert!(
-        selector.contains("backend.set_workspace_mode(&group, mode, backend_cx)"),
+        selector.contains("backend.read(cx).workspace_mode(group)")
+            && selector.contains("backend.set_workspace_mode(&group, mode, backend_cx)"),
         "dropdown selection must keep using the shared workspace-mode persistence authority"
     );
 }

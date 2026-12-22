@@ -132,7 +132,7 @@ fn live4_picker_selection_uses_one_full_row_fill(cx: &mut gpui::TestAppContext) 
         }
         visual.update(|w, _| w.remove_window());
     }
-    let source = include_str!("presets/catalogue.rs");
+    let source = include_str!("picker.rs");
     let selection = source
         .split_once("let select =")
         .unwrap()

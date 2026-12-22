@@ -2,10 +2,11 @@
 
 use super::{Action, Dispatch, PresetRefusal, Problem, Row};
 use crate::design;
+use crate::shell::lite_popup::picker;
 use gpui::{prelude::FluentBuilder, *};
 use moon_ui::{
-    MoonButton, MoonButtonVariant, MoonInput, MoonInputState, MoonPalette, MoonRadio, h_flex,
-    rgba_from, v_flex,
+    MoonButton, MoonButtonVariant, MoonInput, MoonInputState, MoonPalette, h_flex, rgba_from,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -54,124 +55,68 @@ fn entry(
 ) -> impl IntoElement {
     let p = MoonPalette::active(cx);
     let reset = row.active && row.edited;
-    let stacked = width < design::font_w(cx, 360.);
     let below = reset && width < design::font_w(cx, 500.);
-    let select = h_flex()
-        .id(("preset-select", index))
-        .when(!blocked, |el| {
-            let click = dispatch.clone();
-            let key = dispatch.clone();
-            let id = row.id.clone();
-            let key_id = id.clone();
-            el.tab_index(0)
-                .cursor_pointer()
-                .focus_visible(|s| s.underline())
-                .on_click(move |_, window, cx| click(Action::Select(id.clone()), window, cx))
-                .on_key_down(move |e, window, cx| {
-                    if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
-                        key(Action::Select(key_id.clone()), window, cx)
-                    }
-                })
-        })
-        .when(below, |el| el.w_full())
-        .when(!below, |el| el.flex_1())
-        .min_w_0()
-        .items_start()
-        .gap(design::ui_px(cx, 10.))
-        .text_size(design::t_body_lg(cx))
-        .child(
-            div().flex_none().mt(design::ui_px(cx, 2.)).child(
-                MoonRadio::new(format!("preset-radio-{}", row.id.0))
-                    .checked(row.active)
-                    .disabled(blocked),
+    let send = dispatch.clone();
+    let id = row.id.clone();
+    picker::entry(
+        picker::Choice {
+            index,
+            radio_id: format!("preset-radio-{}", row.id.0),
+            name: row.name.clone(),
+            description: row.description.clone(),
+            active: row.active,
+            blocked,
+            first,
+            text_size: design::t_body_lg(cx),
+            name_width: picker::name_column(
+                width,
+                px(width * 0.30).max(design::font_w_px(cx, 110.)),
+                cx,
             ),
-        )
-        .child(
+            actions_below: below,
+        },
+        move |window, cx| send(Action::Select(id.clone()), window, cx),
+        cx,
+    )
+    .when(reset || row.own, |el| {
+        el.child(
             h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .whitespace_normal()
-                .when(stacked, |el| el.flex_col())
-                .when(!stacked, |el| el.gap(design::ui_px(cx, 10.)))
-                .child(
-                    div()
-                        .debug_selector(move || format!("preset-name-{index}"))
-                        .when(stacked, |el| el.w_full())
-                        .when(!stacked, |el| {
-                            el.flex_none()
-                                .w(px(width * 0.30))
-                                .min_w(design::font_w_px(cx, 110.))
-                        })
-                        .when(row.active, |el| el.text_color(rgb(p.accent)))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(row.name.clone()),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("preset-description-{index}"))
-                        .when(stacked, |el| el.w_full())
-                        .when(!stacked, |el| el.flex_1())
-                        .min_w_0()
-                        .text_color(rgb(p.text_muted))
-                        .child(row.description.clone()),
-                ),
-        );
-    h_flex()
-        .w_full()
-        .flex_none()
-        .items_start()
-        .when(below, |el| el.flex_col())
-        .gap(design::ui_px(cx, 10.))
-        .debug_selector(move || format!("preset-row-{index}"))
-        .px(design::ui_px(cx, 10.))
-        .py(design::ui_px(cx, 8.))
-        .when(!first, |el| el.border_t_1().border_color(rgb(p.border)))
-        .when(row.active, |el| el.bg(rgba_from(p.accent, 0.12)))
-        .when(!blocked && !row.active, |el| {
-            el.hover(|s| s.bg(rgba_from(p.accent, 0.08)))
-        })
-        .child(select)
-        .when(reset || row.own, |el| {
-            el.child(
-                h_flex()
-                    .flex_none()
-                    .when(below, |el| el.w_full().justify_end().flex_wrap())
-                    .gap(design::ui_px(cx, 8.))
-                    .when(reset, |el| {
-                        el.child(
-                            div()
-                                .text_size(design::t_body(cx))
-                                .text_color(rgb(p.text_muted))
-                                .child(t!("presets.edited").to_string()),
-                        )
-                        .child(button(
-                            "preset-reset",
-                            t!("presets.reset").to_string(),
-                            Action::Reset(row.id.clone()),
-                            dispatch,
-                            blocked,
-                        ))
-                    })
-                    .when(row.own, |el| {
-                        let delete = dispatch.clone();
-                        let id = row.id.clone();
-                        el.child(
-                            MoonButton::new(("preset-delete", index))
-                                .disabled(blocked)
-                                .icon("icons/delete.svg")
-                                .ghost()
-                                .xsmall()
-                                .tooltip(t!("presets.delete").to_string())
-                                .on_click(move |_, window, cx| {
-                                    delete(Action::Delete(id.clone()), window, cx)
-                                })
-                                .render(),
-                        )
-                    }),
-            )
-        })
+                .flex_none()
+                .when(below, |el| el.w_full().justify_end().flex_wrap())
+                .gap(design::ui_px(cx, 8.))
+                .when(reset, |el| {
+                    el.child(
+                        div()
+                            .text_size(design::t_body(cx))
+                            .text_color(rgb(p.text_muted))
+                            .child(t!("presets.edited").to_string()),
+                    )
+                    .child(button(
+                        "preset-reset",
+                        t!("presets.reset").to_string(),
+                        Action::Reset(row.id.clone()),
+                        dispatch,
+                        blocked,
+                    ))
+                })
+                .when(row.own, |el| {
+                    let delete = dispatch.clone();
+                    let id = row.id.clone();
+                    el.child(
+                        MoonButton::new(("preset-delete", index))
+                            .disabled(blocked)
+                            .icon("icons/delete.svg")
+                            .ghost()
+                            .xsmall()
+                            .tooltip(t!("presets.delete").to_string())
+                            .on_click(move |_, window, cx| {
+                                delete(Action::Delete(id.clone()), window, cx)
+                            })
+                            .render(),
+                    )
+                }),
+        )
+    })
 }
 
 /// A standing refusal belongs above the groups, as do file and persistence errors.
@@ -286,13 +231,7 @@ pub(in crate::shell::lite_popup) fn catalogue(
                     .child(title),
             )
             .child(
-                v_flex()
-                    .flex_none()
-                    .w_full()
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .rounded(design::ui_px(cx, 6.))
-                    .overflow_hidden()
+                picker::group(p, cx)
                     .id(id)
                     .when(own, |el| {
                         el.debug_selector(|| "preset-personal-list".into())

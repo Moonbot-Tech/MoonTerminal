@@ -179,7 +179,13 @@ pub fn header(
     let selectors = design::chrome_section(cx)
         .child(lite.mark(
             LiteControl::WorkspaceMode,
-            workspace_mode_selector(group, &backend, shell.clone(), workspace_mode_open, p, cx),
+            workspace_mode_selector(
+                group,
+                &backend,
+                shell.clone(),
+                workspace_mode_open.then_some(chrome_width),
+                cx,
+            ),
             cx,
         ))
         .child(lite.mark_target(
@@ -654,44 +660,79 @@ pub(super) fn workspace_pill(id: &'static str, label: String, p: MoonPalette, cx
         )
 }
 
-/// Build the persisted workspace-mode control as a compact two-item picker.
-///
-/// AUTO and MANUAL are two full modes rather than the two positions of one switch, so the header
-/// NAMES the current mode and lists both instead of showing a single labeled toggle: a toggle
-/// leaves the mode it is not showing unnamed, which is exactly the fact a user picking between two
-/// workspaces needs. Only the naming moved — `WorkspaceMode` and everything persisted under it are
-/// unchanged, and selection still writes through the same `Backend::set_workspace_mode` authority.
-///
-/// Built on the same `MoonSelectorPill` + controlled `MoonPopover` pair as [`core_selector`], with
-/// its open state on `Shell`, rather than on `MoonDropdown`: on macOS the dropdown in this header
-/// did nothing when used while the core selector beside it worked, so the mode control runs
-/// through the one popup path this header has proven on every platform. Each label takes
-/// its natural width so both pickers have the same padding and caret gap.
-///
-/// Args:
-///     group: Group whose preset is selected.
-///     backend: Shared persisted workspace authority.
-///     shell: Shell that owns the picker's open state.
-///     open: Whether the picker menu is currently open.
-///     p: Active palette for the trigger label.
-///     cx: Application context used to read the controlled mode.
-///
-/// Returns:
-///     The header mode picker; a pick publishes through `WorkspaceRevision` and closes the menu.
+/// Keep the group and the backend authority paired for the lifetime of the picker.
 fn workspace_mode_selector(
     group: &str,
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
-    open: bool,
-    p: MoonPalette,
+    open_viewport: Option<f32>,
     cx: &App,
 ) -> AnyElement {
     let mode = backend.read(cx).workspace_mode(group);
+    let backend = backend.clone();
+    let group = group.to_owned();
+    workspace_mode_picker(
+        mode,
+        open_viewport,
+        move |open, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.set_header_workspace_mode_open(open, cx)
+            })
+        },
+        move |mode, cx| {
+            backend.update(cx, |backend, backend_cx| {
+                backend.set_workspace_mode(&group, mode, backend_cx);
+            });
+        },
+        cx,
+    )
+}
+
+/// Fit both columns independently. A long translation may need one or two steps
+/// below the preset size to stay on one line. Narrow windows wrap at that size.
+fn mode_columns(rows: [(&str, &str); 2], cx: &App) -> (f32, f32, Pixels) {
+    use crate::shell::lite_popup::picker;
+    let limit = picker::content_limit(f32::INFINITY, cx);
+    let measure = |step: f32| {
+        let width = |text, weight: FontWeight| {
+            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT + step, weight.0, false).ceil()
+        };
+        let mut names = 0_f32;
+        let mut descriptions = 0_f32;
+        for (name, description) in rows {
+            names = names.max(width(name, FontWeight::SEMIBOLD));
+            descriptions = descriptions.max(width(description, FontWeight::NORMAL));
+        }
+        (
+            names,
+            picker::measured_width(names, descriptions, cx),
+            design::t_body_step_px(cx, step),
+        )
+    };
+    for step in [design::BODY_LG_STEP, 0.] {
+        let columns = measure(step);
+        if columns.1 < limit {
+            return columns;
+        }
+    }
+    measure(-1.)
+}
+
+/// Keep the controlled host mounted on close so MoonUI can restore the previous focus.
+/// Only the open picker needs to translate and lay out its descriptions.
+fn workspace_mode_picker(
+    mode: WorkspaceMode,
+    open_viewport: Option<f32>,
+    set_open: impl Fn(bool, &mut App) + Clone + 'static,
+    select: impl Fn(WorkspaceMode, &mut App) + Clone + 'static,
+    cx: &App,
+) -> AnyElement {
+    use crate::shell::lite_popup::picker;
+
+    let p = MoonPalette::active(cx);
     let auto = mode == WorkspaceMode::AutoTrading;
     let auto_label = t!("workspace.mode.auto").to_string();
     let manual_label = t!("workspace.mode.classic").to_string();
-    let menu_auto_label = t!("workspace.mode.auto_item").to_string();
-    let menu_manual_label = t!("workspace.mode.classic_item").to_string();
     let (label, tooltip) = if auto {
         (
             auto_label.clone(),
@@ -703,59 +744,79 @@ fn workspace_mode_selector(
             t!("workspace.mode.classic_tip").to_string(),
         )
     };
-    let backend = backend.clone();
-    let group = group.to_string();
-    let item_shell = shell.clone();
-    let items = crate::panels::radio_items(
-        [
+    let pill = workspace_pill("header-workspace-mode-pill", label, p, cx);
+    let toggle = set_open.clone();
+    let mut popup = MoonPopover::new("header-workspace-mode")
+        .placement(MoonPopoverPlacement::BottomStart)
+        .chrome(moon_ui::MoonPopoverChrome::Picker)
+        .fit_content()
+        .open(open_viewport.is_some())
+        .on_open_change(move |open, _, cx| toggle(open, cx))
+        .trigger(pill);
+    if let Some(viewport) = open_viewport {
+        let rows = [
             (
                 WorkspaceMode::AutoTrading,
-                "header-workspace-mode-auto".into(),
-                menu_auto_label.into(),
+                "header-workspace-mode-auto",
+                auto_label,
+                t!("workspace.mode.auto_description").to_string(),
             ),
             (
                 WorkspaceMode::Classic,
-                "header-workspace-mode-manual".into(),
-                menu_manual_label.into(),
+                "header-workspace-mode-manual",
+                manual_label,
+                t!("workspace.mode.classic_description").to_string(),
             ),
-        ],
-        mode,
-        crate::panels::RadioMark::Check,
-        move |app, mode| {
-            backend.update(app, |backend, backend_cx| {
-                backend.set_workspace_mode(&group, mode, backend_cx);
-            });
-            item_shell.update(app, |shell, cx| {
-                shell.set_header_workspace_mode_open(false, cx);
-            });
-        },
-    );
-
-    let pill = workspace_pill("header-workspace-mode-pill", label, p, cx);
-
+        ];
+        let (name_width, natural, text_size) = mode_columns(
+            rows.each_ref()
+                .map(|(_, _, name, description)| (name.as_str(), description.as_str())),
+            cx,
+        );
+        let available = picker::content_limit(viewport, cx);
+        let width = natural.min(available);
+        let mut group = picker::group(p, cx);
+        for (index, (choice, id, name, description)) in rows.into_iter().enumerate() {
+            let switch = select.clone();
+            let close = set_open.clone();
+            group = group.child(picker::entry(
+                picker::Choice {
+                    index,
+                    radio_id: id.into(),
+                    name,
+                    description,
+                    active: mode == choice,
+                    blocked: false,
+                    first: index == 0,
+                    text_size,
+                    name_width: picker::name_column(available, px(name_width), cx),
+                    actions_below: false,
+                },
+                move |_, cx| {
+                    switch(choice, cx);
+                    close(false, cx);
+                },
+                cx,
+            ));
+        }
+        popup = popup.content(
+            picker::body(cx)
+                .font_family(design::ui_font())
+                .w(px(width))
+                .child(picker::heading(
+                    t!("workspace.mode.title").to_string(),
+                    "header-workspace-mode-close",
+                    move |_, _, cx| set_open(false, cx),
+                    p,
+                    cx,
+                ))
+                .child(group),
+        );
+    }
     div()
         .id("header-workspace-mode-tip")
         .tooltip(crate::panels::common::text_tooltip(tooltip))
-        .child(
-            MoonPopover::new("header-workspace-mode")
-                .placement(MoonPopoverPlacement::BottomStart)
-                .fit_content()
-                .open(open)
-                .on_open_change(move |open, _, cx| {
-                    shell.update(cx, |shell, cx| {
-                        shell.set_header_workspace_mode_open(open, cx);
-                    });
-                })
-                .trigger(pill)
-                .content(
-                    MoonPopupMenu::new("header-workspace-mode-menu")
-                        .fit_width(150.0, 560.0)
-                        .size(MoonSize::Xs)
-                        .mono(true)
-                        .items(items)
-                        .render(),
-                ),
-        )
+        .child(popup)
         .into_any_element()
 }
 
