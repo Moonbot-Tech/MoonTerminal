@@ -750,6 +750,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_chart_core_balance",
     "mini_chart_detect_left",
     "mini_trade_tap_book",
+    "mini_trade_price_moved",
     "mini_trade_no_short_spot",
     "mini_trade_at_market",
     "mini_trade_above",

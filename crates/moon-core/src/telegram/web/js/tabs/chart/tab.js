@@ -217,9 +217,10 @@ export function paintChart() {
             },
             onTradeTap: onTradeTap,
             onLineMove: onLineMove,
-            onTradeMiss: function () {
+            /** A missed book and an unpainted quote need different retry instructions. */
+            onTradeMiss: function (reason) {
                 haptic("error");
-                tradeSay(tr("mini_trade_tap_book"), "warn");
+                tradeSay(reason === "moved" ? tr("mini_trade_price_moved") : tr("mini_trade_tap_book"), "warn");
             },
             // Spot: the book itself buys (sensor mode, a market ready to trade).
             bookTap: function () {

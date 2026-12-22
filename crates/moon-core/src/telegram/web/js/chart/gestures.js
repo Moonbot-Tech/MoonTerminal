@@ -6,6 +6,7 @@
 
 import { clamp01, finiteNumber } from "../core/format.js";
 import { hapticSelection } from "../core/haptics.js";
+import { pageVisible } from "../core/telegram.js";
 import { CENTER_HOLD_MS, CHART_DOUBLE_TAP_MS, CHART_DOUBLE_TAP_PX, CHART_DRAG_START_PX, CHART_HOLD_MS, LIVE_BREAK_HYSTERESIS_PX, LIVE_BREAK_SPEED, LIVE_BREAK_WINDOW_MS, PINCH_MIN_PX, SCALE_DRAG_PX, SCALE_MAX_PCT, SCALE_MIN_PCT, TWO_TAP_MS, WHEEL_DELTA_PER_NOTCH, WHEEL_LINES_PER_NOTCH, WHEEL_MAX_NOTCHES, WHEEL_PAN_PX_PER_NOTCH, WHEEL_PINCH_PX_PER_2X, WHEEL_PX_PER_2X } from "./constants.js";
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
@@ -74,14 +75,32 @@ export const gesturesMethods = {
             self.preview = null;
             self.draw();
         }
-        // Long (Buy on spot) or Short at the cursor, when it stands on the book (cursor mode).
-        function tradeAtCursor(kind) {
+        /** Check the drawn decimal before recording a first click or dropping a held preview. */
+        function painted(pick) {
+            var tag = self.priceTag;
+            if (pick && tag && tag.visible && tag.text === pick.text && tag.side === pick.side &&
+                pageVisible() && cv.getClientRects().length) return true;
+            lastTap = bookTap = null;
+            if (self.opts.onTradeMiss) self.opts.onTradeMiss("moved");
+            return false;
+        }
+        /** A mouse Long may need two accepted left presses. Touch already counted its taps. */
+        function tradeAtCursor(kind, mouse) {
             var c = self.cursor;
             if (!c || !self.orderZone(c.x, c.y) || !self.opts.cursorSide) return false;
+            var previous = lastTap;
+            lastTap = null;
             var side = self.opts.cursorSide(kind);
             // The tag owns the exact decimal string, including a snapped book quote.
             var pick = c.pick;
-            if (!side || !pick) return true;
+            if (!side || !painted(pick)) return true;
+            if (mouse && kind === "long" && !(self.opts.spotSingle && self.opts.spotSingle())) {
+                if (!previous || !previous.mouse || Date.now() - previous.at > CHART_DOUBLE_TAP_MS ||
+                    Math.abs(c.y - previous.y) > CHART_DOUBLE_TAP_PX) {
+                    lastTap = { at: Date.now(), y: c.y, mouse: true };
+                    return true;
+                }
+            }
             if (self.opts.onTradeTap) self.opts.onTradeTap(pick.price, side, pick.text);
             return true;
         }
@@ -126,11 +145,9 @@ export const gesturesMethods = {
                     self.draw();
                 }
                 if (self.orderZone(at.x, at.y)) {
-                    var twice = lastTap && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(at.y - lastTap.y) <= CHART_DOUBLE_TAP_PX;
-                    lastTap = twice ? null : { at: Date.now(), x: at.x, y: at.y };
-                    if (!match || !self.cursorTag || !self.cursorTag.visible) return;
-                    if (e.button === 2) tradeAtCursor("short");
-                    else if (twice || (self.opts.spotSingle && self.opts.spotSingle())) tradeAtCursor("long");
+                    if (!match) painted(null);
+                    else if (e.button === 2) tradeAtCursor("short", true);
+                    else if (e.button === 0) tradeAtCursor("long", true);
                     return;
                 }
             }
@@ -336,9 +353,10 @@ export const gesturesMethods = {
                 var picked = tradeTap;
                 var shown = self.preview;
                 tradeTap = null;
-                dropPreview();
                 var p = rel(e);
-                if (!tapped || picked.out || !shown || !shown.visible || !self.orderZone(p.x, p.y)) return;
+                var accepted = tapped && !picked.out && self.orderZone(p.x, p.y) && painted(shown);
+                dropPreview();
+                if (!accepted) return;
                 if (picked.direct && self.opts.spotSingle && !self.opts.spotSingle()) {
                     // A spot order wants a double tap: the first one only remembers the row.
                     if (!(bookTap && Date.now() - bookTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(p.y - bookTap.y) <= CHART_DOUBLE_TAP_PX)) {
@@ -387,7 +405,7 @@ export const gesturesMethods = {
             var box = cv.getBoundingClientRect();
             var x = e.clientX - box.left;
             var y = e.clientY - box.top;
-            if (tap && lastTap && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS
+            if (tap && lastTap && !lastTap.mouse && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS
                 && Math.abs(x - lastTap.x) <= CHART_DOUBLE_TAP_PX && Math.abs(y - lastTap.y) <= CHART_DOUBLE_TAP_PX) {
                 lastTap = null;
                 tap = false;
