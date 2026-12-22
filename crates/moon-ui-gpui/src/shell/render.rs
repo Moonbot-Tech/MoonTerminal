@@ -325,15 +325,32 @@ impl Render for Shell {
                 .read(cx)
                 .chart_pointer_guard
                 .waiting(window.window_handle());
-            window_mouse_hook(move |_e: &MouseMoveEvent, phase, window: &mut Window, cx| {
-                if phase == DispatchPhase::Capture && window.is_window_active() {
-                    backend.update(cx, |b, _| {
-                        if let Some(generation) = pending {
-                            b.chart_pointer_guard
-                                .moved(window.window_handle(), generation);
-                        }
-                        b.note_main_input(&group);
-                    });
+            let dragging = self.dock_dragging.clone();
+            window_mouse_hook(
+                move |event: &MouseMoveEvent, phase, window: &mut Window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        // A move with no button also ends a resize released outside the window.
+                        dragging.set(event.dragging());
+                    }
+                    if phase == DispatchPhase::Capture && window.is_window_active() {
+                        backend.update(cx, |b, _| {
+                            if let Some(generation) = pending {
+                                b.chart_pointer_guard
+                                    .moved(window.window_handle(), generation);
+                            }
+                            b.note_main_input(&group);
+                        });
+                    }
+                },
+            )
+        };
+
+        // Capture runs before the dock's release handler emits its final LayoutChanged.
+        let release_hook = {
+            let dragging = self.dock_dragging.clone();
+            window_mouse_hook(move |_: &MouseUpEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture {
+                    dragging.set(false);
                 }
             })
         };
@@ -470,6 +487,7 @@ impl Render for Shell {
             .children(self.preset_toast(p, cx))
             // The window-level input hooks, installed when these are painted.
             .child(activity_hook)
+            .child(release_hook)
             .child(modifier_hook)
     }
 }

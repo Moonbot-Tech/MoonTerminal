@@ -83,6 +83,8 @@ pub(crate) struct Shell {
     workspace_scroll: gpui::ScrollHandle,
     /// Last measured dock host, excluding the rail and chrome.
     dock_extent: Rc<std::cell::Cell<Size<Pixels>>>,
+    /// MoonUI emits the final layout again when the drag ends.
+    dock_dragging: Rc<std::cell::Cell<bool>>,
     /// Full local Classic layout retained while Auto applies the shared name-only topology.
     classic_dock_layout: Option<DockNamedLayout>,
     /// Exact docked Classic panel identities suspended because Auto intentionally excludes them.

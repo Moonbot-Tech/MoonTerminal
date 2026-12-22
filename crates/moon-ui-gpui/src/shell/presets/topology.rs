@@ -146,7 +146,7 @@ pub(in crate::shell) fn snapshot(
     }
     scale(&mut tree, extent, true);
     if let Some(fit) = fit {
-        fit.restore_fractions(&mut tree.center, &dump.center);
+        fit.restore_fractions(&mut tree, dump);
     }
     tree
 }
@@ -162,8 +162,17 @@ fn inherit_options(live: &mut Node, saved: &Node) {
         fixed_px: Some(width),
     } = saved
         && let [(Node::Tabs { panels, .. }, _)] = children.as_slice()
-        && matches!(live, Node::Tabs { panels: names, .. } if names == panels)
+        && match live {
+            Node::Tabs { panels: names, .. } => names == panels,
+            Node::Panel { name, .. } => matches!(panels.as_slice(), [only] if only == name),
+            _ => false,
+        }
     {
+        // A single tab also lost its strip. Recover the portable shape so
+        // comparing with the equally pruned preset cannot mark it edited.
+        if matches!(live, Node::Panel { .. }) {
+            *live = children[0].0.clone();
+        }
         *live = Node::Split {
             axis: *axis,
             children: vec![(std::mem::replace(live, Node::Empty), None)],
@@ -202,17 +211,12 @@ fn inherit_options(live: &mut Node, saved: &Node) {
             *fixed_px = *saved_size;
             for ((child, size), (slot, _)) in children.iter_mut().zip(slots) {
                 inherit_options(child, slot);
-                if let Node::Panel {
-                    fixed_px: Some(height),
-                    ..
-                }
-                | Node::Split {
-                    fixed_px: Some(height),
-                    ..
-                } = child
+                if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = child
+                    && fixed_px.is_some()
                     && let Some(live) = size
                 {
-                    *height = *live;
+                    // Above the format limit keep the dragged basis as a fraction.
+                    *fixed_px = (*live <= Node::MAX_FIXED_PX).then_some(*live);
                 }
             }
         }
