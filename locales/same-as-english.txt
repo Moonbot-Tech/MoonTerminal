@@ -313,6 +313,7 @@ telegram.host.chats_n_one: es pt
 telegram.layout.col.volume: pt
 telegram.layout.field.coin: tr vi
 telegram.layout.total: es pt
+telegram.mini_age_mins: es pt
 telegram.mini_chart_level_stop: es tr pt
 telegram.mini_chart_level_take: es tr pt
 telegram.mini_chart_range_300: es pt zh
@@ -326,6 +327,10 @@ telegram.mini_chart_mode_cursor: es pt
 telegram.mini_coin_ping: es tr pt vi
 telegram.mini_picker_exchange: es
 telegram.mini_settings_chart_grid_normal: es tr pt
+telegram.mini_settings_chart_span_10: es pt
+telegram.mini_settings_chart_span_15: es pt
+telegram.mini_settings_chart_span_2: es pt
+telegram.mini_settings_chart_span_5: es pt
 telegram.mini_settings_minutes: es pt
 telegram.mini_cores_total: es pt
 telegram.mini_cpu: es tr pt vi zh
@@ -658,6 +663,8 @@ strat.move_down_chord: ru es uk tr pt vi zh
 strat.move_up_chord: ru es uk tr pt vi zh
 telegram.button_miniapp: ru es uk tr pt vi zh
 telegram.mini_coin_pnl: ru es uk tr pt vi zh
+telegram.mini_chart_tip: ru es uk tr pt vi zh
+telegram.mini_cmd_late: ru es uk tr pt vi
 telegram.mini_panic_sell: ru es uk tr pt vi zh
 telegram.mini_title: ru es uk tr pt vi zh
 telegram.notify_core_named: ru es uk tr pt vi zh
