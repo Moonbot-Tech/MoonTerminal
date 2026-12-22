@@ -3247,6 +3247,53 @@ fn closedate_desc_source_limit_uses_the_total_replica_key() {
     );
 }
 
+/// `report_read/passes.rs:run_row_pass` must order equal legacy rows by `(core_uid, db_id)` in the
+/// sort's own direction. Dropping `db_id` from that tie-break, or fixing its direction, lets the
+/// source-local LIMIT keep a different set of trades that closed in the same second.
+#[test]
+fn legacy_ties_follow_the_core_and_db_id_in_both_directions() {
+    let conn = Connection::open_in_memory().expect("open legacy tie fixture");
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (
+             core_uid INTEGER NOT NULL, core_name TEXT NOT NULL, newrecid INTEGER NOT NULL,
+             coin TEXT, closedate INTEGER, PRIMARY KEY (core_uid, newrecid)
+         );
+         CREATE TABLE closed_sell_reports (
+             core_uid INTEGER NOT NULL, db_id INTEGER NOT NULL, coin TEXT, closedate INTEGER
+         );
+         INSERT INTO closed_sell_reports (core_uid, db_id, coin, closedate) VALUES
+             (2, 11, 'C2-11', 1000), (1, 30, 'C1-30', 1000), (2, 40, 'C2-40', 1000),
+             (1, 10, 'C1-10', 1000), (2, 21, 'C2-21', 1000), (1, 20, 'C1-20', 1000);",
+    )
+    .expect("seed legacy tie fixture");
+    super::super::test_support::rep_init(&conn);
+
+    for (descending, expected) in [
+        (false, ["C1-10", "C1-20", "C1-30", "C2-11"]),
+        (true, ["C2-40", "C2-21", "C2-11", "C1-30"]),
+    ] {
+        let table = query_reports(
+            &conn,
+            &ReportFilter {
+                rows: RowScope::Closed,
+                ..ReportFilter::default()
+            },
+            "closedate",
+            descending,
+            4,
+        )
+        .expect("read tied legacy report");
+        let coins: Vec<Option<String>> = (0..table.rows.len())
+            .map(|row| text(&table, row, "coin"))
+            .collect();
+        assert_eq!(
+            coins,
+            expected.map(|coin| Some(coin.to_string())),
+            "descending={descending}"
+        );
+    }
+}
+
 /// `db/report_read/chart.rs:query_chart_trade_history` -- making the optional millisecond columns
 /// required, coalescing an absent close value to zero, or shifting their projection positions
 /// would either blank legacy chart history or draw a still-open row with a 1970 exit arrow.
