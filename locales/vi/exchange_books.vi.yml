@@ -1,6 +1,7 @@
 _version: 1
 
 exchange_books.ladder: "Bậc giá"
+exchange_books.price_moved: "Giá đã thay đổi — nhấp lại"
 exchange_books.depth: "Độ sâu"
 
 exchange_books.spot: "giao ngay"

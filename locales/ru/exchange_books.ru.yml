@@ -1,6 +1,7 @@
 _version: 1
 
 exchange_books.ladder: "Лесенка"
+exchange_books.price_moved: "Цена сдвинулась — нажми ещё раз"
 exchange_books.depth: "Глубина"
 
 exchange_books.spot: "спот"

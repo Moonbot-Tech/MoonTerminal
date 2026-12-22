@@ -209,6 +209,15 @@ fn aligned_press_is_invalid_after_a_pan() {
     assert_eq!(&unchanged, before.as_ref());
     assert!(press.price(Some(&after), false).is_none());
     assert!(press.price(Some(&after), true).is_none());
+    for short in [false, true] {
+        assert!(
+            press
+                .submit_market(Some(&after), "GROUP_A", short, |_, _, _| {
+                    panic!("a market gesture bypassed the changed axis");
+                })
+                .is_none()
+        );
+    }
 
     // A repaint can move a row by less than half a tick. The second press still
     // addresses the same cell, but only its new axis may authorize the order.

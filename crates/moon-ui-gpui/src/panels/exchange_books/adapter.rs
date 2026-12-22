@@ -535,7 +535,8 @@ impl Grid {
         let Some(band) = self.band else { return true };
         let center = band.y(ticks as f64 * self.tick);
         let half = (self.unit() * f64::from(band.axis.price_to_px)) as f32 / (2. * band.scale);
-        center >= half && center + half <= (band.axis.bottom - band.axis.top) / band.scale
+        let bottom = (band.axis.bottom - band.axis.top) / band.scale + band.bottom.min(0.);
+        center >= half + (-band.top).max(0.) && center + half <= bottom
     }
 
     /// Keep a full window even for instruments only a few ticks above zero.
@@ -631,7 +632,7 @@ fn chart_grid<'a>(
         }
         let (lo, hi) = range.get_or_insert((mid, mid));
         let span = hi.max(mid) - lo.min(mid);
-        if tick.is_some_and(|tick| span <= 2.0 * (half_rows - 1) as f64 * tick) {
+        if tick.is_some_and(|tick| span <= 2.0 * (half_rows - 1).max(0) as f64 * tick) {
             *lo = lo.min(mid);
             *hi = hi.max(mid);
         }
@@ -644,7 +645,7 @@ fn chart_grid<'a>(
     let mut grid = Grid::resolve(instrument, previous, tick, mid, half_rows)?;
     if let Some((lo, hi)) = range {
         // Keep both outer spreads within the visible rows as the anchor moves.
-        let margin = half_rows - 1;
+        let margin = (half_rows - 1).max(0);
         let min = (hi / grid.tick).round() as i64 - margin;
         let max = ((lo / grid.tick).round() as i64).saturating_add(margin);
         grid.center = grid.center.max(min).min(max);

@@ -1,6 +1,7 @@
 _version: 1
 
 exchange_books.ladder: "阶梯"
+exchange_books.price_moved: "价格已变动，请再次点击"
 exchange_books.depth: "深度"
 
 exchange_books.spot: "现货"

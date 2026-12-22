@@ -1189,20 +1189,31 @@ fn check_wide_price(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
 }
 
+/// Every recognized order uses the live band, including a market gesture after a pan.
+#[test]
+fn exchange_books_reject_changed_axes_before_dispatch() {
+    let press = include_str!("panel.rs")
+        .split_once("fn press(")
+        .expect("handler")
+        .1;
+    let (guard, dispatch) = press
+        .split_once("live.current_target(")
+        .expect("live resolution");
+    assert!(!guard.contains("=> target.band"));
+    assert!(guard.contains("target.band != current_band"));
+    assert!(guard.contains("exchange_books.price_moved"));
+    assert!(dispatch.contains("warn_in_active_window") && dispatch.contains("stop_propagation"));
+}
+
 /// The panel may be destroyed without a dock removal event during a layout replacement.
 #[gpui::test]
 fn exchange_books_release_relinquishes_the_band(cx: &mut TestAppContext) {
     use super::{ExchangeBooksPanel, alignment::Band};
     use gpui::AppContext;
-    let released = Rc::new(Cell::new(false));
-    let observed = released.clone();
+    let insets = cx.new(|_| None::<[f32; 2]>);
     let kind = cx.new(|_| None);
     let panel = cx.new(|cx| {
-        let panel =
-            ExchangeBooksPanel::reader(gpui::WeakEntity::new_invalid(), "A".into(), kind, cx);
-        cx.on_release(move |panel, _| observed.set(panel.band.is_none()))
-            .detach();
-        panel
+        ExchangeBooksPanel::reader(gpui::WeakEntity::new_invalid(), "A".into(), kind, cx)
     });
     let band = Band {
         axis: moon_chart::price_level::PriceRows {
@@ -1213,19 +1224,17 @@ fn exchange_books_release_relinquishes_the_band(cx: &mut TestAppContext) {
         },
         scale: 1.,
         min_row_px: 17.,
-        top: 0.,
-        bottom: 0.,
+        top: -8.,
+        bottom: -5.,
     };
-    panel.update(cx, |panel, _| panel.band = Some(band));
+    panel.update(cx, |panel, cx| {
+        panel.reserve_inset(band, &insets, |insets, gaps, _| *insets = gaps, cx);
+    });
     let retained = panel.clone();
     drop(panel);
-    cx.update(|_| {});
-    assert!(!released.get());
+    assert_eq!(cx.update(|app| *insets.read(app)), Some([8., 5.]));
     cx.update(|_| drop(retained));
-    assert!(
-        released.get(),
-        "the real reader did not relinquish its band"
-    );
+    assert_eq!(cx.update(|app| *insets.read(app)), None);
 }
 
 /// GPUI requests a new frame for every queued callback, even on an idle market.
@@ -1319,14 +1328,18 @@ fn exchange_books_track_chart_pixels_and_clicks() {
             draw(visual);
             let plot = bounds(visual, "books-plot-2");
             assert_eq!(plot.top(), px(70.));
-            for id in ["books-row-2-619", "books-row-2-604"] {
-                if let Some(row) = visual.debug_bounds(id) {
-                    assert!(
-                        row.bottom() <= plot.bottom(),
-                        "{row:?} extends below {plot:?}"
-                    );
-                }
-            }
+            // The first complete bucket above the edge is 620 at native pitch and
+            // 608 on the four-tick grid. Keep the whole bucket and exclude its clipped neighbor.
+            let (whole, clipped) = if zoom == 33. {
+                ("books-row-2-620", "books-row-2-619")
+            } else {
+                ("books-row-2-608", "books-row-2-604")
+            };
+            let row = bounds(visual, whole);
+            assert!(
+                row.bottom() <= plot.bottom() && plot.bottom() - row.bottom() < row.size.height
+            );
+            assert!(visual.debug_bounds(clipped).is_none());
             assert_eq!(plot.bottom(), px(530.));
             let y = axis.row(636., 0.) / 1.5;
             {
@@ -1358,6 +1371,56 @@ fn exchange_books_track_chart_pixels_and_clicks() {
         check_scaled_depth(&mut cx);
         cx.quit();
     });
+}
+
+/// A book that ends before its chart must also reject the next clipped tick.
+#[test]
+fn exchange_books_short_band_has_a_whole_last_row() {
+    let band = super::alignment::Band {
+        axis: moon_chart::price_level::PriceRows {
+            top: 0.,
+            bottom: 400.,
+            view_price0: 620.,
+            price_to_px: 20.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: -16.,
+    };
+    let books = BooksViewModel::aligned_fixture(band);
+    let grid = books.grid.expect("grid");
+    let last = books.columns[0]
+        .rows
+        .iter()
+        .filter(|r| grid.full_row(r.price_ticks))
+        .map(|r| r.price_ticks)
+        .min()
+        .expect("last whole row");
+    assert_eq!(last, 622);
+    assert!((364. ..=384.).contains(&(band.y(last as f64) + 10.)));
+}
+
+/// A detached book with a 100px body fits five complete rows at the default pitch.
+#[gpui::test]
+fn exchange_books_detached_ladder_fits_whole_rows(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let half = cx.update(|app| view::half_rows_for_height(px(144.), app));
+    let probe = Probe::with_books(BooksViewModel::routed_fixture(half));
+    let window = cx.open_window(size(px(420.), px(164.)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let plot = bounds(visual, "books-plot-2");
+    let last = bounds(visual, "books-row-2-628");
+    assert!(last.bottom() <= plot.bottom() && plot.bottom() - last.bottom() < px(17.));
+    assert!(visual.debug_bounds("books-row-2-627").is_none());
 }
 
 /// A tall dock should show depth on both sides all the way from header to scrollbar.
@@ -1404,7 +1467,7 @@ fn check_routed_book() {
     draw(visual);
     let half_rows = visual.update(|_, cx| view::half_rows(&scroll, cx));
     let resized = BooksViewModel::routed_fixture(half_rows);
-    assert_eq!(resized.grid.expect("short ladder").rows(), 625..=635);
+    assert_eq!(resized.grid.expect("short ladder").rows(), 626..=634);
     visual.update(|window, _| window.remove_window());
     cx.quit();
 }
