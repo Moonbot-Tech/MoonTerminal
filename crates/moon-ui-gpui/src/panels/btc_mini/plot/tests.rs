@@ -32,5 +32,8 @@ fn only_visible_ticks_set_the_range() {
         assert!(axis.y(101.) - axis.y(103.) > 0.5);
         assert!(axis.y(103.) > 0. && axis.y(101.) < 1.);
         assert_eq!((axis.y(3.), axis.y(500.)), (1., 0.));
+        assert_eq!(axis.edge(103.1), Some(0.));
+        assert_eq!(axis.edge(100.9), Some(1.));
+        assert_eq!(axis.edge(102.), None);
     }
 }
