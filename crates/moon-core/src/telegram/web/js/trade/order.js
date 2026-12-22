@@ -96,9 +96,9 @@ function outcome(context, line, tone, refusal) {
         if (chartReceiptsActive()) return tradeSay(context.label + " · " + line, tone, context);
         return tradeSay(line, tone, { ...context, kind: "trade" });
     }
-    // Outside Chart the standalone message must not quote a cached market minimum.
-    var standalone = refusal === "below_minimum" ? tr("mini_cmd_below_minimum") : null;
-    return tradeSay(line, tone, { ...context, standalone });
+    // The stack names the original target but must not quote a cached market minimum.
+    var stackText = refusal === "below_minimum" ? tr("mini_cmd_below_minimum") : null;
+    return tradeSay(line, tone, { ...context, stackText });
 }
 
 /**

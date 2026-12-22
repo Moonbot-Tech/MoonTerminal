@@ -237,6 +237,10 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
                 emit("fullscreenChanged");
             },
             fail(error) { emit("fullscreenFailed", { error }); },
+            active(value) {
+                window.Telegram.WebApp.isActive = value;
+                emit(value ? "activated" : "deactivated");
+            },
             theme(value) {
                 window.Telegram.WebApp.colorScheme = value;
                 emit("themeChanged");
@@ -3634,7 +3638,8 @@ async function shellWrites(p, t) {
         await shellShot(p, "write-" + kind);
         const line = await p.innerText("#cmd-status");
         const required = [panic ? t.mini_panic_sell : "Cancel Buy", "XALPHAUSDT", "BinF1", panic ? t.mini_cmd_unknown : t.mini_cmd_sent];
-        if (order ? line !== t.mini_cmd_below_minimum : required.some(word => !line.includes(word))) issues.push(kind + " -> " + line);
+        const words = order ? ["Long", "XALPHAUSDT", "BinF1", t.mini_cmd_below_minimum] : required;
+        if (words.some(word => !line.includes(word)) || (order && line.includes("$"))) issues.push(kind + " -> " + line);
         if (!order) await p.keyboard.press("Escape");
         if (!panic) await nav(p, "chart");
     }
@@ -4247,6 +4252,76 @@ async function listStates(p, t) {
 }
 
 const SCREENS = [
+    { name: "phone-minimum", api: () => ({ ...receiptApi(), "/api/chart/order": () => ({ status: 504, body: {} }),
+        "/api/chart/intent": { state: "done", result: { ok: false, error: "refused", refusal: "below_minimum" } } }),
+    run: async (p, t) => {
+        await openChartTab(p);
+        await p.evaluate(async () => {
+            const { sendChartWrite } = await import("/v/preview/js/trade/order.js");
+            sendChartWrite("/api/chart/order", { core: 2001, market: "XALPHAUSDT", side: "long", price: "0.07", usd: 1 });
+        });
+        await p.waitForSelector("[data-trade-checking]");
+        await p.click(".market-tab.on .market-tab-close");
+        await p.waitForSelector("#cmd-status .neg");
+        const line = await p.innerText("#cmd-status");
+        if (!["XALPHA/USDT", "BinF1", "Long", t.mini_cmd_below_minimum].every(s => line.includes(s)) || line.includes("$"))
+            throw new Error("unnamed or stale minimum: " + line);
+    } },
+    { name: "phone-minimized", api: receiptApi, clock: true, run: async p => {
+        await openChartTab(p);
+        const pending = interceptIntent(p);
+        await p.click('[data-trade="join"]');
+        const check = await pending;
+        await p.evaluate(() => window.previewScreen.active(false));
+        await check.fulfill({ json: { state: "done", result: { ok: true } } });
+        await p.waitForFunction(async () => !(await import("/v/preview/js/trade/order.js")).writeLocked(2001, "XALPHAUSDT"));
+        await settle(p);
+        await p.clock.fastForward(5000);
+        await p.evaluate(() => window.previewScreen.active(true));
+        await settle(p);
+        const receipt = p.locator(".trade-toast.pos:visible");
+        if (!await receipt.isVisible() || !(await receipt.innerText()).includes("XALPHA/USDT")) throw new Error("receipt expired while minimized");
+        await shellShot(p, "reactivated");
+        await p.clock.fastForward(2000);
+        await p.evaluate(() => window.previewScreen.active(false));
+        await p.clock.fastForward(6000);
+        await p.evaluate(() => window.previewScreen.active(true));
+        await settle(p);
+        if (!await receipt.isVisible()) throw new Error("hidden time counted");
+        await p.clock.fastForward(2200);
+        if (await receipt.isVisible()) throw new Error("visible time reset");
+    } },
+    { name: "phone-panic-stack", api: receiptApi, scales: ["large"], viewports: [{ width: 568, height: 320 }], run: async p => {
+        const check = await holdIntentUnderPicker(p);
+        await p.keyboard.press("Escape");
+        await p.evaluate(async () => {
+            const { sendPanic } = await import("/v/preview/js/trade/order.js");
+            const { viewLive } = await import("/v/preview/js/chart/coin-view.js");
+            viewLive.data.chart_core.name = "CORE_B_" + "X".repeat(150);
+            sendPanic({ core: 2002, market: "XBETAUSDT" });
+        });
+        await p.click(".market-tab.on .market-tab-close");
+        await p.click(".market-tab.on .market-tab-close");
+        await p.evaluate(() => {
+            document.documentElement.style.setProperty("--tg-safe-area-inset-top", "64px");
+            document.documentElement.style.setProperty("--tg-safe-area-inset-bottom", "20px");
+        });
+        await p.route("**/api/panic", route => route.fulfill({ status: 504, json: {} }));
+        await check.fulfill({ json: { state: "done", result: { ok: true } } });
+        await p.waitForSelector("#cmd-status .neg");
+        await settle(p);
+        await p.evaluate(() => {
+            const stack = document.querySelector("#cmd-status");
+            const first = stack.querySelector(".pos");
+            const r = first.getBoundingClientRect(), box = stack.getBoundingClientRect();
+            if (!first.textContent.includes("XALPHA/USDT") || !stack.textContent.includes("CORE_B_") ||
+                stack.scrollHeight <= stack.clientHeight || r.top < box.top - 1 || r.bottom > box.bottom + 1)
+                throw new Error("Panic clipped first result: " + JSON.stringify({ r, box, text: stack.textContent }));
+        });
+        await shellShot(p, "before-panic");
+        await p.waitForSelector("#cmd-status .pos", { state: "detached", timeout: 6000 });
+        if (!(await p.innerText("#cmd-status")).includes("CORE_B_")) throw new Error("lost unresolved Panic");
+    } },
     { name: "preference-frames", run: preferenceFrames },
     { name: "lists-states", run: listStates },
     { name: "lists", run: listScreens, api: listReplies },

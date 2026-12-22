@@ -19,9 +19,28 @@ const lines = new Set();
 const followed = new WeakMap();
 let stopScreenExpiry;
 
+/** In landscape the rail can scroll instead of the stack inside it. */
+function scrollPort(list) {
+    return list === stack && getComputedStyle(host).overflowY === "auto" ? host : list;
+}
+
+/** Before a trade receipt's first frame, a later arrival may have scrolled it away. */
+export function revealReceipt(node) {
+    var list = scrollPort(stack);
+    var box = list.getBoundingClientRect();
+    var row = node.getBoundingClientRect();
+    if (!box.height || !row.height) return false;
+    // For a line taller than the port, show its beginning and let the reader scroll.
+    var offset = row.top - box.top;
+    var bottom = offset + Math.min(row.height, box.height) - box.height;
+    if (offset >= -1 && bottom <= 1) return true;
+    list.scrollTop += offset < 0 ? offset : bottom;
+    return false;
+}
+
 /** Follow new results and resize with them until the user scrolls to an older line. */
 function reveal(list, arrived = false) {
-    if (list === stack && getComputedStyle(host).overflowY === "auto") list = host;
+    list = scrollPort(list);
     var last = list === host ? (screen.textContent ? screen : stack.lastElementChild) : list.lastElementChild;
     var overflow = list.scrollHeight > list.clientHeight + 1;
     list.classList.toggle("more-lines", overflow);
