@@ -31,7 +31,7 @@ pub(crate) enum ChartPopup {
     AutoFigures,
     /// The volume indicators: the bottom band and the horizontal volumes' zone.
     Volumes,
-    /// Defaults for the armed drawing tool. Tab strip only — a detached window draws no tool row.
+    /// Defaults for the armed drawing tool.
     FigStyle,
     /// The market-search match list.
     Coin,

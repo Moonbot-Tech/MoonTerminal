@@ -121,8 +121,8 @@ fn launcher_preview(
 ) -> AnyElement {
     let target = launch_target(launcher, ctx.group, None);
     let labeled = match launcher {
-        // The two the row draws icon-only keep that face here too.
-        Launcher::ProfitMonitor | Launcher::Screener => None,
+        // The one the row draws icon-only at every width keeps that face here too.
+        Launcher::ProfitMonitor => None,
         _ => Some(launcher_label_width(cx, &target.label)),
     };
     let target = LaunchTarget {

@@ -1,34 +1,48 @@
-//! Figure-drawing cluster in the tab strip: two buttons.
+//! Figure-drawing cluster of a chart host's header: the tools, and the ⚙ of the one in hand.
 //!
-//! The first PICKS the tool from a list — the ones Moonbot also draws first, in the order of the
-//! core's own chart-object types, then a separator, then the ones only we have. Which group a tool
-//! lands in is read from [`ToolDef::alertable`], the same flag that decides whether it can be armed
-//! as an alert, so a tool moves between the groups by becoming sendable and never by being listed
-//! somewhere by hand. The list opens with "Cursor", which is how drawing mode is left now that
-//! there is no pencil: no tool selected means no drawing.
+//! The tools are a row of buttons, one press each, and the dropdown they were before when the row
+//! has no room for them ([`super::strip_fit`]). Both are built from [`pick_groups`]: "Cursor" and
+//! Sells-to-zone, then the tools Moonbot also draws, in the order of the core's own chart-object
+//! types, then the ones only we have. Which group a tool lands in is read from
+//! [`ToolDef::alertable`](moon_core::figures::ToolDef::alertable), the same flag that decides
+//! whether it can be armed as an alert, so a tool moves between the groups by becoming sendable and
+//! never by being listed somewhere by hand. "Cursor" is how drawing mode is left now that there is
+//! no pencil: no tool selected means no drawing.
 //!
-//! The second opens that tool's SETTINGS — colour, thickness, opacity, line kind, fill and whatever
+//! The ⚙ opens that tool's SETTINGS — colour, thickness, opacity, line kind, fill and whatever
 //! switches the tool itself declares. It is the same panel the right-click on a figure opens
 //! (`crate::figstyle`), aimed at the tool's defaults instead of at one figure, so the two surfaces
 //! cannot drift apart: a control added for a figure appears here by existing.
+//!
+//! What is in hand is one state of the whole terminal ([`FigState`]), so the docked strip and every
+//! detached window show the same tool and any of them changes it.
 
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonMenuItem, MoonMenuSize,
-    MoonTheme, h_flex,
+    MoonButton, MoonButtonSegment, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonMenuItem,
+    MoonMenuSize, MoonPalette, MoonSize, MoonTheme, h_flex,
 };
 
-use moon_core::figures::{FigureTool, ToolDef};
+use moon_core::figures::FigureTool;
+use moon_core::figures::tools::REGISTRY;
 use rust_i18n::t;
 
-use super::ChartTabs;
-use super::common::LayoutPopupHost as _;
+use super::common::LayoutPopupHost;
 use super::popup_slot::ChartPopup;
-use crate::design;
+use crate::{Backend, design};
 
 /// Width of the tool field, in font-scaled units. A fifth narrower than it first shipped: the
 /// longest name it has to hold is two short words, and the field sat half empty.
 const PICKER_W: f32 = 134.0;
+/// Width of the same field showing the mark alone: the glyph, the caret and the button's padding.
+const MARK_W: f32 = 48.0;
+/// Width of one tool button, UI-scaled: the strip's icon buttons are 20 square, and a glyph drawn
+/// as text needs a little more air at its sides than an icon does.
+const TOOL_W: f32 = 22.0;
+/// Gap between the buttons of the cluster, UI-scaled.
+const TOOL_GAP: f32 = 2.0;
+/// Height of the short rule between two groups of tools, UI-scaled.
+const TOOL_RULE_H: f32 = 12.0;
 
 /// MoonUI popup padding on each side (`dropdown/layout.rs` `MENU_PADDING`). UI-scaled.
 const MENU_PAD: f32 = 4.0;
@@ -41,32 +55,178 @@ const MENU_ITEM_GAPS: f32 = 2.0;
 /// Weight MoonUI's own row measurement uses, which is also what a checked row renders at.
 const MENU_LABEL_WEIGHT: f32 = 600.0;
 
-/// Glyph, the two spaces the rows are built with, then the localized name.
-///
-/// Args:
-///     glyph: The tool's menu mark.
-///     name: Localized tool name.
-///
-/// Returns:
-///     The label string a menu row and the width measurement both use.
-fn fig_menu_label(glyph: &str, name: impl std::fmt::Display) -> String {
-    format!("{glyph}  {name}")
+/// How the tools are drawn, widest first; the row they stand in decides
+/// ([`super::strip_fit::StripFold`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FigForm {
+    /// A button per tool.
+    Buttons,
+    /// The dropdown, naming the tool in hand.
+    Picker,
+    /// The dropdown, showing only that tool's mark.
+    Mark,
 }
 
-/// Every figure-tool menu label in the active locale, in row order, separators omitted.
+/// What a click on the chart does, as the terminal holds it.
+///
+/// Also what a chart host remembers to know that its lit button moved: the backend notifies for
+/// every reason there is, and only a change of THIS repaints the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FigState {
+    /// Whether a Ctrl+click draws.
+    draw_mode: bool,
+    /// The selected tool, kept while drawing is off.
+    tool: FigureTool,
+    /// Whether the Sells-to-zone mode is armed.
+    sells_zone: bool,
+}
+
+impl FigState {
+    /// Read the state from its owner.
+    pub(super) fn read(b: &Backend) -> Self {
+        Self {
+            draw_mode: b.fig_draw_mode,
+            tool: b.fig_tool,
+            sells_zone: b.sells_zone_armed(),
+        }
+    }
+
+    /// The entry that is lit.
+    ///
+    /// Nothing is the current tool while drawing is off — that IS what "Cursor" means. The
+    /// Sells-to-zone mode borrows the Zone tool, so while it runs the light belongs to the MODE's
+    /// entry instead: two would give two answers to "what does a click do", and clicking a lit
+    /// Zone would silently end the mode.
+    fn current(self) -> FigPick {
+        match (self.sells_zone, self.draw_mode) {
+            (true, _) => FigPick::SellsZone,
+            (false, true) => FigPick::Tool(self.tool),
+            (false, false) => FigPick::Cursor,
+        }
+    }
+
+    /// The tool whose settings the ⚙ edits, `None` when none is in hand.
+    fn armed_tool(self) -> Option<FigureTool> {
+        match self.current() {
+            FigPick::Tool(tool) => Some(tool),
+            FigPick::Cursor | FigPick::SellsZone => None,
+        }
+    }
+
+    /// The hint on every entry. It is the only place the Ctrl gesture is written down now that the
+    /// pencil's tooltip is gone; while Sells-to-zone runs that gesture means something else.
+    fn hint(self) -> String {
+        if self.sells_zone {
+            t!("chart.fig.sells_zone_tip").to_string()
+        } else {
+            t!("chart.fig.draw_tip").to_string()
+        }
+    }
+
+    /// The hint under the entry's name, where its face shows only a mark.
+    fn tip(self, pick: FigPick) -> String {
+        format!("{}\n{}", pick.name(), self.hint())
+    }
+}
+
+/// One entry of the cluster: a menu row of the dropdown and a button of the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FigPick {
+    /// Leave drawing.
+    Cursor,
+    /// The Sells-to-zone mode.
+    SellsZone,
+    /// A tool of the registry.
+    Tool(FigureTool),
+}
+
+impl FigPick {
+    /// The entry's stable key, the tail of its element id.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Cursor => "cursor",
+            Self::SellsZone => "sells-zone",
+            Self::Tool(tool) => tool.def().key,
+        }
+    }
+
+    /// The entry's mark.
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Cursor => "↖",
+            Self::SellsZone => "✎",
+            Self::Tool(tool) => tool.def().glyph,
+        }
+    }
+
+    /// The entry's localized name.
+    fn name(self) -> String {
+        match self {
+            Self::Cursor => t!("chart.fig.cursor").to_string(),
+            Self::SellsZone => t!("chart.fig.sells_zone").to_string(),
+            Self::Tool(tool) => t!(tool.def().locale_key).to_string(),
+        }
+    }
+
+    /// Glyph, two spaces, name: a menu row and the dropdown's face.
+    fn label(self) -> String {
+        format!("{}  {}", self.glyph(), self.name())
+    }
+
+    /// Take this entry in hand.
+    fn take(self, backend: &Entity<Backend>, app: &mut App) {
+        backend.update(app, |b, bcx| {
+            match self {
+                Self::Cursor => {
+                    // Cursor means "no tool places anything", which an armed Sells-to-zone mode
+                    // would contradict on the next click. Restored first so the tool the mode
+                    // interrupted is the one that comes back when drawing is switched on again.
+                    b.disarm_sells_zone();
+                    b.fig_draw_mode = false;
+                }
+                // The mode itself, so it can be seen and left with the mouse: the hotkey is not
+                // the only way out.
+                Self::SellsZone => b.toggle_sells_zone_arm(),
+                // Picking a tool is also how drawing is entered: choosing one and then being told
+                // to turn something else on would be a step with no purpose.
+                Self::Tool(tool) => b.select_fig_tool(tool),
+            }
+            bcx.notify();
+        });
+    }
+}
+
+/// Every entry, group by group: Cursor and the mode, then the two groups split on `alertable`.
+///
+/// Both tool groups are the registry in its own order, so nothing here names a tool, and a group
+/// that turns out empty is dropped, so no separator stands alone.
+fn pick_groups() -> Vec<Vec<FigPick>> {
+    let tools = |alertable: bool| {
+        REGISTRY
+            .iter()
+            .filter(|def| def.alertable == alertable)
+            .map(|def| FigPick::Tool(def.tool))
+            .collect::<Vec<_>>()
+    };
+    let mut groups = vec![
+        vec![FigPick::Cursor, FigPick::SellsZone],
+        tools(true),
+        tools(false),
+    ];
+    groups.retain(|group| !group.is_empty());
+    groups
+}
+
+/// Every figure-tool menu label in the active locale, separators omitted.
 ///
 /// Returns:
-///     Cursor, Sells-to-zone, then each registry tool. Same strings the rows render.
+///     The same strings the rows render.
 fn fig_tool_menu_labels() -> Vec<String> {
-    let mut labels = Vec::with_capacity(moon_core::figures::tools::REGISTRY.len() + 2);
-    labels.push(fig_menu_label("↖", t!("chart.fig.cursor")));
-    labels.push(fig_menu_label("✎", t!("chart.fig.sells_zone")));
-    labels.extend(
-        moon_core::figures::tools::REGISTRY
-            .iter()
-            .map(|def| fig_menu_label(def.glyph, t!(def.locale_key))),
-    );
-    labels
+    pick_groups()
+        .into_iter()
+        .flatten()
+        .map(FigPick::label)
+        .collect()
 }
 
 /// Design-reference outer width for [`MoonDropdown::menu_width_scaled`].
@@ -134,239 +294,312 @@ fn fig_tool_menu_width(cx: &App) -> f32 {
     fig_tool_menu_design_width((widest + chrome).ceil() + 1.0, design::ui_value(cx, 1.0))
 }
 
-/// The picker's face: what a click on the chart does now.
+/// The dropdown the cluster folds into.
 ///
-/// The Sells-to-zone mode borrows the Zone tool, so the picker must say which of the two is
-/// running: it is the only part of the UI that shows the mode when the pointer is not over a
-/// chart, and the two do very different things with the next pair of Ctrl+clicks.
+/// `MoonDropdown` and not a pill in a popover: a popover always draws its own border and padding
+/// AROUND its content, so a menu inside one reads as two frames, the outer one larger than the
+/// inner. The dropdown is one frame and the product's own menu chrome.
 ///
-/// Args:
-///     sells_zone: Whether the Sells-to-zone mode is armed.
-///     current: The tool a click places, `None` while drawing is off.
-///     tool: The selected tool, whose name the face carries while it is current.
+/// Its label is centred, which is not what this field wants, and that cannot be fixed from here:
+/// the dropdown bakes its caret into the label string and the button centres the whole result.
+/// Logged in `docs-internal/FORK_BUGS.md`; a `trigger_align` on MoonUI's side is the fix.
 ///
-/// Returns:
-///     The trigger label, glyph first.
-fn trigger_label(sells_zone: bool, current: Option<FigureTool>, tool: FigureTool) -> String {
-    let def = tool.def();
-    match (sells_zone, current) {
-        (true, _) => format!("✎  {}", t!("chart.fig.sells_zone")),
-        (false, Some(_)) => format!("{}  {}", def.glyph, t!(def.locale_key)),
-        (false, None) => format!("↖  {}", t!("chart.fig.cursor")),
-    }
-}
-
-/// The drawing-tool pair as the strip draws it, for the Lite popup's preview: the picker at its
-/// current face and the tool ⚙, neither able to open anything.
+/// The face says which entry is lit: with the pointer off the chart it is the only part of the UI
+/// that tells the Sells-to-zone mode from the Zone tool it borrows, and the two do very different
+/// things with the next pair of Ctrl+clicks.
 ///
 /// Args:
-///     backend: Owner of the drawing state.
+///     prefix: The host's element-id prefix.
+///     state: What is in hand.
+///     named: Whether the face carries the entry's name beside its mark.
+///     backend: Its owner, updated by a pick.
 ///     cx: Application context.
-///
-/// Returns:
-///     The picker and the ⚙, side by side.
-pub(super) fn fig_tools_preview(backend: &Entity<crate::Backend>, cx: &App) -> AnyElement {
-    let (draw_mode, tool, sells_zone) = {
-        let b = backend.read(cx);
-        (b.fig_draw_mode, b.fig_tool, b.sells_zone_armed())
+fn dropdown(
+    prefix: &str,
+    state: FigState,
+    named: bool,
+    backend: &Entity<Backend>,
+    cx: &App,
+) -> AnyElement {
+    let current = state.current();
+    let (face, width, tip) = if named {
+        (current.label(), PICKER_W, state.hint())
+    } else {
+        (current.glyph().to_string(), MARK_W, state.tip(current))
     };
-    let current = (draw_mode && !sells_zone).then_some(tool);
-    h_flex()
-        .items_center()
-        .gap(design::ui_px(cx, 2.0))
-        .child(
-            MoonDropdown::new("fig-tool")
-                .label(trigger_label(sells_zone, current, tool))
-                .trigger_caret(true)
-                .trigger_variant(if draw_mode {
-                    MoonButtonVariant::Blue
-                } else {
-                    MoonButtonVariant::Soft
-                })
-                .trigger_size(MoonButtonSize::density(cx))
-                .trigger_width_scaled(PICKER_W),
-        )
-        .child(
-            MoonButton::new("fig-settings")
-                .label("⚙")
-                .variant(MoonButtonVariant::Ghost)
-                .disabled(current.is_none())
-                .render(),
-        )
+    let mut items = Vec::new();
+    for group in pick_groups() {
+        if !items.is_empty() {
+            items.push(MoonMenuItem::separator());
+        }
+        items.extend(group.into_iter().map(|pick| {
+            let backend = backend.clone();
+            MoonMenuItem::with_key(
+                SharedString::new_static(pick.key()),
+                SharedString::from(pick.label()),
+            )
+            .checked(current == pick)
+            .on_click(move |_, _, app| pick.take(&backend, app))
+        }));
+    }
+    let picker = MoonDropdown::new(SharedString::from(format!("{prefix}fig-tool")))
+        .label(face)
+        .trigger_caret(true)
+        .trigger_variant(if state.draw_mode {
+            MoonButtonVariant::Blue
+        } else {
+            MoonButtonVariant::Soft
+        })
+        .trigger_size(MoonButtonSize::density(cx))
+        .trigger_width_scaled(width)
+        .menu_width_scaled(fig_tool_menu_width(cx))
+        .items(items);
+    // `MoonDropdown` carries no tooltip of its own, so the hint hangs on a wrapper.
+    div()
+        .id(SharedString::from(format!("{prefix}fig-tool-tip")))
+        .tooltip(move |_window, cx| {
+            cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
+                .into()
+        })
+        .child(picker)
         .into_any_element()
 }
 
-/// One tool's entry in the picker: its glyph and its name, checked when it is the current one.
-fn tool_item(
-    def: &'static ToolDef,
-    current: Option<FigureTool>,
-    backend: Entity<crate::Backend>,
-) -> MoonMenuItem {
-    let tool = def.tool;
-    MoonMenuItem::with_key(
-        SharedString::new_static(def.key),
-        SharedString::from(fig_menu_label(def.glyph, t!(def.locale_key))),
-    )
-    .checked(current == Some(tool))
-    .on_click(move |_, _, app| {
-        backend.update(app, |b, bcx| {
-            // Picking a tool is also how drawing is entered: choosing one and then being told to
-            // turn something else on would be a step with no purpose.
-            b.select_fig_tool(tool);
-            bcx.notify();
-        });
-    })
-}
-
-impl ChartTabs {
-    /// Render the figure-tool selector and explicitly unscoped tool-default settings surface.
-    pub(super) fn render_fig_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (draw_mode, tool, sells_zone) = {
-            let b = self.backend.read(cx);
-            (b.fig_draw_mode, b.fig_tool, b.sells_zone_armed())
-        };
-        // Nothing is the current tool while drawing is off — that IS what "Cursor" means, and the
-        // trigger has to say so rather than showing a tool that no click would use. The
-        // Sells-to-zone mode borrows the Zone tool, so while it runs the check mark belongs to the
-        // MODE's entry instead: two ticks would give two answers to "what does a click do", and
-        // clicking a ticked Zone would silently end the mode.
-        let current = (draw_mode && !sells_zone).then_some(tool);
-
-        // Cursor first, then the mode, then the two groups split on `alertable`. Both groups are
-        // built from the registry in its own order, so this function names no tool.
-        let backend_off = self.backend.clone();
-        let backend_zone = self.backend.clone();
-        let mut items = vec![
-            MoonMenuItem::with_key(
-                SharedString::new_static("cursor"),
-                SharedString::from(fig_menu_label("↖", t!("chart.fig.cursor"))),
-            )
-            .checked(current.is_none() && !sells_zone)
-            .on_click(move |_, _, app| {
-                backend_off.update(app, |b, bcx| {
-                    // Cursor means "no tool places anything", which an armed Sells-to-zone mode
-                    // would contradict on the next click. Restored first so the tool the mode interrupted
-                    // is the one that comes back when drawing is switched on again.
-                    b.disarm_sells_zone();
-                    b.fig_draw_mode = false;
-                    bcx.notify();
-                });
-            }),
-            // The mode itself, so it can be seen and left with the mouse: the hotkey is not the
-            // only way out, and a ticked entry is what says "this is what a click does now".
-            MoonMenuItem::with_key(
-                SharedString::new_static("sells-zone"),
-                SharedString::from(fig_menu_label("✎", t!("chart.fig.sells_zone"))),
-            )
-            .checked(sells_zone)
-            .on_click(move |_, _, app| {
-                backend_zone.update(app, |b, bcx| {
-                    b.toggle_sells_zone_arm();
-                    bcx.notify();
-                });
-            }),
-        ];
-        for group in [true, false] {
-            let mut group_items = moon_core::figures::tools::REGISTRY
-                .iter()
-                .filter(|d| d.alertable == group)
-                .map(|d| tool_item(d, current, self.backend.clone()))
-                .peekable();
-            if group_items.peek().is_some() {
-                // A separator between what precedes and this group — never a leading one, and never
-                // two in a row when a group turns out to be empty.
-                items.push(MoonMenuItem::separator());
-                items.extend(group_items);
-            }
+/// The cluster's entries as buttons, their marks at body size: at the Xs tier's own an arrow head is
+/// two pixels, and beside the strip's icons the row read as dust. The lit one is Blue like the
+/// strip's open popup buttons.
+///
+/// Args:
+///     prefix: The host's element-id prefix.
+///     state: What is in hand.
+///     backend: Its owner, updated by a pick.
+///     cx: Application context.
+///
+/// Returns:
+///     The buttons with a short rule between two groups.
+fn buttons(prefix: &str, state: FigState, backend: &Entity<Backend>, cx: &App) -> Vec<AnyElement> {
+    let p = MoonPalette::active(cx);
+    let width = design::ui_value(cx, TOOL_W);
+    let mut out = Vec::new();
+    for group in pick_groups() {
+        if !out.is_empty() {
+            out.push(design::vline(cx, TOOL_RULE_H, p.border_hover).into_any_element());
         }
-
-        let trigger = trigger_label(sells_zone, current, tool);
-        // `MoonDropdown` and not a pill in a popover: a popover always draws its own border and
-        // padding AROUND its content, so a menu inside one reads as two frames, the outer one
-        // larger than the inner. The dropdown is one frame and the product's own menu chrome.
-        //
-        // Its label is centred, which is not what this field wants, and that cannot be fixed from
-        // here: the dropdown bakes its caret into the label string and the button centres the
-        // whole result. Logged in `docs-internal/FORK_BUGS.md`; a `trigger_align` on MoonUI's side
-        // is the fix.
-        let picker = MoonDropdown::new("fig-tool")
-            .label(trigger)
-            .trigger_caret(true)
-            .trigger_variant(if draw_mode {
+        out.extend(group.into_iter().map(|pick| {
+            let lit = state.current() == pick;
+            let backend = backend.clone();
+            MoonButton::new(SharedString::from(format!(
+                "{prefix}fig-tool-{}",
+                pick.key()
+            )))
+            .segment(MoonButtonSegment::new(pick.glyph()).font_size(design::BODY_TEXT))
+            .size(MoonSize::Xs)
+            .width(width)
+            .padding_x(0.0)
+            .variant(if lit {
                 MoonButtonVariant::Blue
             } else {
-                MoonButtonVariant::Soft
+                MoonButtonVariant::Ghost
             })
-            .trigger_size(MoonButtonSize::density(cx))
-            .trigger_width_scaled(PICKER_W)
-            .menu_width_scaled(fig_tool_menu_width(cx))
-            .items(items);
-        // `MoonDropdown` carries no tooltip of its own, so the hint hangs on a wrapper. It is the
-        // only place the Ctrl gesture is written down now that the pencil's tooltip is gone.
-        let picker = div()
-            .id("fig-tool-tip")
-            .tooltip(move |_window, cx| {
-                let tip = if sells_zone {
-                    t!("chart.fig.sells_zone_tip")
-                } else {
-                    t!("chart.fig.draw_tip")
-                };
-                cx.new(|_| moon_ui::MoonTooltipView::new(tip.to_string()))
-                    .into()
-            })
-            .child(picker);
+            .selected(lit)
+            .tooltip(state.tip(pick))
+            .on_click(move |_, _, app| pick.take(&backend, app))
+            .render()
+            .into_any_element()
+        }));
+    }
+    out
+}
 
-        // The settings button stays in the cluster. The hanging defaults panel is painted by
-        // `render_fig_style_panel` after the chart-body dismiss layers so it hit-tests above them.
-        let open = self.popup_shows(ChartPopup::FigStyle) && current.is_some();
-        let settings = div()
+/// The ⚙ of the tool in hand, sized to stand beside the form the tools are drawn in.
+///
+/// Args:
+///     prefix: The host's element-id prefix.
+///     state: What is in hand.
+///     form: How the tools are drawn.
+///     open: Whether the settings panel is showing.
+///     cx: Application context.
+fn settings_button(
+    prefix: &str,
+    state: FigState,
+    form: FigForm,
+    open: bool,
+    cx: &App,
+) -> MoonButton {
+    let button = MoonButton::new(SharedString::from(format!("{prefix}fig-settings")))
+        .label("⚙")
+        .variant(if open {
+            MoonButtonVariant::Blue
+        } else {
+            MoonButtonVariant::Ghost
+        })
+        .selected(open)
+        // Nothing to aim it at with no tool armed: the panel would edit the defaults of a tool the
+        // lit entry says is not selected.
+        .disabled(state.armed_tool().is_none())
+        .tooltip(t!("chart.fig.tool_settings").to_string());
+    if form != FigForm::Buttons {
+        button
+    } else {
+        button
+            .size(MoonSize::Xs)
+            .width(design::ui_value(cx, TOOL_W))
+            .padding_x(0.0)
+    }
+}
+
+/// The tools in the form `form` names and the ⚙ after them.
+fn cluster(
+    prefix: &str,
+    state: FigState,
+    form: FigForm,
+    settings: AnyElement,
+    backend: &Entity<Backend>,
+    cx: &App,
+) -> AnyElement {
+    let tools = match form {
+        FigForm::Buttons => buttons(prefix, state, backend, cx),
+        FigForm::Picker | FigForm::Mark => {
+            let named = form == FigForm::Picker;
+            vec![dropdown(prefix, state, named, backend, cx)]
+        }
+    };
+    h_flex()
+        .flex_none()
+        .items_center()
+        .gap(design::ui_px(cx, TOOL_GAP))
+        .children(tools)
+        .child(settings)
+        .into_any_element()
+}
+
+/// Rendered width of the cluster in the form `form` names, for the row's budget.
+pub(super) fn fig_tools_width(form: FigForm, cx: &App) -> f32 {
+    let gap = design::ui_value(cx, TOOL_GAP);
+    let dropdown = |field| design::font_w(cx, field) + gap + design::glyph_btn_w(cx);
+    match form {
+        FigForm::Buttons => {}
+        FigForm::Picker => return dropdown(PICKER_W),
+        FigForm::Mark => return dropdown(MARK_W),
+    }
+    let groups = pick_groups();
+    // The ⚙ is one more button, and a rule stands between each two groups.
+    let buttons = groups.iter().map(Vec::len).sum::<usize>() + 1;
+    let rules = groups.len() - 1;
+    buttons as f32 * design::ui_value(cx, TOOL_W)
+        + rules as f32
+        + (buttons + rules - 1) as f32 * gap
+}
+
+/// The drawing cluster as the docked strip draws it, for the Lite popup's preview; its ⚙ opens
+/// nothing.
+///
+/// Args:
+///     backend: Owner of the drawing state.
+///     form: How the strip draws them now.
+///     cx: Application context.
+///
+/// Returns:
+///     The tools and the ⚙, side by side.
+pub(super) fn fig_tools_preview(backend: &Entity<Backend>, form: FigForm, cx: &App) -> AnyElement {
+    let state = FigState::read(backend.read(cx));
+    let settings = settings_button("", state, form, false, cx)
+        .render()
+        .into_any_element();
+    cluster("", state, form, settings, backend, cx)
+}
+
+/// Render the drawing cluster of a chart host's header.
+///
+/// Args:
+///     host: The chart host, whose popup slot the ⚙ toggles.
+///     prefix: The host's element-id prefix, empty for the docked strip.
+///     form: What the row has room for.
+///     cx: Host context.
+pub(super) fn render_fig_tools<H: LayoutPopupHost>(
+    host: &H,
+    prefix: &'static str,
+    form: FigForm,
+    cx: &mut Context<H>,
+) -> AnyElement {
+    let state = FigState::read(host.backend().read(cx));
+    // The hanging defaults panel is painted by the host after its dismiss layer, so it hit-tests
+    // above it; see `render_fig_style_panel`.
+    let open = host.popup_shows(ChartPopup::FigStyle) && state.armed_tool().is_some();
+    let settings =
+        div()
             .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                MoonButton::new("fig-settings")
-                    .label("⚙")
-                    .variant(if open {
-                        MoonButtonVariant::Blue
-                    } else {
-                        MoonButtonVariant::Ghost
-                    })
-                    .selected(open)
-                    // Nothing to aim it at with no tool armed: the panel would edit the defaults of
-                    // a tool the trigger says is not selected.
-                    .disabled(current.is_none())
-                    .tooltip(t!("chart.fig.tool_settings").to_string())
+                settings_button(prefix, state, form, open, cx)
                     .on_click(cx.listener(|this, _, _w, cx| {
                         this.toggle_chart_popup(ChartPopup::FigStyle, cx)
                     }))
                     .render(),
-            );
+            )
+            .into_any_element();
+    cluster(prefix, state, form, settings, host.backend(), cx)
+}
 
-        h_flex()
-            .items_center()
-            .gap(design::ui_px(cx, 2.0))
-            .child(picker)
-            .child(settings)
+/// Hanging tool-defaults panel, painted after the host's dismiss layers.
+///
+/// Args:
+///     host: The chart host.
+///     top: Bottom edge of the host's header, where the panel hangs from.
+///     cx: Host context.
+///
+/// Returns:
+///     The panel, or `None` while it is closed or no tool is in hand.
+pub(super) fn render_fig_style_panel<H: LayoutPopupHost>(
+    host: &H,
+    top: Pixels,
+    cx: &mut Context<H>,
+) -> Option<AnyElement> {
+    let tool = FigState::read(host.backend().read(cx)).armed_tool()?;
+    if !host.popup_shows(ChartPopup::FigStyle) {
+        return None;
     }
+    let panel = crate::figstyle::render_tool_defaults(
+        host.backend(),
+        tool,
+        crate::figstyle::WorkspaceAuthority::Unscoped,
+        None,
+        cx,
+    )?;
+    Some(
+        div()
+            .absolute()
+            .top(top)
+            .right(design::ui_px(cx, 6.0))
+            .w(design::font_w_px(cx, 232.0))
+            .h(px(0.0))
+            .child(panel)
+            .into_any_element(),
+    )
+}
 
-    /// Hanging tool-defaults panel, painted after the chart-body dismiss layers.
-    ///
-    /// Disarming the tool closes it rather than leaving it parked over the chart.
-    pub(super) fn render_fig_style_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (draw_mode, tool, sells_zone) = {
-            let b = self.backend.read(cx);
-            (b.fig_draw_mode, b.fig_tool, b.sells_zone_armed())
-        };
-        let current = (draw_mode && !sells_zone).then_some(tool);
-        if !(self.popup_shows(ChartPopup::FigStyle) && current.is_some()) {
-            return None;
-        }
-        crate::figstyle::render_tool_defaults(
-            &self.backend,
-            tool,
-            crate::figstyle::WorkspaceAuthority::Unscoped,
-            None,
-            cx,
-        )
+/// Follow a change of what is in hand, made anywhere: by the other host, a hotkey, Escape.
+///
+/// Called from each host's backend observer, which runs for every reason the backend has; the
+/// header is repainted only when its lit button moved. The settings panel belongs to an ARMED
+/// tool: putting it down — through Cursor, Sells-to-zone or a per-tool hotkey — closes it HERE, so
+/// the slot cannot survive to re-open a panel nobody asked for the next time a tool is armed.
+///
+/// Args:
+///     host: The chart host.
+///     seen: Where the host keeps the state its header was last asked to show.
+///     cx: Host context.
+pub(super) fn follow_fig_state<H: LayoutPopupHost>(
+    host: &mut H,
+    seen: impl FnOnce(&mut H) -> &mut FigState,
+    cx: &mut Context<H>,
+) {
+    let state = FigState::read(host.backend().read(cx));
+    if state.armed_tool().is_none() {
+        host.close_chart_popup(ChartPopup::FigStyle, cx);
+    }
+    if std::mem::replace(seen(host), state) != state {
+        cx.notify();
     }
 }
 
