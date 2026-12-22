@@ -1,8 +1,10 @@
 //! What the pointer does over a cell's chart besides opening the coin and moving the view: the
-//! percent ruler, and the alerts. Where an alert stands is the trader's to say: the bell
-//! ([`super::super::bell`]) takes the price of his next click, and the line is dragged to another. It
-//! is deleted by the cross at its right end, never by a click on the line. The menu is the second way
-//! to both, and offers the coin's own level.
+//! percent ruler, and the alerts. The ruler is a drag with its modifier, or the next drag after the
+//! header's "%" ([`super::super::armed`]).
+//!
+//! Where an alert stands is the trader's to say: the bell beside it takes the price of his next click,
+//! and the line is dragged to another. It is deleted by the cross at its right end, never by a click on
+//! the line. The menu is the second way to both, and offers the coin's own level.
 
 use gpui::*;
 use moon_chart::axes::format_price;
@@ -15,7 +17,9 @@ use crate::chartdx::RulerSpan;
 use crate::design;
 use crate::panels::chart::FIGURE_HIT_PX;
 use crate::screener::level::alerts::{Held, Hot};
+use crate::screener::level::armed::Tool;
 use crate::screener::level::host::AlertLine;
+use crate::screener::level::press::SLOP_PX;
 
 /// What a row of the menu does.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +32,23 @@ pub(super) enum AlertAct {
     Remove(AlertLine),
 }
 
+/// What the percent ruler is doing over a cell's chart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Measure {
+    /// Its button is held.
+    Drag {
+        /// The time and the price it was pressed at.
+        from: (f64, f64),
+        /// The pixel it was pressed at, until the pointer has gone further from it than a click does.
+        click: Option<(f32, f32)>,
+        /// The header's button was lit when it was begun: it stays when it is let go. One begun with
+        /// the modifier alone goes with the drag.
+        stays: bool,
+    },
+    /// Let go, and to be seen until the next press.
+    Done,
+}
+
 impl LevelCell {
     /// Start the ruler when a left press carries its modifier over the plot — the plot only, as on
     /// the main chart.
@@ -36,19 +57,29 @@ impl LevelCell {
     ///     Whether it took the press, which then neither pans nor opens the coin.
     pub(super) fn press_ruler(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
         let held = event.modifiers;
-        if !self
-            .host
-            .ruler_drag(cx)
+        self.style
+            .ruler_drag
             .matches(held.control, held.shift, held.alt)
-        {
-            return false;
-        }
-        let (x, y) = at(event.position);
+            && self.start_ruler(at(event.position), false, cx)
+    }
+
+    /// Start the ruler at the pixel `(x, y)`.
+    ///
+    /// Args:
+    ///     stays: Whether what it measures is still there after the drag.
+    ///
+    /// Returns:
+    ///     Whether there is a plot there to measure on.
+    fn start_ruler(&mut self, (x, y): (f32, f32), stays: bool, cx: &mut Context<Self>) -> bool {
         let on_plot = self.chart.scale().filter(|s| s.plot().contains((x, y)));
         let Some(scale) = on_plot else {
             return false;
         };
-        self.ruler = Some((scale.time_at(x), scale.price_at(y)));
+        self.ruler = Some(Measure::Drag {
+            from: (scale.time_at(x), scale.price_at(y)),
+            click: Some((x, y)),
+            stays,
+        });
         self.measure((x, y), cx);
         true
     }
@@ -58,28 +89,73 @@ impl LevelCell {
     /// Returns:
     ///     Whether a ruler is held.
     pub(super) fn move_ruler(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
-        self.ruler.is_some() && {
-            self.measure(at(event.position), cx);
-            true
-        }
+        let to = at(event.position);
+        let Some(Measure::Drag { click, .. }) = &mut self.ruler else {
+            return false;
+        };
+        *click = click.filter(|from| (to.0 - from.0).hypot(to.1 - from.1) <= SLOP_PX);
+        self.measure(to, cx);
+        true
     }
 
     /// Show the held ruler up to the pixel `(x, y)`.
     fn measure(&mut self, (x, y): (f32, f32), cx: &mut Context<Self>) {
-        let Some(((t0_ms, p0), scale)) = self.ruler.zip(self.chart.scale()) else {
+        let (Some(Measure::Drag { from, .. }), Some(scale)) = (self.ruler, self.chart.scale())
+        else {
             return;
         };
         self.chart.set_ruler(Some(RulerSpan {
             pane: 0,
-            t0_ms,
-            p0,
+            t0_ms: from.0,
+            p0: from.1,
             t1_ms: scale.time_at(x),
             p1: scale.price_at(y),
         }));
         cx.notify();
     }
 
-    /// Drop the ruler, if one is held; nothing it measured is kept.
+    /// The held ruler was let go. One of the header's button has done its work: what it measured
+    /// stays and the button goes off, unless the press went nowhere and there is nothing to read —
+    /// then it waits for the next one.
+    pub(super) fn leave_ruler(&mut self, cx: &mut Context<Self>) {
+        match self.ruler {
+            Some(Measure::Drag {
+                stays: true,
+                click: None,
+                ..
+            }) => {
+                self.ruler = Some(Measure::Done);
+                self.armed.update(cx, |armed, cx| armed.disarm(cx));
+            }
+            Some(Measure::Drag { .. }) => self.drop_ruler(cx),
+            Some(Measure::Done) | None => {}
+        }
+    }
+
+    /// A press takes what was measured off the chart, wherever it falls.
+    ///
+    /// Returns:
+    ///     Whether there was anything: a press on this chart has done its work then, and does not open
+    ///     the coin.
+    pub(super) fn clear_measured(&mut self, cx: &mut Context<Self>) -> bool {
+        let done = self.ruler == Some(Measure::Done);
+        if done {
+            self.drop_ruler(cx);
+        }
+        done
+    }
+
+    /// Another tool is in the hand, or none: a ruler put down in the middle of its drag measures
+    /// nothing.
+    pub(super) fn follow_armed(&mut self, tool: Option<Tool>, cx: &mut Context<Self>) {
+        if matches!(self.ruler, Some(Measure::Drag { stays: true, .. }))
+            && tool != Some(Tool::Ruler)
+        {
+            self.drop_ruler(cx);
+        }
+    }
+
+    /// Take the ruler off the chart, held or not.
     pub(super) fn drop_ruler(&mut self, cx: &mut Context<Self>) {
         if self.ruler.take().is_some() {
             self.chart.set_ruler(None);
@@ -101,10 +177,10 @@ impl LevelCell {
         self.alerts.crossed(at, &scale, design::t_caption(cx))
     }
 
-    /// What a press at `position` would do with an alert line. Nothing while the bell is armed: the
-    /// press is the bell's then.
+    /// What a press at `position` would do with an alert line. Nothing while a tool is armed: the
+    /// press is that tool's then.
     pub(super) fn under(&self, position: Point<Pixels>, cx: &App) -> Hot {
-        if self.bell.read(cx).armed() {
+        if self.armed.read(cx).tool().is_some() {
             return Hot::Nothing;
         }
         let at = at(position);
@@ -130,16 +206,22 @@ impl LevelCell {
         cx.notify();
     }
 
-    /// A left press while the bell is armed: an alert at the price under it, on this coin. Where none
-    /// can be set, beside the plot or with the core away, the bell goes on waiting.
+    /// A left press while a tool is armed. The bell's sets an alert at the price under it, on this
+    /// coin; the ruler's starts a measurement there. Where neither can be, beside the plot or, for an
+    /// alert, with the core away, the tool goes on waiting.
     ///
     /// Returns:
-    ///     Whether the bell was armed, and the press was its own.
+    ///     Whether one was armed, and the press was its own.
     pub(super) fn press_armed(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        if !self.bell.read(cx).armed() {
-            return false;
-        }
         let (x, y) = at(position);
+        match self.armed.read(cx).tool() {
+            None => return false,
+            Some(Tool::Ruler) => {
+                self.start_ruler((x, y), true, cx);
+                return true;
+            }
+            Some(Tool::Bell) => {}
+        }
         let on_plot = self.chart.scale().filter(|s| s.plot().contains((x, y)));
         if let Some((scale, shown)) = on_plot.zip(self.shown.clone())
             && self.host.can_command(shown.core, cx)
@@ -257,7 +339,9 @@ impl LevelCell {
         match act {
             AlertAct::Place(price) | AlertAct::AtLevel(price) => {
                 self.host.place_alert(on.core, &on.id.market, *price, cx);
-                self.bell.update(cx, |bell, cx| bell.disarm(cx));
+                if self.armed.read(cx).tool() == Some(Tool::Bell) {
+                    self.armed.update(cx, |armed, cx| armed.disarm(cx));
+                }
             }
             AlertAct::Remove(line) => self.host.remove_alert(line, &on.id.market, cx),
         }
@@ -297,6 +381,7 @@ impl LevelCell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_measured(cx);
         let Some(shown) = self.shown.clone() else {
             return;
         };

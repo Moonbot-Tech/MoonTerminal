@@ -1,7 +1,8 @@
 //! The preview beside the coin table: the coin chosen there, in the cells the Levels grid is made of.
 //!
-//! One chart, or four timeframes of the coin at once, under one header that names it. A cell does here
-//! what it does on the grid — the lines, the bell, the ruler, an alert dragged by its line, a click that
+//! One chart, or four timeframes of the coin at once ([`charts`]), under one header that names it, and
+//! under them a line with two figures of the coin ([`stats`]). A cell does here what it does on the grid —
+//! the lines, the bell, the ruler, an alert dragged by its line, a click that
 //! opens the coin — and is told only that it stands beside the table ([`CellPlace::Preview`]). The lines
 //! and the turnover bars are the ones the Levels tab is set to; its event is not asked for, or a coin
 //! without one would be drawn with no line at all.
@@ -9,14 +10,15 @@
 //! # What runs, and when
 //!
 //! Only while the preview is on screen ([`CoinPreview::set_shown`]): a pulse of the cells once a second,
-//! and the pause between two coins of a trader who runs through the rows. The table tells it which coin
-//! to show and nothing else: a row whose numbers moved is no change here, and neither draw reads
-//! `Backend` (see [`super`]).
+//! the pause between two coins of a trader who runs through the rows, and the correlation being read, once
+//! per coin and per five minutes, or a little oftener while there is nothing to tell it from. The table tells it which coin to show and that coin's turnover of
+//! the last minute, which repaints the preview's own frame when its printed text changes and no chart. No
+//! draw here reads `Backend` (see [`super`]).
 //!
 //! # What it asks of the network
 //!
 //! What its cells ask ([`super::load`]): the candles the shown coin lacks, as soon as a chart asks for
-//! its own, and no other coin's.
+//! its own, and no other coin's. The figures under them ask for nothing.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,8 +26,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::*;
+use moon_core::config::WindowLayout;
 use moon_core::config::auto_figures::{TfId, TfSource};
-use moon_core::config::{ScreenerCoins, WindowLayout};
 use moon_core::session::CoreId;
 use moon_core::symbol::strip_contract_suffix;
 use moon_core::venue::Brand;
@@ -35,11 +37,11 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::bell::Bell;
+use super::armed::Armed;
 use super::cell::{CellPlace, CellStyle, LevelCell, Shown};
 use super::controls::grid_of;
 use super::host::CellHost;
-use super::prefs::{CellTf, Prefs, TIMEFRAMES};
+use super::prefs::{Prefs, TIMEFRAMES};
 use super::scan::TfRows;
 use super::select::MarketId;
 use super::{PULSE, outdated, rows_of, style_of, take_rows};
@@ -48,16 +50,17 @@ use crate::panels::tf_source_label;
 use crate::screener::table::Entry;
 use crate::{Backend, design};
 
+mod charts;
+mod stats;
+
+use charts::Charts;
+pub(in crate::screener) use charts::{four_timeframes, set_four_timeframe};
+use stats::Stats;
+pub(in crate::screener) use stats::{set_shows_stats, shows_stats};
+
 /// How long a coin has to stay chosen before it takes the place of one that has only just come: the
 /// rows a held key runs through are neither read nor asked about.
 const STEP_PAUSE: Duration = Duration::from_millis(200);
-
-/// What the four charts show, row by row.
-const FOUR: [TfId; 4] = [TfId::M1, TfId::M5, TfId::M15, TfId::H1];
-/// The four charts stand two in a row.
-const FOUR_COLS: usize = 2;
-/// The timeframe of the one chart until the trader picks another.
-const DEFAULT_TF: TfId = TfId::H1;
 
 /// Design-unit width the coin's name and the buttons before it keep in the header before the controls
 /// go under them.
@@ -104,49 +107,6 @@ impl PreviewCoin {
     }
 }
 
-/// Which charts the preview shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Charts {
-    four: bool,
-    /// The one chart's timeframe, kept while there are four.
-    tf: TfId,
-}
-
-impl Charts {
-    /// The stored choice, as shipped where nothing usable is stored.
-    fn saved(layout: &WindowLayout) -> Self {
-        let none = ScreenerCoins::default();
-        let saved = layout.screener_coins.as_deref().unwrap_or(&none);
-        let key = saved.timeframe.as_deref();
-        Self {
-            four: saved.four.unwrap_or(false),
-            tf: TIMEFRAMES
-                .into_iter()
-                .find(|&tf| key == Some(CellTf::One(tf).key().as_str()))
-                .unwrap_or(DEFAULT_TF),
-        }
-    }
-
-    fn store(self, coins: &mut ScreenerCoins) {
-        coins.four = Some(self.four);
-        coins.timeframe = Some(CellTf::One(self.tf).key());
-    }
-
-    fn timeframes(&self) -> &[TfId] {
-        match self.four {
-            true => &FOUR,
-            false => std::slice::from_ref(&self.tf),
-        }
-    }
-
-    fn cols(self) -> usize {
-        match self.four {
-            true => FOUR_COLS,
-            false => 1,
-        }
-    }
-}
-
 /// The Levels tab's settings as the preview draws by them.
 fn prefs_of(layout: &WindowLayout) -> Prefs {
     Prefs {
@@ -158,8 +118,8 @@ fn prefs_of(layout: &WindowLayout) -> Prefs {
 /// The preview of the coin chosen in the table.
 pub(in crate::screener) struct CoinPreview {
     backend: Entity<Backend>,
-    /// The bell its cells share.
-    bell: Entity<Bell>,
+    /// The tool its cells share.
+    armed: Entity<Armed>,
     prefs: Prefs,
     style: Rc<CellStyle>,
     rows: HashMap<TfId, Arc<TfRows>>,
@@ -172,8 +132,15 @@ pub(in crate::screener) struct CoinPreview {
     cells: Vec<Entity<LevelCell>>,
     /// Whether the table has a row before the coin's and one after it.
     ways: (bool, bool),
+    /// Whether the figures under the charts are shown.
+    stats_on: bool,
+    stats: Stats,
+    /// The turnover of the chosen coin's last minute, as the table has it.
+    volume: Option<f64>,
     pulse_task: Option<Task<()>>,
     pause_task: Option<Task<()>>,
+    /// The correlation being read.
+    btc_task: Option<Task<()>>,
     shown: bool,
 }
 
@@ -181,7 +148,7 @@ impl CoinPreview {
     /// A preview that is not on screen yet.
     ///
     /// Args:
-    ///     page: The keyboard of the tab: a pressed bell takes it, so that Esc reaches the bell.
+    ///     page: The keyboard of the tab: an armed tool takes it, so that Esc puts the tool down.
     pub(in crate::screener) fn new(
         backend: Entity<Backend>,
         page: FocusHandle,
@@ -189,10 +156,13 @@ impl CoinPreview {
     ) -> Self {
         let prefs = prefs_of(&backend.read(cx).layout);
         Self {
-            bell: cx.new(|_| Bell::new(page)),
+            armed: cx.new(|_| Armed::new(page)),
             style: Rc::new(style_of(&backend, &prefs, false, cx)),
             rows: rows_of(&prefs),
             charts: Charts::saved(&backend.read(cx).layout),
+            stats_on: shows_stats(&backend.read(cx).layout),
+            stats: Stats::default(),
+            volume: None,
             prefs,
             backend,
             coin: None,
@@ -201,6 +171,7 @@ impl CoinPreview {
             ways: (false, false),
             pulse_task: None,
             pause_task: None,
+            btc_task: None,
             shown: false,
         }
     }
@@ -232,6 +203,9 @@ impl CoinPreview {
     fn settle(&mut self, cx: &mut Context<Self>) {
         if self.coin != self.chosen {
             self.coin = self.chosen.clone();
+            self.stats = Stats::default();
+            self.btc_task = None;
+            self.follow_btc(cx);
             self.fill(cx);
             cx.notify();
         }
@@ -250,9 +224,9 @@ impl CoinPreview {
             if ix == self.cells.len() {
                 let host: Rc<dyn CellHost> = Rc::new(self.backend.clone());
                 let source = self.backend.read(cx).session.market_source();
-                let (bell, style, rows) = (self.bell.clone(), self.style.clone(), rows.clone());
+                let (armed, style, rows) = (self.armed.clone(), self.style.clone(), rows.clone());
                 self.cells.push(cx.new(|cx| {
-                    LevelCell::new(CellPlace::Preview, host, bell, source, style, rows, cx)
+                    LevelCell::new(CellPlace::Preview, host, armed, source, style, rows, cx)
                 }));
             }
             let next = coin.on(tf);
@@ -281,6 +255,7 @@ impl CoinPreview {
         } else {
             self.pulse_task = None;
             self.pause_task = None;
+            self.btc_task = None;
             self.disarm(cx);
             for cell in &self.cells {
                 cell.update(cx, |cell, cx| cell.rest(cx));
@@ -291,14 +266,22 @@ impl CoinPreview {
     /// One second passed.
     fn pulse(&mut self, cx: &mut Context<Self>) {
         self.adopt(cx);
+        self.follow_btc(cx);
         for cell in &self.cells {
             cell.update(cx, |cell, cx| cell.pulse(cx));
         }
     }
 
-    /// Act on what was changed elsewhere: the figures and the turnover bars of the Levels tab, the
-    /// theme, the language.
+    /// Act on what was changed elsewhere: the four timeframes and the figures under them in the gear, the
+    /// lines and the turnover bars of the Levels tab, the theme, the language, the ruler's modifier.
     fn adopt(&mut self, cx: &mut Context<Self>) {
+        let b = self.backend.read(cx);
+        let (charts, stats_on) = (Charts::saved(&b.layout), shows_stats(&b.layout));
+        if (charts, stats_on) != (self.charts, self.stats_on) {
+            (self.charts, self.stats_on) = (charts, stats_on);
+            self.fill(cx);
+            cx.notify();
+        }
         let b = self.backend.read(cx);
         let prefs = prefs_of(&b.layout);
         if prefs == self.prefs && !outdated(&self.style, b) {
@@ -345,12 +328,12 @@ impl CoinPreview {
         }
     }
 
-    /// Put out an armed bell.
+    /// Put down an armed tool.
     ///
     /// Returns:
-    ///     Whether it was armed.
+    ///     Whether one was armed.
     pub(in crate::screener) fn disarm(&mut self, cx: &mut Context<Self>) -> bool {
-        self.bell.update(cx, |bell, cx| bell.disarm(cx))
+        self.armed.update(cx, |armed, cx| armed.disarm(cx))
     }
 
     /// Show other charts of the coin, and keep the choice.
@@ -419,7 +402,8 @@ impl CoinPreview {
                     .child(name),
             )
             .child(self.counts(cx))
-            .child(self.timeframes(cx))
+            // Four charts have no timeframe in common, and each names its own.
+            .children((!self.charts.four).then(|| self.timeframes(cx)))
     }
 
     /// The button to the coin one row up (`by` below zero) or down.
@@ -475,13 +459,13 @@ impl CoinPreview {
             )
     }
 
-    /// The timeframe of the one chart. Pressed over four, it leaves that one.
+    /// The timeframe of the one chart.
     fn timeframes(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let items = TIMEFRAMES.map(|tf| {
             MoonSegmentItem::new("", tf_source_label(TfSource::Fixed(tf)))
                 .fit_width(cx, 30.0, 90.0)
-                .selected(!self.charts.four && tf == self.charts.tf)
+                .selected(tf == self.charts.tf)
         });
         div().flex_none().child(
             MoonSegmentedControl::new("screener-preview-tf")
@@ -489,7 +473,7 @@ impl CoinPreview {
                 .on_click(move |ix, _, _, app| {
                     if let Some(&tf) = TIMEFRAMES.get(ix) {
                         view.update(app, |this, cx| {
-                            this.choose(Charts { four: false, tf }, cx);
+                            this.choose(Charts { tf, ..this.charts }, cx);
                         });
                     }
                 })
@@ -510,11 +494,10 @@ impl Render for CoinPreview {
             .text_size(design::t_body(cx))
             .text_color(design::moon(p.text));
         match &self.coin {
-            Some(coin) => page.child(self.header(coin, p, cx)).child(grid_of(
-                &self.cells,
-                self.charts.cols(),
-                cx,
-            )),
+            Some(coin) => page
+                .child(self.header(coin, p, cx))
+                .child(grid_of(&self.cells, self.charts.cols(), cx))
+                .children(self.stats_on.then(|| self.stats_line(p, cx))),
             None => page
                 .items_center()
                 .justify_center()
@@ -528,6 +511,3 @@ impl Render for CoinPreview {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

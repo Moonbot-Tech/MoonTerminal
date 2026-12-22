@@ -223,6 +223,14 @@ pub struct ScreenerCoins {
     /// The one chart's timeframe, spelled as in [`ScreenerLevels::timeframe`].
     #[serde(deserialize_with = "de_lenient")]
     pub timeframe: Option<String>,
+    /// The timeframes of the four charts, row by row, each spelled the same way; `None` for the
+    /// shipped ones.
+    #[serde(deserialize_with = "de_lenient")]
+    pub four_timeframes: Option<Vec<String>>,
+    /// Whether the line under the charts is shown, with the correlation with Bitcoin and the turnover
+    /// of the last minute; `None` for the shipped "yes".
+    #[serde(deserialize_with = "de_lenient")]
+    pub stats: Option<bool>,
     /// Whether the news under the table are shown; `None` for the shipped "yes".
     #[serde(deserialize_with = "de_lenient")]
     pub news: Option<bool>,

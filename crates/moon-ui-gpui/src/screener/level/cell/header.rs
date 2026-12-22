@@ -1,5 +1,5 @@
 //! The line over a cell's chart: whose it is on the left, where its price stands on the right, and
-//! the grid's bell ([`super::super::bell`]).
+//! the buttons of the two tools ([`super::super::armed`]), the ruler and the bell.
 //!
 //! In a narrow cell something has to give way, and it is decided here rather than by whatever is
 //! cut off: on the right the distance in ATR, on the left the exchange's name, where there is no logo
@@ -8,6 +8,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_core::config::RulerDrag;
 use moon_core::util::fmt;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonSize,
@@ -19,6 +20,7 @@ use super::{CellPlace, LevelCell, Shown};
 use crate::chartdx::auto_figures_sync::caption::tf_key;
 use crate::design;
 use crate::panels::common::text_tooltip;
+use crate::screener::level::armed::Tool;
 
 /// The most of the line the coin and its timeframe take: what is left holds a change and a distance
 /// in the narrowest cell of the grid.
@@ -77,7 +79,13 @@ impl LevelCell {
                         None => line,
                     }),
             )
-            .child(self.bell(p, cx))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .child(self.ruler_button(cx))
+                    .child(self.bell(p, cx)),
+            )
     }
 
     /// The coin with its exchange's logo, and the timeframe while there is room for it. In the
@@ -128,7 +136,8 @@ impl LevelCell {
     /// The bell: lit in every cell while it waits for a click on a chart, disabled with the reason
     /// while the core of this one is away.
     fn bell(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
-        let (armed, ready) = (self.bell.read(cx).armed(), self.alerts.ready);
+        let armed = self.armed.read(cx).tool() == Some(Tool::Bell);
+        let ready = self.alerts.ready;
         let tip = match (armed, ready) {
             (true, _) => t!("screener.level.alert_armed"),
             (false, true) => t!("screener.level.alert_tip"),
@@ -142,10 +151,7 @@ impl LevelCell {
             .tooltip(text_tooltip(tip.to_string()))
             .child(
                 MoonButton::new("level-cell-bell-button")
-                    .variant(match armed {
-                        true => MoonButtonVariant::Blue,
-                        false => MoonButtonVariant::Ghost,
-                    })
+                    .variant(lit(armed))
                     .size(MoonButtonSize::Tier(MoonSize::Xs))
                     .leading_icon(match armed {
                         true => icon,
@@ -153,9 +159,51 @@ impl LevelCell {
                     })
                     .disabled(!armed && !ready)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.bell.update(cx, |bell, cx| bell.press(window, cx));
+                        this.armed
+                            .update(cx, |armed, cx| armed.press(Tool::Bell, window, cx));
                     })),
             )
+    }
+
+    /// The ruler: lit in every cell while it waits for a drag over a chart. Its tip names the way
+    /// without the button, where the hotkey settings leave one.
+    fn ruler_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let armed = self.armed.read(cx).tool() == Some(Tool::Ruler);
+        div()
+            .id("level-cell-ruler")
+            .debug_selector(|| "level-cell-ruler".into())
+            .flex_none()
+            .tooltip(text_tooltip(ruler_tip(armed, self.style.ruler_drag)))
+            .child(
+                MoonButton::new("level-cell-ruler-button")
+                    .label("%")
+                    .variant(lit(armed))
+                    .size(MoonButtonSize::Tier(MoonSize::Xs))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.armed
+                            .update(cx, |armed, cx| armed.press(Tool::Ruler, window, cx));
+                    })),
+            )
+    }
+}
+
+/// A tool's button is lit while the tool is in the hand.
+fn lit(armed: bool) -> MoonButtonVariant {
+    match armed {
+        true => MoonButtonVariant::Blue,
+        false => MoonButtonVariant::Ghost,
+    }
+}
+
+/// What the ruler's button says under the pointer.
+fn ruler_tip(armed: bool, drag: RulerDrag) -> String {
+    match (armed, drag) {
+        (true, _) => t!("screener.level.ruler_armed").to_string(),
+        (false, RulerDrag::None) => t!("screener.level.ruler_tip").to_string(),
+        (false, drag) => {
+            let drag = t!(format!("hotkeys.ruler.{}", drag.config_value()));
+            t!("screener.level.ruler_tip_drag", drag = drag).to_string()
+        }
     }
 }
 

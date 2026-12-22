@@ -311,7 +311,8 @@ impl ScreenerView {
     }
 
     /// The list was built anew, or another coin chosen: find the coin's line, and hand the coin as the
-    /// row has it to the preview and the news. Neither does anything for a row whose numbers moved.
+    /// row has it to the preview and the news. For a row whose numbers moved neither does anything but
+    /// the preview, which prints the turnover of its last minute.
     pub(super) fn follow_rows(&mut self, cx: &mut Context<Self>) {
         if !self.choosing() {
             return;
@@ -333,24 +334,31 @@ impl ScreenerView {
         let ways = (way(-1), way(1));
         let coin = line.map(|line| {
             let entry = self.rows[line].chart_entry(&self.prepared.entries);
-            (PreviewCoin::of(entry), entry.row.market.clone())
+            let volume = entry.row.vol_1m;
+            (PreviewCoin::of(entry), entry.row.market.clone(), volume)
         });
         let (preview, news) = (self.companion.preview.clone(), self.companion.news.clone());
         preview.update(cx, |preview, cx| preview.set_ways(ways, cx));
         // A coin that left the list keeps its chart; its news go on by its market.
         let market = match coin {
-            Some((coin, market)) => {
-                preview.update(cx, |preview, cx| preview.show(coin, cx));
+            Some((coin, market, volume)) => {
+                preview.update(cx, |preview, cx| {
+                    preview.show(coin, cx);
+                    preview.set_volume(Some(volume), cx);
+                });
                 Some(market)
             }
-            None => self.chosen.as_ref().map(|(_, market)| market.clone()),
+            None => {
+                preview.update(cx, |preview, cx| preview.set_volume(None, cx));
+                self.chosen.as_ref().map(|(_, market)| market.clone())
+            }
         };
         if let Some(market) = market.filter(|_| self.companion.news_on) {
             news.update(cx, |news, cx| news.follow(&market, cx));
         }
     }
 
-    /// A key pressed anywhere on the tab but in the bottom bar: Esc puts out an armed bell, the arrows
+    /// A key pressed anywhere on the tab but in the bottom bar: Esc puts down an armed tool, the arrows
     /// step through the rows while something is there to show them, and the rest scroll the table
     /// (`super::super::keys`).
     fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

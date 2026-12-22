@@ -260,14 +260,16 @@ from its card: the terminal makes the new key and keeps the old one until the co
 
 **Other**: Screener (a window of tabs that reopens on the last one picked, a tab behind another following
 no data until it is shown; the gear beside the tabs holds what concerns the whole window: whether
-the selection is remembered, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
+the selection is remembered, which four timeframes the preview shows at once and whether it shows its
+figures, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
 the cores of the clicked core's group. The Coins tab is the table of every market; its `24h Move`
 column says where the last 24 hours took the price, with the sign, and by what way: up, down, flat,
 up and back, down and back; it stays empty until the core's candles reach a day back. Beside the table
 stands the preview of the coin chosen in it, behind the bottom bar's Preview switch (on as shipped):
 the Levels tab's own cell with its lines, bell, ruler and Ctrl captions, on one timeframe (1h as
-shipped) or on 1m, 5m, 15m and 1h at once, opened on the last 200 bars with room right of the price. A
+shipped) or on four at once (1m, 5m, 15m and 1h until the gear says otherwise), opened on the last 200 bars with room right of the price; under the charts stand the coin's correlation with
+BTC of its own exchange over 24 hours, by five-minute moves, and its turnover of the last minute. A
 click on a row chooses its coin, and so do the arrow keys and the preview's back and next buttons, in
 the order the table shows; the row is highlighted, the last chosen coin is remembered, and a coin that
 leaves the filter stays in the preview. A click on the coin's name or a double click on the row opens
@@ -291,7 +293,8 @@ coin on the one its level is nearest on), 1m, 5m, 15m, 1h or 4h, a thousand bars
 head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
 click opens the coin on the cell's timeframe, in the preview too; the bell, pressed in any cell, makes the next click on any chart an alert at that
 price (Esc or the bell again cancels), a drag on its line moves it, the cross at the line's right end
-deletes it, a right click does the same and sets one at the nearest level too, the ruler's modifier measures; candles come from the local cache, minutes from the trades in memory too, and
+deletes it, a right click does the same and sets one at the nearest level too, the ruler's modifier measures while it is dragged, and the "%" beside the bell makes the next drag on any
+chart a measurement that stays until the next press; candles come from the local cache, minutes from the trades in memory too, and
 what is missing from the exchange, once per coin and timeframe: for the charts at once, for the coins
 the grid chooses from one request after another while the tab is on screen, for the 100 most volatile
 at most and never when it chooses from all; 2x2 to 6x4 charts, fewer where the window has no room. All of
