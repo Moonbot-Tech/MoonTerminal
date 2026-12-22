@@ -534,7 +534,7 @@ function notifyTradesOn() {
 
 /** Check the initial category and return whether the menu and form fit beside each other. */
 async function assertSettingsRoot(page) {
-    await page.waitForSelector('[data-settings-category="notifications"]');
+    await page.waitForSelector('[data-settings-category="notifications"]:enabled');
     return page.evaluate(() => {
         const host = document.querySelector('section[data-tab="settings"]');
         // Minimum menu width, divider and minimum form width after the shell rail.
