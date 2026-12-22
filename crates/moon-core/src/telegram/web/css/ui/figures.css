@@ -192,6 +192,8 @@ body:has(#sheet:not([hidden])) .cstack {
     overflow-wrap: anywhere;
 }
 
+.cmd-status[role="button"] { cursor: pointer; }
+.cmd-status[role="button"]:focus-visible { outline: 2px solid var(--shell-link); outline-offset: -2px; }
 .cmd-status.warn { --tone: var(--shell-warn); }
 .cmd-status.neg { --tone: var(--shell-danger); }
 .cmd-status.pending { --tone: var(--shell-link); }

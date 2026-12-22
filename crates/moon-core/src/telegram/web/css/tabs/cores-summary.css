@@ -22,14 +22,27 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-2);
-    width: 100%;
+    width: calc(100% - 2 * var(--sp-3));
+    margin: var(--sp-2) var(--sp-3);
+    border-radius: var(--sp-2-5);
     padding: var(--sp-2) var(--sp-3-5);
     min-height: var(--tap);
     text-align: left;
-    background: color-mix(in srgb, var(--shell-danger) 8%, transparent);
+    background: color-mix(in srgb, var(--shell-danger) 5%, var(--shell-panel));
     color: var(--shell-danger);
 }
-.core-attention span span { display: block; color: var(--ink); }
+.core-attention svg {
+    flex: none;
+    width: calc(20 * var(--px));
+    height: calc(20 * var(--px));
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.core-attention > span { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.core-attention span span { display: block; color: var(--ink); font-weight: 400; }
 .mass-title { display: block; font-weight: 600; margin-bottom: var(--sp-1); }
 .mass-group {
     padding-block: var(--sp-1-5) var(--sp-2);

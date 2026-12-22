@@ -50,7 +50,8 @@ function finishCommand(path, body, res, context, onSuccess) {
     if (res.status === 401 || res.status === 403) context.denied?.(res);
     if (success && onSuccess) onSuccess(res.data);
     if (!commandUnresolved(res) && !(success && path === "/api/core/reconnect")) haptic(success ? "success" : "error");
-    reloadAfterCommand(!commandUnresolved(res));
+    // The failed follow-up read needs the previous rows and their original timestamp.
+    reloadAfterCommand(!commandUnresolved(res) || current === "cores" || current === "orders");
 }
 
 /** Confirm once unless confirmText is null, then report a full success to the optional caller. */

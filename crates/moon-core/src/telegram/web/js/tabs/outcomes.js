@@ -147,12 +147,18 @@ export function commandResult(path, body, res, context) {
     if (context.kind === "market" || context.kind === "order") {
         context = { ...context, receipt: context.action + " · " + context.target };
     }
-    if (commandUnresolved(res) && (toggle || context.strategySwitch || res.status !== 504)) {
+    // A switch timeout still awaits observation. Reconnect has its own terminal timeout text.
+    var switchCore = path === "/api/core/switch" || path === "/api/cores/switch";
+    if (commandUnresolved(res) && (toggle || switchCore || res.status !== 504)) {
         var until;
         if (path === "/api/strategy/toggle") until = strategyRead(body);
         else if (core && !cancelAll) until = coresRead(body.cores || [body.core]);
         else until = (pane, data) => pane === "orders" && Array.isArray(data.orders);
         var detail = core && !cancelAll ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
+        if (core && !cancelAll && !toggle && !context.strategySwitch) {
+            detail = tr("mini_cmd_wait_cores");
+            context = { ...context, alwaysLabel: true };
+        }
         showCmdLine(tr(toggle ? "mini_strategy_unknown" : core && !cancelAll ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
         return false;
     }
