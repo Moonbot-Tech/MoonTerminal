@@ -130,6 +130,8 @@ export function setOrderView(view) {
 
 /** Show a write's outcome: a haptic and the host's report, or the refusal; then read again. */
 function tradeDone(res, minimum, context) {
+    // Close the controls before releasing the busy lock. Only a fresh market read can rearm them.
+    if (res.status === 403) orderView.denyTrading();
     tradeBusy = false;
     orderView.paintBusy();
     if (res.ok && res.data && res.data.ok === true) {
