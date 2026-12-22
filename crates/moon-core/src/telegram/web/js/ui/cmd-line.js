@@ -147,7 +147,7 @@ onSheetToggle(function () {
     sizeFeedback();
 });
 
-/** Reveal a new timed result in its owning pane once, before expiry and never on a repaint. */
+/** Reveal a new result once, whether it expires on a timer or on the next matching read. */
 export function showCmdLine(text, tone, context) {
     context = context || {};
     // Starting another action supersedes ordinary feedback, never a pending read or a native reply.
@@ -160,7 +160,7 @@ export function showCmdLine(text, tone, context) {
     var line = { node, text, message: text, context, dismiss };
     place(line);
     lines.add(line);
-    if (!context.until) context.reveal?.(node);
+    context.reveal?.(node);
     /** A timer and a matching read may race each other. */
     function dismiss() {
         if (stopExpiry) stopExpiry();

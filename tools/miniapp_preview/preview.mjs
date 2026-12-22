@@ -4746,6 +4746,24 @@ async function coreCounts(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** A dropped reply needs the same reveal as a partial cancellation, even without an expiry timer. */
+async function shortCoreErrors(p, t) {
+    await coreCounts(p, t);
+    await p.route("**/api/core/cancel_all", r => r.abort());
+    await p.locator(".core-detail").evaluate(card => {
+        const detail = card.closest(".split-detail");
+        detail.scrollTop = detail.scrollHeight;
+    });
+    await p.click(".detail-actions .cmd-danger");
+    const line = ".detail-controls .core-outcomes .neg";
+    await p.locator(line).filter({ hasText: t.mini_cmd_unknown }).waitFor();
+    await settle(p);
+    await shellShot(p, "cores-unresolved");
+    const issues = [];
+    await checkMessage(p, line, issues);
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 /** Exercise the real minimum divider and measure text inside the pinned, timed slot. */
 async function narrowOrders(p, t) {
     const issues = [], samples = [];
@@ -4951,7 +4969,7 @@ async function pendingFacts(p, t) {
 
 const SCREENS = [
     { name: "list-short-orders", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortOrderErrors },
-    { name: "list-short-cores", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: coreCounts },
+    { name: "list-short-cores", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortCoreErrors },
     { name: "list-pending", run: pendingFacts },
     { name: "list-narrow", run: narrowOrders },
     { name: "list-tape", run: orderTape },
@@ -7148,7 +7166,7 @@ async function shoot(browser, html, opts, texts) {
                 const busy = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of 503"));
                 if (busy !== -1) log.errors.splice(busy, 1);
             }
-            if (["shell-stack", "shell-writes", "list-cores", "list-orders", "strategy-read-error"].includes(screen.name)) {
+            if (["shell-stack", "shell-writes", "list-cores", "list-short-cores", "list-orders", "strategy-read-error"].includes(screen.name)) {
                 const actual = log.errors.splice(errorsFrom);
                 if (screen.name === "list-orders" && theme === "dark") {
                     const expired = actual.findIndex(e => e.includes("status of 401"));
