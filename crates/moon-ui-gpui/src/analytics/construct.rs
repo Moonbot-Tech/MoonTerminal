@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Summary period a window opens on when nothing is saved: a rolling 365 days.
+const DEFAULT_SUMMARY_PERIOD: Period = Period::Year;
+/// Strategy tuning period a window opens on when nothing is saved: the whole history.
+const DEFAULT_TUNING_PERIOD: Period = Period::All;
+
 impl AnalyticsView {
     /// The time axis every replicated report timestamp in this window is read through.
     ///
@@ -176,7 +181,8 @@ impl AnalyticsView {
         )
         .detach();
 
-        // Period: the previous layout selection, defaulting to the current calendar month.
+        // Period: the previous layout selection, defaulting to DEFAULT_SUMMARY_PERIOD /
+        // DEFAULT_TUNING_PERIOD.
         let saved_period = backend
             .read(cx)
             .layout
@@ -261,14 +267,14 @@ impl AnalyticsView {
                 layout.analytics_strat_cols2,
             )
         };
-        // Calendar mode from the previous run, defaulting to Month.
+        // Calendar mode from the previous run, defaulting to Year.
         let saved_mode = backend
             .read(cx)
             .layout
             .analytics_heat_mode
             .as_deref()
             .and_then(calendar::CalMode::from_id)
-            .unwrap_or(calendar::CalMode::Month);
+            .unwrap_or(calendar::CalMode::Year);
         let session = backend.read(cx).ui_session.analytics.clone();
         let workspace_scope = analytics_workspace_scope(backend.read(cx));
         let display_scope = analytics_display_scope(backend.read(cx));
@@ -344,10 +350,12 @@ impl AnalyticsView {
             report_refresh: RefreshGate::new(initial_report_generation, std::time::Instant::now()),
             report_busy_retries: BusyRetryBudget::default(),
             tab,
-            period: saved_period.unwrap_or(Period::CurMonth),
-            strat_period: saved_strat_period.unwrap_or(Period::CurMonth),
-            data_period: saved_period.unwrap_or(Period::CurMonth),
-            data_range: saved_period.unwrap_or(Period::CurMonth).range(bound_zone),
+            period: saved_period.unwrap_or(DEFAULT_SUMMARY_PERIOD),
+            strat_period: saved_strat_period.unwrap_or(DEFAULT_TUNING_PERIOD),
+            data_period: saved_period.unwrap_or(DEFAULT_SUMMARY_PERIOD),
+            data_range: saved_period
+                .unwrap_or(DEFAULT_SUMMARY_PERIOD)
+                .range(bound_zone),
             data_dirty: false,
             cores: Vec::new(),
             last_cores_at: None,
@@ -371,7 +379,7 @@ impl AnalyticsView {
             data: ProfitLoadState::default(),
             summary_derived: None,
             strategy_data: ProfitLoadState::default(),
-            strategy_data_period: saved_strat_period.unwrap_or(Period::CurMonth),
+            strategy_data_period: saved_strat_period.unwrap_or(DEFAULT_TUNING_PERIOD),
             strategy_dirty: true,
             undated: None,
             undated_error: None,
