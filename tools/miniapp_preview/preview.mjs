@@ -1593,7 +1593,7 @@ async function assertHistoryCut(page) {
     if (!(last.t <= first && first < last.t + 60000)) throw new Error(`the last candle (${last.t}) must hold the first print (${first})`);
 }
 const TRADE_SCREENS = [
-    { name: "chart-tab", viewports: [...TRADE_VIEWPORTS, { width: 568, height: 320 }, { width: 844, height: 390 }],
+    { name: "chart-tab", viewports: [...TRADE_VIEWPORTS, { width: 568, height: 320 }, { width: 844, height: 390 }, { width: 1280, height: 800 }],
         api: () => coinApi(coinFeed({ book: true, marks: true, session: 3.27 })), run: async (p) => {
         await openChartTab(p);
         await choosePreset(p, "sizes", 1);
@@ -3045,11 +3045,13 @@ async function shellFrames(p, t) {
     await shot("report");
     await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).paintPull(72), ASSET_BASE);
     await shot("pull");
-    const clearPull = await p.evaluate(() => {
+    // The period controls move into the rail in landscape. The report body then starts the pane.
+    const paneStart = await p.evaluate(() => document.body.classList.contains("side-nav") ? "#report-body" : "#report-period");
+    const clearPull = await p.evaluate(selector => {
         const disc = document.querySelector("#pull-refresh").getBoundingClientRect();
-        const period = document.querySelector("#report-period").getBoundingClientRect();
-        return disc.bottom <= period.top && Math.abs(disc.left + disc.width / 2 - (period.left + period.width / 2)) < 2;
-    });
+        const pane = document.querySelector(selector).getBoundingClientRect();
+        return disc.bottom <= pane.top && Math.abs(disc.left + disc.width / 2 - (pane.left + pane.width / 2)) < 2;
+    }, paneStart);
     if (!clearPull) throw new Error("Armed pull must sit above the active pane");
     await p.evaluate(async base => {
         const { paintPull, setSpinning } = await import(base + "/js/ui/pull.js");
@@ -3057,8 +3059,8 @@ async function shellFrames(p, t) {
         setSpinning(true);
     }, ASSET_BASE);
     await shot("spinning");
-    if (await p.evaluate(() => document.getElementById("pull-refresh").getBoundingClientRect().bottom
-        > document.getElementById("report-period").getBoundingClientRect().top + 1))
+    if (await p.evaluate(selector => document.getElementById("pull-refresh").getBoundingClientRect().bottom
+        > document.querySelector(selector).getBoundingClientRect().top + 1, paneStart))
         throw new Error("Released pull covered the first row");
     await p.evaluate(async base => (await import(base + "/js/ui/pull.js")).setSpinning(false), ASSET_BASE);
     await settle(p);
