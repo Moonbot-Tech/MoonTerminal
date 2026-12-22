@@ -1,17 +1,5 @@
-//! The second core of a group: offer AUTO, and bring the mode pill back into Lite.
-//!
-//! A group with one core trades it in MANUAL, and Lite's newcomer set hides the AUTO/MANUAL pill.
-//! Once a save adds the core that makes the group two, the left panel of AUTO — every core of the
-//! group in one list — is the view worth offering. So that moment asks, in that group's window,
-//! and, when Lite is on, shows the pill whatever the answer: a user who declined still needs the
-//! control to switch later, and hides it again with the same eye checkbox («Режим АВТО / РУЧНОЙ»).
-//! Each time a group becomes two again (a core removed, then another added) is that moment again,
-//! the reveal included: the developer tied the pill to connecting the second core.
-//!
-//! The pill is revealed through the very override that checkbox stores
-//! (`LiteCfg::set_shown` for [`LiteControl::WorkspaceMode`]), so «Reset to default» clears it like
-//! any other choice, and the newcomer default for a one-core profile stays off. Full mode already
-//! shows the pill and gets no Lite override.
+//! Offer AUTO when a second core joins a group. The mode picker is always available,
+//! so the invitation must leave the group's preset and Lite preferences untouched.
 //!
 //! The moment is read from the saved rows, never from a draft, by the two writers that add one:
 //!
@@ -32,7 +20,6 @@ use moon_core::feed::ConnStatus;
 use moon_ui::{MoonButton, MoonButtonVariant, MoonWindowExt as _, h_flex};
 use rust_i18n::t;
 
-use crate::chrome::lite::LiteControl;
 use crate::{Backend, design};
 
 /// Element id of the question, so a second save while it is still open does not stack another.
@@ -77,17 +64,16 @@ pub(crate) fn groups_reaching_second_core(
 }
 
 impl Backend {
-    /// React to a save that gave a group its second core: reveal the mode pill in Lite and ask
-    /// each such MANUAL group whether to switch to AUTO.
+    /// Ask each MANUAL group that gained a second core whether to switch to AUTO.
     ///
     /// The question opens after the current update, in the group's window as it stands then: a
     /// Settings save rebuilds or reconciles its windows in the same pass, and those open
     /// synchronously (`window::group_window`), so a group that has only now appeared is asked too.
-    /// A group with no window at all is not asked; its pill is revealed all the same.
+    /// Groups without a window receive no prompt.
     ///
     /// Args:
     ///     before: The saved rows before the change; `self.config` holds the rows after it.
-    ///     cx: Backend context, for the Lite publication and the deferred question.
+    ///     cx: Backend context for the deferred question.
     pub(crate) fn offer_auto_for_second_core(
         &mut self,
         before: &[ServerConfig],
@@ -110,17 +96,6 @@ impl Backend {
         );
         if groups.is_empty() {
             return;
-        }
-        // Lite is per window group, so reveal the mode picker in each group that gained a core.
-        for group in &groups {
-            if self.lite_cfg(group).on {
-                let control = LiteControl::WorkspaceMode;
-                self.edit_lite(
-                    group,
-                    |cfg| cfg.set_shown(control.key(), control.lite_default(), true),
-                    cx,
-                );
-            }
         }
         let backend = cx.entity();
         for group in groups {

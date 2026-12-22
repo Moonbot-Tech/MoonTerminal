@@ -21,6 +21,17 @@ fn all_active(_: &str) -> bool {
 /// The ask itself: one core in the group, a new one saved into it.
 #[test]
 fn a_second_core_added_to_a_group_asks() {
+    let offer = include_str!("../second_core.rs")
+        .split_once("fn offer_auto_for_second_core(")
+        .expect("offer")
+        .1
+        .split_once("fn tick_second_core(")
+        .expect("end of offer")
+        .0;
+    assert!(
+        !offer.contains("edit_lite("),
+        "offering AUTO must not modify the active preset"
+    );
     let before = [row(1, "default", true)];
     let after = [row(1, "default", true), row(2, "default", true)];
     assert_eq!(
