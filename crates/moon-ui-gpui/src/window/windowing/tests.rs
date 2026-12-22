@@ -9,7 +9,9 @@ use super::{TaskbarHideTask, bounds_for_persistence, window_bounds_for};
 /// A pre-upgrade restore rectangle must not permanently cap the new native resize hint.
 #[gpui::test]
 fn group_window_restores_at_least_the_chart_minimum(cx: &mut gpui::TestAppContext) {
-    use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, group_window_bounds};
+    use crate::window::group_window::{
+        GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, group_window_bounds,
+    };
     cx.update(|app| {
         let display = app.primary_display().expect("display");
         let work = display.visible_bounds();

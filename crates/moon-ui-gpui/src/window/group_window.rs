@@ -14,9 +14,16 @@ use crate::shell::Shell;
 use crate::window::windowing;
 use crate::{Backend, design};
 
-/// Reserve a chart between the coin column and exchange books so both trade actions fit.
-pub(crate) const GROUP_WINDOW_MIN_W: f32 =
-    min_extent("Coins") + CHART_SLOT_SIZE.0 + crate::panels::ExchangeBooksPanel::MIN_WIDTH;
+/// MoonUI's private DOCK_RESIZE_HIT_SIZE occupies space between adjacent dock panes.
+const DOCK_SPLITTER_W: f32 = 6.;
+
+/// Reserve both splitters and the chart's one-pixel borders between the coin column and books.
+pub(crate) const GROUP_WINDOW_MIN_W: f32 = min_extent("Coins")
+    + DOCK_SPLITTER_W
+    + CHART_SLOT_SIZE.0
+    + 2.
+    + DOCK_SPLITTER_W
+    + crate::panels::ExchangeBooksPanel::MIN_WIDTH;
 /// Keep one chart slot and the bottom dock below the header and trading toolbar.
 pub(crate) const GROUP_WINDOW_MIN_H: f32 = design::HEADER_TOP_H
     + design::TOOLBAR_H

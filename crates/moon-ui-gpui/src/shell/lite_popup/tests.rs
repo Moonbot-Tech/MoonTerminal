@@ -291,25 +291,22 @@ impl Render for Probe {
                 own: true,
             },
         ];
-        div()
-            .w(px(viewport))
-            .h(px(COMPACT_HEIGHT / self.1))
-            .child(
-                div()
-                    .debug_selector(|| "picker".into())
-                    .w(px(popup_width(viewport, cx)))
-                    .border_1()
-                    .p(px(12.))
-                    .child(presets::catalogue(
-                        &list,
-                        Some(&self.0),
-                        Some(presets::Problem::Name),
-                        Rc::new(|_, _, _| {}),
-                        width,
-                        MoonPalette::active(cx),
-                        cx,
-                    )),
-            )
+        div().w(px(viewport)).h(px(COMPACT_HEIGHT / self.1)).child(
+            div()
+                .debug_selector(|| "picker".into())
+                .w(px(popup_width(viewport, cx)))
+                .border_1()
+                .p(px(12.))
+                .child(presets::catalogue(
+                    &list,
+                    Some(&self.0),
+                    Some(presets::Problem::Name),
+                    Rc::new(|_, _, _| {}),
+                    width,
+                    MoonPalette::active(cx),
+                    cx,
+                )),
+        )
     }
 }
 

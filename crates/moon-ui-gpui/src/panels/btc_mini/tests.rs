@@ -250,6 +250,19 @@ impl Render for DockProbe {
     }
 }
 
+/// The live panel needs a session. Pin its delegation to the rule exercised by the dock
+/// fixture so that putting a raw ticker back on the live tab also fails the layout test.
+#[test]
+fn btc_mini_header_uses_the_tested_dock_label() {
+    let (_, panel) = include_str!("mod.rs")
+        .split_once("impl Panel for BtcMiniPanel")
+        .expect("live panel");
+    let (_, label) = panel.split_once("fn tab_name(").expect("tab label");
+    let (_, body) = label.split_once('{').expect("tab label body");
+    let (body, _) = body.split_once('}').expect("end of tab label");
+    assert_eq!(body.trim(), "Some(dock_label(self.held.coin, &self.gate))");
+}
+
 /// A separate tab caption would repeat the selected ticker beside the two switch cells.
 /// Check both picks with the narrow and wide dock controls present.
 #[gpui::test]
@@ -265,6 +278,10 @@ fn btc_mini_header_names_each_coin_once(cx: &mut TestAppContext) {
             });
             let btc = view.debug_bounds("moon-segment-cell:0").expect("BTC");
             let eth = view.debug_bounds("moon-segment-cell:1").expect("ETH");
+            let handle = view.debug_bounds("mini-dock:tab-host:0").expect("drag tab");
+            // The empty drag tab retains only MoonUI's two 8 px insets.
+            assert_eq!(handle.size.width, px(16.), "{width}: {handle:?}");
+            assert!(view.debug_bounds("moon-segment-cell:2").is_none());
             assert!(btc.left() >= px(0.) && btc.right() <= eth.left() && eth.right() <= px(width));
             view.update(|window, app| {
                 let tab = panel.read(app).tab_name(app).expect("no panel ID fallback");
