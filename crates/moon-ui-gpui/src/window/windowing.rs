@@ -271,7 +271,7 @@ pub(crate) enum ToolWindow {
     CoreExpert,
     Report,
     CoreCommands,
-    ConnectWizard,
+    ConnectWizard { zoom: f32 },
 }
 
 impl ToolWindow {
@@ -282,7 +282,8 @@ impl ToolWindow {
             Self::Assets | Self::CoreExpert => (1920.0, 1200.0),
             Self::Settings => (1680.0, 1120.0),
             Self::ProfitMonitor => (1440.0, 1080.0),
-            Self::CoreCommands | Self::ConnectWizard => (1200.0, 960.0),
+            Self::CoreCommands => (1200.0, 960.0),
+            Self::ConnectWizard { zoom } => (1200.0 * zoom, 960.0 * zoom),
         }
     }
 
@@ -344,7 +345,7 @@ impl ToolWindow {
     pub(crate) fn placement(
         self,
         saved: Option<GeomRect>,
-        minimum: Option<Size<Pixels>>,
+        minimum: Size<Pixels>,
         owner: Option<AnyWindowHandle>,
         owner_display: Option<DisplayId>,
         cx: &mut App,
@@ -371,7 +372,7 @@ impl ToolWindow {
             remembered,
             work,
             || cx.primary_display().map(|d| d.visible_bounds()),
-            minimum.unwrap_or_default(),
+            minimum,
         );
         let bounds = if saved.is_some() {
             reachable_window_bounds(bounds, display_id, None, cx)
@@ -391,7 +392,7 @@ impl ToolWindow {
         owner_display: Option<DisplayId>,
         cx: &mut App,
     ) -> WindowOptions {
-        let (bounds, display_id) = self.placement(saved, Some(minimum), owner, owner_display, cx);
+        let (bounds, display_id) = self.placement(saved, minimum, owner, owner_display, cx);
         let mut options = tool_window_options(title, bounds, Some(minimum), owner);
         options.display_id = display_id;
         options

@@ -18,9 +18,6 @@ use rust_i18n::t;
 use crate::Backend;
 use view::CoreCmdsView;
 
-/// Keep testing the compact size used by earlier versions alongside the native minimum.
-#[cfg(test)]
-pub(crate) const DEFAULT_SIZE: (f32, f32) = (760.0, 520.0);
 /// Smallest supported command-window geometry in design pixels.
 pub(crate) const MIN_SIZE: (f32, f32) = (520.0, 400.0);
 

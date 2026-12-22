@@ -1,8 +1,8 @@
 //! Draw the real command window over neutral facts in every language, theme, and page state.
 
+use super::MIN_SIZE;
 use super::pages::Confirm;
 use super::view::CoreCmdsView;
-use super::{DEFAULT_SIZE, MIN_SIZE};
 use crate::backend::core_cmds::{CmdArgs, CmdError, CmdPhase, CmdRequest};
 use gpui::{FontWeight, px};
 use moon_core::config::{Language, UiThemeMode};
@@ -286,7 +286,8 @@ fn all_command_states_fit_locales_themes_and_window_sizes(cx: &mut gpui::TestApp
                     app,
                 )
             });
-            for (w, h) in [MIN_SIZE, DEFAULT_SIZE] {
+            // Retain compact coverage and exercise the opening size on a 1920 x 1080 desktop.
+            for (w, h) in [MIN_SIZE, (760.0, 520.0), (1200.0, 810.0)] {
                 for scenario in 0..49 {
                     TEXTS.with(|texts| texts.borrow_mut().clear());
                     let handle = cx.open_window(gpui::size(px(w), px(h)), |window, cx| {

@@ -722,20 +722,18 @@ pub(crate) fn open_login(
     }
 }
 
-/// Keep the design size as a fallback only when the platform reports no usable desktop.
+/// Reserve enough space for the translated start screen on first open. The user can still
+/// resize down to the smaller native minimum, and a smaller work area wins over both.
 fn opening_bounds(work: Option<Bounds<Pixels>>, zoom: f32) -> Bounds<Pixels> {
+    let start = size(px(DEFAULT_SIZE.0 * zoom), px(DEFAULT_SIZE.1 * zoom));
     let Some(work) = work else {
         return Bounds {
             origin: Point::default(),
-            size: size(px(DEFAULT_SIZE.0 * zoom), px(DEFAULT_SIZE.1 * zoom)),
+            size: start,
         };
     };
-    crate::window::windowing::ToolWindow::ConnectWizard.bounds(
-        None,
-        Some(work),
-        || None,
-        size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom)),
-    )
+    let wizard = crate::window::windowing::ToolWindow::ConnectWizard { zoom };
+    wizard.bounds(None, Some(work), || None, start)
 }
 
 /// Open the wizard, or bring up the one that is open.
