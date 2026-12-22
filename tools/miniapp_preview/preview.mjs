@@ -3997,6 +3997,18 @@ async function screenContrast(p, selectors) {
     assertContrast(samples);
 }
 
+/** Apply the phone safe areas before measuring the available landscape pane. */
+async function phoneInsets(p) {
+    const inline = await p.evaluate(() => {
+        if (!document.body.classList.contains("side-nav")) return false;
+        for (const [edge, px] of Object.entries({ top: 44, bottom: 21, left: 47, right: 47 }))
+            document.documentElement.style.setProperty("--tg-safe-area-inset-" + edge, px + "px");
+        return true;
+    });
+    if (inline) await settle(p);
+    return inline;
+}
+
 /** Measure controls on the real tabs after navigation. */
 async function shellContrast(p) {
     const samples = [];
@@ -4952,6 +4964,24 @@ const SCREENS = [
         }
         if (failures.length) throw new Error("Wrong 500 panel on " + failures.join(", "));
     } },
+    // Measure against the visible pane, not a table widened by its own contents.
+    { name: "report-wide-amount", api: () => {
+        const data = fixture("report_month");
+        data.by_core[0].name = "CORE_" + "X".repeat(59);
+        data.by_core[0].money = { orders: 301, usdt: 1234567890.12, text: "+1234567890.12$" };
+        return { "/api/report": data };
+    }, run: async p => {
+        await phoneInsets(p);
+        const amount = p.getByText("+1234567890.12$", { exact: true });
+        await amount.scrollIntoViewIfNeeded();
+        const box = await amount.evaluate(cell => {
+            const pane = cell.closest(".report-list");
+            return { right: cell.getBoundingClientRect().right, edge: pane.getBoundingClientRect().right,
+                name: cell.parentElement.cells[0].offsetWidth, overflow: pane.scrollWidth - pane.clientWidth };
+        });
+        if (box.right > box.edge + 0.5 || box.name < 96 || box.overflow > 0)
+            throw new Error("core amount outside pane " + JSON.stringify(box));
+    } },
     { name: "report-layout", api: {
         "/api/report": raw => {
             const data = fixture("report_month");
@@ -5126,12 +5156,7 @@ const SCREENS = [
     } },
     { name: "deals-layout", run: async p => {
         const issues = [];
-        const inline = await p.evaluate(() => {
-            if (!document.body.classList.contains("side-nav")) return false;
-            for (const [edge, px] of Object.entries({ top: 44, bottom: 21, left: 47, right: 47 }))
-                document.documentElement.style.setProperty("--tg-safe-area-inset-" + edge, px + "px");
-            return true;
-        });
+        const inline = await phoneInsets(p);
         let pending;
         await p.route("**/api/trades", route => { pending = route; }, { times: 1 });
         await nav(p, "deals");
@@ -5206,6 +5231,24 @@ const SCREENS = [
             }
         }
         if (issues.length) throw new Error(issues.join(", "));
+    } },
+    { name: "deals-legacy", api: {
+        "/api/trades": { trades: [{ ...fixture("trades").trades[0], coin: "1000000XALPHABET",
+            market: "XALPHABETUSD", core_name: "CORE_A", closed_short_text: "21.12 14:32",
+            profit: 1234567.89, profit_text: "+1234567.89$", profit_pct: 1234.56, profit_pct_text: "+1234.56%" }] },
+    }, run: async p => {
+        await phoneInsets(p);
+        await nav(p, "deals");
+        const box = await p.locator(".trade-row").evaluate(row => {
+            const list = row.closest(".trade-list");
+            const time = row.querySelector(".trade-time");
+            const name = row.querySelector(".trade-name");
+            return { width: name.offsetWidth, overflow: list.scrollWidth - list.clientWidth,
+                date: time.textContent, days: list.querySelectorAll(".trade-day").length,
+                end: time.getBoundingClientRect().bottom, bottom: row.getBoundingClientRect().bottom };
+        });
+        if (box.days || box.date !== "21.12 14:32" || box.width < 96 || box.overflow || box.end > box.bottom)
+            throw new Error("legacy trade squeezed or grouped " + JSON.stringify(box));
     } },
     { name: "deals-states", api: () => {
         let calls = 0;

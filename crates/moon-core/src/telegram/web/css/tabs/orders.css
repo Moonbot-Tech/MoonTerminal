@@ -142,25 +142,7 @@ section[data-tab="orders"] .order-row {
 :is(.order-row, .sheet:has(.order-toolbar)) .order-side.neg { color: var(--shell-danger); }
 section[data-tab="orders"] .group-head .group-meta { display: flex; max-width: 53%; flex-wrap: wrap; justify-content: flex-end; text-align: right; gap: var(--sp-1); }
 section[data-tab="orders"] .group-head .num { white-space: normal; max-width: 100%; }
-.side-nav:has(section[data-tab="orders"]:not([hidden])) #deals-switch {
-    position: fixed;
-    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)));
-    left: var(--inset-left);
-    width: var(--shell-side);
-    z-index: 5;
-}
-.side-nav:has(section[data-tab="orders"]:not([hidden])) #deals-switch .segments { margin: var(--sp-1); gap: 0; padding: 0; }
-.side-nav:has(section[data-tab="orders"]:not([hidden])) #deals-switch button {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    flex: 1;
-    color: var(--shell-muted);
-    font-size: var(--fs-mini);
-    padding-inline: var(--sp-0-5);
-}
-.side-nav:has(section[data-tab="orders"]:not([hidden])) #deals-switch button.active { color: var(--shell-selected); }
 .side-nav .pane-summary.order-summary {
-    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--tap) + var(--sp-3));
     padding: var(--sp-1) var(--sp-3);
     font-size: var(--fs-small);
 }
@@ -200,9 +182,6 @@ section[data-tab="orders"] .group-head .num { white-space: normal; max-width: 10
 body:has(#sheet .order-toolbar[hidden]) section[data-tab="orders"] .error { visibility: hidden; }
 #sheet:has(.order-toolbar) .chart-retry { min-height: var(--tap); min-width: var(--tap); }
 section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-selected); }
-body:has(section[data-tab="orders"]:not([hidden])) #deals-switch .segments { border-radius: var(--sp-2-5); padding: 0; gap: 0; overflow: clip; }
-body:has(section[data-tab="orders"]:not([hidden])) #deals-switch .segments button { border-radius: 0; color: var(--shell-muted); }
-body:has(section[data-tab="orders"]:not([hidden])) #deals-switch .segments button.active { background: var(--shell-button); color: var(--shell-inverse); }
 .side-nav #sheet:has(.order-toolbar) .sheet-scroll:not(.show-details) .chart-hero:has(.live-tag:not(.stale)) { display: none; }
 .side-nav #sheet:has(.order-toolbar) .sheet-scroll:not(.show-details) .chart-provenance:not(.failed) { display: none; }
 .side-nav #sheet:has(.show-details) :is(.compact-core, .order-chart) { display: none; }

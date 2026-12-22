@@ -169,6 +169,24 @@ section[data-tab="trades"] .list-caption {
 }
 .side-nav .trade-time { grid-column: 3; grid-row: 1; }
 
+/* Old hosts put the date in the time column. Give up the space between them
+   before squeezing the ticker below the split pane's readable minimum. */
+.trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) repeat(2, max-content) minmax(min-content, max-content); }
+.trade-grid:has(.dated) .trade-name { min-width: calc(96 * var(--px) / var(--ui-scale)); }
+.side-nav .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) max-content minmax(min-content, max-content); }
+.trade-row > .trade-time.dated {
+    white-space: normal;
+    line-height: 1.3;
+    min-height: var(--tap);
+    align-content: center;
+}
+.side-nav .trade-grid:has(.dated) .trade-row > .num { padding-left: var(--sp-1-5); }
+@media (max-width: 369px) {
+    .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) max-content minmax(min-content, max-content); }
+    .trade-grid:has(.dated) .trade-percent { grid-column: 2; grid-row: 2; }
+    .trade-grid:has(.dated) .trade-time { grid-column: 3; grid-row: 1; }
+}
+
 /* Reserve space for a ticker beside three aligned figures on a phone. */
 @media (max-width: 399px) {
     .trade-row { padding-inline: var(--sp-2-5); }

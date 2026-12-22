@@ -58,7 +58,8 @@ function tradeRow(trade, grouped) {
     applyMoney(row.appendChild(el("span")), "num trade-profit", trade.profit_text, trade.profit);
     row.appendChild(tradePct(trade, "num trade-percent"));
     const time = grouped ? trade.closed_time_text || "—" : trade.closed_short_text || trade.closed_text;
-    row.appendChild(el("span", "num trade-time", time));
+    const stamp = row.appendChild(el("span", "num trade-time", time));
+    if (!grouped && time?.includes(" ")) stamp.classList.add("dated");
     row.addEventListener("click", () => selectTrade(trade));
     row.addEventListener("keydown", event => {
         if (event.key !== "Enter" && event.key !== " ") return;
