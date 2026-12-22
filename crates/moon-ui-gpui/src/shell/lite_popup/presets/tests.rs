@@ -252,6 +252,46 @@ fn installed_dock_at(
     if id == &PresetId::builtin("scalping") {
         return (dump, fit);
     }
+    if height == 1408. {
+        let mut state = PresetState::default();
+        state.group_mut("GROUP_A").active_manual = id.clone();
+        for extent in [[1100., 760.], [width, height]] {
+            visual.simulate_resize(size(px(extent[0]), px(extent[1])));
+            let current = visual.update(|window, app| {
+                area.update(app, |dock, cx| {
+                    super::manual_dock::refit(&mut fit, dock, extent, window, cx);
+                });
+                let _ = window.draw(app);
+                area.read(app).dump(app)
+            });
+            let moon_ui::PanelInfo::Stack { sizes, .. } = &current.center.children[1].info else {
+                panic!("chart column");
+            };
+            assert!(
+                (sizes[2] - 0.2 * extent[1]).abs() < 0.01,
+                "{extent:?} {sizes:?}"
+            );
+            let captured = crate::shell::presets::PresetCx::capture_dock(
+                current,
+                Some(&fit),
+                extent,
+                &state,
+                "GROUP_A",
+                PresetMode::Manual,
+                &[],
+            )
+            .expect("capture");
+            state.remember(
+                "GROUP_A",
+                id,
+                Sections::from([("manual_dock".into(), captured)]),
+            );
+            let list = rows(state.clone(), "GROUP_A", PresetMode::Manual, extent, &[]);
+            assert!(!list.iter().find(|row| row.active).expect("active").edited);
+        }
+        assert_eq!(visual.debug_bounds("ChartTabs"), Some(chart));
+        assert_eq!(visual.debug_bounds("ExchangeBooks"), Some(books));
+    }
     if width == 1440. {
         let mut resize = |visual: &mut gpui::VisualTestContext, width: f32| {
             visual.simulate_resize(size(px(width), px(720.)));
@@ -315,6 +355,13 @@ fn installed_dock_at(
         );
     }
     (dump, fit)
+}
+
+/// A round trip through a smaller window must preserve both the painted and saved shares.
+#[gpui::test]
+fn live4_arbitrage_restores_bottom_share(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    installed_dock_at(cx, &PresetId::builtin("arbitrage"), 2576., 1408.);
 }
 
 /// A temporary fit must survive a switch without replacing the user's preferred sizes.

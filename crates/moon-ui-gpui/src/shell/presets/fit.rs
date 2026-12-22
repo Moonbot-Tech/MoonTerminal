@@ -1,6 +1,8 @@
 //! Fit nested dock splits to one host without changing the saved layout.
 
-use moon_core::config::presets::{Axis, PresetNode as Node, PresetTopology, frac_from_px};
+use moon_core::config::presets::{
+    Axis, PresetNode as Node, PresetTopology, frac_from_px, px_from_frac,
+};
 use moon_ui::{DockAreaState, DockTopologyByName, DockTopologyNode as Live, PanelInfo, PanelState};
 use std::collections::HashMap;
 
@@ -61,6 +63,14 @@ fn vertical_reserve(item: &Live, basis: Option<f32>) -> f32 {
 /// Split orientation and the panels within that slot.
 type Slot = (bool, Vec<String>);
 
+/// Keep the installed pixels for persistence and the portable ratio for resizing.
+#[derive(Clone, Copy)]
+struct Basis {
+    pixels: f32,
+    fraction: f32,
+    relative_height: bool,
+}
+
 /// A temporary fitted basis belongs to this window only. Match on the contents of the
 /// slot and its axis so that a tab activation is harmless and a divider drag wins.
 #[derive(Clone, Default)]
@@ -70,7 +80,7 @@ pub(crate) struct DockFit {
     tabbed_pair: Option<Live>,
     sizes: HashMap<Slot, (f32, f32)>,
     /// Preferred pixel basis and its portable fraction before the host was resized.
-    fractions: HashMap<Slot, (f32, f32)>,
+    fractions: HashMap<Slot, Basis>,
 }
 
 /// Collect the panel identities of a slot independently of its active tab or dimensions.
@@ -219,11 +229,11 @@ impl DockFit {
             (false, &tree.bottom),
         ] {
             if let Some((item, fraction)) = side {
-                if let Some((_, value)) = self
+                if let Some(value) = self
                     .fractions
                     .get_mut(&(horizontal, slot_names(&node(item.clone()))))
                 {
-                    *value = *fraction;
+                    value.fraction = *fraction;
                 }
                 self.remember_node(item);
             }
@@ -245,11 +255,12 @@ impl DockFit {
                             ..
                         }
                     )
-                    && let Some((_, value)) = self
+                    && let Some(value) = self
                         .fractions
                         .get_mut(&(*axis == Axis::Horizontal, slot_names(&node(child.clone()))))
                 {
-                    *value = *fraction;
+                    value.fraction = *fraction;
+                    value.relative_height = *axis == Axis::Vertical;
                 }
                 self.remember_node(child);
             }
@@ -266,12 +277,12 @@ impl DockFit {
             (false, &mut tree.bottom, &dump.bottom_dock),
         ] {
             if let (Some((item, size)), Some(raw)) = (side, raw) {
-                if let Some((basis, fraction)) = self
+                if let Some(basis) = self
                     .fractions
                     .get(&(horizontal, slot_names(&node(raw_node(&raw.panel)))))
-                    && *basis == raw.size
+                    && basis.pixels == raw.size
                 {
-                    *size = *fraction;
+                    *size = basis.fraction;
                 }
                 self.restore_node_fractions(item, &raw.panel);
             }
@@ -299,12 +310,12 @@ impl DockFit {
                         ..
                     }
                 )
-                && let Some((expected, fraction)) = self
+                && let Some(expected) = self
                     .fractions
                     .get(&(*axis == Axis::Horizontal, slot_names(&node(raw_node(raw)))))
-                && basis == expected
+                && *basis == expected.pixels
             {
-                *value = *fraction;
+                *value = expected.fraction;
             }
             self.restore_node_fractions(child, raw);
         }
@@ -335,12 +346,17 @@ impl DockFit {
     ) -> f32 {
         let px = previous.preferred(horizontal, item, size);
         let key = (horizontal, slot_names(item));
-        let fraction = previous
+        let basis = previous
             .fractions
             .get(&key)
-            .filter(|(basis, _)| *basis == px)
-            .map_or_else(|| frac_from_px(px, extent), |(_, f)| *f);
-        self.fractions.insert(key, (px, fraction));
+            .filter(|basis| basis.pixels == px)
+            .copied()
+            .unwrap_or_else(|| Basis {
+                pixels: px,
+                fraction: frac_from_px(px, extent),
+                relative_height: false,
+            });
+        self.fractions.insert(key, basis);
         px
     }
 
@@ -465,6 +481,23 @@ impl DockFit {
             return;
         }
         let preferred = sizes.clone();
+        // A preset's fractional row follows the host. A fixed strip or a user
+        // drag still owns its pixel basis. Record only the temporary projection.
+        if !*horizontal {
+            for (item, size) in items.iter().zip(sizes.iter_mut()) {
+                let Some(px) = size else { continue };
+                let key = (false, slot_names(item));
+                if let Some(basis) = self.fractions.get(&key)
+                    && basis.relative_height
+                {
+                    let fitted = px_from_frac(basis.fraction, extent[1], MIN_SLOT_PX);
+                    if fitted != *px {
+                        self.sizes.insert(key, (*px, fitted));
+                        *px = fitted;
+                    }
+                }
+            }
+        }
         let portable_free =
             (portable[axis] - dividers(items.len()) - preferred.iter().flatten().sum::<f32>())
                 .max(0.)

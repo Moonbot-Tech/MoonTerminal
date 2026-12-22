@@ -137,8 +137,28 @@ fn factory_manual_split_sizes_leave_room_for_the_chart() {
         .iter()
         .filter(|p| p.mode == PresetMode::Manual)
     {
-        let tree = serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
-        let layout = topology::pixels(tree, [2090., 1300.]);
+        let tree: PresetTopology =
+            serde_json::from_value(preset.sections["manual_dock"].clone()).expect("dock");
+        let mut layout = topology::pixels(tree.clone(), [2090., 1300.]);
+        let original = layout.clone();
+        let mut fit = super::DockFit::default();
+        fit.fit(&mut layout, [2090., 1300.]);
+        fit.remember_preset(&tree);
+        for extent in [[1100., 760.], [2576., 1408.], [2090., 1300.]] {
+            fit.fit(&mut layout, extent);
+            let mut slots = Vec::new();
+            inspect(&layout.center, &mut slots);
+            let orders = slots
+                .iter()
+                .find(|(name, _)| name == "Orders")
+                .expect("Orders");
+            assert!(
+                (orders.1 / extent[1] - 0.2).abs() < 0.0001,
+                "{} {extent:?} {orders:?}",
+                preset.id.0
+            );
+            assert_eq!(fit.preferred_topology(layout.clone()), original);
+        }
         let mut sizes = Vec::new();
         inspect(&layout.center, &mut sizes);
         let dimension = |name: &str| {
@@ -148,11 +168,6 @@ fn factory_manual_split_sizes_leave_room_for_the_chart() {
                 .expect("sized slot")
                 .1
         };
-        assert!(
-            (0.18..=0.22).contains(&(dimension("Orders") / 1300.)),
-            "{}",
-            preset.id.0
-        );
         if layout.panel_names().iter().any(|n| n == "Coins") {
             assert!((dimension("Coins") - 340.).abs() <= 2.);
             assert_eq!(dimension("BtcMini"), 205.);
