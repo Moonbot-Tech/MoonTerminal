@@ -982,6 +982,7 @@ const CHART_SCREENS = [
         // the waiting note over them, never an empty box.
         if (!await p.$("#sheet .chart-wrap canvas")) throw new Error("a feed with no print yet must still draw the axis and the order's lines");
         if (!await p.$("#sheet .chart-wrap .chart-waiting")) throw new Error("the waiting note must sit over the chart");
+        if (await p.isVisible("#sheet .chart-tf")) throw new Error("No time controls before the first print");
         await liveScaleProblems(p, 2.4185, [2.439, 2.4185, 2.392]);
         await axisOverlaps(p);
     } },
@@ -1127,7 +1128,13 @@ const CHART_SCREENS = [
         // Closed: the banner shows and the order's actions are gone.
         await p.waitForFunction(() => !!document.querySelector("#sheet .chart-banner:not([hidden])")
             && document.querySelector("#sheet .chart-provenance").textContent === window.telegramLabels.mini_chart_frozen
-            && !document.querySelector("#sheet .chart-actions .cmd"), null, { timeout: 8000 });
+            && !document.querySelector("#sheet .chart-actions .order-actions")
+            && document.querySelector("#sheet .order-closed"), null, { timeout: 8000 });
+        if (await p.isVisible('section[data-tab="orders"] .list-grip')) {
+            await p.click("#app-more");
+            await p.keyboard.press("Escape");
+            await p.waitForSelector("#sheet .order-closed");
+        }
         if (await p.isVisible(".order-details-toggle")) await p.click(".order-details-toggle");
         const text = await p.locator("#sheet").innerText();
         if (!text.includes(t.mini_trade_exit) || !text.includes("2.4390")) throw new Error("closed sheet must show the trade's exit");
@@ -3965,6 +3972,8 @@ async function listScreens(p, t) {
     }
     await nav(p, "cores");
     if (!await p.isVisible(".core-attention")) throw new Error("Missing unhealthy core link");
+    if (!(await p.textContent(".core-attention")).includes(t.mini_core_disconnected.toLowerCase()))
+        throw new Error("The attention shortcut must explain the failure");
     await shot("masked");
     const mass = p.waitForRequest("**/api/cores/switch");
     await p.click(".mass-pair .cmd-danger");
@@ -4012,6 +4021,11 @@ async function listScreens(p, t) {
         dotted: [...document.querySelectorAll("#sheet .chart-legend i")].some(i => getComputedStyle(i).borderTopStyle === "dotted"),
     }));
     if (!trail.text || !trail.dotted) throw new Error("Missing trailing take: " + JSON.stringify(trail));
+    const facts = await p.locator("#sheet .chart-details .row").allTextContents();
+    if (!facts.some(row => row.includes(t.mini_chart_trail_take) && row.includes("2.4270")) ||
+        !facts.some(row => row.includes(t.mini_trade_entry) && /\d\d:\d\d:\d\d/.test(row)) ||
+        facts.some(row => row.includes(t.mini_chart_now) && row.includes("%")) || await p.textContent("#sheet .chart-provenance"))
+        throw new Error("Incomplete or repeated live facts: " + JSON.stringify(facts));
     const grip = p.locator('section[data-tab="orders"] .list-grip');
     if (await grip.isVisible()) {
         const reachable = await grip.evaluate(g => {
@@ -4112,11 +4126,27 @@ async function listStates(p, t) {
     await p.waitForSelector("#sheet .chart-banner");
     if (await p.locator("#sheet .order-actions button").count()) throw new Error("Closing left commands available");
     await shellShot(p, "lists-closing");
+    if (await p.isVisible('section[data-tab="orders"] .list-grip')) {
+        await p.click("#app-more");
+        await p.keyboard.press("Escape");
+        await p.waitForSelector("#sheet .chart-banner");
+        if (await p.locator("#sheet .order-actions button").count()) throw new Error("More revived a closing order");
+    }
     mode = "closed";
     await p.waitForFunction(text => document.querySelector("#sheet .chart-banner").textContent === text, t.mini_chart_closing_late);
+    await p.waitForSelector("#sheet .order-closed");
+    if (await p.isVisible('section[data-tab="orders"] .list-grip')) {
+        await p.click("#app-more");
+        await p.keyboard.press("Escape");
+        await p.waitForSelector("#sheet .order-closed");
+        await p.waitForSelector("#sheet .chart-wrap[data-ticks]");
+        if (await p.textContent("#sheet .chart-banner") !== t.mini_chart_closing_late) throw new Error("More lost the frozen reply");
+    }
     await shellShot(p, "lists-no-result");
-    await p.keyboard.press("Escape");
+    await p.click("#sheet .order-closed");
+    await p.waitForSelector('[data-seg="trades"][aria-pressed="true"]');
     mode = "denied";
+    await p.click('[data-seg="orders"]');
     await p.click(".order-row");
     await p.waitForSelector("#sheet .chart-state-title");
     if (await p.locator("#sheet .order-actions, #sheet .chart-retry, #sheet .chart-details .num, #sheet .hero-value").count())
@@ -4841,9 +4871,11 @@ const SCREENS = [
     } },
     // The second confirmation on the same sheet must reverse the accepted command.
     { name: "order-sheet-panic", api: () => {
-        const order = { ...CHART_ORDER };
+        const order = { ...CHART_ORDER, emulator: true };
+        const real = { ...CHART_ORDER, uid: "555", entry_text: "2.4189" };
+        const other = { ...real, uid: "556", market: "OTHER", entry_text: "9.9999" };
         return {
-            "/api/orders": { orders: [order], can_control: true },
+            "/api/orders": { orders: [order, real, other], can_control: true },
             "/api/panic": (raw) => {
                 order.panic_armed = JSON.parse(raw).on;
                 return { body: { ...OK, armed: order.panic_armed } };
@@ -4866,6 +4898,9 @@ const SCREENS = [
             if (!shown.includes(label)) throw new Error("stale Panic Sell label: " + shown + " targets " + targets);
         }
         const confirms = await p.evaluate(() => window.confirms);
+        if (!confirms[0].includes("LONG 2.4185 (E)") || !confirms[0].includes("LONG 2.4189") ||
+            confirms[0].includes("9.9999") || !confirms[0].includes(t.mini_panic_other_cores.replace("{coin}", CHART_ORDER.coin)))
+            throw new Error("Incorrect Panic market: " + confirms[0]);
         if (targets.join() !== "true,false" || confirms[1] !== t.mini_panic_off_confirm.replace("{coin}", CHART_ORDER.coin).replace("{core}", CHART_ORDER.core_name)) {
             throw new Error("stale Panic Sell confirmation or target: " + JSON.stringify({ confirms, targets }));
         }

@@ -50,7 +50,16 @@ export function orderActions(host, order, owner, denied) {
     });
     var panic = button("cmd cmd-danger", "", function () {
         var key = armed ? "mini_panic_off_confirm" : "mini_panic_confirm";
-        runCommand(trf(key, { coin, core }), "/api/panic", { core: order.core, market: order.market, on: !armed },
+        var ask = trf(key, { coin, core });
+        if (!armed) {
+            // The core applies Panic to the whole market, even when opened from an emulator row.
+            var rows = (payloads.orders?.orders || []).filter(o => o.core === order.core && o.market === order.market);
+            var scope = trf("mini_panic_scope", { coin, core });
+            if (rows.length > 1) scope += ": " + rows.map(o =>
+                [sideLabel(o.side), o.entry_text, o.emulator ? "(E)" : ""].filter(Boolean).join(" ")).join(", ");
+            ask += "\n\n" + scope + "\n" + trf("mini_panic_other_cores", { coin });
+        }
+        runCommand(ask, "/api/panic", { core: order.core, market: order.market, on: !armed },
             function (result) {
                 if (typeof result.armed !== "boolean") return;
                 reflectPanic(order, result.armed);

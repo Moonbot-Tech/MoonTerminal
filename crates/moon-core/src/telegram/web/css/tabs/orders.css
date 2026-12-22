@@ -225,11 +225,13 @@ body:has(section[data-tab="orders"]:not([hidden])) #deals-switch .segments butto
 #sheet:has(.order-toolbar) .trade-when { white-space: normal; }
 #sheet:has(.order-toolbar) .chart-chip { border-radius: var(--sp-2-5); white-space: normal; }
 #sheet:has(.order-toolbar) .chart-area { margin-inline: var(--sp-3); }
-#sheet:has(.order-toolbar) .chart-wrap { background: var(--shell-bg); border: 1px solid var(--line); border-radius: var(--sp-2-5); }
+#sheet:has(.order-toolbar) .chart-wrap { background: var(--shell-bg); outline: 1px solid var(--line); outline-offset: -1px; border-radius: var(--sp-2-5); }
 #sheet:has(.order-toolbar) .chart-details .row { font-size: var(--fs-caption); min-height: calc(32 * var(--px)); padding-block: var(--sp-1); }
 #sheet:has(.order-toolbar) .chart-details .num { white-space: normal; text-align: right; }
 #sheet:has(.order-toolbar) .chart-actions { padding: 0; border-top: 1px solid var(--line); }
-#sheet:has(.order-toolbar) .chart-actions:has(.sheet-outcomes:empty):has(.order-scope:empty):not(:has(.order-actions)) { display: none; }
+#sheet:has(.order-toolbar) .chart-actions:has(.sheet-outcomes:empty):has(.order-scope:empty):not(:has(.order-actions, .order-closed)) { display: none; }
+#sheet .order-closed { width: 100%; min-height: var(--tap); color: var(--shell-selected); }
+#sheet .order-closed:active { background-color: var(--line); }
 #sheet .order-scope, #sheet:has(.order-toolbar) .sheet-outcomes {
     height: var(--tap);
     overflow-y: auto;
@@ -280,7 +282,7 @@ body:has(section[data-tab="orders"]:not([hidden])) #deals-switch .segments butto
     padding: var(--sp-0-5) var(--sp-3);
     margin: 0;
 }
-.side-nav #sheet:has(.order-toolbar) .chart-provenance:empty { display: none; }
+#sheet:has(.order-toolbar) .chart-provenance:empty { display: none; }
 .side-nav #sheet:has(.order-toolbar) .chart-area { flex: 1 0 calc(114 * var(--px)); }
 .side-nav #sheet:has(.order-toolbar) :is(.chart-wrap, .chart-state) { height: 100%; min-height: calc(114 * var(--px)); }
 .side-nav #sheet:has(.order-toolbar) .chart-state { height: auto; margin: 0; }
