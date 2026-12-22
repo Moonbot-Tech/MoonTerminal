@@ -463,7 +463,7 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
     let body = cmd.split('}').next().unwrap_or("");
     assert!(
         body.contains("min-height: var(--tap);")
-            && css.contains("--tap: calc(44px * var(--ui-scale));")
+            && css.contains("--tap: calc(44px * max(1, var(--ui-scale)));")
             && body.contains("white-space: nowrap;"),
         "Panic Sell must stay on one line and keep the 44px tap height (at the Medium scale)"
     );
@@ -644,10 +644,13 @@ fn mini_telegram_feedback_is_feature_detected() {
         js.contains("BackButton") && js.contains("typeof button.show"),
         "the header back button must be feature-detected"
     );
+    let css = read_mini_app_css();
+    let stamped = ".side-nav .updated:has(b) .age-label";
+    let status = ".side-nav .updated:is(.loading, .none, .failed) .age-label";
     assert!(
-        js.contains("header.clientWidth <= uiPx(300)"),
-        "the updated-time word is dropped at 300px of the Medium page (the cutoff follows \
-         Settings → Scale) so the title row does not wrap"
+        braced_body(&css, stamped).contains("display: none;")
+            && braced_body(&css, status).contains("display: block;"),
+        "the rail may hide the age label beside a timestamp but must keep read status visible"
     );
     let badge = braced_body(&js, "function balanceBadge(");
     assert!(
