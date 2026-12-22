@@ -429,21 +429,16 @@ impl Shell {
             moonui = option_env!("MOONUI_GIT_REV").unwrap_or("unknown")
         )
         .to_string();
-        // Compact drops the group rule and takes the inner gap, exactly as the left groups do.
-        // The right region is `overflow_hidden` with no `flex_none` in the pinned MoonUI
-        // (`moon-ui-components/src/status_bar.rs`), so its trailing `moonbot.pro` is what a
-        // clipped bar loses first — every unit of width this readout does not spend is width the
-        // link keeps. Hence a bare value, no caption, and no rule at the width where it matters.
+        // Keep the non-shrinking rule even in compact mode. Two adjacent mono
+        // values otherwise read like a single address when space is tight.
         right_items.push(
             MoonStatusItem::new(version_label)
                 .id("terminal-version")
                 .color(p.text_soft)
-                .gap_after(if compact { inner_gap } else { group_gap })
+                .gap_after(group_gap)
                 .tooltip(version_tooltip),
         );
-        if !compact {
-            right_items.push(MoonStatusItem::group_separator().gap_after(group_gap));
-        }
+        right_items.push(MoonStatusItem::group_separator().gap_after(group_gap));
         right_items.push(
             MoonStatusItem::new("moonbot.pro")
                 .id("moonbot-link")

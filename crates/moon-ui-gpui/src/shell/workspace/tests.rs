@@ -469,6 +469,21 @@ fn status_lists_skip_rank_table_when_nothing_to_order() {
     }
 }
 
+/// Both compact and wide bars must visibly separate the version from the website.
+#[test]
+fn live4_compact_version_keeps_a_group_separator() {
+    let source = include_str!("../status_bar.rs");
+    let between = source
+        .split_once("terminal-version")
+        .expect("version")
+        .1
+        .split_once("moonbot-link")
+        .expect("link")
+        .0;
+    assert!(between.contains("MoonStatusItem::group_separator()"));
+    assert!(!between.contains("if !compact"));
+}
+
 /// The status memo still uses one fleet index per build, outside the down-core loop.
 #[test]
 fn shell_status_builds_one_fleet_index_per_model_build() {
