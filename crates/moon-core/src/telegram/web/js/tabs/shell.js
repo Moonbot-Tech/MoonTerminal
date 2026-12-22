@@ -274,9 +274,9 @@ function loadTab(name, token, silent) {
     });
 }
 
-/** A period change must select its own clock before starting the replacement read. */
+/** Keep a held draft's snapshot and clock until a replacement read can actually run. */
 export function reloadPane(name, silent) {
-    if (name !== current) return;
+    if (name !== current || holdsReads(tabSpecs[name])) return;
     cancelPending();
     loadToken += 1;
     if (!silent) {

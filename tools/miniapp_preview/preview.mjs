@@ -6051,6 +6051,24 @@ const SCREENS = [
         await settle(p);
         await assertCoinQtyClips(p);
     } },
+    { name: "notify-late-toggle", run: async p => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        const profit = p.locator('[data-settings="profit"]');
+        await profit.fill("42");
+        const clock = p.locator("#app-updated");
+        const stamp = await clock.getAttribute("title");
+        let reads = 0;
+        p.on("request", r => { if (r.url().endsWith("/api/notify")) reads++; });
+        await lateToggle(p, "settings");
+        const after = await clock.getAttribute("title");
+        const draft = await profit.inputValue();
+        const enabled = await p.isEnabled("[data-settings-save]");
+        await p.click("#app-more");
+        const more = await p.innerText("#sheet .chart-updated");
+        if (!stamp || after !== stamp || !more.includes(stamp) || reads || draft !== "42" || !enabled)
+            throw new Error("Settings snapshot changed " + JSON.stringify({ stamp, after, more, reads, draft, enabled }));
+    } },
     { name: "notify-unconfirmed", api: { "/api/notify/save": () => ({ status: 504 }) }, run: async (p, t) => {
         await openNotifications(p);
         await p.click('[data-settings-card="trades"] [role=switch]');
