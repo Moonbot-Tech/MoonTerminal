@@ -11,6 +11,7 @@
   "sections": {
     "mode": "manual",
     "manual_dock": {
+      "exchange_books": "bars",
       "center": {
         "kind": "split",
         "axis": "horizontal",
@@ -32,7 +33,7 @@
                   {
                     "kind": "panel",
                     "name": "BtcMini",
-                    "fixed_px": 240
+                    "fixed_px": 205
                   },
                   0
                 ]

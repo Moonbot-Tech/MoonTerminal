@@ -111,7 +111,10 @@ impl PresetCx<'_, '_> {
 
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
     fn capture_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
-        let dump = self.shell.dock.read(self.app).dump(self.app);
+        let mut dump = self.shell.dock.read(self.app).dump(self.app);
+        if mode == PresetMode::Manual {
+            self.shell.manual_fit.restore(&mut dump);
+        }
         serde_json::to_value(topology::snapshot(
             &dump,
             self.extent(),
@@ -224,9 +227,11 @@ impl PresetCx<'_, '_> {
 
     /// Publish the final Classic dump and selection together, ahead of queued dock events.
     fn publish(&mut self, mut state: PresetState) {
-        let dock = self
-            .manual_applied
-            .then(|| self.shell.dock.read(self.app).dump(self.app));
+        let dock = self.manual_applied.then(|| {
+            let mut state = self.shell.dock.read(self.app).dump(self.app);
+            self.shell.manual_fit.restore(&mut state);
+            state
+        });
         self.shell.backend.update(self.app, |b, app| {
             if let Some(dock) = dock {
                 let entry = state.group_mut(&self.shell.group);

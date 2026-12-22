@@ -31,7 +31,7 @@ fn factory_picker_is_always_visible() {
     }
 }
 
-/// Presets restore chart following, and choosing today's style explicitly pins it.
+/// Scalping follows its current tab. Arbitrage pins Depth even when a retained tab uses Ladder.
 #[gpui::test]
 fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppContext) {
     use crate::panels::ExchangeBooksPanel;
@@ -39,9 +39,9 @@ fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppCon
     use gpui::AppContext;
     use moon_core::config::{BookKind, presets::PresetTopology};
     let style = cx.new(|_| Some(BookKind::Bars));
-    for (id, kind) in [
-        ("scalping", BookKind::Ladder),
-        ("arbitrage", BookKind::Bars),
+    for (id, kind, pinned) in [
+        ("scalping", BookKind::Ladder, None),
+        ("arbitrage", BookKind::Bars, Some(BookKind::Bars)),
     ] {
         let preset = find(PresetMode::Manual, &PresetId::builtin(id)).expect("built-in");
         let mut tree: PresetTopology =
@@ -49,29 +49,31 @@ fn exchange_books_start_in_the_presets_requested_style(cx: &mut gpui::TestAppCon
         let views: ChartViews =
             serde_json::from_value(preset.sections["chart_view"].clone()).expect("chart");
         assert_eq!(views.main.expect("main").chart_graphics.book_kind, kind);
-        assert!(
-            tree.exchange_books.is_none(),
-            "must follow chart until selected"
-        );
+        assert_eq!(tree.exchange_books, pinned);
         manual_dock::available(&mut tree, &[], false);
         cx.update(|app| {
             manual_dock::apply_book(&tree, &style, app);
-            assert_eq!(*style.read(app), None, "{id}");
+            assert_eq!(*style.read(app), pinned, "{id}");
             for chart in [kind, BookKind::Bars, BookKind::Ladder, BookKind::Bars] {
                 assert_eq!(
                     ExchangeBooksPanel::resolve_kind(*style.read(app), Some(chart)),
-                    chart
+                    pinned.unwrap_or(chart)
                 );
             }
-            ExchangeBooksPanel::select_kind(&style, Some(kind), app);
+            let chosen = if kind == BookKind::Bars {
+                BookKind::Ladder
+            } else {
+                BookKind::Bars
+            };
+            ExchangeBooksPanel::select_kind(&style, Some(chosen), app);
             for chart in [BookKind::Ladder, BookKind::Bars] {
                 assert_eq!(
                     ExchangeBooksPanel::resolve_kind(*style.read(app), Some(chart)),
-                    kind
+                    chosen
                 );
             }
             manual_dock::apply_book(&tree, &style, app);
-            assert_eq!(*style.read(app), None);
+            assert_eq!(*style.read(app), pinned);
         });
     }
 }

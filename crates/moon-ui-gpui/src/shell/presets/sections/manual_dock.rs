@@ -55,8 +55,8 @@ fn activate(
     }
 }
 
-/// Return whether a layout was installed, removing omitted identities before MoonUI can append them.
-pub(crate) fn install(
+/// Return the temporary fit of the installed dock, keeping omitted identities out of MoonUI.
+pub(in crate::shell) fn install(
     dock: &mut DockArea,
     cx: &mut Context<DockArea>,
     window: &mut Window,
@@ -64,12 +64,12 @@ pub(crate) fn install(
     extent: topology::Extent,
     hidden: &mut Vec<Rc<dyn PanelView>>,
     restore: impl Fn(&str) -> PanelState,
-) -> bool {
+) -> Option<topology::DockFit> {
     let mut requested = tree.panel_names();
     let mut seen = std::collections::HashSet::new();
     requested.retain(|name| seen.insert(name.clone()));
     if requested.is_empty() {
-        return false;
+        return None;
     }
     let live = dock.topology_by_name(cx).panel_names();
     for name in &live {
@@ -94,9 +94,27 @@ pub(crate) fn install(
             extra.push(panel);
         }
     }
-    dock.apply_topology_by_name(&topology::pixels(tree.clone(), extent), extra, window, cx);
+    let mut layout = topology::pixels(tree.clone(), extent);
+    let mut fit = topology::DockFit::default();
+    fit.fit(&mut layout, extent);
+    dock.apply_topology_by_name(&layout, extra, window, cx);
     activate_layout(tree, dock, window, cx);
-    true
+    Some(fit)
+}
+
+/// Rebudget only split bases. MoonUI retains the current panel instances, tabs and zoom.
+pub(in crate::shell) fn refit(
+    fit: &mut topology::DockFit,
+    dock: &mut DockArea,
+    extent: topology::Extent,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let mut layout = dock.topology_by_name(cx);
+    fit.fit(&mut layout, extent);
+    if layout != dock.topology_by_name(cx) {
+        dock.apply_topology_by_name(&layout, Vec::new(), window, cx);
+    }
 }
 
 /// Activate each requested strip without reopening a deliberately collapsed side.
@@ -160,7 +178,7 @@ impl SectionGlue for ManualDock {
             .get(&cx.group)
             .map(|stored| stored.hidden.clone())
             .unwrap_or_default();
-        cx.manual_applied = cx.shell.dock.update(cx.app, |dock, app| {
+        let fit = cx.shell.dock.update(cx.app, |dock, app| {
             install(
                 dock,
                 app,
@@ -176,6 +194,10 @@ impl SectionGlue for ManualDock {
                 },
             )
         });
+        cx.manual_applied = fit.is_some();
+        if let Some(fit) = fit {
+            cx.shell.manual_fit = fit;
+        }
         if cx.manual_applied
             && let Some(style) = cx
                 .shell

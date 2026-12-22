@@ -155,6 +155,7 @@ fn factory_manual_split_sizes_leave_room_for_the_chart() {
         );
         if layout.panel_names().iter().any(|n| n == "Coins") {
             assert!((dimension("Coins") - 340.).abs() <= 2.);
+            assert_eq!(dimension("BtcMini"), 205.);
         }
     }
 }
@@ -499,7 +500,7 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                     })
                 });
                 assert!(
-                    installed,
+                    installed.is_some(),
                     "a live Classic change must queue a synchronous dump"
                 );
                 area.read(cx).topology_by_name(cx)
@@ -1058,12 +1059,7 @@ fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f3
                 slot[index] = *height;
             } else if let Some(f) = fraction {
                 let px = size.expect("fixed extent");
-                let min = if *horizontal {
-                    child_minimum(child)
-                } else {
-                    112.
-                };
-                assert!((px - (f * extent[index]).max(min)).abs() < 1.0, "{px} {f}");
+                assert!((px - f * extent[index]).abs() < 1.0, "{px} {f}");
                 slot[index] = px;
             } else {
                 slot[index] = remaining;
@@ -1073,21 +1069,52 @@ fn assert_preset_extents(node: &PresetNode, live: &DockTopologyNode, extent: [f3
     }
 }
 
-/// A split must leave enough room for its largest child, even at this fixed viewport.
-fn child_minimum(node: &PresetNode) -> f32 {
-    use crate::persistence::panel_meta::min_extent;
-    match node {
-        PresetNode::Panel { name, .. } => min_extent(name),
-        PresetNode::Tabs { panels, .. } => panels
-            .iter()
-            .map(|name| min_extent(name))
-            .fold(112., f32::max),
-        PresetNode::Split { children, .. } => children
-            .iter()
-            .map(|(child, _)| child_minimum(child))
-            .fold(112., f32::max),
-        PresetNode::Empty => 112.,
+/// A 10% lower strip in a 500px host needs the vertical floor. A 30% strip clears it.
+#[test]
+fn short_order_strip_keeps_a_readable_minimum() {
+    for (fraction, expected) in [(0.1, 112.), (0.3, 150.)] {
+        let mut tree = layout(fraction);
+        let PresetNode::Split { axis, children, .. } = &mut tree.center else {
+            panic!("split")
+        };
+        *axis = Axis::Vertical;
+        children[1].0 = panel("Orders");
+        let DockTopologyNode::Split { sizes, .. } = topology::pixels(tree, [1280., 500.]).center
+        else {
+            panic!("orders split");
+        };
+        assert_eq!(sizes, [None, Some(expected)]);
     }
+}
+
+/// Dragging the outer divider gives both sides explicit sizes. The first is then flexible.
+#[test]
+fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
+    let sections = super::factory(PresetMode::Manual, &PresetId::builtin("arbitrage"));
+    let tree = serde_json::from_value(sections["manual_dock"].clone()).expect("dock");
+    let mut dock = topology::pixels(tree, [1280., 720.]);
+    let DockTopologyNode::Split { sizes, .. } = &mut dock.center else {
+        panic!("root")
+    };
+    sizes[1] = Some(900.);
+    let preferred = dock.clone();
+    let mut fit = topology::DockFit::default();
+    fit.fit(&mut dock, [260., 720.]);
+    let DockTopologyNode::Split { sizes, items, .. } = &dock.center else {
+        panic!("root")
+    };
+    let column = sizes[1].expect("chart column");
+    assert!(column < 254.);
+    let DockTopologyNode::Split { items, .. } = &items[1] else {
+        panic!("column")
+    };
+    let DockTopologyNode::Split { sizes, .. } = &items[1] else {
+        panic!("books")
+    };
+    let book = sizes[1].expect("venue");
+    assert!(book >= 134. && column - book - 6. >= 60.);
+    fit.fit(&mut dock, [1280., 720.]);
+    assert_eq!(dock, preferred);
 }
 
 /// Exercise every embedded definition with live views, including future optional panels.
@@ -1158,15 +1185,18 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
                     dock.apply_topology_by_name(&target, extra, window, app);
                     manual_dock::activate_layout(&tree, dock, window, app);
                 } else {
-                    assert!(manual_dock::install(
-                        dock,
-                        app,
-                        window,
-                        &tree,
-                        extent,
-                        &mut hidden,
-                        |_| panic!("missing stand-in")
-                    ));
+                    assert!(
+                        manual_dock::install(
+                            dock,
+                            app,
+                            window,
+                            &tree,
+                            extent,
+                            &mut hidden,
+                            |_| panic!("missing stand-in")
+                        )
+                        .is_some()
+                    );
                 }
             });
             let actual = area.read(cx).topology_by_name(cx);
@@ -1178,9 +1208,9 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
                 (&tree.bottom, &actual.bottom, 1, tree.bottom_closed),
             ] {
                 assert_eq!(saved.is_some(), side.is_some());
-                if let (Some((node, f)), Some(side)) = (saved, side) {
+                if let (Some((_, f)), Some(side)) = (saved, side) {
                     assert_eq!(side.open, !closed);
-                    assert!((side.size - (f * extent[index]).max(child_minimum(node))).abs() < 1.);
+                    assert!((side.size - f * extent[index]).abs() < 1.);
                     if side.open {
                         center[index] -= side.size;
                     }
@@ -1267,7 +1297,7 @@ fn arbitrage_strip_stays_over_main_at_the_dock_minimum() {
         left[1].0,
         PresetNode::Panel {
             name: "BtcMini".into(),
-            fixed_px: Some(240.),
+            fixed_px: Some(205.),
             bare: false
         }
     );
