@@ -3,7 +3,7 @@
 // Owns: the request queue and the job in flight, the one scheduled background read (setPoll), the
 //   read cadence (POLL_MS, REPORT_POLL_MS) and the retry policy.
 // Exports: api, cancelPending, cancelChartReads, setPoll / clearPoll, the failure tests (transientFailure,
-//   commandUnresolved), newIntent and the timing constants.
+//   commandUnresolved), onAccessDenied, newIntent and the timing constants.
 // Must not: paint anything or know a tab: callers decide what a reply means.
 
 import { tr } from "./i18n.js";
@@ -30,6 +30,13 @@ let busy = false;
 let currentJob = null;
 
 let pollTimer = null;
+
+let accessDenied;
+
+/** Notify the shell even when a chart, sheet or command bypasses the tab reader. */
+export function onAccessDenied(listener) {
+    accessDenied = listener;
+}
 
 // One POST at a time. 503 and 504 retry three times (1s, 2s, 4s) before reporting the final failure.
 // /api/report retries six times, two seconds apart, so a slow month read can land in the cache.
@@ -104,9 +111,11 @@ function cancelReads(matches) {
     }
 }
 
+/** Revoke before any promise continuation can expose the previous grant's data. */
 function finish(job, result) {
     job.resolve(result);
     settle(job);
+    if (result.status === 401 || result.status === 403) accessDenied?.(result, job.path);
 }
 
 /** Send the active job and settle a cancelled read even if the transport completed. */
