@@ -31,7 +31,7 @@ conn.status.none: "Немає даних (збережи налаштуванн�
 # Server-table column headings.
 conn.endpoint_duplicate: "Цю адресу і порт уже використовує ядро %{name}"
 conn.address_ph: "з ключа"
-conn.endpoint_invalid: "Для підключення вкажіть правильну адресу або порт."
+conn.endpoint_invalid: "Неправильний формат — вкажіть адресу, адресу:порт або :порт."
 conn.endpoint_no_address: "У ключі немає адреси, для віддаленого ядра вкажіть її тут."
 
 
@@ -40,7 +40,7 @@ conn.tip.key: "Скопіюйте ключ після налаштування �
 conn.key_ph: "Copy Key у Moonbot"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
-conn.bundle_ph: "назва зв’язки або загальне налаштування"
+conn.bundle_ph: "назва або типове значення"
 conn.tip.proto: "Виберіть таку саму версію протоколу, як на ядрі."
 conn.tip.preset: "Приховане ядро залишається підключеним."
 conn.tip.total: "У режимі «Авто» кожен біржовий рахунок враховується один раз."

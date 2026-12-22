@@ -31,7 +31,7 @@ conn.status.none: "Chưa có dữ liệu (lưu cài đặt để kết nối)"
 # Server-table column headings.
 conn.endpoint_duplicate: "Địa chỉ và cổng này đã được core %{name} dùng"
 conn.address_ph: "từ khóa"
-conn.endpoint_invalid: "Nhập địa chỉ hoặc cổng hợp lệ để kết nối."
+conn.endpoint_invalid: "Sai định dạng, hãy nhập máy chủ, máy chủ:cổng hoặc :cổng."
 conn.endpoint_no_address: "Khóa không có địa chỉ, hãy nhập địa chỉ nếu lõi ở xa."
 
 

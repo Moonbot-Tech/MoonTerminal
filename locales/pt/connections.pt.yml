@@ -31,7 +31,7 @@ conn.status.none: "Sem dados (salve as configurações para conectar)"
 # Server-table column headings.
 conn.endpoint_duplicate: "Este endereço e porta já são usados pelo núcleo %{name}"
 conn.address_ph: "da chave"
-conn.endpoint_invalid: "Informe um endereço ou porta válida para conectar."
+conn.endpoint_invalid: "Formato inválido — use host, host:porta ou :porta."
 conn.endpoint_no_address: "A chave não contém endereço, informe o endereço do núcleo remoto."
 
 

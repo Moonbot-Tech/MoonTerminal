@@ -31,7 +31,7 @@ conn.status.none: "No data (save settings to connect)"
 # Server-table column headings.
 conn.endpoint_duplicate: "This address and port are already used by core %{name}"
 conn.address_ph: "from the key"
-conn.endpoint_invalid: "Enter a valid host or port to connect."
+conn.endpoint_invalid: "Invalid format — use host, host:port or :port."
 conn.endpoint_no_address: "The key has no address, so enter one for a remote core."
 
 

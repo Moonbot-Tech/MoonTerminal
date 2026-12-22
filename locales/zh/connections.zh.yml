@@ -31,7 +31,7 @@ conn.status.none: "无数据（保存设置后才会连接）"
 # Server-table column headings.
 conn.endpoint_duplicate: "该地址和端口已被内核 %{name} 使用"
 conn.address_ph: "取自密钥"
-conn.endpoint_invalid: "请输入有效的主机地址或端口以连接。"
+conn.endpoint_invalid: "格式不正确，请输入主机、主机:端口或 :端口。"
 conn.endpoint_no_address: "密钥中没有地址，远程内核请在此填写地址。"
 
 
@@ -80,7 +80,7 @@ conn.list.col_addr: "地址"
 conn.list.menu_icon: "分组图标…"
 conn.list.menu_mode: "分组内全部内核的模式"
 conn.list.add_core: "向分组添加内核"
-conn.market_src.more: "如果各账户的行情不同，请选择分开接收。"
+conn.market_src.more: "如果各账户的行情不同，请选择“独立”。"
 conn.card.active: "启用"
 conn.card.name: "名称"
 conn.card.key: "密钥"

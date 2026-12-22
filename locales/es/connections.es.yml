@@ -31,7 +31,7 @@ conn.status.none: "Sin datos (guarda los ajustes para conectar)"
 # Server-table column headings.
 conn.endpoint_duplicate: "El núcleo %{name} ya usa esta dirección y puerto"
 conn.address_ph: "de la clave"
-conn.endpoint_invalid: "Introduce un host o puerto válido para conectarte."
+conn.endpoint_invalid: "Formato incorrecto, usa host, host:puerto o :puerto."
 conn.endpoint_no_address: "La clave no incluye dirección, así que indícala si el núcleo es remoto."
 
 
@@ -40,7 +40,7 @@ conn.tip.key: "Copia la clave tras configurar el núcleo en Moonbot."
 conn.key_ph: "«Copiar clave» en Moonbot"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
-conn.bundle_ph: "nombre del conjunto o valor predeterminado"
+conn.bundle_ph: "nombre o predeterminado"
 conn.tip.proto: "Elige la misma versión del protocolo que en el núcleo."
 conn.tip.preset: "Los núcleos ocultos siguen conectados."
 conn.tip.total: "El modo automático cuenta cada cuenta del exchange una sola vez."

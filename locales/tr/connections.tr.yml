@@ -31,7 +31,7 @@ conn.status.none: "Veri yok (bağlanmak için ayarları kaydedin)"
 # Server-table column headings.
 conn.endpoint_duplicate: "Bu adres ve port zaten %{name} çekirdeğinde"
 conn.address_ph: "anahtardan"
-conn.endpoint_invalid: "Bağlanmak için geçerli bir adres veya port girin."
+conn.endpoint_invalid: "Geçersiz biçim — sunucu, sunucu:port veya :port girin."
 conn.endpoint_no_address: "Anahtarda adres yok, uzak çekirdeğin adresini girin."
 
 
