@@ -80,6 +80,8 @@ pub(crate) struct Shell {
     first_preset_scheduled: bool,
     /// Last measured dock host, excluding the rail and chrome.
     dock_extent: Rc<std::cell::Cell<Size<Pixels>>>,
+    /// Preferred Classic split bases temporarily reduced to fit this host.
+    manual_fit: presets::topology::DockFit,
     /// Full local Classic layout retained while Auto applies the shared name-only topology.
     classic_dock_layout: Option<DockNamedLayout>,
     /// Exact docked Classic panel identities suspended because Auto intentionally excludes them.

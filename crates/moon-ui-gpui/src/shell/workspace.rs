@@ -306,6 +306,8 @@ impl Shell {
                 // standing open on the next return — where the first ⚙ click shuts it instead.
                 self.rail_settings_open = false;
                 self.applied_workspace_mode = WorkspaceMode::Classic;
+                // The rail may have changed size while the Classic layout was parked.
+                self.dock_extent.set(Size::default());
                 crate::window::detached::respawn_all(&self.backend, cx);
             }
         }
@@ -489,10 +491,38 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let extent = self.dock_extent.clone();
+        let shell = cx.weak_entity();
+        let classic = self.applied_workspace_mode == WorkspaceMode::Classic;
         let measured_host = dock_host(self.dock.clone()).child(
-            canvas(move |bounds, _, _| extent.set(bounds.size), |_, _, _, _| {})
-                .absolute()
-                .size_full(),
+            canvas(
+                move |bounds, window, _| {
+                    let size = bounds.size;
+                    if extent.replace(size) != size && classic && !bounds.is_empty() {
+                        // Changing dock entities during prepaint invalidates the frame being drawn.
+                        window.on_next_frame(move |window, app| {
+                            let _ = shell.update(app, |this, cx| {
+                                if this.applied_workspace_mode != WorkspaceMode::Classic
+                                    || this.dock_extent.get() != size
+                                {
+                                    return;
+                                }
+                                this.dock.update(cx, |dock, cx| {
+                                    super::presets::sections::manual_dock::refit(
+                                        &mut this.manual_fit,
+                                        dock,
+                                        [size.width.into(), size.height.into()],
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            });
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
         );
         if self.applied_workspace_mode == WorkspaceMode::Classic {
             return measured_host.into_any_element();

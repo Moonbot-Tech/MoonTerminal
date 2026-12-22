@@ -44,6 +44,28 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
     assert_eq!(list[3].name, "Zulu");
 }
 
+/// Only an established group has a personal snapshot to restore.
+#[test]
+fn first_run_auto_picker_uses_the_profile_provenance() {
+    use moon_core::config::{
+        ProfileAge,
+        presets::{BUILTIN_FULL_AUTO, MINE_AUTO, init_state},
+    };
+    let _locale = crate::test_locale::force("en");
+    for age in [ProfileAge::FirstRun, ProfileAge::Established] {
+        let state = init_state(None, age, &["GROUP_A".into()], |_, _| Sections::new());
+        let list = rows(&state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
+        let ids = list.iter().map(|row| row.id.0.as_str()).collect::<Vec<_>>();
+        if age == ProfileAge::FirstRun {
+            assert_eq!(ids, [BUILTIN_FULL_AUTO]);
+            assert!(list[0].active);
+        } else {
+            assert_eq!(ids, [BUILTIN_FULL_AUTO, MINE_AUTO]);
+            assert!(list[1].active);
+        }
+    }
+}
+
 /// A fresh popup must explain its lock before a user attempts to change the selection.
 #[test]
 fn picker_refusal_precedes_any_action() {
@@ -72,12 +94,19 @@ fn factory_books_share_chart_height_and_fit_three_venues(cx: &mut gpui::TestAppC
                 .iter()
                 .any(|name| name == "ExchangeBooks")
             {
-                for width in [520., 800., 1280.] {
+                for width in [260., 416., 520., 800., 1280.] {
                     installed_dock(cx, &preset.id, width);
                 }
             }
         }
     }
+}
+
+/// Resize one live dock, keeping its panel instances and user geometry.
+#[gpui::test]
+fn arbitrage_refits_on_window_resize(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    installed_dock(cx, &PresetId::builtin("arbitrage"), 1440.);
 }
 
 /// Exercise the same installation and dump that supply the picker and Save As.
@@ -112,7 +141,7 @@ fn installed_dock(
         moon_ui::Root::new(dock, window, cx)
     });
     let area = area.expect("dock");
-    let dump = cx
+    let (dump, mut fit) = cx
         .update_window(window.into(), |_, window, cx| {
             let preset = super::factory(PresetMode::Manual, id);
             let mut tree = serde_json::from_value(preset["manual_dock"].clone()).expect("dock");
@@ -139,16 +168,19 @@ fn installed_dock(
                 })
                 .collect();
             area.update(cx, |dock, app| {
-                assert!(super::manual_dock::install(
+                let fit = super::manual_dock::install(
                     dock,
                     app,
                     window,
                     &tree,
                     [width, 720.],
                     &mut hidden,
-                    |_| panic!("missing stand-in")
-                ));
-                dock.dump(app)
+                    |_| panic!("missing stand-in"),
+                )
+                .expect("installed");
+                let mut dump = dock.dump(app);
+                fit.restore(&mut dump);
+                (dump, fit)
             })
         })
         .expect("window");
@@ -160,8 +192,11 @@ fn installed_dock(
     let books = visual.debug_bounds("ExchangeBooks").expect("books");
     assert_eq!(books.top(), chart.top());
     assert_eq!(books.bottom(), chart.bottom());
-    assert!(chart.size.width >= px(180.), "{width} {chart:?}");
-    assert!(books.size.width >= px(120.), "{width} {books:?}");
+    assert!(
+        chart.size.width >= px(if width >= 520. { 180. } else { 60. }),
+        "{width} {chart:?}"
+    );
+    assert!(books.size.width >= px(132.), "{width} {books:?}");
     if width >= 1280. {
         assert!(
             (px(396.)..=px(398.)).contains(&books.size.width),
@@ -170,6 +205,33 @@ fn installed_dock(
     }
     if id == &PresetId::builtin("scalping") {
         return dump;
+    }
+    if width == 1440. {
+        let mut resize = |visual: &mut gpui::VisualTestContext, width: f32| {
+            visual.simulate_resize(size(px(width), px(720.)));
+            visual.update(|window, app| {
+                area.update(app, |dock, cx| {
+                    super::manual_dock::refit(&mut fit, dock, [width, 720.], window, cx)
+                });
+                let _ = window.draw(app);
+            });
+        };
+        resize(&mut visual, 520.);
+        let narrow_chart = visual.debug_bounds("ChartTabs").expect("resized chart");
+        assert!(narrow_chart.size.width >= px(180.), "{narrow_chart:?}");
+        resize(&mut visual, 260.);
+        assert!(
+            visual
+                .debug_bounds("ExchangeBooks")
+                .expect("venue")
+                .size
+                .width
+                >= px(132.)
+        );
+        assert!(visual.debug_bounds("ChartTabs").expect("chart").size.width >= px(60.));
+        resize(&mut visual, width);
+        assert_eq!(visual.debug_bounds("ExchangeBooks"), Some(books));
+        assert_eq!(visual.debug_bounds("ChartTabs"), Some(chart));
     }
     let strip = visual.debug_bounds("DetectsStrip").expect("strip");
     let btc = visual.debug_bounds("BtcMini").expect("BTC");
@@ -181,8 +243,37 @@ fn installed_dock(
     assert_eq!(strip.origin.x, chart.origin.x);
     assert_eq!(strip.right(), books.right());
     assert!(strip.bottom() <= chart.origin.y && strip.bottom() <= books.origin.y);
-    assert!((px(200.)..=px(212.)).contains(&btc.size.height), "{btc:?}");
+    assert!((px(165.)..=px(177.)).contains(&btc.size.height), "{btc:?}");
     dump
+}
+
+/// A temporary fit must survive a switch without replacing the user's preferred sizes.
+#[gpui::test]
+fn narrow_arbitrage_capture_preserves_preferred_sizes(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let id = PresetId::builtin("arbitrage");
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = id.clone();
+    let dump = installed_dock(cx, &id, 520.);
+    let tree = crate::shell::presets::topology::snapshot(
+        &dump,
+        [520., 720.],
+        &state,
+        "GROUP_A",
+        PresetMode::Manual,
+        &[],
+    );
+    let captured = serde_json::json!(tree);
+    assert_eq!(captured["center"]["children"][0][0]["fixed_px"], 340.0);
+    state.remember(
+        "GROUP_A",
+        &id,
+        Sections::from([("manual_dock".into(), captured)]),
+    );
+    for width in [520., 1280.] {
+        let list = rows(&state, "GROUP_A", PresetMode::Manual, [width, 720.], &[]);
+        assert!(!list.iter().find(|row| row.active).expect("active").edited);
+    }
 }
 
 /// Capture against the selected definition, including a previously saved user copy.
@@ -321,12 +412,12 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         .expect("user preset");
     assert!(!row.edited);
 
-    // A retained ladder must return to following the chart even with pre-upgrade memory.
+    // A retained ladder on a custom chart must yield to Arbitrage's explicit Depth choice.
     let arbitrage = PresetId::builtin("arbitrage");
     let factory = |id: &PresetId| super::factory(PresetMode::Manual, id);
     let mut remembered = factory(&arbitrage);
     let dock = remembered.get_mut("manual_dock").expect("dock");
-    assert!(dock.get("exchange_books").is_none());
+    assert_eq!(dock["exchange_books"], "bars");
     dock["center"]["children"][0][0]["fixed_px"] = serde_json::json!(375);
     state.remember("GROUP_A", &arbitrage, remembered.clone());
     let plan = state.switch_plan(
@@ -343,10 +434,16 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("destination");
     cx.update(|app| {
         super::manual_dock::apply_book(&tree, &other, app);
-        assert_eq!(*other.read(app), None);
+        assert_eq!(*other.read(app), Some(BookKind::Bars));
     });
 
-    // A saved copy can have a pinned default even though today's built-ins follow the chart.
+    // A pinned copy restores its default even when the remembered layout omits the style.
+    remembered
+        .get_mut("manual_dock")
+        .expect("dock")
+        .as_object_mut()
+        .expect("map")
+        .remove("exchange_books");
     let mut definition = factory(&arbitrage);
     definition.get_mut("manual_dock").expect("dock")["exchange_books"] = serde_json::json!("bars");
     let copy = user::snapshot("Pinned", PresetMode::Manual, definition).expect("copy");
