@@ -78,6 +78,7 @@ fn raw_pixels(state: &DockAreaState) -> PresetTopology {
         node.children.iter().find_map(books)
     }
     PresetTopology {
+        rail_width: None,
         exchange_books: books(&state.center).or_else(|| {
             [&state.left_dock, &state.right_dock, &state.bottom_dock]
                 .into_iter()
@@ -281,6 +282,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
     }
     let side = |s: &DockTopologySide| (node(&s.item), s.size);
     let mut tree = PresetTopology {
+        rail_width: None,
         exchange_books: None,
         center: node(&tree.center),
         left_closed: tree.left.as_ref().is_some_and(|s| !s.open),
@@ -315,6 +317,9 @@ pub(in crate::shell) fn effective(
 ) {
     if let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) {
         super::sections::manual_dock::available(&mut tree, detached, auto);
+        if auto && tree.rail_width == Some(moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT) {
+            tree.rail_width = None;
+        }
         scale(&mut tree, extent, false);
         scale(&mut tree, extent, true);
         *value = serde_json::json!(tree);

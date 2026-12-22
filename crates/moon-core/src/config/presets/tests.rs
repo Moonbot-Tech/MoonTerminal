@@ -243,6 +243,29 @@ fn legacy_dock_inherits_the_destination_style_until_the_user_picks_one() {
     );
 }
 
+/// Auto rail edits travel with the preset and use the same bounds as workspace preferences.
+#[test]
+fn auto_rail_width_round_trips_only_in_auto() {
+    for (mode, key, width, valid) in [
+        ("auto", "auto_dock", 410., true),
+        ("auto", "auto_dock", 51., false),
+        ("auto", "auto_dock", 561., false),
+        ("manual", "manual_dock", 410., false),
+    ] {
+        let file = json!({
+            "format": 1, "id": "user.a", "name": {"text": "Setup"},
+            "mode": mode, "sections": {(key): {"center": {"kind":"panel","name":"Report"}, "rail_width": width}}
+        });
+        let parsed = parse_preset(&file.to_string());
+        assert_eq!(parsed.is_ok(), valid);
+        if let Ok(preset) = parsed {
+            let dock: PresetTopology =
+                serde_json::from_value(preset.sections[key].clone()).expect("dock");
+            assert_eq!(dock.auto_rail_width(), 410.);
+        }
+    }
+}
+
 /// Impossible sizes and dangling active tabs must fail before either dock is applied.
 #[test]
 fn dock_rejects_invalid_height_split_and_active_tab() {

@@ -364,6 +364,261 @@ fn live4_arbitrage_restores_bottom_share(cx: &mut gpui::TestAppContext) {
     installed_dock_at(cx, &PresetId::builtin("arbitrage"), 2576., 1408.);
 }
 
+/// Exercise the same resizable rail as Auto without connecting to a backend.
+struct EdgeHost {
+    dock: gpui::Entity<moon_ui::DockArea>,
+    rail: Option<gpui::Entity<moon_ui::MoonResizableState>>,
+}
+
+impl gpui::Render for EdgeHost {
+    /// Keep the synthetic panels at the same scale as the stored logical widths.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{IntoElement, ParentElement, Styled, div, px};
+        use moon_ui::{moon_h_resizable, moon_resizable_panel};
+        let Some(rail) = &self.rail else {
+            return self.dock.clone().into_any_element();
+        };
+        moon_h_resizable("test-rail")
+            .with_state(rail)
+            .child(
+                moon_resizable_panel()
+                    .size(px(moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT))
+                    .size_range(
+                        px(moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_MIN)
+                            ..px(moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_MAX),
+                    )
+                    .flex_none()
+                    .child(div().size_full()),
+            )
+            .child(moon_resizable_panel().child(self.dock.clone()))
+            .into_any_element()
+    }
+}
+
+/// Drag every divider in each shipped layout, including the rail outside the Auto dock.
+#[gpui::test]
+fn live4_every_builtin_divider_marks_edited_and_resets(cx: &mut gpui::TestAppContext) {
+    use crate::shell::presets::PresetCx;
+    use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, point, px, size};
+    use moon_core::config::{
+        AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT as DEFAULT, presets::PresetTopology,
+    };
+    use moon_ui::{DockArea, MoonDockPanel, PanelView};
+    use std::rc::Rc;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    let extent = [1800., 960.];
+    for (name, edges) in [
+        (
+            "style_moonbot",
+            &["Coins", "CoinsBottom", "DetectsStrip", "ChartTabs"][..],
+        ),
+        (
+            "arbitrage",
+            &["Coins", "CoinsBottom", "DetectsStrip", "Books", "ChartTabs"],
+        ),
+        ("scalping", &["Books", "ChartTabs"]),
+        ("full", &["Cards", "ChartTabs"]),
+        ("full_auto", &["Report", "Rail"]),
+    ] {
+        let auto = name == "full_auto";
+        let (mode, key) = if auto {
+            (PresetMode::Auto, "auto_dock")
+        } else {
+            (PresetMode::Manual, "manual_dock")
+        };
+        let id = PresetId::builtin(name);
+        let mut state = PresetState::default();
+        if auto {
+            state.active_auto = id.clone();
+        } else {
+            state.group_mut("GROUP_A").active_manual = id.clone();
+        }
+        let mut controls = None;
+        let window = cx.open_window(
+            size(
+                px(extent[0] + if auto { DEFAULT } else { 0. }),
+                px(extent[1]),
+            ),
+            |w, app| {
+                let dock = app.new(|cx| DockArea::new("edges", None, w, cx));
+                let rail = auto.then(|| app.new(|_| moon_ui::MoonResizableState::default()));
+                controls = Some((dock.clone(), rail.clone()));
+                let host = app.new(|_| EdgeHost { dock, rail });
+                moon_ui::Root::new(host, w, app)
+            },
+        );
+        let (area, rail) = controls.expect("controls");
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        let install = |visual: &mut gpui::VisualTestContext, sections: Sections| {
+            let tree: PresetTopology =
+                serde_json::from_value(sections[key].clone()).expect("preset");
+            let mut hidden: Vec<Rc<dyn PanelView>> = tree
+                .panel_names()
+                .into_iter()
+                .map(|name| {
+                    Rc::new(
+                        MoonDockPanel::new(name.clone(), name.clone(), move |_, _| {
+                            let selector = name.clone();
+                            div()
+                                .size_full()
+                                .debug_selector(move || selector.clone())
+                                .into_any_element()
+                        })
+                        .show_dock_header(false),
+                    ) as Rc<dyn PanelView>
+                })
+                .collect();
+            visual.update(|w, app| {
+                if let Some(rail) = &rail {
+                    rail.update(app, |rail, cx| {
+                        rail.resize_panel_silently(0, px(tree.auto_rail_width()), w, cx)
+                    });
+                }
+                let fit = area.update(app, |dock, cx| {
+                    super::manual_dock::install(dock, cx, w, &tree, extent, &mut hidden, |_| {
+                        panic!("missing panel")
+                    })
+                    .expect("installed")
+                });
+                let _ = w.draw(app);
+                fit
+            })
+        };
+        let mut fit = install(&mut visual, super::factory(mode, &id));
+        let capture = |visual: &mut gpui::VisualTestContext, fit: &_, state: &mut PresetState| {
+            let mut value = visual.update(|_, app| {
+                PresetCx::capture_dock(
+                    area.read(app).dump(app),
+                    Some(fit),
+                    extent,
+                    state,
+                    "GROUP_A",
+                    mode,
+                    &[],
+                )
+                .expect("capture")
+            });
+            if let Some(rail) = &rail {
+                let width = visual.update(|_, app| rail.read(app).sizes()[0].as_f32());
+                crate::shell::presets::sections::auto_dock::capture_rail(&mut value, width);
+            }
+            state.remember("GROUP_A", &id, Sections::from([(key.into(), value)]));
+            rows(state.clone(), "GROUP_A", mode, extent, &[])
+                .into_iter()
+                .find(|row| row.active)
+                .expect("selected")
+                .edited
+        };
+        assert!(!capture(&mut visual, &fit, &mut state), "{name} on install");
+        let original = visual.update(|_, app| area.read(app).topology_by_name(app));
+        for edge in edges {
+            let (panel, horizontal) = match *edge {
+                "Books" | "Cards" => ("ChartTabs", true),
+                "Coins" => ("Coins", true),
+                "CoinsBottom" => ("Coins", false),
+                "Rail" => ("Report", true),
+                panel => (panel, false),
+            };
+            let bounds = visual.debug_bounds(panel).expect("visible panel");
+            let (handle, delta) = if *edge == "Rail" {
+                (point(px(DEFAULT), px(300.)), point(px(48.), px(0.)))
+            } else if horizontal {
+                (
+                    point(bounds.right() + px(4.), bounds.center().y),
+                    point(px(48.), px(0.)),
+                )
+            } else {
+                (
+                    point(bounds.center().x, bounds.bottom() + px(4.)),
+                    point(px(0.), px(48.)),
+                )
+            };
+            let button = gpui::MouseButton::Left;
+            let mods = gpui::Modifiers::none();
+            visual.simulate_mouse_down(handle, button, mods);
+            for step in [0.25, 1.] {
+                visual.simulate_frame();
+                visual.simulate_mouse_move(handle + delta * step, button, mods);
+            }
+            visual.simulate_mouse_up(handle + delta, button, mods);
+            visual.simulate_frame();
+            if *edge == "Rail" {
+                let rail = rail.as_ref().expect("Auto rail");
+                let width = visual.update(|_, app| rail.read(app).sizes()[0].as_f32());
+                assert!((width - DEFAULT).abs() >= 40., "rail stayed at {width}");
+            }
+            visual.update(|w, app| {
+                area.update(app, |dock, cx| {
+                    super::manual_dock::refit(&mut fit, dock, extent, w, cx)
+                })
+            });
+            assert!(
+                capture(&mut visual, &fit, &mut state),
+                "{name} {edge} at {handle:?}"
+            );
+            let reset = state.reset("GROUP_A", &id, |id| super::factory(mode, id));
+            fit = install(&mut visual, reset);
+            if let Some(rail) = &rail {
+                assert_eq!(
+                    visual.update(|_, app| rail.read(app).sizes()[0].as_f32()),
+                    DEFAULT
+                );
+            }
+            assert_eq!(
+                visual.update(|_, app| area.read(app).topology_by_name(app)),
+                original,
+                "{name} {edge}"
+            );
+            assert!(
+                !capture(&mut visual, &fit, &mut state),
+                "{name} {edge} after reset"
+            );
+        }
+        if auto {
+            // A sibling can change the shared strip without a divider event here.
+            for close in [false, true] {
+                let mut layout = original.clone();
+                let moon_ui::DockTopologyNode::Split { items, .. } = &mut layout.center else {
+                    panic!("Auto stack");
+                };
+                let moon_ui::DockTopologyNode::Tabs { names } = &mut items[0] else {
+                    panic!("Auto strip");
+                };
+                if close {
+                    names.pop();
+                } else {
+                    names.swap(2, 3);
+                }
+                visual.update(|w, app| {
+                    area.update(app, |dock, cx| {
+                        crate::shell::workspace::park_omitted(
+                            dock,
+                            &layout,
+                            &mut Vec::new(),
+                            w,
+                            cx,
+                        );
+                        dock.apply_topology_by_name(&layout, Vec::new(), w, cx);
+                        assert_eq!(dock.topology_by_name(cx), layout);
+                    });
+                });
+                assert!(capture(&mut visual, &fit, &mut state), "Auto close={close}");
+                fit = install(
+                    &mut visual,
+                    state.reset("GROUP_A", &id, |id| super::factory(mode, id)),
+                );
+                assert!(!capture(&mut visual, &fit, &mut state));
+            }
+        }
+        visual.update(|w, _| w.remove_window());
+    }
+}
+
 /// A temporary fit must survive a switch without replacing the user's preferred sizes.
 #[gpui::test]
 fn narrow_arbitrage_capture_preserves_preferred_sizes(cx: &mut gpui::TestAppContext) {
