@@ -4151,6 +4151,21 @@ const SCREENS = [
         await nav(p, "report");
         await p.waitForSelector("#report-body .error");
         if (await p.$(".trade-row")) throw new Error("Report denial retained trades");
+        await p.unroute("**/api/report");
+        await p.click('[data-period="month"]');
+        await p.waitForSelector("#report-body .hero");
+        await nav(p, "deals");
+        await p.waitForSelector(".trade-row");
+        await p.click('[data-seg="orders"]');
+        await p.waitForSelector("section[data-tab=orders] .summary");
+        // The Chart reader uses the API directly, outside the shell's tab-read lifecycle.
+        await p.route("**/api/coin/ticks", route => route.fulfill({ status: 403, json: {} }));
+        const denied = await p.evaluate(async base => {
+            const { api } = await import(base + "/js/core/api.js");
+            return (await api("/api/coin/ticks", {})).status;
+        }, ASSET_BASE);
+        if (denied !== 403 || await p.$("#report-body .hero, .trade-row"))
+            throw new Error("A direct read denial retained financial views");
     } },
     { name: "report-read-failure", api: {
         "/api/report": () => ({ status: 500 }), "/api/trades": () => ({ status: 500 }),
@@ -4204,6 +4219,8 @@ const SCREENS = [
         await p.locator(".show-more").scrollIntoViewIfNeeded();
         const anchor = p.getByText(/^CORE_8_/);
         const before = await anchor.boundingBox();
+        const more = await p.locator(".show-more").boundingBox();
+        if (Math.abs(more.y - before.y - before.height) > 1) issues.push("gap before Show all");
         await p.click(".show-more");
         const after = await anchor.boundingBox();
         if (Math.abs(before.y - after.y) > 1 || Math.abs(before.height - after.height) > 1)
@@ -4369,6 +4386,21 @@ const SCREENS = [
         const summary = await p.locator('section[data-tab="orders"] .pane-summary').boundingBox();
         if (inline && (JSON.stringify(before) !== JSON.stringify(after) || summary.y < after.y + after.height))
             issues.push("switch moved or overlaps summary " + JSON.stringify({ before, after, summary }));
+        if (inline) {
+            const dismiss = await p.evaluateHandle(async base => {
+                const { showCmdLine } = await import(base + "/js/ui/cmd-line.js");
+                return ["mini_cmd_cancel_order", "mini_panic_sell"].map(key =>
+                    showCmdLine(window.telegramLabels.mini_cmd_unknown, "neg", { detail: window.telegramLabels[key], until: () => false }));
+            }, ASSET_BASE);
+            await settle(p);
+            await shellShot(p, "deals-feedback");
+            const stack = await p.locator(".cstack").boundingBox();
+            const line = await p.locator('section[data-tab="orders"] .pane-summary').boundingBox();
+            if (stack.height < 44 || line.height < 24 || (stack.x < line.x + line.width && stack.y < line.y + line.height - 1))
+                issues.push("feedback overlaps the rail " + JSON.stringify({ stack, line }));
+            await dismiss.evaluate(actions => actions.forEach(close => close()));
+            await dismiss.dispose();
+        }
         await p.click('[data-seg="trades"]');
         let ticks;
         await p.route("**/api/trade/ticks", route => { ticks = route; }, { times: 1 });

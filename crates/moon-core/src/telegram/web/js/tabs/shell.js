@@ -3,12 +3,12 @@
 // Owns: the sections and nav buttons, the load token, reads in flight, the tab registry, and the
 //   tab-change, visibility and Back hooks.
 // Exports: defineTab, onTabChange, onPageVisibility, addBackStop, selectTab, reloadPane,
-//   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, syncStale, revokeSnapshots,
+//   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, syncStale,
 //   syncBackButton, the nav order (NAV_ORDER, navTabOf) and, read-only, main, sections,
 //   dealsSegment, settingsOrigin and sessionOk.
 // Must not: import a tab: tabs register with it (app.js wires them).
 
-import { POLL_MS, api, cancelPending, clearPoll, failure, setPoll, transientFailure } from "../core/api.js";
+import { POLL_MS, api, cancelPending, clearPoll, failure, onAccessDenied, setPoll, transientFailure } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
 import { hapticImpact, hapticSelection } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
@@ -80,7 +80,7 @@ export function restoreScroll(y) {
  * - `pane()` is the node loading and errors replace, when not the whole section;
  * - `loading()` and `failed(res)` keep local settings accessible without remote data.
  *   `valid(data)` checks the payload before dating it. A truthy `denied(res)` retains a locked sheet;
- * - `revoke()` retires private snapshots on access loss, even when another tab was reading;
+ * - `revoke(path)` retires private snapshots on access loss, even when another tab was reading;
  * - `clock()` optionally supplies [key, caption] for subviews. Mark the tab's summary with
  *   .pane-summary for the landscape rail. The shell owns age, More, Retry and stale feedback;
  * - `missing()` paints a host without the route (a 404 before any good read);
@@ -98,16 +98,24 @@ export function defineTab(name, spec) {
 }
 
 /** Revoke opted-in panes synchronously, before navigation can expose a cached first paint. */
-export function revokeSnapshots() {
+function revokeSnapshots(res, path) {
     for (const [name, spec] of Object.entries(tabSpecs)) {
         if (!spec.revoke) continue;
         forgetRead(name);
         setPayload(name, null);
         syncStale(name, null);
-        spec.revoke();
+        spec.revoke(path);
         clear(paneBody(name));
+        // A direct API call has no loadTab continuation to replace the visible snapshot.
+        if (name === current && path !== spec.path) {
+            readState(false, res);
+            showError(paneBody(name), res, false);
+            syncBackButton();
+        }
     }
 }
+
+onAccessDenied(revokeSnapshots);
 
 /** True while `spec` asks the shell not to replace its pane with a read. */
 function holdsReads(spec) {
@@ -238,7 +246,6 @@ function loadTab(name, token, silent) {
             }
             forgetRead(name);
             if (res.status === 401 || res.status === 403) {
-                revokeSnapshots();
                 var locked = spec.denied?.(res);
                 if (!locked && !document.querySelector("#sheet .chart-more-grid")) closeSheet();
             }

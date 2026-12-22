@@ -11,12 +11,11 @@ import { landscape } from "../ui/header.js";
 import { applyMoney, tradePct } from "../ui/money.js";
 import { fullName } from "../ui/name.js";
 import { closeSheet, sheetOpen } from "../ui/sheet.js";
-import { emptyState, showError, showLoading } from "../ui/state.js";
-import { readState } from "../ui/updated.js";
+import { emptyState, showLoading } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
 import { splitPane } from "./report-split.js";
 import { openTradeSheet } from "./sheets/trade-sheet.js";
-import { addBackStop, revokeSnapshots, sections, syncBackButton } from "./shell.js";
+import { addBackStop, sections, syncBackButton } from "./shell.js";
 
 let list, detail, split, selected;
 let denied = false;
@@ -94,25 +93,25 @@ function deselect() {
     highlight();
 }
 
-/** A tape denial must retire the list too, including a queued background read. */
-function denyTape(res) {
-    cancelPending();
-    closeSheet();
-    denied = true;
-    revokeSnapshots();
-    readState(false, res);
-    showError(sections.trades, res, false);
+/** Retire any visible tape and prevent a queued poll from undoing its denial. */
+function revokeTrades(path) {
+    if (current === "trades" && path === "/api/trade/ticks") {
+        cancelPending();
+        denied = true;
+    }
+    if (document.querySelector("#sheet .closed-detail")) closeSheet();
+    dropList();
 }
 
 /** Landscape is a non-modal detail, so another row and More remain usable. */
 function selectTrade(trade) {
     if (!landscape.matches) {
-        openTradeSheet(trade, null, denyTape);
+        openTradeSheet(trade, null);
         return;
     }
     selected?.stop();
     clear(detail);
-    selected = { key: identity(trade), ...openTradeSheet(trade, detail, denyTape, deselect) };
+    selected = { key: identity(trade), ...openTradeSheet(trade, detail, deselect) };
     highlight();
 }
 
@@ -190,7 +189,7 @@ export const TRADES_TAB = {
     loading: () => showLoading(sections.trades, ["46%", "38%", "52%", "34%", "44%", "40%", "50%", "36%"]),
     path: "/api/trades",
     pollMs: REPORT_POLL_MS,
-    revoke: dropList,
+    revoke: revokeTrades,
     holdReads: () => denied,
     dropped: dropList,
     left: () => {

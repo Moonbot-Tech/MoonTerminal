@@ -64,7 +64,7 @@ function sourceText(data, trade) {
 }
 
 /** Only the modal and the one-pane fallback need an explicit close target. */
-export function openTradeSheet(trade, inline, deny, deselect) {
+export function openTradeSheet(trade, inline, deselect) {
     hapticSelection();
     const token = inline ? null : resetSheet();
     const host = inline || sheet;
@@ -213,13 +213,10 @@ export function openTradeSheet(trade, inline, deny, deselect) {
         legend.lastChild.prepend(mark);
         provenance();
     }
+    /** Access loss retires this view synchronously through the shell's revocation hook. */
     function fetchTicks() {
         api("/api/trade/ticks", { core: trade.core, rec_id: trade.rec_id || 0, new_rec_id: trade.new_rec_id || 0, range: state.range }).then(function (res) {
             if (!active()) return;
-            if (res.status === 401 || res.status === 403) {
-                deny(res);
-                return;
-            }
             // A command or tab reload dropped the queued read; the sheet still wants it.
             // Nothing reached the server, so it is never counted as a failure.
             if (res.cancelled) {
