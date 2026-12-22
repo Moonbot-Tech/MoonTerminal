@@ -116,6 +116,7 @@ function tradeSentLine(data) {
 // bar, `reread()` the market. This module never imports that view.
 let orderView = {
     closeDrawer: function () {},
+    denyTrading: function () {},
     paintBusy: function () {},
     disarm: function () {},
     paintPanel: function () {},
@@ -223,6 +224,9 @@ function pollIntent(check) {
     check.timer = null;
     if (tradeChecks[check.key] !== check) return;
     api("/api/chart/intent", { intent: check.intent }, true).then(function (res) {
+        // The lookup is owner-only even if the viewer can still read another market's ticks.
+        // Losing access says nothing about the previous write. Keep its lock and deadline.
+        if (res.status === 403) orderView.denyTrading();
         if (tradeChecks[check.key] !== check) return;
         var d = res.ok && res.data ? res.data : null;
         var age = Date.now() - check.started;
