@@ -196,6 +196,9 @@ impl PresetNode {
                 });
                 match children.as_mut_slice() {
                     [] => *self = Self::Empty,
+                    // Tabs cannot carry their parent's fixed dimension. Keep its wrapper
+                    // but discard the surviving child's obsolete inner allocation.
+                    [(Self::Tabs { .. }, size)] if fixed_px.is_some() => *size = None,
                     [(only, _)] => {
                         // A child's former dimension was relative to the disappearing split.
                         // The remaining panel now occupies the outer column or row.
