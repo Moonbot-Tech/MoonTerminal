@@ -10,6 +10,7 @@ import { current } from "../core/nav.js";
 import { forgetRead, hasData, lastRaw, payloads, storeRead } from "../core/store.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
+import { landscape, nav } from "../ui/header.js";
 import { applyMoney } from "../ui/money.js";
 import { setSpinning } from "../ui/pull.js";
 import { emptyState } from "../ui/state.js";
@@ -184,9 +185,13 @@ function breakdown(host, data) {
     }
     const cores = data.by_core || [];
     if (!cores.length) return;
-    const body = reportTable(host, "mini_report_by_core", "mini_report_col_core", true);
+    let body = reportTable(host, "mini_report_by_core", "mini_report_col_core", true);
     let lastSection;
-    for (const row of reportExpanded ? cores : cores.slice(0, MONEY_LIST_LIMIT)) {
+    for (const [index, row] of cores.entries()) {
+        if (!reportExpanded && index === MONEY_LIST_LIMIT) {
+            body = body.parentElement.createTBody();
+            body.className = "report-rest";
+        }
         if (row.section && row.section !== lastSection) {
             lastSection = row.section;
             const section = body.insertRow().insertCell();
@@ -197,11 +202,13 @@ function breakdown(host, data) {
         reportRow(body, row.name || row.key, row.money.orders ?? "—", row.money);
     }
     if (!reportExpanded && cores.length > MONEY_LIST_LIMIT) {
-        host.appendChild(button("show-more", trf("mini_show_all", { n: cores.length }), () => {
+        const more = button("show-more", trf("mini_show_all", { n: cores.length }), () => {
             reportExpanded = true;
             hapticSelection();
-            paintReport();
-        }));
+            body.classList.remove("report-rest");
+            more.remove();
+        });
+        host.appendChild(more);
     }
 }
 
@@ -215,7 +222,7 @@ function minimum(pane, days) {
     }), 0);
 }
 
-/** Preserve both independent scroll offsets on polls and expansion, never on a period switch. */
+/** Preserve both independent scroll offsets on polls, never on a period switch. */
 function paintReport(reset = false) {
     const data = payloads.report;
     const scroll = reset ? [] : Array.from(reportBody.querySelectorAll(".report-list, .hero"), node => node.scrollTop);
@@ -282,7 +289,14 @@ export function mountReportChrome() {
     paintPeriodPressed();
     onPageVisibility(expire);
     onTabChange(name => { if (name === "report") expire(false); });
-    new ResizeObserver(() => {
+    // Keep at least one full target's height for the total or scroll it with the report.
+    const rail = new ResizeObserver(() => {
+        const room = nav.getBoundingClientRect().top - reportPeriod.getBoundingClientRect().bottom;
+        reportBody.classList.toggle("inline-total", landscape.matches && room < reportPeriod.querySelector("button").offsetHeight);
         reportBody.style.setProperty("--period-h", reportPeriod.offsetHeight + "px");
-    }).observe(reportPeriod);
+    });
+    rail.observe(reportPeriod);
+    rail.observe(reportBody);
+    rail.observe(nav);
+    rail.observe(document.querySelector(".app-header-row"));
 }

@@ -4161,6 +4161,65 @@ const SCREENS = [
         }
         if (failures.length) throw new Error("Wrong 500 panel on " + failures.join(", "));
     } },
+    { name: "report-layout", api: {
+        "/api/report": raw => {
+            const data = fixture("report_month");
+            if (JSON.parse(raw).period === "yesterday") data.total.orders = 0;
+            data.by_core.forEach((row, i) => { row.name = "CORE_" + (i + 1) + "_" + "X".repeat(12 + i * 4); });
+            data.by_core[8].money.text = "+1234567890.12$";
+            return { body: data };
+        },
+        "/api/trades": { trades: [] },
+    }, run: async p => {
+        const issues = [];
+        await p.waitForSelector(".show-more");
+        await p.evaluate(() => {
+            if (!document.body.classList.contains("side-nav")) return;
+            document.documentElement.style.setProperty("--tg-safe-area-inset-top", "44px");
+            document.documentElement.style.setProperty("--tg-safe-area-inset-bottom", "21px");
+        });
+        await settle(p);
+        await shellShot(p, "report-insets");
+        const layout = await p.evaluate(() => {
+            const rect = selector => document.querySelector(selector).getBoundingClientRect();
+            const total = rect("#report-body .hero-value");
+            const x = total.left + total.width / 2;
+            const y = total.top + total.height / 2;
+            const periods = [...document.querySelectorAll("#report-period button")];
+            return { visible: !!document.elementFromPoint(x, y)?.closest(".hero-value"),
+                clipped: periods.some(button => {
+                    const box = button.getBoundingClientRect();
+                    return box.height < 44 || document.elementFromPoint(box.left + box.width / 2, box.bottom - 1) !== button;
+                }),
+                rows: new Set([...document.querySelectorAll("#report-period button")].map(b => b.offsetTop)).size };
+        });
+        if (!layout.visible) issues.push("total obscured");
+        if (layout.clipped) issues.push("period targets clipped");
+        if (p.viewportSize().width >= 1000 && layout.rows !== 1) issues.push("periods wrapped");
+        await p.locator(".show-more").scrollIntoViewIfNeeded();
+        const anchor = p.getByText(/^CORE_8_/);
+        const before = await anchor.boundingBox();
+        await p.click(".show-more");
+        const after = await anchor.boundingBox();
+        if (Math.abs(before.y - after.y) > 1 || Math.abs(before.height - after.height) > 1)
+            issues.push("eighth row shifted " + JSON.stringify({ before, after }));
+        await shellShot(p, "report-expanded");
+        await p.click('[data-period="yesterday"]');
+        for (const tab of ["report", "deals"]) {
+            if (tab === "deals") await nav(p, tab);
+            const empty = p.locator("section:not([hidden]) .empty");
+            await empty.waitFor();
+            const style = await empty.evaluate(box => {
+                const title = box.querySelector("p");
+                const icon = box.querySelector("svg").getBoundingClientRect();
+                return { weight: getComputedStyle(title).fontWeight, size: icon.width,
+                    gap: title.getBoundingClientRect().top - icon.bottom, button: !!box.querySelector("button") };
+            });
+            if (style.weight < 600 || Math.abs(style.size - sz(p, 40)) > 1 ||
+                Math.abs(style.gap - sz(p, 10)) > 1 || style.button) issues.push(tab + " empty " + JSON.stringify(style));
+        }
+        if (issues.length) throw new Error(issues.join(", "));
+    } },
     { name: "report-transitions", clock: true, api: () => {
         let calls = 0;
         return { "/api/report": raw => {
