@@ -31,7 +31,19 @@ pub(crate) fn boot_state(
             if let Some(saved) = state.applied_auto {
                 state.skip_auto_capture |= auto.map(topology::auto_fingerprint) != Some(saved);
             }
+            let mut changed = false;
             for (group, entry) in &mut state.groups {
+                // The embedded catalogue is the authority for shipped selections.
+                // User presets load later and personal snapshots live in the journal.
+                if entry.active_manual.0.starts_with("builtin.")
+                    && crate::presets::builtin::find(PresetMode::Manual, &entry.active_manual)
+                        .is_none()
+                {
+                    entry.active_manual =
+                        moon_core::config::presets::mode_default(PresetMode::Manual);
+                    entry.pending_manual_apply = true;
+                    changed = true;
+                }
                 if let Some(saved) = entry.applied_manual
                     && !entry.skip_manual_capture
                 {
@@ -39,7 +51,6 @@ pub(crate) fn boot_state(
                         docks.get(group).map(|d| topology::fingerprint(&d.dock)) != Some(saved);
                 }
             }
-            let mut changed = false;
             if age == ProfileAge::FirstRun {
                 // A new group owns a fresh Manual layout. It must not reapply
                 // or replace the Auto selection shared by existing windows.

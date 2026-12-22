@@ -272,9 +272,9 @@ impl Render for Probe {
         let width = popup_width(viewport, cx) - 26.;
         let list = [
             presets::Row {
-                id: PresetId::builtin("full"),
-                name: "Full".into(),
-                description: "All controls".into(),
+                id: PresetId::builtin("arbitrage"),
+                name: "Arbitrage".into(),
+                description: "Compare prices".into(),
                 active: false,
                 edited: false,
                 own: false,
@@ -697,11 +697,11 @@ fn workspace_modes_have_distinct_catalogue_names() {
             .expect("locale");
         let value = |key: &str| text.lines().find_map(|s| s.strip_prefix(key)).expect("key");
         if code == "ru" {
-            assert_eq!(value("presets.name.full: "), r#""Всё на экране""#);
+            assert_eq!(value("presets.name.style_moonbot: "), r#""Классика""#);
             assert_eq!(value("presets.name.full_auto: "), r#""Автопилот""#);
         }
         assert_ne!(
-            value("presets.name.full: "),
+            value("presets.name.style_moonbot: "),
             value("presets.name.full_auto: ")
         );
     }

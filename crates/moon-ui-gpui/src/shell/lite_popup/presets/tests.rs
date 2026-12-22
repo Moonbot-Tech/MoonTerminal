@@ -2,9 +2,7 @@
 
 use super::{Action, Picker, PresetRefusal, Problem, RowKey, restore_notice, rows};
 use moon_core::config::presets::sections::lite::LiteSectionPayload;
-use moon_core::config::presets::{
-    BUILTIN_FULL, PresetId, PresetMode, PresetName, PresetState, Sections,
-};
+use moon_core::config::presets::{PresetId, PresetMode, PresetName, PresetState, Sections};
 
 /// Only personal rows follow display names, including the translated migration snapshot.
 #[test]
@@ -13,7 +11,7 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
 
     let _locale = crate::test_locale::force("en");
     let mut state = PresetState::default();
-    state.group_mut("GROUP_A").active_manual = BUILTIN_FULL.into();
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("style_moonbot");
     let ids = |mode| {
         rows(state.clone(), "GROUP_A", mode, [1280., 720.], &[])
             .into_iter()
@@ -27,7 +25,6 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
             "builtin.style_moonbot",
             "builtin.arbitrage",
             "builtin.scalping",
-            BUILTIN_FULL,
         ]
     );
     for name in ["Zulu", "alpha"] {
@@ -244,7 +241,10 @@ fn installed_dock_at(
     );
     assert!(books.size.width >= px(132.), "{width} {books:?}");
     if width == 1280. && id == &PresetId::builtin("arbitrage") {
-        assert!((px(286.)..=px(288.)).contains(&books.size.width), "{books:?}");
+        assert!(
+            (px(286.)..=px(288.)).contains(&books.size.width),
+            "{books:?}"
+        );
         assert!(chart.size.width >= px(638.), "{chart:?}");
     } else if width >= 1280. {
         assert!(
@@ -947,7 +947,7 @@ fn picker_regression_click_survives_eviction_but_not_catalogue_changes() {
         cached: Some((key, Vec::new())),
         ..Default::default()
     };
-    let click = Action::Select(PresetId::from(BUILTIN_FULL));
+    let click = Action::Select(PresetId::builtin("arbitrage"));
     assert!(picker.invalidate());
     assert!(!picker.invalidate());
     assert!(key.accepts(&click, PresetMode::Manual, 7));
