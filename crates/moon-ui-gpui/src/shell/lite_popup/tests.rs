@@ -96,6 +96,55 @@ fn check_controls_disclosure(cx: &mut gpui::TestAppContext) {
     visual.update(|w, _| w.remove_window());
 }
 
+/// Selection and hover share one paint target in both palettes. GPUI test windows
+/// expose layout bounds but not painted quads, so also pin the paint owner.
+#[gpui::test]
+fn live4_picker_selection_uses_one_full_row_fill(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::UiThemeMode;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                app,
+            )
+        });
+        let window = cx.add_window(|w, c| {
+            let input = c.new(|cx| moon_ui::MoonInputState::new(w, cx));
+            let probe = c.new(|_| Probe(input, 1.));
+            moon_ui::Root::new(probe, w, c)
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.update(|w, c| {
+            let _ = w.draw(c);
+        });
+        for (label, row) in [
+            ("preset-name-1", "preset-row-1"),
+            ("preset-name-0", "preset-row-0"),
+        ] {
+            let name = visual.debug_bounds(label).expect("name");
+            let before = visual.debug_bounds(row).expect("row");
+            visual.simulate_mouse_move(name.center(), None, gpui::Modifiers::none());
+            visual.simulate_click(name.center(), gpui::Modifiers::none());
+            visual.simulate_frame();
+            assert_eq!(visual.debug_bounds(row), Some(before));
+        }
+        visual.update(|w, _| w.remove_window());
+    }
+    let source = include_str!("presets/catalogue.rs");
+    let selection = source
+        .split_once("let select =")
+        .unwrap()
+        .1
+        .split_once(".child(select)")
+        .unwrap()
+        .0;
+    let (inner, row) = selection.split_once("preset-row-{index}").unwrap();
+    assert!(!inner.contains(".bg("), "nested focus background");
+    assert!(row.contains("!blocked && !row.active") && row.contains(".hover("));
+}
+
 /// Shape the full strings independently of any ellipsis or line limit used by their cells.
 #[gpui::test]
 fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
