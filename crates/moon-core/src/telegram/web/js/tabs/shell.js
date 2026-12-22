@@ -3,7 +3,7 @@
 // Owns: the sections and nav buttons, the load token, reads in flight, the tab registry, and the
 //   tab-change, visibility and Back hooks.
 // Exports: defineTab, onTabChange, onPageVisibility, addBackStop, selectTab, reloadPane,
-//   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, syncStale,
+//   refreshCurrent, onVisible, startSession, bindChrome, restoreScroll, paneBody, syncStale, revokeSnapshots,
 //   syncBackButton, the nav order (NAV_ORDER, navTabOf) and, read-only, main, sections,
 //   dealsSegment, settingsOrigin and sessionOk.
 // Must not: import a tab: tabs register with it (app.js wires them).
@@ -13,7 +13,7 @@ import { clear, el } from "../core/dom.js";
 import { hapticImpact, hapticSelection } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
 import { current, setCurrent } from "../core/nav.js";
-import { forgetData, forgetRead, hasData, lastRaw, storeRead } from "../core/store.js";
+import { forgetData, forgetRead, hasData, lastRaw, setPayload, storeRead } from "../core/store.js";
 import { pageVisible, webapp } from "../core/telegram.js";
 import { reportRead } from "../ui/cmd-line.js";
 import { openMore } from "../ui/more.js";
@@ -80,6 +80,7 @@ export function restoreScroll(y) {
  * - `pane()` is the node loading and errors replace, when not the whole section;
  * - `loading()` and `failed(res)` keep local settings accessible without remote data.
  *   `valid(data)` checks the payload before dating it. A truthy `denied(res)` retains a locked sheet;
+ * - `revoke()` retires private snapshots on access loss, even when another tab was reading;
  * - `clock()` optionally supplies [key, caption] for subviews. Mark the tab's summary with
  *   .pane-summary for the landscape rail. The shell owns age, More, Retry and stale feedback;
  * - `missing()` paints a host without the route (a 404 before any good read);
@@ -94,6 +95,18 @@ const tabSpecs = {};
 /** Register tab `name`'s behaviour; app.js calls it once per tab before the session starts. */
 export function defineTab(name, spec) {
     tabSpecs[name] = spec;
+}
+
+/** Revoke opted-in panes synchronously, before navigation can expose a cached first paint. */
+export function revokeSnapshots() {
+    for (const [name, spec] of Object.entries(tabSpecs)) {
+        if (!spec.revoke) continue;
+        forgetRead(name);
+        setPayload(name, null);
+        syncStale(name, null);
+        spec.revoke();
+        clear(paneBody(name));
+    }
 }
 
 /** True while `spec` asks the shell not to replace its pane with a read. */
@@ -225,6 +238,7 @@ function loadTab(name, token, silent) {
             }
             forgetRead(name);
             if (res.status === 401 || res.status === 403) {
+                revokeSnapshots();
                 var locked = spec.denied?.(res);
                 if (!locked && !document.querySelector("#sheet .chart-more-grid")) closeSheet();
             }

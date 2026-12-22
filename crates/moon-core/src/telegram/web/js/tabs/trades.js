@@ -6,7 +6,7 @@ import { clear, el } from "../core/dom.js";
 import { shortDate, sideClass, sideLabel, yearOf } from "../core/format.js";
 import { pluralForm, tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
-import { forgetRead, payloads, setPayload } from "../core/store.js";
+import { payloads } from "../core/store.js";
 import { landscape } from "../ui/header.js";
 import { applyMoney, tradePct } from "../ui/money.js";
 import { fullName } from "../ui/name.js";
@@ -14,10 +14,9 @@ import { closeSheet, sheetOpen } from "../ui/sheet.js";
 import { emptyState, showError } from "../ui/state.js";
 import { readState } from "../ui/updated.js";
 import { coinTarget } from "./market-link.js";
-import { clearReports } from "./report.js";
 import { splitPane } from "./report-split.js";
 import { openTradeSheet } from "./sheets/trade-sheet.js";
-import { addBackStop, sections, syncBackButton, syncStale } from "./shell.js";
+import { addBackStop, revokeSnapshots, sections, syncBackButton } from "./shell.js";
 
 let list, detail, split, selected;
 let denied = false;
@@ -99,14 +98,9 @@ function deselect() {
 function denyTape(res) {
     cancelPending();
     closeSheet();
-    deselect();
-    clearReports();
     denied = true;
-    forgetRead("trades");
-    setPayload("trades", null);
-    syncStale("trades", null);
+    revokeSnapshots();
     readState(false, res);
-    dropList();
     showError(sections.trades, res, false);
 }
 
@@ -195,10 +189,7 @@ export const TRADES_TAB = {
     paint: paintTrades,
     path: "/api/trades",
     pollMs: REPORT_POLL_MS,
-    denied: () => {
-        setPayload("trades", null);
-        clearReports();
-    },
+    revoke: dropList,
     holdReads: () => denied,
     dropped: dropList,
     left: () => {
