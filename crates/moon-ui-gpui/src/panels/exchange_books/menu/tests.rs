@@ -40,14 +40,23 @@ fn keyboard_arrows_and_grips_follow_their_venue() {
             .expect("menu");
         visual.simulate_frame();
         visual.simulate_frame();
-        visual.simulate_keystrokes("tab tab tab tab tab enter");
+        win.update(&mut cx, |menu, _, _| {
+            assert_eq!(menu.active, Stop::Tick(a.clone()))
+        })
+        .expect("first checkbox");
+        visual.simulate_keystrokes("tab");
+        win.update(&mut cx, |menu, _, _| {
+            assert_eq!(menu.active, Stop::Move(a.clone(), 1))
+        })
+        .expect("down");
+        visual.simulate_keystrokes("tab tab tab enter");
         visual.simulate_frame();
         win.update(&mut cx, |menu, _, _| {
             assert_eq!(menu.list.rows[0].key, b);
             assert_eq!(menu.active, Stop::Move(b.clone(), 1));
         })
         .expect("up");
-        visual.simulate_keystrokes("enter shift-tab alt-up");
+        visual.simulate_keystrokes("enter shift-tab shift-tab alt-up");
         visual.simulate_frame();
         win.update(&mut cx, |menu, _, _| {
             assert_eq!(menu.active, Stop::Grip(b.clone()));
@@ -138,10 +147,15 @@ fn gear_enter_traps_tab_and_escape_returns_focus() {
         assert!(visual.update(|window, _| focus.is_focused(window)));
         visual.simulate_keystrokes("shift-tab");
         assert!(
+            win.update(&mut cx, |menu, _, _| matches!(menu.active, Stop::Grip(_)))
+                .expect("grip")
+        );
+        visual.simulate_keystrokes("shift-tab");
+        assert!(
             win.update(&mut cx, |menu, _, _| matches!(menu.active, Stop::Close))
                 .expect("wrapped to close")
         );
-        visual.simulate_keystrokes("tab");
+        visual.simulate_keystrokes("tab tab");
         assert!(
             win.update(&mut cx, |menu, _, _| matches!(menu.active, Stop::Tick(_)))
                 .expect("tick")

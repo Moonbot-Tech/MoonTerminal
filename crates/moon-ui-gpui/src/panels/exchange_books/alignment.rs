@@ -6,7 +6,10 @@ use moon_chart::price_level::PriceRows;
 use super::{ExchangeBooksPanel, view};
 
 /// Release the exact strip that granted the inset, even if the group has since replaced it.
-pub(super) type ReleaseInset = Box<dyn FnOnce(&mut App)>;
+pub(super) struct ReleaseInset {
+    owner: gpui::EntityId,
+    release: Box<dyn FnOnce(&mut App)>,
+}
 
 /// Device coordinates from the chart, plus the offset of the sibling GPUI content.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,10 +117,15 @@ impl ExchangeBooksPanel {
             return false;
         }
         let band = self.current_band(cx);
-        if self.band == band {
+        let charts = self.charts(cx);
+        if self.band == band
+            && (band.is_none()
+                || self.release_inset.as_ref().map(|r| r.owner)
+                    == charts.as_ref().map(|c| c.entity_id()))
+        {
             return false;
         }
-        if let (Some(band), Some(charts)) = (band, self.charts(cx)) {
+        if let (Some(band), Some(charts)) = (band, charts) {
             self.reserve_inset(band, &charts, crate::chart_tabs::ChartTabs::align_book, cx);
         } else {
             self.stop_tracking(cx);
@@ -133,21 +141,31 @@ impl ExchangeBooksPanel {
         align: fn(&mut T, Option<[f32; 2]>, &mut Context<T>),
         cx: &mut App,
     ) {
+        if self
+            .release_inset
+            .as_ref()
+            .is_some_and(|r| r.owner != charts.entity_id())
+        {
+            self.stop_tracking(cx);
+        }
         self.band = Some(band);
         charts.update(cx, |chart, cx| {
             align(chart, Some([-band.top, -band.bottom]), cx)
         });
         let owner = charts.downgrade();
-        self.release_inset = Some(Box::new(move |app| {
-            let _ = owner.update(app, |chart, cx| align(chart, None, cx));
-        }));
+        self.release_inset = Some(ReleaseInset {
+            owner: charts.entity_id(),
+            release: Box::new(move |app| {
+                let _ = owner.update(app, |chart, cx| align(chart, None, cx));
+            }),
+        });
     }
 
     /// A closed, parked or released book cannot reserve space in another panel.
     pub(super) fn stop_tracking(&mut self, cx: &mut App) {
         self.band = None;
         if let Some(release) = self.release_inset.take() {
-            release(cx);
+            (release.release)(cx);
         }
     }
 }

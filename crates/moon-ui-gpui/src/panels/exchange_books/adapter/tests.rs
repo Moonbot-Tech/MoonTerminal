@@ -38,6 +38,7 @@ impl BookColumn {
             incarnation: 1,
             route: (core, 1),
             size: self.selected.size_usdt,
+            local_center: grid.band.is_none().then_some(grid.center),
             band: grid.band,
             grid_tick: grid.tick,
             col_tick,
@@ -207,8 +208,8 @@ fn aligned_press_is_invalid_after_a_pan() {
     let mut unchanged = (*after).clone();
     unchanged.band = before.band;
     assert_eq!(&unchanged, before.as_ref());
-    assert!(press.axis_changed(Some(&after), Some(band)));
-    assert!(press.axis_changed(None, Some(band)));
+    assert!(press.axis_changed(Some(&after)));
+    assert!(press.axis_changed(None));
     assert!(press.price(Some(&after), false).is_none());
     assert!(press.price(Some(&after), true).is_none());
     for short in [false, true] {
@@ -398,8 +399,8 @@ fn panned_plot_does_not_move_the_fallback_anchor() {
         .find(|r| r.price_ticks == 629)
         .expect("bid");
     let press = books.columns[0].bind(row).expect("local press");
-    assert!(!press.axis_changed(Some(&local), Some(tiny)));
-    assert!(press.axis_changed(Some(&click.target), Some(band)));
+    assert!(!press.axis_changed(Some(&local)));
+    assert!(press.axis_changed(Some(&click.target)));
 }
 
 /// An expired snapshot must keep its two sides for context but lose its order bindings.
@@ -897,6 +898,7 @@ fn binding() -> RowBinding {
             incarnation: 7,
             route: (8, 1),
             size: Some(50.0),
+            local_center: Some(123),
             band: None,
             grid_tick: 0.01,
             col_tick: 0.01,
@@ -905,6 +907,51 @@ fn binding() -> RowBinding {
         buy: true,
         sell: true,
     }
+}
+
+/// A retained local price can disappear entirely, or change units without a chart pan.
+#[test]
+fn stale_local_prices_require_feedback() {
+    let press = binding();
+    assert!(press.axis_changed(None));
+    let mut moved = press.target.as_ref().clone();
+    moved.local_center = Some(124);
+    assert!(press.axis_changed(Some(&moved)));
+    for venue in [false, true] {
+        let mut current = press.target.as_ref().clone();
+        if venue {
+            current.col_tick *= 2.;
+        } else {
+            current.grid_tick *= 2.;
+        }
+        assert!(press.axis_changed(Some(&current)));
+    }
+}
+
+/// A hidden offline book must not return with rows from the pre-resize price range.
+#[test]
+fn offline_reveal_tracks_the_visible_grid() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let mut other = model(1, "XALPHA", Some(3)).columns.remove(0);
+    other.venue = CoreVenue::from_id(ExchangeId::new(3));
+    other.selected.venue = venue_key(&other.venue);
+    books.columns.push(other);
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 14, now);
+    assert_eq!(books.columns[0].rows.len(), 29);
+    books.columns[0].selected.connected = false;
+    books
+        .chooser
+        .prefs
+        .off
+        .push(books.columns[0].selected.venue.clone());
+    books.sample_fixture(&source, 2, now);
+    books.chooser.prefs.off.clear();
+    books.sample_fixture(&source, 2, now);
+    let prices = |c: &BookColumn| c.rows.iter().map(|r| r.price_ticks).collect::<Vec<_>>();
+    assert_eq!(prices(&books.columns[1]).len(), 5);
+    assert_eq!(prices(&books.columns[0]), prices(&books.columns[1]));
+    assert!(books.columns[0].depth_binding().is_none());
 }
 
 /// Each stale field must independently prevent a previously rendered row from sending.
