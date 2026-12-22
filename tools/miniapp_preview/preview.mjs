@@ -576,11 +576,11 @@ async function assertSettingsFit(page) {
     if (clip) throw new Error(`settings must not clip: ${clip}`);
 }
 
-// A long coin quantity ellipsizes, and the value stays inside the row and the viewport.
-async function assertCoinQtyClips(page) {
+/** Long quantities must remain complete below the coin name and clear of the value column. */
+async function assertCoinQtyFits(page) {
     const fault = await page.evaluate(() => {
         const qty = [...document.querySelectorAll(".coin-qty")].find((node) =>
-            (node.textContent || "").includes("123456789")
+            node.textContent === "123456789.12345678"
         );
         if (!qty) return "missing TEST quantity";
         const row = qty.closest(".coin-row");
@@ -591,9 +591,15 @@ async function assertCoinQtyClips(page) {
         const valueBox = value.getBoundingClientRect();
         if (valueBox.right > rowBox.right + 1) return "value past the row";
         if (rowBox.right > window.innerWidth + 1) return "row past the viewport";
-        if (window.innerWidth <= 340 && qty.scrollWidth <= qty.clientWidth + 1) {
-            return "quantity did not clip";
-        }
+        // Inline quantities have no clientWidth. Measure the actual text, including any clipped tail.
+        const range = document.createRange();
+        range.selectNodeContents(qty);
+        const text = range.getBoundingClientRect();
+        const name = row.querySelector(".coin-id .name").getBoundingClientRect();
+        if (!text.width || text.top < name.bottom - 1 || text.bottom > rowBox.bottom + 1
+            || text.left < rowBox.left - 1 || text.right > valueBox.left + 1
+            || qty.scrollWidth > qty.clientWidth + 1 || qty.scrollHeight > qty.clientHeight + 1)
+            return "quantity clipped or outside its column";
         return "";
     });
     if (fault) throw new Error(`coin quantity must stay in the row: ${fault}`);
@@ -6600,7 +6606,7 @@ const SCREENS = [
         await openFirstGroup(p, "cores");
         await p.click('section[data-tab="cores"] .coin-chev');
         await settle(p);
-        await assertCoinQtyClips(p);
+        await assertCoinQtyFits(p);
     } },
     { name: "notify-late-toggle", run: async p => {
         await openNotifications(p);
