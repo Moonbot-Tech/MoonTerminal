@@ -110,8 +110,8 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
         let title = add(Field::Core, "CORE_A");
         let badge = add(Field::ScaleBadge, "10%");
         let venue = add(Field::ArbColumn, "1234.56789");
-        add(Field::ActPanicSell, "Panic Sell");
-        add(Field::ActCancelBuy, "Cancel Buy");
+        let panic = add(Field::ActPanicSell, "Panic Sell");
+        let cancel = add(Field::ActCancelBuy, "Cancel Buy");
         let strip = add(Field::Coin, &"CORE_B".repeat(12));
         cfg.rows[strip].parts[0].field = Field::Core;
         state.chart_labels = std::rc::Rc::new(cfg);
@@ -147,6 +147,58 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
                         "title length {len}: {boxes:?}"
                     );
                 }
+            }
+            if len == 5 {
+                let venue_y = plates[venue][1];
+                let button_y = pane.action_rects[0].y;
+                let raised = CaptionGeomInput {
+                    volume_band_h: 80.,
+                    ..geom
+                };
+                state.draw_pane_captions(ctx, 0, raised, gpui::black())?;
+                let pane = &state.panes[0];
+                assert_eq!(pane.caption_plates[venue][1], venue_y - 80.);
+                assert_eq!(pane.action_rects[0].y, button_y - 80.);
+            }
+        }
+
+        // A saved comparison pane can put the two controls on different anchors.
+        // Neither the edge nor the centre may spend the other one's space.
+        state.panes[0]
+            .labels
+            .texts
+            .retain(|entry| entry.action.is_some());
+        for (a, b) in [
+            (LabelAlign::Left, LabelAlign::Center),
+            (LabelAlign::Center, LabelAlign::Right),
+            (LabelAlign::Left, LabelAlign::Right),
+        ] {
+            let mut cfg = ChartLabelsCfg::default();
+            cfg.rows[cancel].align = a;
+            cfg.rows[panic].align = b;
+            state.chart_labels = std::rc::Rc::new(cfg);
+            let narrow = CaptionGeomInput {
+                plot_left: 56.,
+                plot_right: 268.,
+                pane_right: 444.,
+                orderbook_enabled: true,
+                orderbook_left: 268.,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, narrow, gpui::black())?;
+            let pane = &state.panes[0];
+            assert_eq!(pane.action_rects.len(), 2, "{a:?} and {b:?}");
+            let button = |row| {
+                pane.action_rects
+                    .iter()
+                    .find(|r| r.row == row)
+                    .expect("reachable button")
+            };
+            let (left, right) = (button(cancel), button(panic));
+            assert!(left.x >= narrow.plot_left && left.x + left.w <= right.x);
+            assert!(right.x + right.w <= narrow.plot_right);
+            for control in &pane.action_rects {
+                assert!(control.w >= 40., "a distinct hit area must survive");
             }
         }
         self.0.set(true);

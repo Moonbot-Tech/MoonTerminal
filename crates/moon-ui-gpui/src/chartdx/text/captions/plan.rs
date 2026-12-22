@@ -46,6 +46,40 @@ impl RowPlanCache {
 }
 
 impl RenderState {
+    /// Scale the label in a split pair without changing its configured anchor.
+    /// The published rectangle and the MoonUI button both use the resulting size.
+    pub(super) fn fit_split_controls(
+        &mut self,
+        ctx: &gpui::GpuCanvasTextContext<'_>,
+        texts: &[LabelText],
+        band: &mut Band,
+        share: f32,
+    ) {
+        let room = share - ACTION_PLATE_W;
+        for item in band
+            .rows
+            .iter_mut()
+            .flat_map(|row| &mut row.cells)
+            .flat_map(|cell| &mut cell.items)
+        {
+            if !item.trading_button(texts) {
+                continue;
+            }
+            let entry = &texts[item.pos];
+            let (_, width) = super::fit::fit_caption(
+                &mut self.caption_fit_memo,
+                ctx,
+                "",
+                &entry.text,
+                item,
+                f32::MAX,
+            );
+            if width > room && width > 0. {
+                item.size = (item.size * room / width).max(6.);
+            }
+        }
+    }
+
     /// Gather this band's captions into the LINES they are printed on, styled and sized.
     ///
     /// The grouping itself is [`group_lines`] — the rule that decides what the chart looks like, and

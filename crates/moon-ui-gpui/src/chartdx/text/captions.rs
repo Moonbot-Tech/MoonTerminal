@@ -293,18 +293,29 @@ impl RenderState {
                     .iter()
                     .flat_map(|row| &row.cells)
                     .flat_map(|cell| &cell.items)
-                    .any(|item| {
-                        texts[item.pos]
-                            .action
-                            .and_then(LabelAction::market)
-                            .is_some_and(|mark| {
-                                matches!(
-                                    mark.action,
-                                    moon_core::config::ChartAction::CancelBuy
-                                        | moon_core::config::ChartAction::PanicSell
-                                )
-                            })
-                    })
+                    .any(|item| item.trading_button(texts))
+            });
+            // A saved layout may split the pair across anchors. Give both controls
+            // room before the first one can consume the other's entire budget.
+            let split_share = (trading.iter().filter(|&&active| active).count() > 1).then(|| {
+                let has = |align| {
+                    bands
+                        .iter()
+                        .zip(trading)
+                        .any(|(b, active)| active && b.align == align)
+                };
+                let inset = if has(LabelAlign::Left) {
+                    zone_anchor(zone, LabelAlign::Left, &geom, &corner).0
+                        - zone_bounds(zone, &geom, &corner).0
+                } else {
+                    0.
+                };
+                // A fixed centre needs matching clearances on both sides.
+                if has(LabelAlign::Center) {
+                    (total - 2. * (model::CAPTION_GAP + inset)) / 3.
+                } else {
+                    (total - model::CAPTION_GAP - inset) / 2.
+                }
             });
             let mut order = [0usize, 1, 2];
             order.sort_by_key(|&n| {
@@ -337,8 +348,14 @@ impl RenderState {
                     0.0
                 };
                 let cap = if trading[n] { None } else { cap };
-                let max_w =
+                let mut max_w =
                     (widths::band_max_w(total, cap, elastic, align, taken) - anchor_inset).max(0.0);
+                if trading[n]
+                    && let Some(share) = split_share
+                {
+                    max_w = max_w.min(share.max(0.));
+                    self.fit_split_controls(ctx, texts, &mut bands[n], max_w);
+                }
                 let column = Column {
                     x,
                     align: fraction,
@@ -383,11 +400,9 @@ impl RenderState {
                     hungry_budget,
                 )?;
                 if used_w > 0. {
-                    let offset_y = if downward {
-                        start_y - geom.plot_top
-                    } else {
-                        geom.plot_bottom - start_y
-                    };
+                    // Depth is relative to the zone start. Only a left corner strip
+                    // offsets one band from its neighbours. Volumes lift all of them.
+                    let offset_y = start_y - zone_start_y(zone, LabelAlign::Right, &geom, &corner);
                     taken.set_extent(align, used_w + anchor_inset, used_h + offset_y.max(0.));
                 }
                 // A module lives in exactly one band, so a band writes only its own slots and

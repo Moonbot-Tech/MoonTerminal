@@ -168,6 +168,20 @@ pub(super) struct Item {
 }
 
 impl Item {
+    /// Only the two trading controls must reserve a share before laying out other bands.
+    pub(super) fn trading_button(&self, texts: &[LabelText]) -> bool {
+        texts[self.pos]
+            .action
+            .and_then(LabelAction::market)
+            .is_some_and(|mark| {
+                matches!(
+                    mark.action,
+                    moon_core::config::ChartAction::CancelBuy
+                        | moon_core::config::ChartAction::PanicSell
+                )
+            })
+    }
+
     /// Height of one line at this caption's size, matching what `draw_aligned` is given.
     pub(super) fn line_h(self) -> f32 {
         self.size + 4.0
