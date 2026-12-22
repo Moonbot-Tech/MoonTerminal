@@ -11,7 +11,7 @@ import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { hasData, payloads } from "../core/store.js";
 import { headerBackAvailable } from "../core/telegram.js";
-import { button } from "../ui/button.js";
+import { button, chartIcon } from "../ui/button.js";
 import { detailLine } from "../ui/detail-line.js";
 import { appendGroups, coreProblem, ensureCollapse, revealGroups } from "../ui/group.js";
 import { balanceRevealed, eyeIcon, paintFigure, setBalanceRevealed } from "../ui/money.js";
@@ -221,9 +221,7 @@ function massActions(cores) {
     var card = el("div", "card mass-actions");
     card.setAttribute("role", "group");
     card.setAttribute("aria-label", tr("mini_all_cores"));
-    card.appendChild(el("span", "mass-title", tr("mini_all_cores")));
-    card.appendChild(feedbackSlot("all"));
-    card.appendChild(el("div", "mass-scope", trf("mini_all_scope", { n: ids.length })));
+    card.appendChild(el("span", "mass-title", tr("mini_all_cores") + " · " + ids.length));
     // One line per switch: its name and how many cores have it on, then two actions for
     // every core. Neither button is a selected state; Stop only carries the danger tone.
     function addPair(label, key, onConfirm, offConfirm) {
@@ -250,7 +248,7 @@ function massActions(cores) {
             btn.addEventListener("click", function () {
                 if (commandBusy || !ids.length) return;
                 var ask = trf(turnOn ? onConfirm : offConfirm, { n: ids.length });
-                runCommand(ask, "/api/cores/switch", { cores: ids, switch: key, on: turnOn }, null, null, { slot: feedbackFor("all") });
+                runCommand(ask, "/api/cores/switch", { cores: ids, switch: key, on: turnOn }, null, null, feedbackFor("all"));
             });
             pair.appendChild(btn);
         });
@@ -258,16 +256,33 @@ function massActions(cores) {
     }
     addPair(tr("mini_core_trade_label"), "trading", "mini_cores_trading_on_confirm", "mini_cores_trading_off_confirm");
     addPair(tr("mini_autodetect"), "auto_detect", "mini_cores_auto_on_confirm", "mini_cores_auto_off_confirm");
+    card.appendChild(feedbackSlot("all"));
+    card.appendChild(el("div", "mass-scope", trf("mini_all_scope", { n: ids.length })));
     return card;
 }
 
 /** A late result belongs to its original card, never to the next selected core. */
 function feedbackFor(key) {
-    return function () {
+    /** Only the currently visible card can host the result. */
+    function slot() {
         if (current !== "cores") return null;
         return Array.from(sections.cores.querySelectorAll(".core-outcomes"))
             .find(slot => slot.dataset.target === String(key) && slot.parentElement.getClientRects().length);
-    };
+    }
+    if (key === "all") return { slot };
+    /** Recheck the latest grant by ID, never by row position or display name. */
+    function canReturn() {
+        return current === "cores" && hasData.cores && coreDetailId !== key && !!findCore(payloads.cores.cores || [], key);
+    }
+    /** Navigation only. The original write must never be repeated. */
+    function returnToTarget() {
+        if (!canReturn()) return;
+        openCoreDetail(key);
+        var target = sections.cores.querySelector(".core-overview");
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+    }
+    return { slot, canReturn, returnToTarget };
 }
 
 /** Keep the idle scope out of the result stack so that pending messages replace it. */
@@ -289,6 +304,7 @@ function attention(problems) {
         first.scrollIntoView({ block: "center" });
         first.focus({ preventScroll: true });
     });
+    link.appendChild(chartIcon("warn"));
     var caption = link.appendChild(el("span", "", trf("mini_attention", { n: problems.length })));
     caption.appendChild(el("span", "", problems.map(c => [c.name, stateText(c).toLowerCase()].filter(Boolean).join(" — ")).join(" · ")));
     link.appendChild(el("span", "", "›"));
@@ -335,12 +351,12 @@ function paintCores() {
     detail.dataset.core = coreDetailId;
     var problems = cores.filter(coreProblem);
     if (problems.length) list.appendChild(attention(problems));
-    if (data.can_control && !split) list.appendChild(massActions(cores));
+    if (data.can_control) list.appendChild(massActions(cores));
+    list.appendChild(el("h2", "section-label", tr("mini_picker_exchange")));
     ensureCollapse("cores", cores, null);
     appendGroups(list, "cores", cores, coreProblem, coreBlock, paintCores, null, null, null, coreGroupSummary);
     if (shown) paintCoreDetail(detail, shown, data);
     else if (split) {
-        if (data.can_control) detail.appendChild(massActions(cores));
         detail.appendChild(el("p", "choose-item", tr(missingCore ? "mini_core_removed" : "mini_choose_core")));
     }
     for (var node of host.querySelectorAll("button")) {
@@ -403,18 +419,6 @@ function coresHero(data, cores) {
     var big = el("p", "");
     paintFigure(big, data.total_text, data.total, "hero-value num");
     hero.appendChild(big);
-    if (data.stale > 0 || data.excluded > 0) {
-        var meta = el("div", "hero-sub badges");
-        if (data.stale > 0) meta.appendChild(el("span", "badge badge-warn", tr("mini_balance_stale")));
-        if (data.excluded > 0) {
-            meta.appendChild(el(
-                "span",
-                "badge badge-warn",
-                tr("mini_partial").replace("{n}", String(data.excluded))
-            ));
-        }
-        hero.appendChild(meta);
-    }
     var today = hero.appendChild(el("div", "core-today", tr("mini_cores_today") + " "));
     var line = coresToday.line;
     var value = today.appendChild(el("span"));
@@ -425,7 +429,10 @@ function coresHero(data, cores) {
     else if (!line.text || line.usdt == null) value.textContent = tr("mini_unvalued");
     else paintFigure(value, line.text, line.usdt, "num");
     var online = cores.filter(c => c.conn === "ready").length;
-    hero.appendChild(el("div", "hero-sub", online + "/" + cores.length + " " + tr("mini_online")));
+    var meta = hero.appendChild(el("div", "hero-sub badges"));
+    meta.appendChild(el("span", "", online + "/" + cores.length + " " + tr("mini_online")));
+    if (data.stale > 0) meta.appendChild(el("span", "badge badge-warn", tr("mini_balance_stale")));
+    if (data.excluded > 0) meta.appendChild(el("span", "badge badge-warn", trf("mini_partial", { n: data.excluded })));
     return hero;
 }
 
@@ -524,7 +531,7 @@ function detailSwitch(core, label, key) {
         }
         let control = button("cmd", text, function () {
             control.setAttribute("aria-busy", "true");
-            runCommand(null, "/api/core/switch", { core: core.id, switch: key, on }, null, null, { slot: feedbackFor(core.id), waiting });
+            runCommand(null, "/api/core/switch", { core: core.id, switch: key, on }, null, null, { ...feedbackFor(core.id), waiting });
         });
         control.dataset.value = key + on;
         control.setAttribute("aria-label", label + " · " + text);
@@ -551,7 +558,7 @@ function detailControls(core) {
     controls.appendChild(detailSwitch(core, tr("mini_autodetect"), "auto_detect"));
     var line = controls.appendChild(el("div", "detail-actions"));
     var cancel = button("cmd action-btn cmd-danger", tr("mini_cancel_all"), function () {
-        runCommand(tr("mini_cancel_all_confirm"), "/api/core/cancel_all", { core: core.id }, null, null, { slot: feedbackFor(core.id) });
+        runCommand(tr("mini_cancel_all_confirm"), "/api/core/cancel_all", { core: core.id }, null, null, feedbackFor(core.id));
     });
     line.appendChild(cancel);
     if (core.conn !== "ready") {
@@ -560,7 +567,7 @@ function detailControls(core) {
         line.appendChild(el("small", "", tr("mini_cancel_offline")));
     }
     var reconnect = button("cmd action-btn", tr("mini_reconnect"), function () {
-        runCommand(null, "/api/core/reconnect", { core: core.id }, null, null, { slot: feedbackFor(core.id) });
+        runCommand(null, "/api/core/reconnect", { core: core.id }, null, null, feedbackFor(core.id));
     });
     line.appendChild(reconnect);
     for (var action of [cancel, reconnect]) {
@@ -596,9 +603,7 @@ function paintCoreDetail(host, core, data) {
     var badge = balanceBadge(balance.state);
     if (badge) money.appendChild(badge);
     paintFigure(money.appendChild(el("span")), balance.total_text, balance.total, "num balance-figure");
-    var toggle = coinToggle(core);
-    if (toggle) money.appendChild(toggle);
-    if (toggle && coinsOpen[core.id]) head.appendChild(coinList(core.coins, balance));
+    if (core.coins?.length) money.appendChild(el("span", "sub", core.coins.map(c => c.coin).join(" · ")));
     wrap.appendChild(head);
     var identity = el("div", "core-pin");
     wrap.prepend(identity);

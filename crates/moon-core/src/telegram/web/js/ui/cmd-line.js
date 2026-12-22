@@ -72,6 +72,28 @@ if (typeof ResizeObserver === "function") {
     sizes.observe(stack);
 }
 
+/** Only a late receipt with a still-visible destination offers navigation. */
+function syncReturn(line) {
+    var { context, node } = line;
+    if (!context.returnToTarget) return;
+    var active = !sheetOpen && node.parentNode === stack && context.canReturn();
+    if (active === !!node.onclick) return;
+    if (active) {
+        node.setAttribute("role", "button");
+        node.tabIndex = 0;
+        node.onclick = context.returnToTarget;
+        node.onkeydown = function (event) {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            node.click();
+        };
+    } else {
+        node.removeAttribute("role");
+        node.removeAttribute("tabindex");
+        node.onclick = node.onkeydown = null;
+    }
+}
+
 /** Never put a delayed answer into a replacement sheet, even for the same market. */
 function place(line) {
     var { node, text, context } = line;
@@ -87,6 +109,7 @@ function place(line) {
     if (context.detail) node.appendChild(el("small", "", context.detail));
     else if (slot && context.receipt) node.appendChild(el("small", "", context.receipt));
     (slot || stack).appendChild(node);
+    syncReturn(line);
     reveal(slot || stack, true);
 }
 
@@ -94,6 +117,7 @@ function place(line) {
 export function syncInlineFeedback() {
     for (var line of lines) {
         if (line.context.slot && !sheetOpen && line.node.parentNode !== (line.context.slot() || stack)) place(line);
+        else syncReturn(line);
         if (!line.context.inline || sheetOpen) continue;
         var needsStack = !line.context.inline();
         if (line.node.isConnected !== needsStack) place(line);

@@ -3419,9 +3419,16 @@ async function shellOutcomes(page) {
         if (!last().includes(t.mini_cmd_wait_core)) throw new Error(last());
         commandResult("/api/core/switch", body, failure(0), target);
         reportRead("cores", { cores: [{ id: 9 }] });
-        if (last() !== t.mini_cmd_unknown_core) throw new Error(last());
+        if (![t.mini_cmd_unknown_core, t.mini_cmd_wait_cores, target.action, target.target].every(part => last().includes(part)))
+            throw new Error("Missing unresolved switch context " + last());
         reportRead("cores", { cores: [{ id: 8 }] });
         if (stack.textContent.includes(t.mini_cmd_unknown_core)) throw new Error("fresh core did not settle unknown");
+        for (const [path, status] of [["/api/core/switch", 504], ["/api/core/reconnect", 0]]) {
+            commandResult(path, body, failure(status), target);
+            if (!last().includes(t.mini_cmd_unknown_core) || !last().includes(t.mini_cmd_wait_cores))
+                throw new Error("Missing observation notice for " + path);
+            reportRead("cores", { cores: [{ id: 8 }] });
+        }
         commandResult("/api/core/cancel_all", { core: 8 }, failure(0), target);
         reportRead("cores", { cores: [{ id: 8 }] });
         if (!last().includes(t.mini_cmd_unknown)) throw new Error("A status read cannot settle a lost cancellation");
@@ -4018,6 +4025,9 @@ async function shellContrast(p) {
     await nav(p, "detects");
     await p.waitForSelector(".detect-kind");
     await measure([".detect-kind"]);
+    await nav(p, "cores");
+    await p.waitForSelector(".core-attention");
+    await measure([".core-attention", ".core-attention span span"]);
     console.log("Contrast", await p.evaluate(() => window.Telegram.WebApp.colorScheme), JSON.stringify(samples));
     assertContrast(samples);
 }
@@ -4351,7 +4361,60 @@ async function listEmpty(p, t) {
     if (issues.length) throw new Error("Missing headings or guidance " + issues.join(", "));
 }
 
+/** Keep the owner's scope, coin disclosure and pending command tied to their own targets. */
+async function listCores(p, t) {
+    const issues = [];
+    const data = fixture("cores");
+    let failed = false, writes = 0;
+    await p.route("**/api/cores", route => route.fulfill(failed ? { status: 500, json: {} } : { json: data }));
+    await p.route("**/api/core/*", route => { writes++; return route.abort(); });
+    await nav(p, "cores");
+    await p.waitForSelector(".core-attention");
+    const samples = [];
+    await contrastReader(p, samples)([".core-attention"]);
+    console.log("Attention", JSON.stringify(samples));
+    if (samples[0][1] < 4.5 || !await p.$(".core-attention svg")) issues.push("attention contrast or icon");
+    if (!await p.$(".cores-hero .core-today + .hero-sub .badge") ||
+        !await p.$(".mass-group + .core-outcomes + .mass-scope") ||
+        !await p.$(".mass-actions + .section-label") ||
+        !(await p.textContent(".mass-title")).includes(String(data.cores.length))) issues.push("summary order or scope");
+    await openFirstGroup(p, "cores");
+    await p.click(".coin-chev");
+    await p.click(".core-row");
+    await shellShot(p, "cores-selected");
+    if (await p.$(".core-overview .coin-list, .core-overview .coin-chev") ||
+        !await p.$(".split-list .coin-list") ||
+        !(await p.textContent(".core-overview")).includes(data.cores[0].coins[0].coin)) issues.push("duplicate or missing coins");
+    if (await p.isVisible(".list-grip") && !await p.isVisible(".split-list .mass-actions")) issues.push("global actions lost");
+    await p.click(".detail-actions .cmd-danger");
+    await p.waitForSelector(".detail-controls .neg, #cmd-status .neg");
+    await p.waitForSelector(".detail-controls");
+    await p.evaluate(() => window.previewBack());
+    await p.click(".core-row[data-core='1002']");
+    const receipt = p.locator("#cmd-status .neg").first();
+    await receipt.waitFor();
+    await settle(p);
+    await shellShot(p, "cores-late");
+    if (!await receipt.evaluate(n => n.matches("button, [role=button]") && n.tabIndex === 0 && n.offsetHeight >= 44)) issues.push("inaccessible receipt");
+    await receipt.click();
+    if (!await p.$(".split-detail[data-core='1001']") || writes !== 1) issues.push("wrong target or replay");
+    failed = true;
+    await p.click('.detail-switch button[aria-pressed="false"]:enabled');
+    await p.waitForSelector(".stale-bar, section[data-tab=cores] .error");
+    await shellShot(p, "cores-lost");
+    const result = await p.textContent(".detail-controls .neg:last-child, #cmd-status .neg:last-child");
+    if (![t.mini_cmd_unknown_core, t.mini_cmd_wait_cores, data.cores[0].name].every(part => result.includes(part)))
+        issues.push("missing switch context");
+    if (!await p.isVisible(".detail-controls") || !await p.isVisible(".stale-bar button") ||
+        !await p.getAttribute("#app-updated", "title")) issues.push("lost snapshot after switch");
+    failed = false;
+    await p.click(".stale-bar button, section[data-tab=cores] .retry");
+    await p.waitForFunction(text => !Array.from(document.querySelectorAll(".cmd-status")).some(n => n.textContent.includes(text)), t.mini_cmd_unknown_core);
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-cores", run: listCores },
     { name: "list-empty", run: listEmpty },
     { name: "phone-minimum", api: () => ({ ...receiptApi(), "/api/chart/order": () => ({ status: 504, body: {} }),
         "/api/chart/intent": { state: "done", result: { ok: false, error: "refused", refusal: "below_minimum" } } }),
@@ -6257,9 +6320,9 @@ async function shoot(browser, html, opts, texts) {
                 const busy = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of 503"));
                 if (busy !== -1) log.errors.splice(busy, 1);
             }
-            if (screen.name === "shell-stack" || screen.name === "shell-writes") {
+            if (["shell-stack", "shell-writes", "list-cores"].includes(screen.name)) {
                 const actual = log.errors.splice(errorsFrom);
-                for (let n = 0; n < (screen.name === "shell-stack" ? 2 : 1); n++) {
+                for (let n = 0; n < (["shell-stack", "list-cores"].includes(screen.name) ? 2 : 1); n++) {
                     const lost = actual.findIndex(e => e.includes("net::ERR_FAILED"));
                     if (lost !== -1) actual.splice(lost, 1);
                 }

@@ -69,8 +69,7 @@ section[data-tab="cores"] .split .group-head { grid-template-columns: auto minma
 .detail-back { min-width: var(--tap); margin-inline: var(--sp-2); }
 .detail-money { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
 .detail-money .balance-figure { font-weight: 600; font-size: var(--fs-price); }
-.detail-money .coin-chev { margin-left: auto; }
-.core-detail .coin-list { padding: 0; }
+.detail-money .sub { margin-left: auto; }
 .core-detail .core-facts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
