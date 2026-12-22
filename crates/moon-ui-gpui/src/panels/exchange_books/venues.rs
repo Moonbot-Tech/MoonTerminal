@@ -1,6 +1,6 @@
 //! Ordered chooser rows retain the venue identity independently of the current group or coin.
 
-use moon_core::config::layout::BookVenues;
+use moon_core::config::layout::{BookVenueCaption, BookVenues};
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
@@ -32,8 +32,8 @@ pub(super) struct VenueRow {
 }
 
 impl VenueRow {
-    /// An absent venue has no live caption. Recover its brand from its platform ordinal.
-    fn missing(key: &VenueKey) -> Self {
+    /// Keep the directory brand localized, restoring only the parts unique to the wire.
+    fn missing(key: &VenueKey, prefs: &BookVenues) -> Self {
         let id = key
             .exchange
             .split_once(':')
@@ -44,9 +44,14 @@ impl VenueRow {
                 })
             })
             .unwrap_or_else(|| ExchangeId::new(0));
+        let mut venue = CoreVenue::from_id(id);
+        if let Some(caption) = prefs.captions.iter().find(|c| &c.key == key) {
+            venue.dex.clone_from(&caption.dex);
+            venue.reported.clone_from(&caption.reported);
+        }
         Self {
             key: key.clone(),
-            venue: CoreVenue::from_id(id),
+            venue,
             names: vec![],
             availability: Availability::Gone,
         }
@@ -125,6 +130,26 @@ impl Chooser {
     pub fn project(live: &[VenueRow], saved: Option<&BookVenues>) -> Self {
         let mut prefs = saved.cloned().unwrap_or_default();
         prefs.discover(live.iter().map(|r| r.key.clone()));
+        for row in live {
+            let venue = &row.venue;
+            if venue.dex.is_empty() && venue.reported.is_empty() {
+                continue;
+            }
+            if let Some(caption) = prefs.captions.iter_mut().find(|c| c.key == row.key) {
+                if !venue.dex.is_empty() {
+                    caption.dex.clone_from(&venue.dex);
+                }
+                if !venue.reported.is_empty() {
+                    caption.reported.clone_from(&venue.reported);
+                }
+            } else {
+                prefs.captions.push(BookVenueCaption {
+                    key: row.key.clone(),
+                    dex: venue.dex.clone(),
+                    reported: venue.reported.clone(),
+                });
+            }
+        }
         let rows = prefs
             .order
             .iter()
@@ -132,7 +157,7 @@ impl Chooser {
                 live.iter()
                     .find(|r| &r.key == key)
                     .cloned()
-                    .unwrap_or_else(|| VenueRow::missing(key))
+                    .unwrap_or_else(|| VenueRow::missing(key, &prefs))
             })
             .collect();
         Self { rows, prefs }
@@ -205,12 +230,20 @@ pub(super) fn edit(prefs: &mut BookVenues, action: Edit, live: &[VenueRow]) {
             }
         }
         Edit::Reset => {
+            // Use the same directory ranking as the core menu, including currently absent rows.
+            let all = Chooser::project(live, Some(prefs));
+            let sections = moon_core::session::core_order::exchange_sections(
+                all.rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| (i, Some(&row.venue))),
+            );
+            prefs.order = sections
+                .into_iter()
+                .flat_map(|(_, indices)| indices)
+                .map(|i| all.rows[i].key.clone())
+                .collect();
             prefs.off.clear();
-            keys.sort_by_key(|key| {
-                live.iter()
-                    .position(|r| &r.key == key)
-                    .unwrap_or(usize::MAX)
-            });
         }
     }
 }

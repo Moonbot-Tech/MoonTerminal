@@ -11,12 +11,21 @@ pub struct VenueKey {
     pub spot: bool,
 }
 
+/// Wire captions that cannot be reconstructed from a platform code and a DEX hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookVenueCaption {
+    pub key: VenueKey,
+    pub dex: String,
+    pub reported: String,
+}
+
 /// The order retains absent venues. An explicit all-off choice lists every known key in `off`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookVenues {
     pub order: Vec<VenueKey>,
     pub off: Vec<VenueKey>,
+    pub captions: Vec<BookVenueCaption>,
 }
 
 impl BookVenues {
