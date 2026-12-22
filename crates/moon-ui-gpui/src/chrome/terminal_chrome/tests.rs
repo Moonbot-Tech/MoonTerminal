@@ -116,23 +116,41 @@ fn mode_text_width(
     })
 }
 
+/// Fit independently shaped full strings into the preset's space. Reserve two borders,
+/// two insets, two gaps, a radio slot and the outer picker padding.
+fn expected_mode_size(visual: &mut gpui::VisualTestContext) -> gpui::Pixels {
+    use crate::design;
+    use gpui::{FontWeight, px};
+    let (preset, sizes) = visual.update(|_, app| {
+        (
+            crate::shell::lite_popup::popup_width(1280., app),
+            [
+                design::t_body_lg(app),
+                design::t_body(app),
+                design::t_body_step_px(app, -1.),
+            ],
+        )
+    });
+    let room = px(preset - 2. - 4. * 10. - 20. - 26.);
+    for size in sizes {
+        let name = mode_text_width(visual, "workspace.mode.classic", FontWeight::SEMIBOLD, size);
+        let description = [
+            "workspace.mode.auto_description",
+            "workspace.mode.classic_description",
+        ]
+        .map(|key| mode_text_width(visual, key, FontWeight::NORMAL, size));
+        if name.ceil() + description[0].max(description[1]).ceil() < room {
+            return size;
+        }
+    }
+    panic!("mode descriptions no longer fit at the minimum readable size");
+}
+
 /// Check the actual radio dot, text columns and hit targets in an anchored popover.
 fn check_mode_layout(visual: &mut gpui::VisualTestContext, width: f32, mode: WorkspaceMode) {
     use crate::window::group_window::GROUP_WINDOW_MIN_W;
     use gpui::{FontWeight, px};
-    let text_size = visual.update(|_, app| {
-        let (_, _, size) = super::mode_columns(
-            [
-                ("AUTO", &rust_i18n::t!("workspace.mode.auto_description")),
-                (
-                    "MANUAL",
-                    &rust_i18n::t!("workspace.mode.classic_description"),
-                ),
-            ],
-            app,
-        );
-        size
-    });
+    let text_size = expected_mode_size(visual);
     let popup = visual
         .debug_bounds("header-workspace-mode:popup")
         .expect("popup");
