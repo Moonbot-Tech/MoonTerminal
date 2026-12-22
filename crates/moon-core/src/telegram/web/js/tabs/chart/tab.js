@@ -233,6 +233,7 @@ export function paintChart() {
             onLineMove: onLineMove,
             /** A missed book and an unpainted quote need different retry instructions. */
             onTradeMiss: function (reason) {
+                if (reason === "moved") disarmTrade();
                 haptic("error");
                 tradeSay(reason === "moved" ? tr("mini_trade_price_moved") : tr("mini_trade_tap_book"), "warn");
             },

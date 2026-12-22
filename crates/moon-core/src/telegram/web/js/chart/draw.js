@@ -34,7 +34,7 @@ function chartText(color, plotH, count) {
 }
 
 /**
- * A cursor or held price must survive a paint before a gesture can send it.
+ * A cursor, held price or dragged order must survive a paint before a gesture can send it.
  * Identical stream redraws keep the same tag, even on a feed faster than the display.
  */
 function confirmPriceTag(chart, pick) {
@@ -120,10 +120,13 @@ export const drawMethods = {
             else if (ts.length) nowPrice = ts[ts.length - 1][1];
         }
         // Measure at the drawing precision so small-price tags stay inside narrow canvases.
-        var cursor = !this.preview && this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
+        var moving = this.dragLine;
+        var cursor = !moving && !this.preview && this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
         if (this.cursor) this.cursor.pick = null;
         if (cursor && (cursor.y < 0 || cursor.y > plotH)) cursor = null;
         var activeY = this.preview ? Y(this.preview.price) : cursor ? cursor.y : null;
+        // A dragged exit can sit beyond the price range. Its tag stays on the nearest edge.
+        if (moving) activeY = Math.max(0, Math.min(Y(moving.price), plotH));
         if (cursor && this.opts.cursorSide && this.orderZone(cursor.x, cursor.y)) {
             var pick = this.orderPrice(cursor.y);
             if (pick) {
@@ -141,9 +144,9 @@ export const drawMethods = {
         for (i = 0; i < levels.length; i++) labelPrices.push(levels[i].price);
         if (nowPrice != null) labelPrices.push(nowPrice);
         for (i = 0; i < labelPrices.length; i++) axisW = Math.max(axisW, Math.ceil(g.measureText(labelPrices[i].toFixed(dp)).width) + 12);
-        var active = this.preview || (cursor && cursor.pick);
+        var active = moving || this.preview || (cursor && cursor.pick);
         if (active && activeY != null) {
-            if (!active.text) active.text = this.opts.priceText ? this.opts.priceText(active.price) : active.price.toFixed(dp);
+            if (moving || !active.text) active.text = this.opts.priceText ? this.opts.priceText(active.price) : active.price.toFixed(dp);
             axisW = Math.max(axisW, Math.ceil(g.measureText(active.text).width) + 10);
         }
         this.axisWidth = axisW;
@@ -575,9 +578,9 @@ export const drawMethods = {
             g.fillText(lab, cx + 5, cy);
         }
         // A line being dragged: its own colour at the finger's price, the price on the axis.
-        if (this.dragLine) {
-            var gy = Y(this.dragLine.price);
-            g.strokeStyle = color(this.dragLine.level.color || "--entry-pending");
+        if (moving && activeY != null) {
+            var gy = Y(moving.price);
+            g.strokeStyle = color(moving.level.color || "--entry-pending");
             g.lineWidth = 2;
             g.setLineDash([6, 4]);
             g.beginPath();
@@ -586,13 +589,13 @@ export const drawMethods = {
             g.stroke();
             g.setLineDash([]);
             g.lineWidth = 1;
-            g.fillStyle = color(this.dragLine.level.color || "--entry-pending");
-            var dragY = Math.max(tagH / 2, Math.min(gy, plotH - tagH / 2));
+            g.fillStyle = color(moving.level.color || "--entry-pending");
+            var dragY = font.activeTagY;
             g.fillRect(plotW, dragY - tagH / 2, axisW, tagH);
             g.fillStyle = color("--card");
             g.textAlign = "left";
             g.font = "600 " + font.micro + " " + mono;
-            g.fillText(this.dragLine.price.toFixed(dp), plotW + 4, dragY);
+            g.fillText(moving.text, plotW + 4, dragY);
         }
         this.host.setAttribute("data-take-flash", this.takeFlash ? String(this.takeFlash.pct) : "");
         if (this.takeFlash) {
@@ -626,7 +629,7 @@ export const drawMethods = {
             heldPick.label = this.opts.previewLabel ? this.opts.previewLabel(Number(heldPick.text || heldPick.price), heldPick.side, heldPick.text) : "";
         }
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
-        if (this.preview && activeY != null) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
+        if (!moving && this.preview && activeY != null) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
         confirmPriceTag(this, activeY == null ? null : active);
         if (cursor) {

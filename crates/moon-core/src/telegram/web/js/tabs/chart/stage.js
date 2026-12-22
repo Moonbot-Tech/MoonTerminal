@@ -72,10 +72,9 @@ export function onTradeTap(price, side, exact) {
     });
 }
 
-/** A dragged own line released at `price`: one move of that order's buy, take or stop. */
-export function onLineMove(level, price) {
+/** Move the buy, take or stop with the decimal the drag tag actually displayed. */
+export function onLineMove(level, text) {
     var core = Number(level.core);
-    var text = priceText(price);
     if (!level.uid || !Number.isSafeInteger(core) || !(Number(text) > 0)) return;
     if (!tradeReady()) {
         // The drag started while a move could be sent; something got in its way meanwhile.
