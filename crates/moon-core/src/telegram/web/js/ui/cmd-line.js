@@ -8,9 +8,10 @@
 // syncReadFeedback(pane) applies optional {refreshing: {pane, text}} only during that read.
 // An inline() predicate parks the same pending line while its original notice is visible.
 // reportRead is for successful snapshots only. showScreenStatus has its own four-second timer.
+// showOrderCheck follows Panic and cancellations from either the chart or a list.
 
 import { el } from "../core/dom.js";
-import { trf } from "../core/i18n.js";
+import { tr, trf } from "../core/i18n.js";
 import { onSheetToggle, sheet, sheetOpen, sheetToken } from "./sheet.js";
 
 const stack = document.getElementById("cmd-status");
@@ -171,6 +172,32 @@ export function showCmdLine(text, tone, context) {
     }
     var stopExpiry = context.until ? null : visibleExpiry(node, dismiss);
     return dismiss;
+}
+
+/** A matching read can retire a receipt without claiming that the command caused the change. */
+export function showOrderCheck(path, body, context, timeout) {
+    var all = path === "/api/core/cancel_all";
+    // Give cancellations the same observation window as the bot's Control menu. A failed
+    // or unrelated read cannot settle the line, even after the window has elapsed.
+    var deadline = Date.now() + 10000;
+    /** A closed position can disappear before an armed Panic flag is ever seen. */
+    function until(pane, data) {
+        if (all && pane === "cores" && Array.isArray(data.cores)) {
+            if (data.cores.some(c => c.id === body.core && c.pending_buys === 0)) return true;
+        } else if (pane === "orders" && Array.isArray(data.orders)) {
+            if (path === "/api/panic") {
+                var row = data.orders.find(o => o.core === body.core && o.market === body.market);
+                if (!row || row.panic_armed === body.on) return true;
+            } else if (!data.orders.some(o => o.core === body.core && (all || o.uid === body.uid))) return true;
+        } else return false;
+        if (Date.now() < deadline) return false;
+        showCmdLine(tr("mini_cmd_unknown"), "warn", { ...context, alwaysLabel: true });
+        return true;
+    }
+    var detail = tr(all ? "mini_cmd_wait_cores" : "mini_cmd_wait_orders");
+    if (context.kind === "market" || context.kind === "order") detail = context.action + " · " + detail;
+    showCmdLine(tr(timeout ? "mini_cmd_sent" : "mini_cmd_unknown"), timeout ? "warn" : "neg",
+        { ...context, alwaysLabel: all, detail, until });
 }
 
 /** The orders endpoint is a complete snapshot, including the absence of a cancelled order. */

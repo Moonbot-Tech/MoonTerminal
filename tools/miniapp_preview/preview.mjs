@@ -3703,7 +3703,7 @@ async function shellStack(p) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
-/** Release chart writes after navigation. A market read has no order state. */
+/** A chart write can outlive its tab. Only the matching Orders state retires lost Panic. */
 async function shellWrites(p, t) {
     await openChartTab(p);
     const issues = [];
@@ -3752,7 +3752,11 @@ async function shellWrites(p, t) {
         if (!order) await p.keyboard.press("Escape");
         if (!panic) await nav(p, "chart");
     }
+    await p.route("**/api/orders", r => r.fulfill({ json: {
+        can_control: true, orders: [{ ...COIN_ORDER, panic_armed: true }]
+    } }));
     await nav(p, "deals");
+    await p.waitForSelector(".order-row .order-armed");
     await p.waitForSelector("#cmd-status:empty", { state: "attached", timeout: 4000 });
     if (issues.length) throw new Error(issues.join(", "));
 }
@@ -5196,7 +5200,7 @@ const SCREENS = [
         await p.clock.fastForward(2200);
         if (await receipt.isVisible()) throw new Error("visible time reset");
     } },
-    { name: "phone-panic-stack", api: receiptApi, scales: ["large"], viewports: [{ width: 568, height: 320 }], run: async p => {
+    { name: "phone-panic-stack", api: receiptApi, scales: ["large"], viewports: [{ width: 568, height: 320 }], run: async (p, t) => {
         const check = await holdIntentUnderPicker(p);
         await p.keyboard.press("Escape");
         await p.evaluate(async () => {
@@ -5213,7 +5217,11 @@ const SCREENS = [
         });
         await p.route("**/api/panic", route => route.fulfill({ status: 504, json: {} }));
         await check.fulfill({ json: { state: "done", result: { ok: true } } });
-        await p.waitForSelector("#cmd-status .neg");
+        await p.waitForSelector("#cmd-status .warn");
+        const receipt = await p.innerText("#cmd-status .warn");
+        if (!receipt.includes(t.mini_cmd_sent) || !receipt.includes(t.mini_cmd_wait_orders) ||
+            receipt.includes(t.mini_error_timeout) || receipt.includes(t.mini_error_later))
+            throw new Error("Chart Panic invited another hold: " + receipt);
         await settle(p);
         await p.evaluate(() => {
             const stack = document.querySelector("#cmd-status");
@@ -5226,6 +5234,12 @@ const SCREENS = [
         await shellShot(p, "before-panic");
         await p.waitForSelector("#cmd-status .pos", { state: "detached", timeout: 6000 });
         if (!(await p.innerText("#cmd-status")).includes("CORE_B_")) throw new Error("lost unresolved Panic");
+        // A fast exit can remove the position before any poll sees its armed flag.
+        await p.evaluate(async base => {
+            const { reportRead } = await import(base + "/js/ui/cmd-line.js");
+            reportRead("orders", { orders: [{ core: 2002, market: "OTHER", panic_armed: false }] });
+        }, ASSET_BASE);
+        if (await p.innerText("#cmd-status")) throw new Error("Closed market left a stale Panic check");
     } },
     { name: "preference-frames", run: preferenceFrames },
     { name: "lists-states", run: listStates },
@@ -5260,6 +5274,27 @@ const SCREENS = [
     { name: "shell-stack", run: shellStack },
     { name: "shell-trade", api: () => coinApi(coinFeed()), run: shellTrade },
     { name: "shell", clock: true, run: shellFrames },
+    { name: "late-unconfirmed", clock: true, run: async (p, t) => {
+        await p.evaluate(async base => {
+            const { commandResult } = await import(base + "/js/tabs/outcomes.js");
+            const { failure } = await import(base + "/js/core/api.js");
+            const target = { action: "Cancel", target: "CORE_A" };
+            commandResult("/api/order/cancel", { core: 8, uid: "77" }, failure(504), target);
+            commandResult("/api/core/cancel_all", { core: 9 }, failure(0), target);
+        }, ASSET_BASE);
+        await p.clock.fastForward(11000);
+        await p.evaluate(async base => {
+            const { reportRead } = await import(base + "/js/ui/cmd-line.js");
+            reportRead("cores", { cores: [{ id: 8, pending_buys: 0 }, { id: 9, pending_buys: null }] });
+            reportRead("orders", { orders: [{ core: 8, uid: "77" }] });
+        }, ASSET_BASE);
+        const lines = await p.locator("#cmd-status .warn").allTextContents();
+        if (lines.length !== 2 || lines.some(line => !line.includes(t.mini_cmd_unknown) || line.includes(t.mini_error_later)))
+            throw new Error("Missing final warning for an unobserved cancellation: " + lines);
+        await shellShot(p, "unconfirmed");
+        await p.clock.fastForward(4100);
+        if (await p.textContent("#cmd-status")) throw new Error("Unconfirmed cancellation stayed forever");
+    } },
     { name: "shell-start", ready: "#startup .skeleton", api: { "/api/session": () => ({ delay: 5000, body: { ok: true } }) }, run: async () => {} },
     { name: "shell-check-failed", ready: "#startup .error", api: { "/api/session": () => ({ status: 500 }) }, run: async (p, t) => {
         if (!await p.isVisible("#startup .retry") || await p.textContent("#startup h3") !== t.mini_shell_check_failed)

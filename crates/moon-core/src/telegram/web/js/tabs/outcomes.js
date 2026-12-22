@@ -6,7 +6,7 @@ import { clockAt, sideLabel } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { payloads } from "../core/store.js";
-import { showCmdLine } from "../ui/cmd-line.js";
+import { showCmdLine, showOrderCheck } from "../ui/cmd-line.js";
 import { sheetToken } from "../ui/sheet.js";
 
 /** Keep the same short name in the idle scope and the two-line receipt. */
@@ -151,16 +151,6 @@ function strategyRead(body) {
             folder.strategies?.some(strategy => strategy.id === body.id)));
 }
 
-/** Match the original order or market even if the sheet closed before the reply. */
-function orderRead(path, body) {
-    return (pane, data) => {
-        if (pane !== "orders" || !Array.isArray(data.orders)) return false;
-        if (path === "/api/panic") return data.orders.some(order =>
-            order.core === body.core && order.market === body.market && order.panic_armed === body.on);
-        return !data.orders.some(order => order.core === body.core && order.uid === body.uid);
-    };
-}
-
 /** Follow the original target without replaying a write that can still take effect. */
 function followUnknown(path, body, context, timeout) {
     if (path === "/api/strategy/toggle") {
@@ -170,23 +160,15 @@ function followUnknown(path, body, context, timeout) {
         });
         return;
     }
-    var cancelAll = path === "/api/core/cancel_all";
-    var core = path.startsWith("/api/core");
-    var until = core ? coresRead(body.cores || [body.core]) : orderRead(path, body);
-    if (cancelAll) {
-        // The core card polls while Open is hidden. An empty order list also settles a
-        // cancellation after navigation, but a position alone says nothing about pending buys.
-        until = (pane, data) => pane === "cores"
-            ? data.cores?.some(c => c.id === body.core && c.pending_buys === 0)
-            : pane === "orders" && Array.isArray(data.orders) && !data.orders.some(o => o.core === body.core);
+    if (path === "/api/panic" || path === "/api/order/cancel" || path === "/api/core/cancel_all") {
+        showOrderCheck(path, body, context, timeout);
+        return;
     }
-    // A reply timeout follows admission. A dropped connection cannot even confirm that much.
-    var sent = timeout && !body.switch;
-    var unknown = core && !cancelAll ? "mini_cmd_unknown_core" : "mini_cmd_unknown";
-    var detail = core ? tr("mini_cmd_wait_cores") : context.action + " · " + tr("mini_cmd_wait_orders");
-    if (context.strategySwitch) detail = "";
-    else if (core) context = { ...context, alwaysLabel: true };
-    showCmdLine(tr(sent ? "mini_cmd_sent" : unknown), sent ? "warn" : "neg", { ...context, detail, until });
+    var sent = timeout && path === "/api/core/reconnect";
+    var detail = context.strategySwitch ? "" : tr("mini_cmd_wait_cores");
+    showCmdLine(tr(sent ? "mini_cmd_sent" : "mini_cmd_unknown_core"), sent ? "warn" : "neg", {
+        ...context, alwaysLabel: true, detail, until: coresRead(body.cores || [body.core])
+    });
 }
 
 /** Keep an admitted timeout in observation, without reporting success to the caller. */

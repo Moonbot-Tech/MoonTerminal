@@ -230,11 +230,14 @@ fn a_chart_tap_is_the_terminal_order_for_a_known_rule() {
 /// core not yet connected is refused, a repeated tap is answered without a second send, and the
 /// trading rules refuse what the synthetic core cannot price (no market figures, no futures).
 ///
+/// Counting positions as buys or missing data as zero would misreport a late cancellation.
 /// `MOON_SYNTH_CORE_STATE=1` gives the core its recorded orders:
 /// `MOON_SYNTH_CORE_STATE=1 cargo test -p moon-tg chart_trade_live -- --ignored --nocapture`.
 #[test]
 #[ignore = "drives a synthetic core; needs MOON_SYNTH_CORE_STATE=1"]
 fn chart_trade_live_over_a_synthetic_core() {
+    use crate::mini_app::reads::{cores_for_profile, mini_cores};
+    use moon_core::feed::station::Profile;
     use moon_core::telegram::web::MiniAppApiRequest;
     use moon_core::telegram::web::dto::OrderLineDto;
     use std::sync::mpsc::sync_channel;
@@ -301,6 +304,7 @@ fn chart_trade_live_over_a_synthetic_core() {
     let early = trade(&mut host, 7, "tap-early-1", order(TradeSideDto::Long, 50.0))
         .expect("owner may trade");
     assert_eq!(early.error, Some(CommandErrorDto::Offline));
+    assert_eq!(mini_cores(&host, 7).unwrap().cores[0].pending_buys, None);
 
     let deadline = Instant::now() + Duration::from_secs(20);
     while !host.session.core_run_state(1).online
@@ -320,8 +324,15 @@ fn chart_trade_live_over_a_synthetic_core() {
         host.session.drain();
     }
 
+    // The synthetic feed publishes a filled long, one resting entry and a filled short.
+    assert_eq!(mini_cores(&host, 7).unwrap().cores[0].pending_buys, Some(1));
+    let reports = cores_for_profile(&host, 7, Some(Profile::Reports)).unwrap();
+    assert_eq!(reports.cores[0].pending_buys, None);
+
     // A chat that is not the owner is refused by the owner gate, and nothing is remembered.
     host.config.telegram.authorized_chat_ids.push(9);
+    host.config.telegram.chat_profile_mut(9).core_uids.push(1);
+    assert_eq!(mini_cores(&host, 9).unwrap().cores[0].pending_buys, None);
     assert!(trade(&mut host, 9, "tap-viewer", order(TradeSideDto::Long, 50.0)).is_err());
     assert_eq!(
         host.state

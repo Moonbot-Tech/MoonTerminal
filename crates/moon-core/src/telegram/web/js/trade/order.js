@@ -11,6 +11,7 @@ import { finiteNumber, shortNumber } from "../core/format.js";
 import { haptic } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
+import { showOrderCheck } from "../ui/cmd-line.js";
 import { tradeSay, chartReceiptsActive } from "../ui/toast.js";
 import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName } from "./market.js";
 import { activeTab, chartActive } from "./prefs.js";
@@ -46,10 +47,9 @@ const REFUSAL_KEYS = {
     no_such_line: "mini_refusal_no_such_line"
 };
 
-/** Format the host's refusal for the trading stage. */
+/** Format a definite refusal after lost replies have entered observation. */
 function tradeRefusal(res, minimum) {
-    if ([401, 403, 503, 504].includes(res.status)) return res.error;
-    if (commandUnresolved(res)) return tr("mini_cmd_unknown");
+    if ([401, 403, 503].includes(res.status)) return res.error;
     var d = res.data || {};
     if (d.error === "refused" && typeof d.refusal === "string" && Object.prototype.hasOwnProperty.call(REFUSAL_KEYS, d.refusal)) {
         var reason = tr(REFUSAL_KEYS[d.refusal]);
@@ -128,18 +128,20 @@ export function setOrderView(view) {
     orderView = view;
 }
 
-/** Show a write's outcome: a haptic and the host's report, or the refusal; then read again. */
-function tradeDone(res, minimum, context) {
+/** Chart Panic has no intent. Follow its market in Orders without a failure haptic. */
+function tradeDone(res, minimum, context, panic) {
     // Close the controls before releasing the busy lock. Only a fresh market read can rearm them.
     if (res.status === 403) orderView.denyTrading();
     tradeBusy = false;
     orderView.paintBusy();
-    if (res.ok && res.data && res.data.ok === true) {
+    if (panic && commandUnresolved(res)) {
+        orderView.closeDrawer();
+        showOrderCheck("/api/panic", panic, { ...context, kind: "trade" }, res.status === 504);
+    } else if (res.ok && res.data && res.data.ok === true) {
         haptic("success");
         outcome(context, tradeSentLine(res.data), "pos");
     } else {
         haptic("error");
-        if (commandUnresolved(res)) context = waitForOrders(context);
         outcome(context, tradeRefusal(res, minimum), "neg", res.data?.refusal);
     }
     orderView.reread();
@@ -287,7 +289,7 @@ export function tradeReady() {
         && !chartViewOnly() && !tradeChecks[chartActive]);
 }
 
-/** Arm Panic Sell only on the core and market captured by the completed hold. */
+/** Keep the same Panic target for the completed hold and its later Orders check. */
 export function sendPanic(target) {
     if (tradeBusy || chartViewOnly() || !chartMarket || typeof chartMarket !== "object") return;
     var context = writeContext("/api/panic", target);
@@ -295,7 +297,8 @@ export function sendPanic(target) {
     orderView.disarm();
     orderView.paintBusy();
     cancelPending();
-    api("/api/panic", { core: target.core, market: target.market, on: true }, true).then(function (res) {
-        tradeDone(res, null, context);
+    var body = { core: target.core, market: target.market, on: true };
+    api("/api/panic", body, true).then(function (res) {
+        tradeDone(res, null, context, body);
     });
 }
