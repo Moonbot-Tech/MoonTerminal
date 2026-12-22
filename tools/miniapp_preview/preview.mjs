@@ -4639,6 +4639,72 @@ async function detectEnvelope(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** A fully laid out message may still be behind a pinned action, a name or its own scroll edge. */
+async function checkMessage(p, selector, issues) {
+    const box = await p.locator(selector).evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rects = [node.getBoundingClientRect(), ...range.getClientRects()];
+        const pane = node.closest(".sheet-scroll, .split-detail, .sheet-outcomes");
+        const pin = pane.querySelector(".core-pin.stuck > div");
+        const port = pane.getBoundingClientRect();
+        return {
+            top: Math.min(...rects.map(r => r.top)), bottom: Math.max(...rects.map(r => r.bottom)),
+            start: Math.max(0, port.top, pin?.getBoundingClientRect().bottom || 0),
+            end: Math.min(innerHeight, port.bottom), faded: pane.classList.contains("more-lines"),
+            wide: rects.some(r => r.left < Math.max(0, port.left) - 0.5 || r.right > Math.min(innerWidth, port.right) + 0.5),
+        };
+    });
+    console.log(selector, box);
+    if (box.top < box.start || box.bottom > box.end || box.bottom <= box.top || box.faded || box.wide)
+        issues.push(selector + " clipped " + JSON.stringify(box));
+}
+
+/** A wrapped symbol must leave room for retry, then stale data and a timed error together. */
+async function shortOrderErrors(p, t) {
+    const issues = [];
+    const order = { ...CHART_ORDER, coin: "1000000BABYDOGE", core_name: "CORE_" + "X".repeat(48) };
+    const feed = liveFeed({ trail: 2.427 });
+    let timeout = true, status = 504;
+    await p.route("**/api/orders", r => r.fulfill({ json: { orders: [order], can_control: true } }));
+    await p.route("**/api/order/ticks", r => timeout ? r.fulfill({ status: 504, json: {} })
+        : r.fulfill({ json: feed(r.request().postData()).body }));
+    await p.route("**/api/order/cancel", r => r.fulfill({ status, json: { error: "busy" } }));
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    await p.click(".order-row .chev");
+    await p.waitForSelector("#sheet .chart-retry", { timeout: 15000 });
+    await shellShot(p, "short-retry");
+    await checkMessage(p, "#sheet .chart-retry", issues);
+    if ((await p.locator("#sheet .chart-retry").boundingBox()).height < 44 ||
+        !(await p.innerText("#sheet .chart-state")).includes(t.mini_error_timeout)) issues.push("retry size or reason");
+    timeout = false;
+    await p.click("#sheet .chart-retry");
+    await chartDrawn(p);
+    timeout = true;
+    await p.waitForSelector("#sheet .chart-provenance.failed");
+    await shellShot(p, "short-stale");
+    if (!(await p.innerText("#sheet .chart-provenance")).includes(t.mini_error_timeout)) issues.push("stale reason");
+    await checkMessage(p, "#sheet .chart-provenance", issues);
+    for (status of [504, 503]) {
+        await p.click("#sheet .cmd-cancel");
+        const line = "#sheet .sheet-outcomes .neg";
+        await p.waitForSelector(line);
+        await settle(p);
+        await shellShot(p, "short-cancel-" + status);
+        const text = await p.innerText(line);
+        if (![status === 504 ? t.mini_error_timeout : t.mini_error_busy, t.mini_cmd_cancel_order,
+            order.coin, order.core_name.slice(0, 12) + "…"].every(s => text.includes(s))) issues.push(text);
+        await checkMessage(p, line, issues);
+        await checkMessage(p, "#sheet .chart-provenance", issues);
+        for (const button of await p.locator("#sheet .order-actions .cmd").all()) {
+            const box = await button.boundingBox();
+            if (!box || box.height < 44 || box.y + box.height > p.viewportSize().height) issues.push("clipped action");
+        }
+    }
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 /** Capture simultaneous refusals and offline targets, then the originating core of a partial cancel. */
 async function coreCounts(p, t) {
     const data = fixture("cores");
@@ -4670,7 +4736,10 @@ async function coreCounts(p, t) {
     await p.click(".core-row[data-core='1001']");
     await p.click(".detail-actions .cmd-danger");
     const result = await p.textContent(".detail-controls .core-outcomes .neg");
+    await settle(p);
     await shellShot(p, "cores-partial");
+    if (await p.isVisible(".side-nav .core-detail"))
+        await checkMessage(p, ".detail-controls .core-outcomes .neg", issues);
     if (!result.includes("CORE_A") || !result.includes(t.mini_cancel_partial) ||
         !result.includes(t.mini_check_buys?.replace("{core}", "CORE_A")) || cancels !== 1)
         issues.push("partial: " + result);
@@ -4881,6 +4950,8 @@ async function pendingFacts(p, t) {
 }
 
 const SCREENS = [
+    { name: "list-short-orders", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortOrderErrors },
+    { name: "list-short-cores", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: coreCounts },
     { name: "list-pending", run: pendingFacts },
     { name: "list-narrow", run: narrowOrders },
     { name: "list-tape", run: orderTape },
@@ -7073,7 +7144,7 @@ async function shoot(browser, html, opts, texts) {
             }
             await page.screenshot({ path: file });
             if (screen.name === "shell") await shellOutcomes(page);
-            if (screen.name === "phone-write-denied") {
+            if (screen.name === "phone-write-denied" || screen.name === "list-short-orders") {
                 const busy = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of 503"));
                 if (busy !== -1) log.errors.splice(busy, 1);
             }
