@@ -555,7 +555,7 @@ impl Render for DetachedWindow {
     ///
     /// Returns:
     ///     Full-window element containing the detached panel titlebar and live content.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::DETACHED_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::DETACHED_RENDER_US);
         // Detached panels share Main's group but live in a separate OS window whose mouse movement
@@ -586,11 +586,21 @@ impl Render for DetachedWindow {
         // title bar would cover it, so both go unpainted and the bar's bottom border becomes a
         // rule that fades toward the window edges.
         let facet = crate::design::is_facet(cx);
-        let title = format!(
-            "{} · {}",
-            crate::persistence::panel_meta::panel_title(&self.panel),
-            self.group
-        );
+        // The mini chart has an interactive title. Keep it outside the draggable region.
+        let mini = self
+            .content
+            .clone()
+            .downcast::<crate::panels::BtcMiniPanel>()
+            .ok();
+        let title = if mini.is_some() {
+            self.group.clone()
+        } else {
+            format!(
+                "{} · {}",
+                crate::persistence::panel_meta::panel_title(&self.panel),
+                self.group
+            )
+        };
         v_flex()
             .size_full()
             .when(!facet, |this| this.bg(rgb(p.shell)))
@@ -615,6 +625,7 @@ impl Render for DetachedWindow {
                             crate::design::facet_ink(p, crate::design::FACET_CHROME_RULE),
                         )
                     })
+                    .when_some(mini, |bar, panel| bar.child(panel.title(window, cx)))
                     .child(
                         MoonWindowFrame::detached_panel("detached-panel-title-drag", 0.0)
                             .title_cluster(title, cx)

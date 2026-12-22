@@ -1,9 +1,9 @@
-//! BTC mini dock panel: BTC's price line with a one-line caption (price · 1h · 24h); a click
-//! opens BTC on the window's chart.
+//! Mini dock panel: switch between BTC and ETH in the header. Clicking the price line or
+//! its caption opens the selected market on the window's chart.
 //!
-//! The panel reads BTC from the chart core when that core lists it, else from the first connected
+//! The panel reads the asset from the chart core when that core lists it, else from the first connected
 //! core of the window's workspace that does. It holds exactly one chart-market interest for its
-//! pick, released on a switch, when no core lists BTC, and when the panel goes away. Pure pick,
+//! pick, released on a switch, when no core lists it, and when the panel goes away. Pure pick,
 //! hold and caption rules live in [`facts`].
 
 mod facts;
@@ -14,11 +14,15 @@ use std::rc::Rc;
 
 use gpui::*;
 use history::{History, Line};
+use moon_core::config::layout::MiniCoin;
 use moon_core::feed::ConnStatus;
 use moon_core::market::MeasuredTicker;
 use moon_core::session::CoreId;
 use moon_core::util::fmt::DeltaSign;
-use moon_ui::{DockArea, MoonPalette, Panel, PanelEvent, PanelState, h_flex, v_flex};
+use moon_ui::{
+    MoonButton, MoonButtonSegment, MoonPalette, MoonSegmentItem, MoonSegmentedControl, Panel,
+    PanelEvent, PanelState, h_flex, v_flex,
+};
 use rust_i18n::t;
 
 use crate::Backend;
@@ -43,12 +47,12 @@ struct LineKey {
     archive: u64,
 }
 
-/// The BTC mini dock panel.
+/// The mini chart keeps its selection even when the chosen coin has no live market.
 pub struct BtcMiniPanel {
     backend: Entity<Backend>,
     group: String,
     focus: FocusHandle,
-    dock: Option<WeakEntity<DockArea>>,
+    coin: MiniCoin,
     held: Held,
     /// The reader moves to the executor during each refresh. Only the small line stays here.
     history: Option<Box<History>>,
@@ -92,11 +96,12 @@ impl BtcMiniPanel {
             }
         })
         .detach();
+        let coin = backend.read(cx).layout.mini_coin(&group);
         let mut this = Self {
             backend,
             group,
             focus: cx.focus_handle(),
-            dock: None,
+            coin,
             held: Held::default(),
             history: None,
             line: Rc::default(),
@@ -109,7 +114,21 @@ impl BtcMiniPanel {
         this
     }
 
-    /// The window's cores in workspace order, each with its BTC market and connection.
+    /// Save a deliberate choice even if the new market is still waiting for a catalog.
+    fn select(&mut self, coin: MiniCoin, cx: &mut Context<Self>) {
+        if self.coin == coin {
+            return;
+        }
+        self.coin = coin;
+        self.backend.update(cx, |b, _| {
+            b.layout.mini_coin_by_group.insert(self.group.clone(), coin);
+            b.layout_dirty = true;
+        });
+        self.repick(cx);
+        cx.notify();
+    }
+
+    /// The window's cores in workspace order, each with its eligible market and connection.
     fn candidates(&self, b: &Backend) -> Vec<Candidate> {
         let source = b.session.market_source();
         let store = b.session.store();
@@ -120,28 +139,24 @@ impl BtcMiniPanel {
                 let connected = store
                     .core(core)
                     .is_some_and(|d| d.status == ConnStatus::Ready);
-                let quote = b
-                    .config
-                    .servers
-                    .iter()
-                    .find(|s| s.id == core)
-                    .map(|s| s.market.clone())
-                    .unwrap_or_default();
-                Candidate {
-                    core,
-                    connected,
-                    // Only a connected core's own catalog may answer: never sample data.
-                    // The core's OWN catalog must carry it: a Compact core loads only its
-                    // whitelist, and its provider listing BTC does not make it openable there.
-                    btc_market: connected
-                        .then(|| source.resolve_market(core, &quote, "BTC"))
-                        .flatten()
-                        .filter(|market| {
-                            source
-                                .compact_catalog(core)
-                                .is_none_or(|own| own.carries(market))
-                        }),
-                }
+                Candidate::resolve(core, connected, self.coin, |symbol, exact_quote| {
+                    let market = if let Some(quote) = exact_quote {
+                        source.catalog_lookup(core)?.exact_pair(symbol, quote)?
+                    } else {
+                        let quote = b
+                            .config
+                            .servers
+                            .iter()
+                            .find(|s| s.id == core)
+                            .map_or("", |s| s.market.as_str());
+                        source.resolve_market(core, quote, symbol)?
+                    };
+                    // A Compact core may list only a subset of its provider's markets.
+                    source
+                        .compact_catalog(core)
+                        .is_none_or(|own| own.carries(&market))
+                        .then_some(market)
+                })
             })
             .collect()
     }
@@ -162,7 +177,7 @@ impl BtcMiniPanel {
     fn repick(&mut self, cx: &mut Context<Self>) {
         let b = self.backend.read(cx);
         let chart = b.main_chart_target_ref(&self.group).map(|(core, _)| core);
-        let pick = facts::pick_btc(chart, &self.candidates(b));
+        let pick = facts::pick_market(chart, &self.candidates(b));
         let change = self.held.switch(pick);
         if change.release.is_some() || change.retain.is_some() {
             self.backend.update(cx, |b, _| {
@@ -238,7 +253,7 @@ impl BtcMiniPanel {
         }));
     }
 
-    /// Open the shown BTC on the window's chart, selecting a foreign core first as the Detects
+    /// Open the shown market on the window's chart, selecting a foreign core first as the Detects
     /// cards do.
     fn open(&mut self, cx: &mut Context<Self>) {
         let Some((core, market)) = self.held.current().cloned() else {
@@ -267,8 +282,9 @@ impl Panel for BtcMiniPanel {
     fn panel_name(&self) -> &'static str {
         PANEL_NAME
     }
+    /// The dock and its overflow menu follow the pick even while the market is unavailable.
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        crate::persistence::panel_meta::tab_label(self.panel_name())
+        Some(self.coin.symbol().into())
     }
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         if self.gate.set_active(active) {
@@ -286,20 +302,61 @@ impl Panel for BtcMiniPanel {
     fn detachable(&self, _cx: &App) -> bool {
         true
     }
-    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        crate::persistence::panel_meta::panel_title(self.panel_name())
+    /// The detached title and the dock toolbar share the same two choices.
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = cx.weak_entity();
+        selector(self.coin, cx, move |coin, window, cx| {
+            let _ = panel.update(cx, |this, cx| this.select(coin, cx));
+            // Both the dock tab and the detached title are rendered by the parent.
+            window.refresh();
+        })
+    }
+    /// The Moon dock draws a text-only tab and hosts active controls in this same row.
+    fn toolbar_buttons(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        Some(vec![self.title(window, cx).into_any_element()])
     }
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group(PANEL_NAME, &self.group)
     }
-    fn on_added_to(
-        &mut self,
-        dock_area: WeakEntity<DockArea>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.dock = Some(dock_area);
+}
+
+/// Keep MoonUI's active underline. Focusable ghost buttons in the replacement slots
+/// save the normal eight-pixel side insets so the narrow dock still has a drag handle.
+fn selector(
+    selected: MiniCoin,
+    cx: &App,
+    select: impl Fn(MiniCoin, &mut Window, &mut App) + 'static,
+) -> MoonSegmentedControl {
+    let mut tabs = MoonSegmentedControl::new("mini-coin");
+    let select = Rc::new(select);
+    let p = MoonPalette::active(cx);
+    for (index, coin) in [MiniCoin::Btc, MiniCoin::Eth].into_iter().enumerate() {
+        let active = coin == selected;
+        let select = select.clone();
+        let width = design::mono_caption_text_width(cx, coin.symbol(), 600.).ceil()
+            + design::ui_value(cx, 4.);
+        let button = MoonButton::new(("mini-coin-choice", index))
+            .ghost()
+            .xsmall()
+            .tab_stop(true)
+            .full_width()
+            .padding_x(0.)
+            .segment(
+                MoonButtonSegment::new(coin.symbol())
+                    .mono(true)
+                    .weight(if active { 600. } else { 400. })
+                    .color(if active { p.text } else { p.text_muted }),
+            )
+            .on_click(move |_, window, cx| select(coin, window, cx));
+        tabs = tabs
+            .item(MoonSegmentItem::new("", "").width(width).selected(active))
+            .replace_item(index, button);
     }
+    tabs
 }
 
 /// One signed caption figure, toned by sign; the dash when unknown.
@@ -454,7 +511,7 @@ impl Render for BtcMiniPanel {
                     .font_family(design::ui_font())
                     .text_size(design::t_body(cx))
                     .text_color(rgb(p.text_muted))
-                    .child(t!("dock.btc_mini.empty").to_string()),
+                    .child(t!("dock.btc_mini.empty", coin = self.coin.symbol()).to_string()),
             );
         };
         let backend = self.backend.read(cx);

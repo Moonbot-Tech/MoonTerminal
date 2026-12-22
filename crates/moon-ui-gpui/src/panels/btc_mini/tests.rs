@@ -3,18 +3,20 @@
 use super::facts::{self, Candidate, Held, RefChange};
 use crate::design;
 use gpui::{
-    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
-    div, px, size,
+    AppContext, Context, IntoElement, ParentElement, Render, Styled, TestAppContext,
+    VisualTestContext, Window, div, px, size,
 };
 use moon_core::config::UiThemeMode;
-use moon_ui::MoonTheme;
+use moon_core::config::layout::{MiniCoin, WindowLayout};
+use moon_ui::{MoonTheme, Panel};
 use rust_i18n::t;
 
-fn cand(core: u64, connected: bool, btc: Option<&str>) -> Candidate {
+/// A synthetic core may retain a stale catalog while disconnected.
+fn cand(core: u64, connected: bool, market: Option<&str>) -> Candidate {
     Candidate {
         core,
         connected,
-        btc_market: btc.map(str::to_string),
+        market: market.map(str::to_string),
     }
 }
 
@@ -29,20 +31,20 @@ fn pick_prefers_chart_core_then_first_allowed_core_then_none() {
         cand(4, true, Some("BTCUSDC")),
     ];
     assert_eq!(
-        facts::pick_btc(Some(4), &cores),
+        facts::pick_market(Some(4), &cores),
         Some((4, "BTCUSDC".to_string()))
     );
     // A disconnected or BTC-less chart core falls through to workspace order.
     assert_eq!(
-        facts::pick_btc(Some(1), &cores),
+        facts::pick_market(Some(1), &cores),
         Some((3, "BTC-USDT".to_string()))
     );
     assert_eq!(
-        facts::pick_btc(Some(2), &cores),
+        facts::pick_market(Some(2), &cores),
         Some((3, "BTC-USDT".to_string()))
     );
     assert_eq!(
-        facts::pick_btc(
+        facts::pick_market(
             None,
             &[cand(1, false, Some("BTCUSDT")), cand(2, true, None)]
         ),
@@ -131,7 +133,158 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
                         <= f32::from(price.size.width) + 1.
                 );
             });
-            assert!(!t!("dock.btc_mini.empty").starts_with("dock."));
+            for coin in ["BTC", "ETH"] {
+                let empty = t!("dock.btc_mini.empty", coin = coin);
+                assert!(empty.contains(coin) && !empty.contains("%{"));
+                assert!(coin == "BTC" || !empty.contains("BTC"));
+            }
+        }
+    }
+}
+
+/// A switch on the same core must move the subscription even if the core ID is unchanged.
+#[test]
+fn btc_mini_switch_releases_old_pair_and_restores_the_choice() {
+    let mut layout = WindowLayout::default();
+    let mut held = Held::default();
+    let mut repick = |coin| {
+        let candidate = Candidate::resolve(7, true, coin, |symbol, quote| match (symbol, quote) {
+            ("BTC", None) => Some("BTCUSDT".into()),
+            ("ETH", Some("USDT")) => Some("ETH-USDT".into()),
+            _ => None,
+        });
+        held.switch(facts::pick_market(Some(7), &[candidate]))
+    };
+    let btc = (7, "BTCUSDT".to_owned());
+    let eth = (7, "ETH-USDT".to_owned());
+    assert_eq!(repick(layout.mini_coin("A")).retain, Some(btc.clone()));
+    layout.mini_coin_by_group.insert("A".into(), MiniCoin::Eth);
+    assert_eq!(
+        repick(layout.mini_coin("A")),
+        RefChange {
+            release: Some(btc),
+            retain: Some(eth.clone()),
+        }
+    );
+    let restored: WindowLayout =
+        serde_json::from_slice(&serde_json::to_vec(&layout).expect("save")).expect("restore");
+    assert_eq!(repick(restored.mini_coin("A")), RefChange::default());
+    assert_eq!(restored.mini_coin("B"), MiniCoin::Btc);
+    assert_eq!(held.take(), Some(eth));
+}
+
+/// Exercise MoonUI's real dock controls with the same selector as the mini chart.
+struct HeaderProbe(MiniCoin);
+
+impl gpui::EventEmitter<moon_ui::PanelEvent> for HeaderProbe {}
+
+impl Panel for HeaderProbe {
+    /// Keep the registry ID independent of the displayed coin.
+    fn panel_name(&self) -> &'static str {
+        super::PANEL_NAME
+    }
+
+    /// Leave room for the same short label as the live dock.
+    fn tab_name(&self, _: &gpui::App) -> Option<gpui::SharedString> {
+        Some(self.0.symbol().into())
+    }
+
+    /// Reserve the detach button too.
+    fn detachable(&self, _: &gpui::App) -> bool {
+        true
+    }
+
+    /// Run real pointer events through the production selector without a live backend.
+    fn toolbar_buttons(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<gpui::AnyElement>> {
+        let panel = cx.weak_entity();
+        let tabs = super::selector(self.0, cx, move |coin, window, cx| {
+            panel.update(cx, |p, _| p.0 = coin).expect("panel");
+            window.refresh();
+        });
+        Some(vec![tabs.into_any_element()])
+    }
+}
+
+impl Render for HeaderProbe {
+    /// The body starts below the header, so no header cell may extend into it.
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui::InteractiveElement;
+        div().size_full().debug_selector(|| "mini-body".into())
+    }
+}
+
+/// Own the panel independently of the dock's short-lived render elements.
+struct DockProbe(gpui::Entity<HeaderProbe>);
+
+impl Render for DockProbe {
+    /// Include the standard overflow, detach, zoom and close controls.
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        moon_ui::TabPanel::new("mini-dock", vec![std::rc::Rc::new(self.0.clone())])
+    }
+}
+
+/// Tickers are locale-independent. Check both choices at the requested width, dock floor
+/// and preset column width, with the full header present.
+#[gpui::test]
+fn btc_mini_header_fits_and_switches_at_205px(cx: &mut TestAppContext) {
+    cx.update(moon_ui::init);
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                app,
+            )
+        });
+        for width in [205., 220., 340.] {
+            let panel = cx.new(|_| HeaderProbe(MiniCoin::Btc));
+            let win = cx.open_window(size(px(width), px(205.)), |_, _| DockProbe(panel.clone()));
+            let mut view = VisualTestContext::from_window(win.into(), cx);
+            for coin in [MiniCoin::Eth, MiniCoin::Btc] {
+                view.update(|window, app| {
+                    // MoonUI caches the panel body. Repopulate its selectors on this frame.
+                    window.refresh();
+                    let _ = window.draw(app);
+                });
+                let tab = view.debug_bounds("mini-dock:tab-host:0").expect("dock tab");
+                let btc = view.debug_bounds("moon-segment-cell:0").expect("BTC");
+                let eth = view.debug_bounds("moon-segment-cell:1").expect("ETH");
+                let body = view.debug_bounds("mini-body").expect("panel body");
+                assert_eq!(btc.top(), eth.top());
+                assert!(
+                    btc.top() >= px(0.) && eth.bottom() <= body.top(),
+                    "{btc:?} {body:?}"
+                );
+                assert!(
+                    tab.left() >= px(0.)
+                        && tab.right() + px(20.) <= btc.left()
+                        && btc.right() <= eth.left()
+                        && eth.right() <= px(width),
+                    "{width} {mode:?} {tab:?} {btc:?} {eth:?}"
+                );
+                view.update(|_, app| {
+                    for (label, cell) in [("BTC", btc), ("ETH", eth)] {
+                        assert!(
+                            design::mono_caption_text_width(app, label, 600.)
+                                <= f32::from(cell.size.width)
+                        );
+                    }
+                });
+                let target = if coin == MiniCoin::Eth { eth } else { btc };
+                view.simulate_click(target.center(), gpui::Modifiers::none());
+                assert_eq!(view.update(|_, app| panel.read(app).0), coin);
+            }
+            view.update(|window, _| window.remove_window());
         }
     }
 }

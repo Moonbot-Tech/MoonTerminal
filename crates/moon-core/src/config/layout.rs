@@ -723,6 +723,9 @@ pub struct WindowLayout {
     /// Application-wide, independent of dock dumps, presets and each panel's core selection.
     #[serde(default, deserialize_with = "de_lenient")]
     pub book_venues: Option<BookVenues>,
+    /// The mini chart choice follows its group across detach, repin and preset changes.
+    #[serde(default, deserialize_with = "de_lenient_map")]
+    pub mini_coin_by_group: HashMap<String, MiniCoin>,
     /// Visible screener columns (keys in canonical order). None = all.
     #[serde(default)]
     pub screener_columns: Option<Vec<String>>,
@@ -1071,6 +1074,14 @@ pub struct WindowLayout {
 }
 
 impl WindowLayout {
+    /// A group without a saved choice keeps the original BTC chart.
+    pub fn mini_coin(&self, group: &str) -> MiniCoin {
+        self.mini_coin_by_group
+            .get(group)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Preserve the original visibility until this group makes its own choice.
     pub fn lite_for(&self, group: &str) -> Option<&crate::config::lite::LiteCfg> {
         self.lite_by_group.get(group).or(self.lite.as_ref())
