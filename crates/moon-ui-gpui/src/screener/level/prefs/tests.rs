@@ -3,11 +3,12 @@
 use moon_chart::auto_figures::scan::Sought;
 use moon_core::config::ChartTabKind;
 use moon_core::config::auto_figures::{AutoFigureSet, TfId};
+use moon_core::config::layout::ScreenerVolumes;
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
 use super::{
-    CellTf, EVENTS, Grid, Prefs, SortBy, store_event, store_grid, store_most_volatile, store_sort,
-    store_timeframe,
+    CellTf, EVENTS, Grid, Prefs, SortBy, Volumes, store_event, store_grid, store_most_volatile,
+    store_sort, store_timeframe,
 };
 
 fn layout(levels: ScreenerLevels) -> WindowLayout {
@@ -70,7 +71,7 @@ fn an_unusable_setting_is_the_shipped_one() {
     assert_eq!(shipped.sort, SortBy::Level);
     assert_eq!(shipped.event, None);
     assert_eq!(shipped.grid.key(), "3x3");
-    assert_eq!(shipped.min_volume, 5e6);
+    assert_eq!(shipped.volumes.floor("2:0"), 5e6);
     assert_eq!(shipped.most_volatile, 50);
     assert!(shipped.volume_bars);
     let odd = Prefs::saved(&layout(ScreenerLevels {
@@ -93,7 +94,7 @@ fn only_what_moves_the_coins_asks_for_a_ranking() {
     looks.grid = Grid::ALL[5];
     looks.figures.opacity = 1.0;
     assert!(!shipped.reranks(&looks));
-    looks.min_volume = 0.0;
+    looks.volumes = Volumes::saved(&WindowLayout::default(), 0.0);
     assert!(shipped.reranks(&looks));
     let mut pool = shipped.clone();
     pool.most_volatile = 30;
@@ -174,8 +175,41 @@ fn an_event_makes_every_change_a_new_question() {
     assert!(!sought.offers_alike(&other_tf(&sought)));
     assert!(!sought.offers_alike(&plain) && !plain.offers_alike(&sought));
     let floor = Prefs {
-        min_volume: 0.0,
+        volumes: Volumes::saved(&WindowLayout::default(), 0.0),
         ..plain.clone()
     };
     assert!(!plain.offers_alike(&floor));
+}
+
+/// The least turnover stored before the exchanges had each its number goes on ruling the tab, and only
+/// the exchange shown asks for a ranking when its number moves.
+///
+/// Mutation: the shipped number in place of the stored one while the shared set is not there; every
+/// edit of the set, that of the lock included, ranking the market anew.
+#[test]
+fn a_ranking_is_asked_for_by_the_floors_of_what_is_shown() {
+    let mut saved = ScreenerLevels {
+        min_volume: Some(2e7),
+        ..ScreenerLevels::default()
+    };
+    let old = Prefs::saved(&layout(saved.clone()));
+    assert_eq!(old.volumes.floor("2:0"), 2e7);
+
+    let mut volumes = ScreenerVolumes::starting(2e7);
+    volumes.set_unlocked(true);
+    saved.volumes = Some(volumes.clone());
+    let unlocked = Prefs::saved(&layout(saved.clone()));
+    assert!(unlocked != old && !old.reranks(&unlocked) && old.offers_alike(&unlocked));
+
+    volumes.set_floor("2:0", 1e6);
+    saved.volumes = Some(volumes);
+    let edited = Prefs::saved(&layout(saved));
+    assert!(unlocked.reranks(&edited) && !unlocked.offers_alike(&edited));
+    for (shown, moves) in [("2:0", true), ("13:77", false)] {
+        let only = |prefs: &Prefs| Prefs {
+            exchange: Some(shown.into()),
+            ..prefs.clone()
+        };
+        assert_eq!(only(&unlocked).reranks(&only(&edited)), moves, "{shown}");
+    }
 }

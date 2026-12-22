@@ -4,7 +4,6 @@
 use gpui::*;
 use moon_chart::auto_figures::scan::Sought;
 use moon_core::config::auto_figures::{AutoFigurePreset, TfSource};
-use moon_core::util::fmt;
 use moon_ui::{
     MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput, MoonMenuItem,
     MoonPalette, MoonProgress, MoonSegmentItem, MoonSegmentedControl, h_flex, v_flex,
@@ -14,7 +13,7 @@ use rust_i18n::t;
 use super::LevelView;
 use super::cell::LevelCell;
 use super::prefs::{
-    CellTf, EVENTS, Grid, MIN_VOLUMES, SortBy, store_event, store_exchange, store_grid, store_sort,
+    CellTf, EVENTS, Grid, SortBy, store_event, store_exchange, store_grid, store_sort,
     store_timeframe,
 };
 use crate::chart_tabs::auto_figures_popup::{
@@ -24,6 +23,7 @@ use crate::chartdx::auto_figures_sync::caption::event_key;
 use crate::design;
 use crate::panels::common::text_tooltip;
 use crate::panels::tf_source_label;
+use crate::screener::volumes::{Spread, floor_text};
 
 /// Design-unit gap between the cells, and around the grid.
 const GRID_GAP: f32 = 4.0;
@@ -41,14 +41,6 @@ type Entry = (
     bool,
     Box<dyn Fn(&mut LevelView, &mut Context<LevelView>)>,
 );
-
-/// A turnover floor as the list prints it.
-fn volume_text(volume: f64) -> String {
-    match volume > 0.0 {
-        true => format!("≥ ${}", fmt::short(volume, fmt::Form::Label)),
-        false => t!("screener.level.any_volume").to_string(),
-    }
-}
 
 /// An entry of the "Event" list, in the words the lines are captioned with.
 fn event_text(event: Option<Sought>) -> String {
@@ -113,7 +105,7 @@ impl LevelView {
 
     /// The row over the grid. In a narrow window it wraps.
     ///
-    /// It reads no `Backend`, the auto-figures popup included (`super::figures`).
+    /// It reads no `Backend`, the popups included (`super::figures`, `crate::screener::volumes`).
     pub(super) fn controls(&self, p: MoonPalette, cx: &mut Context<Self>) -> AnyElement {
         let prefs = &self.prefs;
         let all = t!("screener.level.all_exchanges").to_string();
@@ -159,18 +151,6 @@ impl LevelView {
                     event_text(event),
                     event == prefs.event,
                     Box::new(move |this, cx| this.choose(|levels| store_event(levels, event), cx)),
-                )
-            })
-            .collect();
-        let volumes = MIN_VOLUMES
-            .into_iter()
-            .map(|volume| -> Entry {
-                (
-                    volume_text(volume),
-                    volume == prefs.min_volume,
-                    Box::new(move |this, cx| {
-                        this.choose(|levels| levels.min_volume = Some(volume), cx);
-                    }),
                 )
             })
             .collect();
@@ -235,13 +215,7 @@ impl LevelView {
                 events,
                 cx,
             ))
-            .child(self.choice(
-                "screener-level-volume",
-                t!("screener.level.min_volume").to_string(),
-                volume_text(prefs.min_volume),
-                volumes,
-                cx,
-            ))
+            .child(self.volumes.clone())
             .child(
                 h_flex()
                     .id("screener-level-volatile")
@@ -326,6 +300,13 @@ impl LevelView {
         grid_of(&self.cells, self.grid.cols(), cx).into_any_element()
     }
 
+    /// The least turnovers of the exchanges the grid is to show.
+    fn floors(&self) -> Spread {
+        let volumes = &self.prefs.volumes;
+        let floors = self.chosen().map(|e| volumes.floor(&e.key));
+        Spread::of(floors, volumes.common())
+    }
+
     /// What an empty grid says.
     fn nothing(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         let waits = self.waits();
@@ -354,7 +335,13 @@ impl LevelView {
                 }
             }
         } else {
-            t!("screener.level.nothing")
+            match self.floors() {
+                Spread::Same(floor) if floor > 0.0 => {
+                    t!("screener.level.nothing_vol", vol = floor_text(floor))
+                }
+                Spread::Same(_) => t!("screener.level.nothing"),
+                Spread::Differ(_) => t!("screener.level.nothing_vol_differs"),
+            }
         };
         let share = self
             .progress

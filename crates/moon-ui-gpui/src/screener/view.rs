@@ -34,13 +34,14 @@ use super::table::{
     column_title, migrate_layout, moon, moon_alpha, parse_vol, reset_layout_to_default,
     restore_visible_columns, screener_row, window_columns,
 };
+use super::volumes::{Home, Spread, VolumePopup, Volumes, VolumesChanged, exchange_of, floor_text};
 
 mod alerted;
 mod companion;
 mod floor;
 mod remember;
 
-pub(in crate::screener) use floor::{MIN_COLUMN_W, min_window_size};
+pub(in crate::screener) use floor::{MIN_COLUMN_W, bar_is_captioned, min_window_size};
 pub(in crate::screener) use remember::{remembers, set_remembers};
 
 /// `state` holding `text` with the cursor after it, as typing it would have left the box.
@@ -106,7 +107,7 @@ const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
 const BAR_PAD_X: f32 = 8.0;
 /// Design-unit gap between two neighbouring controls of the bottom bar.
 const BAR_GAP: f32 = 8.0;
-/// Width of the Market and Vol. filter boxes of the bottom bar, in pixels.
+/// Width of the Market box of the bottom bar, in pixels.
 const FILTER_BOX_W: f32 = 90.0;
 
 /// Owned counts reused across publications until the corresponding core receives new orders.
@@ -227,8 +228,14 @@ pub struct ScreenerView {
     listed_waiting: bool,
     /// Case-insensitive market or coin filter; a trailing space selects an exact ticker.
     coin_input: Entity<MoonInputState>,
-    /// Minimum 24-hour volume filter, accepting `k` and `m` suffixes.
-    dvol_input: Entity<MoonInputState>,
+    /// The table's own least volume as the trader typed it once, or as shipped: what it filters by
+    /// until a number is edited in [`Self::volumes`]. Kept as text, so that "Remember selection"
+    /// stores back what it read.
+    dvol: String,
+    /// The least volumes by exchange, shared with the Levels tab.
+    volumes: Entity<VolumePopup>,
+    /// What the least volumes of the cores shown came to when the rows were filtered last.
+    floors: Spread,
     /// Sort key from `COLS` and descending/ascending direction.
     sort_key: String,
     sort_desc: bool,
@@ -292,12 +299,9 @@ impl ScreenerView {
             let state = MoonInputState::new(window, cx).placeholder(column_title("market"));
             filled(state, bar.coin, window, cx)
         });
-        let dvol_input = cx.new(|cx| {
-            let state = MoonInputState::new(window, cx).placeholder(column_title("vol24"));
-            filled(state, bar.dvol, window, cx)
-        });
-        for input in [&coin_input, &dvol_input] {
-            cx.subscribe(input, |this: &mut Self, _, ev: &MoonInputEvent, cx| {
+        cx.subscribe(
+            &coin_input,
+            |this: &mut Self, _, ev: &MoonInputEvent, cx| {
                 let _stall = crate::diag::stall::span(
                     crate::diag::stall::StallKind::Input,
                     "screener:input",
@@ -307,9 +311,20 @@ impl ScreenerView {
                     this.remember(cx);
                     cx.notify();
                 }
-            })
-            .detach();
-        }
+            },
+        )
+        .detach();
+        let volumes = cx.new(|cx| {
+            VolumePopup::new(backend.clone(), Home::Coins, parse_vol(bar.dvol.trim()), cx)
+        });
+        // The rows are here already: other floors are another selection of them.
+        cx.subscribe(&volumes, |this: &mut Self, _, _: &VolumesChanged, cx| {
+            if this.shown_on_screen {
+                this.filter_cached(cx);
+                cx.notify();
+            }
+        })
+        .detach();
 
         // Screener always runs in a separate window, so its width context is fixed to `:win`.
         let widths_id = crate::persistence::table_persist::ctx_id("screener-table", true);
@@ -411,6 +426,8 @@ impl ScreenerView {
             let _ = view.update(cx, |this, cx| {
                 this.exchange_logos_ready = true;
                 this.companion.logos_ready(cx);
+                this.volumes
+                    .update(cx, |volumes, cx| volumes.logos_ready(cx));
                 cx.notify();
             });
         })
@@ -443,7 +460,9 @@ impl ScreenerView {
             picked_cores_away: false,
             listed_waiting: false,
             coin_input,
-            dvol_input,
+            dvol: bar.dvol,
+            volumes,
+            floors: Spread::Same(0.0),
             sort_key: restored_sort.0,
             sort_desc: restored_sort.1,
             sel_cores: bar.sel_cores,
@@ -588,9 +607,17 @@ impl ScreenerView {
     /// Filter published rows and return the visible core ranks for the next publication.
     fn filter_cached(&mut self, cx: &mut Context<Self>) -> HashMap<CoreId, Option<usize>> {
         let coin = CoinQuery::new(&self.coin_input.read(cx).value()).listed_in(&self.listed_sel);
-        let min_vol = parse_vol(self.dvol_input.read(cx).value().trim());
+        // An exchange that has just come gets its line in the popup.
+        self.volumes.update(cx, |volumes, cx| volumes.refresh(cx));
         let b = self.backend.read(cx);
         let venues = b.session.core_venues();
+        let volumes = Volumes::saved(&b.layout, parse_vol(self.dvol.trim()));
+        let floors: Vec<f64> = self
+            .prepared
+            .cores
+            .iter()
+            .map(|core| volumes.floor(&exchange_of(venues.get(core))))
+            .collect();
         let preset = b.display_preset(crate::workspace::DisplayOwner::Singleton);
         let sessions = b.session.sessions();
         self.sessions_total = sessions.len();
@@ -620,6 +647,10 @@ impl ScreenerView {
         displayed.retain(|&core, rank| rank.is_some() && self.source_admits(core, venues));
         self.picked_cores_away = !self.sel_cores.is_empty() && displayed.is_empty();
         let allowed = self.prepared.ranks_for(&displayed);
+        self.floors = Spread::of(
+            (floors.iter().zip(&allowed)).filter_map(|(floor, rank)| rank.map(|_| *floor)),
+            volumes.common(),
+        );
         let grouped = grouped_scope(&displayed, self.rows_per_core);
         self.grouped_scope = grouped;
         if self.prepared.needs_scope_prime(&allowed, grouped) {
@@ -630,7 +661,7 @@ impl ScreenerView {
         let selection = self.prepared.select(
             &allowed,
             &coin,
-            min_vol,
+            &floors,
             &self.sort_key,
             self.sort_desc,
             grouped,
@@ -638,7 +669,7 @@ impl ScreenerView {
         self.listed_waiting = selection.rows.is_empty()
             && self
                 .prepared
-                .hides_waiting_rows(&allowed, &coin, min_vol, grouped);
+                .hides_waiting_rows(&allowed, &coin, &floors, grouped);
         self.rows = Rc::new(selection.rows);
         self.total = selection.total;
         self.shown = selection.shown;
@@ -829,8 +860,9 @@ impl ScreenerView {
     }
 
     /// Restore the curated view in both the saved layout and the current window: columns, their
-    /// widths and order, the sort, and the Vol. box. The other filters stay as they are.
-    fn restore_default_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// widths and order, the sort, and the table's own least volume. The other filters stay as they
+    /// are, and so do the volumes set by exchange: they are the Levels tab's as much as this one's.
+    fn restore_default_view(&mut self, cx: &mut Context<Self>) {
         let id = crate::persistence::table_persist::ctx_id("screener-table", true);
         self.backend.update(cx, |b, _| {
             reset_layout_to_default(&mut b.layout, &id);
@@ -843,9 +875,10 @@ impl ScreenerView {
             cx.notify();
         });
         self.col_order_cache.clear();
-        self.dvol_input
-            .update(cx, |state, cx| state.set_value(DEFAULT_MIN_VOL, window, cx));
-        // `set_value` reports no change, so the box is remembered here.
+        self.dvol = DEFAULT_MIN_VOL.to_string();
+        let untouched = parse_vol(DEFAULT_MIN_VOL);
+        self.volumes
+            .update(cx, |volumes, cx| volumes.set_untouched(untouched, cx));
         self.remember(cx);
         // The saved sort was written with the rest of the layout above.
         self.apply_sort((DEFAULT_SORT.0.to_string(), DEFAULT_SORT.1), false, cx);
@@ -856,7 +889,7 @@ impl ScreenerView {
     ///
     /// The published rows already hold every core's line, so the switch is a new selection over
     /// them: no publication is started and no other panel is woken. "Default view" leaves this
-    /// choice alone; it restores columns, sort and the volume filter, not the row model.
+    /// choice alone; it restores columns and sort, not the row model.
     fn set_rows_per_core(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.rows_per_core == on {
             return;
@@ -973,7 +1006,7 @@ impl ScreenerView {
                     t!("screener.listed_collecting", n = seconds).to_string()
                 } else if self.has_displayed_rows {
                     empty_filter_text(
-                        &self.dvol_input.read(cx).value(),
+                        self.floors,
                         &self.coin_input.read(cx).value(),
                         &self.filter_matches,
                     )
@@ -1161,9 +1194,9 @@ impl ScreenerView {
             COLS.iter(),
             &self.visible_cols,
             [rows],
-            move |choice, window, app| {
+            move |choice, _window, app| {
                 view.update(app, |this, cx| match choice {
-                    super::ColumnChoice::Default => this.restore_default_view(window, cx),
+                    super::ColumnChoice::Default => this.restore_default_view(cx),
                     super::ColumnChoice::All => this.toggle_all_cols(cx),
                     super::ColumnChoice::Toggle(key) => this.toggle_col(key, cx),
                 });
@@ -1172,22 +1205,11 @@ impl ScreenerView {
         )
     }
 
-    /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes on the
-    /// left, the filtered/total count, the Preview and News switches and the column menu on the right.
+    /// Build the bottom bar: the core selector, the Filters menu, the Market box and the least
+    /// volumes on the left, the filtered/total count, the Preview and News switches and the column menu on the right.
     /// Exact ticker mode shows `=` after the Market box.
     fn bottom_bar(&self, window: &Window, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         let toured = |stop, el: AnyElement| tour::mark(TourTarget::Screener(stop), el, window, cx);
-        // A filter box names itself by its placeholder while empty and by its tooltip always:
-        // the captions that stood beside the boxes cost the bar the width a window beside a chart
-        // does not have (#1423).
-        let filter_box = |id: &'static str, title: &'static str, input: MoonInput| {
-            div()
-                .id(id)
-                .flex_none()
-                .w(px(FILTER_BOX_W))
-                .tooltip(move |_window, cx| cx.new(|_| moon_ui::MoonTooltipView::new(title)).into())
-                .child(input)
-        };
         // Frozen render idiom (`workspace::scope_marker`): head is the formatted count, the
         // marker's facts trail it. When the window narrows, the tail yields first, then the head
         // — and the head before any control: it is the one child that only informs, so it
@@ -1230,14 +1252,25 @@ impl ScreenerView {
                 self.source_combo(cx).into_any_element(),
             )))
             .child(div().flex_none().child(self.filters_menu(cx)))
-            .child(filter_box(
-                "scr-coin-tip",
-                column_title("market"),
-                MoonInput::new("scr-coin")
-                    .state(&self.coin_input)
-                    .size(design::INPUT_SIZE)
-                    .cleanable(true),
-            ))
+            // The Market box names itself by its placeholder while empty and by its tooltip always:
+            // a caption beside it costs the bar the width a window beside a chart does not have
+            // (#1423).
+            .child(
+                div()
+                    .id("scr-coin-tip")
+                    .flex_none()
+                    .w(px(FILTER_BOX_W))
+                    .tooltip(move |_window, cx| {
+                        cx.new(|_| moon_ui::MoonTooltipView::new(column_title("market")))
+                            .into()
+                    })
+                    .child(
+                        MoonInput::new("scr-coin")
+                            .state(&self.coin_input)
+                            .size(design::INPUT_SIZE)
+                            .cleanable(true),
+                    ),
+            )
             .when(
                 moon_core::db::report_coin_is_exact(&self.coin_input.read(cx).value()),
                 |row| {
@@ -1251,14 +1284,7 @@ impl ScreenerView {
                     )
                 },
             )
-            .child(filter_box(
-                "scr-dvol-tip",
-                column_title("vol24"),
-                MoonInput::new("scr-dvol")
-                    .state(&self.dvol_input)
-                    .size(design::INPUT_SIZE)
-                    .cleanable(true),
-            ))
+            .child(div().flex_none().child(self.volumes.clone()))
             .child(div().flex_1())
             // Head and tail are DIRECT children of the row, never nested in one shared wrapper —
             // nested, the wrapper would take a zero flex basis while the `flex_none` head keeps
@@ -1291,8 +1317,7 @@ impl ScreenerView {
     /// window with no room for the preview its tooltip says so; in one with no room for their captions
     /// the ticks stand alone, named by the tooltips.
     fn switches(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
-        let captioned =
-            f32::from(window.viewport_size().width) >= floor::bottom_bar_width(cx, true);
+        let captioned = bar_is_captioned(window, cx);
         let preview_tip = match self.companion.on && !self.companion.fits {
             true => t!("screener.preview.narrow"),
             false => t!("screener.preview.switch_tip"),
@@ -1348,6 +1373,7 @@ impl super::tabs::ScreenerPage for ScreenerView {
             self.rebuild(cx);
             cx.notify();
         } else {
+            self.close_popup(cx);
             self.refresh_task = None;
             self.prepare_task = None;
             self.scope_prime = None;
@@ -1358,6 +1384,11 @@ impl super::tabs::ScreenerPage for ScreenerView {
     /// "Remember selection" may just have been switched on: keep the bar as it stands.
     fn settings_changed(&mut self, cx: &mut Context<Self>) {
         self.remember(cx);
+    }
+
+    fn close_popup(&mut self, cx: &mut Context<Self>) {
+        self.volumes
+            .update(cx, |volumes, cx| volumes.show(false, cx));
     }
 }
 
@@ -1451,17 +1482,27 @@ fn grouped_scope(admitted: &HashMap<CoreId, Option<usize>>, rows_per_core: bool)
     !rows_per_core && admitted.len() > 1
 }
 
-/// Explain the empty result using the filters that can account for it.
-fn empty_filter_text(raw_vol: &str, query: &str, matches: &FilterMatches) -> String {
-    if parse_vol(raw_vol.trim()) > 0.0 {
-        if matches.without_volume {
-            return t!("screener.empty_vol_filter", vol = raw_vol).to_string();
+/// Explain the empty result using the filters that can account for it; `floors` are the least volumes
+/// of the cores shown.
+fn empty_filter_text(floors: Spread, query: &str, matches: &FilterMatches) -> String {
+    let volume_alone = matches.without_volume;
+    let query_too = !query.trim().is_empty() && !matches.market;
+    let text = match floors {
+        Spread::Same(floor) if floor > 0.0 && volume_alone => {
+            t!("screener.empty_vol_filter", vol = floor_text(floor))
         }
-        if !query.trim().is_empty() && !matches.market {
-            return t!("screener.empty_query_and_vol", query = query, vol = raw_vol).to_string();
+        Spread::Same(floor) if floor > 0.0 && query_too => t!(
+            "screener.empty_query_and_vol",
+            query = query,
+            vol = floor_text(floor)
+        ),
+        Spread::Differ(_) if volume_alone => t!("screener.empty_vol_differs"),
+        Spread::Differ(_) if query_too => {
+            t!("screener.empty_query_and_vol_differs", query = query)
         }
-    }
-    t!("screener.empty_filtered").to_string()
+        _ => t!("screener.empty_filtered"),
+    };
+    text.to_string()
 }
 
 /// Tick or untick one choice of a list whose empty selection means "all".

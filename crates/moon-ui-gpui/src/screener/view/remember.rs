@@ -87,7 +87,8 @@ pub(super) struct BottomBar {
     pub(super) listed_sel: HashSet<Listing>,
     /// The Market box's text, a trailing space (exact ticker) included.
     pub(super) coin: String,
-    /// The Vol. box's text; an emptied box is "no volume floor".
+    /// The table's own least volume as it was typed once (`ScreenerView::dvol`), an empty text for
+    /// none.
     pub(super) dvol: String,
 }
 
@@ -153,7 +154,7 @@ impl ScreenerView {
             type_sel: self.type_sel.clone(),
             listed_sel: self.listed_sel.clone(),
             coin: self.coin_input.read(cx).value().to_string(),
-            dvol: self.dvol_input.read(cx).value().to_string(),
+            dvol: self.dvol.clone(),
         }
     }
 

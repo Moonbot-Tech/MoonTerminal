@@ -122,7 +122,14 @@ pub(in crate::screener::table) fn open(
     let cols = Rc::new(COLS.iter().filter(|col| keys.contains(&col.0)).collect());
     let prepared = Arc::new(Prepared::new((0..34).map(entry).collect(), "market", false));
     let ranks: Vec<_> = (0..34).map(Some).collect();
-    let mut selection = prepared.select(&ranks, &CoinQuery::new(""), 0.0, "market", false, true);
+    let mut selection = prepared.select(
+        &ranks,
+        &CoinQuery::new(""),
+        &[0.0; 34],
+        "market",
+        false,
+        true,
+    );
     if resized.is_some() {
         selection.rows.truncate(1);
     }

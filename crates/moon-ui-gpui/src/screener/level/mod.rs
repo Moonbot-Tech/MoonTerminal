@@ -67,6 +67,7 @@ use moon_core::venue::{Brand, MarketKind};
 use moon_ui::{MoonInputEvent, MoonInputState, MoonPalette, v_flex};
 
 use super::tabs::ScreenerPage;
+use super::volumes::{Home, VolumePopup, Volumes};
 use crate::chart_tabs::auto_figures_popup::FigureSetHost;
 use crate::workspace::DisplayOwner;
 use crate::{Backend, design};
@@ -158,6 +159,8 @@ pub(super) struct LevelView {
     lay_out_anew: bool,
     /// How many of the most volatile coins to choose from, as it is being typed.
     coins_input: Entity<MoonInputState>,
+    /// The least turnovers by exchange. What it edits is adopted with the next pulse.
+    volumes: Entity<VolumePopup>,
     typed_task: Option<Task<()>>,
     /// The cells, row by row; as many as `grid` holds once there is something to show.
     cells: Vec<Entity<LevelCell>>,
@@ -195,10 +198,16 @@ impl LevelView {
         cx.spawn(async move |this, cx| {
             cx.background_spawn(async { crate::media::exchange_logos::prewarm() })
                 .await;
-            let _ = this.update(cx, |this, cx| this.set_style(true, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.set_style(true, cx);
+                this.volumes
+                    .update(cx, |volumes, cx| volumes.logos_ready(cx));
+            });
         })
         .detach();
         let coins_input = coins_input(prefs.most_volatile, window, cx);
+        let untouched = prefs.volumes.untouched();
+        let volumes = cx.new(|cx| VolumePopup::new(backend.clone(), Home::Levels, untouched, cx));
         let focus = cx.focus_handle();
         let mut this = Self {
             backend,
@@ -214,6 +223,7 @@ impl LevelView {
             quiet: false,
             lay_out_anew: false,
             coins_input,
+            volumes,
             typed_task: None,
             cells: Vec::new(),
             ranking: Ranking::default(),
@@ -253,11 +263,12 @@ impl LevelView {
             self.quiet = true;
             cx.notify();
         }
+        self.volumes.update(cx, |volumes, cx| volumes.refresh(cx));
         // A theme, a language or a hotkey chosen in the settings window.
         if outdated(&self.style, self.backend.read(cx)) {
             self.set_style(self.style.logos_ready, cx);
         }
-        // Settings edited elsewhere: Main's rows, from a chart.
+        // Settings edited elsewhere: Main's rows, from a chart, and the least turnovers.
         self.adopt(cx);
         self.reread_figures(cx);
         let now_ms = moon_core::util::time::now_unix_ms_i64();
@@ -287,7 +298,7 @@ impl LevelView {
         self.rank_task = Some(cx.spawn(async move |this, cx| {
             let (offers, listed, mut scan, mut reader) = cx
                 .background_spawn(async move {
-                    let (offers, listed) = offers_of(&source, &chosen, prefs.min_volume);
+                    let (offers, listed) = offers_of(&source, &chosen, &prefs.volumes);
                     let offers = most_volatile(offers, prefs.most_volatile);
                     // For the chosen grid, not for what the window has room for now: a window made
                     // larger shows the rest at once, each on a timeframe that was found for it.
@@ -673,12 +684,13 @@ fn exchanges_of(b: &Backend) -> Vec<Exchange> {
 fn offers_of(
     source: &MarketDataSource,
     exchanges: &[Exchange],
-    min_volume: f64,
+    volumes: &Volumes,
 ) -> (Vec<Offer>, bool) {
     let mut listed = false;
     let mut seen = HashSet::new();
     let mut offers = Vec::new();
     for exchange in exchanges {
+        let min_volume = volumes.floor(&exchange.key);
         for (provider, cores) in &exchange.providers {
             // A Compact core loads only its own whitelist and cannot open anything else.
             let cores: Vec<_> = cores
@@ -720,12 +732,12 @@ impl ScreenerPage for LevelView {
             self.start(cx);
             cx.notify();
         } else {
+            self.close_popup(cx);
             self.pulse_task = None;
             self.rank_task = None;
             // Stored now, acted on when the tab is back.
             self.take_coins(cx);
             self.typed_task = None;
-            self.figures_popup = None;
             self.armed.update(cx, |armed, cx| armed.disarm(cx));
             for cell in &self.cells {
                 cell.update(cx, |cell, cx| cell.rest(cx));
@@ -735,6 +747,8 @@ impl ScreenerPage for LevelView {
 
     fn close_popup(&mut self, cx: &mut Context<Self>) {
         self.show_figure_popup(false, cx);
+        self.volumes
+            .update(cx, |volumes, cx| volumes.show(false, cx));
     }
 }
 

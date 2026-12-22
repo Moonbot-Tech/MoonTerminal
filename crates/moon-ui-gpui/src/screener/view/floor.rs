@@ -9,7 +9,7 @@
 //! The OS takes the floor once, when the window opens. A Font slider moved while the Screener is
 //! open widens the bar without moving the floor until the window is opened again.
 
-use gpui::{App, Pixels, Size, px, size};
+use gpui::{App, Pixels, Size, Window, px, size};
 use moon_ui::MoonButtonSize;
 
 use super::{
@@ -18,6 +18,7 @@ use super::{
 };
 use crate::controls::{CORE_COMBO_TRIGGER_W, trigger_fit};
 use crate::design;
+use crate::screener::volumes::{Home, trigger_px};
 
 /// Weight of the semibold `=` the bar shows in exact-ticker mode.
 const EXACT_MARK_WEIGHT: f32 = 600.0;
@@ -61,14 +62,19 @@ pub(super) fn columns_floor(count: usize) -> f32 {
 ///
 /// Args:
 ///     cx: Application context supplying the active locale's captions and the theme's metrics.
-///     captioned: Whether the switches have their captions. The window may be narrower than that: they
-///         are ticks alone there.
-pub(super) fn bottom_bar_width(cx: &App, captioned: bool) -> f32 {
+///     captioned: Whether the switches have their captions and the least volume its name. The window
+///         may be narrower than that ([`bar_is_captioned`]): they are ticks and a number alone there.
+fn bottom_bar_width(cx: &App, captioned: bool) -> f32 {
     let parts = bar_parts(cx, captioned);
     let gaps = parts.len().saturating_sub(1) as f32;
     2.0 * design::ui_value(cx, BAR_PAD_X)
         + parts.iter().sum::<f32>()
         + gaps * design::ui_value(cx, BAR_GAP)
+}
+
+/// Whether the window has room for the bottom bar with its captions.
+pub(in crate::screener) fn bar_is_captioned(window: &Window, cx: &App) -> bool {
+    f32::from(window.viewport_size().width) >= bottom_bar_width(cx, true)
 }
 
 /// Width of each direct child of the bottom bar, in the bar's order, in pixels.
@@ -86,7 +92,7 @@ fn bar_parts(cx: &App, captioned: bool) -> Vec<f32> {
         filters_trigger_w(cx) * trigger_fit::design_scale(cx, size),
         FILTER_BOX_W,
         design::mono_body_text_width(cx, "=", EXACT_MARK_WEIGHT),
-        FILTER_BOX_W,
+        trigger_px(Home::Coins, captioned, cx),
         // The flexible gap, the count and the scope tail, each yielding to nothing.
         0.0,
         0.0,

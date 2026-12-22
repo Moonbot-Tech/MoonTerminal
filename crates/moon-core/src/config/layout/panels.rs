@@ -1,5 +1,7 @@
 //! Persisted panel placement and header ticker selection.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// "Strategies" window panels: widths, their ownership, and the Versions collapsed state.
@@ -158,7 +160,8 @@ pub struct ScreenerSelection {
     /// The Market box, a trailing space (exact ticker) included.
     #[serde(deserialize_with = "de_lenient_or_default")]
     pub coin: String,
-    /// The Vol. box. An empty text is "no floor"; `None` is the floor the window ships with.
+    /// The least 24-hour volume as the trader typed it before [`ScreenerVolumes`]. An empty text is
+    /// "no floor"; `None` is the floor the window ships with.
     #[serde(deserialize_with = "de_lenient")]
     pub vol: Option<String>,
 }
@@ -182,7 +185,7 @@ pub struct ScreenerLevels {
     /// The event coins are picked by; `None` for coins with any line.
     #[serde(deserialize_with = "de_lenient")]
     pub event: Option<String>,
-    /// The least 24-hour turnover, USD.
+    /// The least 24-hour turnover of any exchange, USD, from before [`Self::volumes`]. Read only.
     #[serde(deserialize_with = "de_lenient")]
     pub min_volume: Option<f64>,
     /// How many of the most volatile coins the tab chooses from, zero for all; `None` for the number
@@ -203,6 +206,98 @@ pub struct ScreenerLevels {
     /// `WindowLayout::auto_figures`.
     #[serde(deserialize_with = "de_lenient")]
     pub figures_opacity: Option<f32>,
+    /// The least 24-hour volumes by exchange, which rule the coin table too. `None` until the trader
+    /// edits one: each tab then goes by its own older number, [`Self::min_volume`] here and
+    /// [`ScreenerSelection::vol`] there, which has no say any more once this is set.
+    #[serde(deserialize_with = "de_lenient")]
+    pub volumes: Option<ScreenerVolumes>,
+}
+
+/// The least 24-hour volume a coin of each exchange needs to be shown by the Screener, on every tab.
+///
+/// One number for all the exchanges, and the numbers of those that differ from it: an exchange not
+/// named here, never connected or connected for the first time, goes by the common one. A closed lock
+/// means that there are none that differ.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenerVolumes {
+    /// Zero for no floor.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    common: f64,
+    /// Whether each exchange may have a number of its own; closed as shipped.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    unlocked: bool,
+    /// The exchange whose number was set last under the open lock: the one everybody gets when the
+    /// lock closes. `None` while none was, which leaves the common number.
+    #[serde(deserialize_with = "de_lenient")]
+    touched: Option<String>,
+    /// By `trade_sounds::exchange_key`, and by a key of the Screener's for the exchanges without a name.
+    #[serde(deserialize_with = "de_lenient_or_default")]
+    own: BTreeMap<String, f64>,
+}
+
+impl ScreenerVolumes {
+    /// One number for every exchange, the lock closed.
+    pub fn starting(common: f64) -> Self {
+        Self {
+            common: usable_volume(common),
+            ..Self::default()
+        }
+    }
+
+    /// Whether each exchange may have a number of its own.
+    pub fn unlocked(&self) -> bool {
+        self.unlocked
+    }
+
+    /// The number of an exchange, zero for no floor.
+    pub fn floor(&self, exchange: &str) -> f64 {
+        usable_volume(*self.own.get(exchange).unwrap_or(&self.common))
+    }
+
+    /// The number of every exchange that has none of its own, zero for no floor.
+    pub fn common(&self) -> f64 {
+        usable_volume(self.common)
+    }
+
+    /// The number closing the lock gives to every exchange.
+    pub fn floor_when_locked(&self) -> f64 {
+        self.touched
+            .as_deref()
+            .map_or(self.common(), |exchange| self.floor(exchange))
+    }
+
+    /// The exchanges with a number of their own.
+    pub fn named(&self) -> impl Iterator<Item = &str> {
+        self.own.keys().map(String::as_str)
+    }
+
+    /// Set the number of an exchange. Under a closed lock it becomes everybody's, that of an exchange
+    /// which is away included.
+    pub fn set_floor(&mut self, exchange: &str, floor: f64) {
+        if self.unlocked {
+            self.touched = Some(exchange.to_string());
+            self.own.insert(exchange.to_string(), usable_volume(floor));
+        } else {
+            *self = Self::starting(floor);
+        }
+    }
+
+    /// Open the lock, which changes no number, or close it over the number set last.
+    pub fn set_unlocked(&mut self, unlocked: bool) {
+        if !unlocked {
+            *self = Self::starting(self.floor_when_locked());
+        }
+        self.unlocked = unlocked;
+    }
+}
+
+/// `volume` as a floor: anything a layout file may hold that is none counts as no floor.
+fn usable_volume(volume: f64) -> f64 {
+    match volume.is_finite() && volume > 0.0 {
+        true => volume,
+        false => 0.0,
+    }
 }
 
 /// What stands beside the Screener's coin table: the chosen coin's chart and its news.

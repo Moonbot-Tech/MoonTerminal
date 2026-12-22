@@ -5,8 +5,8 @@
 //! pages, [`settings`] is the popup of the gear beside them, and `open` opens a clicked coin as
 //! those settings say. [`level`] is the Levels tab; the rest of this folder is the Coins tab.
 //!
-//! The Coin tab hosts a Moonbot-style `MoonDataTable` of every market. Headers control sorting, while Market and Vol. filters
-//! sit in the footer. Multi-core data is grouped by the market-data provider returned by
+//! The Coin tab hosts a Moonbot-style `MoonDataTable` of every market. Headers control sorting, while the Market box and the least volume
+//! ([`volumes`], one set by exchange for both tabs) sit in the footer. Multi-core data is grouped by the market-data provider returned by
 //! `MarketDataSource::provider_of`: cores on one exchange share a provider in deduplicated mode,
 //! while per-core mode keeps separate providers. Market columns are read once per provider group;
 //! each member supplies its own Orders, PnL, Session, Pos and active leverage. The single-core
@@ -36,6 +36,7 @@ mod settings;
 pub(crate) mod table;
 mod tabs;
 mod view;
+mod volumes;
 mod window;
 
 pub(crate) use columns::{ColumnChoice, columns_menu};

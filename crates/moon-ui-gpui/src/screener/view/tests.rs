@@ -43,7 +43,7 @@ fn bench_s_screener_keystroke() {
     let ranks: Vec<_> = (0..20).map(Some).collect();
     let query = CoinQuery::new("XA");
     bench::measure("screener_keystroke_warm_filtered_cached_sort", 24, || {
-        let selection = publication.select(&ranks, &query, 0.0, "vol24", true, false);
+        let selection = publication.select(&ranks, &query, &[0.0; 20], "vol24", true, false);
         assert_eq!(selection.total, 60_000);
         assert_eq!(selection.shown, 59_980);
         assert_eq!(selection.rows.len(), selection.shown);
@@ -78,7 +78,7 @@ fn order_count_memo_tracks_table_revision_and_fleet_epoch() {
 fn controls_resample_market_data_after_immediate_cached_selection() {
     let source = include_str!("../view.rs");
     let input = source
-        .split_once("cx.subscribe(input,")
+        .split_once("            &coin_input,\n")
         .unwrap()
         .1
         .split_once(".detach();")
@@ -167,7 +167,7 @@ fn a_hidden_table_starts_no_rebuild() {
 fn every_bottom_bar_control_remembers_its_change() {
     let view = include_str!("../view.rs");
     for control in [
-        "cx.subscribe(input,",
+        "            &coin_input,\n",
         "fn after_core_selection_change(",
         "fn toggle_type(",
         "fn toggle_listed(",
@@ -784,7 +784,7 @@ fn the_mark_matches_any_group_member() {
     let selection = prepared.select(
         &[Some(0), Some(1), None],
         &super::CoinQuery::new(""),
-        0.0,
+        &[0.0; 20],
         "market",
         false,
         true,
@@ -836,7 +836,7 @@ fn per_core_choice_keeps_a_multi_core_scope_ungrouped() {
     let selection = prepared.select(
         &prepared.ranks_for(&admitted),
         &super::CoinQuery::new(""),
-        0.0,
+        &[0.0; 20],
         "market",
         false,
         grouped,
@@ -858,7 +858,7 @@ fn all_core_scope_groups_before_the_second_core_publishes() {
     let selection = prepared.select(
         &prepared.ranks_for(&admitted),
         &super::CoinQuery::new(""),
-        0.0,
+        &[0.0; 20],
         "market",
         false,
         grouped,
@@ -901,7 +901,8 @@ fn filter_entry() -> Entry {
 #[test]
 fn empty_text_names_active_vol_filter() {
     use super::super::prepared::Prepared;
-    use super::{CoinQuery, empty_filter_text, parse_vol};
+    use super::{CoinQuery, Spread, empty_filter_text, parse_vol};
+    use rust_i18n::t;
 
     let prepared = Prepared::new(vec![filter_entry()], "market", false);
     let vol = super::DEFAULT_MIN_VOL;
@@ -923,17 +924,21 @@ fn empty_text_names_active_vol_filter() {
                 let selection = prepared.select(
                     &[Some(0)],
                     &CoinQuery::new(query),
-                    parse_vol(vol),
+                    &[parse_vol(vol)],
                     "market",
                     false,
                     grouped,
                 );
                 assert!(selection.rows.is_empty());
-                assert_eq!(empty_filter_text(vol, query, &selection.filters), expected);
-                assert_eq!(
-                    empty_filter_text("0m", query, &selection.filters),
-                    empty_filter_text("", query, &selection.filters)
-                );
+                let text = |floors| empty_filter_text(floors, query, &selection.filters);
+                assert_eq!(text(Spread::Same(parse_vol(vol))), expected);
+                assert_eq!(text(Spread::Same(0.0)), t!("screener.empty_filtered"));
+                // No number to name where the exchanges have different ones.
+                let differs = match query {
+                    "XALPHA" => t!("screener.empty_vol_differs"),
+                    _ => t!("screener.empty_query_and_vol_differs", query = query),
+                };
+                assert_eq!(text(Spread::Differ(0.0)), differs);
             }
         }
     }
