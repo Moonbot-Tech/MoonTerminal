@@ -1013,6 +1013,67 @@ fn check_wide_columns(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
 }
 
+/// Escape and keyboard selection restore the actual trigger, including across a new core id.
+#[test]
+fn picker_returns_to_the_same_venue_after_changing_core() {
+    use gpui::AppContext as _;
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let _locale = crate::test_locale::force("en");
+        let mut cx = TestAppContext::single();
+        cx.update(moon_ui::init);
+        let probe = cx.new(|_| Probe::new(Case::Many));
+        let picked = cx.update(|app| probe.read(app).picked.clone());
+        let win = cx.open_window(size(px(520.), px(450.)), |window, cx| {
+            moon_ui::Root::new(probe.clone(), window, cx).bordered(false)
+        });
+        let visual = &mut VisualTestContext::from_window(win.into(), &cx);
+        draw(visual);
+        let position = bounds(visual, "books-name-2").center();
+        visual.simulate_click(position, Modifiers::none());
+        assert_eq!(picked.take(), Some(2));
+        for (command, expected) in [("escape", 2), ("down enter", 8)] {
+            visual.update(|window, app| {
+                let probe = probe.clone();
+                super::picker::open(
+                    vec![(2, "CORE_B".into()), (8, "CORE_H".into())],
+                    2,
+                    position,
+                    move |core, app| {
+                        probe.update(app, |probe, cx| {
+                            probe.books.columns[0].selected.core = core;
+                            cx.notify();
+                        })
+                    },
+                    window,
+                    app,
+                );
+            });
+            draw(visual);
+            bounds(visual, "exchange-books-cores:menu:popup");
+            visual.simulate_keystrokes(command);
+            draw(visual);
+            assert!(
+                visual
+                    .debug_bounds("exchange-books-cores:menu:popup")
+                    .is_none()
+            );
+            if expected == 8 {
+                visual.simulate_event(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse("enter").expect("enter"),
+                });
+                assert_eq!(picked.take(), None, "selection release reopened the picker");
+            }
+            visual.simulate_keystrokes("enter");
+            visual.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").expect("enter"),
+            });
+            assert_eq!(picked.take(), Some(expected));
+        }
+        visual.update(|window, _| window.remove_window());
+        cx.quit();
+    });
+}
+
 /// A valid large preset must leave room for both the core chooser and the entire amount.
 fn check_long_override(cx: &mut TestAppContext) {
     let mut probe = Probe::new(Case::Many);
