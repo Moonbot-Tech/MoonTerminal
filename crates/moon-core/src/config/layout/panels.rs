@@ -300,7 +300,8 @@ fn usable_volume(volume: f64) -> f64 {
     }
 }
 
-/// What stands beside the Screener's coin table: the chosen coin's chart and its news.
+/// The Screener's coin table: the chart of the chosen coin and its news beside it, and which click on a
+/// name opens a coin.
 ///
 /// `None` everywhere is the tab as shipped, and a field of the wrong type costs only itself. Sizes are
 /// in design units.
@@ -326,6 +327,10 @@ pub struct ScreenerCoins {
     /// of the last minute; `None` for the shipped "yes".
     #[serde(deserialize_with = "de_lenient")]
     pub stats: Option<bool>,
+    /// Whether a coin's name in the table opens it with a double click, one click only choosing the coin;
+    /// `None` for the shipped "no": one click opens.
+    #[serde(deserialize_with = "de_lenient")]
+    pub name_by_double: Option<bool>,
     /// Whether the news under the table are shown; `None` for the shipped "yes".
     #[serde(deserialize_with = "de_lenient")]
     pub news: Option<bool>,

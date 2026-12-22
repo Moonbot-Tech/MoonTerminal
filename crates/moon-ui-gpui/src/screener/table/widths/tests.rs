@@ -198,6 +198,28 @@ fn the_bell_stays_beside_a_long_name(cx: &mut TestAppContext) {
     assert!(bell.size.width >= px(8.0), "{bell:?}");
 }
 
+/// The name of a coin is as wide as its text: the rest of a wide Market cell belongs to the row, where a
+/// click chooses the coin and does not open it.
+///
+/// Mutation: stretch the name over the cell again, and a click right of it opens the coin.
+#[gpui::test]
+fn the_room_right_of_a_name_is_not_the_name(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    let mut visual = layout_fixture::open(cx, &["market", "vol24"], Some(("market", 600.0)));
+    draw(&mut visual);
+    let name = bounds(
+        &mut visual,
+        format!("screener-name:{}", layout_fixture::LONG_COIN),
+    );
+    let content = bounds(&mut visual, "moon-table-cell-0-0-content".into());
+    assert!(inside(name, content), "{name:?} outside {content:?}");
+    assert!(
+        name.right() + px(50.0) < content.right(),
+        "{name:?} {content:?}"
+    );
+    assert_eq!(name.size.height, content.size.height);
+}
+
 /// No volume from one up is longer than the one its column is measured by.
 ///
 /// Mutation: measure by a round number of hundreds, and every `16.7 k` ends in an ellipsis.

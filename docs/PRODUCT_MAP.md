@@ -265,7 +265,8 @@ no data until it is shown; the gear beside the tabs holds what concerns the whol
 the selection is remembered, which four timeframes the preview shows at once and whether it shows its
 figures, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
-the cores of the clicked core's group. Each tab keeps its controls in one row under the tabs. The Coins tab is the table of every market; its `24h Move`
+the cores of the clicked core's group — and whether a name in the coin table opens its coin with one
+click, the default, or with a double one. Each tab keeps its controls in one row under the tabs. The Coins tab is the table of every market; its `24h Move`
 column says where the last 24 hours took the price, with the sign, and by what way: up, down, flat,
 up and back, down and back; it stays empty until the core's candles reach a day back. Beside the table
 stands the preview of the coin chosen in it, behind the Preview switch of that row (on as shipped):
@@ -275,7 +276,9 @@ BTC of its own exchange over 24 hours, by five-minute moves, and its turnover of
 click on a row chooses its coin, and so do the arrow keys and the preview's back and next buttons, in
 the order the table shows; the row is highlighted, the last chosen coin is remembered, and a coin that
 leaves the filter stays in the preview. A click on the coin's name or a double click on the row opens
-it on a chart, as without the preview. Under the table are the coin's five newest news, behind
+it on a chart, as without the preview; the room right of the name is the row's. With the gear's tick for
+a double click one click on the name chooses the coin like the rest of the row, unless neither the
+preview nor the news is on screen. Under the table are the coin's five newest news, behind
 the News switch beside the other (on as shipped); either works without the other, and with both off a
 click on a row chooses nothing. Both splitters are dragged and remembered: the preview keeps its width
 and the news their height when the window is resized, maximised, closed and opened again; a window with

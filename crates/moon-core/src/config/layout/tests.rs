@@ -1893,6 +1893,7 @@ fn screener_coins_round_trip_and_lose_only_a_broken_field() {
             timeframe: Some("5".into()),
             four_timeframes: Some(vec!["240".into(), "5".into(), "1".into(), "15".into()]),
             stats: Some(false),
+            name_by_double: Some(true),
             news: Some(false),
             news_height: Some(140.0),
             coin: Some(ScreenerCoin {
@@ -1909,6 +1910,7 @@ fn screener_coins_round_trip_and_lose_only_a_broken_field() {
     let broken = encoded
         .replace("four = true", "four = \"yes\"")
         .replace("stats = false", "stats = 0")
+        .replace("name_by_double = true", "name_by_double = \"yes\"")
         .replace("[\"240\", \"5\", \"1\", \"15\"]", "\"240\"")
         .replace("market = \"USDT-ACE\"", "market = 7");
     let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
@@ -1916,6 +1918,7 @@ fn screener_coins_round_trip_and_lose_only_a_broken_field() {
     expected.four = None;
     expected.four_timeframes = None;
     expected.stats = None;
+    expected.name_by_double = None;
     expected.coin = None;
     assert_eq!(decoded.screener_coins, Some(expected));
 

@@ -37,6 +37,7 @@ use moon_ui::{
 use super::super::keys::{scroll_by_key, step_of};
 use super::super::level::{CoinPreview, PreviewCoin, Step};
 use super::super::news::{CoinNews, header_h};
+use super::super::open::name_by_double;
 use super::super::table::{COLS, declared_width};
 use super::floor::columns_floor;
 use super::{ScreenerView, is_chosen};
@@ -208,6 +209,13 @@ impl ScreenerView {
     /// Whether anything shows the chosen coin, so that there is a coin to choose.
     fn choosing(&self) -> bool {
         self.previewing() || self.companion.news_on
+    }
+
+    /// Whether one click on a coin's name only chooses the coin, and it takes two to open it: the trader
+    /// asked for that, and there is something to show the coin in. With nothing, the one click would do
+    /// nothing at all.
+    pub(super) fn name_waits(&self, cx: &App) -> bool {
+        self.choosing() && name_by_double(&self.backend.read(cx).layout)
     }
 
     /// Start or stop the preview when what decides it changed, and hand out the chosen coin.
