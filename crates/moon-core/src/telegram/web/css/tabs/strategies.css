@@ -381,8 +381,8 @@ select.strategy-field-input:active + .strategy-selected { background-color: var(
 }
 .strategy-editor-footer button { flex: 1; padding-inline: var(--sp-1); font-size: var(--fs-small); }
 @media (max-height: 400px) {
-    /* Stack the counters in their wider cell's width before growing a sticky heading. */
-    .strategy-list .strategy-sum.num { flex-basis: calc(92 * var(--px)); }
+    /* Stack counters only where they compete with the name for the same line. */
+    section:not(.two-columns) .strategy-list .strategy-sum.num { flex-basis: calc(92 * var(--px)); }
     .strategy-sticky { max-height: 45dvh; overflow-y: auto; }
     .strategy-editor-tools .settings-search { margin-block: var(--sp-0-5); }
 }
