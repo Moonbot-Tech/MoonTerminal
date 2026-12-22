@@ -108,7 +108,7 @@ impl Period {
     /// simply finds no future rows), so bounding it here would be a regression rather than a
     /// hardening. `now` is therefore unused inside this rule; it stays a parameter only to keep
     /// this function's shape symmetric with `range`/`range_at`. `None` here falls through to the
-    /// same `unwrap_or(Period::CurMonth)` sites an unknown id already does, with no new fallback
+    /// same default-period fallback (`construct.rs`) an unknown id already does, with no new fallback
     /// of its own.
     ///
     /// That fallback is SILENT by design, and deliberately not a `PeriodOutOfRange` alert. A
