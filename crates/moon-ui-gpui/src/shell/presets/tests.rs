@@ -774,6 +774,38 @@ fn regression_fixed_column_with_one_surviving_tab() {
     assert_eq!(sizes[1], Some(340.));
 }
 
+/// Erasing the preset journal starts a fresh selection even when app settings survive.
+#[test]
+fn live4_missing_journal_uses_factory_selections() {
+    let source = include_str!("../../startup/boot.rs");
+    let boot = source
+        .split_once("presets::boot_state(")
+        .expect("preset startup")
+        .1
+        .split_once(");")
+        .expect("arguments")
+        .0;
+    assert!(!boot.contains("config::profile_age()"));
+    let (state, dirty, writable) = boot_state(
+        LoadResult::Absent,
+        ProfileAge::FirstRun,
+        &["GROUP_A".into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        Some(&super::super::workspace::topology::default_auto_workspace_topology()),
+        &DetectViewFile::default(),
+    );
+    assert!(dirty && writable && state.pending_auto_apply);
+    for (mode, expected) in [
+        (PresetMode::Manual, "builtin.style_moonbot"),
+        (PresetMode::Auto, "builtin.full_auto"),
+    ] {
+        let id = state.active("GROUP_A", mode);
+        assert_eq!(id.0, expected);
+        assert!(!state.is_edited("GROUP_A", &id, |id| super::factory(mode, id)));
+    }
+}
+
 /// A split behind an open bottom dock uses the same denominator on capture and apply.
 #[test]
 fn live4_drag_with_bottom_dock_keeps_basis() {

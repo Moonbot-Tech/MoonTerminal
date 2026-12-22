@@ -94,10 +94,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let detects_view = moon_core::config::DetectViewFile::load();
     let report_migrated =
         crate::panels::ReportPanel::migrate_ctx_visible(&mut layout, "report-table-v2");
-    // Read the unfiltered dock map before Shell checks its destructive version.
+    // The journal owns both selections. An existing account or settings file
+    // cannot turn an absent journal into a personal layout.
     let (mut presets, presets_dirty, presets_writable) = crate::shell::presets::boot_state(
         moon_core::config::presets::PresetState::load(),
-        moon_core::config::profile_age(),
+        moon_core::config::ProfileAge::FirstRun,
         &group_list,
         &layout,
         &dock_states,
