@@ -1,13 +1,16 @@
-//! Exercise the real picker layout at the group window's resize floor.
+//! Exercise the real picker layout at compact content widths.
 
 use super::{LiteControl, MoonPalette, editable, popup_width, presets};
-use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W};
+use crate::design::COMPACT_HEADER_W;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled,
     Window, div, px,
 };
 use moon_core::config::presets::PresetId;
 use std::rc::Rc;
+
+/// A small work area can still cap the native minimum on restore.
+const COMPACT_HEIGHT: f32 = 340.;
 
 /// Real picker cells with inert preview slots, at the same width as the popup content.
 struct LabelProbe(f32, bool, Rc<std::cell::RefCell<Vec<presets::Action>>>);
@@ -79,7 +82,7 @@ impl Render for ControlsProbe {
 
 /// Check the first opening separately from toggling an already mounted section.
 fn check_controls_disclosure(cx: &mut gpui::TestAppContext) {
-    let window = cx.open_window(gpui::size(px(GROUP_WINDOW_MIN_W / 2.), px(250.)), |_, _| {
+    let window = cx.open_window(gpui::size(px(COMPACT_HEADER_W / 2.), px(250.)), |_, _| {
         ControlsProbe
     });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -163,9 +166,9 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
         let _locale = crate::test_locale::force(language.code());
         check_controls_disclosure(cx);
         for (viewport, writable) in [
-            (GROUP_WINDOW_MIN_W / 2., true),
-            (GROUP_WINDOW_MIN_W, true),
-            (GROUP_WINDOW_MIN_W, false),
+            (COMPACT_HEADER_W / 2., true),
+            (COMPACT_HEADER_W, true),
+            (COMPACT_HEADER_W, false),
             (2090., true),
         ] {
             let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -268,7 +271,7 @@ struct Probe(Entity<moon_ui::MoonInputState>, f32);
 impl Render for Probe {
     /// Reserve the same two borders and 12 px insets as the picker popover.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = GROUP_WINDOW_MIN_W / self.1;
+        let viewport = COMPACT_HEADER_W / self.1;
         let width = popup_width(viewport, cx) - 26.;
         let list = [
             presets::Row {
@@ -290,7 +293,7 @@ impl Render for Probe {
         ];
         div()
             .w(px(viewport))
-            .h(px(GROUP_WINDOW_MIN_H / self.1))
+            .h(px(COMPACT_HEIGHT / self.1))
             .child(
                 div()
                     .debug_selector(|| "picker".into())
@@ -336,7 +339,7 @@ fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppCo
                 });
             }
             let popup = visual.debug_bounds("picker").expect("picker");
-            assert!(popup.size.width <= px(GROUP_WINDOW_MIN_W / zoom));
+            assert!(popup.size.width <= px(COMPACT_HEADER_W / zoom));
             let a = visual.debug_bounds("preset-row-0").expect("first row");
             let b = visual.debug_bounds("preset-row-1").expect("long row");
             assert!(
@@ -665,10 +668,10 @@ fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext
             LiteControl::Quiet,
             LiteControl::Balance,
         ] {
-            assert!(!control.fits(GROUP_WINDOW_MIN_W, app), "{control:?}");
+            assert!(!control.fits(COMPACT_HEADER_W, app), "{control:?}");
             assert!(control.fits(2090., app));
         }
-        assert!(LiteControl::CoreGear.fits(GROUP_WINDOW_MIN_W, app));
+        assert!(LiteControl::CoreGear.fits(COMPACT_HEADER_W, app));
     });
 }
 
@@ -730,7 +733,7 @@ struct CompactProbe(f32);
 impl Render for CompactProbe {
     /// Keep a full-width undo hitbox even with a long collision suffix in another message.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = GROUP_WINDOW_MIN_W / self.0;
+        let width = COMPACT_HEADER_W / self.0;
         let inner = popup_width(width, cx)
             - 26.
             - f32::from(crate::design::font_w_px(
@@ -750,7 +753,7 @@ impl Render for CompactProbe {
         div()
             .relative()
             .w(px(width))
-            .h(px(GROUP_WINDOW_MIN_H / self.0))
+            .h(px(COMPACT_HEIGHT / self.0))
             .debug_selector(|| "viewport".into())
             .child(
                 div()

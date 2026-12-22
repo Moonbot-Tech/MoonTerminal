@@ -46,10 +46,13 @@ fn row_plan_fixture() -> (ChartLabelsCfg, Vec<LabelText>) {
 /// Prepare the chart through GPUI so the assertions see the same plates and control
 /// rectangles as the renderer and the mouse hit test.
 #[derive(Clone)]
-struct OverlayProbe(std::rc::Rc<std::cell::Cell<bool>>);
+struct OverlayProbe(
+    std::rc::Rc<std::cell::Cell<bool>>,
+    Option<moon_chart::view::Rect>,
+);
 
 impl gpui::Render for OverlayProbe {
-    /// Use the chart content width measured by the 1100 by 760 dock test.
+    /// Use the requested chart slot or the one measured by the 1100 by 760 dock test.
     fn render(
         &mut self,
         _: &mut gpui::Window,
@@ -57,8 +60,8 @@ impl gpui::Render for OverlayProbe {
     ) -> impl gpui::IntoElement {
         use gpui::Styled as _;
         gpui::gpu_canvas(self.clone())
-            .w(gpui::px(638.))
-            .h(gpui::px(460.))
+            .w(gpui::px(self.1.map_or(638., |slot| slot.w)))
+            .h(gpui::px(self.1.map_or(460., |slot| slot.h)))
     }
 }
 
@@ -116,6 +119,48 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
         cfg.rows[strip].parts[0].field = Field::Core;
         state.chart_labels = std::rc::Rc::new(cfg);
         state.panes.push(pane);
+        if let Some(slot) = self.1 {
+            use crate::chartdx::{BookLayout, pane_layout};
+            use crate::persistence::chart_persist::PriceAxisPos;
+            let areas = pane_layout(
+                slot,
+                BookLayout {
+                    only: false,
+                    enabled: true,
+                    width_px: moon_core::config::book_width::DEFAULT,
+                },
+                true,
+                PriceAxisPos::Left,
+                None,
+                1.,
+                moon_chart::PRICE_AXIS_W,
+            );
+            let geom = CaptionGeomInput {
+                pane_right: slot.w,
+                plot_left: areas.plot.x,
+                plot_right: areas.glass.x,
+                plot_top: 0.,
+                plot_bottom: areas.plot.h,
+                orderbook_enabled: true,
+                orderbook_left: areas.glass.x,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, geom, gpui::black())?;
+            let actions = &state.panes[0].action_rects;
+            let button = |row| actions.iter().find(|r| r.row == row).expect("action");
+            let (left, right) = (button(cancel), button(panic));
+            assert!(left.x >= geom.plot_left && left.x + left.w < right.x);
+            assert!(right.x + right.w <= geom.plot_right);
+            // A truncated caption box still hosts a full MoonButton label.
+            for (control, label) in [(left, "Cancel Buy"), (right, "Panic Sell")] {
+                let text = super::super::measure_run_width(ctx, label, control.size);
+                let required = text + super::model::ACTION_PLATE_W;
+                assert!(control.w >= required, "{label}: {} < {required}", control.w);
+                assert!(control.y >= geom.plot_top && control.y + control.h <= geom.plot_bottom);
+            }
+            self.0.set(true);
+            return Ok(());
+        }
         for len in (5..=53).step_by(3) {
             state.panes[0].labels.texts[0].text = "M".repeat(len);
             let geom = CaptionGeomInput {
@@ -218,11 +263,49 @@ fn live5_chart_labels_clear_the_scale_badge_at_1100_by_760() {
         let mut app = gpui::TestAppContext::single();
         let ran = std::rc::Rc::new(std::cell::Cell::new(false));
         let window = app.open_window(gpui::size(gpui::px(1100.), gpui::px(760.)), |_, _| {
-            OverlayProbe(ran.clone())
+            OverlayProbe(ran.clone(), None)
         });
         let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
         visual.simulate_frame();
         assert!(ran.get(), "GPUI must prepare the chart overlays");
+    });
+}
+
+/// Reducing the native minimum must not squeeze Cancel Buy into Panic Sell beside the coin rail.
+#[test]
+fn group_window_minimum_keeps_both_chart_actions_readable() {
+    use crate::design;
+    use crate::panels::ExchangeBooksPanel;
+    use crate::persistence::panel_meta::min_extent;
+    use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W};
+    use gpui::{px, size};
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let mut app = gpui::TestAppContext::single();
+        let bounds = size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H));
+        // Check the collapsed book tab beside the 18% rail and the full two-sided dock.
+        // Each split consumes a six-pixel handle, the chart frame one pixel per side.
+        for width in [
+            (GROUP_WINDOW_MIN_W - 6.) * 0.82,
+            GROUP_WINDOW_MIN_W - min_extent("Coins") - ExchangeBooksPanel::MIN_WIDTH - 12.,
+        ] {
+            let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+            let window = app.open_window(bounds, |_, _| {
+                let slot = moon_chart::view::Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: width - 2.,
+                    h: GROUP_WINDOW_MIN_H
+                        - design::HEADER_TOP_H
+                        - design::TOOLBAR_H
+                        - design::STATUS_H
+                        - min_extent("Orders"),
+                };
+                OverlayProbe(ran.clone(), Some(slot))
+            });
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
+            visual.simulate_frame();
+            assert!(ran.get(), "GPUI must prepare the chart overlays");
+        }
     });
 }
 

@@ -72,6 +72,12 @@ use moon_core::config::{ChartBucket, ChartTheme, WorkspaceMode};
 use moon_core::market::MarketLabel;
 use moon_core::session::CoreId;
 
+/// One full chart with its price axis and order book, at the standard scroll slot height.
+pub(crate) const CHART_SLOT_SIZE: (f32, f32) = (
+    stack::COMPARE_ANCHOR_MIN_W,
+    stack::DEFAULT_SCROLL_HEIGHT as f32,
+);
+
 /// Maximum candidates inspected while preserving a Main chart's market across Auto cores.
 const AUTO_MARKET_SEARCH_LIMIT: usize = 256;
 
