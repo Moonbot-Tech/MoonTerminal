@@ -1,11 +1,12 @@
 // A trade's outcome where the trader looks: a toast over the chart, else the shared command stack.
 //
 // Owns: the FIFO of receipts and the visible lifetime of its head on either surface.
-// Exports: tradeSay, chartReceiptsActive, setToastBox, setToastBusy, setToastCovered.
+// Exports: tradeSay, chartReceiptsActive, setToastBox, setToastBusy, setToastCovered, syncReceipts.
 // Must not: word an outcome: the caller passes the text and its tone.
 
 import { current } from "../core/nav.js";
-import { showCmdLine } from "./cmd-line.js";
+import { pageVisible } from "../core/telegram.js";
+import { revealReceipt, showCmdLine } from "./cmd-line.js";
 import { onSheetToggle, sheetOpen } from "./sheet.js";
 
 // The trade toast stays this long; a refusal a little longer.
@@ -24,16 +25,17 @@ const receipts = [];
 function hideReceipt() {
     if (!display) return;
     clearTimeout(display.timer);
+    if (display.timer != null) display.message.remaining = Math.max(0, display.until - performance.now());
     if (display.dismiss) display.dismiss();
     else display.node.hidden = true;
     display = null;
 }
 
 /** Present the same queue head over the chart or in the shared command stack. */
-function present() {
+export function syncReceipts() {
     var chart = chartReceiptsActive();
     var message = receipts[0];
-    if (!message || document.hidden || (current === "chart" && (sheetOpen || busy || covered))) {
+    if (!message || !pageVisible() || (current === "chart" && (sheetOpen || busy || covered))) {
         hideReceipt();
         return;
     }
@@ -51,47 +53,52 @@ function present() {
         // The FIFO owns expiry. Neither a pending command nor an Orders read can erase
         // a final receipt before it has had a frame, and the stack owns its placement.
         var target = current === "chart" ? context?.label : context?.target;
-        var action = context?.standalone ? null : context?.action;
-        dismiss = showCmdLine(context?.standalone || text, tone, { action, target, kind: "trade", until: () => false });
+        dismiss = showCmdLine(context?.stackText || text, tone, { action: context?.action, target, kind: "trade", until: () => false });
         node = document.getElementById("cmd-status").lastElementChild;
     }
 
     // Closing a sheet and sending the next write can happen in the same click. Only
     // count a receipt as read after the browser has had a frame to show this exact line.
-    var shown = { chart, node, dismiss, timer: null };
+    var shown = { chart, node, dismiss, message, timer: null };
     display = shown;
-    requestAnimationFrame(function () {
+    var ready = false;
+    requestAnimationFrame(function checkFrame() {
         if (display !== shown) return;
-        requestAnimationFrame(function () {
+        if (!pageVisible() || !node.isConnected || chart !== chartReceiptsActive()) {
+            hideReceipt();
+            syncReceipts();
+            return;
+        }
+        var visible = chart ? node.getClientRects().length > 0 : revealReceipt(node);
+        if (!visible || !ready) {
+            ready = visible;
+            requestAnimationFrame(checkFrame);
+            return;
+        }
+        message.remaining ??= chart && tone === "neg" ? TOAST_ERROR_MS : TOAST_MS;
+        shown.until = performance.now() + message.remaining;
+        shown.timer = setTimeout(function () {
             if (display !== shown) return;
-            if (document.hidden || !node.getClientRects().length || chart !== chartReceiptsActive()) {
-                hideReceipt();
-                present();
-                return;
-            }
-            shown.timer = setTimeout(function () {
-                hideReceipt();
-                receipts.shift();
-                present();
-            }, chart && message.tone === "neg" ? TOAST_ERROR_MS : TOAST_MS);
-        });
+            hideReceipt();
+            if (pageVisible()) receipts.shift();
+            syncReceipts();
+        }, message.remaining);
     });
 }
 
-onSheetToggle(present);
-document.addEventListener("visibilitychange", present);
+onSheetToggle(syncReceipts);
 
 /** Carry any pending receipt over to the new chart. */
 export function setToastBox(box) {
     hideReceipt();
     tradeToastBox = box;
-    present();
+    syncReceipts();
 }
 
 /** A panel opened deliberately after a result can be read without losing that result. */
 export function setToastCovered(on) {
     covered = on;
-    present();
+    syncReceipts();
 }
 
 /** The sending indicator owns the same space until the write finishes. */
@@ -102,7 +109,7 @@ export function setToastBusy(on) {
         receipts.shift();
     }
     busy = on;
-    present();
+    syncReceipts();
 }
 
 /** A covered Chart queues its receipts until the trader returns. */
@@ -126,5 +133,5 @@ export function tradeSay(text, tone, context) {
         hideReceipt();
         receipts.unshift(message);
     }
-    present();
+    syncReceipts();
 }
