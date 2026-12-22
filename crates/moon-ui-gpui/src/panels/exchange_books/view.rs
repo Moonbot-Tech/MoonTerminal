@@ -548,6 +548,10 @@ fn book(
     cx: &App,
 ) -> Div {
     let core = column.selected.core;
+    // The column and its rows can have different ancestor clips. Certify the
+    // actual two-line header in this frame, including after workspace scrolling.
+    let visible_plot = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
+    let identity = visible_plot.clone();
     let body = if let Some(instrument) = &model.instrument
         && let Some(grid) = model.grid
         && !column.rows.is_empty()
@@ -587,8 +591,8 @@ fn book(
         let whole = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let painted = whole.clone();
         let depth = model.depth_theme.is_some();
-        let continuous = depth && grid.band.is_some();
-        let body = body.when(!continuous, |body| {
+        let continuous = grid.band.filter(|_| depth);
+        let body = body.when(continuous.is_none(), |body| {
             body.on_children_prepainted(move |mut rows, window, _| {
                 let clip = window.content_mask().bounds;
                 if depth && !rows.is_empty() {
@@ -602,13 +606,25 @@ fn book(
                           event: &MouseDownEvent,
                           window: &mut Window,
                           cx: &mut App| {
+            let Some(clip) = identity.get() else {
+                return;
+            };
             let y = event.position.y;
-            if continuous
-                || whole
+            let visible = if let Some(band) = continuous {
+                // Continuous depth trades native ticks even at a coarser ladder zoom.
+                let center = band
+                    .axis
+                    .row((binding.price_ticks as f64 * grid.tick) as f32, f32::MAX);
+                let half = (grid.tick * f64::from(band.axis.price_to_px) * 0.5) as f32;
+                center - half >= band.axis.top.max(f32::from(clip.top()) * band.scale)
+                    && center + half <= band.axis.bottom.min(f32::from(clip.bottom()) * band.scale)
+            } else {
+                whole
                     .borrow()
                     .iter()
                     .any(|row| y >= row.top() && y < row.bottom())
-            {
+            };
+            if visible {
                 press(binding, event, window, cx);
             }
         };
@@ -678,6 +694,21 @@ fn book(
         .border_color(rgb(MoonPalette::active(cx).border))
         .child(book_header(column, model.size, width, pick, cx))
         .child(body)
+        .on_children_prepainted(move |children, window, _| {
+            let clip = window.content_mask().bounds;
+            visible_plot.set(match children.as_slice() {
+                [head, body]
+                    if !head.is_empty()
+                        && head.top() >= clip.top()
+                        && head.bottom() <= clip.bottom()
+                        && head.left() >= clip.left()
+                        && head.right() <= clip.right() =>
+                {
+                    Some(body.intersect(&clip))
+                }
+                _ => None,
+            });
+        })
 }
 
 /// The tracked child bounds precede scrolling. Check the current offset at press time so

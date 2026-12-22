@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use moon_ui::{MoonPalette, v_flex};
@@ -489,7 +490,16 @@ pub(crate) fn workspace_stack(
         .flex_1()
         .min_h_0()
         .child(toolbar)
-        .child(v_flex().w_full().flex_1().min_h(minimum).child(dock))
+        .child(
+            v_flex()
+                .w_full()
+                .flex_1()
+                .min_h(minimum)
+                // Inner lists own their wheel, even at the last item. The toolbar,
+                // footer and workspace scrollbar still reach the whole workspace.
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(dock),
+        )
         .child(status);
     let bar = moon_ui::moon_scrollbar_overlay_with_palette(
         "workspace-overflow-bar",
@@ -511,5 +521,28 @@ pub(crate) fn workspace_stack(
                 .overflow_y_scroll()
                 .track_scroll(scroll),
         )
-        .children(bar)
+        // The MoonUI overlay spans the workspace but only its track owns input.
+        // Block every mouse button there, including gestures bound to trading.
+        .when(scroll.max_offset().y > px(0.), |root| {
+            root.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(design::ui_px(cx, moon_ui::MOON_SCROLLBAR_TRACK)
+                        .max(design::ui_px(cx, 6.) + px(1.)))
+                    .occlude()
+                    .on_scroll_wheel({
+                        let scroll = scroll.clone();
+                        move |event, window, cx| {
+                            let delta = event.delta.pixel_delta(window.line_height());
+                            scroll.set_offset(point(px(0.), scroll.offset().y + delta.y));
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .children(bar),
+            )
+        })
 }

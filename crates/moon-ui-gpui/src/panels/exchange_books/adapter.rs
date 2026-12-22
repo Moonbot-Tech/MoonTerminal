@@ -698,22 +698,15 @@ impl RowBinding {
         })
     }
 
-    /// Compare effective price axes, including local anchors and both tick sizes.
-    /// A vanished target no longer certifies the painted price, even without a chart.
-    pub(super) fn axis_changed(&self, current: Option<&OrderTarget>) -> bool {
-        current.is_none_or(|live| {
-            self.target.band != live.band
-                || self.target.local_center != live.local_center
-                || self.target.grid_tick != live.grid_tick
-                || self.target.col_tick != live.col_tick
-        })
+    /// Certify the painted price, account, route and size together before either order path.
+    pub(super) fn stale_target(&self, current: Option<&OrderTarget>) -> bool {
+        current != Some(self.target.as_ref())
     }
 
     /// A changed destination or tick must never reinterpret a press on a previous render.
     fn checked_target(&self, current: Option<&OrderTarget>, short: bool) -> Option<&OrderTarget> {
         let allowed = if short { self.sell } else { self.buy };
-        let target = self.target.as_ref();
-        (allowed && current == Some(target)).then_some(target)
+        (allowed && !self.stale_target(current)).then_some(self.target.as_ref())
     }
 
     /// Limit and pending orders take their price from the clicked row.
