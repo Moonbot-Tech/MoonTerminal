@@ -316,7 +316,10 @@ section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-
     .side-nav #sheet:has(.order-toolbar) .chart-state-title { font-size: var(--fs-caption); }
     .side-nav #sheet:has(.order-toolbar) .chart-provenance.failed { line-height: 1.15; padding-block: 0; }
     .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-tf { padding-block: 0; }
-    .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-chip { min-height: 44px; }
+    /* Keep the minimum touch target while the failure explanation also needs a row. */
+    .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-chip {
+        min-height: calc(var(--tap) / max(1, var(--ui-scale)));
+    }
 }
 .side-nav #sheet:has(.order-toolbar) .chart-state { height: auto; margin: 0; }
 .side-nav #sheet:has(.order-toolbar) .chart-chip { font-size: var(--fs-mini); padding-inline: var(--sp-1); }
