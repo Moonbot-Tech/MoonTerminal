@@ -4633,6 +4633,52 @@ const SCREENS = [
             }, { scrolling: kind === "scrolling", result: t.mini_cmd_sent });
         },
     })),
+    // Narrow the plot after the receipt has painted and its four-second clock has started.
+    { name: "phone-refit-receipt", scales: ["large"], clock: true, api: () => coinApi(coinFeed()), viewports: TRADE_GESTURE_VIEWPORTS, run: async (p, t) => {
+        const { width } = p.viewportSize();
+        const rotate = width !== 568;
+        const name = "CORE_A_" + "X".repeat(rotate ? 150 : 238);
+        const feed = coinFeed({ book: true });
+        let book = rotate;
+        await p.route("**/api/coin/ticks", route => {
+            const { body } = feed(route.request().postData());
+            body.chart_core.name = name;
+            if (!book) body.book = null;
+            return route.fulfill({ json: body });
+        });
+        await openChartTab(p);
+        await p.evaluate(() => {
+            document.documentElement.style.setProperty("--tg-safe-area-inset-top", "64px");
+            document.documentElement.style.setProperty("--tg-safe-area-inset-bottom", "20px");
+        });
+        await p.click('[data-trade="join"]');
+        await p.waitForSelector(".trade-toast.pos");
+        await settle(p);
+        await p.clock.fastForward(1500);
+        if (rotate) await p.setViewportSize({ width: 568, height: 320 });
+        else {
+            book = true;
+            await p.waitForSelector('#coin-view .chart-wrap[data-book-x]:not([data-book-x=""])');
+        }
+        await settle(p);
+        await p.evaluate(({ name, result }) => {
+            const toast = document.querySelector(".trade-toast.pos");
+            const stage = toast.closest(".trade-stage").getBoundingClientRect();
+            const box = toast.getBoundingClientRect();
+            const start = toast.textContent.indexOf(result);
+            if (start < 0 || !toast.textContent.includes(name)) throw new Error("receipt lost its outcome or target");
+            const range = document.createRange();
+            range.setStart(toast.firstChild, start);
+            range.setEnd(toast.firstChild, start + result.length);
+            const line = range.getBoundingClientRect();
+            if (!line.height || line.top < Math.max(stage.top, box.top) - 1 || line.bottom > Math.min(stage.bottom, box.bottom) + 1 ||
+                (toast.scrollHeight > toast.clientHeight + 1 && getComputedStyle(toast).overflowY !== "auto"))
+                throw new Error("clipped live receipt " + JSON.stringify({ stage, box, line }));
+        }, { name, result: t.mini_cmd_sent });
+        await shellShot(p, "refit-from-" + (rotate ? width : "no-book"));
+        await p.clock.fastForward(2600);
+        if (await p.isVisible(".trade-toast.pos")) throw new Error("refitting restarted receipt expiry");
+    } },
     { name: "phone-numeric-receipt", api: () => {
         const feed = coinFeed();
         return coinApi(raw => {

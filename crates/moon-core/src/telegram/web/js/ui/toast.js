@@ -25,13 +25,14 @@ const receipts = [];
 function hideReceipt() {
     if (!display) return;
     clearTimeout(display.timer);
+    display.resize?.disconnect();
     if (display.timer != null) display.message.remaining = Math.max(0, display.until - performance.now());
     if (display.dismiss) display.dismiss();
     else display.node.hidden = true;
     display = null;
 }
 
-/** Fit a long target before starting expiry. A scrollable receipt leads with its result. */
+/** Fit a long target to the current plot. A scrollable receipt leads with its result. */
 function revealToast(node, message) {
     if (!node.clientHeight) return false;
     if (node.scrollHeight > node.clientHeight) {
@@ -95,6 +96,15 @@ export function syncReceipts() {
             requestAnimationFrame(checkFrame);
             return;
         }
+        // Rotation and a late book can shrink an already visible toast. Refit on
+        // the next frame without resetting its deadline or watching the command stack.
+        if (chart && !shown.resize) {
+            if (typeof ResizeObserver === "function") {
+                shown.resize = new ResizeObserver(function () { requestAnimationFrame(checkFrame); });
+                shown.resize.observe(node);
+            } else requestAnimationFrame(checkFrame);
+        }
+        if (shown.timer != null) return;
         message.remaining ??= chart && tone === "neg" ? TOAST_ERROR_MS : TOAST_MS;
         shown.until = performance.now() + message.remaining;
         shown.timer = setTimeout(function () {
