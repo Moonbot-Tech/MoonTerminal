@@ -23,7 +23,7 @@ fn tool_windows_follow_the_owner_work_area_only_on_first_open() {
         x: -1600.0,
         y: 40.0,
         w: 1600.0,
-        h: 1000.0,
+        h: 1120.0,
     };
     let saved = ScreenRect {
         x: 30.0,
@@ -41,15 +41,15 @@ fn tool_windows_follow_the_owner_work_area_only_on_first_open() {
         (CoreExpert, (860.0, 480.0), (1920.0, 1200.0)),
         (Report, (900.0, 520.0), (2200.0, 1400.0)),
         (CoreCommands, (520.0, 400.0), (1200.0, 960.0)),
-        (ConnectWizard, (460.0, 420.0), (1200.0, 960.0)),
+        (ConnectWizard { zoom: 1.0 }, (900.0, 780.0), (1200.0, 960.0)),
     ] {
         assert_eq!(
             tool.opening_rect(None, Some(owner), || Some(primary), minimum),
             ScreenRect {
                 x: -1400.0,
-                y: 165.0,
+                y: 180.0,
                 w: 1200.0,
-                h: 750.0,
+                h: 840.0,
             },
             "{tool:?}"
         );

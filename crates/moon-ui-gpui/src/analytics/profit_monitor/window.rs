@@ -160,10 +160,10 @@ fn open_window(
                 }
             }
 
-            let minimum = Some(size(
+            let minimum = size(
                 design::ui_px(cx, MIN_WINDOW_WIDTH),
                 design::ui_px(cx, 320.0),
-            ));
+            );
             let (bounds, display_id) = crate::window::windowing::ToolWindow::ProfitMonitor
                 .placement(
                     backend.read(cx).layout.profit_monitor_window,
@@ -177,7 +177,7 @@ fn open_window(
                 title(cx),
                 bounds,
                 display_id,
-                minimum,
+                Some(minimum),
             );
             let view_backend = backend.clone();
             let open_span =
