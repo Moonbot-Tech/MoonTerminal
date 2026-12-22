@@ -144,11 +144,11 @@ function paintHead() {
 
 /** Build a control that reports draft changes without rebuilding the focused field. */
 function fieldControl(field, onDraft) {
-    if (!ed.read.can_edit && !ed.denied) {
-        var plain = field.value === null ? tr("mini_editor_mixed") : field.value || tr("mini_editor_empty");
+    if (!ed.read.can_edit && field.control !== "check") {
+        var plain = field.value === null ? tr("mini_editor_mixed") : field.value || "—";
         return el("span", "strategy-read-value", plain);
     }
-    var drafted = Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
+    var drafted = ed.read.can_edit && Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
     var mixed = field.value === null && !drafted;
     var value = drafted ? ed.drafts[field.name] : (mixed ? "" : field.value);
     var locked = ed.denied || (ed.busy ? tr("mini_editor_saving") : "");
@@ -161,7 +161,7 @@ function fieldControl(field, onDraft) {
         node.className = "strategy-field-check";
         node.checked = !mixed && isOn(value);
         node.indeterminate = mixed;
-        disable(node, locked);
+        disable(node, ed.read.can_edit ? locked : ed.denied || tr("mini_editor_read_only"));
         node.setAttribute("aria-label", field.name);
         node.addEventListener("change", function () {
             hapticSelection();
@@ -230,7 +230,7 @@ function fieldControl(field, onDraft) {
         onDraft(reverted ? null : node.value);
         node.classList.toggle("invalid", bad());
     });
-    if (!mixedText || field.type_name !== "String" || !ed.read.can_edit) return node;
+    if (!mixedText || field.type_name !== "String") return node;
     var wrap = el("div", "strategy-field-pair");
     wrap.appendChild(node);
     var empty = wrap.appendChild(button("cmd strategy-field-empty", tr("mini_editor_empty"), function () {
@@ -299,32 +299,35 @@ function fitForm(rows) {
     if (!ed?.form?.clientWidth) return;
     var fields = [];
     for (var row of rows || ed.form.querySelectorAll(".strategy-field")) {
-        var control = row.querySelector(".strategy-field-input");
+        var control = row.querySelector(".strategy-field-input, .strategy-read-value");
         if (!control) continue;
         var select = control.tagName === "SELECT";
-        var value = select ? control.selectedOptions[0]?.textContent : control.value || control.placeholder;
+        var textarea = control.tagName === "TEXTAREA";
+        var value = select ? control.selectedOptions[0]?.textContent
+            : textarea ? control.value || control.placeholder : control.textContent;
         if (select) {
             var label = row.querySelector(".strategy-selected");
             if (!label) label = control.parentElement.appendChild(el("span", "strategy-selected"));
             label.textContent = value;
-        } else control.style.height = "auto";
+        } else if (textarea) control.style.height = "auto";
         row.classList.remove("long");
         var measure = row.appendChild(el("span", "strategy-measure", value));
         measure.classList.toggle("mixed", select || control.matches(":placeholder-shown"));
-        fields.push({ row, control, measure, select });
+        fields.push({ row, control, measure, textarea });
     }
     for (var field of fields) {
-        field.wide = field.measure.offsetWidth > field.control.clientWidth || !!field.row.querySelector("small");
+        var column = field.control.classList.contains("strategy-read-value") ? field.control.parentElement : field.control;
+        field.wide = field.measure.offsetWidth > column.clientWidth || !!field.row.querySelector("small");
     }
     for (var field of fields) {
         field.measure.remove();
         field.row.classList.toggle("long", field.wide);
     }
     for (var field of fields) {
-        if (!field.select) field.height = field.control.scrollHeight + 2;
+        if (field.textarea) field.height = field.control.scrollHeight + 2;
     }
     for (var field of fields) {
-        if (!field.select) field.control.style.height = field.height + "px";
+        if (field.textarea) field.control.style.height = field.height + "px";
     }
 }
 
