@@ -1787,7 +1787,7 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     );
     assert!(column >= 200.);
     fit.fit(&mut dock, [1280., 720.]);
-    // At 900 px the preferred book and a full plot still need 24 px more.
+    // At 900 px the preferred book must yield to the chart and its controls.
     // The pair is back in a split and the drag must survive the local clamp.
     let DockTopologyNode::Split { items, sizes, .. } = &dock.center else {
         panic!("root")
@@ -1799,7 +1799,7 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     let DockTopologyNode::Split { sizes, .. } = &items[1] else {
         panic!("expanded pair")
     };
-    assert_eq!(sizes[1], Some(374.));
+    assert_eq!(sizes[1], Some(254.));
     assert_eq!(fit.preferred_topology(dock), preferred);
 }
 
@@ -1828,7 +1828,7 @@ fn arbitrage_short_host_and_outer_drag_keep_a_whole_venue() {
         panic!("pair")
     };
     let books = sizes[1].expect("books");
-    assert!(books >= 134. && width - books - 6. >= 520.);
+    assert!(books >= 254. && width - books - 6. >= 640.);
     dock = fit.preferred_topology(dock);
     assert_eq!(dock, original);
 }
@@ -1912,7 +1912,7 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
             app,
         )
     });
-    let extent = [1280., 720.];
+    let extent = [1440., 720.];
     let mut area = None;
     let window = cx.open_window(size(px(extent[0]), px(extent[1])), |window, cx| {
         let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));

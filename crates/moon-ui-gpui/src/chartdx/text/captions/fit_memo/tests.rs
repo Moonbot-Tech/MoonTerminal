@@ -17,6 +17,24 @@ fn input() -> FitInput<'static> {
     }
 }
 
+/// A price must disappear as a unit, including its venue and any cached ellipsis.
+#[test]
+fn live5_venue_price_is_never_cut_off() {
+    let mut memo = FitMemo::default();
+    let mut quote = FitInput {
+        prefix: "EX ",
+        text: "123.456",
+        budget: 69.,
+        ..input()
+    };
+    let width = |s: &str, _: f32| s.len() as f32 * 7.;
+    assert!(!memo.lookup(quote, width)[0].0.is_empty());
+    quote.rule = super::FitRule::Whole;
+    assert_eq!(memo.lookup(quote, width), [(String::new(), 0.)]);
+    quote.budget = 70.;
+    assert_eq!(memo.lookup(quote, width), [("EX 123.456".to_owned(), 70.)]);
+}
+
 /// Count actual width requests, including individual characters during truncation.
 fn measured(memo: &mut FitMemo, input: FitInput<'_>) -> usize {
     let calls = Cell::new(0);

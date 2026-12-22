@@ -197,7 +197,9 @@ pub(super) fn fit_caption(
     item: &Item,
     budget: f32,
 ) -> (String, f32) {
-    let rule = if item.part == FILTER_HEADER_PART && !prefix.is_empty() {
+    let rule = if item.whole {
+        super::fit_memo::FitRule::Whole
+    } else if item.part == FILTER_HEADER_PART && !prefix.is_empty() {
         super::fit_memo::FitRule::FilterHeader
     } else {
         super::fit_memo::FitRule::Caption

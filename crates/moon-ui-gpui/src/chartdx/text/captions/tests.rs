@@ -466,6 +466,7 @@ fn a_module_reserves_one_bar_track_for_the_whole_column() {
         plate: true,
         size: 11.0,
         wraps: false,
+        whole: false,
         lines: 1,
         wrap_ix: usize::MAX,
     };
@@ -688,6 +689,7 @@ fn wrap_item(part: usize, wraps: bool) -> super::model::Item {
         plate: false,
         size: 11.0,
         wraps,
+        whole: false,
         lines: 1,
         wrap_ix: usize::MAX,
     }

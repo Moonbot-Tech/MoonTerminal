@@ -272,9 +272,7 @@ impl RenderState {
                 continue;
             }
             let total = zone_width(zone, &geom, &corner);
-            // How much the elastic band may hold its neighbours to — see [`widths`]. `None` leaves
-            // the zone undivided, which is what a cramped zone and a zone holding two elastic bands
-            // both get: captions that touch beat a caption that vanished.
+            // Reserve prose space only when both neighbours can remain legible.
             let cap = match elastic_band(&bands) {
                 Some(band) => widths::edge_cap(total, self.prose_width(ctx, texts, &band.rows)),
                 None => None,
@@ -288,10 +286,39 @@ impl RenderState {
             };
             // FIGURES first, COLUMNS next, wrapping prose last. A column has a natural width, but
             // that width is the longest skip line — routinely the whole plot — so it is drawn after
-            // the figures and spends only what they left. Stable sort keeps `LabelAlign::ALL`'s
-            // order inside each rank.
+            // the figures and spends only what they left. Prefer the scale at the right
+            // edge to the centred core title when the two would collide.
+            let trading = bands.each_ref().map(|band| {
+                band.rows
+                    .iter()
+                    .flat_map(|row| &row.cells)
+                    .flat_map(|cell| &cell.items)
+                    .any(|item| {
+                        texts[item.pos]
+                            .action
+                            .and_then(LabelAction::market)
+                            .is_some_and(|mark| {
+                                matches!(
+                                    mark.action,
+                                    moon_core::config::ChartAction::CancelBuy
+                                        | moon_core::config::ChartAction::PanicSell
+                                )
+                            })
+                    })
+            });
             let mut order = [0usize, 1, 2];
-            order.sort_by_key(|&n| widths::band_rank(bands[n].elastic, bands[n].hungry));
+            order.sort_by_key(|&n| {
+                let band = &bands[n];
+                (
+                    !trading[n],
+                    widths::band_rank(band.elastic, band.hungry),
+                    match band.align {
+                        LabelAlign::Right => 0,
+                        LabelAlign::Left => 1,
+                        LabelAlign::Center => 2,
+                    },
+                )
+            });
             let mut taken = widths::Taken::default();
             for n in order {
                 if bands[n].is_empty() {
@@ -309,9 +336,9 @@ impl RenderState {
                 } else {
                     0.0
                 };
-                let max_w = (widths::band_max_w(total, cap, elastic, hungry, align, taken)
-                    - anchor_inset)
-                    .max(0.0);
+                let cap = if trading[n] { None } else { cap };
+                let max_w =
+                    (widths::band_max_w(total, cap, elastic, align, taken) - anchor_inset).max(0.0);
                 let column = Column {
                     x,
                     align: fraction,
@@ -355,7 +382,14 @@ impl RenderState {
                     act_draws,
                     hungry_budget,
                 )?;
-                taken.set_extent(align, used_w, used_h);
+                if used_w > 0. {
+                    let offset_y = if downward {
+                        start_y - geom.plot_top
+                    } else {
+                        geom.plot_bottom - start_y
+                    };
+                    taken.set_extent(align, used_w + anchor_inset, used_h + offset_y.max(0.));
+                }
                 // A module lives in exactly one band, so a band writes only its own slots and
                 // cannot overwrite another's.
                 for (module_ix, box_) in module_plates {

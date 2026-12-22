@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) enum FitRule {
     Caption,
+    Whole,
     FilterHeader,
 }
 
@@ -108,6 +109,14 @@ impl FitMemo {
             )
         } else {
             vec![match input.rule {
+                FitRule::Whole => {
+                    let advance = width(&glued);
+                    if advance <= input.budget {
+                        (glued, advance)
+                    } else {
+                        (String::new(), 0.)
+                    }
+                }
                 FitRule::Caption => crate::design::fit_text(&glued, input.budget, width),
                 FitRule::FilterHeader => {
                     super::fit::fit_filter_header(input.prefix, input.text, input.budget, width)

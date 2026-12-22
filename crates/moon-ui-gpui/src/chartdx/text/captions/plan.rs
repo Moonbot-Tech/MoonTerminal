@@ -63,6 +63,7 @@ impl RenderState {
             let text = texts.get(pos)?;
             let row_cfg = cfg.rows.get(text.row)?;
             let style = caption_style(row_cfg, text.part)?;
+            let field = caption_field(row_cfg, text.part);
             Some(Item {
                 pos,
                 row: text.row,
@@ -70,7 +71,8 @@ impl RenderState {
                 style,
                 plate: row_cfg.plate,
                 size: (base * style.size_mult).clamp(6.0, CAPTION_SIZE_MAX),
-                wraps: caption_field(row_cfg, text.part).is_some_and(ChartLabelField::wraps),
+                wraps: field.is_some_and(ChartLabelField::wraps),
+                whole: text.venue.is_some() || field == Some(ChartLabelField::Core),
                 lines: 1,
                 wrap_ix: usize::MAX,
             })

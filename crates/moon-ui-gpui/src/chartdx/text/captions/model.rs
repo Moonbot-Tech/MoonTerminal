@@ -157,6 +157,8 @@ pub(super) struct Item {
     /// Whether this caption is prose and may be WRAPPED rather than cut. See
     /// [`ChartLabelField::wraps`].
     pub(super) wraps: bool,
+    /// A partial venue price or core identity is misleading. Omit it if it cannot fit.
+    pub(super) whole: bool,
     /// How many lines it actually takes at the width it was given, filled by `plan_wraps` before
     /// anything is stacked. Always at least one.
     pub(super) lines: u8,
