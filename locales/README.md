@@ -24,23 +24,25 @@ key space — splitting into files is purely organisational, by UI area:
 | `update.<lang>.yml`          | the header update button: self-update, and the macOS `.dmg`  |
 | `crowd.<lang>.yml`           | crowd stats on empty Main and its toggle                      |
 | `lite.<lang>.yml`            | Control visibility and previews in the window preset picker |
+| `presets.<lang>.yml`         | the window preset picker: built-in names, save, import, notices |
 | `tour.<lang>.yml`            | the newcomer tour: its step popups and the Tour button in the eye popup |
 | `strategies.<lang>.yml`      | the Strategies window (tree, filter, parameters, context menu)|
-| `screener.<lang>.yml`        | the Screener window's coin table                              |
+| `screener.<lang>.yml`        | the Screener window: the coin table and the Levels tab        |
 | `orders.<lang>.yml`          | the right-hand order panel + the orders table in the bottom dock |
 | `dock.<lang>.yml`            | bottom-dock tabs, detaching, log, panel stubs                 |
+| `exchange_books.<lang>.yml`  | the Exchange books panel: columns, states, order placement    |
 | `news.<lang>.yml`            | the News panel and the chart's news marks                     |
-| `settings.<lang>.yml`        | Settings window chrome, tab labels, and the Badges tab        |
-| `interface.<lang>.yml`       | the Interface tab (theme, `theme.toml`)                       |
-| `lines.<lang>.yml`           | Lines tab attributes; line names stay English literals        |
-| `general.<lang>.yml`         | the General tab                                               |
-| `import.<lang>.yml`          | Moonbot settings import on the General tab                    |
+| `settings.<lang>.yml`        | Settings window chrome, page titles, and the Detect badges page |
+| `interface.<lang>.yml`       | the Theme and colors page (theme, UI zoom, `theme.toml`)      |
+| `lines.<lang>.yml`           | the Order lines page: line names and attributes               |
+| `general.<lang>.yml`         | the Main page of the General group                            |
+| `import.<lang>.yml`          | Moonbot settings import: the sidebar button and its preview   |
 | `storage.<lang>.yml`         | the Storage tab: reports, strategies, klines, replay prints   |
-| `connections.<lang>.yml`     | the Connections tab (cores, groups, statuses, columns, tooltips) |
+| `connections.<lang>.yml`     | the Cores page (cores, groups, statuses, columns, tooltips)   |
 | `hotkeys.<lang>.yml`         | the Hotkeys tab                                               |
 | `horizontal_ray.<lang>.yml`  | the Horizontal Ray figure name and its draw hotkey            |
-| `security.<lang>.yml`        | the Security block in General + the password login window     |
-| `telegram_core.<lang>.yml`   | the Telegram tab: the selected core's built-in reader         |
+| `security.<lang>.yml`        | the Security page + the password login window                 |
+| `telegram_core.<lang>.yml`   | the Telegram on the core page: the core's built-in reader     |
 | `telegram.<lang>.yml`        | the Telegram Settings tab, the terminal bot, and Mini App     |
 | `telegram_access.<lang>.yml` | Telegram owner and read-only viewer assignments               |
 | `telegram_report.<lang>.yml` | Telegram report replies, period buttons, and help text        |
@@ -133,7 +135,6 @@ Industry standard / tech metrics we leave as they are in every language:
     ATH · ATL (the all-time high and low on auto-figure lines)
     UTC (the time standard the auto-figure calendar periods are cut in)
     the status-bar metrics line (ticks / book / fps / present / CPU / RAM)
-    line names on the Settings → Lines tab (Buy/Sell/Stop/…); dashed, crosses and knots are translated in `lines.<lang>.yml`
     technical Report columns: ID · TaskID · ExOrderID · Strat · BaseCur · Sell set
     three-letter city codes in the header clock (WAW · NYC · TYO …) — they are like tickers;
     the city NAMES themselves we do translate, they live in `city.<lang>.yml`

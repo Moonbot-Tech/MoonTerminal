@@ -110,9 +110,9 @@ zoom, and split-size metadata. It does not hold opaque panel `Rc` identities; or
 identities remain in the live `DockArea` while the name-only layout changes. Auto's entry tab is
 instead the per-group `auto_workspace_tab_by_group` preference in `layout.toml`. Eligible names are
 `ChartTabs`, `Report`, `Assets`, `CoreStatus`, `Log`, and `Detects`; the lower `Orders` surface and
-Classic-only `News` and `Alerts` (the Figures tab) are ineligible. Missing or stale values,
-including either Classic-only name, fall back to `Report` without rewriting the stored value merely
-because fallback was used. A real user activation, drag activation, or programmatic `ChartTabs`
+Classic-only `News`, `Alerts` (the Figures tab), `Coins`, `BtcMini`, `DetectsStrip` and
+`ExchangeBooks` are ineligible. Missing or stale values, including a Classic-only name,
+fall back to `Report` without rewriting the stored value merely because fallback was used. A real user activation, drag activation, or programmatic `ChartTabs`
 reveal updates the preference. Programmatic mode/topology application keeps its guard active
 through deferred
 Dock-event delivery, preventing its `PanelActivated` and `LayoutChanged` events from becoming
@@ -142,21 +142,22 @@ when no valid preference exists. The first user reorder/split/resize replaces th
 shared topology for every Auto window; Classic topology is neither read nor changed.
 
 On Auto entry, the full Classic named layout remains local Shell runtime state. Each docked
-Classic-only `News` or `Alerts` panel is removed before the shared topology is applied, so neither
-name appears even when a stale valid `auto_dock.json` names it; Shell keeps the exact docked
+Classic-only panel is removed before the shared topology is applied, so it does not
+appear even when a stale valid `auto_dock.json` names it; Shell keeps the exact docked
 identities in `Shell::classic_only_panels`. Returning to Classic supplies those identities while
 applying the saved name-only `DockNamedLayout`, restoring active, zoom, sizes, placement, and local
 view state. Classic panels already detached are temporarily closed without deleting their
-specs/geometry and normally receive Auto-only dock instances, but detached `News` and `Alerts` are
+specs/geometry and normally receive Auto-only dock instances, but detached Classic-only panels are
 excluded so Auto never creates duplicates. Closing a previously detached owned panel first removes
 its exact live handle, then notifies Shell so Auto can restore the tab without a mode change. On
 Classic return, temporary instances are removed and detached windows respawn from their original
 specs after a real timer yield and renewed mode/ownership/shutdown checks.
 
-Auto dock panels have no close buttons; every operational surface except the Classic-only `News`
-and `Alerts` panels remains available for reorder/split/resize. Existing detached chart windows
-remain open, but Auto cannot create new ones. `docks.json` and `detached.json` remain exclusively
-Classic authorities and Auto events never rewrite them.
+Closing an Auto dock panel returns it to its home place (the `ChartTabs` strip, or the lower slot
+for `Orders`) instead of removing it; the docked operational surfaces other than the pinned
+`ChartTabs` can be reordered, split and resized. Existing detached chart windows remain open, but Auto cannot create new ones. `docks.json` and `detached.json` remain the
+Classic layout authorities and Auto events never change the layout they hold; the Orders column
+order set in Auto is saved into `docks.json`.
 
 An existing detached chart may stay on another monitor as context, but every one of its
 trading actions and every go-to-Main re-checks the group's current rail-scope. The old core's

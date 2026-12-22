@@ -433,11 +433,12 @@ IDs, panel payload, active tabs, zoom, or `Rc`s between windows.
 
 Auto entry selection is a third, deliberately narrow authority. `auto_workspace_tab_by_group` in
 `layout.toml` remembers the last activated eligible top surface per group: `ChartTabs`, `Report`,
-`Assets`, `CoreStatus`, `Log`, or `Detects`. `Orders` is the separate lower surface; `News` and
-`Alerts` (the Figures tab) are Classic-only. Missing, unknown, or stale Classic-only values resolve
-to `Report` without rewriting the stored value merely because fallback was needed. Real Auto
-activations, including a programmatic
-`ChartTabs` reveal, update this preference; Classic activity remains in its retained
+`Assets`, `CoreStatus`, `Log`, or `Detects`. `Orders` is the separate lower surface; `News`,
+`Alerts` (the Figures tab), `Coins`, `BtcMini`, `DetectsStrip` and `ExchangeBooks` are Classic-only
+(`AUTO_CLASSIC_ONLY_PANEL_NAMES`). Missing, unknown, or stale Classic-only values resolve to
+`Report` without rewriting the stored value merely because fallback was needed. Real Auto
+activations, including a programmatic `ChartTabs` reveal, update this preference; Classic activity
+remains in its retained
 `DockNamedLayout` and `docks.json`. During mode or shared-topology application, Shell holds its
 suppression guard until a deferred callback runs after queued Dock events, so programmatic
 `PanelActivated` and `LayoutChanged` delivery cannot overwrite either Auto preference or topology.
@@ -452,18 +453,19 @@ preset with the shared topology; the Classic layout never participates in that u
 Auto permits reorder, split, and resize. `ChartTabs` is pinned first, visually separated from the
 operational tabs, and cannot be moved or bypassed by a drop. Ordinary panel detach and chart
 detach remain disabled independently of structural editing; panel close returns the panel to its
-home strip instead of destroying it. Auto contains every operational
-surface except the Classic-only `News` and `Alerts` panels. A Settings → Interface → Panels
-action resets the current workspace mode's panel layout in every open group window: Auto
+home strip instead of destroying it. The first-run Auto layout contains every operational
+surface except the Classic-only panels; an Auto preset may leave some out.
+Settings → Appearance → Theme and colors → "Panel layout"
+resets the current workspace mode's panel layout in every open group window: Auto
 reinstalls the first-run shared topology, Classic rebuilds the default centre from live panel
 instances. It does not touch saved servers, theme values, table column preferences, chart
 persistence, or detached-window geometry. Before applying even a stale topology
-that names either panel, Shell extracts each docked Classic-only panel and retains its exact
-identity in `Shell::classic_only_panels`; neither name can therefore be recreated by shared Auto
-topology. Returning to Classic supplies those retained identities while applying the saved
+that names one, Shell extracts each docked Classic-only panel and retains its exact
+identity in `Shell::classic_only_panels`; shared Auto topology therefore cannot recreate it.
+Returning to Classic supplies those retained identities while applying the saved
 name-only `DockNamedLayout`, restoring selection, zoom, split placement, and local view state.
-Classic detached panel specs and geometry are preserved while Auto is active, but detached `News`
-and `Alerts` are excluded from temporary Auto-only panel construction, so no dock clone appears.
+Classic detached panel specs and geometry are preserved while Auto is active, but detached
+Classic-only panels are excluded from temporary Auto-only panel construction, so no dock clone appears.
 Existing detached chart windows remain open. Auto never writes any of this Classic state to
 `docks.json`.
 
@@ -492,6 +494,24 @@ Full and Compact retain truncating labels, while Icon uses a known exchange logo
 short label and a reduced core-leaf spacing budget. Tooltips preserve complete exchange, core, and
 status meaning at every density. The terminal group remains the authority for selecting its core or
 activating another group window, not a visual grouping key.
+
+### Workspace presets
+
+A preset is a versioned JSON file of named sections: workspace mode, dock layout, chart tabs and
+chart view, table columns, visible controls (`lite`) and Detects. `moon-core/src/config/presets/`
+owns the schema, validation and export allowlist of each section (`CODECS`);
+`moon-ui-gpui/src/shell/presets/sections/` captures and applies them to a live window, in the order
+of `presets::GLUES`. The built-in files in `assets/presets/` are embedded in the binary; the user's
+own are `cfg/presets/<uuid>.json`. `cfg/presets.json` holds the selections and the remembered edits;
+when it cannot be read, presets stay read-only and the file is not overwritten.
+
+Each group window selects its own MANUAL (Classic) preset, while one AUTO selection serves all Auto
+windows, like the topology it carries. A switch saves the leaving view's edits under its preset and
+restores the target's remembered edits over its definition. It is refused while an order is being
+dragged or edited in that window or, for an AUTO switch, in any open Auto window; an order editor
+that belongs to no group blocks every switch.
+A new profile starts on `builtin.style_moonbot` and `builtin.full_auto`; the
+layout of a profile that predates presets is captured once as its "My workspace" presets.
 
 ### The venue directory
 
@@ -1661,8 +1681,9 @@ returns `None` before a channel, thread, path, listener, or helper process.**
 
 ### Telegram on the core
 
-Settings → Telegram tab, the second section under the terminal bot, heading "Telegram on the core",
-with a core picker. The section above is the terminal's own bot (`moon-core/src/telegram/**`, pairing,
+Settings → Telegram → "Telegram on the core", a page of its own with a core picker. The "Bot and
+chats" page of the same group is the bot that the terminal or its station runs
+(`moon-core/src/telegram/**`, pairing,
 pushes, Mini App): a different entity, not this reader.
 
 Inbound: `SettingsEvent::TelegramUpdated` → `feed/live/convert/news_trace.rs::telegram_from_proto` →
@@ -2021,8 +2042,9 @@ child" live in `tests/theme_contract/`, not inside the runtime scenario.
 
 ### UI scale
 
-One user scale (`ui_scale`, Settings → General → "UI zoom", 50–200 %) is installed as the window's
-content zoom: `startup::moon_theme_config_for_presentation` puts it into `MoonScale::zoom`, and each
+One user scale (`ui_scale`, Settings → Appearance → Theme and colors → "UI zoom", 50–200 %) is
+installed as the window's content zoom: `startup::moon_theme_config_for_presentation`
+puts it into `MoonScale::zoom`, and each
 window's `MoonRoot` applies it through `Window::set_content_zoom`. The zoom folds into the window's
 `scale_factor`, so every pixel scales — text, geometry, images, hit areas, persisted dock sizes —
 without the components taking part. MoonUI's tokens stay at the design's own scale:
