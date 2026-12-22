@@ -541,7 +541,7 @@ fn p3_fix_shared_personal_selection_is_listed() {
         .entry("GROUP_B".into())
         .or_default()
         .insert(id.clone(), Default::default());
-    let list = presets::rows(&state, "GROUP_A", PresetMode::Auto, [520., 340.], &[]);
+    let list = presets::rows(state, "GROUP_A", PresetMode::Auto, [520., 340.], &[]);
     assert_eq!(list.iter().find(|r| r.active).expect("selection").id, id);
 }
 

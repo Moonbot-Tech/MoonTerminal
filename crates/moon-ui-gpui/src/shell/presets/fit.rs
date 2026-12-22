@@ -28,6 +28,22 @@ fn flexible_width(node: &Live) -> f32 {
     }
 }
 
+/// Height reserved for a chart paired with a book, including the dock header,
+/// narrow switch, venue identity, scrollbar and three price rows.
+const BOOK_HEIGHT: f32 = 156.;
+
+/// The first slot may be a short strip when every pane has an explicit basis.
+fn vertical_reserve(item: &Live, basis: Option<f32>) -> f32 {
+    let names = slot_names(item);
+    if names.iter().any(|name| name == "ExchangeBooks") {
+        BOOK_HEIGHT
+    } else if names.iter().any(|name| name == "ChartTabs") {
+        MIN_SLOT_PX
+    } else {
+        basis.unwrap_or(MIN_SLOT_PX).min(MIN_SLOT_PX)
+    }
+}
+
 /// Split orientation and the panels within that slot.
 type Slot = (bool, Vec<String>);
 
@@ -268,13 +284,13 @@ impl DockFit {
                     .filter(|(_, s)| s.is_none())
                     .map(|(item, _)| flexible_width(item))
                     .fold(0., f32::max)
-            } else if items.iter().zip(sizes.iter()).any(|(item, size)| {
-                size.is_none() && slot_names(item).iter().any(|name| name == "ExchangeBooks")
-            }) {
-                // Dock header, narrow switch, venue identity, scrollbar and three rows.
-                156.
             } else {
-                MIN_SLOT_PX
+                items
+                    .iter()
+                    .zip(sizes.iter())
+                    .filter(|(_, s)| s.is_none())
+                    .map(|(item, _)| vertical_reserve(item, first))
+                    .fold(0., f32::max)
             };
             // At maximum zoom even the normal minima cannot coexist. Let the outer
             // column yield first, then protect one fully actionable venue beside the chart.
@@ -294,10 +310,42 @@ impl DockFit {
                 available * 0.18
             };
             let budget = (available - reserve * flexible as f32).max(floor);
-            if fixed > budget {
-                for (item, size) in items.iter().zip(sizes.iter_mut()) {
-                    if let Some(px) = size {
-                        let fitted = budget * (*px / fixed);
+            // A fully sized vertical split can also put the chart in a fixed
+            // middle slot. Scale only the space above its usable minimum.
+            let protected =
+                items
+                    .iter()
+                    .zip(sizes.iter())
+                    .enumerate()
+                    .find_map(|(i, (item, size))| {
+                        if *horizontal
+                            || size.is_none()
+                            || !slot_names(item).iter().any(|name| name == "ChartTabs")
+                        {
+                            return None;
+                        }
+                        Some((i, vertical_reserve(item, None).min(budget)))
+                    });
+            let minimum = |index| {
+                protected
+                    .filter(|(i, _)| *i == index)
+                    .map_or(0., |(_, min)| min)
+            };
+            let extra = sizes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| s.map(|px| (px - minimum(i)).max(0.)))
+                .sum::<f32>();
+            let room = budget - protected.map_or(0., |(_, min)| min);
+            for (i, (item, size)) in items.iter().zip(sizes.iter_mut()).enumerate() {
+                if let Some(px) = size {
+                    let min = minimum(i);
+                    let fitted = if extra > room {
+                        min + room * ((*px - min).max(0.) / extra)
+                    } else {
+                        (*px).max(min)
+                    };
+                    if fitted != *px {
                         self.sizes
                             .insert((*horizontal, slot_names(item)), (*px, fitted));
                         *px = fitted;

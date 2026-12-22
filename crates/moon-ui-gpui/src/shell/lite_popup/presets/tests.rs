@@ -15,7 +15,7 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = BUILTIN_FULL.into();
     let ids = |mode| {
-        rows(&state, "GROUP_A", mode, [1280., 720.], &[])
+        rows(state.clone(), "GROUP_A", mode, [1280., 720.], &[])
             .into_iter()
             .map(|row| row.id.0)
             .collect::<Vec<_>>()
@@ -36,7 +36,7 @@ fn picker_orders_builtins_before_the_personal_snapshot() {
                 .expect("valid name"),
         );
     }
-    let list = rows(&state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
+    let list = rows(state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
     assert_eq!(list[0].id.0, BUILTIN_FULL_AUTO);
     assert_eq!(list[1].name, "alpha");
     assert_eq!(list[2].id.0, MINE_AUTO);
@@ -54,7 +54,7 @@ fn first_run_auto_picker_uses_the_profile_provenance() {
     let _locale = crate::test_locale::force("en");
     for age in [ProfileAge::FirstRun, ProfileAge::Established] {
         let state = init_state(None, age, &["GROUP_A".into()], |_, _| Sections::new());
-        let list = rows(&state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
+        let list = rows(state, "GROUP_A", PresetMode::Auto, [1280., 720.], &[]);
         let ids = list.iter().map(|row| row.id.0.as_str()).collect::<Vec<_>>();
         if age == ProfileAge::FirstRun {
             assert_eq!(ids, [BUILTIN_FULL_AUTO]);
@@ -301,7 +301,13 @@ fn narrow_arbitrage_capture_preserves_preferred_sizes(cx: &mut gpui::TestAppCont
         Sections::from([("manual_dock".into(), captured)]),
     );
     for width in [520., 1280.] {
-        let list = rows(&state, "GROUP_A", PresetMode::Manual, [width, 720.], &[]);
+        let list = rows(
+            state.clone(),
+            "GROUP_A",
+            PresetMode::Manual,
+            [width, 720.],
+            &[],
+        );
         assert!(!list.iter().find(|row| row.active).expect("active").edited);
     }
 }
@@ -337,6 +343,25 @@ fn short_arbitrage_capture_preserves_orders_fraction(cx: &mut gpui::TestAppConte
         chart_slots(&sections)[2][1].as_f64().expect("fraction") as f32,
         0.2
     );
+    let is_edited = |state: &PresetState, height| {
+        rows(
+            state.clone(),
+            "GROUP_A",
+            PresetMode::Manual,
+            [1280., height],
+            &[],
+        )
+        .into_iter()
+        .find(|row| row.active)
+        .expect("active")
+        .edited
+    };
+    state.remember("GROUP_A", &id, sections);
+    for height in [240., 500., 720.] {
+        assert!(!is_edited(&state, height), "height {height}");
+    }
+    state.remember("GROUP_A", &id, edited);
+    assert!(is_edited(&state, 500.));
 }
 
 /// Capture against the selected definition, including a previously saved user copy.
@@ -368,11 +393,17 @@ fn arbitrage_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     state.group_mut("GROUP_A").active_manual = id.clone();
     let mut edited = |dock: &moon_ui::DockAreaState| {
         state.remember("GROUP_A", &id, capture_dock(dock, &state));
-        rows(&state, "GROUP_A", PresetMode::Manual, [1280., 720.], &[])
-            .into_iter()
-            .find(|row| row.active)
-            .expect("active preset")
-            .edited
+        rows(
+            state.clone(),
+            "GROUP_A",
+            PresetMode::Manual,
+            [1280., 720.],
+            &[],
+        )
+        .into_iter()
+        .find(|row| row.active)
+        .expect("active preset")
+        .edited
     };
     assert!(!edited(&dump));
     let mut resized = dump.clone();
@@ -470,10 +501,16 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     state.users.push(legacy);
     state.group_mut("GROUP_A").active_manual = id.clone();
     state.remember("GROUP_A", &id, capture_dock(&dump, &state));
-    let row = rows(&state, "GROUP_A", PresetMode::Manual, [1280., 720.], &[])
-        .into_iter()
-        .find(|row| row.active)
-        .expect("user preset");
+    let row = rows(
+        state.clone(),
+        "GROUP_A",
+        PresetMode::Manual,
+        [1280., 720.],
+        &[],
+    )
+    .into_iter()
+    .find(|row| row.active)
+    .expect("user preset");
     assert!(!row.edited);
 
     // A retained ladder on a custom chart must yield to Arbitrage's explicit Depth choice.
@@ -593,7 +630,7 @@ fn picker_regression_live_edits_replace_cached_rows() {
     sizes.cfg.set_size_buttons(5);
     let mut sells = initial.clone();
     sells.cfg.set_sell_buttons(1);
-    let capture = |state: &PresetState| rows(state, group, key.mode, [800., 600.], &[]);
+    let capture = |state: &PresetState| rows(state.clone(), group, key.mode, [800., 600.], &[]);
     let mut picker = Picker {
         cached: Some((key, capture(&state))),
         ..Default::default()
