@@ -162,6 +162,14 @@ fn collapsed_column_keeps_outer_dimension() {
         assert_eq!(copy.panel_names(), [survivor]);
         assert_eq!(json!(copy.center)["fixed_px"], 340.0);
     }
+    let mut tabbed = json!(dock);
+    tabbed["center"]["children"][0][0] = json!({
+        "kind":"tabs","panels":["Orders","Report"],"active":"Orders"
+    });
+    let mut tabbed: PresetTopology = serde_json::from_value(tabbed).expect("tabbed column");
+    tabbed.retain_panels(|name| name != "BtcMini");
+    assert_eq!(json!(tabbed.center)["fixed_px"], 340.0);
+    assert_eq!(tabbed.panel_names(), ["Orders", "Report"]);
     dock.retain_panels(|_| false);
     assert_eq!(dock.center, PresetNode::Empty);
 }
