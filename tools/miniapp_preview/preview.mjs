@@ -4465,10 +4465,16 @@ async function listCores(p, t) {
 async function listDetects(p, t) {
     const issues = [];
     let status = 404;
-    await p.route("**/api/detects", route => {
+    let release;
+    const afterExpiry = new Promise(resolve => { release = resolve; });
+    await p.route("**/api/detects", async route => {
+        if (status === "late") {
+            await afterExpiry;
+            return route.fulfill({ status: 500, json: {} });
+        }
         if (status !== 200) return route.fulfill({ status, json: {} });
         const now = Date.now();
-        const card = { ...fixture("detects").detects[0], ttl_ms: 2500, time_ms: now };
+        const card = { ...fixture("detects").detects[0], ttl_ms: 60000, time_ms: now };
         return route.fulfill({ json: { detects: [card], now_ms: now } });
     });
     await nav(p, "detects");
@@ -4486,9 +4492,13 @@ async function listDetects(p, t) {
     status = 200;
     await p.click(".error .retry");
     await p.waitForSelector(".detect-card");
-    status = 500;
-    await p.waitForSelector(".stale-bar");
+    const late = await p.evaluate(() => document.documentElement.dataset.scheme === "dark");
+    status = late ? "late" : 500;
+    if (!late) await p.waitForSelector(".stale-bar");
+    await p.clock.fastForward(61000);
     await p.waitForSelector(".detect-empty");
+    release();
+    await p.waitForSelector(".stale-bar");
     await shellShot(p, "detects-expired");
     if (!await p.isVisible(".detect-empty h3") || !await p.isVisible(".detect-empty p") ||
         !(await p.textContent(".detect-empty")).includes(t.mini_detect_expired)) issues.push("expired feed guidance");
@@ -4631,7 +4641,7 @@ async function detectEnvelope(p, t) {
 const SCREENS = [
     { name: "list-envelope", run: detectEnvelope },
     { name: "list-orders", run: listOrders },
-    { name: "list-detects", run: listDetects },
+    { name: "list-detects", run: listDetects, clock: true },
     { name: "list-cores", run: listCores },
     { name: "list-empty", run: listEmpty },
     { name: "phone-minimum", api: () => ({ ...receiptApi(), "/api/chart/order": () => ({ status: 504, body: {} }),
