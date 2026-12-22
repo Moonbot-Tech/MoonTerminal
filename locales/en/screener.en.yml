@@ -142,6 +142,9 @@ screener.open.pair: "Its futures and spot on the same exchange"
 screener.open.all: "The coin on all connected exchanges"
 screener.open.ticked: "The coin on the ticked exchanges"
 screener.open.no_exchanges: "No exchange connected yet"
+screener.open.by_double: "The name opens a coin with a double click"
+screener.open.by_double_tip: "The “%{tab}” tab. One click on a name then only chooses the coin, like a click on its row. With neither the preview nor the news on screen, one click still opens it"
+screener.open.by_double_hint: "Double-click opens the chart"
 
 # The popup of the least 24-hour volumes, on both tabs. The lock makes one number everybody's; `%{vol}` is
 # the number closing it gives to all.

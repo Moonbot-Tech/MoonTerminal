@@ -16,6 +16,7 @@ use moon_core::util::fmt::{self, DeltaSign};
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
 use crate::design;
 use crate::display_text::{flatten_lines, plural_key};
+use crate::panels::common::text_tooltip_with_detail;
 use crate::panels::num;
 
 use super::grouped::{LevSummary, Mode, aggregate};
@@ -665,6 +666,9 @@ pub(crate) struct RowStyle {
     /// Edge of the bell after the name of a coin with an alert and the gap before it, in theme pixels.
     pub(super) bell_px: Pixels,
     pub(super) bell_gap: Pixels,
+    /// What the tooltip of a coin's name says when it takes a double click to open the coin; `None` when
+    /// one click does.
+    pub(super) double_click_hint: Option<SharedString>,
     /// Base font size passed to MoonDataCell to render the exchange caption.
     pub(super) exchange_font_base: f32,
     /// Rendered ellipsis width at the exchange caption's font size.
@@ -687,6 +691,7 @@ impl RowStyle {
             logo_gap: design::ui_px(cx, EXCHANGE_LOGO.1),
             bell_px: design::ui_px(cx, ALERT_BELL.0),
             bell_gap: design::ui_px(cx, ALERT_BELL.1),
+            double_click_hint: None,
             exchange_font_base,
             exchange_ellipsis,
             kinds: short_kind_captions(),
@@ -936,7 +941,7 @@ fn market_row(
             }
             "market" => match screener {
                 Some((row, prepared, view, p, belled)) => {
-                    market_cell(row, prepared, view, p, belled.then_some(style))
+                    market_cell(row, prepared, view, p, style, belled)
                 }
                 None => MoonDataCell::text(r.market.clone()),
             },
@@ -1150,17 +1155,20 @@ fn open_screener_coin_menu(
     crate::controls::open_coin_menu(ctx, backend, pos, window, app);
 }
 
-/// Open the preferred member's chart on click and the group's menu on right click.
+/// Open the preferred member's chart on a click on the name and the group's menu on a right click
+/// anywhere in the cell. The room right of the name is the row's, and so is every click on a name that
+/// opens with a double one: the row chooses with one click and opens with two already.
 ///
 /// Args:
-///     bell: The geometry of the bell, when an alert stands on the coin. It is a part of the name: a
-///         press on it is a press on the name, and a name too long gives way to it.
+///     belled: Whether an alert stands on the coin. The bell is a part of the name: a press on it is a
+///         press on the name, and a name too long gives way to it.
 fn market_cell(
     row: &SelectedRow,
     prepared: &Arc<Prepared>,
     view: &WeakEntity<ScreenerView>,
     p: MoonPalette,
-    bell: Option<&RowStyle>,
+    style: &RowStyle,
+    belled: bool,
 ) -> MoonDataCell {
     let lead = &prepared.entries[row.lead].row;
     let id = SharedString::from(format!("scr-mkt-{}-{}", lead.core, lead.market));
@@ -1171,34 +1179,47 @@ fn market_cell(
     let row_menu = row.clone();
     let prepared_menu = prepared.clone();
     let view_menu = view.clone();
+    let name = div()
+        .id(id)
+        .debug_selector({
+            let label = label.clone();
+            move || format!("screener-name:{label}")
+        })
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .text_color(rgb(MoonTone::Accent.color(p)))
+        .child(div().min_w_0().truncate().child(label.clone()))
+        .when(belled, |name| {
+            name.child(
+                svg()
+                    .debug_selector(|| "screener-alert-bell".into())
+                    .path("icons/bell.svg")
+                    .flex_none()
+                    .size(style.bell_px)
+                    .ml(style.bell_gap)
+                    .text_color(moon(p.yellow)),
+            )
+        });
+    let name = match style.double_click_hint.clone() {
+        // The table's tooltip of a name cut short stands under this one, so the name is in both.
+        Some(hint) => name.tooltip(text_tooltip_with_detail(label.clone(), hint)),
+        None => name.on_click(move |_, _window, app| {
+            let chart = &row.chart_entry(&prepared.entries).row;
+            let _ = view.update(app, |this, cx| {
+                this.open_coin(chart.core, chart.market.clone(), cx);
+            });
+        }),
+    };
     MoonDataCell::element(
         div()
-            .id(id)
             .min_w_0()
             .w_full()
             .h_full()
             .flex()
-            .items_center()
-            .cursor_pointer()
-            .text_color(rgb(MoonTone::Accent.color(p)))
-            .child(div().min_w_0().truncate().child(label.clone()))
-            .when_some(bell, |cell, style| {
-                cell.child(
-                    svg()
-                        .debug_selector(|| "screener-alert-bell".into())
-                        .path("icons/bell.svg")
-                        .flex_none()
-                        .size(style.bell_px)
-                        .ml(style.bell_gap)
-                        .text_color(moon(p.yellow)),
-                )
-            })
-            .on_click(move |_, _window, app| {
-                let chart = &row.chart_entry(&prepared.entries).row;
-                let _ = view.update(app, |this, cx| {
-                    this.open_coin(chart.core, chart.market.clone(), cx);
-                });
-            })
+            .child(name)
             .on_mouse_down(
                 MouseButton::Right,
                 move |event: &MouseDownEvent, window, app| {
@@ -1212,7 +1233,10 @@ fn market_cell(
     .weight(500.0)
     .overflow_tooltip_with_inset(
         label,
-        bell.map_or(px(0.0), |style| style.bell_px + style.bell_gap),
+        match belled {
+            true => style.bell_px + style.bell_gap,
+            false => px(0.0),
+        },
         px(0.0),
     )
 }

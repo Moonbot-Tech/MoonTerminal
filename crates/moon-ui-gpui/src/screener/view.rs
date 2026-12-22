@@ -938,7 +938,7 @@ impl ScreenerView {
     /// the chosen coin.
     ///
     /// The one path both opening gestures of this table take — the coin-name click and the row
-    /// double-click — so the mark cannot be set by one and forgotten by the other. The list is not
+    /// double-click, a name set to wait for two clicks included — so the mark cannot be set by one and forgotten by the other. The list is not
     /// scrolled: the user stays in the Screener where he was.
     ///
     /// Args:
@@ -985,7 +985,11 @@ impl ScreenerView {
         let columns = window_columns(&visible, &self.table_state, cx);
         // Captions and logo geometry are the same for every row of this build, so they are
         // resolved once here rather than per visible row per frame.
-        let row_style = Rc::new(RowStyle::new(cx, self.exchange_logos_ready));
+        let mut row_style = RowStyle::new(cx, self.exchange_logos_ready);
+        row_style.double_click_hint = self
+            .name_waits(cx)
+            .then(|| t!("screener.open.by_double_hint").to_string().into());
+        let row_style = Rc::new(row_style);
 
         data_table_host(
             "screener-table-host",
@@ -1373,9 +1377,11 @@ impl super::tabs::ScreenerPage for ScreenerView {
         self.sync_preview(cx);
     }
 
-    /// "Remember selection" may just have been switched on: keep the bar as it stands.
+    /// "Remember selection" may just have been switched on: keep the bar as it stands. The rows are
+    /// drawn with the click their names take.
     fn settings_changed(&mut self, cx: &mut Context<Self>) {
         self.remember(cx);
+        cx.notify();
     }
 
     fn close_popup(&mut self, cx: &mut Context<Self>) {

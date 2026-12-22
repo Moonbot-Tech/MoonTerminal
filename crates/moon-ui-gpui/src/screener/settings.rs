@@ -18,7 +18,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::level::blinks;
-use super::open::OpenMode;
+use super::open::{OpenMode, name_by_double, set_name_by_double};
 use super::tabs::ScreenerTab;
 use super::view::{remembers, set_remembers};
 use super::window::ScreenerWindow;
@@ -209,7 +209,8 @@ impl ScreenerWindow {
             ))
     }
 
-    /// What a click on a coin opens, and the exchange list one of the answers needs.
+    /// What a click on a coin opens, the exchange list one of the answers needs, and which click on a
+    /// name of the coin table it takes.
     fn open_section(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         let picked = OpenMode::saved(&self.backend.read(cx).layout);
         popup_group(
@@ -237,6 +238,20 @@ impl ScreenerWindow {
         .when(picked == OpenMode::Ticked, |group| {
             group.child(self.exchange_list(p, cx))
         })
+        .child(
+            self.tick(
+                ("name", "screener-name-by-double"),
+                t!("screener.open.by_double").to_string(),
+                t!(
+                    "screener.open.by_double_tip",
+                    tab = ScreenerTab::Coin.caption()
+                )
+                .to_string(),
+                name_by_double(&self.backend.read(cx).layout),
+                set_name_by_double,
+                cx,
+            ),
+        )
     }
 
     /// A tick per connected exchange, under the answer that reads them.
