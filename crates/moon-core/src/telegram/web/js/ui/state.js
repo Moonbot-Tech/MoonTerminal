@@ -2,7 +2,7 @@
 //
 // Owns: what «Retry» runs (setRetry).
 // Exports: skeleton, showLoading, showError, showStale, clearStale, emptyState,
-//   setRetry.
+//   emptyList, setRetry.
 // Must not: decide when a state shows: the shell does.
 
 import { clear, el, svgEl } from "../core/dom.js";
@@ -104,6 +104,15 @@ export function showError(host, res, auto, restart) {
     box.appendChild(el("p", "", tr(note)));
     if (auto) box.appendChild(el("p", "auto-note", tr("mini_error_auto_note")));
     if (res.retry) box.appendChild(button("retry", tr("mini_retry"), restart || retryAction));
+}
+
+/** A self-refreshing list explains what will populate it without a second Retry. */
+export function emptyList(icon, title, note) {
+    var box = el("div", "empty list-empty");
+    box.appendChild(chartIcon(icon));
+    box.appendChild(el("h3", "", tr(title)));
+    if (note) box.appendChild(el("p", "", tr(note)));
+    return box;
 }
 
 // An optional action ({label, run}) gives the empty pane a way forward.

@@ -46,7 +46,7 @@
     min-height: calc(var(--tg-viewport-stable-height, 100vh) - var(--inset-top) - var(--inset-bottom));
 }
 
-.error svg {
+.error svg, .list-empty svg {
     width: calc(40 * var(--px));
     height: calc(40 * var(--px));
     fill: none;
@@ -57,14 +57,15 @@
     margin-bottom: var(--sp-1);
 }
 
-.error h3 {
+.error h3, .list-empty h3 {
     margin: 0;
     font-size: var(--fs-lead);
     font-weight: 600;
     color: var(--shell-text);
 }
 
-.error p {
+.list-empty h3 { margin-bottom: var(--sp-1-5); }
+.error p, .list-empty p {
     margin: 0;
     font-size: var(--fs-caption);
     line-height: 1.4;
