@@ -199,6 +199,12 @@
 .shell-more .chart-shortcut, .shell-more #app-fullscreen {
     min-height: var(--shell-more-row);
 }
+.shell-more .chart-shortcut small {
+    display: block;
+    color: var(--shell-muted);
+    font-size: var(--fs-small);
+    overflow-wrap: anywhere;
+}
 .shell-more .chart-shortcut svg { color: var(--shell-muted); }
 .shell-more #app-fullscreen svg { color: var(--shell-link); }
 .shell-more .chart-updated {

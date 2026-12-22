@@ -229,16 +229,17 @@ function loadTab(name, token, silent) {
             return;
         }
         if (!res.ok || !res.data) {
-            readState(false, res);
             // A host older than the tab's route (Detects) answers 404 on its first read: one
             // calm note, no poll storm. Selecting the tab again asks once more. A 404 after
             // good reads is a passing fault and takes the stale path below.
             if (spec.missing && res.status === 404 && !hasData[name]) {
+                readState(false);
                 forgetRead(name);
                 syncStale(name, null);
                 spec.missing();
                 return;
             }
+            readState(false, res);
             // A failed background read keeps the last good data on screen.
             if (silent && hasData[name] && res.status !== 401 && res.status !== 403) {
                 syncStale(name, res);
@@ -387,10 +388,11 @@ function fitNavLabels() {
 export function bindChrome(settingsNavigate) {
     more.textContent = tr("mini_chart_more");
     more.addEventListener("click", function () {
+        var detects = current === "detects";
         openMore(function () {
             selectTab("settings");
-            settingsNavigate(null, true);
-        });
+            settingsNavigate(detects ? (holdsReads(tabSpecs.settings) ? "notifications" : "detects") : null, true);
+        }, null, detects ? tr("mini_tab_detects") + " · " + tr("mini_settings_detects_atc") : "");
     });
     var nodes = nav.querySelectorAll("button[data-tab]");
     var i;

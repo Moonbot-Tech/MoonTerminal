@@ -4413,7 +4413,52 @@ async function listCores(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Separate a missing route, unreadable reply, expired snapshot and filter shortcut. */
+async function listDetects(p, t) {
+    const issues = [];
+    let status = 404;
+    await p.route("**/api/detects", route => {
+        if (status !== 200) return route.fulfill({ status, json: {} });
+        const now = Date.now();
+        const card = { ...fixture("detects").detects[0], ttl_ms: 2500, time_ms: now };
+        return route.fulfill({ json: { detects: [card], now_ms: now } });
+    });
+    await nav(p, "detects");
+    await p.waitForSelector("section[data-tab=detects] .empty");
+    await shellShot(p, "detects-missing");
+    if (!await p.isVisible("#app-updated.none") || !await p.isVisible(".empty h3") || await p.isVisible(".retry") ||
+        !(await p.textContent("section[data-tab=detects]")).includes(t.mini_detects_missing)) issues.push("legacy host clock or instructions");
+    status = 500;
+    await nav(p, "cores");
+    await nav(p, "detects");
+    await p.waitForSelector(".error .retry");
+    await shellShot(p, "detects-unreadable");
+    if (await p.textContent(".error h3") !== t.mini_error_unreadable ||
+        await p.textContent(".error p") !== t.mini_error_unreadable_note || await p.$(".auto-note")) issues.push("500 title or retry");
+    status = 200;
+    await p.click(".error .retry");
+    await p.waitForSelector(".detect-card");
+    status = 500;
+    await p.waitForSelector(".stale-bar");
+    await p.waitForSelector(".detect-empty");
+    await shellShot(p, "detects-expired");
+    if (!await p.isVisible(".detect-empty h3") || !await p.isVisible(".detect-empty p") ||
+        !(await p.textContent(".detect-empty")).includes(t.mini_detect_expired)) issues.push("expired feed guidance");
+    await p.click("#app-more");
+    const link = p.locator('[data-shortcut="settings"]');
+    await settle(p);
+    await shellShot(p, "detects-more");
+    await screenContrast(p, ['[data-shortcut="settings"] small']);
+    if (!(await link.textContent()).includes(t.mini_settings_detects_atc)) issues.push("filter subtitle");
+    await link.click();
+    await settle(p);
+    await shellShot(p, "detects-filter");
+    if (!await p.isVisible("[data-settings-detects]")) issues.push("filter destination");
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-detects", run: listDetects },
     { name: "list-cores", run: listCores },
     { name: "list-empty", run: listEmpty },
     { name: "phone-minimum", api: () => ({ ...receiptApi(), "/api/chart/order": () => ({ status: 504, body: {} }),
