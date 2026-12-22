@@ -61,6 +61,11 @@ screener.copy_coins_on_screen: "Копіювати монети на екран�
 screener.copy_coins_through_row: "Копіювати монети до цього рядка"
 screener.coins_copied: "Скопійовано монет: %{n}"
 screener.d72h_compact_tip: "Дані з Compact-ядра: воно зберігає близько 25 год свічок, тому тут рух приблизно за 25 год, а не за 72"
+screener.move.up: "ціна зросла"
+screener.move.down: "ціна впала"
+screener.move.up_and_back: "ціна сходила вгору й повернулася"
+screener.move.down_and_back: "ціна сходила вниз і повернулася"
+screener.move.flat: "ціна майже не зрушила"
 # The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
 screener.tab.coin: "Монети"
 screener.tab.level: "Рівні"

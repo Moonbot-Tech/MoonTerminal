@@ -1,7 +1,5 @@
 //! Synthetic Screener rows for the minimum-width rendering test.
 
-use gpui::prelude::FluentBuilder as _;
-
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
@@ -18,15 +16,13 @@ use moon_ui::{MoonDataTable, MoonDataTableState, MoonPalette, MoonTheme};
 
 use crate::screener::{
     prepared::{Prepared, SelectedRow},
-    table::{
-        COLS, ColDef, Entry, EntryVenue, RowStyle, exchange_caption_metrics, screener_row,
-        short_kind_captions, short_listed_captions, table_column,
-    },
+    table::{COLS, ColDef, Entry, EntryVenue, RowStyle, screener_row, window_columns},
     view::{CoinQuery, min_window_size},
 };
 
-pub(super) const LONG_COIN: &str = "XALPHAEXCEPTIONALLYLONGSYMBOL";
+pub(in crate::screener::table) const LONG_COIN: &str = "XALPHAEXCEPTIONALLYLONGSYMBOL";
 pub(super) const LONG_CORE: &str = "CORE_XALPHA_LONG_LABEL_33";
+/// The width MoonUI stops a drag of a divider at.
 pub(super) const MIN_DRAG_WIDTH: f32 = 40.0;
 pub(super) const LONG_VENUE: &str = "XALPHA International Quarterly Futures Exchange";
 
@@ -78,7 +74,7 @@ struct LayoutTable {
     rows: Rc<Vec<SelectedRow>>,
     cols: Rc<Vec<&'static ColDef>>,
     style: Rc<RowStyle>,
-    widths: Option<gpui::Entity<MoonDataTableState>>,
+    state: gpui::Entity<MoonDataTableState>,
 }
 
 impl Render for LayoutTable {
@@ -90,13 +86,15 @@ impl Render for LayoutTable {
         let cols = self.cols.clone();
         let style = self.style.clone();
         let view = WeakEntity::new_invalid();
-        let columns = self.cols.iter().map(|&def| table_column(def, def.1.into()));
+        let columns = window_columns(&cols, &self.state, cx);
         div().size_full().child(
             MoonDataTable::new("screener-layout", rows.len(), move |ix, _, _| {
-                screener_row(&rows[ix], &prepared, &view, palette, &cols, &style)
+                // An alert stands on the coin with the long name.
+                let belled = prepared.entries[rows[ix].lead].row.coin == LONG_COIN;
+                screener_row(&rows[ix], &prepared, &view, palette, &cols, &style, belled)
             })
             .columns(columns)
-            .when_some(self.widths.as_ref(), |table, state| table.state(state))
+            .state(&self.state)
             .style(crate::design::table_style(palette)),
         )
     }
@@ -107,11 +105,12 @@ pub(super) fn min_size(cx: &mut TestAppContext) -> gpui::Size<Pixels> {
     cx.update(|cx| min_window_size(cx))
 }
 
-/// Open the smallest supported Screener window, optionally with the narrowest Exchange resize.
-pub(super) fn open(
+/// Open the smallest supported Screener window, optionally with a column at a width the trader set,
+/// which leaves one row in it.
+pub(in crate::screener::table) fn open(
     cx: &mut TestAppContext,
     keys: &[&str],
-    narrow_exchange: bool,
+    resized: Option<(&'static str, f32)>,
 ) -> VisualTestContext {
     cx.update(|cx| {
         MoonTheme::install_config(
@@ -124,40 +123,39 @@ pub(super) fn open(
     let prepared = Arc::new(Prepared::new((0..34).map(entry).collect(), "market", false));
     let ranks: Vec<_> = (0..34).map(Some).collect();
     let mut selection = prepared.select(&ranks, &CoinQuery::new(""), 0.0, "market", false, true);
-    if narrow_exchange {
+    if resized.is_some() {
         selection.rows.truncate(1);
     }
-    let [both, spot_only, futures_only] = short_listed_captions();
-    let (exchange_font_base, exchange_ellipsis) = cx.update(|cx| exchange_caption_metrics(cx));
+    let style = Rc::new(cx.update(|cx| RowStyle::new(cx, true)));
     let window_size = min_size(cx);
     let window = cx.open_window(window_size, move |_, cx| LayoutTable {
-        widths: narrow_exchange.then(|| {
-            cx.new(|_| {
-                let mut state = MoonDataTableState::default();
-                state.set_column_width("exchange", MIN_DRAG_WIDTH);
-                state
-            })
+        state: cx.new(|_| {
+            let mut state = MoonDataTableState::default();
+            if let Some((key, width)) = resized {
+                state.set_column_width(key, width);
+            }
+            state
         }),
         prepared,
         rows: Rc::new(selection.rows),
         cols,
-        style: Rc::new(RowStyle {
-            logos_ready: true,
-            logo_px: px(13.0),
-            logo_gap: px(5.0),
-            exchange_font_base,
-            exchange_ellipsis,
-            kinds: short_kind_captions(),
-            both,
-            spot_only,
-            futures_only,
-        }),
+        style,
     });
     VisualTestContext::from_window(window.into(), cx)
 }
 
+/// The retained state of the table drawn in the window [`open`] gave.
+pub(in crate::screener::table) fn state(
+    visual: &mut VisualTestContext,
+) -> gpui::Entity<MoonDataTableState> {
+    visual.update(|window, cx| {
+        let table = window.root::<LayoutTable>().flatten().expect("the table");
+        table.read(cx).state.clone()
+    })
+}
+
 /// Flush the layout feedback from the table's viewport into its fitted columns.
-pub(super) fn draw(visual: &mut VisualTestContext) {
+pub(in crate::screener::table) fn draw(visual: &mut VisualTestContext) {
     for _ in 0..4 {
         visual.update(|window, _| window.refresh());
         visual.run_until_parked();
@@ -165,7 +163,10 @@ pub(super) fn draw(visual: &mut VisualTestContext) {
 }
 
 /// Look up a MoonUI selector generated from a row and column index.
-pub(super) fn bounds(visual: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+pub(in crate::screener::table) fn bounds(
+    visual: &mut VisualTestContext,
+    selector: String,
+) -> Bounds<Pixels> {
     let selector = Box::leak(selector.into_boxed_str());
     visual
         .debug_bounds(selector)
@@ -173,7 +174,7 @@ pub(super) fn bounds(visual: &mut VisualTestContext, selector: String) -> Bounds
 }
 
 /// Allow half a pixel of layout rounding on each edge.
-pub(super) fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+pub(in crate::screener::table) fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
     let slop = px(0.5);
     inner.left() + slop >= outer.left()
         && inner.right() <= outer.right() + slop

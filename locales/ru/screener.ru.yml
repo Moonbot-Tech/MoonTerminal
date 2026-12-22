@@ -61,6 +61,11 @@ screener.copy_coins_on_screen: "Копировать монеты на экра�
 screener.copy_coins_through_row: "Копировать монеты до этой строки"
 screener.coins_copied: "Скопировано монет: %{n}"
 screener.d72h_compact_tip: "Данные с Compact-ядра: оно хранит около 25 ч свечей, поэтому здесь движение примерно за 25 ч, а не за 72"
+screener.move.up: "цена выросла"
+screener.move.down: "цена упала"
+screener.move.up_and_back: "цена сходила вверх и вернулась"
+screener.move.down_and_back: "цена сходила вниз и вернулась"
+screener.move.flat: "цена почти не сдвинулась"
 # The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
 screener.tab.coin: "Монеты"
 screener.tab.level: "Уровни"
