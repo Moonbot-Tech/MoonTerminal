@@ -433,7 +433,7 @@ pub enum ConnDto {
     Disconnected,
 }
 
-/// Live status of one core.
+/// Live status of one core, including the owner's outstanding buy orders when observable.
 ///
 /// `fault`, when present, is one of the closed kind keys [`crate::feed::fault_keys::fault_kind`]
 /// derives from [`crate::feed::ConnFaultKind`] (`key_empty`, `connect_timed_out`, ...). It is not
@@ -453,6 +453,8 @@ pub struct CoreStatusDto {
     pub trading: Option<bool>,
     /// Auto-detect switch; `None` when the core has not reported it.
     pub auto_detect: Option<bool>,
+    /// Cancel Buy targets. A disconnected core or reports-only station cannot confirm zero.
+    pub pending_buys: Option<usize>,
     /// Core build text; `None` when the core has not reported its version.
     pub version: Option<String>,
     /// Memory the core process uses, in MB; `None` when not reported.

@@ -3355,6 +3355,10 @@ async function shellFrames(p, t) {
         } else await p.keyboard.press("Escape");
     }
     await p.unroute("**/api/orders");
+    // The first complete snapshot after the lost cancel no longer contains that uid.
+    const refreshed = fixture("orders");
+    refreshed.orders[0].uid = "7001";
+    await p.route("**/api/orders", route => route.fulfill({ json: refreshed }));
     await nav(p, "cores");
     await openFirstGroup(p, "cores");
     await nav(p, "report");
@@ -3458,6 +3462,12 @@ async function shellOutcomes(page) {
                 throw new Error("Missing observation notice for " + path);
             reportRead("cores", { cores: [{ id: 8 }] });
         }
+        commandResult("/api/cores/switch", { cores: [8, 9], switch: "trading", on: false }, failure(504), target);
+        const group = stack.lastElementChild;
+        reportRead("cores", { cores: [{ id: 8 }] });
+        if (!group.isConnected || !last().includes(t.mini_cmd_unknown_core)) throw new Error("Missing group targets");
+        reportRead("cores", { cores: [{ id: 8 }, { id: 9 }] });
+        if (group.isConnected) throw new Error("Group survived a complete core read");
         commandResult("/api/core/cancel_all", { core: 8 }, failure(0), target);
         reportRead("cores", { cores: [{ id: 8 }] });
         if (!last().includes(t.mini_cmd_unknown)) throw new Error("A status read cannot settle a lost cancellation");
@@ -3466,7 +3476,12 @@ async function shellOutcomes(page) {
         commandResult("/api/core/cancel_all", { core: 8 }, success, target);
         if (!last().includes(t.mini_check_open)) throw new Error("Cancellation cannot promise a count");
         commandResult("/api/core/reconnect", { core: 8 }, failure(504), target);
-        if (!last().includes(t.mini_error_timeout)) throw new Error("Reconnect timeout is not a rejection");
+        const reconnect = stack.lastElementChild;
+        reportRead("cores", { cores: [{ id: 9 }] });
+        if (!reconnect.isConnected || !last().includes(t.mini_cmd_wait_cores) || last().includes(t.mini_error_later))
+            throw new Error("Lost reconnect must wait for its own core: " + last());
+        reportRead("cores", { cores: [{ id: 8 }] });
+        if (reconnect.isConnected) throw new Error("Reconnect survived its core read");
         const toggle = { action: t.mini_strategy_toggle, target: "UNIT_01 · CORE_A", alwaysLabel: true };
         const expected = t.mini_cmd_late.replace("{action}", toggle.action).replace("{target}", toggle.target)
             .replace("{result}", t.mini_strategy_check);
@@ -4597,6 +4612,7 @@ async function listOrders(p, t) {
     if (!await p.isVisible(".order-row") || !await p.isVisible(".stale-bar button") ||
         !await p.isVisible("#cmd-status .neg") || !await p.getAttribute("#app-updated", "title")) issues.push("lost snapshot after Panic");
     failed = false;
+    orders.orders[0].panic_armed = true;
     await p.click(".stale-bar button, section[data-tab=orders] .retry");
     await p.waitForSelector(".order-row");
     await p.waitForSelector("#cmd-status .neg", { state: "detached" });
@@ -4967,9 +4983,73 @@ async function pendingFacts(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** A queued command can land after a 504. Never invite a second write or clear on stale state. */
+async function lateCommand(p, t, path, selector) {
+    const coreAction = path.startsWith("core/");
+    const pane = coreAction ? "cores" : "orders";
+    const cores = fixture("cores");
+    const core = cores.cores[0];
+    core.name = "CORE_A";
+    core.pending_buys = 2;
+    const order = { ...CHART_ORDER };
+    const snapshot = coreAction ? cores : { orders: [order], can_control: true };
+    let writes = 0;
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    await p.route("**/api/" + pane, async route => {
+        if (writes) await hold;
+        await route.fulfill({ json: snapshot });
+    });
+    await p.route("**/api/" + path, route => {
+        writes++;
+        return route.fulfill({ status: 504, json: { error: "timeout" } });
+    });
+    if (coreAction) {
+        await nav(p, "cores");
+        await openFirstGroup(p, "cores");
+        await p.click(".core-row[data-core='1001']");
+    } else await openChartOrder(p);
+    await p.click(selector);
+    const slot = coreAction ? ".detail-controls .core-outcomes" : ".sheet-outcomes";
+    const result = p.locator(slot + " .cmd-status:not(.pending)");
+    await result.waitFor();
+    const text = await result.textContent();
+    const waiting = coreAction ? t.mini_cmd_wait_cores : t.mini_cmd_wait_orders;
+    if (!text.includes(t.mini_cmd_sent) || !text.includes(waiting) || text.includes(t.mini_error_timeout) ||
+        text.includes(t.mini_error_later) || text.includes(t.mini_cmd_failed) || writes !== 1)
+        throw new Error(path + " wrote " + writes + " times, receipt: " + text);
+    await shellShot(p, path.replace("/", "-") + "-checking");
+    core.pending_buys = 1;
+    order.mark_text = "2.4500";
+    release();
+    if (path !== "core/reconnect") {
+        await p.waitForFunction(async ([base, pane]) => {
+            const { payloads } = await import(base + "/js/core/store.js");
+            return pane === "cores" ? payloads.cores.cores[0].pending_buys === 1 : payloads.orders.orders[0].mark_text === "2.4500";
+        }, [ASSET_BASE, pane]);
+        if (!await result.isVisible()) throw new Error(path + " cleared before its state changed");
+        if (path === "panic") order.panic_armed = true;
+        else if (path === "order/cancel") snapshot.orders = [{ ...order, uid: "18446744073709551002" }];
+        else core.pending_buys = 0;
+        await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+    }
+    await result.waitFor({ state: "detached" });
+    if (writes !== 1) throw new Error(path + " was replayed");
+    if (path === "panic" && !await p.isVisible(".order-actions .armed")) throw new Error("Panic state missing");
+    if (path === "order/cancel" && await p.isVisible(".order-actions")) throw new Error("Cancelled order still actionable");
+}
+
 const SCREENS = [
     { name: "list-short-orders", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortOrderErrors },
     { name: "list-short-cores", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortCoreErrors },
+    ...[
+        ["panic", ".order-actions .cmd-danger"],
+        ["order/cancel", ".order-actions .cmd-cancel"],
+        ["core/cancel_all", ".detail-actions .cmd-danger"],
+        ["core/reconnect", ".detail-actions .cmd:not(.cmd-danger)"],
+    ].map(([path, selector]) => ({
+        name: "late-" + path.replace("/", "-"), run: (p, t) => lateCommand(p, t, path, selector)
+    })),
     { name: "list-pending", run: pendingFacts },
     { name: "list-narrow", run: narrowOrders },
     { name: "list-tape", run: orderTape },
