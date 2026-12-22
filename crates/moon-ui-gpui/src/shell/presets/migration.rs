@@ -39,8 +39,22 @@ pub(crate) fn boot_state(
                         docks.get(group).map(|d| topology::fingerprint(&d.dock)) != Some(saved);
                 }
             }
+            let mut changed = false;
+            if age == ProfileAge::FirstRun {
+                // A new group owns a fresh Manual layout. It must not reapply
+                // or replace the Auto selection shared by existing windows.
+                for group in groups {
+                    if !state.groups.contains_key(group) {
+                        let entry = state.group_mut(group);
+                        entry.active_manual =
+                            moon_core::config::presets::mode_default(PresetMode::Manual);
+                        entry.pending_manual_apply = true;
+                        changed = true;
+                    }
+                }
+            }
             if groups.iter().all(|g| state.groups.contains_key(g)) {
-                let changed = seed_origins(&mut state, groups, layout);
+                changed |= seed_origins(&mut state, groups, layout);
                 return (*state, changed, true);
             }
             Some(*state)
@@ -280,12 +294,12 @@ pub(crate) fn seed_charts(
     changed
 }
 
-/// A group created after startup still gets an immutable personal baseline before dock repair.
+/// A group created after startup gets the same fresh selection as one discovered on boot.
 pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
     let loaded = LoadResult::Loaded(Box::new(std::mem::take(&mut b.presets)));
     let (mut state, _, _) = boot_state(
         loaded,
-        ProfileAge::Established,
+        ProfileAge::FirstRun,
         &[group.to_owned()],
         &b.layout,
         &b.dock_states,
