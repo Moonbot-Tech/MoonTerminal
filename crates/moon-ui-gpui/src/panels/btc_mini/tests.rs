@@ -88,7 +88,7 @@ fn retain_lifecycle_switch_none_and_drop() {
 }
 
 /// At 240 px the one-line caption fits with a large BTC price and wide deltas, in every language
-/// and both themes; the no-BTC sentence is localized.
+/// and both themes. The unavailable market must be identified in every locale.
 #[gpui::test]
 fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
     crate::test_locale::warm();
@@ -133,10 +133,10 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
                         <= f32::from(price.size.width) + 1.
                 );
             });
-            for coin in ["BTC", "ETH"] {
-                let empty = t!("dock.btc_mini.empty", coin = coin);
-                assert!(empty.contains(coin) && !empty.contains("%{"));
-                assert!(coin == "BTC" || !empty.contains("BTC"));
+            for (coin, expected) in [(MiniCoin::Btc, "BTC"), (MiniCoin::Eth, "ETH-USDT")] {
+                let empty = super::empty_text(coin);
+                assert!(empty.contains(expected) && !empty.contains("%{"));
+                assert!(coin == MiniCoin::Btc || !empty.contains("BTC"));
             }
         }
     }
@@ -146,31 +146,49 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
 #[test]
 fn btc_mini_switch_releases_old_pair_and_restores_the_choice() {
     let mut layout = WindowLayout::default();
-    let mut held = Held::default();
-    let mut repick = |coin| {
+    let mut held = Held::restore(&layout, "A");
+    let mut dirty = false;
+    let pick = |coin| {
         let candidate = Candidate::resolve(7, true, coin, |symbol, quote| match (symbol, quote) {
             ("BTC", None) => Some("BTCUSDT".into()),
             ("ETH", Some("USDT")) => Some("ETH-USDT".into()),
             _ => None,
         });
-        held.switch(facts::pick_market(Some(7), &[candidate]))
+        facts::pick_market(Some(7), &[candidate])
     };
     let btc = (7, "BTCUSDT".to_owned());
     let eth = (7, "ETH-USDT".to_owned());
-    assert_eq!(repick(layout.mini_coin("A")).retain, Some(btc.clone()));
-    layout.mini_coin_by_group.insert("A".into(), MiniCoin::Eth);
+    let initial = held.coin;
     assert_eq!(
-        repick(layout.mini_coin("A")),
+        held.select(initial, pick(initial), "A", &mut layout, &mut dirty)
+            .retain,
+        Some(btc.clone())
+    );
+    assert!(!dirty);
+    assert_eq!(
+        held.select(
+            MiniCoin::Eth,
+            pick(MiniCoin::Eth),
+            "A",
+            &mut layout,
+            &mut dirty
+        ),
         RefChange {
             release: Some(btc),
             retain: Some(eth.clone()),
         }
     );
+    assert!(dirty);
     let restored: WindowLayout =
         serde_json::from_slice(&serde_json::to_vec(&layout).expect("save")).expect("restore");
-    assert_eq!(repick(restored.mini_coin("A")), RefChange::default());
+    assert_eq!(pick(Held::restore(&restored, "A").coin), Some(eth.clone()));
     assert_eq!(restored.mini_coin("B"), MiniCoin::Btc);
-    assert_eq!(held.take(), Some(eth));
+    dirty = false;
+    let unavailable = held.select(MiniCoin::Btc, None, "A", &mut layout, &mut dirty);
+    assert_eq!(unavailable.release, Some(eth));
+    assert_eq!(unavailable.retain, None);
+    assert!(dirty);
+    assert_eq!(layout.mini_coin("A"), MiniCoin::Btc);
 }
 
 /// Exercise MoonUI's real dock controls with the same selector as the mini chart.

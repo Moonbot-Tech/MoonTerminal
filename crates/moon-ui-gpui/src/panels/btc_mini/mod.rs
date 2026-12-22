@@ -52,7 +52,6 @@ pub struct BtcMiniPanel {
     backend: Entity<Backend>,
     group: String,
     focus: FocusHandle,
-    coin: MiniCoin,
     held: Held,
     /// The reader moves to the executor during each refresh. Only the small line stays here.
     history: Option<Box<History>>,
@@ -96,13 +95,12 @@ impl BtcMiniPanel {
             }
         })
         .detach();
-        let coin = backend.read(cx).layout.mini_coin(&group);
+        let held = Held::restore(&backend.read(cx).layout, &group);
         let mut this = Self {
             backend,
             group,
             focus: cx.focus_handle(),
-            coin,
-            held: Held::default(),
+            held,
             history: None,
             line: Rc::default(),
             line_read_ms: f64::NEG_INFINITY,
@@ -114,22 +112,8 @@ impl BtcMiniPanel {
         this
     }
 
-    /// Save a deliberate choice even if the new market is still waiting for a catalog.
-    fn select(&mut self, coin: MiniCoin, cx: &mut Context<Self>) {
-        if self.coin == coin {
-            return;
-        }
-        self.coin = coin;
-        self.backend.update(cx, |b, _| {
-            b.layout.mini_coin_by_group.insert(self.group.clone(), coin);
-            b.layout_dirty = true;
-        });
-        self.repick(cx);
-        cx.notify();
-    }
-
     /// The window's cores in workspace order, each with its eligible market and connection.
-    fn candidates(&self, b: &Backend) -> Vec<Candidate> {
+    fn candidates(&self, b: &Backend, coin: MiniCoin) -> Vec<Candidate> {
         let source = b.session.market_source();
         let store = b.session.store();
         b.group_workspace_scope(&self.group)
@@ -139,7 +123,7 @@ impl BtcMiniPanel {
                 let connected = store
                     .core(core)
                     .is_some_and(|d| d.status == ConnStatus::Ready);
-                Candidate::resolve(core, connected, self.coin, |symbol, exact_quote| {
+                Candidate::resolve(core, connected, coin, |symbol, exact_quote| {
                     let market = if let Some(quote) = exact_quote {
                         source.catalog_lookup(core)?.exact_pair(symbol, quote)?
                     } else {
@@ -173,14 +157,21 @@ impl BtcMiniPanel {
         }
     }
 
-    /// Re-pick the core and market; move the held interest and re-read the line when they change.
+    /// A catalog or workspace change can move the selected coin to another core.
     fn repick(&mut self, cx: &mut Context<Self>) {
+        self.select(self.held.coin, cx);
+    }
+
+    /// Reconcile the saved choice and the market subscription in one backend update.
+    fn select(&mut self, coin: MiniCoin, cx: &mut Context<Self>) {
         let b = self.backend.read(cx);
         let chart = b.main_chart_target_ref(&self.group).map(|(core, _)| core);
-        let pick = facts::pick_market(chart, &self.candidates(b));
-        let change = self.held.switch(pick);
-        if change.release.is_some() || change.retain.is_some() {
+        let pick = facts::pick_market(chart, &self.candidates(b, coin));
+        if coin != self.held.coin || pick.as_ref() != self.held.current() {
             self.backend.update(cx, |b, _| {
+                let change =
+                    self.held
+                        .select(coin, pick, &self.group, &mut b.layout, &mut b.layout_dirty);
                 if let Some((core, market)) = &change.release {
                     b.release_chart_market(*core, market);
                 }
@@ -284,7 +275,7 @@ impl Panel for BtcMiniPanel {
     }
     /// The dock and its overflow menu follow the pick even while the market is unavailable.
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        Some(self.coin.symbol().into())
+        Some(self.held.coin.symbol().into())
     }
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         if self.gate.set_active(active) {
@@ -305,8 +296,13 @@ impl Panel for BtcMiniPanel {
     /// The detached title and the dock toolbar share the same two choices.
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.weak_entity();
-        selector(self.coin, cx, move |coin, window, cx| {
-            let _ = panel.update(cx, |this, cx| this.select(coin, cx));
+        selector(self.held.coin, cx, move |coin, window, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                if this.held.coin != coin {
+                    this.select(coin, cx);
+                    cx.notify();
+                }
+            });
             // Both the dock tab and the detached title are rendered by the parent.
             window.refresh();
         })
@@ -500,6 +496,14 @@ fn body(
         )
 }
 
+/// A core may carry ETH in another quote while the requested pair is unavailable.
+fn empty_text(coin: MiniCoin) -> String {
+    let symbol = coin.symbol();
+    let label = facts::exact_quote(coin)
+        .map_or_else(|| symbol.to_owned(), |quote| format!("{symbol}-{quote}"));
+    t!("dock.btc_mini.empty", coin = label).to_string()
+}
+
 impl Render for BtcMiniPanel {
     /// Resolve labels on the same core as the trade tape without requesting another feed.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -511,7 +515,7 @@ impl Render for BtcMiniPanel {
                     .font_family(design::ui_font())
                     .text_size(design::t_body(cx))
                     .text_color(rgb(p.text_muted))
-                    .child(t!("dock.btc_mini.empty", coin = self.coin.symbol()).to_string()),
+                    .child(empty_text(self.held.coin)),
             );
         };
         let backend = self.backend.read(cx);
