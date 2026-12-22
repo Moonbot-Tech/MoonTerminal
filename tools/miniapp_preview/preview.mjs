@@ -4601,7 +4601,35 @@ async function listOrders(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** A malformed successful response must not advance the feed clock or evict a live card. */
+async function detectEnvelope(p, t) {
+    const issues = [];
+    let rows = "unreadable";
+    await p.route("**/api/detects", r => r.fulfill({ json: { detects: rows, now_ms: Date.now() } }));
+    await nav(p, "detects");
+    await p.waitForSelector(".error .retry, .detect-empty");
+    await shellShot(p, "feed-invalid");
+    if (!await p.isVisible("#app-updated.failed") || await p.getAttribute("#app-updated", "title") || await p.isVisible(".auto-note") ||
+        !await p.isVisible(".error .retry") || await p.textContent(".error h3") !== t.mini_error_unreadable)
+        issues.push("invalid first feed accepted");
+    rows = [{ ...fixture("detects").detects[0], ttl_ms: 60000, time_ms: Date.now() }];
+    if (await p.isVisible(".error .retry")) await p.click(".error .retry");
+    await p.waitForSelector(".detect-card");
+    const stamp = await p.getAttribute("#app-updated", "title");
+    rows = {};
+    await p.waitForSelector(".stale-bar, .detect-empty");
+    await shellShot(p, "feed-stale");
+    if (!await p.isVisible(".detect-card") || !await p.isVisible(".stale-bar") ||
+        await p.getAttribute("#app-updated", "title") !== stamp) issues.push("lost live feed or timestamp");
+    rows = [];
+    if (await p.isVisible(".stale-bar")) await p.click(".stale-bar button");
+    await p.waitForSelector(".detect-empty");
+    if (await p.isVisible(".stale-bar")) issues.push("empty array rejected");
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-envelope", run: detectEnvelope },
     { name: "list-orders", run: listOrders },
     { name: "list-detects", run: listDetects },
     { name: "list-cores", run: listCores },
