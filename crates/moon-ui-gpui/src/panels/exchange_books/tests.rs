@@ -1555,6 +1555,16 @@ fn regression_workspace_track_owns_middle_press(cx: &mut TestAppContext) {
     }
 }
 
+/// A numerically different origin may still be the same painted edge after a scroll.
+#[test]
+fn fractional_header_edges_compare_in_device_pixels() {
+    let clip = Bounds::new(point(px(10.4), px(0.)), size(px(132.), px(300.)));
+    let mut head = Bounds::new(point(px(10.39999), px(0.)), size(px(131.), px(36.)));
+    assert!(view::whole_header(&head, &clip, 1.25));
+    head.origin.x -= px(0.8);
+    assert!(!view::whole_header(&head, &clip, 1.25));
+}
+
 /// Scrolling only part of the header away is already unsafe.
 #[gpui::test]
 fn regression_book_requires_visible_header(cx: &mut TestAppContext) {

@@ -325,13 +325,8 @@ impl Render for Shell {
                 .read(cx)
                 .chart_pointer_guard
                 .waiting(window.window_handle());
-            let dragging = self.dock_dragging.clone();
             window_mouse_hook(
-                move |event: &MouseMoveEvent, phase, window: &mut Window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        // A move with no button also ends a resize released outside the window.
-                        dragging.set(event.dragging());
-                    }
+                move |_event: &MouseMoveEvent, phase, window: &mut Window, cx| {
                     if phase == DispatchPhase::Capture && window.is_window_active() {
                         backend.update(cx, |b, _| {
                             if let Some(generation) = pending {
@@ -343,16 +338,6 @@ impl Render for Shell {
                     }
                 },
             )
-        };
-
-        // Capture runs before the dock's release handler emits its final LayoutChanged.
-        let release_hook = {
-            let dragging = self.dock_dragging.clone();
-            window_mouse_hook(move |_: &MouseUpEvent, phase, _, _| {
-                if phase == DispatchPhase::Capture {
-                    dragging.set(false);
-                }
-            })
         };
 
         // A modifier held for a MOUSE gesture — the Ctrl+Left order move, an Alt drag — is a
@@ -487,9 +472,30 @@ impl Render for Shell {
             .children(self.preset_toast(p, cx))
             // The window-level input hooks, installed when these are painted.
             .child(activity_hook)
-            .child(release_hook)
+            .child(dock_drag_hook(self.dock_dragging.clone()))
             .child(modifier_hook)
     }
+}
+
+/// Capture the same move and release signals that the dock consumes in bubble.
+/// A move with no button also terminates a drag released outside this window.
+pub(super) fn dock_drag_hook(dragging: std::rc::Rc<std::cell::Cell<bool>>) -> impl IntoElement {
+    let moving = dragging.clone();
+    div()
+        .absolute()
+        .size_0()
+        .child(window_mouse_hook(
+            move |event: &MouseMoveEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture {
+                    moving.set(event.dragging());
+                }
+            },
+        ))
+        .child(window_mouse_hook(move |_: &MouseUpEvent, phase, _, _| {
+            if phase == DispatchPhase::Capture {
+                dragging.set(false);
+            }
+        }))
 }
 
 /// Keep the frame buttons pinned. When stacked chrome leaves less than a chart and

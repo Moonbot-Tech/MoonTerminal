@@ -595,6 +595,23 @@ fn regression_side_docks_leave_chart_space() {
     }
 }
 
+/// Mount the same capture hook above a real dock and observe its released basis.
+struct DragHost {
+    dock: gpui::Entity<DockArea>,
+    moving: Rc<std::cell::Cell<bool>>,
+}
+
+impl gpui::Render for DragHost {
+    /// Keep capture and bubble on one window just like the group Shell.
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        use gpui::{ParentElement, Styled};
+        div()
+            .size_full()
+            .child(self.dock.clone())
+            .child(super::super::render::dock_drag_hook(self.moving.clone()))
+    }
+}
+
 /// Check rendered side geometry and dump restoration against MoonUI's actual flex layout.
 #[gpui::test]
 fn regression_auto_side_chart_renders_and_restores(cx: &mut gpui::TestAppContext) {
@@ -613,10 +630,26 @@ fn regression_auto_side_chart_renders_and_restores(cx: &mut gpui::TestAppContext
     let mut fit = super::DockFit::default();
     fit.fit_shared(&mut live, extent);
     let mut area = None;
+    let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
     let window = cx.open_window(size(px(900.), px(500.)), |window, cx| {
         let dock = cx.new(|cx| DockArea::new("side", Some(DOCK_VERSION), window, cx));
         area = Some(dock.clone());
-        moon_ui::Root::new(dock, window, cx)
+        let host = cx.new(|cx: &mut gpui::Context<DragHost>| {
+            let changes = changes.clone();
+            cx.subscribe(&dock, move |host, dock, event: &moon_ui::DockEvent, cx| {
+                if matches!(event, moon_ui::DockEvent::LayoutChanged) && !host.moving.get() {
+                    changes
+                        .borrow_mut()
+                        .push(dock.read(cx).topology_by_name(cx));
+                }
+            })
+            .detach();
+            DragHost {
+                dock,
+                moving: Default::default(),
+            }
+        });
+        moon_ui::Root::new(host, window, cx)
     });
     let area = area.expect("dock");
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -651,6 +684,26 @@ fn regression_auto_side_chart_renders_and_restores(cx: &mut gpui::TestAppContext
         panic!("split")
     };
     assert_eq!(sizes[1], 500.);
+    changes.borrow_mut().clear();
+    let handle = gpui::point(chart.center().x, (chart.bottom() + orders.top()) * 0.5);
+    let button = gpui::MouseButton::Left;
+    let modifiers = gpui::Modifiers::none();
+    visual.simulate_mouse_down(handle, button, modifiers);
+    visual.simulate_frame();
+    for y in [170., 220., 250.] {
+        visual.simulate_mouse_move(gpui::point(handle.x, px(y)), button, modifiers);
+        visual.simulate_frame();
+        assert!(changes.borrow().is_empty());
+    }
+    visual.simulate_mouse_up(gpui::point(handle.x, px(250.)), button, modifiers);
+    visual.simulate_frame();
+    let changes = changes.borrow();
+    assert_eq!(changes.len(), 1);
+    let DockTopologyNode::Split { sizes, .. } = &changes[0].right.as_ref().expect("right").item
+    else {
+        panic!("split")
+    };
+    assert!((sizes[1].expect("orders") - 250.).abs() <= 2.);
 }
 
 /// Auto reentry must reuse the shared pixel basis at its original denominator.
@@ -721,6 +774,42 @@ fn regression_fixed_column_with_one_surviving_tab() {
     assert_eq!(sizes[1], Some(340.));
 }
 
+/// A split behind an open bottom dock uses the same denominator on capture and apply.
+#[test]
+fn live4_drag_with_bottom_dock_keeps_basis() {
+    let mut tree = layout(0.2);
+    let PresetNode::Split { axis, children, .. } = &mut tree.center else {
+        panic!("split")
+    };
+    *axis = Axis::Vertical;
+    children[1].0 = panel("Orders");
+    tree.bottom = Some((panel("Report"), 200. / 700.));
+    let extent = [1280., 700.];
+    let mut live = topology::pixels(tree, extent);
+    let DockTopologyNode::Split { sizes, .. } = &mut live.center else {
+        panic!("root")
+    };
+    sizes[1] = Some(144.);
+    let mut fit = super::DockFit::default();
+    fit.fit(&mut live, extent);
+    let dump = PanelState::new("")
+        .child(PanelState::new("ChartTabs"))
+        .child(PanelState::new("Orders"))
+        .info(PanelInfo::stack(vec![0., 144.], false));
+    let mut portable = topology::capture(&live, extent);
+    fit.restore_fractions(
+        &mut portable,
+        &DockAreaState {
+            center: dump,
+            ..Default::default()
+        },
+    );
+    let DockTopologyNode::Split { sizes, .. } = topology::pixels(portable, extent).center else {
+        panic!("root")
+    };
+    assert!((sizes[1].expect("orders") - 144.).abs() < 0.01);
+}
+
 /// A shared Auto column cannot take the entire height from a flexible chart.
 #[test]
 fn auto_budget_protects_the_chart() {
@@ -770,7 +859,7 @@ fn regression_divider_moves_skip_publication_and_refit() {
         assert!(guard < listener.find(action).expect("commit final geometry"));
     }
     let input = include_str!("../render.rs");
-    assert!(input.contains("dragging.set(event.dragging())"));
+    assert!(input.contains("moving.set(event.dragging())"));
     assert!(input.contains("dragging.set(false)"));
 }
 

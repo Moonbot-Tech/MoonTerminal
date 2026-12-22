@@ -298,14 +298,24 @@ impl DockFit {
     /// The bottom spans the window. Both side columns share the remaining row.
     pub(in crate::shell) fn fit(&mut self, tree: &mut DockTopologyByName, mut extent: Extent) {
         let previous = std::mem::take(self);
-        self.fit_sides(&previous, [&mut tree.bottom], false, &mut extent);
+        let mut portable = extent;
+        self.fit_sides(
+            &previous,
+            [&mut tree.bottom],
+            false,
+            &mut extent,
+            &mut portable,
+            MIN_SLOT_PX,
+        );
         self.fit_sides(
             &previous,
             [&mut tree.left, &mut tree.right],
             true,
             &mut extent,
+            &mut portable,
+            flexible_width(&tree.center),
         );
-        self.fit_node(&previous, &mut tree.center, extent);
+        self.fit_node(&previous, &mut tree.center, extent, portable);
     }
 
     /// Fit each side subtree at its own extent, reserving room for the center
@@ -316,24 +326,49 @@ impl DockFit {
         mut sides: [&mut Option<moon_ui::DockTopologySide>; N],
         horizontal: bool,
         extent: &mut Extent,
+        portable: &mut Extent,
+        center_min: f32,
     ) {
         let axis = usize::from(!horizontal);
-        let mut count = 0;
+        let count = sides
+            .iter()
+            .filter(|s| s.as_ref().is_some_and(|s| s.open))
+            .count();
         let mut extra = 0.;
-        let minimum = if horizontal { MIN_SLOT_PX } else { 104. };
+        let mut reserved = center_min;
+        let minimum = |item: &Live| {
+            if !horizontal {
+                104.
+            } else if slot_names(item).iter().any(|name| name == "ChartTabs") {
+                let limit = extent[axis] - dividers(count + 1) - count as f32 * MIN_SLOT_PX;
+                flexible_width(item).min(limit.max(MIN_SLOT_PX))
+            } else {
+                MIN_SLOT_PX
+            }
+        };
+        let mut preferred = portable[axis];
         for side in sides.iter_mut().filter_map(|s| s.as_mut()) {
             side.size = self.basis(previous, horizontal, &side.item, side.size, extent[axis]);
             if side.open {
-                count += 1;
-                extra += (side.size - minimum).max(0.);
+                preferred -= side.size;
+                let min = minimum(&side.item);
+                reserved += min;
+                extra += (side.size - min).max(0.);
             }
         }
         let mut available = extent[axis] - dividers(count + 1);
-        let room = (available - MIN_SLOT_PX - minimum * count as f32).max(0.);
+        let room = (available - reserved).max(0.);
         for side in sides.into_iter().flatten() {
+            let mut reference = *portable;
+            reference[axis] = side.size;
             if side.open {
-                if extra > room && side.size > minimum {
-                    let fitted = minimum + (side.size - minimum) * (room / extra);
+                let min = minimum(&side.item);
+                let fitted = if extra > room {
+                    min + (side.size - min).max(0.) * (room / extra)
+                } else {
+                    side.size.max(min)
+                };
+                if fitted != side.size {
                     self.sizes
                         .insert((horizontal, slot_names(&side.item)), (side.size, fitted));
                     side.size = fitted;
@@ -342,13 +377,15 @@ impl DockFit {
             }
             let mut slot = *extent;
             slot[axis] = side.size;
-            self.fit_node(previous, &mut side.item, slot);
+            self.fit_node(previous, &mut side.item, slot, reference);
         }
         extent[axis] = available.max(0.);
+        // The portable codec subtracts preferred side sizes, without handles.
+        portable[axis] = preferred.max(0.);
     }
 
     /// Budget each split independently so an inner venue never steals the entire chart.
-    fn fit_node(&mut self, previous: &Self, node: &mut Live, extent: Extent) {
+    fn fit_node(&mut self, previous: &Self, node: &mut Live, extent: Extent, portable: Extent) {
         let Live::Split {
             horizontal,
             items,
@@ -361,9 +398,14 @@ impl DockFit {
         let available = (extent[axis] - dividers(items.len())).max(0.);
         for (item, size) in items.iter().zip(sizes.iter_mut()) {
             if let Some(px) = size {
-                *px = self.basis(previous, *horizontal, item, *px, extent[axis]);
+                *px = self.basis(previous, *horizontal, item, *px, portable[axis]);
             }
         }
+        let preferred = sizes.clone();
+        let portable_free =
+            (portable[axis] - dividers(items.len()) - preferred.iter().flatten().sum::<f32>())
+                .max(0.)
+                / preferred.iter().filter(|s| s.is_none()).count().max(1) as f32;
         // MoonUI flexes the first pane once a drag has assigned every basis.
         // Leave that saved number intact but recurse with the pane's actual width.
         let first = if items.len() > 1 && sizes.iter().all(Option::is_some) {
@@ -488,10 +530,12 @@ impl DockFit {
         }
         let free =
             (available - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible.max(1) as f32;
-        for (item, size) in items.iter_mut().zip(sizes.iter()) {
+        for ((item, size), requested) in items.iter_mut().zip(sizes.iter()).zip(preferred) {
             let mut slot = extent;
             slot[axis] = size.unwrap_or(free);
-            self.fit_node(previous, item, slot);
+            let mut reference = portable;
+            reference[axis] = requested.unwrap_or(portable_free);
+            self.fit_node(previous, item, slot, reference);
         }
         if first.is_some() {
             sizes[0] = first;
