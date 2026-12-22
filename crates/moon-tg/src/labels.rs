@@ -377,6 +377,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_settings_any",
     "mini_settings_conditions",
     "mini_settings_preview",
+    "mini_settings_filter_rule",
     "mini_settings_filter_all",
     "mini_settings_no_usd",
     "mini_settings_currency_rules",

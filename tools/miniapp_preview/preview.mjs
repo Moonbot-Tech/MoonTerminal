@@ -5500,6 +5500,25 @@ const SCREENS = [
         });
         if (!kept) throw new Error("Cloud reply lost chart focus or scroll");
     } },
+    { name: "notify-rule", api: () => {
+        const data = fixture("notify");
+        data.settings.trades.on = true;
+        data.settings.trades.min_volume_usd = 100;
+        return { "/api/notify": data };
+    }, run: async (p, t) => {
+        await openNotifications(p);
+        const hint = p.locator("[data-settings-hint]");
+        const volume = p.locator('[data-settings="min-volume"]');
+        const rule = amount => t.mini_settings_filter_rule.replace("{trades}", t.mini_settings_filter_volume.replace("{volume}", amount));
+        if (await hint.innerText() !== t.mini_settings_preview.replace("{trades}", rule("100")))
+            throw new Error("Missing current filter label " + await hint.innerText());
+        await volume.fill("200");
+        if (await hint.innerText() !== t.mini_settings_after.replace("{trades}", rule("200")))
+            throw new Error("Missing draft filter label " + await hint.innerText());
+        await volume.fill("");
+        if (await hint.innerText() !== t.mini_settings_after.replace("{trades}", t.mini_settings_filter_all))
+            throw new Error("Blank amount retained a filter label");
+    } },
     // Bot-only filters override the dollar rule even when the dollar fields are blank.
     { name: "settings-currency", api: () => {
         const data = fixture("notify");

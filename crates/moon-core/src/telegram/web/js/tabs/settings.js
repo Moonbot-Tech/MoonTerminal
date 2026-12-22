@@ -776,7 +776,8 @@ function settingsFilterSummary(form) {
             ? trf("mini_settings_filter_combined", { trades: trades, volume: volume })
             : trf("mini_settings_filter_volume", { volume: volume });
     }
-    if (!trades) trades = tr(form.currencyRules ? "mini_settings_no_usd" : "mini_settings_filter_all");
+    trades = trades ? trf("mini_settings_filter_rule", { trades })
+        : tr(form.currencyRules ? "mini_settings_no_usd" : "mini_settings_filter_all");
     return trf(preview, { trades }) + (form.currencyRules ? "\n" + tr("mini_settings_currency_rules") : "");
 }
 
