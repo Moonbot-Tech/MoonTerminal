@@ -2687,7 +2687,19 @@ const ROWS_SCREENS = [
         await p.waitForSelector("#coin-view .chart-state-title");
         if (await p.isVisible("#sheet [data-lev]:enabled")) throw new Error("leverage still actionable after denial");
     }, viewports: CHART_VIEWPORTS },
-    { name: "phone-intent-denied", api: receiptApi, viewports: [...CHART_VIEWPORTS, { width: 844, height: 390 }, { width: 568, height: 320 }], run: async p => {
+    { name: "phone-write-denied", viewports: TRADE_GESTURE_VIEWPORTS, api: () => ({ ...coinApi(coinFeed()), "/api/chart/join": () => ({ status: 403 }) }), run: async p => {
+        await openChartTab(p);
+        await p.route("**/api/chart/market", route => route.fulfill({ status: 503, json: { error: "busy" } }), { times: 1 });
+        const failed = p.waitForResponse(r => r.url().endsWith("/api/chart/market") && r.status() === 503);
+        await p.click('[data-trade="join"]');
+        await failed;
+        await settle(p);
+        if (!await p.isVisible(".chart-screen.watch-only") || await p.isVisible(".trade-btn:enabled"))
+            throw new Error("direct denial restored trading after a failed reread");
+        await shellShot(p, "write-denied");
+        await p.waitForSelector('[data-trade="long"]:enabled');
+    } },
+    { name: "phone-intent-denied", api: receiptApi, viewports: TRADE_GESTURE_VIEWPORTS, run: async p => {
         const check = await holdIntentUnderPicker(p);
         const writes = [];
         p.on("request", r => { if (r.url().endsWith("/api/chart/leverage")) writes.push(r.postData()); });
@@ -6159,6 +6171,10 @@ async function shoot(browser, html, opts, texts) {
             }
             await page.screenshot({ path: file });
             if (screen.name === "shell") await shellOutcomes(page);
+            if (screen.name === "phone-write-denied") {
+                const busy = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of 503"));
+                if (busy !== -1) log.errors.splice(busy, 1);
+            }
             if (screen.name === "shell-stack" || screen.name === "shell-writes") {
                 const actual = log.errors.splice(errorsFrom);
                 for (let n = 0; n < (screen.name === "shell-stack" ? 2 : 1); n++) {
