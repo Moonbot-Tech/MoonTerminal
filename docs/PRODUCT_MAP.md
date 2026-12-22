@@ -273,8 +273,10 @@ the order the table shows; the row is highlighted, the last chosen coin is remem
 leaves the filter stays in the preview. A click on the coin's name or a double click on the row opens
 it on a chart, as without the preview. Under the table are the coin's five newest news, behind
 the News switch beside the other (on as shipped); either works without the other, and with both off a
-click on a row chooses nothing. Both splitters are dragged and remembered; a window with no room for the
-table and the preview goes without the preview. A short tour walks through these controls by itself the first time the
+click on a row chooses nothing. Both splitters are dragged and remembered: the preview keeps its width
+and the news their height when the window is resized, maximised, closed and opened again; a window with
+no room for the table and the preview goes without the preview. A yellow bell stands after the name of a
+coin an alert stands on, wherever on its exchange it was placed. A short tour walks through these controls by itself the first time the
 window opens, and again from the «?» beside the window's gear. The Levels tab is a grid of mini charts of the coins
 nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest
@@ -316,7 +318,9 @@ sources, Type, Listed, Market and Vol. for the next window and across a restart;
 away keeps its tick, and the table says so when none of the ticked ones is there; the Market and Vol.
 boxes name themselves by placeholder and tooltip, the coin count ellipsizes first in a narrow window,
 and the window goes as narrow as the footer needs, with the
-columns stretched to whatever width it has; Default view in the column menu restores the shipped
+columns stretched to whatever width it has, and never drawn narrower than their values, the table
+scrolling sideways instead; 24h Move puts the way of the day before the number — `↑` rose, `↓` fell,
+`↑↓` rose and came back, `↓↑` fell and came back, `↔` hardly moved, as its header's tooltip says —; Default view in the column menu restores the shipped
 sort, Vol. filter and eight columns — Market, Core, Vol., 1m vol, 24h Delta, 24h Move, Leverage and
 PnL; a trader who had the Screener before they became the default keeps his own), the news panel
 (per-core feed, tag filters, jump to a coin), Log (core lines, addresses

@@ -4,8 +4,7 @@
 //! bottom bar allows (#1423). The bar is one row that does not wrap: below its natural width the
 //! controls clip. The floor is therefore measured from the bar's own parts, with the same functions
 //! and constants the bar is drawn with, in the locale and the font size the window opens under.
-//! The columns of the default view fit in that width with room to spare. A trader who adds columns
-//! takes the scroll with them: the floor does not follow his choice.
+//! The floor does not follow the columns: a table with no room for them scrolls sideways.
 //!
 //! The OS takes the floor once, when the window opens. A Font slider moved while the Screener is
 //! open widens the bar without moving the floor until the window is opened again.
@@ -23,10 +22,10 @@ use crate::design;
 /// Weight of the semibold `=` the bar shows in exact-ticker mode.
 const EXACT_MARK_WEIGHT: f32 = 600.0;
 
-/// The narrowest MoonUI's table draws a column before it scrolls, in pixels.
-const MIN_COLUMN_W: f32 = 40.0;
-/// What the columns get over that limit, in pixels. The table gives it to the widest of them, and the
-/// Exchange cell needs it to keep its logo beside the caption.
+/// The narrowest MoonUI's table draws a column whatever it holds, in pixels. What the values of a
+/// column need is more (`super::super::table::widths`).
+pub(in crate::screener) const MIN_COLUMN_W: f32 = 40.0;
+/// What the table gets over that limit, in pixels.
 const COLUMNS_SLACK_W: f32 = 20.0;
 /// The most columns [`columns_floor`] keeps room for: as many as the window was first shipped with,
 /// which most traders who had it by then still show.
@@ -44,8 +43,10 @@ pub(in crate::screener) fn min_window_size(cx: &App) -> Size<Pixels> {
     size(px(bottom_bar_width(cx, false).ceil()), MIN_WINDOW_HEIGHT)
 }
 
-/// The narrowest `count` columns are drawn before they scroll, in pixels, up to
-/// [`ROOM_FOR_COLUMNS`]: more of them ask for no more than that.
+/// The least room a table of `count` columns is left beside the preview, in pixels, up to
+/// [`ROOM_FOR_COLUMNS`]: more of them ask for no more than that. The values of the columns need more, and
+/// past it the table scrolls sideways: a floor of what they need would take the preview, and the width
+/// the trader gave it, out of a window that shows both.
 pub(super) fn columns_floor(count: usize) -> f32 {
     count.min(ROOM_FOR_COLUMNS) as f32 * MIN_COLUMN_W + COLUMNS_SLACK_W
 }

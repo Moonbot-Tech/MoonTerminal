@@ -32,14 +32,15 @@ use super::prepared::{FilterMatches, SelectedRow};
 use super::table::{
     COLS, ColDef, DEFAULT_MIN_VOL, DEFAULT_SORT, Entry, EntryVenue, RowStyle, UNKNOWN_CHOICE,
     column_title, migrate_layout, moon, moon_alpha, parse_vol, reset_layout_to_default,
-    restore_visible_columns, screener_row, table_column,
+    restore_visible_columns, screener_row, window_columns,
 };
 
+mod alerted;
 mod companion;
 mod floor;
 mod remember;
 
-pub(in crate::screener) use floor::min_window_size;
+pub(in crate::screener) use floor::{MIN_COLUMN_W, min_window_size};
 pub(in crate::screener) use remember::{remembers, set_remembers};
 
 /// `state` holding `text` with the cursor after it, as typing it would have left the box.
@@ -265,6 +266,8 @@ pub struct ScreenerView {
     /// order is volume, so the coin leaves the line it was clicked on. A chart opened anywhere else
     /// leaves it where it was.
     chosen: Option<(CoreId, String)>,
+    /// The coins with a bell after their names.
+    alerted: alerted::AlertedCoins,
     /// The preview beside the table and the news under it.
     companion: companion::Companion,
     /// Vertical scroll of the table's rows, held here so that the keys can move it (`super::keys`):
@@ -372,6 +375,10 @@ impl ScreenerView {
         // Both order/session changes and market-only updates affect the prepared rows.
         cx.observe(&backend, |this, _, cx| {
             this.request_refresh(cx);
+            // The bell comes and goes with the alert, not with the next publication of the rows.
+            if this.shown_on_screen && this.follow_alerts(cx) {
+                cx.notify();
+            }
         })
         .detach();
         let market_data_revision = backend.read(cx).market_data_revision();
@@ -448,12 +455,25 @@ impl ScreenerView {
             col_order_cache,
             refresh_task: None,
             chosen: None,
+            alerted: Default::default(),
             rows_scroll: MoonVirtualListScrollHandle::new(),
             shown_on_screen: true,
             focus,
         };
         this.rebuild(cx);
         this
+    }
+
+    /// Find the coins with an alert anew, if the figures changed.
+    ///
+    /// Returns:
+    ///     Whether other coins have one now.
+    fn follow_alerts(&mut self, cx: &App) -> bool {
+        let b = self.backend.read(cx);
+        let venues = b.session.core_venues();
+        let figures = b.figures.borrow();
+        self.alerted
+            .follow(&figures, |core| venues.get(&core).map(|venue| venue.id))
     }
 
     /// Publish the latest snapshot within one second, even if no further events arrive; owe
@@ -558,6 +578,8 @@ impl ScreenerView {
                 // The source snapshot is unfiltered: completion always applies the LATEST
                 // source, scope, text, volume and sort, never the controls a job started with.
                 this.filter_cached(cx);
+                // An alert switched off or deleted from a chart's menu tells nobody.
+                this.follow_alerts(cx);
                 cx.notify();
             });
         }));
@@ -903,7 +925,7 @@ impl ScreenerView {
     }
 
     /// Render each virtual row from the same publication that owns its selected index.
-    fn table(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn table(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = MoonPalette::active(cx);
         let rows = self.rows.clone();
         let row_count = rows.len();
@@ -914,6 +936,7 @@ impl ScreenerView {
         let dbl_view = cx.entity();
         let click_view = cx.entity();
         let chosen = self.chosen.clone();
+        let alerted = self.alerted.markets();
         // Share one canonically ordered visible-column list between the header and row renderer.
         let visible: Rc<Vec<&'static ColDef>> = Rc::new(
             COLS.iter()
@@ -921,6 +944,7 @@ impl ScreenerView {
                 .collect(),
         );
         let row_cols = visible.clone();
+        let columns = window_columns(&visible, &self.table_state, cx);
         // Captions and logo geometry are the same for every row of this build, so they are
         // resolved once here rather than per visible row per frame.
         let row_style = Rc::new(RowStyle::new(cx, self.exchange_logos_ready));
@@ -961,19 +985,13 @@ impl ScreenerView {
             cx,
             MoonDataTable::new("screener-table", row_count, move |ix, _window, _app| {
                 let row = &table_rows[ix];
-                screener_row(row, &prepared, &view, p, &row_cols, &row_style).selected(is_chosen(
-                    chosen.as_ref(),
-                    row,
-                    &prepared.entries,
-                ))
+                let lead = &prepared.entries[row.lead];
+                let belled = alerted::has_alert(&alerted, lead.venue.id, &lead.row.market);
+                screener_row(row, &prepared, &view, p, &row_cols, &row_style, belled)
+                    .selected(is_chosen(chosen.as_ref(), row, &prepared.entries))
             })
             .track_scroll(&self.rows_scroll)
-            .columns(
-                visible
-                    .iter()
-                    .map(|def| table_column(def, def.1.into()))
-                    .collect::<Vec<_>>(),
-            )
+            .columns(columns)
             .state(&self.table_state)
             .style(design::table_style(p))
             .on_sort(move |key, ascending, _window, app| {
@@ -993,6 +1011,7 @@ impl ScreenerView {
             // unhandled; `companion` gives them back.
             .controlled_row_selection(true),
         )
+        .into_any_element()
     }
 
     /// Build the core multi-selector over the cores the display preset shows.
