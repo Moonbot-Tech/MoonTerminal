@@ -2689,15 +2689,20 @@ const ROWS_SCREENS = [
     }, viewports: CHART_VIEWPORTS },
     { name: "phone-write-denied", viewports: TRADE_GESTURE_VIEWPORTS, api: () => ({ ...coinApi(coinFeed()), "/api/chart/join": () => ({ status: 403 }) }), run: async p => {
         await openChartTab(p);
+        const pick = p.locator(".market-pick");
+        if (!await pick.isVisible()) throw new Error("owner starts without Add Market");
         await p.route("**/api/chart/market", route => route.fulfill({ status: 503, json: { error: "busy" } }), { times: 1 });
         const failed = p.waitForResponse(r => r.url().endsWith("/api/chart/market") && r.status() === 503);
         await p.click('[data-trade="join"]');
         await failed;
         await settle(p);
-        if (!await p.isVisible(".chart-screen.watch-only") || await p.isVisible(".trade-btn:enabled"))
+        if (!await p.isVisible(".chart-screen.watch-only") || await p.isVisible(".trade-btn:enabled") || await pick.isVisible())
             throw new Error("direct denial restored trading after a failed reread");
         await shellShot(p, "write-denied");
         await p.waitForSelector('[data-trade="long"]:enabled');
+        if (!await pick.isVisible()) throw new Error("same-market retry lost Add Market");
+        await pick.click();
+        await p.waitForSelector("#sheet .picker-kinds");
     } },
     { name: "phone-intent-denied", api: receiptApi, viewports: TRADE_GESTURE_VIEWPORTS, run: async p => {
         const check = await holdIntentUnderPicker(p);

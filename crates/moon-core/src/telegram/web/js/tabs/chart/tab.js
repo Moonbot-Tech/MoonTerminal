@@ -93,7 +93,6 @@ function denyTrading() {
     setChartUnavailable(false);
     disarmTrade();
     paintTradePanel();
-    paintMarketTabs();
     paintChartCore();
     paintPosition();
 }
@@ -353,10 +352,14 @@ export function initChartTab(settings) {
     });
     setTradeBarHost({
         paintNotes: paintChartNotes,
+        /** The picker follows access even when a retry leaves the market and its kind unchanged. */
         paintStage: function () {
             var watch = chartViewOnly();
             if (watch && document.querySelector(".chart-more-grid [data-mode], .lev-grid")) closeSheet();
-            sections.chart.classList.toggle("watch-only", watch);
+            if (sections.chart.classList.contains("watch-only") !== watch) {
+                sections.chart.classList.toggle("watch-only", watch);
+                paintMarketTabs();
+            }
             paintSideButtons();
             paintTradeBusy();
         }
