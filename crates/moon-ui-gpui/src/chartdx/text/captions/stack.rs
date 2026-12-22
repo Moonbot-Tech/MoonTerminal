@@ -35,7 +35,20 @@ impl RenderState {
             // a band that fills downward, above it in one that fills upward. On the FIRST line it
             // is the indent from the band's own edge, which is the case an "after this module"
             // reading cannot express at all.
-            let gap = row.gap;
+            // A stacked icon (the eye above the venue list) extends past its line box.
+            // Clear the previous plate as well as the text, even with zero configured gap.
+            let gap = if any_drawn
+                && row.cells.iter().flat_map(|cell| &cell.items).any(|item| {
+                    texts[item.pos]
+                        .action
+                        .and_then(LabelAction::market)
+                        .is_some_and(|mark| mark.action.square())
+                }) {
+                row.gap
+                    .max(super::super::caption::ACTION_PAD_Y + super::super::caption::PLATE_PAD_Y)
+            } else {
+                row.gap
+            };
             let mut travelled = if downward {
                 (y - start_y).abs() + gap
             } else {

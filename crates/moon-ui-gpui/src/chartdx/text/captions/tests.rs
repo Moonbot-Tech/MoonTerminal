@@ -46,10 +46,11 @@ fn row_plan_fixture() -> (ChartLabelsCfg, Vec<LabelText>) {
 /// Prepare the chart through GPUI so the assertions see the same plates and control
 /// rectangles as the renderer and the mouse hit test.
 #[derive(Clone)]
-struct OverlayProbe(
-    std::rc::Rc<std::cell::Cell<bool>>,
-    Option<moon_chart::view::Rect>,
-);
+struct OverlayProbe {
+    ran: std::rc::Rc<std::cell::Cell<bool>>,
+    slot: Option<moon_chart::view::Rect>,
+    check: std::rc::Rc<dyn Fn(&mut gpui::GpuCanvasTextContext<'_>) -> anyhow::Result<()>>,
+}
 
 impl gpui::Render for OverlayProbe {
     /// Use the requested chart slot or the one measured by the 1100 by 760 dock test.
@@ -60,8 +61,8 @@ impl gpui::Render for OverlayProbe {
     ) -> impl gpui::IntoElement {
         use gpui::Styled as _;
         gpui::gpu_canvas(self.clone())
-            .w(gpui::px(self.1.map_or(638., |slot| slot.w)))
-            .h(gpui::px(self.1.map_or(460., |slot| slot.h)))
+            .w(gpui::px(self.slot.map_or(638., |slot| slot.w)))
+            .h(gpui::px(self.slot.map_or(460., |slot| slot.h)))
     }
 }
 
@@ -71,8 +72,25 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
         gpui::GpuFrameDecision::RequestPresent
     }
 
-    /// Exercise the shipped rows with synthetic values and an extra long name in the book strip.
+    /// Record completion only after all of the frame assertions ran.
     fn prepare_text(&mut self, ctx: &mut gpui::GpuCanvasTextContext<'_>) -> anyhow::Result<()> {
+        (self.check)(ctx)?;
+        self.ran.set(true);
+        Ok(())
+    }
+
+    /// The published rectangles are available before backend-specific drawing.
+    fn draw(&mut self, _: &mut gpui::GpuCanvasDrawContext<'_>) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+impl OverlayProbe {
+    /// Exercise the shipped rows with synthetic values and an extra long name in the book strip.
+    fn check_scale(
+        ctx: &mut gpui::GpuCanvasTextContext<'_>,
+        slot: Option<moon_chart::view::Rect>,
+    ) -> anyhow::Result<()> {
         use super::super::labels::{ActionMark, LabelAction};
         use crate::chartdx::{ChartEngine, PaneRender};
         use moon_core::config::{ARB_PART_BASE, ChartLabelField as Field, ChartTheme};
@@ -119,7 +137,7 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
         cfg.rows[strip].parts[0].field = Field::Core;
         state.chart_labels = std::rc::Rc::new(cfg);
         state.panes.push(pane);
-        if let Some(slot) = self.1 {
+        if let Some(slot) = slot {
             use crate::chartdx::{BookLayout, pane_layout};
             use crate::persistence::chart_persist::PriceAxisPos;
             let areas = pane_layout(
@@ -158,7 +176,6 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
                 assert!(control.w >= required, "{label}: {} < {required}", control.w);
                 assert!(control.y >= geom.plot_top && control.y + control.h <= geom.plot_bottom);
             }
-            self.0.set(true);
             return Ok(());
         }
         for len in (5..=53).step_by(3) {
@@ -246,28 +263,175 @@ impl gpui::GpuCanvasDriver for OverlayProbe {
                 assert!(control.w >= 40., "a distinct hit area must survive");
             }
         }
-        self.0.set(true);
         Ok(())
     }
+}
 
-    /// The published rectangles are available before backend-specific drawing.
-    fn draw(&mut self, _: &mut gpui::GpuCanvasDrawContext<'_>) -> anyhow::Result<()> {
-        Ok(())
-    }
+/// Run a chart geometry assertion in a real GPUI text pass without a GPU device.
+fn check_overlay(check: fn(&mut gpui::GpuCanvasTextContext<'_>) -> anyhow::Result<()>) {
+    check_overlay_in(gpui::size(gpui::px(1100.), gpui::px(760.)), None, check);
+}
+
+/// The same pass in a window of the given size, with the chart in the given slot.
+fn check_overlay_in(
+    window: gpui::Size<gpui::Pixels>,
+    slot: Option<moon_chart::view::Rect>,
+    check: impl Fn(&mut gpui::GpuCanvasTextContext<'_>) -> anyhow::Result<()> + Send + 'static,
+) {
+    crate::test_support::fixtures::on_visual_stack(move || {
+        let mut app = gpui::TestAppContext::single();
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let window = app.open_window(window, |_, _| OverlayProbe {
+            ran: ran.clone(),
+            slot,
+            check: std::rc::Rc::new(check),
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
+        visual.simulate_frame();
+        assert!(ran.get(), "GPUI must prepare the chart overlays");
+    });
 }
 
 /// Catch collisions across the width where the centre title begins to crowd the scale.
 #[test]
 fn live5_chart_labels_clear_the_scale_badge_at_1100_by_760() {
-    crate::test_support::fixtures::on_visual_stack(|| {
-        let mut app = gpui::TestAppContext::single();
-        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
-        let window = app.open_window(gpui::size(gpui::px(1100.), gpui::px(760.)), |_, _| {
-            OverlayProbe(ran.clone(), None)
-        });
-        let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
-        visual.simulate_frame();
-        assert!(ran.get(), "GPUI must prepare the chart overlays");
+    check_overlay(|ctx| OverlayProbe::check_scale(ctx, None));
+}
+
+/// Prepare the shipped venue, eye and book controls on a fresh ladder with a nonzero pane origin.
+fn book_frame(
+    ctx: &mut gpui::GpuCanvasTextContext<'_>,
+) -> anyhow::Result<crate::chartdx::PaneRender> {
+    use super::super::labels::{ActionInputs, LabelInputs};
+    use crate::chartdx::{ChartEngine, PaneRender};
+    use moon_core::config::{ChartLabelField as Field, ChartTheme};
+    use moon_core::data::{LadderGrid, LadderRow};
+    use moon_core::market::{ArbQuote, ArbVenue};
+
+    let chart = ChartEngine::new(
+        0.,
+        ChartTheme {
+            bg: [255, 255, 255],
+            label_font_delta: 0.,
+            readout_border_px: 2.,
+            ..Default::default()
+        },
+    );
+    let mut state = chart.state.borrow_mut();
+    let mut cfg = ChartLabelsCfg::default();
+    for row in &mut cfg.rows {
+        row.visible = matches!(
+            row.parts[0].field,
+            Field::ActAutoFigures | Field::ArbColumn | Field::ActTempBan | Field::Coin
+        );
+    }
+    state.chart_labels = std::rc::Rc::new(cfg);
+    let mut pane = PaneRender::new();
+    pane.active = true;
+    let sf = ctx.scale_factor() / ctx.content_zoom();
+    state.pixel_scale = sf;
+    pane.pane_bounds = [10., 50., 620., 400.].map(|v| v * sf);
+    pane.view.bounds = [10., 50., 400., 400.].map(|v| v * sf);
+    pane.orderbook_enabled = true;
+    pane.orderbook_view.bounds = [410., 50., 220., 400.].map(|v| v * sf);
+    let tick = 0.00001;
+    pane.orderbook_view.view_price0 = 0.5 * tick as f32;
+    pane.orderbook_view.price_to_px = 20. * sf / tick as f32;
+    pane.ladder_grid = Some(LadderGrid { tick, step: 1 });
+    pane.ladder_rows = (1..=20)
+        .map(|index| LadderRow {
+            price: f64::from(index) * tick,
+            notional: 100.,
+            is_ask: index > 10,
+        })
+        .collect();
+    super::super::format_ladder_labels(&pane.ladder_rows, tick, &mut pane.ladder_labels);
+    let inputs = LabelInputs {
+        ticker: "UNIT".into(),
+        actions: ActionInputs {
+            live: true,
+            allowed: true,
+            favorite: Some(false),
+            ..Default::default()
+        },
+        arb: [(4, 101.25), (9, 99.5)]
+            .map(|(code, price)| ArbQuote {
+                venue: ArbVenue::from_code(code),
+                dex_name: String::new(),
+                price,
+                my_price: 100.,
+                spread_pct: price - 100.,
+                deposit_blocked: false,
+                withdraw_blocked: false,
+            })
+            .into(),
+        ..Default::default()
+    };
+    pane.labels
+        .update(&state.chart_labels, &Default::default(), inputs);
+    state.panes.push(pane);
+    state.prepare_text(ctx)?;
+    Ok(state.panes.pop().expect("prepared pane"))
+}
+
+/// A soft plate lets vertical candles and grid lines cut through names and digits.
+#[test]
+fn venue_list_blocks_rules_across_the_whole_column() {
+    check_overlay(|ctx| {
+        let pane = book_frame(ctx)?;
+        assert_eq!(pane.arb_hits.len(), 2);
+        let [band] = pane.column_bands.as_slice() else {
+            panic!("expected one venue column")
+        };
+        let [x, y, w, h] = band.rect;
+        let sf = ctx.scale_factor() / ctx.content_zoom();
+        let [left, top, width, height] = pane.caption_plates[band.row].map(|v| v / sf);
+        assert!(left < x && top < y && left + width > x + w && top + height > y + h);
+        let plate = pane
+            .readout_rects
+            .iter()
+            .find(|r| r.dst == pane.caption_plates[band.row])
+            .expect("venue plate in the GPU readout batch");
+        assert_eq!(plate.bg, [1.; 4], "no underlying rule may show through");
+        assert_eq!(plate.m[0], 0., "no stroke inside the text box");
+        assert!(pane.action_rects.iter().any(|button| {
+            button.mark.action == moon_core::config::ChartAction::AutoFigures
+                && button.y + button.h <= y
+        }));
+        Ok(())
+    });
+}
+
+/// The first frame must reserve the close, star and lock before shaping any ladder price.
+#[test]
+fn ladder_prices_clear_the_book_controls() {
+    check_overlay(|ctx| {
+        let pane = book_frame(ctx)?;
+        let buttons: Vec<_> = pane.action_rects.iter().filter(|b| b.x >= 410.).collect();
+        assert_eq!(buttons.len(), 2);
+        let mut shown = Vec::new();
+        // A fresh run pool has one price in each odd slot of a drawn grid row.
+        for index in 1..=20 {
+            if pane
+                .ladder_runs
+                .get(index * 2 + 1)
+                .is_some_and(|run| run.is_cached())
+            {
+                let center = 460. - index as f32 * 20.;
+                let (top, bottom) = (center - 7.75, center + 7.75);
+                assert!(top >= 75., "price {index} touches the 22 px close at y=53");
+                for button in &buttons {
+                    assert!(
+                        bottom <= button.y || top >= button.y + button.h,
+                        "price {index} touches {:?}",
+                        button.mark
+                    );
+                }
+                shown.push(index);
+            }
+        }
+        assert_eq!(shown, (3..=18).collect::<Vec<_>>(), "keep the clear rows");
+        Ok(())
     });
 }
 
@@ -279,34 +443,27 @@ fn group_window_minimum_keeps_both_chart_actions_readable() {
     use crate::persistence::panel_meta::min_extent;
     use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W};
     use gpui::{px, size};
-    crate::test_support::fixtures::on_visual_stack(|| {
-        let mut app = gpui::TestAppContext::single();
-        let bounds = size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H));
-        // Check the collapsed book tab beside the 18% rail and the full two-sided dock.
-        // Each split consumes a six-pixel handle, the chart frame one pixel per side.
-        for width in [
-            (GROUP_WINDOW_MIN_W - 6.) * 0.82,
-            GROUP_WINDOW_MIN_W - min_extent("Coins") - ExchangeBooksPanel::MIN_WIDTH - 12.,
-        ] {
-            let ran = std::rc::Rc::new(std::cell::Cell::new(false));
-            let window = app.open_window(bounds, |_, _| {
-                let slot = moon_chart::view::Rect {
-                    x: 0.,
-                    y: 0.,
-                    w: width - 2.,
-                    h: GROUP_WINDOW_MIN_H
-                        - design::HEADER_TOP_H
-                        - design::TOOLBAR_H
-                        - design::STATUS_H
-                        - min_extent("Orders"),
-                };
-                OverlayProbe(ran.clone(), Some(slot))
-            });
-            let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
-            visual.simulate_frame();
-            assert!(ran.get(), "GPUI must prepare the chart overlays");
-        }
-    });
+    let bounds = size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H));
+    // Check the collapsed book tab beside the 18% rail and the full two-sided dock.
+    // Each split consumes a six-pixel handle, the chart frame one pixel per side.
+    for width in [
+        (GROUP_WINDOW_MIN_W - 6.) * 0.82,
+        GROUP_WINDOW_MIN_W - min_extent("Coins") - ExchangeBooksPanel::MIN_WIDTH - 12.,
+    ] {
+        let slot = moon_chart::view::Rect {
+            x: 0.,
+            y: 0.,
+            w: width - 2.,
+            h: GROUP_WINDOW_MIN_H
+                - design::HEADER_TOP_H
+                - design::TOOLBAR_H
+                - design::STATUS_H
+                - min_extent("Orders"),
+        };
+        check_overlay_in(bounds, Some(slot), move |ctx| {
+            OverlayProbe::check_scale(ctx, Some(slot))
+        });
+    }
 }
 
 /// Measures grouping and row construction against cloning pristine rows in the test profile.

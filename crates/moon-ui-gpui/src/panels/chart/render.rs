@@ -563,6 +563,7 @@ impl Render for ChartPanel {
             .children(auto_card)
             .children(close_btns.into_iter().map(|(idx, right, top)| {
                 let entity = cx.entity();
+                let [x, y, w, h] = crate::design::chart_close_bounds(right, top, 1.0);
                 MoonButton::new(SharedString::from(format!("chart-close-{idx}")))
                     // Make the close glyph brighter and heavier than the former muted
                     // text_muted@0.78 Ghost foreground. `text_segment` supplies full `text` color
@@ -572,7 +573,7 @@ impl Render for ChartPanel {
                     .size(MoonSize::Xs)
                     .variant(MoonButtonVariant::Ghost)
                     // Use a 22×22 hit area to avoid missing into the book when closing charts quickly.
-                    .bounds(MoonRect::new(right - 26.0, top + 3.0, 22.0, 22.0))
+                    .bounds(MoonRect::new(x, y, w, h))
                     .on_click(move |_, _w, app| {
                         entity.update(app, |this, cx| this.remove_pane(idx, cx));
                     })

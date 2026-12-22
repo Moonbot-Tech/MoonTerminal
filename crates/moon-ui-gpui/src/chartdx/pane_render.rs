@@ -36,15 +36,10 @@ pub(in crate::chartdx) struct PaneRender {
     /// Current X-scale badge: the milliseconds the plot spans, from [`time_scale_ms`]. Computed
     /// by `sync_from_market_source` beside [`Self::scale_badge`].
     pub(in crate::chartdx) time_scale_ms: Option<i64>,
-    /// Finished translucent plate under the corner caption, in DEVICE pixels `[x, y, w, h]`.
-    ///
-    /// Computed by `prepare_text`, which owns the caption's geometry, and drawn verbatim by
-    /// `sync_readout_params`. A zero height means no caption is drawn this frame. This is the ONE
-    /// caption's plates, one per column: the coin's and, when the two lines split around the order
-    /// book's left edge, the core name's. Measuring each drawn row separately is what let the plate
-    /// drift away from the text it sits under; a single plate spanning both columns would instead
-    /// darken the candles lying between them.
+    /// One plate per caption module, in device pixels `[x, y, w, h]`. Zero height means absent.
     pub(in crate::chartdx) caption_plates: [[f32; 4]; text::CAPTION_PLATES],
+    /// Venue tables mask candles even when a new module reuses the previous plate's bounds.
+    pub(in crate::chartdx) opaque_plates: [bool; text::CAPTION_PLATES],
     /// Build buffer for the click boxes, taken and returned like the bars' scratch beside it: the
     /// boxes are grown per line and converted once, and a fresh vector per pane per frame is churn
     /// on the present path.
@@ -704,6 +699,7 @@ impl PaneRender {
             scale_badge: None,
             time_scale_ms: None,
             caption_plates: [[0.0; 4]; text::CAPTION_PLATES],
+            opaque_plates: [false; text::CAPTION_PLATES],
             caption_bars: Vec::new(),
             caption_bars_scratch: Vec::new(),
             volume_boxes: Vec::new(),

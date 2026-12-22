@@ -33,7 +33,7 @@ pub(in crate::chartdx) fn format_ladder_labels(
 }
 
 impl RenderState {
-    /// Print each visible ladder row's volume at the zone's left edge and its price at the right.
+    /// Print complete rows clear of pane controls, volume on the left and price on the right.
     ///
     /// Rows too thin for a line print nothing — the bars still show the grid. A row whose notional
     /// reaches the tab's highlight threshold of the biggest visible row prints its volume in the
@@ -75,7 +75,8 @@ impl RenderState {
         let row_px = (row_h * f64::from(view.price_to_px)) as f32 / sf;
         // A tenth of slack: the step sized the row from the sync's pixel ratio, which can differ from
         // this pass's by the window's content zoom.
-        if row_px < label_line_px(self.label_font_delta) * 0.9 {
+        let line_h = label_line_px(self.label_font_delta);
+        if row_px < line_h * 0.9 {
             return Ok(());
         }
         let left = view.bounds[0] / sf + LADDER_TEXT_PAD_X;
@@ -91,6 +92,12 @@ impl RenderState {
         }));
         let delta = self.label_font_delta;
         let pr = &mut self.panes[idx];
+        let [pane_x, pane_y, pane_w, _] = pr.pane_bounds;
+        let close = crate::design::chart_close_bounds(
+            (pane_x + pane_w) / sf,
+            pane_y / sf,
+            ctx.content_zoom(),
+        );
         let mut result = Ok(());
         // The widest volume printed this frame: the crosshair's "past the volumes" home clears it.
         let mut volumes_w: Option<f32> = None;
@@ -98,8 +105,20 @@ impl RenderState {
             let y = (view.bounds[1] + view.bounds[3]
                 - (row.price as f32 - view.view_price0) * view.price_to_px)
                 / sf;
-            // A row prints while its centre is inside the zone; the emitted margin's rows do not.
-            if y < top || y > bottom {
+            // Reserve a whole line at the original price. Moving it to dodge a button would
+            // attach a different price to the depth bar underneath.
+            let first = y - line_h * 0.5;
+            let last = y + line_h * 0.5;
+            let overlaps =
+                |[x, y, w, h]: [f32; 4]| x < right && x + w > left && y < last && y + h > first;
+            if first < top
+                || last > bottom
+                || overlaps(close)
+                || pr
+                    .action_rects
+                    .iter()
+                    .any(|b| overlaps([b.x, b.y, b.w, b.h]))
+            {
                 continue;
             }
             let row_ink = if big_at.is_some_and(|at| row.notional >= at) {

@@ -62,7 +62,7 @@ use zone::{elastic_band, filter_header_right, zone_anchor, zone_bounds, zone_sta
 impl RenderState {
     /// Draw every configured caption for one pane and publish its backing plates.
     ///
-    /// Returns whether the plates moved, which the caller folds into its readout-metrics flag.
+    /// Returns whether the readout batch needs new geometry or a different plate opacity.
     pub(in crate::chartdx) fn draw_pane_captions(
         &mut self,
         ctx: &mut gpui::GpuCanvasTextContext<'_>,
@@ -198,13 +198,22 @@ impl RenderState {
         }
         act_draws.clear();
         pane.action_draws = act_draws;
-        let changed =
-            self.panes[idx].caption_plates != plates || self.panes[idx].caption_bars != bars;
+        // A candle wick through a decimal point reads as another digit. Keep the module's
+        // plate switch, but make an enabled venue plate block the entire plot underneath.
+        let mut opaque = [false; CAPTION_PLATES];
+        for band in &pane.column_bands {
+            opaque[band.row] = fit::caption_field(&cfg.rows[band.row], ARB_PART_BASE)
+                == Some(ChartLabelField::ArbColumn);
+        }
+        let changed = pane.caption_plates != plates
+            || pane.opaque_plates != opaque
+            || pane.caption_bars != bars;
         if changed {
-            self.panes[idx].caption_plates = plates;
+            pane.caption_plates = plates;
+            pane.opaque_plates = opaque;
             // Swapped rather than assigned: the published bars become the next pass's scratch, so
             // neither buffer is reallocated and what is published is replaced only when it moved.
-            std::mem::swap(&mut self.panes[idx].caption_bars, &mut bars);
+            std::mem::swap(&mut pane.caption_bars, &mut bars);
         }
         self.panes[idx].caption_bars_scratch = bars;
         // Rebuilt in place so a chart with a volume block allocates nothing per frame.
