@@ -3770,11 +3770,10 @@ async function shellRail(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
-/** Measure the browser's resolved text and layered backgrounds, including translucent selections. */
-async function shellContrast(p) {
-    const samples = [];
+/** Collect contrast on resolved, composited backgrounds, including translucent selections. */
+function contrastReader(p, samples) {
     /** Paint each ancestor down to the actual control before computing relative luminance. */
-    async function measure(selectors) {
+    return async function measure(selectors) {
         samples.push(...await p.evaluate(selectors => {
             const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
             const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
@@ -3798,7 +3797,13 @@ async function shellContrast(p) {
                 return [selector, (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)];
             });
         }, selectors));
-    }
+    };
+}
+
+/** Measure controls on the real tabs after navigation. */
+async function shellContrast(p) {
+    const samples = [];
+    const measure = contrastReader(p, samples);
     await p.waitForSelector("#report-body .hero");
     await measure(["#app-nav button.active", "#report-period button.active", "#report-period button:not(.active)"]);
     await nav(p, "settings");
@@ -4330,6 +4335,74 @@ const SCREENS = [
         const close = fixture("trades").trades[0];
         if (await p.$(".trade-day") || !(await p.locator(".trade-row").first().textContent()).includes(close.closed_short_text || close.closed_text))
             throw new Error("Old hosts need their original dates without synthetic groups");
+    } },
+    { name: "deals-layout", run: async p => {
+        const issues = [];
+        const inline = await p.evaluate(() => {
+            if (!document.body.classList.contains("side-nav")) return false;
+            for (const [edge, px] of Object.entries({ top: 44, bottom: 21, left: 47, right: 47 }))
+                document.documentElement.style.setProperty("--tg-safe-area-inset-" + edge, px + "px");
+            return true;
+        });
+        let pending;
+        await p.route("**/api/trades", route => { pending = route; }, { times: 1 });
+        await nav(p, "deals");
+        const list = p.locator('section[data-tab="trades"] .skeleton');
+        await list.waitFor();
+        await shellShot(p, "deals-loading");
+        if (await list.locator(".skel-hero").count() || await list.locator(".skel-row .skel").count() !== 16)
+            issues.push("expected eight pairs without a headline");
+        const trade = { ...CHART_TRADE, coin: "1000000XALPHABET", market: "XALPHAUSD", side: "sell",
+            profit: -2.4, profit_text: "-2.40$", profit_pct: -0.8, profit_pct_text: "-0.80%",
+            closed_day: "2026-10-16", closed_time_text: "12:39" };
+        const reply = { json: { trades: [trade], limit: 50 } };
+        await pending.fulfill(reply);
+        await p.route("**/api/trades", route => route.fulfill(reply));
+        await p.waitForSelector(".trade-row");
+        const segment = p.locator('[data-seg="orders"]');
+        const before = await segment.boundingBox();
+        await segment.click();
+        await p.waitForSelector('section[data-tab="orders"] .pane-summary');
+        await settle(p);
+        await shellShot(p, "deals-open");
+        const after = await segment.boundingBox();
+        const summary = await p.locator('section[data-tab="orders"] .pane-summary').boundingBox();
+        if (inline && (JSON.stringify(before) !== JSON.stringify(after) || summary.y < after.y + after.height))
+            issues.push("switch moved or overlaps summary " + JSON.stringify({ before, after, summary }));
+        await p.click('[data-seg="trades"]');
+        let ticks;
+        await p.route("**/api/trade/ticks", route => { ticks = route; }, { times: 1 });
+        await p.locator(".trade-row").press("Enter");
+        await p.waitForSelector(".closed-detail .chart-loading");
+        await settle(p);
+        await shellShot(p, "tape-loading");
+        const plot = p.locator(".closed-detail .chart-area:visible");
+        const loading = await plot.boundingBox();
+        if (await plot.locator(".chart-loading .skel").count() !== 3) issues.push("expected three tape bars");
+        await ticks.fulfill({ json: tradeTicks("ok") });
+        await plot.locator("canvas").waitFor();
+        if (Math.abs((await plot.boundingBox()).height - loading.height) > 1) issues.push("tape shifted");
+        const checkTape = async key => {
+            const pane = await p.locator(".trade-detail .sheet-scroll").boundingBox();
+            const box = await plot.boundingBox();
+            if (box.y + box.height > pane.y + pane.height + 1 || box.height < 95)
+                issues.push(key + " tape clipped " + JSON.stringify({ box, pane }));
+        };
+        if (inline) await checkTape("initial");
+        if (await p.isVisible(".trade-panes .report-grip")) {
+            const samples = [];
+            await contrastReader(p, samples)([".selected .trade-profit", ".selected .trade-percent", ".selected .order-side",
+                ".selected .trade-time", ".selected .trade-row-meta", ".selected .order-coin"]);
+            console.log("Selected row", JSON.stringify(samples));
+            if (samples.some(([, ratio]) => ratio < 4.5)) issues.push("low contrast");
+            for (const key of ["Home", "End"]) {
+                await p.locator(".trade-panes .report-grip").press(key);
+                await settle(p);
+                await shellShot(p, "tape-" + key);
+                await checkTape(key);
+            }
+        }
+        if (issues.length) throw new Error(issues.join(", "));
     } },
     { name: "deals-states", api: () => {
         let calls = 0;

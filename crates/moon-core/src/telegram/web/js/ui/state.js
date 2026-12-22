@@ -18,13 +18,13 @@ function sizeWarning() {
 
 if (typeof ResizeObserver === "function") new ResizeObserver(sizeWarning).observe(paneStatus);
 
-// One generic skeleton for every tab: a hero bar and five rows.
-export function skeleton(host) {
+/** A list can supply its bar widths instead of the default summary and five rows. */
+export function skeleton(host, listWidths) {
     host.appendChild(el("p", "sr-only", tr("mini_loading")));
     var card = el("div", "skeleton");
     card.setAttribute("aria-hidden", "true");
-    card.appendChild(el("div", "skel skel-hero"));
-    var widths = ["72%", "48%", "64%", "40%", "56%"];
+    if (!listWidths) card.appendChild(el("div", "skel skel-hero"));
+    var widths = listWidths || ["72%", "48%", "64%", "40%", "56%"];
     var i;
     for (i = 0; i < widths.length; i++) {
         var row = el("div", "skel-row");
@@ -37,9 +37,10 @@ export function skeleton(host) {
     host.appendChild(card);
 }
 
-export function showLoading(host) {
+/** Replace the pane while retaining the shared loading announcement. */
+export function showLoading(host, listWidths) {
     clear(host);
-    skeleton(host);
+    skeleton(host, listWidths);
 }
 
 // What «Retry» runs: the shell's refresh of the shown tab, set once at startup (setRetry).

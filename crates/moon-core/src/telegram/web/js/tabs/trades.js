@@ -11,7 +11,7 @@ import { landscape } from "../ui/header.js";
 import { applyMoney, tradePct } from "../ui/money.js";
 import { fullName } from "../ui/name.js";
 import { closeSheet, sheetOpen } from "../ui/sheet.js";
-import { emptyState, showError } from "../ui/state.js";
+import { emptyState, showError, showLoading } from "../ui/state.js";
 import { readState } from "../ui/updated.js";
 import { coinTarget } from "./market-link.js";
 import { splitPane } from "./report-split.js";
@@ -187,6 +187,7 @@ landscape.addEventListener("change", () => {
 
 export const TRADES_TAB = {
     paint: paintTrades,
+    loading: () => showLoading(sections.trades, ["46%", "38%", "52%", "34%", "44%", "40%", "50%", "36%"]),
     path: "/api/trades",
     pollMs: REPORT_POLL_MS,
     revoke: dropList,

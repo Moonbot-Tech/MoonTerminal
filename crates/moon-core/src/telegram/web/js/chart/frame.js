@@ -17,11 +17,14 @@ export function chartTransient(res) {
     return res.status === 503 || res.status === 504 || res.status === 0;
 }
 
-export function chartSkeleton(host) {
+/** A tape can request short bars within the same busy frame as a live plot. */
+export function chartSkeleton(host, bars) {
     clear(host);
     var box = el("div", "chart-state chart-loading");
     box.setAttribute("aria-busy", "true");
-    box.appendChild(el("div", "chart-skeleton"));
+    if (bars) {
+        for (const width of bars) box.appendChild(el("div", "skel")).style.width = width;
+    } else box.appendChild(el("div", "chart-skeleton"));
     box.appendChild(el("p", "sr-only", tr("mini_chart_loading")));
     host.appendChild(box);
 }
