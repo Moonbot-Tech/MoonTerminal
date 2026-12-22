@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} ядер"
 screener.core_group_more_one: "ще %{n}"
 screener.core_group_more_few: "ще %{n}"
 screener.core_group_more_many: "ще %{n}"
-screener.footer_cores_one: "%{n} ядро"
-screener.footer_cores_few: "%{n} ядра"
-screener.footer_cores_many: "%{n} ядер"
+screener.count_cores_one: "%{n} ядро"
+screener.count_cores_few: "%{n} ядра"
+screener.count_cores_many: "%{n} ядер"
 screener.empty_query_and_vol: "Немає монет за запитом «%{query}» (Vol. від %{vol})"
 screener.empty_vol_filter: "Немає монет із Vol. від %{vol} — очистіть фільтр"
+screener.empty_query_and_vol_differs: "Немає монет за запитом «%{query}» (мінімум Vol. у кожної біржі свій)"
+screener.empty_vol_differs: "Немає монет із Vol. від мінімуму своєї біржі — зменште його"
 
 screener.window_title: "MoonTerminal — Скринер"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Скринер"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Немає ринкових даних — підключіть ядро"
 screener.empty_no_data: "Ринкові дані ще не отримано"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Під вибрані фільтри немає рядків"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Позначені ядра зараз не підключені або приховані. Позначте внизу інші або «%{all}»"
+screener.empty_cores_away: "Позначені ядра зараз не підключені або приховані. Позначте вгорі інші або «%{all}»"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "Ф’юч"
 screener.default_view: "Типовий вигляд"
 screener.rows_per_core: "Рядок на кожне ядро"
 screener.remember_selection: "Запам'ятовувати вибір"
-screener.remember_selection_tip: "Фільтри вкладки «%{tab}» повернуться, коли Скринер відкриється знову, і після перезапуску термінала: ядра, Type, Listed, монета й обсяг"
+screener.remember_selection_tip: "Фільтри вкладки «%{tab}» повернуться, коли Скринер відкриється знову, і після перезапуску термінала: ядра, Type, Listed і монета"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -85,11 +87,12 @@ screener.level.event_no_history: "Шукати «%{event}» поки немає 
 screener.level.event_no_rows: "«%{event}» немає за чим шукати: жоден рядок автофігур не має позначки %{mark}"
 screener.level.event_no_kind: "Підтиск немає за чим шукати: серед автофігур немає рядка «%{row}» з позначкою %{mark}. Його можна додати кнопкою автофігур вище"
 screener.level.min_volume: "Мін. обсяг 24г"
-screener.level.any_volume: "будь-який"
 screener.level.most_volatile: "Найволатильніші"
 screener.level.most_volatile_tip: "Скільки найволатильніших за 24 години монет брати у відбір. 0 — усі"
 screener.level.scanning: "Шукаємо монети біля рівнів…"
 screener.level.nothing: "Під вибрані біржу та обсяг не підходить жодна монета"
+screener.level.nothing_vol: "Під вибрану біржу й обсяг від %{vol} не підходить жодна монета"
+screener.level.nothing_vol_differs: "Жодна монета не набирає мінімальний обсяг своєї біржі"
 screener.level.no_rows: "«Біля рівня» немає за чим добирати: жоден рядок автофігур не має позначки %{mark}. Монети йдуть за обсягом"
 screener.level.no_exchanges: "Біржі ще не підключені"
 screener.level.no_candles: "Свічок поки немає"
@@ -110,7 +113,7 @@ screener.level.ruler_armed: "Протягніть лівою кнопкою по
 screener.level.arrival_flash: "%{tab}: блимати рамкою нової монети"
 screener.level.arrival_flash_tip: "Коли добір ставить у сітку іншу монету, її графік недовго блимає, як щойно відкритий"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Перегляд"
 screener.preview.switch_tip: "Графік монети, вибраної в таблиці"
 screener.preview.narrow: "Поруч із таблицею немає місця для графіка: зробіть вікно ширшим"
@@ -139,3 +142,7 @@ screener.open.pair: "Її ф'ючерс і спот на цій самій бі�
 screener.open.all: "Монету на всіх підключених біржах"
 screener.open.ticked: "Монету на позначених біржах"
 screener.open.no_exchanges: "Біржі ще не підключено"
+
+screener.volumes.title: "Мінімальний обсяг за 24 години"
+screener.volumes.locked_tip: "Одне число на всі біржі. Відкрийте замок, щоб задати кожній біржі своє"
+screener.volumes.unlocked_tip: "У кожної біржі своє число. Закрийте замок, і в усіх стане %{vol}: число, задане останнім"

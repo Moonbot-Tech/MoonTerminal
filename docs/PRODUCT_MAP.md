@@ -265,10 +265,10 @@ no data until it is shown; the gear beside the tabs holds what concerns the whol
 the selection is remembered, which four timeframes the preview shows at once and whether it shows its
 figures, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
-the cores of the clicked core's group. The Coins tab is the table of every market; its `24h Move`
+the cores of the clicked core's group. Each tab keeps its controls in one row under the tabs. The Coins tab is the table of every market; its `24h Move`
 column says where the last 24 hours took the price, with the sign, and by what way: up, down, flat,
 up and back, down and back; it stays empty until the core's candles reach a day back. Beside the table
-stands the preview of the coin chosen in it, behind the bottom bar's Preview switch (on as shipped):
+stands the preview of the coin chosen in it, behind the Preview switch of that row (on as shipped):
 the Levels tab's own cell with its lines, bell, ruler and Ctrl captions, on one timeframe (1h as
 shipped) or on four at once (1m, 5m, 15m and 1h until the gear says otherwise), opened on the last 200 bars with room right of the price; under the charts stand the coin's correlation with
 BTC of its own exchange over 24 hours, by five-minute moves, and its turnover of the last minute. A
@@ -282,8 +282,8 @@ and the news their height when the window is resized, maximised, closed and open
 no room for the table and the preview goes without the preview. A yellow bell stands after the name of a
 coin an alert stands on, wherever on its exchange it was placed. A short tour walks through these controls by itself the first time the
 window opens, and again from the «?» beside the window's gear. The Levels tab is a grid of mini charts of the coins
-nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
-turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest
+nearest to a level: every market of the connected exchanges, or of one, over the minimum 24-hour
+turnover of its exchange in USD (the popup below), delivery contracts aside, ranked once a minute by the distance to its nearest
 horizontal level in ATRs (a level touched once stands farther back), of the auto-figure rows marked for
 picking coins; the other marked rows are drawn in the cell and rank a coin only when no level row is marked, or by turnover, or by the 24-hour or 1-hour range; with no such row the tab says over the grid that the coins go by turnover; the coins are the
 N most volatile over 24 hours (50 as shipped, over a floor of $5M a day; 0 for all), or only those with a line that shows a chosen event now — a
@@ -316,17 +316,26 @@ column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot's `Both`, `Spot Onl
 `Futures Only` in its filter — saying whether the coin trades on both
 market kinds of that exchange, read from the arbitrage stream and the catalogs of connected
 cores, with `…` for the first minute after a core connects, while the answer is still on its
-way; the footer's Filters menu holds the Type and Listed multi-select lists as two sections, its
+way; the control row's Filters menu holds the Type and Listed multi-select lists as two sections, its
 button reading "Filters: N" while N of them narrow the table and its tooltip naming each one's value,
-all for that window only — unless "Remember selection" in the gear (off by default) keeps the footer's
-sources, Type, Listed, Market and Vol. for the next window and across a restart; a ticked core that is
-away keeps its tick, and the table says so when none of the ticked ones is there; the Market and Vol.
-boxes name themselves by placeholder and tooltip, the coin count ellipsizes first in a narrow window,
-and the window goes as narrow as the footer needs, with the
+all for that window only — unless "Remember selection" in the gear (off by default) keeps the row's
+sources, Type, Listed and Market for the next window and across a restart; a ticked core that is
+away keeps its tick, and the table says so when none of the ticked ones is there; the minimum
+24-hour volume is a button on both tabs, opening the same popup: a line per connected exchange with a
+slider that snaps to its marks (none, 100k … 1b) and a field for any number (`500k`, `1.5m`, empty for
+none), one more line for cores whose exchange has no name, and a lock. Closed, as shipped, it gives every
+edit to all the exchanges; open, each keeps its own number, and closing it gives all the one set last.
+The numbers and the lock rule both tabs, are always remembered, and an exchange that is away keeps its
+own; until the first edit each tab goes by the number it had (1m on Coins, $5M on Levels, or the one
+stored before), and the button shows the common number, or the least of the connected exchanges' and `≠` (`>500k ≠`), the numbers
+by name in its tooltip, and drops its own name in a window with no room for the captions of the row; the
+Coins tab compares in the quote currency of the market, the Levels tab in USD; the Market
+box names itself by placeholder and tooltip, the coin count ellipsizes first in a narrow window,
+and the window goes as narrow as the row needs, with the
 columns stretched to whatever width it has, and never drawn narrower than their values, the table
 scrolling sideways instead; 24h Move puts the way of the day before the number — `↑` rose, `↓` fell,
 `↑↓` rose and came back, `↓↑` fell and came back, `↔` hardly moved, as its header's tooltip says —; Default view in the column menu restores the shipped
-sort, Vol. filter and eight columns — Market, Core, Vol., 1m vol, 24h Delta, 24h Move, Leverage and
+sort and eight columns, and the minimum volume while it was never edited in the popup — Market, Core, Vol., 1m vol, 24h Delta, 24h Move, Leverage and
 PnL; a trader who had the Screener before they became the default keeps his own), the news panel
 (per-core feed, tag filters, jump to a coin), Log (core lines, addresses
 redacted; for a core on a Linux server the terminal can enter, its whole trading log for a

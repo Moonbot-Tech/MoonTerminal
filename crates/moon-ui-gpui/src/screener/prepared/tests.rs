@@ -30,7 +30,7 @@ fn grouped_select_4000x60_probe() {
                 let prime_ms = start.elapsed().as_secs_f64() * 1_000.0;
                 println!("[probe] partial-scope background prime_ms={prime_ms:.3}");
             }
-            let select = || prepared.select(ranks, &coin, 0.0, "vol24", true, grouped);
+            let select = || prepared.select(ranks, &coin, &NO_FLOORS, "vol24", true, grouped);
             let start = Instant::now();
             let first = black_box(select());
             let first_ms = start.elapsed().as_secs_f64() * 1_000.0;
@@ -87,6 +87,12 @@ fn entries(cores: u64, markets: usize) -> Vec<Entry> {
         .collect()
 }
 
+/// More cores than any publication here has.
+const CORES_MOST: usize = 64;
+
+/// No least volume on any core.
+const NO_FLOORS: [f64; CORES_MOST] = [0.0; CORES_MOST];
+
 /// Adapt the old parity assertions to the explicit ungrouped selection path.
 fn select_ungrouped(
     prepared: &Prepared,
@@ -96,7 +102,7 @@ fn select_ungrouped(
     key: &str,
     desc: bool,
 ) -> (Vec<usize>, usize, usize) {
-    let selection = prepared.select(ranks, query, volume, key, desc, false);
+    let selection = prepared.select(ranks, query, &[volume; CORES_MOST], key, desc, false);
     let indices = selection
         .rows
         .into_iter()
@@ -285,7 +291,7 @@ fn the_listed_list_keeps_only_the_ticked_answers() {
     };
     let one_sided = ticked(&[Listing::SpotOnly, Listing::FuturesOnly]);
     assert_eq!(one_sided.0, ["Xalpha1Usdt", "Xalpha3Usdt"]);
-    // The footer's total stays the universe; only "shown" follows the list.
+    // The bar's total stays the universe; only "shown" follows the list.
     assert_eq!((one_sided.1, one_sided.2), (4, 2));
     assert_eq!(ticked(&[Listing::Unknown]).0, ["Xalpha2Usdt"]);
     assert_eq!(ticked(&[Listing::Both]).0, ["Xalpha0Usdt"]);
@@ -293,7 +299,7 @@ fn the_listed_list_keeps_only_the_ticked_answers() {
     assert_eq!(ticked(&[]).0.len(), 4);
 }
 
-/// The UI pass excludes background market preparation and includes footer counts and sorting.
+/// The UI pass excludes background market preparation and includes the bar's counts and sorting.
 #[test]
 #[ignore = "scale probe: run by hand with --ignored --nocapture"]
 fn scale_probe_prepared_selection() {
@@ -316,7 +322,7 @@ fn scale_probe_prepared_selection() {
                     Some(9),
                 ],
                 query,
-                0.0,
+                &NO_FLOORS,
                 "vol24",
                 true,
                 false,
@@ -392,31 +398,36 @@ fn only_the_listed_list_hiding_a_waiting_row_counts_as_a_wait() {
     assert!(prepared.hides_waiting_rows(
         &both_cores,
         &query("", &[Listing::FuturesOnly]),
-        0.0,
+        &NO_FLOORS,
         false
     ));
     // The ticks admit waiting rows: nothing is hidden by them.
-    assert!(!prepared.hides_waiting_rows(&both_cores, &query("", &[Listing::Unknown]), 0.0, false));
-    assert!(!prepared.hides_waiting_rows(&both_cores, &query("", &[]), 0.0, false));
+    assert!(!prepared.hides_waiting_rows(
+        &both_cores,
+        &query("", &[Listing::Unknown]),
+        &NO_FLOORS,
+        false
+    ));
+    assert!(!prepared.hides_waiting_rows(&both_cores, &query("", &[]), &NO_FLOORS, false));
     // The Market box already drops them.
     assert!(!prepared.hides_waiting_rows(
         &both_cores,
         &query("NOSUCHCOIN", &[Listing::FuturesOnly]),
-        0.0,
+        &NO_FLOORS,
         false,
     ));
     // So does the Vol. minimum.
     assert!(!prepared.hides_waiting_rows(
         &both_cores,
         &query("", &[Listing::FuturesOnly]),
-        1.0e12,
+        &[1.0e12; CORES_MOST],
         false
     ));
     // The waiting core is not on screen.
     assert!(!prepared.hides_waiting_rows(
         &[None, Some(0)],
         &query("", &[Listing::FuturesOnly]),
-        0.0,
+        &NO_FLOORS,
         false,
     ));
 }
@@ -445,12 +456,12 @@ fn pending_non_lead_does_not_make_empty_state_collecting() {
     let ranks = [Some(0), Some(1), Some(2)];
     assert!(
         prepared
-            .select(&ranks, &coin, 0.0, "market", false, true)
+            .select(&ranks, &coin, &NO_FLOORS, "market", false, true)
             .rows
             .is_empty()
     );
-    assert!(!prepared.hides_waiting_rows(&ranks, &coin, 0.0, true));
-    assert!(prepared.hides_waiting_rows(&[None, Some(1), Some(2)], &coin, 0.0, true));
+    assert!(!prepared.hides_waiting_rows(&ranks, &coin, &NO_FLOORS, true));
+    assert!(prepared.hides_waiting_rows(&[None, Some(1), Some(2)], &coin, &NO_FLOORS, true));
 }
 
 /// The all-core scope separates venues while preserving one row for each canonical market.
@@ -469,7 +480,7 @@ fn all_cores_scope_gives_one_row_per_venue_market() {
     let selection = prepared.select(
         &[Some(0), Some(1), Some(2)],
         &crate::screener::view::CoinQuery::new("ALPHA1"),
-        0.0,
+        &NO_FLOORS,
         "market",
         false,
         true,
@@ -495,7 +506,7 @@ fn single_core_scope_keeps_per_core_rows() {
     let selection = prepared.select(
         &[None, Some(1)],
         &crate::screener::view::CoinQuery::new(""),
-        0.0,
+        &NO_FLOORS,
         "market",
         false,
         false,
@@ -534,7 +545,7 @@ fn per_core_mode_separate_providers_still_group_by_venue() {
     let selection = prepared.select(
         &[Some(0), Some(1)],
         &crate::screener::view::CoinQuery::new(""),
-        0.0,
+        &NO_FLOORS,
         "market",
         false,
         true,
@@ -561,7 +572,7 @@ fn partial_core_visibility_reaggregates_subset() {
     let prepared = Prepared::new(rows, "pnl", true);
     let query = crate::screener::view::CoinQuery::new("");
     let ranks = [None, Some(2), Some(1)];
-    let selection = prepared.select(&ranks, &query, 50.0, "pnl", true, true);
+    let selection = prepared.select(&ranks, &query, &[50.0; CORES_MOST], "pnl", true, true);
     assert_eq!(
         (selection.total, selection.shown, selection.cores_shown),
         (1, 1, 2)
@@ -573,7 +584,7 @@ fn partial_core_visibility_reaggregates_subset() {
     assert_eq!(group.agg.pnl, 10.0);
     assert_eq!(group.agg.orders, 2);
     assert_eq!(group.chart_core, 2);
-    let filtered = prepared.select(&ranks, &query, 150.0, "pnl", true, true);
+    let filtered = prepared.select(&ranks, &query, &[150.0; CORES_MOST], "pnl", true, true);
     assert_eq!(
         (filtered.total, filtered.shown, filtered.cores_shown),
         (1, 0, 0)
@@ -598,8 +609,15 @@ fn partial_scope_reuses_group_views_across_queries() {
         let slot = prepared.group_of[3] as usize;
         Arc::clone(&scope.groups[slot].as_ref().unwrap().members)
     };
-    let first = prepared.select(&ranks, &CoinQuery::new(""), 0.0, "vol24", true, true);
-    let second = prepared.select(&ranks, &CoinQuery::new("XALPHA1"), 1.0, "vol24", true, true);
+    let first = prepared.select(&ranks, &CoinQuery::new(""), &NO_FLOORS, "vol24", true, true);
+    let second = prepared.select(
+        &ranks,
+        &CoinQuery::new("XALPHA1"),
+        &[1.0; CORES_MOST],
+        "vol24",
+        true,
+        true,
+    );
     assert_eq!((second.total, second.shown), (2, 1));
     let row = &second.rows[0];
     let prior = first
@@ -615,7 +633,7 @@ fn partial_scope_reuses_group_views_across_queries() {
     let changed = prepared.select(
         &[Some(0), None, Some(2)],
         &CoinQuery::new("XALPHA1"),
-        1.0,
+        &[1.0; CORES_MOST],
         "vol24",
         true,
         true,
@@ -643,7 +661,7 @@ fn grouped_session_sort_keeps_absence_last_in_both_directions() {
         let selection = prepared.select(
             &[Some(0), Some(1)],
             &CoinQuery::new(""),
-            0.0,
+            &NO_FLOORS,
             "session_profit",
             descending,
             true,
@@ -682,7 +700,7 @@ fn cached_group_order_matches_uncached_order_for_every_key_and_direction() {
                 &prepared.market_groups[prepared.group_of[lead] as usize]
             });
             assert_eq!(prepared.sorted_groups, uncached, "{key}, descending={desc}");
-            let selected = prepared.select(&ranks, &query, 0.0, key, desc, true);
+            let selected = prepared.select(&ranks, &query, &NO_FLOORS, key, desc, true);
             let selected: Vec<_> = selected.rows.iter().map(|row| row.lead).collect();
             assert_eq!(selected, uncached, "{key}, descending={desc}");
         }
@@ -702,7 +720,7 @@ fn grouped_sort_by_pnl_uses_sum() {
             .select(
                 &[Some(0), Some(1)],
                 &crate::screener::view::CoinQuery::new(""),
-                0.0,
+                &NO_FLOORS,
                 "pnl",
                 desc,
                 true,
@@ -723,7 +741,7 @@ fn unidentified_venue_never_merges_across_providers() {
     let selection = prepared.select(
         &[Some(0), Some(1), Some(2)],
         &crate::screener::view::CoinQuery::new(""),
-        0.0,
+        &NO_FLOORS,
         "market",
         false,
         true,
@@ -740,4 +758,41 @@ fn unidentified_venue_never_merges_across_providers() {
         selection.rows[1].group.as_ref().unwrap().members.as_ref(),
         [2]
     );
+}
+
+/// A publication of one market on three cores of two exchanges, the turnover 100 on all of them.
+/// Two cores share the first exchange and its feed.
+fn one_market_on_two_exchanges() -> Prepared {
+    let mut rows = entries(3, 1);
+    for (index, row) in rows.iter_mut().enumerate() {
+        let provider = (index as u64 / 2) * 2;
+        let data = std::sync::Arc::make_mut(&mut row.row.market_data);
+        data.provider = provider;
+        data.vol_24h = 100.0;
+        row.venue.id = Some(moon_core::feed::ExchangeId::new(provider as u8 + 1));
+    }
+    Prepared::new(rows, "market", false)
+}
+
+/// Each exchange's rows are held to that exchange's least volume, folded and not, and by the wait for
+/// Listed too.
+///
+/// Mutation: one floor for all the rows, or a floor looked up by the row's place instead of its core.
+#[test]
+fn an_exchange_is_filtered_by_its_own_floor() {
+    let prepared = one_market_on_two_exchanges();
+    let query = crate::screener::view::CoinQuery::new("");
+    let ranks = [Some(0), Some(1), Some(2)];
+    for (floors, folded, listed) in [
+        ([50.0, 50.0, 150.0], vec![0], vec![0, 1]),
+        ([150.0, 150.0, 50.0], vec![2], vec![2]),
+        ([150.0, 150.0, 150.0], vec![], vec![]),
+        ([0.0, 0.0, 100.0], vec![0, 2], vec![0, 1, 2]),
+    ] {
+        for (grouped, expected) in [(true, folded), (false, listed)] {
+            let selection = prepared.select(&ranks, &query, &floors, "market", false, grouped);
+            let leads: Vec<_> = selection.rows.iter().map(|row| row.lead).collect();
+            assert_eq!(leads, expected, "{floors:?}, grouped={grouped}");
+        }
+    }
 }

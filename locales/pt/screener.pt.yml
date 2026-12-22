@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} núcleos"
 screener.core_group_more_one: "mais %{n}"
 screener.core_group_more_few: "mais %{n}"
 screener.core_group_more_many: "mais %{n}"
-screener.footer_cores_one: "%{n} núcleo"
-screener.footer_cores_few: "%{n} núcleos"
-screener.footer_cores_many: "%{n} núcleos"
+screener.count_cores_one: "%{n} núcleo"
+screener.count_cores_few: "%{n} núcleos"
+screener.count_cores_many: "%{n} núcleos"
 screener.empty_query_and_vol: "Nenhuma moeda corresponde a «%{query}» (Vol. a partir de %{vol})"
 screener.empty_vol_filter: "Não há moedas com Vol. a partir de %{vol} — limpe o filtro"
+screener.empty_query_and_vol_differs: "Nenhuma moeda corresponde a «%{query}» (cada corretora tem o seu Vol. mínimo)"
+screener.empty_vol_differs: "Nenhuma moeda atinge o Vol. mínimo da sua corretora — reduza-o"
 
 screener.window_title: "MoonTerminal — Screener"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Screener"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Sem dados de mercado — conecte um núcleo"
 screener.empty_no_data: "Ainda não há dados de mercado"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Nenhuma linha corresponde aos filtros atuais"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Os núcleos marcados não estão conectados ou estão ocultos. Marque outros abaixo ou “%{all}”"
+screener.empty_cores_away: "Os núcleos marcados não estão conectados ou estão ocultos. Marque outros acima ou “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "Fut."
 screener.default_view: "Vista padrão"
 screener.rows_per_core: "Uma linha por núcleo"
 screener.remember_selection: "Lembrar a seleção"
-screener.remember_selection_tip: "Os filtros da aba “%{tab}” voltam quando o Screener abre de novo e depois que o terminal reinicia: núcleos, Type, Listed, moeda e volume"
+screener.remember_selection_tip: "Os filtros da aba “%{tab}” voltam quando o Screener abre de novo e depois que o terminal reinicia: núcleos, Type, Listed e moeda"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -85,11 +87,12 @@ screener.level.event_no_history: "Ainda não há onde procurar “%{event}”: a
 screener.level.event_no_rows: "“%{event}” não tem pelo que buscar: nenhuma linha de figuras automáticas tem a marca %{mark}"
 screener.level.event_no_kind: "A compressão não tem pelo que buscar: entre as figuras automáticas não há uma linha “%{row}” com a marca %{mark}. Dá para adicioná-la pelo botão de figuras automáticas acima"
 screener.level.min_volume: "Volume mín. 24h"
-screener.level.any_volume: "qualquer"
 screener.level.most_volatile: "Mais voláteis"
 screener.level.most_volatile_tip: "Entre quantas das moedas mais voláteis em 24 horas escolher. 0 — todas"
 screener.level.scanning: "Procurando moedas perto dos seus níveis…"
 screener.level.nothing: "Nenhuma moeda atende à corretora e ao volume escolhidos acima"
+screener.level.nothing_vol: "Nenhuma moeda atende à corretora escolhida e a um volume a partir de %{vol}"
+screener.level.nothing_vol_differs: "Nenhuma moeda atinge o volume mínimo da sua corretora"
 screener.level.no_rows: "“Perto de um nível” não tem pelo que buscar: nenhuma linha de figuras automáticas tem a marca %{mark}. As moedas seguem o volume"
 screener.level.no_exchanges: "Nenhuma corretora conectada ainda"
 screener.level.no_candles: "Ainda não há velas"
@@ -110,7 +113,7 @@ screener.level.ruler_armed: "Arraste com o botão esquerdo sobre o gráfico de q
 screener.level.arrival_flash: "%{tab}: piscar a moldura da moeda nova"
 screener.level.arrival_flash_tip: "Quando a busca coloca outra moeda na grade, o gráfico dela pisca por um momento, como um recém-aberto"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Prévia"
 screener.preview.switch_tip: "O gráfico da moeda escolhida na tabela"
 screener.preview.narrow: "Não há espaço para o gráfico ao lado da tabela: alargue a janela"
@@ -139,3 +142,7 @@ screener.open.pair: "Os futuros e o spot dela na mesma corretora"
 screener.open.all: "A moeda em todas as corretoras conectadas"
 screener.open.ticked: "A moeda nas corretoras marcadas"
 screener.open.no_exchanges: "Nenhuma corretora conectada ainda"
+
+screener.volumes.title: "Volume mínimo em 24 h"
+screener.volumes.locked_tip: "Um só número para todas as corretoras. Abra o cadeado para dar a cada uma o seu"
+screener.volumes.unlocked_tip: "Cada corretora tem o seu número. Feche o cadeado e todas passam a %{vol}, o último definido"

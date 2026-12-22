@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} cores"
 screener.core_group_more_one: "+%{n} more"
 screener.core_group_more_few: "+%{n} more"
 screener.core_group_more_many: "+%{n} more"
-screener.footer_cores_one: "%{n} core"
-screener.footer_cores_few: "%{n} cores"
-screener.footer_cores_many: "%{n} cores"
+screener.count_cores_one: "%{n} core"
+screener.count_cores_few: "%{n} cores"
+screener.count_cores_many: "%{n} cores"
 screener.empty_query_and_vol: "No coins match “%{query}” (Vol. from %{vol})"
 screener.empty_vol_filter: "No coins with Vol. from %{vol} — clear the filter"
+screener.empty_query_and_vol_differs: "No coins match “%{query}” (each exchange has its own minimum Vol.)"
+screener.empty_vol_differs: "No coins reach the minimum Vol. of their exchange — lower it"
 
 screener.window_title: "MoonTerminal — Screener"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Screener"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "No market data — connect a core"
 screener.empty_no_data: "No market data received yet"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "No rows match the current filters"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "The ticked cores are not connected or are hidden now. Tick others below, or “%{all}”"
+screener.empty_cores_away: "The ticked cores are not connected or are hidden now. Tick others above, or “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "Fut"
 screener.default_view: "Default view"
 screener.rows_per_core: "One row per core"
 screener.remember_selection: "Remember selection"
-screener.remember_selection_tip: "The “%{tab}” tab's filters come back when the Screener opens again, and after the terminal restarts: cores, Type, Listed, coin and volume"
+screener.remember_selection_tip: "The “%{tab}” tab's filters come back when the Screener opens again, and after the terminal restarts: cores, Type, Listed and coin"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -85,11 +87,12 @@ screener.level.event_no_history: "There is nothing to look for “%{event}” in
 screener.level.event_no_rows: "“%{event}” has nothing to search by: no auto-figure row is marked %{mark}"
 screener.level.event_no_kind: "A squeeze has nothing to search by: the auto figures have no “%{row}” row marked %{mark}. The auto-figures button above can add one"
 screener.level.min_volume: "Min. 24h volume"
-screener.level.any_volume: "any"
 screener.level.most_volatile: "Most volatile"
 screener.level.most_volatile_tip: "How many of the coins most volatile over 24 hours to choose from. 0 — all"
 screener.level.scanning: "Looking for coins near their levels…"
 screener.level.nothing: "No coin matches the exchange and the volume chosen above"
+screener.level.nothing_vol: "No coin matches the chosen exchange and a volume from %{vol}"
+screener.level.nothing_vol_differs: "No coin reaches the minimum volume of its exchange"
 screener.level.no_rows: "“Near a level” has nothing to search by: no auto-figure row is marked %{mark}. The coins go by volume"
 screener.level.no_exchanges: "No exchange connected yet"
 screener.level.no_candles: "No candles yet"
@@ -110,7 +113,7 @@ screener.level.ruler_armed: "Drag with the left button over any coin's chart: wh
 screener.level.arrival_flash: "%{tab}: blink the frame of a new coin"
 screener.level.arrival_flash_tip: "When the search puts another coin into the grid, its chart blinks for a moment, like a chart that has just opened"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Preview"
 screener.preview.switch_tip: "The chart of the coin chosen in the table"
 screener.preview.narrow: "There is no room for the chart beside the table: make the window wider"
@@ -139,3 +142,9 @@ screener.open.pair: "Its futures and spot on the same exchange"
 screener.open.all: "The coin on all connected exchanges"
 screener.open.ticked: "The coin on the ticked exchanges"
 screener.open.no_exchanges: "No exchange connected yet"
+
+# The popup of the least 24-hour volumes, on both tabs. The lock makes one number everybody's; `%{vol}` is
+# the number closing it gives to all.
+screener.volumes.title: "Minimum 24h volume"
+screener.volumes.locked_tip: "One number for every exchange. Open the lock to give each its own"
+screener.volumes.unlocked_tip: "Each exchange has its own number. Close the lock and they all become %{vol}, the number set last"

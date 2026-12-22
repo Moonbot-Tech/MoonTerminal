@@ -9,7 +9,7 @@ use moon_core::session::CoreId;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// A coherent source publication, including dense identities for cheap footer counts.
+/// A coherent source publication, including dense identities for cheap counts in the control bar.
 #[derive(Default)]
 pub(super) struct Prepared {
     pub entries: Vec<Entry>,
@@ -126,7 +126,7 @@ impl SelectedRow {
     }
 }
 
-/// The selected display rows and market and core counts for the footer.
+/// The selected display rows and market and core counts for the control bar.
 pub(super) struct Selection {
     pub rows: Vec<SelectedRow>,
     pub total: usize,
@@ -149,11 +149,11 @@ impl FilterMatches {
         row: &SelectionRow,
         text_matches: &[bool],
         query: &super::view::CoinQuery,
-        min_vol: f64,
+        floor: f64,
     ) -> bool {
         let market = text_matches[row.search];
         self.market |= market;
-        let volume = min_vol <= 0.0 || min_vol.is_nan() || row.volume >= min_vol;
+        let volume = floor <= 0.0 || floor.is_nan() || row.volume >= floor;
         if !market || (!volume && self.without_volume) {
             return false;
         }
@@ -270,20 +270,20 @@ impl Prepared {
     /// Args:
     ///     ranks: Per core of the publication, its display rank, or `None` when it is not shown.
     ///     coin: The Market box's query, carrying the Listed list's ticks.
-    ///     min_vol: The Vol. minimum; zero or less for none.
+    ///     floors: Per core of the publication, the least volume its exchange asks for; zero for none.
     ///     grouped: Whether only the lead of each visible market contributes a Listed answer.
     pub fn hides_waiting_rows(
         &self,
         ranks: &[Option<usize>],
         coin: &super::view::CoinQuery,
-        min_vol: f64,
+        floors: &[f64],
         grouped: bool,
     ) -> bool {
         let waits = |index: usize| {
             let entry = &self.entries[index];
             entry.row.listing == Listing::Pending
                 && !coin.admits_listing(entry.row.listing)
-                && passes_text_and_volume(entry, coin, min_vol)
+                && passes_text_and_volume(entry, coin, floors[self.slots[index].core])
         };
         self.listing_pending
             && if grouped {
@@ -301,11 +301,12 @@ impl Prepared {
     }
 
     /// Apply the latest controls immediately, sorting indices and tracking grouped UI stalls.
+    /// `floors` are the least volumes, per core of the publication.
     pub fn select(
         &self,
         ranks: &[Option<usize>],
         coin: &super::view::CoinQuery,
-        min_vol: f64,
+        floors: &[f64],
         key: &str,
         desc: bool,
         grouped: bool,
@@ -315,7 +316,7 @@ impl Prepared {
                 crate::diag::stall::StallKind::Input,
                 "screener:select-grouped",
             );
-            return self.select_grouped(ranks, coin, min_vol, key, desc);
+            return self.select_grouped(ranks, coin, floors, key, desc);
         }
         // A group's position comes from its FIRST VISIBLE member, not a hidden provider.
         // Rebuild only this small core ordering; walking each core's indices keeps market order.
@@ -350,7 +351,7 @@ impl Prepared {
         let mut admit = |index: usize| {
             let row = &self.slots[index];
             total[row.market] = true;
-            if filters.admits(row, &text_matches, coin, min_vol) {
+            if filters.admits(row, &text_matches, coin, floors[row.core]) {
                 shown[row.market] = true;
                 cores_shown[row.core] = true;
                 indices.push(index);
@@ -476,11 +477,13 @@ impl Prepared {
     }
 
     /// Filter venue markets on their first visible member and reuse scope totals and stable sorts.
+    /// A group never spans two exchanges ([`market_group_key`]), so the floor of that member is the
+    /// floor of all.
     fn select_grouped(
         &self,
         ranks: &[Option<usize>],
         coin: &super::view::CoinQuery,
-        min_vol: f64,
+        floors: &[f64],
         key: &str,
         desc: bool,
     ) -> Selection {
@@ -537,7 +540,7 @@ impl Prepared {
             .copied()
             .filter(|&lead| {
                 let row = &self.slots[lead];
-                filters.admits(row, &text_matches, coin, min_vol)
+                filters.admits(row, &text_matches, coin, floors[row.core])
             })
             .collect();
         if !already_sorted {
@@ -643,12 +646,11 @@ fn leverage_order(lev: LevSummary) -> (i32, i32) {
     }
 }
 
-/// Whether a row passes the Market box and the Vol. minimum: every row filter but the Listed list,
+/// Whether a row passes the Market box and its exchange's least volume: every row filter but the Listed list,
 /// which its caller asks about separately.
-fn passes_text_and_volume(entry: &Entry, coin: &super::view::CoinQuery, min_vol: f64) -> bool {
+fn passes_text_and_volume(entry: &Entry, coin: &super::view::CoinQuery, floor: f64) -> bool {
     (coin.is_empty() || super::view::matches_coin_filter(entry, coin))
-        && !(min_vol > 0.0 && entry.row.vol_24h < min_vol)
-        && !(min_vol > 0.0 && entry.row.vol_24h.is_nan())
+        && (floor <= 0.0 || floor.is_nan() || entry.row.vol_24h >= floor)
 }
 
 #[cfg(test)]

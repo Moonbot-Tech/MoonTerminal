@@ -107,7 +107,7 @@ fn non_lead_chart_core_keeps_copy_through_grouped_row() {
     let selection = prepared.select(
         &[Some(0), Some(1)],
         &CoinQuery::new(""),
-        0.0,
+        &[0.0; 2],
         "market",
         false,
         true,

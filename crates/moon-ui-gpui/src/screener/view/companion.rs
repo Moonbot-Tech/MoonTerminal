@@ -385,7 +385,7 @@ impl ScreenerView {
         }
     }
 
-    /// A key pressed anywhere on the tab but in the bottom bar: Esc puts down an armed tool, the arrows
+    /// A key pressed anywhere on the tab but in the control bar: Esc puts down an armed tool, the arrows
     /// step through the rows while something is there to show them, and the rest scroll the table
     /// (`super::super::keys`).
     fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -428,7 +428,7 @@ impl ScreenerView {
             .update(cx, |preview, cx| preview.modifier(held, cx));
     }
 
-    /// Everything over the bottom bar: the table, and beside it the preview. It takes the keyboard for
+    /// Everything under the control bar: the table, and beside it the preview. It takes the keyboard for
     /// the tab, so the arrows reach the rows from the charts too.
     pub(super) fn content(
         &mut self,

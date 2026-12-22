@@ -137,12 +137,12 @@ const FORMER_COLS: &[&str] = &[
 /// Default sort as (key, descending).
 pub(super) const DEFAULT_SORT: (&str, bool) = ("vol24", true);
 
-/// Initial text in the session-only volume filter.
+/// The least volume the table ships with, as [`parse_vol`] reads it.
 pub(super) const DEFAULT_MIN_VOL: &str = "1m";
 
 /// Return the displayed title for a Screener column key.
 ///
-/// Footer filters resolve their labels through the same schema as the header so the two surfaces
+/// The control bar's filters resolve their labels through the same schema as the header so the two surfaces
 /// cannot drift back to different Moonbot terminology.
 pub(super) fn column_title(key: &str) -> &'static str {
     COLS.iter()
@@ -430,7 +430,8 @@ fn kind_rank(kind: Option<moon_core::venue::MarketKind>) -> u8 {
     }
 }
 
-/// Parse the minimum volume from the DVol filter, such as `500`, `500k`, or `2m`.
+/// Read the coin table's own least volume, as it was typed into a box before the exchanges had each
+/// its number (`super::volumes`): `500`, `500k` or `2m`.
 pub(super) fn parse_vol(s: &str) -> f64 {
     if s.is_empty() {
         return 0.0;

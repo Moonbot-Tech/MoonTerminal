@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} lõi"
 screener.core_group_more_one: "thêm %{n}"
 screener.core_group_more_few: "thêm %{n}"
 screener.core_group_more_many: "thêm %{n}"
-screener.footer_cores_one: "%{n} lõi"
-screener.footer_cores_few: "%{n} lõi"
-screener.footer_cores_many: "%{n} lõi"
+screener.count_cores_one: "%{n} lõi"
+screener.count_cores_few: "%{n} lõi"
+screener.count_cores_many: "%{n} lõi"
 screener.empty_query_and_vol: "Không có đồng nào khớp với “%{query}” (Vol. từ %{vol})"
 screener.empty_vol_filter: "Không có coin có Vol. từ %{vol} — hãy xóa bộ lọc"
+screener.empty_query_and_vol_differs: "Không có đồng nào khớp với “%{query}” (mỗi sàn có Vol. tối thiểu riêng)"
+screener.empty_vol_differs: "Không có coin nào đạt Vol. tối thiểu của sàn mình — hãy giảm mức đó"
 
 screener.window_title: "MoonTerminal — Bộ lọc"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Bộ lọc"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Chưa có dữ liệu thị trường — hãy kết nối core"
 screener.empty_no_data: "Chưa nhận được dữ liệu thị trường"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Không có dòng nào khớp với bộ lọc hiện tại"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Các core đã đánh dấu hiện chưa kết nối hoặc đang bị ẩn. Hãy chọn core khác bên dưới hoặc “%{all}”"
+screener.empty_cores_away: "Các core đã đánh dấu hiện chưa kết nối hoặc đang bị ẩn. Hãy chọn core khác bên trên hoặc “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "HĐ"
 screener.default_view: "Chế độ xem mặc định"
 screener.rows_per_core: "Mỗi lõi một dòng"
 screener.remember_selection: "Ghi nhớ lựa chọn"
-screener.remember_selection_tip: "Bộ lọc của thẻ “%{tab}” trở lại khi mở lại Bộ lọc và sau khi khởi động lại terminal: core, Type, Listed, coin và khối lượng"
+screener.remember_selection_tip: "Bộ lọc của thẻ “%{tab}” trở lại khi mở lại Bộ lọc và sau khi khởi động lại terminal: core, Type, Listed và coin"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -85,11 +87,12 @@ screener.level.event_no_history: "Chưa có gì để tìm “%{event}”: các 
 screener.level.event_no_rows: "“%{event}” không có gì để tìm theo: không dòng hình tự động nào có dấu %{mark}"
 screener.level.event_no_kind: "Vùng nén không có gì để tìm theo: trong các hình tự động không có dòng “%{row}” mang dấu %{mark}. Có thể thêm bằng nút hình tự động ở trên"
 screener.level.min_volume: "KL tối thiểu 24h"
-screener.level.any_volume: "bất kỳ"
 screener.level.most_volatile: "Biến động nhất"
 screener.level.most_volatile_tip: "Chọn trong bao nhiêu coin biến động mạnh nhất 24 giờ. 0 — tất cả"
 screener.level.scanning: "Đang tìm coin gần các mức giá…"
 screener.level.nothing: "Không có coin nào khớp với sàn và khối lượng đã chọn ở trên"
+screener.level.nothing_vol: "Không có coin nào khớp với sàn đã chọn và khối lượng từ %{vol}"
+screener.level.nothing_vol_differs: "Không có coin nào đạt khối lượng tối thiểu của sàn mình"
 screener.level.no_rows: "“Gần mức giá” không có gì để tìm theo: không dòng hình tự động nào có dấu %{mark}. Coin được xếp theo khối lượng"
 screener.level.no_exchanges: "Chưa có sàn nào được kết nối"
 screener.level.no_candles: "Chưa có nến"
@@ -110,7 +113,7 @@ screener.level.ruler_armed: "Kéo chuột trái trên biểu đồ của coin b�
 screener.level.arrival_flash: "%{tab}: nháy khung của coin mới"
 screener.level.arrival_flash_tip: "Khi bộ lọc đưa coin khác vào lưới, biểu đồ của coin đó nháy một lúc, như biểu đồ vừa mở"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Xem trước"
 screener.preview.switch_tip: "Biểu đồ của coin được chọn trong bảng"
 screener.preview.narrow: "Không đủ chỗ cho biểu đồ bên cạnh bảng: hãy mở rộng cửa sổ"
@@ -139,3 +142,7 @@ screener.open.pair: "Futures và spot của coin trên cùng sàn"
 screener.open.all: "Coin trên mọi sàn đã kết nối"
 screener.open.ticked: "Coin trên các sàn đã đánh dấu"
 screener.open.no_exchanges: "Chưa có sàn nào được kết nối"
+
+screener.volumes.title: "Khối lượng tối thiểu trong 24h"
+screener.volumes.locked_tip: "Một con số cho mọi sàn. Mở khóa để đặt riêng cho từng sàn"
+screener.volumes.unlocked_tip: "Mỗi sàn có con số riêng. Đóng khóa thì tất cả thành %{vol}, con số đặt sau cùng"
