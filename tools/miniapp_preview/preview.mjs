@@ -645,6 +645,7 @@ async function assertSettingsTradesOn(page) {
 
 // Tick charts: one synthetic closed trade and one synthetic open position, phone width only.
 const CHART_VIEWPORTS = [{ width: 390, height: 844 }];
+const TRADE_GESTURE_VIEWPORTS = [...CHART_VIEWPORTS, { width: 844, height: 390 }, { width: 568, height: 320 }];
 const CHART_TRADES = { "/api/trades": { trades: [CHART_TRADE], limit: 50 } };
 const chartOrders = (feed) => ({
     "/api/orders": { orders: [CHART_ORDER], can_control: true },
@@ -2478,7 +2479,52 @@ const ROWS_SCREENS = [
             if (errors.length) throw new Error(errors.join(", "));
         });
     }, viewports: CHART_VIEWPORTS },
-    { name: "phone-quote-guard", api: () => coinApi(coinFeed()), viewports: [...CHART_VIEWPORTS, { width: 844, height: 390 }, { width: 568, height: 320 }], run: async (p, t) => {
+    { name: "phone-drag-guard", viewports: TRADE_GESTURE_VIEWPORTS, api: () => coinApi(coinFeed()), run: async (p, t) => {
+        await openChartTab(p);
+        const moves = [];
+        p.on("request", r => { if (r.url().endsWith("/api/chart/move")) moves.push(r.postDataJSON().price); });
+        const start = await p.evaluate(async () => {
+            const { viewChart: c } = await import("/v/preview/js/chart/coin-view.js");
+            const box = c.canvas.getBoundingClientRect();
+            const take = c.levels.find(l => l.kind === "take" && l.movable);
+            return { x: box.left + box.width / 2, y: box.top + 6 + (c.view.hi - take.price) / c.pricePerPx() };
+        });
+        await pointerAt(p, "#coin-view canvas", "pointerdown", 7, start.x, start.y);
+        await p.waitForTimeout(650);
+        await p.evaluate(async ({ x, y }) => {
+            const { viewChart: c } = await import("/v/preview/js/chart/coin-view.js");
+            const pointer = (type, dy) => c.canvas.dispatchEvent(new PointerEvent(type,
+                { pointerType: "touch", pointerId: 7, clientX: x, clientY: y - dy, bubbles: true }));
+            pointer("pointermove", 20);
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const first = c.canvas.previewFrame.texts.at(-1).label;
+            pointer("pointermove", 39);
+            if (first === c.canvas.previewFrame.texts.at(-1).label) throw new Error("drag did not replace " + first);
+            pointer("pointerup", 39);
+        }, start);
+        await settle(p);
+        if (moves.length || await toastText(p) !== t.mini_trade_price_moved)
+            throw new Error("unpainted drag, moves " + moves + ", feedback " + await toastText(p));
+    } },
+    { name: "phone-book-arrival", viewports: TRADE_GESTURE_VIEWPORTS, api: () => coinApi(coinFeed()), run: async (p, t) => {
+        await openChartTab(p);
+        await choosePreset(p, "sizes", 1);
+        const side = p.locator('[data-trade="long"]');
+        await side.press("Enter");
+        const orders = [];
+        p.on("request", r => { if (r.url().endsWith("/api/chart/order")) orders.push(r.postData()); });
+        await pointerAt(p, "#coin-view canvas", "pointerdown", 5);
+        if (!await p.getAttribute("#coin-view .chart-wrap", "data-preview")) throw new Error("missing armed preview");
+        const feed = coinFeed({ book: true });
+        await p.route("**/api/coin/ticks", route => route.fulfill({ json: feed(route.request().postData()).body }));
+        await p.waitForSelector('#coin-view .chart-wrap[data-book-x]:not([data-book-x=""])');
+        await pointerAt(p, "#coin-view canvas", "pointerup", 5);
+        await settle(p);
+        const armed = await side.getAttribute("aria-pressed");
+        if (orders.length || armed !== "false" || await toastText(p) !== t.mini_trade_price_moved)
+            throw new Error("book arrival, orders " + orders + ", armed " + armed + ", feedback " + await toastText(p));
+    } },
+    { name: "phone-quote-guard", api: () => coinApi(coinFeed()), viewports: TRADE_GESTURE_VIEWPORTS, run: async (p, t) => {
         await openChartTab(p);
         await choosePreset(p, "sizes", 1);
         await settle(p);
@@ -6704,7 +6750,8 @@ async function pointerAt(page, selector, type, id, x = null, y = null, kind = "t
         }));
         // A normal pick holds through a paint. The same-frame refusal tests dispatch directly.
         if (type !== "pointerup" && node.matches("#coin-view canvas") &&
-            (node.closest(".chart-wrap").dataset.preview || node.closest(".chart-wrap").dataset.cursor))
+            (node.closest(".chart-wrap").dataset.preview || node.closest(".chart-wrap").dataset.cursor ||
+                (type === "pointermove" && (await import("/v/preview/js/chart/coin-view.js")).viewChart?.dragLine)))
             await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     }, { selector, type, id, x, y, kind });
 }

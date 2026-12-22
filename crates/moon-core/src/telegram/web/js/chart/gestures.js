@@ -75,7 +75,7 @@ export const gesturesMethods = {
             self.preview = null;
             self.draw();
         }
-        /** Check the drawn decimal before recording a first click or dropping a held preview. */
+        /** Check the drawn decimal before recording a click or releasing a preview or line. */
         function painted(pick) {
             var tag = self.priceTag;
             if (pick && tag && tag.visible && tag.text === pick.text && tag.side === pick.side &&
@@ -109,6 +109,8 @@ export const gesturesMethods = {
                 try { cv.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer has no capture */ }
             }
             var at = rel(e);
+            // A second finger cannot start another price pick over a held order line.
+            if (self.dragLine) return;
             // A side button (Long, Short, Buy, Take) is held: this finger only picks a price.
             var side = self.opts.armed ? self.opts.armed() : null;
             if (side && !tradeTap) {
@@ -196,7 +198,7 @@ export const gesturesMethods = {
                         // and only once that travel is deliberate (`live`).
                         // A line grabbed where it is pinned to the edge goes to wherever the finger
                         // takes it: its price is far off the plot (panels/chart/trade.rs).
-                        self.dragLine = { level: line, price: line.price, id: holdId, grabY: hy - cv.getBoundingClientRect().top, live: false, pinned: self.levelPinned(line) };
+                        self.dragLine = { side: "move", level: line, price: line.price, id: holdId, grabY: hy - cv.getBoundingClientRect().top, live: false, pinned: self.levelPinned(line) };
                         self.draw();
                         return;
                     }
@@ -214,6 +216,8 @@ export const gesturesMethods = {
                 // touch held by no button is cancelled by any travel too: that is a scroll.
                 if (!self.orderZone(p.x, p.y) || (tradeTap.direct && Math.abs(p.y - tradeTap.y) > CHART_DOUBLE_TAP_PX)) {
                     tradeTap.out = true;
+                    // Some browsers deliver a final move even if the pointer stayed still.
+                    if (self.preview && !self.orderZone(self.preview.x, self.preview.y)) painted(null);
                     dropPreview();
                     hapticSelection();
                     return;
@@ -332,6 +336,7 @@ export const gesturesMethods = {
             }
             self.userMoved();
         });
+        /** Validate the last drawn quote before clearing the gesture and redrawing the plot. */
         function release(e, tapped) {
             stopHold();
             if (rightDrag && rightDrag.id === e.pointerId) {
@@ -354,7 +359,8 @@ export const gesturesMethods = {
                 var shown = self.preview;
                 tradeTap = null;
                 var p = rel(e);
-                var accepted = tapped && !picked.out && self.orderZone(p.x, p.y) && painted(shown);
+                // A new book can exclude a stationary pick without a pointermove.
+                var accepted = tapped && !picked.out && painted(self.orderZone(p.x, p.y) ? shown : null);
                 dropPreview();
                 if (!accepted) return;
                 if (picked.direct && self.opts.spotSingle && !self.opts.spotSingle()) {
@@ -377,13 +383,14 @@ export const gesturesMethods = {
             if (self.dragLine) {
                 // The new price is sent once, on release; a cancelled pointer sends nothing.
                 var moving = self.dragLine;
+                var now = self.currentLine(moving.level);
+                var send = tapped && moving.live && now && moving.price !== now.price && self.opts.onLineMove && painted(moving);
                 self.dragLine = null;
                 delete points[e.pointerId];
                 drag = null;
                 pinch = null;
                 self.draw();
-                var now = self.currentLine(moving.level);
-                if (tapped && moving.live && now && moving.price !== now.price && self.opts.onLineMove) self.opts.onLineMove(now, moving.price);
+                if (send) self.opts.onLineMove(now, moving.text);
                 return;
             }
             if (!Object.prototype.hasOwnProperty.call(points, e.pointerId)) return;
