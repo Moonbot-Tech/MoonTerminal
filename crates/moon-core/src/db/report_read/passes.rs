@@ -177,6 +177,31 @@ fn query_reports_attempt(
     }
 }
 
+/// ORDER BY terms that break ties of a row pass by the source's own primary key.
+///
+/// Why the key is needed at all, and why it differs per source, is explained where
+/// [`run_row_pass`] builds its order.
+///
+/// Args:
+///     src: Physical source whose schema decides which key columns exist.
+///     dir: `ASC` or `DESC`, the direction of the sort the terms follow.
+///
+/// Returns:
+///     Terms to append after the sort expression, each with its leading comma; empty when the
+///     source has no key column.
+fn source_key_tie_break(src: &ReadSource, dir: &str) -> String {
+    let mut terms = String::new();
+    if src.cols.contains("core_uid") {
+        terms.push_str(&format!(", r.core_uid {dir}"));
+    }
+    if src.cols.contains("newrecid") {
+        terms.push_str(&format!(", r.newrecid {dir}"));
+    } else if src.legacy && src.cols.contains("db_id") {
+        terms.push_str(&format!(", r.\"db_id\" {dir}"));
+    }
+    terms
+}
+
 /// Execute ONE row pass over every physical source at one row scope, then merge and truncate.
 ///
 /// Args:
@@ -340,30 +365,13 @@ fn run_row_pass(
             pass.margin,
         ) {
             Some(expression) if desc => {
-                let mut order = format!("{expression} {dir}");
-                if src.cols.contains("core_uid") {
-                    order.push_str(&format!(", r.core_uid {dir}"));
-                }
-                if src.cols.contains("newrecid") {
-                    order.push_str(&format!(", r.newrecid {dir}"));
-                } else if src.legacy && src.cols.contains("db_id") {
-                    order.push_str(&format!(", r.\"db_id\" {dir}"));
-                }
-                order
+                format!("{expression} {dir}{}", source_key_tie_break(src, dir))
             }
-            Some(expression) => {
-                // ASC applies LIMIT per source too, so equal keys need the same total order as DESC.
-                let mut order = format!("({expression}) IS NULL, {expression} {dir}");
-                if src.cols.contains("core_uid") {
-                    order.push_str(&format!(", r.core_uid {dir}"));
-                }
-                if src.cols.contains("newrecid") {
-                    order.push_str(&format!(", r.newrecid {dir}"));
-                } else if src.legacy && src.cols.contains("db_id") {
-                    order.push_str(&format!(", r.\"db_id\" {dir}"));
-                }
-                order
-            }
+            // ASC applies LIMIT per source too, so equal keys need the same total order as DESC.
+            Some(expression) => format!(
+                "({expression}) IS NULL, {expression} {dir}{}",
+                source_key_tie_break(src, dir)
+            ),
             None => "1".to_string(),
         };
         // Keep the existing indexes: widening the date index silently reorders ASC ties.
