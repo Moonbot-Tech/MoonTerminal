@@ -97,7 +97,9 @@ impl RestQuotePoll {
             symbol,
             gate,
             |host| {
-                gate.pace_weighted(
+                // A quote is of its moment: later there is nothing to ask for.
+                gate.pace_as(
+                    gate::Priority::Now,
                     host,
                     gate::MIN_INTERVAL,
                     venue_caps::BINANCE_SPOT_BOOK_TICKER_WEIGHT,
@@ -174,10 +176,11 @@ impl RestKlinePoll {
         }
         let route = venue_caps::kline_route(symbol.venue).context("no candle route")?;
         let interval = bar_ms(symbol.bar_minutes);
-        let page_width = interval.saturating_mul(route.max_rows() as i64);
+        let page_bars = route.page_bars(symbol.bar_minutes);
+        let page_width = interval.saturating_mul(page_bars as i64);
         let budget = page_width.saturating_mul(i64::try_from(max_pages).unwrap_or(i64::MAX));
         let end = from.saturating_add(budget - 1).min(to);
-        let pages = paging::page_spans(from, end, interval, route.max_rows());
+        let pages = paging::page_spans(from, end, interval, page_bars);
         let category = venue_caps::bybit_category(symbol.venue, &symbol.market);
         let gate = gate::shared();
         let asked_at = Instant::now();
@@ -186,6 +189,7 @@ impl RestKlinePoll {
         let walk = walk_klines(
             &self.0,
             gate,
+            gate::Priority::Background,
             route,
             symbol.bar_minutes,
             &symbol.market,

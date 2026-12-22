@@ -405,6 +405,7 @@ pub(super) fn serve_ticks_with(
         };
         let mut observer = GateObserver {
             gate,
+            priority: request.intent.priority(),
             host: route.host(),
             page_interval: route.page_interval(),
             page_weight: route.request_weight(),

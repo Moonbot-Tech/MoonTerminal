@@ -263,6 +263,7 @@ pub enum LabelTf {
     Auto,
     M1,
     M5,
+    M15,
     M30,
     H1,
     H4,
@@ -271,10 +272,11 @@ pub enum LabelTf {
 
 impl LabelTf {
     /// Every choice, in the order the editor lists them: `Авто` first, then shortest to longest.
-    pub const ALL: [LabelTf; 7] = [
+    pub const ALL: [LabelTf; 8] = [
         LabelTf::Auto,
         LabelTf::M1,
         LabelTf::M5,
+        LabelTf::M15,
         LabelTf::M30,
         LabelTf::H1,
         LabelTf::H4,
@@ -287,6 +289,7 @@ impl LabelTf {
             LabelTf::Auto => None,
             LabelTf::M1 => Some(1),
             LabelTf::M5 => Some(5),
+            LabelTf::M15 => Some(15),
             LabelTf::M30 => Some(30),
             LabelTf::H1 => Some(60),
             LabelTf::H4 => Some(240),
@@ -347,6 +350,7 @@ impl LabelTf {
             LabelTf::Auto => "chart_labels.tf.auto",
             LabelTf::M1 => "chart_labels.tf.m1",
             LabelTf::M5 => "chart_labels.tf.m5",
+            LabelTf::M15 => "chart_labels.tf.m15",
             LabelTf::M30 => "chart_labels.tf.m30",
             LabelTf::H1 => "chart_labels.tf.h1",
             LabelTf::H4 => "chart_labels.tf.h4",

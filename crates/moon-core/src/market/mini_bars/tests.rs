@@ -403,4 +403,9 @@ fn background_requests_leave_the_budget_to_the_charts() {
     let pages_a_minute = 2.0 * 60_000.0 / hyperliquid as f64;
     assert!(pages_a_minute * 29.0 < 450.0, "{pages_a_minute}");
     assert_eq!(weighed(code_of("api.bybit.com"), 3_000), 600);
+    // A day of Binance futures weighs 2 of the 400 a minute, a full page 10.
+    assert_eq!(weighed(4, 288), 300);
+    assert_eq!(weighed(4, 1_500 + 288), 1_500 + 300);
+    // A page every 267 ms: half of them stay the charts'.
+    assert_eq!(weighed(code_of("api.bitget.com"), 200), 534);
 }

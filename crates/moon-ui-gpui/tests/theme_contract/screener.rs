@@ -53,24 +53,52 @@ fn the_screener_asks_no_exchange_by_itself() {
     assert_eq!(askers, ["screener/level/load.rs"]);
 }
 
-/// Behind another tab the Levels page runs nothing. Its tasks are its fields, so every one of them
-/// has to be dropped by the notice — a task added later and forgotten there would rank every market
-/// of every exchange once a minute behind the coin table.
+/// Behind another tab the Levels page runs nothing, and nor does the preview of the coin table once it
+/// is off screen. Their tasks are their fields, so every one of them has to be dropped by the notice —
+/// a task added later and forgotten there would rank every market of every exchange once a minute
+/// behind the coin table, or read a coin's candles behind the grid.
 #[test]
-fn a_hidden_levels_page_drops_every_task() {
-    let page = code_only(&read_src("screener/level/mod.rs"));
-    let hide = braced_body(&page, "fn set_shown(");
-    let fields: Vec<&str> = braced_body(&page, "pub(super) struct LevelView")
-        .lines()
-        .filter(|line| line.contains("Option<Task<"))
-        .filter_map(|line| line.split(':').next())
-        .map(str::trim)
-        .collect();
-    assert_eq!(fields.len(), 3, "{fields:?}");
-    for field in fields {
-        assert!(hide.contains(&format!("self.{field} = None;")), "{field}");
+fn a_hidden_page_of_charts_drops_every_task() {
+    for (file, view, tasks) in [
+        ("screener/level/mod.rs", "struct LevelView", 3),
+        ("screener/level/preview.rs", "struct CoinPreview", 2),
+    ] {
+        let page = code_only(&read_src(file));
+        let hide = braced_body(&page, "fn set_shown(");
+        let fields: Vec<&str> = braced_body(&page, view)
+            .lines()
+            .filter(|line| line.contains("Option<Task<"))
+            .filter_map(|line| line.split(':').next())
+            .map(str::trim)
+            .collect();
+        assert_eq!(fields.len(), tasks, "{view}: {fields:?}");
+        for field in fields {
+            assert!(
+                hide.contains(&format!("self.{field} = None;")),
+                "{view}: {field}"
+            );
+        }
+        assert!(hide.contains("cell.rest("), "{view}");
     }
-    assert!(hide.contains("cell.rest()"));
+}
+
+/// The coin table repaints about once a second and is read from `Backend`; what stands beside it is
+/// drawn from what it holds. A `Backend` read in either draw would repaint four charts and the news for
+/// every order in the terminal.
+#[test]
+fn the_preview_and_the_news_draw_without_the_backend() {
+    let preview = code_only(&read_src("screener/level/preview.rs"));
+    let news = code_only(&read_src("screener/news.rs"));
+    for (file, body) in [
+        (&preview, "impl Render for CoinPreview"),
+        (&preview, "fn header("),
+        (&preview, "fn counts("),
+        (&preview, "fn timeframes(&self, cx"),
+        (&news, "impl Render for CoinNews"),
+        (&news, "fn header("),
+    ] {
+        assert!(!braced_body(file, body).contains("backend"), "{body}");
+    }
 }
 
 /// Whatever the Levels page reads while drawing it repaints for, and `Backend` notifies for every

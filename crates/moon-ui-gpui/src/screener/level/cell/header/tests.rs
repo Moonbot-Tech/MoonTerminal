@@ -6,8 +6,8 @@ use gpui::{
 };
 use moon_core::config::auto_figures::TfId;
 
-use super::super::tests::{cell, near_levels, shown};
-use super::super::{LevelCell, Shown};
+use super::super::tests::{cell_on, near_levels, shown};
+use super::super::{CellPlace, LevelCell, Shown};
 use super::distance_text;
 use crate::test_locale;
 
@@ -34,8 +34,13 @@ impl Render for Frame {
 }
 
 /// The pieces of the header, and which of them stand on its line.
-fn on_the_line(cx: &mut VisualTestContext, coin: &str, width: f32) -> Vec<&'static str> {
-    let (cell, _, _) = cell(cx);
+fn on_the_line(
+    cx: &mut VisualTestContext,
+    place: CellPlace,
+    coin: &str,
+    width: f32,
+) -> Vec<&'static str> {
+    let (cell, _, _) = cell_on(place, cx);
     let named = Shown {
         coin: coin.to_string().into(),
         ..shown("SOL", TfId::M5)
@@ -99,13 +104,31 @@ fn a_narrow_header_keeps_the_coin_the_change_and_the_distance(cx: &mut TestAppCo
         "level-cell-distance",
     ];
     for coin in ["SOL", "BROCCOLI714", "1000000MOGUSDT"] {
-        let there = on_the_line(cx, coin, least);
+        let there = on_the_line(cx, CellPlace::Grid, coin, least);
         assert!(
             kept.iter().all(|part| there.contains(part)),
             "{coin}: {there:?}"
         );
         assert!(!there.contains(&"level-cell-atr"), "{coin}: {there:?}");
     }
-    assert!(on_the_line(cx, "SOL", least).contains(&"level-cell-tf"));
-    assert_eq!(on_the_line(cx, "SOL", 2.0 * least).len(), 6);
+    assert!(on_the_line(cx, CellPlace::Grid, "SOL", least).contains(&"level-cell-tf"));
+    assert_eq!(
+        on_the_line(cx, CellPlace::Grid, "SOL", 2.0 * least).len(),
+        6
+    );
+}
+
+/// In the preview the header over the charts names the coin; the least of four charts still says which
+/// timeframe it is on and how far its price went.
+#[gpui::test]
+fn a_cell_of_the_preview_leaves_the_coin_to_the_header_above(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    cx.update(moon_ui::init);
+    let cx = cx.add_empty_window();
+    // Half of the narrowest preview, in the headless text system.
+    let there = on_the_line(cx, CellPlace::Preview, "SOL", 150.0 * 8.5 / 6.6);
+    assert!(!there.contains(&"level-cell-coin"), "{there:?}");
+    for part in ["level-cell-tf", "level-cell-change"] {
+        assert!(there.contains(&part), "{part}: {there:?}");
+    }
 }

@@ -15,6 +15,7 @@
 //! `news_tags.json` (`NewsTagSettings`); the wire colour is ignored because different news cores carry
 //! different colour settings. This module owns data, filters, and lifecycle; [`render`] owns cards.
 
+mod card;
 mod clip;
 mod render;
 mod unread;
@@ -22,8 +23,9 @@ mod unread;
 #[cfg(test)]
 mod tests;
 
-// The chart's news-mark hover card reuses this panel's badge so a source reads the same on both.
-pub(crate) use render::badge as news_badge;
+pub(crate) use card::{coin_news, coin_news_sig, news_row};
+// The card reuses this panel's badge so a source reads the same on both.
+use render::badge as news_badge;
 
 use std::collections::HashSet;
 use std::rc::Rc;

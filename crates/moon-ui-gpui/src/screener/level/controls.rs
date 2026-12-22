@@ -12,6 +12,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::LevelView;
+use super::cell::LevelCell;
 use super::prefs::{
     CellTf, EVENTS, Grid, MIN_VOLUMES, SortBy, store_event, store_exchange, store_grid, store_sort,
     store_timeframe,
@@ -55,6 +56,30 @@ fn event_text(event: Option<Sought>) -> String {
         Some(event) => t!(event_key(event.event())).to_string(),
         None => t!("screener.level.any_event").to_string(),
     }
+}
+
+/// `cells` in rows of `cols`, filling what is left of the page. The views are cached: a page that
+/// repaints for a reason of its own costs them nothing.
+pub(super) fn grid_of(cells: &[Entity<LevelCell>], cols: usize, cx: &App) -> Div {
+    let gap = design::ui_px(cx, GRID_GAP);
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .p(gap)
+        .gap(gap)
+        .children(cells.chunks(cols).map(|row| {
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .gap(gap)
+                .children(row.iter().map(|cell| {
+                    div().flex_1().min_w_0().h_full().child(
+                        AnyView::from(cell.clone()).cached(StyleRefinement::default().size_full()),
+                    )
+                }))
+        }))
 }
 
 impl LevelView {
@@ -298,27 +323,7 @@ impl LevelView {
         if self.ranking.order.is_empty() {
             return self.nothing(p, cx).into_any_element();
         }
-        let gap = design::ui_px(cx, GRID_GAP);
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .p(gap)
-            .gap(gap)
-            .children(self.cells.chunks(self.grid.cols()).map(|row| {
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .gap(gap)
-                    .children(row.iter().map(|cell| {
-                        div().flex_1().min_w_0().h_full().child(
-                            AnyView::from(cell.clone())
-                                .cached(StyleRefinement::default().size_full()),
-                        )
-                    }))
-            }))
-            .into_any_element()
+        grid_of(&self.cells, self.grid.cols(), cx).into_any_element()
     }
 
     /// What an empty grid says.

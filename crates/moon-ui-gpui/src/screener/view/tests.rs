@@ -723,13 +723,13 @@ fn the_collecting_line_counts_whole_seconds_and_never_reads_zero() {
     assert_eq!(super::collecting_seconds(None, now), 1);
 }
 
-/// The opened-row mark lights the row of its core and market and no other (#1424).
+/// The chosen coin's mark lights the row of its core and market and no other (#1424).
 ///
 /// Mutation: match by market alone, and with several cores picked every core's row of the coin
 /// is tinted. Mutation: tint with no mark, and a fresh Screener opens with a lit row.
 #[test]
-fn the_opened_mark_names_one_core_and_market() {
-    use super::is_opened;
+fn the_mark_names_one_core_and_market() {
+    use super::is_chosen;
 
     let row = |core, market: &str| Entry {
         row: ScreenerRow {
@@ -751,15 +751,15 @@ fn the_opened_mark_names_one_core_and_market() {
         group: None,
     };
 
-    assert!(is_opened(Some(&mark), &selected, &[row(2, "ETHUSDT")]));
-    assert!(!is_opened(Some(&mark), &selected, &[row(1, "ETHUSDT")]));
-    assert!(!is_opened(Some(&mark), &selected, &[row(2, "ETHUSDC")]));
-    assert!(!is_opened(None, &selected, &[row(2, "ETHUSDT")]));
+    assert!(is_chosen(Some(&mark), &selected, &[row(2, "ETHUSDT")]));
+    assert!(!is_chosen(Some(&mark), &selected, &[row(1, "ETHUSDT")]));
+    assert!(!is_chosen(Some(&mark), &selected, &[row(2, "ETHUSDC")]));
+    assert!(!is_chosen(None, &selected, &[row(2, "ETHUSDT")]));
 }
 
 /// A chart on a visible non-lead member lights the group for that market only.
 #[test]
-fn opened_mark_matches_any_group_member() {
+fn the_mark_matches_any_group_member() {
     use super::super::prepared::Prepared;
     let entries = (0..3)
         .map(|core| Entry {
@@ -790,12 +790,12 @@ fn opened_mark_matches_any_group_member() {
         true,
     );
     let row = &selection.rows[0];
-    let opened =
-        |core, market: &str| super::is_opened(Some(&(core, market.into())), row, &prepared.entries);
-    assert!(opened(0, "XALPHAUSDT"));
-    assert!(opened(1, "XALPHAUSDT"));
-    assert!(!opened(2, "XALPHAUSDT"));
-    assert!(!opened(1, "XALPHAUSDC"));
+    let chosen =
+        |core, market: &str| super::is_chosen(Some(&(core, market.into())), row, &prepared.entries);
+    assert!(chosen(0, "XALPHAUSDT"));
+    assert!(chosen(1, "XALPHAUSDT"));
+    assert!(!chosen(2, "XALPHAUSDT"));
+    assert!(!chosen(1, "XALPHAUSDC"));
 }
 
 /// Keep the multi-core suffix even when filters leave zero cores represented.

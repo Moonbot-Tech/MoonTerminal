@@ -116,11 +116,13 @@ fn shared_gate_backoff_counts_archive_trade_and_kline_refusals() {
     assert!(gate.claim(host, asked_at).is_ok());
     let deadline = asked_at + Duration::from_secs(30);
     let cancel = AtomicBool::new(false);
-    let request = (host, kline.request_weight());
+    let request = (gate::Priority::Now, host, kline.page_interval());
+    let weight = |_, _| kline.request_weight();
     let pages = [span];
     let walked = walk_klines_with(
         gate::shared(),
         request,
+        weight,
         &pages,
         asked_at,
         deadline,
@@ -200,19 +202,14 @@ fn shared_gate_backoff_counts_archive_trade_and_kline_refusals() {
     let later = walk_klines_with(
         gate::shared(),
         request,
+        weight,
         &two_pages,
         asked_at,
         deadline,
         &cancel,
-        |from, _| {
-            assert_eq!(
-                from, span.0,
-                "an admitted walk must see the refusal before its next page"
-            );
-            Ok(Vec::new())
-        },
+        |_, _| panic!("a refusal recorded since the opening claim must stop the walk"),
     );
-    assert_eq!(later.answered, 1);
+    assert_eq!((later.answered, later.sent), (0, false));
     assert!(matches!(later.end, WalkEnd::RateLimited));
 }
 

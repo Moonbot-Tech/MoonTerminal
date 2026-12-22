@@ -76,15 +76,19 @@ Endpoint row and time-range limits, request weights, and host pacing come from t
 Separate processes still share the venue's IP allowance.
 
 The catalog assigns Binance futures `aggTrades` a weight of 20 against an IP budget of
-2,400 per minute. The gate uses at most 1,800 weight per minute (75%) and spaces those trade
+2,400 per minute. The gate uses at most 1,800 weight per minute (75%), background work 1,680 of it
+(70%), and spaces those trade
 requests at least 670 ms apart. A 1,500-row futures kline page costs 10 from the same budget.
 Spot `aggTrades` costs 4 per request, and the default pacing stays below 75% of the spot budget
 of 6,000 per minute.
 
 Hyperliquid spot and perpetual candles share a [1,200-weight IP limit per minute](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits).
-The gate budgets 900 units per minute. Each `candleSnapshot` reserves 29 units before the
-response arrives, covering the base charge of 20 and nine groups of up to 60 candles for a
-500-row page.
+The gate budgets 900 units per minute. Each `candleSnapshot` reserves, before the response arrives,
+the base charge of 20 and one unit per 60 candles its span can hold: 29 for a full 500-row page.
+
+A core that trades from the same address is noted with `ReplayGate::core_beside`. While it is there,
+background requests to its exchange keep to 20% of the limit, spread evenly; a request somebody
+waits for (`Priority::Now`) keeps the full share.
 
 ## Minimal headless example
 

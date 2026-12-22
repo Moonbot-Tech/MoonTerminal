@@ -21,8 +21,28 @@ fn disabled_tour_round_trips_through_layout_toml() {
         toml::from_str("[tour]\ndisabled = true\n").expect("a ticked tour section parses");
     let text = toml::to_string(&layout).expect("layout serializes");
     let back: WindowLayout = toml::from_str(&text).expect("layout reloads");
-    assert_eq!(back.tour, Some(TourCfg { disabled: true }));
+    let ticked = TourCfg {
+        disabled: true,
+        // The section was written before the Screener had a tour: that one is still to be shown.
+        screener_seen: false,
+    };
+    assert_eq!(back.tour, Some(ticked));
     assert!(!auto_start(back.tour.as_ref()));
+}
+
+/// Having seen the Screener's tour survives a save and a reload, and says nothing about the
+/// newcomer's: a profile with no core yet still gets that one.
+#[test]
+fn a_seen_screener_tour_round_trips_and_leaves_the_newcomers() {
+    let mut layout = WindowLayout::default();
+    layout.tour = Some(TourCfg {
+        screener_seen: true,
+        ..TourCfg::default()
+    });
+    let text = toml::to_string(&layout).expect("layout serializes");
+    let back: WindowLayout = toml::from_str(&text).expect("layout reloads");
+    assert_eq!(back.tour, layout.tour);
+    assert!(auto_start(back.tour.as_ref()));
 }
 
 /// A malformed hand edit of the section costs that section only, never the whole layout.

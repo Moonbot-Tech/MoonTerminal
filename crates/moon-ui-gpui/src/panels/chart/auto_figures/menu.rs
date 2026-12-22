@@ -21,28 +21,16 @@
 //! over a resting line reaches it without a pointer move (`regate_auto_hover`).
 
 use gpui::*;
-use moon_ui::{
-    MoonContextMenuWindowExt as _, MoonMenuItem, MoonPalette, MoonSurface, MoonSurfaceVariant,
-    MoonWindowExt as _, h_flex, v_flex,
-};
+use moon_ui::{MoonContextMenuWindowExt as _, MoonMenuItem, MoonPalette, MoonWindowExt as _};
 use rust_i18n::t;
 
 use moon_core::config::ChartTabKind;
 use moon_core::util::now_unix_ms_i64;
 
 use super::super::ChartPanel;
+use super::card::{CARD_EDGE_INSET, CARD_GAP, CARD_W, CardLine, line_card};
 use crate::chartdx::auto_figures_sync::LineKey;
-use crate::chartdx::auto_figures_sync::caption::{
-    age_text, events_text, has_anchor, line_title, tf_key,
-};
 use crate::design;
-
-/// Card width in logical pixels, before the UI-scale slider: four short rows of name and value.
-const CARD_W: f32 = 220.0;
-/// Gap between the cursor and the card's nearest edge, on both axes.
-const CARD_GAP: f32 = 12.0;
-/// Gap kept between the card and the slot edge it is pushed against.
-const CARD_EDGE_INSET: f32 = 6.0;
 
 /// The auto line under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,9 +204,7 @@ impl ChartPanel {
     }
 
     /// The hover card, or `None` when no auto line is hovered or the card modifier is not `held`
-    /// (the live state, read at render like the news card's): the line's name (its row's, and what
-    /// the line is when its detector says), then its timeframe, touch count, age and current
-    /// event — the touches and the age only where the line has them.
+    /// (the live state, read at render like the news card's). What it says is [`line_card`].
     pub(in crate::panels::chart) fn auto_hover_card(
         &self,
         sf: f32,
@@ -229,35 +215,16 @@ impl ChartPanel {
         let hover = self.auto_figures.hover.card(held)?;
         let (cursor_x, cursor_y) = self.input.cursor?;
         let now_ms = now_unix_ms_i64() as f64;
-        let (title, rows) = self.chart.with_auto_line(hover.pane, hover.key, |line| {
-            let event = events_text(line.events);
-            let event = if event.is_empty() {
-                t!("auto_figures_chart.card.no_event").to_string()
-            } else {
-                event
+        let card = self.chart.with_auto_line(hover.pane, hover.key, |line| {
+            let line = CardLine {
+                title: &line.title,
+                tag: line.tag,
+                tf: line.tf,
+                touches: line.touches,
+                born_ms: line.born_ms,
+                events: line.events,
             };
-            // A row with nothing true to say is left out, as the caption leaves it out: no touch
-            // count for a line nothing touched (a profile line, a round price), no age for one
-            // with no moment of birth (a round price).
-            let mut rows = vec![(
-                t!("auto_figures_chart.card.tf"),
-                t!(tf_key(line.tf)).to_string(),
-            )];
-            if line.touches > 0 {
-                rows.push((
-                    t!("auto_figures_chart.card.touches"),
-                    line.touches.to_string(),
-                ));
-            }
-            // Aged from where the line is drawn from: a squeeze's level, not its sloped half.
-            if has_anchor(line.born_ms) {
-                rows.push((
-                    t!("auto_figures_chart.card.age"),
-                    age_text(now_ms - line.born_ms),
-                ));
-            }
-            rows.push((t!("auto_figures_chart.card.event"), event));
-            (line_title(&line.title, line.tag), rows)
+            line_card(&line, now_ms, palette, cx)
         })?;
         let sf = sf.max(0.1);
         let slot = self.chart.slot_dev_size();
@@ -275,25 +242,6 @@ impl ChartPanel {
         }
         .clamp(inset, (slot_w - card_w - inset).max(inset));
         let top = (cursor_y + gap).clamp(inset, (slot_h - inset).max(inset));
-        let row = |name: std::borrow::Cow<'_, str>, value: String| {
-            h_flex()
-                .w_full()
-                .justify_between()
-                .gap(design::ui_px(cx, 8.0))
-                .child(
-                    div()
-                        .text_size(design::t_caption(cx))
-                        .text_color(rgb(palette.text_muted))
-                        .child(name.to_string()),
-                )
-                .child(
-                    div()
-                        .text_size(design::t_caption(cx))
-                        .text_color(rgb(palette.text))
-                        .font_family(design::mono())
-                        .child(value),
-                )
-        };
         Some(
             div()
                 .absolute()
@@ -303,28 +251,7 @@ impl ChartPanel {
                 .max_h(px((slot_h - top - inset).max(1.0)))
                 .overflow_hidden()
                 .shadow_md()
-                .child(
-                    MoonSurface::new()
-                        .variant(MoonSurfaceVariant::Card)
-                        // Opaque over a busy chart: the Card variant's faint tint is unreadable
-                        // against candles.
-                        .bg_color(palette.card)
-                        .bg_alpha(1.0)
-                        .border_color(palette.border_card)
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .gap(design::ui_px(cx, 3.0))
-                                .p(design::ui_px(cx, 8.0))
-                                .child(
-                                    div()
-                                        .text_size(design::t_body(cx))
-                                        .text_color(rgb(palette.text))
-                                        .child(title),
-                                )
-                                .children(rows.into_iter().map(|(name, value)| row(name, value))),
-                        ),
-                )
+                .child(card)
                 .into_any_element(),
         )
     }

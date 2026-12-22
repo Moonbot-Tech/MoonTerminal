@@ -42,6 +42,7 @@ Okx/Futures | kline | OkxSwap, host=www.okx.com, rows=300, weight=0, depth_bars=
 Okx/Futures | trade | OkxHistoryTrades, host=www.okx.com, rows=100, weight=0, interval_ms=100, query_ms=None, retention_ms=Some(7603200000)
 Okx/Futures | archive | None
 route | RETENTION_SAFETY_MS | 3_600_000
+route | BITGET_FUTURES_WINDOW_MIN | 90*1_440
 route | HOUR_MS | 3_600_000
 route | DAY_MS | 24*HOUR_MS
 route | HOUR_MS | 3_600_000
@@ -49,8 +50,12 @@ route | DAY_MS | 24*HOUR_MS
 route | BINANCE_SPOT_BOOK_TICKER_URL | "https://data-api.binance.vision/api/v3/ticker/bookTicker"
 route | BINANCE_SPOT_BOOK_TICKER_WEIGHT | 2
 gate | MIN_INTERVAL | Duration::from_millis(100)
+gate | BYBIT_BAN_S | 600
 gate | RETRY_MIN_S | 30
 gate | RETRY_MAX_S | 600
+gate | BESIDE_CORE_PERCENT | 20
+gate | BACKGROUND_PERCENT | 70
+gate | BACKGROUND_AHEAD | Duration::from_secs(1)
 gate | WEIGHT_SHARE_PERCENT | 75
 gate | WEIGHT_WINDOW | Duration::from_secs(60)
 gate | MAX_ATTEMPTS | 5
@@ -63,6 +68,8 @@ fill | RECENT_5M_DAYS | 14
 fill | RECENT_GUARD_MS | 2*3_600_000
 fill | MAX_ATTEMPTS | 3
 fill | RETRY_AFTER | Duration::from_secs(120)
+fill | LANE_WORKERS | 2
+fill | NOW_WORKERS | 1
 fill | JOB_DEADLINE | Duration::from_secs(60)
 fill | MAX_QUEUED | 64
 fill | DEPTH_MARGIN_BARS | 10

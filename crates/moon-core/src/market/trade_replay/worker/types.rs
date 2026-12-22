@@ -348,6 +348,8 @@ pub(super) type TickProgress<'a> = dyn FnMut(&[Tick], &Coverage) + 'a;
 /// trait's parameter type.
 pub(super) struct GateObserver<'a> {
     pub(super) gate: &'a ReplayGate,
+    /// Who asks: see [`ReplayIntent::priority`].
+    pub(super) priority: gate::Priority,
     pub(super) host: &'static str,
     /// The route's own floor between pages — see `TradeRoute::page_interval`.
     pub(super) page_interval: Duration,
@@ -363,8 +365,12 @@ impl TickObserver for GateObserver<'_> {
     }
 
     fn pace(&mut self, _host: &str) {
-        self.gate
-            .pace_weighted(self.host, self.page_interval, self.page_weight);
+        self.gate.pace_as(
+            self.priority,
+            self.host,
+            self.page_interval,
+            self.page_weight,
+        );
     }
 
     /// The real gate, read without counting as the stage's opening claim.

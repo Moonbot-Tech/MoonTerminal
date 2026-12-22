@@ -20,14 +20,16 @@
 //! sorting, and row rendering. [`prepared`] holds coherent market publications and applies the
 //! current controls through compact row indices without rebuilding market data on the UI thread.
 //! [`columns`] is the column chooser, which the Coins panel of the dock shares with the table.
-//! [`coin_copy`] is the row menu's "copy the coins" entries. [`keys`] scrolls the table from the
-//! keyboard without selecting a row.
+//! [`coin_copy`] is the row menu's "copy the coins" entries. [`keys`] is what the keyboard does to the
+//! rows. Beside the table stands the chart of the coin chosen in it (`level::preview`, the Levels
+//! tab's own cell) and under it that coin's [`news`]; `view::companion` keeps the three together.
 
 mod coin_copy;
 mod columns;
 mod grouped;
 mod keys;
 mod level;
+mod news;
 mod open;
 mod prepared;
 mod settings;

@@ -12,7 +12,7 @@ use moon_core::market::ChartCandle;
 use moon_ui::MoonTheme;
 
 use super::{Picture, PictureKey, caption_place};
-use crate::mini_chart::{FigureLine, MiniChart, MiniChartSpec};
+use crate::mini_chart::{Cross, FigureLine, MiniChart, MiniChartSpec, cross_box};
 
 const M5: i64 = 300_000;
 
@@ -52,6 +52,7 @@ fn level(price: f64, caption: &'static str) -> FigureLine {
     FigureLine {
         figure: Figure::new(FigureKind::HLine(HLine { price }), style, 0.0),
         caption: Some(caption.into()),
+        cross: None,
     }
 }
 
@@ -136,6 +137,32 @@ fn axes_take_their_strips_and_write_in_them(cx: &mut TestAppContext) {
         assert_eq!(with.texts.iter().filter(|t| beside(&t.1)).count(), 3);
         assert!(with.texts.iter().any(|t| under(&t.1)));
         assert!(with.texts.iter().all(|t| beside(&t.1) || under(&t.1)));
+    });
+}
+
+/// A level and the alert at it: the cross is drawn, and the level's caption stands beside it instead
+/// of under it, the alert's below the line. Mutation: place the captions without asking for the
+/// crosses, or drop the alert's, which carries its price.
+#[gpui::test]
+fn a_caption_makes_room_for_a_cross(cx: &mut TestAppContext) {
+    let mut spec = spec();
+    let alert = FigureLine {
+        cross: Some(Cross::Resting),
+        ..level(10.0, "alert")
+    };
+    let kind = alert.figure.kind.clone();
+    spec.lines = vec![level(10.0, "level"), alert];
+    with_chart(cx, spec, |_, picture| {
+        let picture = picture(bounds(400.0, 120.0));
+        assert_eq!(picture.crosses.len(), 1);
+        let font_size = picture.line_h / super::CAPTION_LINE;
+        let scale = picture.scale().expect("a plot");
+        let cross = cross_box(&kind, &scale, font_size).expect("on the plot");
+        let texts: Vec<&str> = picture.texts.iter().map(|t| t.0.text.as_ref()).collect();
+        assert_eq!(texts, ["level", "alert"]);
+        for (text, at) in &picture.texts {
+            assert!(f32::from(at.x + text.width()) <= cross.left);
+        }
     });
 }
 

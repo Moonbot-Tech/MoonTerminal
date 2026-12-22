@@ -1,9 +1,9 @@
-//! The newcomer tour's persisted switch: whether it starts by itself.
+//! What the tours remember: whether each may still start by itself.
 //!
-//! The tour itself lives in the terminal (`moon-ui-gpui` `tour`); this module holds only the one
-//! fact that must outlive a restart — the operator ticked «Don't show again». It is stored in
-//! `layout.toml` as `WindowLayout::tour`, an `Option` so that a profile written before the tour
-//! existed loads unchanged and gets the tour like a new one.
+//! The tours themselves live in the terminal (`moon-ui-gpui` `tour`); this module holds only what
+//! must outlive a restart — the operator ticked «Don't show again» in the newcomer's tour, and the
+//! Screener's has been shown. It is stored in `layout.toml` as `WindowLayout::tour`, an `Option` so
+//! that a profile written before the tours existed loads unchanged and gets them like a new one.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,9 @@ pub struct TourCfg {
     /// The operator asked not to be shown the tour again. Only the automatic start obeys it: the
     /// «Tour» button in the Lite popup starts the tour whatever this says.
     pub disabled: bool,
+    /// The tour of the Screener window has been shown, however it ended. It starts by itself once,
+    /// when the window first opens; its «?» button starts it whatever this says.
+    pub screener_seen: bool,
 }
 
 /// Whether the tour may start by itself.

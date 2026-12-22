@@ -25,9 +25,14 @@
 //! The volume is bounded: the chart asks only for holes it actually draws, an answered window is
 //! remembered for the session ([`FillMemo`]) so it is never asked again, a window is clamped to
 //! what the venue serves at all ([`KlineRoute::depth_bars`]), and a failed window is retried by
-//! the worker itself at most [`MAX_ATTEMPTS`] times, [`RETRY_AFTER`] apart. A window that keeps
-//! failing after that is offered to the chart again only once its own [`RETRY_AFTER`] ran out, so
-//! it costs at most [`MAX_ATTEMPTS`] attempts every few minutes, never a storm.
+//! the worker itself at most [`MAX_ATTEMPTS`] times, each as soon as the host is open again
+//! ([`retry_wait`]); a turn that finds the host closed again sends nothing and is not one of them
+//! ([`spends_attempt`]). A window that keeps failing after that is offered to the chart again only
+//! once its own [`RETRY_AFTER`] ran out, so it costs at most [`MAX_ATTEMPTS`] attempts every few
+//! minutes, never a storm.
+//!
+//! Every host has a queue and workers of its own ([`Lane`]); what a chart the user opened asks for
+//! ([`Priority::Now`]) goes ahead of the background work in it.
 //!
 //! # Which kind fills which chart
 //!
@@ -41,15 +46,16 @@
 //!   than [`RECENT_5M_DAYS`] get 5-minute bars and older ones get daily bars — never rows the
 //!   cache would delete at the next start.
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::cache::{KlineCache, MergeItem};
 use crate::candles::ChartCandle;
+pub use crate::fetch::gate::Priority;
 use crate::fetch::gate::{self, ReplayGate};
 use crate::fetch::kline_walk::{KlineWalk, WalkEnd, walk_klines};
 use crate::fetch::venue_caps::{KlineRoute, bybit_category, kline_route};
@@ -73,17 +79,28 @@ pub const RECENT_5M_DAYS: i64 = 14;
 /// minute from becoming a request.
 pub const RECENT_GUARD_MS: i64 = 2 * 3_600_000;
 
-/// Attempts one window gets from the worker before it waits for the chart to ask again.
+/// Attempts one window gets from the worker before it waits for the chart to ask again
+/// ([`spends_attempt`] says which turns are one).
 pub const MAX_ATTEMPTS: u32 = 3;
 
-/// Between two attempts at a window that failed for a passing reason (refused, overdue,
-/// transport), and before the chart may ask for it again after the last one.
+/// The longest wait between two attempts at a window that failed for a passing reason (refused,
+/// overdue, transport), and the wait before the chart may ask for it again after the last one.
 pub const RETRY_AFTER: Duration = Duration::from_secs(120);
+
+/// Requests one host is asked at once. The pace is the gate's; a second worker is for the time an
+/// answer takes: one page that hangs until its timeout leaves the other to go on. Not more, because
+/// every request in flight when a host goes down lengthens the wait the gate imposes on it.
+const LANE_WORKERS: usize = 2;
+
+/// Workers of a host beyond [`LANE_WORKERS`] that take [`Priority::Now`] jobs only: the others may
+/// each be in the middle of a long background walk.
+const NOW_WORKERS: usize = 1;
 
 /// No page of one attempt is sent after this long.
 const JOB_DEADLINE: Duration = Duration::from_secs(60);
 
-/// Jobs waiting at most; a chart asking beyond it asks again at its next look.
+/// Jobs one host has waiting at most before it turns background work away, and twice as many before
+/// it does [`Priority::Now`]; who is turned away asks again at its next look.
 const MAX_QUEUED: usize = 64;
 
 /// Bars kept clear of a venue's depth limit, so a page computed a moment ago is not refused for
@@ -309,6 +326,7 @@ fn uncovered(mut covered: Vec<(i64, i64)>, from: i64, to: i64, min_ms: i64) -> V
 
 /// One queued fetch: an asked window, and the part of it this attempt still has to fetch.
 struct Job {
+    priority: Priority,
     cache: KlineCache,
     exchange: String,
     market: String,
@@ -320,7 +338,7 @@ struct Job {
     /// End of what is left to fetch. Pages go newest first, so what is left is always
     /// `[asked.0, left_to)`.
     left_to: i64,
-    /// Attempts made before this one.
+    /// Attempts spent before this one, see [`spends_attempt`].
     attempt: u32,
 }
 
@@ -345,24 +363,26 @@ struct FillState {
     memo: HashMap<MemoKey, FillMemo>,
     /// Per [`market_key`], how many stores of top-up bars landed.
     landed: HashMap<u64, u64>,
-    /// Asked windows not settled yet.
-    queued: usize,
+    /// Per host, asked windows not settled yet.
+    queued: HashMap<&'static str, usize>,
     /// Per memo key, how many of the `queued` windows are its own — what a caller that waits for
     /// ITS windows reads (the station's candle tool), so a neighbour's slow walk is not waited on.
     in_flight: HashMap<MemoKey, usize>,
 }
 
 impl FillState {
-    /// Counts one asked window as queued, globally and under its key.
-    fn enqueue(&mut self, key: &MemoKey) {
-        self.queued += 1;
+    /// Counts one asked window as queued, for its host and under its key.
+    fn enqueue(&mut self, host: &'static str, key: &MemoKey) {
+        *self.queued.entry(host).or_default() += 1;
         *self.in_flight.entry(key.clone()).or_default() += 1;
     }
 
     /// Counts one queued window as settled (or never sent), dropping a key with none left so the
     /// map holds only keys with work in flight.
-    fn release(&mut self, key: &MemoKey) {
-        self.queued = self.queued.saturating_sub(1);
+    fn release(&mut self, host: &'static str, key: &MemoKey) {
+        if let Some(count) = self.queued.get_mut(host) {
+            *count = count.saturating_sub(1);
+        }
         if let Some(count) = self.in_flight.get_mut(key) {
             *count = count.saturating_sub(1);
             if *count == 0 {
@@ -372,14 +392,14 @@ impl FillState {
     }
 }
 
-/// The process-wide top-up service: one worker thread, started on first use.
+/// The process-wide top-up service: a [`Lane`] per host, started on its first use.
 pub struct KlineFill {
     state: Mutex<FillState>,
     /// Bumped whenever any top-up stored rows, so a chart can skip the keyed lookup on a frame
     /// where nothing landed anywhere.
     landed_any: AtomicU64,
-    /// The worker's queue; `None` when the thread could not be started.
-    tx: OnceLock<Option<Sender<Job>>>,
+    /// The hosts asked so far.
+    lanes: Mutex<HashMap<&'static str, Arc<Lane>>>,
 }
 
 /// The key one market's landings are counted under, so a chart can look its own up per frame
@@ -397,7 +417,7 @@ pub fn shared() -> &'static KlineFill {
     FILL.get_or_init(|| KlineFill {
         state: Mutex::new(FillState::default()),
         landed_any: AtomicU64::new(0),
-        tx: OnceLock::new(),
+        lanes: Mutex::new(HashMap::new()),
     })
 }
 
@@ -414,7 +434,7 @@ impl KlineFill {
     }
 
     /// Whether any window asked for this market and kind is still queued or being fetched,
-    /// including one waiting out [`RETRY_AFTER`] before its next attempt.
+    /// including one waiting for its next attempt.
     ///
     /// For a caller that waits for its own top-up to settle before reading the cache (the
     /// station's candle tool); a chart never waits, it watches [`Self::landed`].
@@ -455,6 +475,8 @@ impl KlineFill {
     ///     venue: The venue the market trades on; one with no public route asks nothing.
     ///     market: Exchange-native market name.
     ///     window: What to fetch, from [`plan_fill`].
+    ///     priority: Who it is for. A [`Priority::Now`] request also moves up what background work
+    ///         has queued of the same market and kind.
     ///
     /// Returns:
     ///     How many jobs were queued.
@@ -465,20 +487,26 @@ impl KlineFill {
         venue: Venue,
         market: &str,
         window: FillWindow,
+        priority: Priority,
     ) -> usize {
         let Some(route) = kline_route(venue) else {
-            return 0;
-        };
-        let Some(tx) = self.tx.get_or_init(spawn_worker).as_ref() else {
             return 0;
         };
         let now_ms = crate::clock::now_unix_ms_i64();
         let Some(window) = clamp_to_depth(route, window, now_ms) else {
             return 0;
         };
+        let host = route.host();
+        let Some(lane) = self.lane(host) else {
+            return 0;
+        };
         let pieces = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let room = MAX_QUEUED.saturating_sub(state.queued);
+            let most = match priority {
+                Priority::Now => 2 * MAX_QUEUED,
+                Priority::Background => MAX_QUEUED,
+            };
+            let room = most.saturating_sub(state.queued.get(host).copied().unwrap_or(0));
             let key = (exchange.to_string(), market.to_string(), window.kind_min);
             let memo = state.memo.entry(key.clone()).or_default();
             let mut pieces =
@@ -490,13 +518,20 @@ impl KlineFill {
                 memo.mark(from, to, None);
             }
             for _ in &pieces {
-                state.enqueue(&key);
+                state.enqueue(host, &key);
             }
             pieces
         };
-        let mut sent = 0usize;
-        for (from, to) in pieces {
-            let job = Job {
+        if priority == Priority::Now {
+            lane.move_up(exchange, market, window.kind_min);
+        }
+        for &(from, to) in &pieces {
+            log::info!(
+                target: "moon_core::market::kline_fill", "kline fill: asked {exchange} {market} kind={} {from}..{to}",
+                window.kind_min
+            );
+            lane.push(Job {
+                priority,
                 cache: cache.clone(),
                 exchange: exchange.to_string(),
                 market: market.to_string(),
@@ -506,24 +541,19 @@ impl KlineFill {
                 asked: (from, to),
                 left_to: to,
                 attempt: 0,
-            };
-            if tx.send(job).is_err() {
-                // The worker is gone: nothing was asked, so nothing may stay recorded as asked.
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let key = (exchange.to_string(), market.to_string(), window.kind_min);
-                state.release(&key);
-                if let Some(memo) = state.memo.get_mut(&key) {
-                    memo.forget(from, to);
-                }
-                continue;
-            }
-            sent += 1;
-            log::info!(
-                target: "moon_core::market::kline_fill", "kline fill: asked {exchange} {market} kind={} {from}..{to}",
-                window.kind_min
-            );
+            });
         }
-        sent
+        pieces.len()
+    }
+
+    /// The lane of `host`, started when it has none; `None` when it cannot be, and the next request
+    /// tries again.
+    fn lane(&self, host: &'static str) -> Option<Arc<Lane>> {
+        let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        match lanes.entry(host) {
+            Entry::Occupied(lane) => Some(lane.get().clone()),
+            Entry::Vacant(slot) => Some(slot.insert(Lane::start(host)?).clone()),
+        }
     }
 
     /// Records that a store of top-up bars landed for this market.
@@ -540,7 +570,7 @@ impl KlineFill {
     fn settle(&self, job: &Job, settle: Settle) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let key = (job.exchange.clone(), job.market.clone(), job.kind_min);
-        state.release(&key);
+        state.release(job.route.host(), &key);
         let memo = state.memo.entry(key).or_default();
         let (from, to) = job.asked;
         match settle {
@@ -557,66 +587,187 @@ impl KlineFill {
     }
 }
 
-/// Starts the worker thread and hands back its queue, or `None` when the thread would not start.
-fn spawn_worker() -> Option<Sender<Job>> {
-    let (tx, rx) = mpsc::channel::<Job>();
-    match std::thread::Builder::new()
-        .name("kline-fill".into())
-        .spawn(move || run(rx))
-    {
-        Ok(_) => Some(tx),
-        Err(error) => {
-            log::warn!(target: "moon_core::market::kline_fill", "kline fill: worker did not start, top-ups are off: {error}");
-            None
+/// The queue of one host and the workers that serve it.
+///
+/// Hosts are apart because their budgets are: a venue that answers slowly, or not at all, holds up
+/// only the charts of its own markets. Within a host the [`ReplayGate`] books the instant of every
+/// request, so its workers send no faster together than one would be allowed to.
+#[derive(Default)]
+struct Lane {
+    work: Mutex<LaneWork>,
+    wake: Condvar,
+}
+
+/// What a [`Lane`] has to do.
+#[derive(Default)]
+struct LaneWork {
+    queue: VecDeque<Job>,
+    /// Attempts put off, each with the instant it is due.
+    waiting: Vec<(Instant, Job)>,
+}
+
+impl LaneWork {
+    /// The next job due at `now` for a worker that serves `priorities`, in their order: of one
+    /// priority, a job that waited goes before one that has just come. Otherwise when to look again,
+    /// `None` with nothing waiting.
+    ///
+    /// Background work goes in the order it was asked. Of the [`Priority::Now`] jobs those of the
+    /// market asked last go first, in their own order: it is the one looked at, and a trader who steps
+    /// through coins has left the others behind.
+    fn next(&mut self, now: Instant, priorities: &[Priority]) -> Result<Job, Option<Instant>> {
+        for &priority in priorities {
+            let due = |(at, job): &(Instant, Job)| *at <= now && job.priority == priority;
+            if let Some(due) = self.waiting.iter().position(due) {
+                return Ok(self.waiting.remove(due).1);
+            }
+            let mut of_priority = self.queue.iter().filter(|job| job.priority == priority);
+            let first = match priority {
+                Priority::Now => of_priority.next_back(),
+                Priority::Background => of_priority.next(),
+            };
+            let queued = first.and_then(|first| {
+                let same = |job: &Job| {
+                    job.priority == priority
+                        && job.market == first.market
+                        && job.exchange == first.exchange
+                };
+                self.queue.iter().position(same)
+            });
+            if let Some(job) = queued.and_then(|at| self.queue.remove(at)) {
+                return Ok(job);
+            }
+        }
+        let served = |(_, job): &&(Instant, Job)| priorities.contains(&job.priority);
+        Err(self.waiting.iter().filter(served).map(|(at, _)| *at).min())
+    }
+}
+
+impl Lane {
+    /// Starts the workers of `host`, or `None` when not one of them would start.
+    fn start(host: &'static str) -> Option<Arc<Self>> {
+        let lane = Arc::new(Self::default());
+        // One client, so that the workers share the connections it keeps open.
+        let agent = rest::agent();
+        let started = (0..LANE_WORKERS + NOW_WORKERS)
+            .filter(|&worker| {
+                let priorities: &[Priority] = match worker < LANE_WORKERS {
+                    true => &[Priority::Now, Priority::Background],
+                    false => &[Priority::Now],
+                };
+                let (lane, agent) = (lane.clone(), agent.clone());
+                let spawned = std::thread::Builder::new()
+                    .name(format!("kline-fill:{host}"))
+                    .spawn(move || lane.run(&agent, priorities));
+                if let Err(error) = &spawned {
+                    log::warn!(target: "moon_core::market::kline_fill", "kline fill: a worker of {host} did not start: {error}");
+                }
+                spawned.is_ok()
+            })
+            .count();
+        (started > 0).then_some(lane)
+    }
+
+    /// Queues a job behind those already waiting.
+    fn push(&self, job: Job) {
+        self.lock().queue.push_back(job);
+        // All: the one woken might not serve this priority.
+        self.wake.notify_all();
+    }
+
+    /// Makes the jobs still queued of one market and kind [`Priority::Now`] ones, asked last.
+    fn move_up(&self, exchange: &str, market: &str, kind_min: u32) {
+        let mut work = self.lock();
+        let LaneWork { queue, waiting } = &mut *work;
+        let asked = |job: &Job| {
+            job.market == market && job.kind_min == kind_min && job.exchange == exchange
+        };
+        let (mut last, before): (VecDeque<Job>, VecDeque<Job>) =
+            std::mem::take(queue).into_iter().partition(asked);
+        *queue = before;
+        queue.append(&mut last);
+        for job in queue
+            .iter_mut()
+            .chain(waiting.iter_mut().map(|(_, job)| job))
+        {
+            if asked(job) {
+                job.priority = Priority::Now;
+            }
+        }
+        drop(work);
+        self.wake.notify_all();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, LaneWork> {
+        self.work.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// One worker: an attempt at a time, the remainder of a failed one put off.
+    fn run(&self, agent: &ureq::Agent, priorities: &[Priority]) {
+        let gate = gate::shared();
+        loop {
+            let job = self.take(priorities);
+            if let Some((wait, retry)) = attempt(agent, gate, job) {
+                self.lock().waiting.push((Instant::now() + wait, retry));
+                // Another worker may be asleep until a later instant than this one.
+                self.wake.notify_all();
+            }
+        }
+    }
+
+    /// Waits for the next job of `priorities` that is due.
+    fn take(&self, priorities: &[Priority]) -> Job {
+        let mut work = self.lock();
+        loop {
+            let now = Instant::now();
+            work = match work.next(now, priorities) {
+                Ok(job) => return job,
+                Err(Some(at)) => {
+                    let wait = at.saturating_duration_since(now);
+                    let woken = self.wake.wait_timeout(work, wait);
+                    woken.unwrap_or_else(|e| e.into_inner()).0
+                }
+                Err(None) => self.wake.wait(work).unwrap_or_else(|e| e.into_inner()),
+            };
         }
     }
 }
 
-/// The worker loop: one attempt at a time; a failed attempt's remainder waits [`RETRY_AFTER`].
-fn run(rx: Receiver<Job>) {
-    let agent = rest::agent();
-    let gate = gate::shared();
-    let mut waiting: Vec<(Instant, Job)> = Vec::new();
-    loop {
-        let now = Instant::now();
-        let job = match waiting.iter().position(|(at, _)| *at <= now) {
-            Some(due) => waiting.swap_remove(due).1,
-            None => {
-                let next = waiting.iter().map(|(at, _)| *at).min();
-                let received = match next {
-                    Some(at) => rx.recv_timeout(at.saturating_duration_since(now)),
-                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                };
-                match received {
-                    Ok(job) => job,
-                    Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-            }
-        };
-        if let Some(retry) = attempt(&agent, gate, job) {
-            waiting.push((Instant::now() + RETRY_AFTER, retry));
-        }
-    }
+/// How long the remainder of a failed attempt waits: as long as the host is closed (`closed_s`, from
+/// [`ReplayGate::refused_for`]), and [`RETRY_AFTER`] where it is open and the failure was the
+/// attempt's own. Never longer than that: a ban of hours must not hold a queue slot for hours.
+fn retry_wait(closed_s: Option<u32>) -> Duration {
+    closed_s.map_or(RETRY_AFTER, |s| {
+        Duration::from_secs(u64::from(s)).min(RETRY_AFTER)
+    })
+}
+
+/// Whether an attempt counts toward [`MAX_ATTEMPTS`]. One the gate stopped before anything was sent
+/// (`closed_s`, how long the host is closed yet) does not: a host that is down for a minute would use up all
+/// three on a window nobody has asked it for. Unless the host is closed for so long that the window
+/// is better given back to who asked than kept waiting.
+fn spends_attempt(closed_s: Option<u32>) -> bool {
+    closed_s.is_none_or(|s| u64::from(s) >= RETRY_AFTER.as_secs())
 }
 
 /// Makes one attempt at a job's remaining window and stores what it fetched.
 ///
 /// Returns:
-///     The job again, for the remainder still to fetch, when the attempt failed for a passing
-///     reason and attempts are left; `None` once the window is settled.
-fn attempt(agent: &ureq::Agent, gate: &ReplayGate, job: Job) -> Option<Job> {
+///     The job again, for the remainder still to fetch, and how long it is to wait, when the attempt
+///     failed for a passing reason and attempts are left; `None` once the window is settled.
+fn attempt(agent: &ureq::Agent, gate: &ReplayGate, job: Job) -> Option<(Duration, Job)> {
     let host = job.route.host();
     let kind_ms = job.kind_min as i64 * 60_000;
     // Newest page first: a stop leaves an OLDER remainder, and a venue that keeps only so much
     // history stops at its edge having answered everything it has.
-    let mut spans = page_spans(job.asked.0, job.left_to - 1, kind_ms, job.route.max_rows());
+    let page_bars = job.route.page_bars(job.kind_min);
+    let mut spans = page_spans(job.asked.0, job.left_to - 1, kind_ms, page_bars);
     spans.reverse();
     let asked_at = Instant::now();
     let walk = match gate.claim(host, asked_at) {
         Ok(()) => walk_klines(
             agent,
             gate,
+            job.priority,
             job.route,
             job.kind_min,
             &job.market,
@@ -629,6 +780,7 @@ fn attempt(agent: &ureq::Agent, gate: &ReplayGate, job: Job) -> Option<Job> {
         Err(_) => KlineWalk {
             rows: Vec::new(),
             answered: 0,
+            sent: false,
             end: WalkEnd::RateLimited,
         },
     };
@@ -644,16 +796,29 @@ fn attempt(agent: &ureq::Agent, gate: &ReplayGate, job: Job) -> Option<Job> {
             fill.settle(&job, Settle::Unlisted);
             None
         }
+        // Nothing failed: the pages did not fit into one attempt, and the rest goes on.
+        WalkEnd::Overdue if walk.answered > 0 => Some((Duration::ZERO, Job { left_to, ..job })),
         WalkEnd::RateLimited | WalkEnd::Overdue | WalkEnd::Failed(_) => {
-            if let WalkEnd::Failed(diagnostic) = &walk.end {
-                log::info!(target: "moon_core::market::kline_fill", "kline fill: {} on {host}: {diagnostic}", job.market);
-            }
-            if job.attempt + 1 < MAX_ATTEMPTS {
-                return Some(Job {
+            // One stopped by the gate was not sent at all, and that shows nowhere else.
+            log::info!(
+                target: "moon_core::market::kline_fill", "kline fill: {} kind={} on {host}, attempt {}: {:?}",
+                job.market,
+                job.kind_min,
+                job.attempt + 1,
+                walk.end
+            );
+            let closed_s = gate.refused_for(host, Instant::now());
+            // A host that has just opened again was closed all the same.
+            let unsent_s = (!walk.sent).then_some(closed_s.unwrap_or(0));
+            let attempt = job.attempt + u32::from(spends_attempt(unsent_s));
+            if attempt < MAX_ATTEMPTS {
+                let wait = retry_wait(closed_s);
+                let rest = Job {
                     left_to,
-                    attempt: job.attempt + 1,
+                    attempt,
                     ..job
-                });
+                };
+                return Some((wait, rest));
             }
             fill.settle(&job, Settle::GaveUp { left_to });
             None

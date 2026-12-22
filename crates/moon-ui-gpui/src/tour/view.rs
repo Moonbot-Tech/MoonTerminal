@@ -8,7 +8,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::{Dir, STEPS};
+use super::{Dir, TourStep};
 use crate::design;
 
 /// Content width of the popup, font-scaled units: room for three short sentences in a few lines.
@@ -50,12 +50,14 @@ pub(super) fn overlay(window: &mut Window, cx: &mut App) -> AnyElement {
         }
         return layer.into_any_element();
     };
-    // The popup opens toward the middle of the window, so a control at the right end of the header
-    // does not push it off the edge.
-    let placement = if bounds.center().x > window.viewport_size().width / 2.0 {
-        MoonPopoverPlacement::BottomEnd
-    } else {
-        MoonPopoverPlacement::BottomStart
+    // The popup opens toward the middle of the window, so neither a control at the right end of the
+    // header nor one of a bottom bar pushes it off the edge.
+    let (at, middle) = (bounds.center(), window.viewport_size() / 2.0);
+    let placement = match (at.x > middle.width, at.y > middle.height) {
+        (false, false) => MoonPopoverPlacement::BottomStart,
+        (true, false) => MoonPopoverPlacement::BottomEnd,
+        (false, true) => MoonPopoverPlacement::TopStart,
+        (true, true) => MoonPopoverPlacement::TopEnd,
     };
     let anchor = MoonRect::new(
         f32::from(bounds.origin.x),
@@ -87,11 +89,13 @@ pub(super) fn overlay(window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The popup's body: «N of M», the title, the text, «Don't show again» and the buttons.
-fn card(step: usize, (ordinal, total): (usize, usize), disabled: bool, cx: &App) -> AnyElement {
+fn card(
+    entry: &TourStep,
+    (ordinal, total): (usize, usize),
+    disabled: Option<bool>,
+    cx: &App,
+) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let Some(entry) = STEPS.get(step) else {
-        return div().into_any_element();
-    };
     let last = ordinal == total;
     let buttons = h_flex()
         .w_full()
@@ -148,12 +152,12 @@ fn card(step: usize, (ordinal, total): (usize, usize), disabled: bool, cx: &App)
                 .text_color(rgb(p.text))
                 .child(t!(entry.text).to_string()),
         )
-        .child(
+        .children(disabled.map(|disabled| {
             MoonCheckbox::new("tour-dont-show")
                 .label(t!("tour.dont_show").to_string())
                 .checked(disabled)
-                .on_change(|value, window, cx| super::set_disabled(*value, window, cx)),
-        )
+                .on_change(|value, window, cx| super::set_disabled(*value, window, cx))
+        }))
         .child(buttons)
         .into_any_element()
 }

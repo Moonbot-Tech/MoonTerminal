@@ -1,7 +1,8 @@
 //! What the pointer does over a cell's chart besides opening the coin and moving the view: the
-//! percent ruler, and the alerts, which are set and taken off here and dragged to another price.
-//!
-//! No click here deletes anything: an alert is taken off through the menu, which says which one.
+//! percent ruler, and the alerts. Where an alert stands is the trader's to say: the bell
+//! ([`super::super::bell`]) takes the price of his next click, and the line is dragged to another. It
+//! is deleted by the cross at its right end, never by a click on the line. The menu is the second way
+//! to both, and offers the coin's own level.
 
 use gpui::*;
 use moon_chart::axes::format_price;
@@ -11,8 +12,9 @@ use rust_i18n::t;
 
 use super::{LevelCell, Shown, at};
 use crate::chartdx::RulerSpan;
+use crate::design;
 use crate::panels::chart::FIGURE_HIT_PX;
-use crate::screener::level::alerts::Held;
+use crate::screener::level::alerts::{Held, Hot};
 use crate::screener::level::host::AlertLine;
 
 /// What a row of the menu does.
@@ -20,6 +22,8 @@ use crate::screener::level::host::AlertLine;
 pub(super) enum AlertAct {
     /// Set an alert at this price.
     Place(f64),
+    /// Set one at the level the coin stands on the grid for, which is at this price now.
+    AtLevel(f64),
     /// Delete this alert line.
     Remove(AlertLine),
 }
@@ -91,12 +95,75 @@ impl LevelCell {
         self.host.can_command(line.core, cx).then(|| line.clone())
     }
 
-    /// Show by the pointer whether a press here would take an alert line.
-    pub(super) fn hover_line(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let hot = self.line_to_take(at(position), cx).is_some();
-        if std::mem::replace(&mut self.alerts.hot, hot) != hot {
-            cx.notify();
+    /// The alert line whose cross is at the pixel.
+    fn crossed(&self, at: (f32, f32), cx: &App) -> Option<&AlertLine> {
+        let scale = self.chart.scale()?;
+        self.alerts.crossed(at, &scale, design::t_caption(cx))
+    }
+
+    /// What a press at `position` would do with an alert line. Nothing while the bell is armed: the
+    /// press is the bell's then.
+    pub(super) fn under(&self, position: Point<Pixels>, cx: &App) -> Hot {
+        if self.bell.read(cx).armed() {
+            return Hot::Nothing;
         }
+        let at = at(position);
+        match self.crossed(at, cx) {
+            Some(line) if self.host.can_command(line.core, cx) => {
+                Hot::Cross(line.core, line.figure.id)
+            }
+            Some(_) => Hot::Locked,
+            None if self.line_to_take(at, cx).is_some() => Hot::Line,
+            None => Hot::Nothing,
+        }
+    }
+
+    /// Show it by the pointer and by the cross.
+    pub(super) fn heat(&mut self, hot: Hot, cx: &mut Context<Self>) {
+        let was = std::mem::replace(&mut self.alerts.hot, hot);
+        if was == hot {
+            return;
+        }
+        if matches!(was, Hot::Cross(..)) || matches!(hot, Hot::Cross(..)) {
+            self.redraw();
+        }
+        cx.notify();
+    }
+
+    /// A left press while the bell is armed: an alert at the price under it, on this coin. Where none
+    /// can be set, beside the plot or with the core away, the bell goes on waiting.
+    ///
+    /// Returns:
+    ///     Whether the bell was armed, and the press was its own.
+    pub(super) fn press_armed(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        if !self.bell.read(cx).armed() {
+            return false;
+        }
+        let (x, y) = at(position);
+        let on_plot = self.chart.scale().filter(|s| s.plot().contains((x, y)));
+        if let Some((scale, shown)) = on_plot.zip(self.shown.clone())
+            && self.host.can_command(shown.core, cx)
+        {
+            self.act(&shown, &AlertAct::Place(scale.price_at(y)), cx);
+        }
+        true
+    }
+
+    /// Delete the alert line whose cross is under a left press; with its core away nothing happens.
+    ///
+    /// Returns:
+    ///     Whether the press was on a cross, which then neither opens the coin nor takes the line.
+    pub(super) fn press_cross(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some(line) = self.crossed(at(position), cx).cloned() else {
+            return false;
+        };
+        if self.host.can_command(line.core, cx)
+            && let Some(shown) = self.shown.clone()
+        {
+            self.act(&shown, &AlertAct::Remove(line), cx);
+            self.heat(Hot::Nothing, cx);
+        }
+        true
     }
 
     /// Take the alert line under a left press, if there is one. The press itself goes on: let go where
@@ -168,6 +235,10 @@ impl LevelCell {
         if lines {
             self.redraw();
         }
+        if core {
+            // What a press here would do has changed; the next move of the pointer asks anew.
+            self.heat(Hot::Nothing, cx);
+        }
         if lines || core {
             cx.notify();
         }
@@ -180,18 +251,13 @@ impl LevelCell {
         self.near?.price(price, now_ms as f64)
     }
 
-    /// Set an alert at that level.
-    pub(super) fn alert_at_level(&mut self, cx: &mut Context<Self>) {
-        if let Some((shown, price)) = self.shown.clone().zip(self.level_price()) {
-            self.act(&shown, &AlertAct::Place(price), cx);
-        }
-    }
-
-    /// Do `act` on the coin it was offered for, and show what came of it.
+    /// Do `act` on the coin it was offered for, and show what came of it. An alert that was set, by
+    /// the menu too, is the one an armed bell was waiting for.
     pub(super) fn act(&mut self, on: &Shown, act: &AlertAct, cx: &mut Context<Self>) {
         match act {
-            AlertAct::Place(price) => {
+            AlertAct::Place(price) | AlertAct::AtLevel(price) => {
                 self.host.place_alert(on.core, &on.id.market, *price, cx);
+                self.bell.update(cx, |bell, cx| bell.disarm(cx));
             }
             AlertAct::Remove(line) => self.host.remove_alert(line, &on.id.market, cx),
         }
@@ -199,13 +265,17 @@ impl LevelCell {
     }
 
     /// What the menu offers for the pixel `(x, y)`, and whether each can be done now: the alert line
-    /// under it, if there is one, then an alert at its price. Nothing off the plot, where no price is
-    /// drawn.
+    /// under it, if there is one, then an alert at its price, and one at the coin's level unless it
+    /// has one. Nothing off the plot, where no price is drawn.
     pub(super) fn alert_acts(&self, (x, y): (f32, f32), cx: &App) -> Vec<(AlertAct, bool)> {
         let on_plot = self.chart.scale().filter(|s| s.plot().contains((x, y)));
         let Some(scale) = on_plot else {
             return Vec::new();
         };
+        let atr = self.main().and_then(|line| line.atr);
+        let level = self
+            .level_price()
+            .filter(|price| !self.alerts.stands_at(*price, atr));
         let line = self.alerts.at((x, y), &scale);
         line.map(|line| {
             let ready = self.host.can_command(line.core, cx);
@@ -213,6 +283,7 @@ impl LevelCell {
         })
         .into_iter()
         .chain([(AlertAct::Place(scale.price_at(y)), self.alerts.ready)])
+        .chain(level.map(|price| (AlertAct::AtLevel(price), self.alerts.ready)))
         .collect()
     }
 
@@ -233,6 +304,8 @@ impl LevelCell {
         if acts.is_empty() {
             return;
         }
+        // The card would lie over the menu.
+        self.point(None, false, cx);
         let away = acts.iter().any(|(_, ready)| !ready);
         let printed = |price: f64| format_price(price, self.loaded.tick);
         let mut items: Vec<MoonMenuItem> = acts
@@ -242,6 +315,10 @@ impl LevelCell {
                     AlertAct::Place(price) => (
                         "level-alert-place",
                         t!("screener.level.alert_place", price = printed(*price)),
+                    ),
+                    AlertAct::AtLevel(price) => (
+                        "level-alert-at-level",
+                        t!("screener.level.alert_level", price = printed(*price)),
                     ),
                     AlertAct::Remove(line) => (
                         "level-alert-remove",
