@@ -293,10 +293,12 @@ export function openOrderSheet(order, data, frozen) {
     function merge(ticks, truncated) {
         mergeRing(live, ticks, truncated, now());
     }
-    /** Use readable caption colours while keeping the terminal pens on the actual lines. */
+    /** Keep host-signed distances on their own exit lines, never on a trailing trigger. */
     function orderLevels(d) {
         var levels = chartLevels(d.levels, true, order.side === "sell");
         for (var level of levels) {
+            if (level.kind === "take") level.distance = d.take_dist_text;
+            if (level.kind === "stop") level.distance = d.stop_dist_text;
             if (level.kind === "trail_take") level.dash = [1, 3];
             else if (level.kind === "take" || level.kind === "stop") level.dash = [5, 4];
             level.captionInk = level.kind === "stop" ? "--shell-danger"
@@ -356,20 +358,27 @@ export function openOrderSheet(order, data, frozen) {
         note.appendChild(el("div", "", tr("mini_chart_live_no_tape_note")));
         wrap.after(note);
     }
+    /** Read the wire kind before chartLevels normalizes the two unfilled orders. */
+    function pendingLevel(d) {
+        return Array.isArray(d.levels) && d.levels.find(l => l?.kind === "buy" || l?.kind === "buy_placed");
+    }
     /** A resting order can have a limit price without a fill. */
     function entryMark(d) {
         var long = order.side !== "sell";
-        if (Array.isArray(d.levels) && d.levels.some(level => level?.kind === "buy" || level?.kind === "buy_placed")) return [];
+        if (pendingLevel(d)) return [];
         if (!finiteNumber(d.entry_ms) || d.entry_ms <= 0 || !finiteNumber(d.entry_price)) return [];
         return dealMarks(long, { t: d.entry_ms, price: d.entry_price }, null, { deal: "position" });
     }
-    /** Distinguish list fallback prices and the last estimate from a fresh tick. */
+    /** Distinguish a resting limit, a conditional buy and a timed fill. */
     function openDetails(d) {
         clear(details);
         var dp = priceDecimals(d.price_decimals);
-        var entry = finiteNumber(d.entry_price) ? d.entry_price.toFixed(dp) : order.entry_text;
-        if (finiteNumber(d.entry_ms) && d.entry_ms > 0) entry += " · " + clockAt(d.entry_ms);
-        liveDetail(details, tr("mini_trade_entry"), entry);
+        var pending = pendingLevel(d);
+        var price = finiteNumber(pending?.price) ? pending.price : d.entry_price;
+        var entry = finiteNumber(price) ? price.toFixed(dp) : order.entry_text || "—";
+        if (pending?.kind === "buy_placed") entry += " · " + tr("mini_limit_placed");
+        if (!pending && finiteNumber(d.entry_ms) && d.entry_ms > 0) entry += " · " + clockAt(d.entry_ms);
+        liveDetail(details, tr(pending ? "mini_chart_buy_order" : "mini_trade_entry"), entry);
         var mark = finiteNumber(d.mark_price) ? d.mark_price.toFixed(dp) : order.mark_text;
         var label = live.frozen ? tr("mini_last_price") : tr("mini_chart_now");
         if (!finiteNumber(d.mark_price) && !live.frozen) label += " · " + tr("mini_from_list");
@@ -381,7 +390,7 @@ export function openOrderSheet(order, data, frozen) {
         if (!live.frozen && trail) liveDetail(details, tr("mini_chart_trail_take"), trail.price.toFixed(dp));
         if (order.volume_text) liveDetail(details, tr("mini_trade_volume"), order.volume_text);
     }
-    /** Use the pen of each actual price line, including the trailing trigger. */
+    /** Match each price pen and distinguish actual fills from the horizontal entry level. */
     function openLegend(levels) {
         var items = live.ring.length ? [
             { dot: true, color: "--tick-buy", key: "mini_chart_buy" },
@@ -398,6 +407,13 @@ export function openOrderSheet(order, data, frozen) {
         for (var swatch of legend.querySelectorAll("i")) {
             var level = levels.find(l => swatch.style.borderColor === "var(" + l.color + ")");
             if (level?.dash) swatch.style.borderTopStyle = level.kind === "trail_take" ? "dotted" : "dashed";
+        }
+        for (var mark of sheetChart.marks) {
+            var item = legend.appendChild(el("span", ""));
+            var arrow = item.appendChild(el("span", mark.up ? "fill-mark" : "fill-mark down"));
+            arrow.style.background = "var(" + mark.color + ")";
+            item.appendChild(document.createTextNode(tr(mark.up === (order.side !== "sell") ? "mini_trade_entry" : "mini_trade_exit")));
+            legend.hidden = false;
         }
     }
     /** Advance a live order or settle its frozen result without reactivating the controls. */
@@ -501,12 +517,17 @@ export function openOrderSheet(order, data, frozen) {
     function offerClosed() {
         actions.appendChild(button("cmd text-btn order-closed", tr("mini_open_closed"), () => selectTab("trades")));
     }
+    /** A missing result might be a cancellation, so the trade history is only a possibility. */
+    function unknownResult() {
+        banner.textContent = tr("mini_chart_closing_late") + " " + tr("mini_trade_if_closed");
+    }
+    /** Stop polling after the closing window and leave the history shortcut available. */
     function closing() {
         freeze();
         live.closingTries += 1;
         banner.hidden = false;
         if (live.closingTries > CHART_CLOSING_TRIES) {
-            banner.textContent = tr("mini_chart_closing_late");
+            unknownResult();
             live.stopped = true;
             offerClosed();
             return;
@@ -514,7 +535,7 @@ export function openOrderSheet(order, data, frozen) {
         banner.textContent = tr("mini_chart_closing");
         next(CHART_SLOW_POLL_MS);
     }
-    /** Replace the last estimate only when the host supplies the final trade. */
+    /** Offer conditional guidance only when there is no final trade. */
     function closed(d, entry) {
         var trade = d.trade;
         // More can restore a terminal reply after the original canvas has been destroyed.
@@ -530,7 +551,7 @@ export function openOrderSheet(order, data, frozen) {
         live.stopped = true;
         banner.hidden = false;
         if (!trade || typeof trade !== "object") {
-            banner.textContent = tr("mini_chart_closing_late");
+            unknownResult();
             if (!sheetChart) chartState(area, tr("mini_chart_no_tape"), tr("mini_chart_no_tape_note"), null);
             return;
         }

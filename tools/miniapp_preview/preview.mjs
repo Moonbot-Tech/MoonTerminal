@@ -1030,7 +1030,7 @@ const CHART_SCREENS = [
         return chartOrders((raw) => {
             const { body } = feed(raw);
             return { body: { ...body, mark_price: 100, entry_price: 104.12, price_decimals: 2,
-                ticks: [[body.now_ms - 999, 100, 2, 1]],
+                ticks: [[body.now_ms - 999, 100, 2, 1]], take_dist_text: "+4.85%",
                 levels: [{ kind: "take", price: 104.85 }, { kind: "entry", price: 104.12 }] } };
         });
     }, run: async (p, texts) => {
@@ -1045,7 +1045,7 @@ const CHART_SCREENS = [
             await labelOverlaps(p, 2);
             const labels = await p.evaluate(() => document.querySelector("#sheet canvas").previewFrame.texts
                 .filter((t) => t.align === "left" && t.x < 10).sort((a, b) => a.y - b.y));
-            if (labels.length !== 2 || labels[0].label !== texts.mini_chart_level_take ||
+            if (labels.length !== 2 || labels[0].label !== texts.mini_chart_level_take + " +4.85%" ||
                 labels[1].label !== texts.mini_chart_level_entry ||
                 labels[1].y - labels[0].y < parseFloat(labels[0].font.match(/[\d.]+px/)[0]) + 2)
                 throw new Error("overlapping or reversed order captions " + JSON.stringify(labels));
@@ -4351,14 +4351,15 @@ async function listStates(p, t) {
         if (await p.locator("#sheet .order-actions button").count()) throw new Error("More revived a closing order");
     }
     mode = "closed";
-    await p.waitForFunction(text => document.querySelector("#sheet .chart-banner").textContent === text, t.mini_chart_closing_late);
+    const late = t.mini_chart_closing_late + " " + t.mini_trade_if_closed;
+    await p.waitForFunction(text => document.querySelector("#sheet .chart-banner").textContent === text, late);
     await p.waitForSelector("#sheet .order-closed");
     if (await p.isVisible('section[data-tab="orders"] .list-grip')) {
         await p.click("#app-more");
         await p.keyboard.press("Escape");
         await p.waitForSelector("#sheet .order-closed");
         await p.waitForSelector("#sheet .chart-wrap[data-ticks]");
-        if (await p.textContent("#sheet .chart-banner") !== t.mini_chart_closing_late) throw new Error("More lost the frozen reply");
+        if (await p.textContent("#sheet .chart-banner") !== late) throw new Error("More lost the frozen reply");
     }
     await shellShot(p, "lists-no-result");
     await p.click("#sheet .order-closed");
@@ -4676,7 +4677,176 @@ async function coreCounts(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Exercise the real minimum divider and measure text inside the pinned, timed slot. */
+async function narrowOrders(p, t) {
+    const issues = [], samples = [];
+    const core = "CORE_" + "X".repeat(54) + "_END";
+    const order = { ...CHART_ORDER, core_name: core, side: "sell", mark_text: null };
+    const data = { orders: [order], can_control: true };
+    await p.route("**/api/orders", r => r.fulfill({ json: data }));
+    await p.route("**/api/panic", r => r.fulfill({ json: { ok: true, armed: true } }));
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    const row = p.locator(".order-row").first();
+    await row.waitFor();
+    if (!(await row.textContent()).includes("→ —")) issues.push("missing mark");
+    await row.locator(".chev").click();
+    const grip = p.locator('section[data-tab="orders"] .list-grip');
+    const split = await grip.isVisible();
+    if (split) await contrastReader(p, samples)([".selected-row .order-side.neg"]);
+    await p.click(".order-actions .cmd-danger");
+    await p.waitForSelector(".sheet-outcomes .pos");
+    await shellShot(p, "orders-receipt");
+    const readReceipt = () => p.locator(".sheet-outcomes").evaluate(slot => {
+        const range = document.createRange();
+        range.selectNodeContents(slot.firstElementChild);
+        const box = slot.getBoundingClientRect();
+        const visible = [...range.getClientRects()].every(r => r.top >= box.top && r.bottom <= box.bottom + 1);
+        return { visible, text: slot.innerText, height: slot.scrollHeight, budget: slot.clientHeight };
+    });
+    const receipt = await readReceipt();
+    if (!receipt.visible || receipt.height > receipt.budget + 1 || !receipt.text.includes(order.coin) ||
+        !receipt.text.includes(core.slice(0, 12) + "…") || !receipt.text.includes(t.mini_panic_armed))
+        issues.push("receipt " + JSON.stringify(receipt));
+    await p.click(".order-actions .cmd-cancel");
+    await p.waitForSelector(".sheet-outcomes .pos");
+    const cancel = await readReceipt();
+    if (!cancel.visible || cancel.height > cancel.budget + 1 || !cancel.text.includes(t.mini_cmd_cancel_order) ||
+        !cancel.text.includes(core.slice(0, 12) + "…")) issues.push("cancel " + JSON.stringify(cancel));
+    await p.keyboard.press("Escape");
+    if (!(await p.textContent("#cmd-status")).includes(core)) issues.push("late receipt lost core");
+    data.orders = Array.from({ length: 4 }, (_, i) => ({ ...order, uid: String(i + 1), pnl_usd: i ? 3 : 2.05 }));
+    data.orders.push({ ...CHART_ORDER, core: 5, entry_text: null, market: "" });
+    await p.waitForSelector(".order-row:nth-of-type(4)");
+    if (split) {
+        for (let i = 0; i < 3; i++) await grip.press("ArrowLeft");
+        if (await grip.getAttribute("aria-valuenow") !== "200") issues.push("minimum width");
+        await settle(p);
+        await shellShot(p, "orders-minimum");
+        const box = await row.evaluate(node => {
+            const list = node.closest(".split-list");
+            const head = list.querySelector(".group-head");
+            const pinned = getComputedStyle(head).position === "sticky" ? head.offsetHeight : 0;
+            list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - pinned;
+            const r = node.getBoundingClientRect();
+            const top = Math.max(r.top, head.getBoundingClientRect().bottom, list.getBoundingClientRect().top);
+            const bottom = Math.min(r.bottom, list.getBoundingClientRect().bottom);
+            return { head: head.offsetHeight, room: bottom - top, x: r.right - 32, y: top + 22 };
+        });
+        if (box.room < 44) issues.push("blocked first order " + JSON.stringify(box));
+        else {
+            await p.mouse.click(box.x, box.y);
+            if (!await row.evaluate(n => n.classList.contains("selected-row"))) issues.push("first order missed");
+            else await contrastReader(p, samples)([".selected-row .order-side.neg"]);
+            await p.keyboard.press("Escape");
+        }
+        data.orders[0].core_name = core.repeat(5);
+        await p.waitForFunction(name => document.querySelector(".core-full")?.textContent === name, data.orders[0].core_name);
+        await settle(p);
+        if (await p.locator(".core-head").first().evaluate(h => getComputedStyle(h).position === "sticky"))
+            issues.push("oversize header stayed pinned");
+    }
+    const missing = p.locator(".order-row").last();
+    if (!(await missing.textContent()).includes("— →")) issues.push("missing entry");
+    await missing.locator(".chev").click();
+    await shellShot(p, "orders-marketless");
+    if (!t.mini_order_no_market || !(await p.textContent(".order-scope")).includes(t.mini_order_no_market))
+        issues.push("no market reason");
+    console.log("Selected SHORT", samples);
+    if (samples.some(([, ratio]) => ratio < 4.5)) issues.push("selected contrast");
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
+/** Test actual glyph separation after an error, and tell order lines apart from fills. */
+async function orderTape(p, t) {
+    const issues = [], samples = [];
+    let mode = "error";
+    const orders = { orders: [{ ...CHART_ORDER, side: "sell" }], can_control: true };
+    await p.route("**/api/orders", r => r.fulfill({ json: orders }));
+    await p.route("**/api/order/ticks", r => {
+        if (mode === "error") return r.fulfill({ status: 500, json: {} });
+        const { body } = liveFeed({ mode: mode === "final" ? "closed" : "live", trail: 2.427 })();
+        if (mode === "buy" || mode === "buy_placed") {
+            body.entry_ms = 0;
+            body.levels = [{ kind: mode, price: body.entry_price }];
+        }
+        if (mode === "unknown") body.state = "closed";
+        body.take_dist_text = "-1.23%";
+        body.stop_dist_text = "+4.56%";
+        return r.fulfill({ json: body });
+    });
+    await openChartOrder(p);
+    await p.waitForSelector(".chart-retry");
+    await settle(p);
+    await shellShot(p, "tape-error");
+    await contrastReader(p, samples)(["#sheet .chart-retry"]);
+    console.log("Retry", samples);
+    if (samples[0][1] < 4.5) issues.push("retry contrast");
+    const compact = await p.isVisible(".order-details-toggle");
+    const clears = selector => p.locator("#sheet " + selector).evaluate(node => {
+        const r = node.getBoundingClientRect();
+        const port = node.closest(".sheet-scroll").getBoundingClientRect();
+        return r.top >= port.top - 1 && r.bottom <= port.bottom + 1;
+    });
+    if ((await p.locator(".chart-retry").boundingBox()).height < 44 || compact && !await clears(".chart-retry"))
+        issues.push("retry clipped");
+    mode = "live";
+    await p.click(".chart-retry");
+    await chartDrawn(p);
+    await settle(p);
+    const labels = await p.evaluate(() => document.querySelector("#sheet canvas").previewFrame.texts.map(t => t.label));
+    if (!labels.includes(t.mini_chart_level_take + " -1.23%") || !labels.includes(t.mini_chart_level_stop + " +4.56%") ||
+        !labels.includes(t.mini_chart_trail_take)) issues.push("distances " + labels);
+    if (await p.locator("#sheet .chart-legend .fill-mark.down").count() !== 1) issues.push("short entry key");
+    mode = "error";
+    await p.waitForSelector("#sheet .chart-provenance.failed");
+    await settle(p);
+    await shellShot(p, "tape-stale");
+    const plot = await p.evaluate(() => {
+        const c = document.querySelector("#sheet canvas");
+        const priceX = +c.parentNode.dataset.plotW;
+        const gap = texts => Math.min(...texts.sort((a, b) => a.y - b.y).slice(1).map((v, i) => v.y - texts[i].y));
+        const prices = c.previewFrame.texts.filter(v => v.x >= priceX);
+        const names = c.previewFrame.texts.filter(v => v.x === 7);
+        return { height: c.clientHeight, gap: Math.min(gap(prices), gap(names)), tags: c.drawnBoxes.tags.length,
+            times: c.drawnBoxes.times.length };
+    });
+    console.log("Stale plot", plot);
+    if (plot.gap < 12 || plot.tags < 3 || (plot.height < 80 && plot.times)) issues.push("crowded plot");
+    if (compact && !await clears(".chart-provenance")) issues.push("warning clipped");
+    for (mode of ["buy", "buy_placed", "final", "unknown"]) {
+        await p.keyboard.press("Escape");
+        await p.click(".order-row .chev");
+        await chartDrawn(p);
+        await settle(p);
+        if (mode === "unknown") {
+            const banner = await p.textContent("#sheet .chart-banner");
+            if (!t.mini_trade_if_closed || !banner.includes(t.mini_trade_if_closed) || compact && !await clears(".chart-banner"))
+                issues.push("unknown guidance " + banner);
+        } else {
+            if (compact) await p.click(".order-details-toggle");
+            const keys = await p.locator("#sheet .chart-legend .fill-mark").count();
+            if (mode === "final") {
+                const marks = await p.locator("#sheet .chart-legend .fill-mark").evaluateAll(nodes =>
+                    nodes.map(n => [n.classList.contains("down"), n.style.background, n.parentNode.textContent]));
+                if (keys !== 2 || !marks[0][0] || marks[1][0] || marks[0][2] !== t.mini_trade_entry ||
+                    marks[1][2] !== t.mini_trade_exit || marks.some(m => !m[1].includes("--tick-sell")))
+                    issues.push("fill keys " + JSON.stringify(marks));
+            } else {
+                const fact = await p.locator("#sheet .chart-details .row").first().textContent();
+                if (keys || !fact.toLowerCase().includes(t.mini_chart_buy_order.toLowerCase()) ||
+                    !fact.includes("2.4185") || fact.includes(t.mini_limit_placed) !== (mode === "buy_placed"))
+                    issues.push(mode + " " + fact);
+            }
+        }
+        await shellShot(p, "tape-" + mode);
+    }
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-narrow", run: narrowOrders },
+    { name: "list-tape", run: orderTape },
     { name: "list-counts", run: coreCounts },
     { name: "list-envelope", run: detectEnvelope },
     { name: "list-orders", run: listOrders },

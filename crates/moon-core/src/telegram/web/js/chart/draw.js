@@ -57,7 +57,7 @@ function confirmPriceTag(chart, pick) {
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
 export const drawMethods = {
-    /** Draw one frame and publish the plot bounds used by the tab's overlays. */
+    /** Reserve readable price rows before spending space on a compact order's time axis. */
     draw: function () {
         var cv = this.canvas;
         var g = cv.getContext ? cv.getContext("2d") : null;
@@ -78,7 +78,6 @@ export const drawMethods = {
         if (this.opts.onWatchScale) this.opts.onWatchScale(!waiting || !!this.watchScale);
         var compactOrder = this.opts.orderSheet && this.host.closest(".side-nav");
         var volH = waiting || compactOrder ? 0 : chartVolH(H, this.opts.shortVolume);
-        var plotH = H - volH - 18;
         // The band's height this frame, for the cursor's time tag.
         this.volH = volH;
         var span = v.to - v.from || 1;
@@ -119,6 +118,10 @@ export const drawMethods = {
             if (finiteNumber(this.mark)) nowPrice = this.mark;
             else if (ts.length) nowPrice = ts[ts.length - 1][1];
         }
+        var minRow = parseFloat(color("--chart-fs-micro")) + 4;
+        var rowsNeeded = levels.length + (nowPrice != null ? 1 : 0);
+        this.timeH = compactOrder && H < 18 + rowsNeeded * minRow ? 0 : 18;
+        var plotH = H - volH - this.timeH;
         // Measure at the drawing precision so small-price tags stay inside narrow canvases.
         var moving = this.dragLine;
         var cursor = !moving && !this.preview && this.cursor && this.opts.cursorMode && this.opts.cursorMode() ? this.cursor : null;
@@ -136,9 +139,9 @@ export const drawMethods = {
             }
         }
         if (activeY < 0 || activeY > plotH) activeY = null;
-        var font = chartText(color, plotH, levels.length + (nowPrice != null ? 1 : 0) + (activeY == null ? 0 : 1));
-        // A short sheet can spend the entire axis on tags. Round down to whole device rows.
-        if (compactOrder) font.tagH = Math.floor(font.tagH * ratio) / ratio;
+        var font = chartText(color, plotH, rowsNeeded + (activeY == null ? 0 : 1));
+        // Keep at least two pixels around each glyph. Suppress excess tags, not their lines.
+        if (compactOrder) font.tagH = Math.max(parseFloat(font.micro) + 4, Math.floor(font.tagH * ratio) / ratio);
         var tagH = font.tagH;
         var axisW = CHART_AXIS_W;
         g.font = "600 " + font.micro + " " + mono;
@@ -209,6 +212,12 @@ export const drawMethods = {
         }
         for (i = 0; i < levels.length; i++) addTag(levels[i].price, levels[i]);
         if (nowPrice != null) addTag(nowPrice, null);
+        if (compactOrder && axisTags.length * tagH > plotH) {
+            // Keep the mark and protective levels first. The underlying lines stay visible.
+            var priority = tag => !tag.level ? 0 : tag.level.kind === "stop" ? 1 : tag.level.kind === "trail_take" ? 2 : 3;
+            axisTags.sort((a, b) => priority(a) - priority(b));
+            axisTags.length = Math.floor(plotH / tagH);
+        }
         var reserved = null;
         if (activeY != null) {
             var tagTop = Math.max(0, Math.min(activeY - tagH / 2, plotH - tagH));
@@ -235,7 +244,7 @@ export const drawMethods = {
                 (reserved && gy + tagH / 2 > reserved.top && gy - tagH / 2 < reserved.bottom);
             var k;
             for (k = 0; k < axisTags.length; k++) if (Math.abs(axisTags[k].y - gy) < tagH - 2) busyRow = true;
-            if (busyRow) continue;
+            if (busyRow || compactOrder && (gy < minRow / 2 || gy > plotH - minRow / 2)) continue;
             // A short plot's ten fixed rows sit closer than a caption: every other one is named.
             lastRowLabel = gy;
             g.fillStyle = color("--hint");
@@ -292,7 +301,7 @@ export const drawMethods = {
             }
             g.globalAlpha = 1;
             g.fillStyle = color("--hint");
-            if (waiting) continue;
+            if (waiting || !this.timeH) continue;
             var timeLabel = columns[i].label;
             var halfTime = g.measureText(timeLabel).width / 2;
             var lx = Math.max(halfTime, Math.min(plotW - halfTime, tx));
@@ -742,10 +751,9 @@ export const drawMethods = {
         tip.style.top = Math.max(4, cyp - 46) + "px";
     },
 
-    // The band as the last frame drew it, so a touch maps to the plot the user sees (draw measures
-    // the backing store, a touch the box, and the two may straddle the threshold by a fraction).
-    volBand: function (h) {
-        return this.volH != null ? this.volH : chartVolH(h, this.opts.shortVolume);
+    /** Map touches with the exact volume and time strips reserved by the last frame. */
+    plotHeight: function (h) {
+        return h - (this.volH ?? chartVolH(h, this.opts.shortVolume)) - (this.timeH ?? 18);
     },
 
     // The futures mark price in the terminal's mark-line colour (`ChartTheme::mark_line`): a step

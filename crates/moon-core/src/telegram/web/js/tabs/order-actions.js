@@ -7,6 +7,7 @@ import { tr, trf } from "../core/i18n.js";
 import { payloads } from "../core/store.js";
 import { button } from "../ui/button.js";
 import { commandBusy, runCommand } from "./commands.js";
+import { compactCore } from "./outcomes.js";
 
 /** Only a returned boolean may update the whole market before the next snapshot. */
 function reflectPanic(order, armed) {
@@ -72,7 +73,7 @@ export function orderActions(host, order, owner, denied) {
         panic.textContent = tr(armed ? "mini_panic_off" : "mini_panic_sell");
         panic.classList.toggle("armed", !!armed);
     }
-    /** A terminal tape result outranks the list. Losing access never removes feedback. */
+    /** Explain marketless orders without offering a command the host cannot address. */
     function update(row, allowed, stopped) {
         if (stopped || !row || !allowed) {
             line.remove();
@@ -90,9 +91,8 @@ export function orderActions(host, order, owner, denied) {
             host.appendChild(line);
         }
         paintPanic(row.panic_armed);
-        var short = core.length > 16 ? core.slice(0, 12) + "…" : core;
-        scope.textContent = tr("mini_cancel_scope") + marker +
-            (order.market ? " · " + trf("mini_panic_scope", { coin, core: short }) : "");
+        scope.textContent = tr("mini_cancel_scope") + marker + " · " +
+            (order.market ? trf("mini_panic_scope", { coin, core: compactCore(core) }) : tr("mini_order_no_market"));
     }
     update(order, owner);
     return update;
