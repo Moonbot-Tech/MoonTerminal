@@ -1276,6 +1276,36 @@ fn arbitrage_short_host_and_outer_drag_keep_a_whole_venue() {
     assert_eq!(dock, original);
 }
 
+/// MoonUI flexes the first pane if an imported split gives every child a size.
+#[test]
+fn explicit_middle_chart_yields_only_above_the_book_minimum() {
+    let sections = super::factory(PresetMode::Manual, &PresetId::builtin("arbitrage"));
+    let tree = serde_json::from_value(sections["manual_dock"].clone()).expect("dock");
+    let mut dock = topology::pixels(tree, [1280., 720.]);
+    let DockTopologyNode::Split { items, .. } = &mut dock.center else {
+        panic!("root")
+    };
+    let DockTopologyNode::Split { sizes, .. } = &mut items[1] else {
+        panic!("column")
+    };
+    *sizes = vec![Some(26.), Some(382.), Some(300.)];
+    let preferred = dock.clone();
+    let mut fit = super::DockFit::default();
+    fit.fit(&mut dock, [1280., 720.]);
+    assert_eq!(dock, preferred);
+    fit.fit(&mut dock, [1280., 300.]);
+    let DockTopologyNode::Split { items, .. } = &dock.center else {
+        panic!("root")
+    };
+    let DockTopologyNode::Split { sizes, .. } = &items[1] else {
+        panic!("column")
+    };
+    assert!(sizes[1].expect("chart") >= 156.);
+    assert!((sizes.iter().flatten().sum::<f32>() - 288.).abs() < 0.01);
+    fit.fit(&mut dock, [1280., 720.]);
+    assert_eq!(dock, preferred);
+}
+
 /// Removing a leaf changes a column's identity but must not convert its fitted width into an edit.
 #[test]
 fn arbitrage_refit_survives_closing_a_panel_but_respects_a_drag() {
