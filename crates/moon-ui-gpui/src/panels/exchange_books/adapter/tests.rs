@@ -208,8 +208,8 @@ fn aligned_press_is_invalid_after_a_pan() {
     let mut unchanged = (*after).clone();
     unchanged.band = before.band;
     assert_eq!(&unchanged, before.as_ref());
-    assert!(press.axis_changed(Some(&after)));
-    assert!(press.axis_changed(None));
+    assert!(press.stale_target(Some(&after)));
+    assert!(press.stale_target(None));
     assert!(press.price(Some(&after), false).is_none());
     assert!(press.price(Some(&after), true).is_none());
     for short in [false, true] {
@@ -399,8 +399,8 @@ fn panned_plot_does_not_move_the_fallback_anchor() {
         .find(|r| r.price_ticks == 629)
         .expect("bid");
     let press = books.columns[0].bind(row).expect("local press");
-    assert!(!press.axis_changed(Some(&local)));
-    assert!(press.axis_changed(Some(&click.target)));
+    assert!(!press.stale_target(Some(&local)));
+    assert!(press.stale_target(Some(&click.target)));
 }
 
 /// An expired snapshot must keep its two sides for context but lose its order bindings.
@@ -913,10 +913,10 @@ fn binding() -> RowBinding {
 #[test]
 fn stale_local_prices_require_feedback() {
     let press = binding();
-    assert!(press.axis_changed(None));
+    assert!(press.stale_target(None));
     let mut moved = press.target.as_ref().clone();
     moved.local_center = Some(124);
-    assert!(press.axis_changed(Some(&moved)));
+    assert!(press.stale_target(Some(&moved)));
     for venue in [false, true] {
         let mut current = press.target.as_ref().clone();
         if venue {
@@ -924,7 +924,23 @@ fn stale_local_prices_require_feedback() {
         } else {
             current.grid_tick *= 2.;
         }
-        assert!(press.axis_changed(Some(&current)));
+        assert!(press.stale_target(Some(&current)));
+    }
+}
+
+/// A quote refusal must reach the same feedback path even with an unchanged axis.
+#[test]
+fn regression_stale_destination_requires_feedback() {
+    let press = binding();
+    for edit in 0..4 {
+        let mut live = press.target.as_ref().clone();
+        match edit {
+            0 => live.size = Some(75.),
+            1 => live.incarnation += 1,
+            2 => live.route.1 += 1,
+            _ => live.market = "X-3".into(),
+        }
+        assert!(press.stale_target(Some(&live)));
     }
 }
 

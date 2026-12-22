@@ -1199,7 +1199,7 @@ fn exchange_books_reject_changed_axes_before_dispatch() {
     let (guard, dispatch) = press.split_once("match intent {").expect("dispatch");
     assert!(!guard.contains("=> target.band"));
     assert!(guard.contains("live.current_target("));
-    assert!(guard.contains("binding.axis_changed(current.as_ref())"));
+    assert!(guard.contains("binding.stale_target(current.as_ref())"));
     assert!(guard.contains("exchange_books.price_moved"));
     assert!(dispatch.contains("warn_in_active_window") && dispatch.contains("stop_propagation"));
 }
@@ -1404,6 +1404,45 @@ fn exchange_books_short_band_has_a_whole_last_row() {
     assert!((364. ..=384.).contains(&(band.y(last as f64) + 10.)));
 }
 
+/// A continuous canvas has no row elements. Clip the complete native tick at the viewport edge.
+#[gpui::test]
+fn regression_depth_tick_requires_both_edges(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let top = cx.update(|app| f32::from(design::micro_control_h(app)) + view::HEADER_H);
+    let band = super::alignment::Band {
+        axis: moon_chart::price_level::PriceRows {
+            top,
+            bottom: top + 400.,
+            view_price0: 620.,
+            price_to_px: 20.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: -16.,
+    };
+    let mut probe = Probe::with_books(BooksViewModel::aligned_fixture(band));
+    probe.books.depth_theme = Some(Default::default());
+    let pressed = probe.pressed.clone();
+    let window = cx.open_window(size(px(420.), px(top + 392.)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let plot = bounds(visual, "books-depth-2");
+    for (tick, expected) in [(622, Some((2, 622))), (621, None)] {
+        let y = px(top + band.y(tick as f64));
+        assert!(y < plot.bottom());
+        visual.simulate_click(point(plot.center().x, y), Modifiers::none());
+        assert_eq!(pressed.take(), expected);
+    }
+}
+
 /// A centered book without a neighboring chart fits five whole rows in a 100px body.
 #[gpui::test]
 fn exchange_books_unaligned_ladder_fits_whole_rows(cx: &mut TestAppContext) {
@@ -1424,6 +1463,125 @@ fn exchange_books_unaligned_ladder_fits_whole_rows(cx: &mut TestAppContext) {
     let last = bounds(visual, "books-row-2-628");
     assert!(last.bottom() <= plot.bottom() && plot.bottom() - last.bottom() < px(17.));
     assert!(visual.debug_bounds("books-row-2-627").is_none());
+}
+
+/// Put a real book directly under the workspace track with a scrollable list below it.
+struct OverflowProbe {
+    book: gpui::Entity<Probe>,
+    workspace: ScrollHandle,
+    list: ScrollHandle,
+}
+
+impl Render for OverflowProbe {
+    /// Force workspace overflow independently of either child.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui::{div, prelude::*};
+        let dock = moon_ui::v_flex()
+            .size_full()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(180.))
+                    .flex_none()
+                    .child(self.book.clone()),
+            )
+            .child(
+                div()
+                    .id("nested-list")
+                    .overflow_y_scroll()
+                    .track_scroll(&self.list)
+                    .w_full()
+                    .h(px(100.))
+                    .flex_none()
+                    .child(div().h(px(600.)).w_full().flex_none()),
+            );
+        moon_ui::v_flex()
+            .size_full()
+            .child(crate::shell::workspace_stack(
+                div(),
+                dock,
+                div(),
+                &self.workspace,
+                window,
+                cx,
+            ))
+    }
+}
+
+/// The synthetic destination and native tick a press would have reached.
+type ProbePress = Rc<Cell<Option<(CoreId, i64)>>>;
+
+/// Drive the real hit stack without an order sender.
+fn overflow_probe(
+    cx: &mut TestAppContext,
+) -> (VisualTestContext, ScrollHandle, ScrollHandle, ProbePress) {
+    use gpui::AppContext;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let workspace = ScrollHandle::new();
+    let list = ScrollHandle::new();
+    let probe = Probe::with_books(BooksViewModel::routed_fixture(3));
+    let pressed = probe.pressed.clone();
+    let window = cx.open_window(size(px(180.), px(210.)), |_, cx| OverflowProbe {
+        book: cx.new(|_| probe),
+        workspace: workspace.clone(),
+        list: list.clone(),
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    draw(&mut visual);
+    draw(&mut visual);
+    assert!(workspace.max_offset().y > px(60.));
+    (visual, workspace, list, pressed)
+}
+
+/// Neither a scrollbar thumb nor its track may pass a middle press to the price beneath.
+#[gpui::test]
+fn regression_workspace_track_owns_middle_press(cx: &mut TestAppContext) {
+    let (mut visual, workspace, _, pressed) = overflow_probe(cx);
+    let row = bounds(&mut visual, "books-row-2-630");
+    let x = workspace.bounds().right() - px(4.);
+    assert!(row.right() > x);
+    for (x, expected) in [(row.center().x, Some((2, 630))), (x, None)] {
+        let position = point(x, row.center().y);
+        visual.simulate_mouse_down(position, gpui::MouseButton::Middle, Modifiers::control());
+        visual.simulate_mouse_up(position, gpui::MouseButton::Middle, Modifiers::control());
+        assert_eq!(pressed.take(), expected);
+    }
+}
+
+/// Scrolling only part of the header away is already unsafe.
+#[gpui::test]
+fn regression_book_requires_visible_header(cx: &mut TestAppContext) {
+    let (mut visual, workspace, _, pressed) = overflow_probe(cx);
+    let top = bounds(&mut visual, "books-head-2").top();
+    for offset in [top + px(1.), top + px(40.), px(0.)] {
+        workspace.set_offset(point(px(0.), -offset));
+        draw(&mut visual);
+        let row = bounds(&mut visual, "books-row-2-630");
+        inside(workspace.bounds(), row);
+        visual.simulate_click(row.center(), Modifiers::none());
+        assert_eq!(pressed.take(), (offset == px(0.)).then_some((2, 630)));
+    }
+}
+
+/// A wheel event belongs to the panel, including when its content reaches an edge.
+#[gpui::test]
+fn regression_inner_list_does_not_scroll_workspace(cx: &mut TestAppContext) {
+    let (mut visual, workspace, list, _) = overflow_probe(cx);
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: point(px(50.), px(195.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-35.))),
+        ..Default::default()
+    });
+    draw(&mut visual);
+    assert!(list.offset().y < px(0.));
+    assert_eq!(workspace.offset().y, px(0.));
 }
 
 /// Exercise a real docked book under the stacked group header at maximum zoom.
@@ -1462,7 +1620,7 @@ impl Render for ShortGroup {
     }
 }
 
-/// A short group must expose at least one complete, actionable price below both book headers.
+/// A short group must expose an actionable price together with its entire venue header.
 #[gpui::test]
 fn exchange_books_reachable_at_maximum_group_zoom(cx: &mut TestAppContext) {
     use gpui::AppContext;
@@ -1490,9 +1648,11 @@ fn exchange_books_reachable_at_maximum_group_zoom(cx: &mut TestAppContext) {
     });
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
-    scroll.set_offset(point(px(0.), -px(135.)));
+    let header = bounds(visual, "books-head-2");
+    scroll.set_offset(point(px(0.), scroll.bounds().top() - header.top()));
     draw(visual);
     draw(visual);
+    inside(scroll.bounds(), bounds(visual, "books-head-2"));
     let price = bounds(visual, "books-row-2-630");
     assert!(
         price.top() >= px(70.) && price.bottom() <= px(170.),
