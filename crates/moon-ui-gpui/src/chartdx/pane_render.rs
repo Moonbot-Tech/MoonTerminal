@@ -562,6 +562,8 @@ pub(in crate::chartdx) struct PaneRender {
     /// row scrolling into the zone neither shifts the chart's other labels off their cached
     /// shaping nor makes the rows re-shape each other's strings.
     pub(in crate::chartdx) ladder_runs: Vec<GpuCanvasTextRun>,
+    /// Book captions to clear in this text pass, in logical pixels even with plates off.
+    pub(in crate::chartdx) ladder_captions: Vec<[f32; 4]>,
     /// Whether this pane draws its trades as bubbles this sync; the cross pass steps aside for them.
     pub(in crate::chartdx) cluster_on: bool,
     /// Immutable published prints, shared with background layout-only requests.
@@ -879,6 +881,7 @@ impl PaneRender {
             ladder_rows: Vec::new(),
             ladder_labels: Vec::new(),
             ladder_runs: Vec::new(),
+            ladder_captions: Vec::new(),
             cluster_on: false,
             cluster_folded: None,
             cluster_request: None,

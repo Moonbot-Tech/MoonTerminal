@@ -108,6 +108,7 @@ impl RenderState {
         // Cleared before the pass, so a frame that fails leaves no rectangle behind: the panel
         // would otherwise keep a button standing where nothing was drawn.
         self.panes[idx].action_rects.clear();
+        self.panes[idx].ladder_captions.clear();
         self.panes[idx].filter_header_hits.clear();
         self.panes[idx].filter_line_hits.clear();
         self.panes[idx].column_bands.clear();

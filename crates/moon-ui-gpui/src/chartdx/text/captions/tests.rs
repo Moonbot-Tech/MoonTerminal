@@ -301,6 +301,7 @@ fn live5_chart_labels_clear_the_scale_badge_at_1100_by_760() {
 /// Prepare the shipped venue, eye and book controls on a fresh ladder with a nonzero pane origin.
 fn book_frame(
     ctx: &mut gpui::GpuCanvasTextContext<'_>,
+    mut cfg: ChartLabelsCfg,
 ) -> anyhow::Result<crate::chartdx::PaneRender> {
     use super::super::labels::{ActionInputs, LabelInputs};
     use crate::chartdx::{ChartEngine, PaneRender};
@@ -318,7 +319,6 @@ fn book_frame(
         },
     );
     let mut state = chart.state.borrow_mut();
-    let mut cfg = ChartLabelsCfg::default();
     for row in &mut cfg.rows {
         row.visible = matches!(
             row.parts[0].field,
@@ -348,6 +348,8 @@ fn book_frame(
     super::super::format_ladder_labels(&pane.ladder_rows, tick, &mut pane.ladder_labels);
     let inputs = LabelInputs {
         ticker: "UNIT".into(),
+        core_name: "CORE_A".into(),
+        venue: "EX-XX".into(),
         actions: ActionInputs {
             live: true,
             allowed: true,
@@ -378,7 +380,7 @@ fn book_frame(
 #[test]
 fn venue_list_blocks_rules_across_the_whole_column() {
     check_overlay(|ctx| {
-        let pane = book_frame(ctx)?;
+        let pane = book_frame(ctx, ChartLabelsCfg::default())?;
         assert_eq!(pane.arb_hits.len(), 2);
         let [band] = pane.column_bands.as_slice() else {
             panic!("expected one venue column")
@@ -406,12 +408,18 @@ fn venue_list_blocks_rules_across_the_whole_column() {
 #[test]
 fn ladder_prices_clear_the_book_controls() {
     check_overlay(|ctx| {
-        let pane = book_frame(ctx)?;
+        let pane = book_frame(ctx, ChartLabelsCfg::default())?;
         let buttons: Vec<_> = pane.action_rects.iter().filter(|b| b.x >= 410.).collect();
         assert_eq!(buttons.len(), 2);
         let mut shown = Vec::new();
         // A fresh run pool has one price in each odd slot of a drawn grid row.
         for index in 1..=20 {
+            assert!(
+                pane.ladder_runs
+                    .get(index * 2)
+                    .is_some_and(|run| run.is_cached()),
+                "right-side controls must leave volume {index} visible"
+            );
             if pane
                 .ladder_runs
                 .get(index * 2 + 1)
@@ -464,6 +472,28 @@ fn group_window_minimum_keeps_both_chart_actions_readable() {
             OverlayProbe::check_scale(ctx, Some(slot))
         });
     }
+}
+
+/// Comparison headers reach below the close button even when their backing is disabled.
+#[test]
+fn ladder_prices_clear_comparison_captions_without_plates() {
+    check_overlay(|ctx| {
+        let mut cfg = ChartLabelsCfg::compare_default();
+        for row in &mut cfg.rows {
+            row.plate = false;
+        }
+        let pane = book_frame(ctx, cfg)?;
+        // The third price is at y=100, below the close and inside the instrument block.
+        let cached = |slot: usize| {
+            pane.ladder_runs
+                .get(slot)
+                .is_some_and(|run| run.is_cached())
+        };
+        assert!(cached(18 * 2), "the volume is clear of the header");
+        assert!(!cached(18 * 2 + 1), "the price would overwrite the header");
+        assert!(cached(16 * 2 + 1), "the price below the header must remain");
+        Ok(())
+    });
 }
 
 /// Measures grouping and row construction against cloning pristine rows in the test profile.
