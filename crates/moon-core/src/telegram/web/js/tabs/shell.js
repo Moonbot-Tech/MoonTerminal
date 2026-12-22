@@ -153,13 +153,14 @@ function schedulePoll(name, token) {
     }, spec.pollMs || POLL_MS);
 }
 
-/** Re-evaluate the Retry affordance immediately when Settings starts or finishes editing. */
+/** Refresh Retry and any guidance that depends on a failed background read. */
 export function syncStale(name, res) {
     if (res !== undefined) stale[name] = res;
     if (name !== current) return;
     if (!stale[name]) return clearStale();
     var spec = tabSpecs[name];
     showStale(stale[name], !spec.manual, holdsReads(spec), spec.staleHost?.());
+    spec.afterStale?.();
 }
 
 /** Each report period and Deals segment owns a distinct clock and a localized caption. */

@@ -239,6 +239,9 @@ export const DETECTS_TAB = {
     paint: paintDetects,
     path: "/api/detects",
     valid: data => Array.isArray(data?.detects),
+    // The last card may have stopped the ticker before a delayed failure arrived.
+    afterStale: paintDetectsEmpty,
+    afterRead: paintDetectsEmpty,
     body: function () { return { show_add_to_chart: detectsAddToChart }; },
     liveFeed: true,
     missing: paintDetectsMissing,
