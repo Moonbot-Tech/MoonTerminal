@@ -27,17 +27,17 @@
 
 /* The rail takes no vertical room from a landscape pane. Flex gives any visible
    period or segment controls their measured height before centering the error. */
-.side-nav main:has(section:not(.chart-screen, [hidden]) .error) {
+.side-nav main:has(section:not(.chart-screen, .two-columns, [hidden]) .error) {
     display: flex;
     flex-direction: column;
     min-height: var(--tg-viewport-stable-height, 100dvh);
 }
-.side-nav main section:not(.chart-screen):has(.error), .side-nav #report-body:has(.error) {
+.side-nav main section:not(.chart-screen, .two-columns):has(.error), .side-nav #report-body:has(.error) {
     display: flex;
     flex-direction: column;
     flex: 1;
 }
-.side-nav main section:not(.chart-screen) .error {
+.side-nav main section:not(.chart-screen, .two-columns) .error {
     flex: 1;
     min-height: auto;
 }

@@ -10,6 +10,7 @@ import { tr } from "../core/i18n.js";
 import { button, chartIcon } from "./button.js";
 
 const paneStatus = document.getElementById("pane-status");
+let warningHost = paneStatus;
 
 /** Reflow sticky headings when a translation, scaling or rotation changes the warning. */
 function sizeWarning() {
@@ -53,24 +54,26 @@ export function setRetry(run) {
 
 /** Remove the previous pane's warning before mounting a new pane. */
 export function clearStale() {
-    clear(paneStatus);
+    clear(warningHost);
+    warningHost = paneStatus;
     sizeWarning();
 }
 
 /** Keep the same Retry button across failed polls so a press in progress survives. */
-export function showStale(res, auto, held) {
+export function showStale(res, auto, held, host = paneStatus) {
     var note = held ? tr("mini_stale_hold") : auto ? tr("mini_stale_auto") : "";
     var retry = res.retry && !held;
     var tag = JSON.stringify([res.error, note, retry]);
-    if (paneStatus.firstChild && paneStatus.firstChild.dataset.tag === tag) return;
+    if (host === warningHost && host.firstChild?.dataset.tag === tag) return;
     clearStale();
+    warningHost = host;
     var bar = el("div", "stale-bar");
     bar.dataset.tag = tag;
     var line = bar.appendChild(el("div", "stale-text", tr("mini_stale_short")));
     line.appendChild(el("span", "stale-reason", res.error + (note && !held ? " · " + note : "")));
     if (held) bar.appendChild(el("span", "stale-held", note));
     if (retry) bar.appendChild(button("", tr("mini_retry"), retryAction));
-    paneStatus.appendChild(bar);
+    host.appendChild(bar);
     sizeWarning();
 }
 

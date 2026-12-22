@@ -20,7 +20,7 @@ import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { emptyState } from "../ui/state.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { coinTarget } from "./market-link.js";
-import { reloadPane, restoreScroll, sections } from "./shell.js";
+import { reloadPane, restoreScroll, sections, syncStale } from "./shell.js";
 import { disable, splitColumns } from "./settings-controls.js";
 import { lockStrategyEditor, closeStrategyEditor, openStrategyEditor, refreshStrategyEditor, strategyEditorShown } from "./strategy-editor.js";
 
@@ -31,6 +31,7 @@ const MAX_EDIT_TARGETS = 100;
 let picking = null;
 
 let split = false;
+let listStatus;
 let divider;
 
 // The tab's two columns: the list the poll repaints, and the pane column (its label and the pane
@@ -53,6 +54,8 @@ function paintPaneEmpty() {
  */
 function listColumn(host) {
     if (!listBox) {
+        listStatus = el("div", "strategy-list-status");
+        listStatus.setAttribute("role", "status");
         listBox = el("div", "strategy-list");
         paneCol = el("aside", "strategy-pane-col");
         paneCol.setAttribute("aria-label", tr("mini_editor_params"));
@@ -62,11 +65,23 @@ function listColumn(host) {
         // Landscape also reserves Telegram's side insets. Large text needs a wider window.
         divider = splitColumns(host, "mt_strategy_width", tr("mini_editor_params"), 240, Infinity, 0, 280, 835, function (wide) {
             split = wide;
+            syncStale("strategies");
             if (!split && strategyEditorShown()?.pane) closeStrategyEditor();
         });
     }
-    if (listBox.parentNode !== host) host.replaceChildren(listBox, divider, paneCol);
+    if (listBox.parentNode !== host) host.replaceChildren(listStatus, listBox, divider, paneCol);
     return listBox;
+}
+
+/** Match the tree's switch, strategy name and count without replacing the open editor. */
+function loadingStrategies() {
+    var list = listColumn(sections.strategies);
+    list.replaceChildren(el("p", "sr-only", tr("mini_loading")));
+    for (var i = 0; i < 8; i++) {
+        var row = list.appendChild(el("div", "skel-row"));
+        row.setAttribute("aria-hidden", "true");
+        row.append(el("span", "skel"), el("span", "skel"), el("span", "skel"));
+    }
 }
 
 /** Whether this row is in the editor open beside the tree. */
@@ -541,6 +556,8 @@ let paneFollowed = null;
 // The Strategies tab. A new list read repaints the tree and refreshes the editor open beside it;
 // loading and errors go into the list column (`pane`), never over the editor's pane.
 export const STRATEGIES_TAB = {
+    loading: loadingStrategies,
+    staleHost: () => split ? listStatus : undefined,
     paint: function () {
         paintStrategies();
         if (payloads.strategies !== paneFollowed) {

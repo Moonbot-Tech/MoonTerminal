@@ -144,10 +144,14 @@ function paintHead() {
 
 /** Build a control that reports draft changes without rebuilding the focused field. */
 function fieldControl(field, onDraft) {
+    if (!ed.read.can_edit && !ed.denied) {
+        var plain = field.value === null ? tr("mini_editor_mixed") : field.value || tr("mini_editor_empty");
+        return el("span", "strategy-read-value", plain);
+    }
     var drafted = Object.prototype.hasOwnProperty.call(ed.drafts, field.name);
     var mixed = field.value === null && !drafted;
     var value = drafted ? ed.drafts[field.name] : (mixed ? "" : field.value);
-    var locked = ed.denied || (!ed.read.can_edit ? tr("mini_editor_read_only") : ed.busy ? tr("mini_editor_saving") : "");
+    var locked = ed.denied || (ed.busy ? tr("mini_editor_saving") : "");
     var node;
     if (field.control === "check") {
         // A plain checkbox, as the terminal's editor draws it; a mixed selection shows the dash
@@ -252,6 +256,13 @@ function sectionNote(section) {
     return note;
 }
 
+/** The refusal always lists exactly the fields that still carry the host's red frame. */
+function showRefusedFields() {
+    var names = Object.keys(ed.invalid);
+    if (names.length) say(trf("mini_editor_invalid", { names: names.join(", ") }), "neg");
+    else say("");
+}
+
 /** Keep the row, its section count and the footer in sync as the draft changes. */
 function fieldRow(field, section, note) {
     var row = el("tr", "strategy-field");
@@ -267,7 +278,7 @@ function fieldRow(field, section, note) {
         else delete ed.drafts[field.name];
         delete ed.invalid[field.name];
         row.classList.remove("refused");
-        if (!Object.keys(ed.invalid).length && !ed.follow) say("");
+        if (!ed.follow) showRefusedFields();
         cell.querySelector("small")?.remove();
         if (row.classList.contains("edited") !== edited) {
             row.classList.toggle("edited", edited);
@@ -640,11 +651,13 @@ function saveDrafts() {
         if (!res.ok) {
             say(res.status >= 400 && res.status < 500 ? tr("mini_cmd_failed") : (res.error || tr("mini_error_read")), "neg");
         } else if (data.error === "stale") {
-            say(tr("mini_editor_stale"), "neg");
+            var stale = new Set(Array.isArray(data.stale) ? data.stale : []);
+            var changed = state.read.targets.filter(target => stale.has(target.id)).map(target => target.name || target.id);
+            say((changed.length ? changed.join(", ") + " — " : "") + tr("mini_editor_stale"), "neg");
         } else if (data.error === "invalid") {
             var names = Array.isArray(data.invalid) ? data.invalid : [];
             for (i = 0; i < names.length; i++) state.invalid[names[i]] = true;
-            say(trf("mini_editor_invalid", { names: names.join(", ") }), "neg");
+            showRefusedFields();
         } else if (data.error === "offline") {
             say(tr("mini_cmd_offline"), "neg");
         } else if (data.error === "not_found") {
@@ -769,7 +782,15 @@ export function openStrategyEditor(core, coreName, ids, opts) {
     }));
     host.appendChild(tools);
     ed.form = host.appendChild(el("div", "strategy-editor-form sheet-scroll"));
-    ed.size = new ResizeObserver(() => fitForm());
+    ed.size = new ResizeObserver(() => {
+        fitForm();
+        var field = document.activeElement;
+        if (!ed?.form.contains(field) || !field.matches(".strategy-field-input")) return;
+        var box = ed.form.getBoundingClientRect();
+        var input = field.getBoundingClientRect();
+        if (input.top < box.top) ed.form.scrollTop += input.top - box.top;
+        else if (input.bottom > box.bottom) ed.form.scrollTop += input.bottom - box.bottom;
+    });
     ed.size.observe(ed.form);
     ed.msg = el("div", "sub strategy-editor-msg");
     ed.msg.setAttribute("role", "status");

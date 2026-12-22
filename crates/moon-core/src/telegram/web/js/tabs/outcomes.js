@@ -30,7 +30,7 @@ export function commandTarget(path, body, order) {
         var setting = body.switch === "trading" ? tr("mini_core_trading") : tr("mini_autodetect");
         action = trf(body.on ? "mini_core_enable" : "mini_core_disable", { setting });
         if (current === "strategies" && body.switch === "trading") {
-            return { action: tr(body.on ? "mini_strategy_start" : "mini_strategy_stop"), target, alwaysLabel: true };
+            return { action: tr(body.on ? "mini_strategy_start" : "mini_strategy_stop"), target, alwaysLabel: true, strategySwitch: true };
         }
     } else if (path === "/api/strategy/toggle") {
         var row = strategyCore?.folders?.flatMap(folder => folder.strategies).find(s => s.id === body.id);
@@ -66,7 +66,7 @@ function followSwitch(body, context) {
     var { action, target: core } = context;
     if (context.slot) core = tr(body.switch === "trading" ? "mini_trading" : "mini_autodetect") + " " + core;
     context.waiting?.(true);
-    var detail = context.alwaysLabel ? tr("mini_cmd_wait_cores") : core + ": " + action + " · " + tr("mini_cmd_wait_cores");
+    var detail = core + ": " + action + " · " + tr("mini_cmd_wait_cores");
     var waiting = false;
     var lastState;
     var timer;
@@ -147,7 +147,7 @@ export function commandResult(path, body, res, context) {
     if (context.kind === "market" || context.kind === "order") {
         context = { ...context, receipt: context.action + " · " + context.target };
     }
-    if (commandUnresolved(res) && (toggle || res.status !== 504)) {
+    if (commandUnresolved(res) && (toggle || context.strategySwitch || res.status !== 504)) {
         var until;
         if (path === "/api/strategy/toggle") until = strategyRead(body);
         else if (core && !cancelAll) until = coresRead(body.cores || [body.core]);
@@ -171,7 +171,7 @@ export function commandResult(path, body, res, context) {
         showCmdLine(tr(key), "neg", context);
         return false;
     }
-    if (path === "/api/core/switch") followSwitch(body, context);
+    if (path === "/api/core/switch" && !context.strategySwitch) followSwitch(body, context);
     else if (path === "/api/core/reconnect") {
         var detail = context.action + " " + context.target + " · " + tr("mini_cmd_wait_core");
         showCmdLine(tr("mini_cmd_sent"), "pos", { ...context, detail, until: coresRead([body.core]) });
