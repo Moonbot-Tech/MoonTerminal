@@ -611,9 +611,12 @@ impl Render for ExchangeBooksPanel {
                 let _ = picker.update(cx, |this, cx| this.open_picker(selected, event, window, cx));
             },
             cx.listener(|this, _, window, cx| {
-                if this.model.state == super::columns::PanelState::AllOff {
+                if this.model.state.offers_chooser() {
                     this.menu
                         .update(cx, |menu, cx| menu.open(false, window, cx));
+                    return;
+                }
+                if this.model.state != super::columns::PanelState::OneCore {
                     return;
                 }
                 let Some(backend) = this.backend.upgrade() else {

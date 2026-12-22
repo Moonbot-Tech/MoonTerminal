@@ -228,12 +228,20 @@ fn levels(index: usize, grid: Grid) -> Vec<super::grid::GridRow> {
 
 /// Use the production column selection and price alignment with no backend or trading session.
 fn model(case: Case) -> BooksViewModel {
+    if case == Case::HiddenByMode {
+        let mut hidden = model(Case::Three);
+        hidden.state = PanelState::HiddenByMode;
+        hidden.columns.clear();
+        for row in &mut hidden.chooser.rows {
+            row.availability = venues::Availability::Hidden;
+        }
+        return hidden;
+    }
     let state = match case {
         Case::NoChart => PanelState::NoChart,
         Case::WaitingForChart => PanelState::Loading,
         Case::OneCore => PanelState::OneCore,
         Case::SameMarket => PanelState::AllOnChartMarket,
-        Case::HiddenByMode => PanelState::HiddenByMode,
         Case::NoneFit => PanelState::NoneFit {
             excluded: vec![
                 ("CORE_B".into(), Exclusion::Scale),
@@ -508,12 +516,19 @@ impl Render for Probe {
             .controls
             .as_ref()
             .is_some_and(|(_, detached)| *detached);
+        let menu = self.controls.as_ref().map(|(menu, _)| menu.clone());
+        let choose = self.books.state.offers_chooser();
         let body = view::books(
             &self.books,
             (&self.scroll, width, detached),
             move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
             move |core, _, _, _| picked.set(Some(core)),
-            move |_, _, _| connect.set(true),
+            move |_, window, cx| {
+                connect.set(true);
+                if choose && let Some(menu) = &menu {
+                    menu.update(cx, |menu, cx| menu.open(false, window, cx));
+                }
+            },
             window,
             cx,
         );
@@ -631,28 +646,47 @@ fn draw(visual: &mut VisualTestContext) {
 /// Two standard venue columns fit without a price rail.
 const TWO_BOOKS: f32 = 264.;
 
+/// Hidden venues use the chooser even when no columns survive filtering.
+#[gpui::test]
+fn live5_hidden_books_offer_the_chooser(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    let _locale = crate::test_locale::force("ru");
+    cx.update(moon_ui::init);
+    let win = cx.open_window(size(px(398.), px(420.)), |_, cx| {
+        Host(cx.new(|cx| {
+            let mut probe = Probe::with_controls(396., false, UiThemeMode::Light, cx);
+            probe.books = model(Case::HiddenByMode);
+            let menu = &probe.controls.as_ref().expect("menu").0;
+            menu.update(cx, |m, _| m.list = probe.books.chooser.clone());
+            probe
+        }))
+    });
+    let visual = &mut VisualTestContext::from_window(win.into(), cx);
+    draw(visual);
+    assert!(visual.debug_bounds("books-state-hint").is_none());
+    let button = bounds(visual, "books-connect");
+    visual.simulate_click(button.center(), Modifiers::none());
+    draw(visual);
+    visual.simulate_frame();
+    visual.simulate_frame();
+    assert!(visual.debug_bounds("book-venue-hint").is_some());
+    visual.update(|window, _| window.remove_window());
+}
+
 /// Empty states must show their own text and expose the connect button only for one core.
 fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>) {
     let root = bounds(visual, "books-root");
     if case == Case::HiddenByMode {
-        let (title, hint) = view::empty_message(&PanelState::HiddenByMode).expect("hidden state");
-        let path = hint.expect("visibility path");
-        assert_eq!(title, t!("exchange_books.hidden_by_mode"));
-        assert_ne!(title, "exchange_books.hidden_by_mode");
-        assert_ne!(title, t!("exchange_books.none_fit"));
-        // The sentence inflects "Settings" in Russian. The standalone path must use
-        // the actual window title, followed by the same four steps as the scope hint.
-        let steps = path
-            .strip_prefix(t!("settings.title").as_ref())
-            .expect("Settings");
-        assert_eq!(steps.matches(" → ").count(), 4);
-        assert!(t!("workspace.scope.all_hidden_hint").contains(steps));
-        let line = bounds(visual, "books-state-title");
-        let hint = bounds(visual, "books-state-hint");
+        let (title, hint) = view::empty_message(&model(case)).expect("hidden state");
+        assert!(hint.is_none() && visual.debug_bounds("books-state-hint").is_none());
+        assert!(title.contains("XALPHA") && !title.contains('→'));
+        let line = fits(visual, "books-state-title", &title, 12., false);
+        let button = bounds(visual, "books-connect");
         inside(root, line);
-        inside(root, hint);
-        assert!(line.bottom() <= hint.origin.y);
-        assert!(visual.debug_bounds("books-connect").is_none());
+        inside(root, button);
+        assert!(line.bottom() <= button.top());
+        visual.simulate_click(button.center(), Modifiers::none());
+        assert!(connect.get());
         return;
     }
     let (title, hint) = match case {

@@ -733,34 +733,25 @@ fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels, scale: f32) -> b
         && x < right
 }
 
-/// Use the actual Settings captions so the path follows renamed controls in every locale.
-fn visibility_path() -> String {
-    [
-        t!("settings.title"),
-        t!("settings.nav.group.connections"),
-        t!("settings.page.cores.title"),
-        t!("conn.card.advanced"),
-        t!("conn.card.preset"),
-    ]
-    .join(" → ")
-}
-
 /// The localized title and optional remedy displayed as a single empty state.
 type EmptyMessage = (Cow<'static, str>, Option<Cow<'static, str>>);
 
 /// A state with columns has no empty message. Keep the title and its remedy together.
-pub(super) fn empty_message(state: &PanelState) -> Option<EmptyMessage> {
-    Some(match state {
+pub(super) fn empty_message(model: &BooksViewModel) -> Option<EmptyMessage> {
+    Some(match &model.state {
         PanelState::Columns => return None,
         PanelState::AllOff => (t!("books.venues.all_off"), None),
         PanelState::Nowhere => (t!("books.venues.nowhere"), None),
         PanelState::NoChart => (t!("exchange_books.no_chart"), None),
         PanelState::Loading => (t!("exchange_books.loading"), None),
         PanelState::OneCore => (t!("exchange_books.one_core"), None),
-        PanelState::HiddenByMode => (
-            t!("exchange_books.hidden_by_mode"),
-            Some(Cow::Owned(visibility_path())),
-        ),
+        PanelState::HiddenByMode => {
+            let coin = model
+                .instrument
+                .as_ref()
+                .map_or(model.pair.as_str(), |i| i.chart.coin.as_str());
+            (t!("exchange_books.no_other_venues", coin = coin), None)
+        }
         PanelState::AllOnChartMarket => (
             t!("exchange_books.same_market"),
             Some(t!("exchange_books.same_market_help")),
@@ -794,7 +785,7 @@ pub(super) fn books(
         .text_size(design::t_caption(cx))
         .text_color(rgb(p.text))
         .bg(rgb(p.table_body));
-    let Some((text, detail)) = empty_message(&model.state) else {
+    let Some((text, detail)) = empty_message(model) else {
         let layout = super::strip::Strip::fit(
             model
                 .visible()
@@ -869,6 +860,9 @@ pub(super) fn books(
         .id("exchange-books-state")
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(p.text))
+        .when(model.state == PanelState::HiddenByMode, |line| {
+            line.truncate().tooltip(text_tooltip(text.to_string()))
+        })
         .child(text.to_string());
     if let PanelState::NoneFit { excluded } = &model.state {
         line = line.tooltip(text_tooltip(exclusions(excluded)));
@@ -901,7 +895,7 @@ pub(super) fn books(
                 )
             })
             .when(
-                matches!(model.state, PanelState::OneCore | PanelState::AllOff),
+                model.state == PanelState::OneCore || model.state.offers_chooser(),
                 |column| {
                     column.child(
                         div()
@@ -911,7 +905,7 @@ pub(super) fn books(
                                 MoonButton::new("exchange-books-connect")
                                     .variant(MoonButtonVariant::Solid)
                                     .label(
-                                        if model.state == PanelState::AllOff {
+                                        if model.state.offers_chooser() {
                                             t!("books.venues.pick")
                                         } else {
                                             t!("exchange_books.connect")
