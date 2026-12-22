@@ -35,7 +35,7 @@ tour.screener_tabs.text: "«Coinler», çekirdeklerinizdeki coinlerin tablosudur
 tour.screener_cores.title: "Hangi coinler gösterilsin"
 tour.screener_cores.text: "Coinleri tabloya girecek çekirdekleri seçin. Sağında piyasa türü ve listeleme için «Filtreler», ada göre arama ve günlük en düşük hacim bulunur."
 tour.screener_preview.title: "Önizleme ve haberler"
-tour.screener_preview.text: "Tabloda bir satıra tıklamak coini seçer. «Önizleme» sağda grafiğini, «Haberler» tablonun altında haberlerini gösterir. Klavyedeki oklar coinleri tablodaki sırayla gezer. Grafiğin üstündeki zil fiyat alarmı kurar."
+tour.screener_preview.text: "Tabloda bir satıra tıklamak coini seçer. «Önizleme» sağda grafiğini, «Haberler» tablonun altında haberlerini gösterir. Klavyedeki oklar coinleri tablodaki sırayla gezer. Grafiğin üstündeki zil fiyat alarmı kurar. “%” fiyat hareketini ölçer: basın ve grafikte sürükleyin."
 tour.screener_columns.title: "Sütunlar"
 tour.screener_columns.text: "Hangi sütunların gösterileceğini seçin. Başlığa tıklamak tabloyu sıralar, coinin adına tıklamak onu terminalin grafiğinde açar."
 tour.screener_settings.title: "Tarayıcı ayarları"

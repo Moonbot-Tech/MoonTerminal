@@ -29,10 +29,32 @@ use crate::panels::{
     popup_close_button, popup_frame, popup_group, popup_group_inset_px, popup_title,
 };
 
+mod preview;
+
 /// Design-unit width of the popup's content, the group's own inset aside.
 const CONTENT_WIDTH: f32 = 340.0;
-/// Design-unit height past which the exchange list scrolls, so the popup fits the smallest window.
-const EXCHANGES_MAX_H: f32 = 200.0;
+/// Design-unit height of what is over and under the sections: the title row, the popup's edges and its
+/// distance from the window's.
+const AROUND_SECTIONS_H: f32 = 64.0;
+
+/// The sections one under another, scrolled together where the window is too low for all of them.
+///
+/// An element of its own because only a draw knows how high the window is.
+#[derive(IntoElement)]
+struct Sections(Vec<AnyElement>);
+
+impl RenderOnce for Sections {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let room = window.viewport_size().height - design::ui_px(cx, AROUND_SECTIONS_H);
+        v_flex()
+            .id("screener-settings-sections")
+            .w_full()
+            .max_h(room.max(px(0.0)))
+            .overflow_y_scroll()
+            .gap(design::ui_px(cx, 8.0))
+            .children(self.0)
+    }
+}
 
 impl ScreenerWindow {
     /// Put the popup up or take it down.
@@ -102,9 +124,12 @@ impl ScreenerWindow {
                         cx.listener(|this, _, _, cx| this.show_settings(false, cx)),
                     )),
             )
-            .child(self.open_section(p, cx))
-            .child(self.remember_section(cx))
-            .child(self.arrival_section(cx))
+            .child(Sections(vec![
+                self.open_section(p, cx).into_any_element(),
+                self.remember_section(cx).into_any_element(),
+                self.preview_section(p, cx).into_any_element(),
+                self.arrival_section(cx).into_any_element(),
+            ]))
             .into_any_element()
     }
 
@@ -150,20 +175,38 @@ impl ScreenerWindow {
         store: fn(&mut WindowLayout, bool),
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        popup_frame(format!("screener-settings-{section}")).child(self.tick(
+            (section, id),
+            label,
+            tip,
+            on,
+            store,
+            cx,
+        ))
+    }
+
+    /// The tick of [`Self::switch`] without the frame, for a section that has more in it.
+    fn tick(
+        &self,
+        (section, id): (&'static str, &'static str),
+        label: String,
+        tip: String,
+        on: bool,
+        store: fn(&mut WindowLayout, bool),
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let view = cx.entity();
-        popup_frame(format!("screener-settings-{section}")).child(
-            div()
-                .id(SharedString::from(format!("screener-{section}-tip")))
-                .tooltip(text_tooltip(tip))
-                .child(MoonCheckbox::new(id).label(label).checked(on).on_change(
-                    move |on: &bool, _window, app| {
-                        let on = *on;
-                        view.update(app, |this, cx| {
-                            this.edit_settings(|layout| store(layout, on), cx);
-                        });
-                    },
-                )),
-        )
+        div()
+            .id(SharedString::from(format!("screener-{section}-tip")))
+            .tooltip(text_tooltip(tip))
+            .child(MoonCheckbox::new(id).label(label).checked(on).on_change(
+                move |on: &bool, _window, app| {
+                    let on = *on;
+                    view.update(app, |this, cx| {
+                        this.edit_settings(|layout| store(layout, on), cx);
+                    });
+                },
+            ))
     }
 
     /// What a click on a coin opens, and the exchange list one of the answers needs.
@@ -208,10 +251,7 @@ impl ScreenerWindow {
                 .map(|venue| (venue.id, venue_label(venue))),
         );
         v_flex()
-            .id("screener-open-exchanges")
             .w_full()
-            .max_h(design::ui_px(cx, EXCHANGES_MAX_H))
-            .overflow_y_scroll()
             .pl(design::ui_px(cx, 20.0))
             .gap(design::ui_px(cx, 4.0))
             .when(exchanges.is_empty(), |list| {

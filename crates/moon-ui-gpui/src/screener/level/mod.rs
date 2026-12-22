@@ -72,8 +72,8 @@ use crate::workspace::DisplayOwner;
 use crate::{Backend, design};
 
 mod alerts;
+mod armed;
 mod arrival;
-mod bell;
 mod cell;
 mod controls;
 mod figures;
@@ -87,13 +87,17 @@ mod scan;
 mod select;
 mod source;
 
+use armed::Armed;
 pub(super) use arrival::blinks;
-use bell::Bell;
 use cell::{CellPlace, CellStyle, LevelCell, Shown};
 use host::CellHost;
 use load::{Lack, PoolTopUp};
+pub(super) use prefs::TIMEFRAMES;
 use prefs::{Grid, Prefs, store_most_volatile};
-pub(super) use preview::{CoinPreview, PreviewCoin, Step};
+pub(super) use preview::{
+    CoinPreview, PreviewCoin, Step, four_timeframes, set_four_timeframe, set_shows_stats,
+    shows_stats,
+};
 use scan::{LevelScan, SLICE, TfRows};
 use select::{MarketId, Offer, Ranking, most_volatile, to_scan, to_top_up};
 use source::CacheSource;
@@ -132,8 +136,8 @@ struct Exchange {
 pub(super) struct LevelView {
     backend: Entity<Backend>,
     focus: FocusHandle,
-    /// The bell the cells share.
-    bell: Entity<Bell>,
+    /// The tool the cells share.
+    armed: Entity<Armed>,
     prefs: Prefs,
     style: Rc<CellStyle>,
     /// The auto-figures popup while it is up: the list it shows, as last read from the settings.
@@ -198,7 +202,7 @@ impl LevelView {
         let focus = cx.focus_handle();
         let mut this = Self {
             backend,
-            bell: cx.new(|_| Bell::new(focus.clone())),
+            armed: cx.new(|_| Armed::new(focus.clone())),
             focus,
             figures_popup: None,
             rows: rows_of(&prefs),
@@ -249,7 +253,7 @@ impl LevelView {
             self.quiet = true;
             cx.notify();
         }
-        // A theme or a language chosen in the settings window.
+        // A theme, a language or a hotkey chosen in the settings window.
         if outdated(&self.style, self.backend.read(cx)) {
             self.set_style(self.style.logos_ready, cx);
         }
@@ -402,10 +406,10 @@ impl LevelView {
         let host: Rc<dyn CellHost> = Rc::new(self.backend.clone());
         self.cells.truncate(count);
         while self.cells.len() < count {
-            let (host, bell, source) = (host.clone(), self.bell.clone(), source.clone());
+            let (host, armed, source) = (host.clone(), self.armed.clone(), source.clone());
             let (style, rows) = (self.style.clone(), self.rows_on(TfId::M15));
             self.cells.push(
-                cx.new(|cx| LevelCell::new(CellPlace::Grid, host, bell, source, style, rows, cx)),
+                cx.new(|cx| LevelCell::new(CellPlace::Grid, host, armed, source, style, rows, cx)),
             );
         }
         for (cell, next) in self.cells.iter().zip(next) {
@@ -600,9 +604,11 @@ fn chart_theme(b: &Backend) -> &ChartTheme {
     b.preview.as_ref().unwrap_or(&b.config).chart_theme()
 }
 
-/// Whether `style` was made under another theme or language than the terminal has now.
+/// Whether `style` was made under another theme, language or hotkey than the terminal has now.
 fn outdated(style: &CellStyle, b: &Backend) -> bool {
-    chart_theme(b) != &style.theme || *rust_i18n::locale() != *style.locale
+    chart_theme(b) != &style.theme
+        || *rust_i18n::locale() != *style.locale
+        || b.ruler_drag() != style.ruler_drag
 }
 
 /// The style of the cells under `prefs`.
@@ -612,6 +618,7 @@ fn style_of(backend: &Entity<Backend>, prefs: &Prefs, logos_ready: bool, cx: &Ap
         theme: chart_theme(b).clone(),
         figures: prefs.figures.clone(),
         volume_bars: prefs.volume_bars,
+        ruler_drag: b.ruler_drag(),
         logos_ready,
         locale: rust_i18n::locale().to_string(),
     }
@@ -719,7 +726,7 @@ impl ScreenerPage for LevelView {
             self.take_coins(cx);
             self.typed_task = None;
             self.figures_popup = None;
-            self.bell.update(cx, |bell, cx| bell.disarm(cx));
+            self.armed.update(cx, |armed, cx| armed.disarm(cx));
             for cell in &self.cells {
                 cell.update(cx, |cell, cx| cell.rest(cx));
             }
@@ -751,7 +758,7 @@ impl Render for LevelView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let esc = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
-                if esc && this.bell.update(cx, |bell, cx| bell.disarm(cx)) {
+                if esc && this.armed.update(cx, |armed, cx| armed.disarm(cx)) {
                     cx.stop_propagation();
                 }
             }))

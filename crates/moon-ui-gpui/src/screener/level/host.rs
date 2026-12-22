@@ -4,7 +4,6 @@
 //! none of its own beside them ([`super::alerts`]).
 
 use gpui::{App, Entity};
-use moon_core::config::RulerDrag;
 use moon_core::config::auto_figures::TfId;
 use moon_core::figures::{Figure, Grab, drag_figure};
 use moon_core::session::CoreId;
@@ -29,9 +28,6 @@ pub(super) trait CellHost {
     /// Open a coin as the Screener's setting says, on the timeframe the cell shows it on.
     fn open(&self, core: CoreId, market: String, tf: TfId, cx: &mut App);
 
-    /// The modifier that turns a drag into the percent ruler, the chart's own.
-    fn ruler_drag(&self, cx: &App) -> RulerDrag;
-
     /// Moves with every change of any figure: while it stands, [`Self::alert_lines`] answers the same.
     fn figures_rev(&self, cx: &App) -> u64;
 
@@ -54,10 +50,6 @@ pub(super) trait CellHost {
 impl CellHost for Entity<Backend> {
     fn open(&self, core: CoreId, market: String, tf: TfId, cx: &mut App) {
         open_coin(self, (core, market), Some(tf), cx);
-    }
-
-    fn ruler_drag(&self, cx: &App) -> RulerDrag {
-        self.read(cx).ruler_drag()
     }
 
     fn figures_rev(&self, cx: &App) -> u64 {

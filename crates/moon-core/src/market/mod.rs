@@ -7,6 +7,7 @@
 //! currency; a pair quoted in another group's currency reads that group's provider. Per-core
 //! makes each core its own provider (see `MarketDataMode`).
 
+mod btc_correlation;
 pub mod candles;
 mod day_move;
 #[cfg(feature = "test-support")]
@@ -31,6 +32,7 @@ use crate::data::OrderBookModel;
 use crate::feed::{OrderBook, Tick};
 use crate::session::CoreId;
 
+pub use btc_correlation::BtcCorrelation;
 pub use candles::{CandleViewCfg, ChartCandle};
 pub use day_move::{DayMove, DayShape};
 pub use screener::{MeasuredTicker, ScreenerRow, SharedScreenerRow, measured_signed_delta};

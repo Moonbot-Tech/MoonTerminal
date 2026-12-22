@@ -6,7 +6,8 @@ use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
 /// The timeframes a cell can show, finest first.
-pub(super) const TIMEFRAMES: [TfId; 5] = [TfId::M1, TfId::M5, TfId::M15, TfId::H1, TfId::H4];
+pub(in crate::screener) const TIMEFRAMES: [TfId; 5] =
+    [TfId::M1, TfId::M5, TfId::M15, TfId::H1, TfId::H4];
 
 /// Which timeframe the cells show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
