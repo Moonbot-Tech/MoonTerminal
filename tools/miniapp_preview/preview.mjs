@@ -3898,19 +3898,33 @@ function contrastReader(p, samples) {
                 return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
             };
             return selectors.map(selector => {
-                const element = document.querySelector(selector);
+                const [query, pseudo] = selector.split("::");
+                const element = document.querySelector(query);
                 if (!element?.getClientRects().length) throw new Error("Missing contrast sample " + selector);
                 const layers = [];
                 for (let n = element; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
                 ctx.clearRect(0, 0, 1, 1);
                 layers.forEach(paint);
                 const bg = luminance();
-                paint(getComputedStyle(element).color);
+                paint(getComputedStyle(element, pseudo ? "::" + pseudo : null).color);
                 const fg = luminance();
                 return [selector, (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)];
             });
         }, selectors));
     };
+}
+
+/** Use the same AA threshold for individual screens and the full navigation sweep. */
+function assertContrast(samples) {
+    const failed = samples.filter(([, ratio]) => ratio < 4.5);
+    if (failed.length) throw new Error("Below 4.5:1 " + JSON.stringify(failed));
+}
+
+/** Measure controls already on screen without navigating away from their fixture. */
+async function screenContrast(p, selectors) {
+    const samples = [];
+    await contrastReader(p, samples)(selectors);
+    assertContrast(samples);
 }
 
 /** Measure controls on the real tabs after navigation. */
@@ -3947,8 +3961,7 @@ async function shellContrast(p) {
     await p.waitForSelector(".detect-kind");
     await measure([".detect-kind"]);
     console.log("Contrast", await p.evaluate(() => window.Telegram.WebApp.colorScheme), JSON.stringify(samples));
-    const failed = samples.filter(([, ratio]) => ratio < 4.5);
-    if (failed.length) throw new Error("Below 4.5:1 " + JSON.stringify(failed));
+    assertContrast(samples);
 }
 
 /** Capture both tabs using the real navigation and controls, including narrow pane layouts. */
@@ -5267,10 +5280,113 @@ const SCREENS = [
         await p.fill('.strategy-field-input[aria-label="OrderSize"]', "30");
         await p.click(".strategy-editor-save"); await settle(p);
     } },
+    { name: "strategy-keyboard", viewports: [{ width: 844, height: 390 }], run: async p => {
+        await openStrategyEditor(p);
+        const size = p.locator('[aria-label="OrderSize"]');
+        await size.fill("30x");
+        await p.setViewportSize({ width: p.viewportSize().width, height: 176 });
+        await settle(p);
+        const field = await size.boundingBox();
+        const footer = await p.locator(".strategy-editor-footer").boundingBox();
+        const form = await p.locator(".strategy-editor-form").boundingBox();
+        if (await p.isVisible(".strategy-editor-search") || field.y < form.y - 1 ||
+            field.y + field.height > footer.y + 1 || footer.y + footer.height > 177 || field.height < 44 ||
+            !await size.evaluate(n => n === document.activeElement)) throw new Error("Keyboard covers field " + JSON.stringify({ field, form, footer }));
+    } },
+    { name: "strategy-list-stale", viewports: [{ width: 844, height: 390 }], run: async p => {
+        await openStrategyEditor(p);
+        const size = p.locator('[aria-label="OrderSize"]');
+        await size.fill("30");
+        const split = await p.isVisible(".strategy-pane");
+        const before = await size.boundingBox();
+        await p.route("**/api/strategies", route => route.fulfill({ status: 500, json: {} }));
+        await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+        await p.waitForSelector(".stale-bar", { state: "attached" });
+        await settle(p);
+        const bar = await p.locator(".stale-bar").boundingBox();
+        const list = await p.locator(".strategy-list").boundingBox();
+        if (split && (bar.x + bar.width > list.x + list.width + 1 || Math.abs((await size.boundingBox()).y - before.y) > 1 ||
+            !await size.evaluate(n => n === document.activeElement && n.value === "30")))
+            throw new Error("List warning moved the draft " + JSON.stringify({ before, bar, list }));
+    } },
+    { name: "strategy-stale-target", api: {
+        "/api/strategy/edit": raw => ({ body: { ok: false, error: "stale", stale: [JSON.parse(raw).targets[1].id] } }),
+    }, run: async (p, t) => {
+        await selectFirstFolder(p);
+        await p.click(".strategy-edit-picked");
+        await p.fill('[aria-label="OrderSize"]', "31");
+        await p.click(".strategy-editor-save");
+        await p.waitForSelector(".strategy-editor-msg.neg");
+        const names = await p.locator(".strategy-row.picked .strategy-open").allTextContents();
+        const msg = await p.innerText(".strategy-editor-msg");
+        if (!msg.includes(names[1].replace("●", "")) || msg.includes(names[0].replace("●", "")) || !msg.includes(t.mini_editor_stale))
+            throw new Error("Wrong stale target " + msg);
+    } },
+    { name: "strategy-refused", api: {
+        "/api/strategy/edit": { ok: false, error: "invalid", invalid: ["OrderSize", "MaxActiveOrders"] },
+    }, run: async p => {
+        await openStrategyEditor(p);
+        await p.fill('[aria-label="OrderSize"]', "257");
+        await p.fill('[aria-label="MaxActiveOrders"]', "256");
+        await p.click(".strategy-editor-save");
+        await p.waitForSelector(".strategy-editor-msg.neg");
+        await p.fill('[aria-label="MaxActiveOrders"]', "4");
+        const msg = await p.innerText(".strategy-editor-msg");
+        if (msg.includes("MaxActiveOrders") || !msg.includes("OrderSize")) throw new Error("Stale field refusal " + msg);
+        await p.fill('[aria-label="OrderSize"]', "42");
+        if (await p.textContent(".strategy-editor-msg")) throw new Error("Correction left a refusal");
+    } },
+    { name: "strategy-start", clock: true, api: { "/api/core/switch": OK }, run: async (p, t) => {
+        await nav(p, "strategies");
+        await openFirstGroup(p, "strategies");
+        await p.locator(".strategy-run").first().click();
+        await p.waitForSelector(".cmd-status.pos");
+        await p.clock.fastForward(3000);
+        const msg = await p.innerText("#cmd-status");
+        await p.clock.fastForward(1200);
+        if (!msg.includes(t.mini_strategy_start) || !msg.includes(t.mini_cmd_sent) || await p.textContent("#cmd-status"))
+            throw new Error("Start acknowledgement duration or label " + msg);
+    } },
+    { name: "strategy-stop-lost", clock: true, api: { "/api/core/switch": () => ({ status: 504 }) }, run: async (p, t) => {
+        await nav(p, "strategies");
+        await openFirstGroup(p, "strategies");
+        await p.locator(".strategy-run.cmd-danger").first().click();
+        await p.waitForSelector(".cmd-status.neg");
+        await p.clock.fastForward(4500);
+        const msg = await p.innerText("#cmd-status");
+        if (!msg.includes(t.mini_strategy_stop) || !msg.includes(t.mini_cmd_unknown_core))
+            throw new Error("Missing unresolved stop receipt " + msg);
+    } },
+    ...[false, true].map(lost => ({
+        name: lost ? "strategy-lost" : "strategy-loading", run: async p => {
+            if (lost) {
+                await nav(p, "strategies");
+                await openFirstGroup(p, "strategies");
+                await p.route("**/api/strategy/toggle", route => route.fulfill({ status: 504, json: {} }));
+            }
+            await p.route("**/api/strategies", () => {});
+            if (lost) await p.locator(".strategy-check").first().click();
+            else await nav(p, "strategies");
+            await p.waitForSelector(".strategy-list .skel");
+            const rows = await p.locator(".strategy-list .skel-row").evaluateAll(rows => rows.map(n => [n.offsetHeight, n.childElementCount]));
+            if (rows.length !== 8 || rows.some(([h, count]) => h < 44 || count !== 3) || lost && !await p.isVisible(".cmd-status.neg"))
+                throw new Error("Wrong list skeleton or lost receipt " + JSON.stringify(rows));
+        },
+    })),
+    { name: "strategy-no-rows", api: { "/api/strategies": { cores: [] } }, run: async p => {
+        await nav(p, "strategies");
+        await screenContrast(p, [".strategy-list .empty p"]);
+    } },
     // A viewer reads the settings and has no save.
     { name: "strategy-editor-viewer", api: {
         "/api/strategy/params": (raw) => ({ body: { ...strategyParamsReply(raw), can_edit: false } }),
-    }, run: async (p) => { await openStrategyEditor(p); } },
+    }, run: async p => {
+        await openStrategyEditor(p);
+        await screenContrast(p, [".strategy-editor-search::placeholder", ".strategy-editor-footer .sub"]);
+        if (await p.locator(".strategy-field-value :is(input,textarea,select)").count() ||
+            !await p.locator(".strategy-field-value").filter({ hasText: "25" }).count())
+            throw new Error("Viewer needs plain readable values");
+    } },
     // Cores carries the account total. Figures stay masked until the eye toggle.
     { name: "cores-total-masked", run: async (p) => { await nav(p, "cores"); await openFirstGroup(p, "cores"); } },
     { name: "cores-total-unmasked", run: async (p) => {
@@ -5496,6 +5612,12 @@ const SCREENS = [
         await p.route("**/api/strategies", route => route.fulfill({ status: 403, json: {} }));
         await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
         await p.waitForSelector(".strategy-editor-msg.neg");
+        if (await p.isVisible(".strategy-pane")) {
+            const divider = await p.locator(".settings-divider:visible").boundingBox();
+            const msg = await p.locator(".strategy-editor-msg").boundingBox();
+            if (Math.abs(divider.width - 44) > 0.1 || msg.y + msg.height > p.viewportSize().height + 1)
+                throw new Error("Access failure displaced editor " + JSON.stringify({ divider, msg }));
+        }
         if (await p.innerText(".strategy-editor-msg") !== t.mini_shell_denied ||
             !await p.isDisabled('[aria-label="OrderSize"]') || !await p.isDisabled(".strategy-editor-save"))
             throw new Error("access loss must lock an open editor");

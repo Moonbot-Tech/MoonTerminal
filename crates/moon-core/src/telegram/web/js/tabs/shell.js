@@ -78,6 +78,7 @@ export function restoreScroll(y) {
  * - `load()` replaces the read for a tab that polls its own data;
  * - `holdReads()` true keeps a read from replacing local edits;
  * - `pane()` is the node loading and errors replace, when not the whole section;
+ * - `staleHost()` optionally keeps the shell warning in just the affected column;
  * - `loading()` and `failed(res)` keep local settings accessible without remote data.
  *   `valid(data)` checks the payload before dating it. A truthy `denied(res)` retains a locked sheet;
  * - `revoke(path)` retires private snapshots on access loss, even when another tab was reading;
@@ -158,7 +159,7 @@ export function syncStale(name, res) {
     if (name !== current) return;
     if (!stale[name]) return clearStale();
     var spec = tabSpecs[name];
-    showStale(stale[name], !spec.manual, holdsReads(spec));
+    showStale(stale[name], !spec.manual, holdsReads(spec), spec.staleHost?.());
 }
 
 /** Each report period and Deals segment owns a distinct clock and a localized caption. */

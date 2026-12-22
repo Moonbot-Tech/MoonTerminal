@@ -6,6 +6,18 @@
     font-variant-numeric: tabular-nums;
 }
 .strategy-list { min-width: 0; background: var(--shell-panel); }
+.strategy-list .skel-row {
+    min-height: var(--tap);
+    padding-inline: var(--sp-3);
+    border-bottom: 1px solid var(--shell-line);
+    gap: var(--sp-2-5);
+    align-items: center;
+}
+.strategy-list .skel-row .skel:first-child { flex: 0 0 calc(22 * var(--px)); }
+.strategy-list .skel-row .skel:nth-child(2) { flex: 0 1 calc(120 * var(--px)); }
+.strategy-list .skel-row:nth-child(even) .skel:nth-child(2) { flex-basis: calc(80 * var(--px)); }
+.strategy-list .skel-row .skel:last-child { flex: 0 0 var(--tap); margin-left: auto; }
+.strategy-list .empty, .strategy-editor-footer .sub { color: var(--shell-muted); }
 .strategy-list .card {
     border: 0;
     border-radius: 0;
@@ -220,6 +232,12 @@
 
 /* Reuse the shell sheet and its drag handling. Only the form scrolls under a normal header. */
 .strategy-pane-col, section:not(.two-columns) > .settings-divider { display: none; }
+section.two-columns[data-tab="strategies"] { grid-template-rows: auto minmax(0, 1fr); }
+.strategy-list-status { max-height: 40dvh; overflow-y: auto; }
+.two-columns .strategy-list-status, .two-columns .strategy-list { grid-column: 1; }
+.two-columns[data-tab="strategies"] > .settings-divider { grid-area: 1 / 2 / 3; }
+.two-columns .strategy-pane-col { grid-area: 1 / 3 / 3; }
+.two-columns .strategy-list .error { min-height: 100%; padding-inline: var(--sp-3); }
 .two-columns .strategy-list { overflow-y: auto; scrollbar-width: thin; }
 .two-columns .strategy-sticky { top: 0; }
 .two-columns .strategy-pane-col, .strategy-pane, #sheet.strategy-sheet {
@@ -270,7 +288,7 @@
     border-radius: var(--sp-2);
     font: var(--fs-caption)/1.35 var(--font-ui);
 }
-.strategy-editor-form { flex: 1; min-height: var(--tap); overflow-y: auto; }
+.strategy-editor-form.sheet-scroll { flex: 1; min-height: var(--tap); overflow-y: auto; }
 .strategy-placeholder {
     display: flex;
     justify-content: space-between;
@@ -315,7 +333,8 @@ div.strategy-sec-head { padding-left: var(--sp-3-5); }
     overflow-wrap: anywhere;
 }
 .strategy-field-input:placeholder-shown { font-family: var(--font-ui); font-style: italic; }
-.strategy-field-input::placeholder { color: var(--shell-muted); }
+.strategy-field-input::placeholder, .strategy-editor-search::placeholder { color: var(--shell-muted); opacity: 1; }
+.strategy-read-value { font-family: var(--font-mono); text-align: right; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .strategy-measure {
     position: fixed;
     visibility: hidden;
@@ -365,4 +384,14 @@ select.strategy-field-input:active + .strategy-selected { background-color: var(
 @media (max-height: 400px) {
     .strategy-sticky { max-height: 45dvh; overflow-y: auto; }
     .strategy-editor-tools .settings-search { margin-block: var(--sp-0-5); }
+}
+@media (max-height: 260px) {
+    .side-nav :is(.strategy-pane, .strategy-sheet):has(.strategy-field-input:focus) :is(.strategy-editor-tools, .sheet-head .sub) {
+        display: none;
+    }
+    .side-nav :is(.strategy-pane, .strategy-sheet):has(.strategy-field-input:focus) :is(.sheet-head, .strategy-editor-footer) {
+        padding-block: 0;
+        flex: none;
+        max-height: var(--tap);
+    }
 }
