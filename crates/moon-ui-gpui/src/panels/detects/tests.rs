@@ -97,6 +97,48 @@ impl gpui::Render for BenchDetectGrid {
     }
 }
 
+/// A settings tutorial or a second gear would crowd the empty feed out of a side dock.
+#[gpui::test]
+fn dock_detects_empty_is_one_short_line(cx: &mut gpui::TestAppContext) {
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px};
+    let message = || {
+        let marker = ScopeMarker::new(Some(WorkspaceMode::AutoTrading), 1, 1);
+        empty_feed_text(WorkspaceMode::AutoTrading, &marker, 0, 1)
+    };
+    crate::controls::trigger_fit::probe::every_locale(
+        cx,
+        move |_, app| {
+            gpui::div()
+                .w(px(290.0))
+                .px_3()
+                .font_family(crate::design::ui_font())
+                .text_size(crate::design::t_body(app))
+                .child(
+                    gpui::div()
+                        .debug_selector(|| "sentence".into())
+                        .w_full()
+                        .text_center()
+                        .child(message()),
+                )
+                .into_any_element()
+        },
+        |frame| {
+            let text = message();
+            if frame.at.starts_with("ru ") {
+                assert_eq!(text, "Детектов пока нет");
+            }
+            let width = frame.measure(|app| crate::design::ui_body_text_width(app, &text, 400.0));
+            assert!(
+                f32::from(frame.bounds("sentence").size.width) >= width,
+                "{}",
+                frame.at
+            );
+        },
+    );
+    let render = include_str!("mod.rs");
+    assert!(!render.contains("empty_settings_hint") && !render.contains(".child(\"⚙\")"));
+}
+
 /// Run the capped headless draw, with the optional one-second expiry/countdown stimulus.
 fn bench_detects_draw(name: &'static str, tick: bool) {
     use crate::test_support::{bench, fixtures};

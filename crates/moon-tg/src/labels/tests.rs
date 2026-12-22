@@ -5,6 +5,26 @@ use moon_core::telegram::{
     report::Period,
 };
 
+/// The same page must identify the right service in both command lines and error panels.
+#[test]
+fn mini_shell_failures_follow_the_serving_process() {
+    let _locale = crate::test_locale::force("ru");
+    let terminal = super::telegram_labels(crate::HostKind::Terminal);
+    let station = super::telegram_labels(crate::HostKind::Station);
+    for key in [
+        "mini_shell_check_failed_note",
+        "mini_error_noreply_note",
+        "mini_error_timeout",
+        "mini_error_busy_title",
+        "mini_error_busy",
+    ] {
+        assert!(terminal[key].to_lowercase().contains("терминал"), "{key}");
+        assert!(station[key].to_lowercase().contains("станци"), "{key}");
+    }
+    assert!(station["mini_error_pair"].contains("на станции"));
+    assert!(!terminal["mini_error_pair"].contains("на станции"));
+}
+
 /// A station bot answering a non-owner keeps the terminal's two-row layout, without Status or
 /// Settings — the same as a terminal's viewer.
 #[test]

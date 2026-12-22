@@ -8,6 +8,8 @@
 //! visibility and pending-toggle timing all remain equal.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use jiff::civil::Date;
@@ -27,6 +29,35 @@ use crate::report::{MiniReport, MiniTrade};
 
 /// How long a finished read answers the same chat without its inputs being compared.
 pub(super) const REPORT_CACHE_TTL: Duration = Duration::from_secs(15);
+
+/// Fingerprint the entire grant, including inactive cores. A process-local seed keeps
+/// the tag opaque across restarts. Authorization still compares the full grant.
+pub(super) fn report_scope(access: &TelegramReportAccess, zone: &TimeZone) -> String {
+    static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    let ids = match access {
+        TelegramReportAccess::Owner => None,
+        TelegramReportAccess::Viewer(ids) => {
+            let mut ids = ids.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            Some(ids)
+        }
+    };
+    format!("{:016x}", SEED.hash_one((ids, format!("{zone:?}"))))
+}
+
+/// Resolve the next civil boundary in the same zone as ReportRequest::bounds.
+/// A fixed 24-hour duration would be wrong on either side of a DST transition.
+pub(super) fn valid_until_ms(period: ReportPeriodDto, now: i64, zone: &TimeZone) -> Option<i64> {
+    use moon_core::util::display_time;
+
+    let today = display_time::date(now, zone)?;
+    let last = match period {
+        ReportPeriodDto::Today | ReportPeriodDto::Yesterday => today,
+        ReportPeriodDto::Month | ReportPeriodDto::LastMonth => today.last_of_month(),
+    };
+    display_time::day_start(last.tomorrow().ok()?, zone)?.checked_mul(1000)
+}
 
 /// The rows a report window selects, as a key two reads can be compared on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

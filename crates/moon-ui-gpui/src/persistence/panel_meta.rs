@@ -52,6 +52,6 @@ pub(crate) fn panel_title(name: &str) -> SharedString {
 }
 
 /// Dock panels share the Classic minimum until a panel declares a larger one.
-pub(crate) fn min_extent(_name: &str) -> f32 {
+pub(crate) const fn min_extent(_name: &str) -> f32 {
     220.0
 }

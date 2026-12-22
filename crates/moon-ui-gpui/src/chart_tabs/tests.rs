@@ -47,6 +47,50 @@ fn chart_tab_steps_follow_the_strip_across_buckets_without_wrapping() {
     );
 }
 
+/// A shortcut is never a persisted tab and cannot disturb keyboard traversal.
+#[test]
+fn factory_add_chart_uses_the_coin_picker() {
+    use super::popup_slot::{ChartPopup, PopupSlot};
+    let strip = include_str!("strip.rs");
+    assert!(strip.contains("tab_keys.insert(1, None)"));
+    assert!(strip.contains(r#"items.insert(1, MoonTabItem::new("+").closable(false))"#));
+    let shortcut = strip
+        .split_once("let Some(tab_id) = tab_id else {")
+        .expect("shortcut")
+        .1
+        .split_once("return;")
+        .expect("do not activate a previous tab")
+        .0;
+    assert!(shortcut.contains("this.open_coin_popup(cx)"));
+    assert!(shortcut.contains("this.popup_slot_mut().pick_for_new_tab()"));
+    let mut slot = PopupSlot::default();
+    slot.show(ChartPopup::Coin);
+    slot.pick_for_new_tab();
+    slot.show(ChartPopup::Coin);
+    assert!(slot.picking_for_new_tab());
+    slot.show(ChartPopup::Graphics);
+    slot.show(ChartPopup::Coin);
+    assert!(!slot.picking_for_new_tab());
+    slot.pick_for_new_tab();
+    slot.hide(ChartPopup::Coin);
+    assert!(!slot.picking_for_new_tab());
+    let mut selected = std::collections::HashSet::from([(1, "XALPHA".to_string())]);
+    let picked = (2, "XBETA".to_string());
+    slot.show(ChartPopup::Coin);
+    assert_eq!(
+        super::custom::open_picked_coin(slot, &mut selected, picked.clone()),
+        Some(picked.clone())
+    );
+    slot.hide(ChartPopup::Coin);
+    slot.show(ChartPopup::Coin);
+    slot.pick_for_new_tab();
+    assert_eq!(
+        super::custom::open_picked_coin(slot, &mut selected, picked.clone()),
+        None
+    );
+    assert_eq!(selected.into_iter().collect::<Vec<_>>(), [picked]);
+}
+
 mod navigation;
 
 /// Build one catalog-backed market label for selection-policy tests.

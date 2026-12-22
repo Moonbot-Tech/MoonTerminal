@@ -13,7 +13,7 @@ import { current } from "../core/nav.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { chartChips, pressChip } from "../ui/chip.js";
-import { markUpdated } from "../ui/updated.js";
+import { chartRead } from "../ui/updated.js";
 import { BOOK_STALE_MS, CHART_LOAD_WAIT_MS, CHART_MIN_SPAN_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, HISTORY_MAX_SPAN_MS, HISTORY_PENDING_MS, HISTORY_REFRESH_MS, HISTORY_RETRY_MS, LIVE_MAX_SPAN_MS, STREAM_GLIDE_MIN_MS, STREAM_POLL_MS } from "./constants.js";
 import { mergeRing, mergeSnapshot, retainedState } from "./data.js";
 import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient, setLiveTag, staleSeconds } from "./frame.js";
@@ -77,6 +77,7 @@ function coinLevels(levels, ownCore) {
             core: String(l.core),
             // The order a line belongs to, when the chat may move it; null otherwise.
             uid: typeof l.uid === "string" && /^[0-9]+$/.test(l.uid) ? l.uid : null,
+            coreName: l.core_name,
             // The host offers this line for dragging (an unfilled entry, a take or a stop it can
             // move).
             // A trailing target is the core's own: it is never dragged.
@@ -232,6 +233,8 @@ export function mountCoinView(host, ref, hooks) {
         historyOkAt: 0,
         historyChased: false,
         poll: poll,
+        // The metadata and positions may arrive in either order.
+        refreshCards: function () { if (live.data) paintCards(live.data); },
         suspend: function () {
             resetRead();
             live.history = [];
@@ -336,6 +339,7 @@ export function mountCoinView(host, ref, hooks) {
         live.pollLast = null;
         live.seeded = false;
         live.open = null;
+        if (hooks && hooks.onPlotWidth) hooks.onPlotWidth(null);
         if (viewChart) {
             viewChart.destroy();
             viewChart = null;
@@ -401,8 +405,9 @@ export function mountCoinView(host, ref, hooks) {
             received(res.data);
         });
     }
-    /** Keep specific connection and access errors, replacing the generic read failure. */
+    /** A denial also removes the last successful time in an open More sheet. */
     function failed(res) {
+        if (current === "chart" && (res.status === 401 || res.status === 403)) chartRead("ticks", res.status);
         if (!live.okAt && chartTransient(res) && live.transient < CHART_TRANSIENT_TRIES) {
             live.transient += 1;
             next(CHART_LOAD_WAIT_MS * 2);
@@ -414,10 +419,21 @@ export function mountCoinView(host, ref, hooks) {
             live.stopped = res.status === 401 || res.status === 403;
             if (live.stopped) {
                 resetRead();
+                clear(cards);
+                clear(legend);
+                paintSession(null);
+                ping.hidden = true;
+                ping.textContent = "";
+                hereCount.textContent = "";
+                if (hooks && hooks.onDenied) hooks.onDenied();
                 if (live.stream) live.stream.stop();
-                chips.querySelectorAll("button").forEach(function (chip) { chip.disabled = true; });
+                chips.querySelectorAll("button").forEach(function (chip) {
+                    chip.disabled = true;
+                    chip.setAttribute("aria-disabled", "true");
+                });
             }
             if (viewChart) {
+                if (hooks && hooks.onPlotWidth) hooks.onPlotWidth(null);
                 viewChart.destroy();
                 viewChart = null;
             }
@@ -430,7 +446,8 @@ export function mountCoinView(host, ref, hooks) {
             change.textContent = "";
             change.removeAttribute("title");
             tag.hidden = true;
-            var message = res.error && res.error !== tr("mini_error_read") ? res.error : tr("mini_chart_error_note");
+            var specific = chartTransient(res) || live.stopped;
+            var message = specific && res.error ? res.error : tr("mini_chart_error_note");
             chartState(area, tr("mini_chart_error"), message, live.stopped ? null : function () {
                 live.transient = 0;
                 chartSkeleton(area);
@@ -530,6 +547,8 @@ export function mountCoinView(host, ref, hooks) {
                 cursorMode: hooks && hooks.cursorMode,
                 cursorSide: hooks && hooks.cursorSide,
                 previewLabel: hooks && hooks.previewLabel,
+                priceText: hooks && hooks.priceText,
+                onWatchScale: function (shown) { source.hidden = !shown; },
                 scale: hooks && hooks.scale,
                 onScale: hooks && hooks.onScale,
                 onScaleEnd: hooks && hooks.onScaleEnd,
@@ -547,17 +566,20 @@ export function mountCoinView(host, ref, hooks) {
             if (typeof ResizeObserver === "function") {
                 var chart = viewChart;
                 var notes = root.querySelector(".chart-notes");
+                var feedback = hooks && hooks.feedback;
                 // Only measure when the copy or its available space changes, never on a tick.
                 chart.captionObserver = new ResizeObserver(function () {
                     if (chart !== viewChart) return;
                     var box = wrap.getBoundingClientRect();
                     var bottom = source.getBoundingClientRect();
-                    chart.captionTop = Math.max(note.getBoundingClientRect().bottom,
-                        notes.getBoundingClientRect().bottom) - box.top;
+                    var waiting = note.getBoundingClientRect();
+                    chart.captionGap = waiting.height ? { top: waiting.top - box.top - 2, bottom: waiting.bottom - box.top + 2 } : null;
+                    chart.captionTop = Math.max(0, notes ? notes.getBoundingClientRect().bottom - box.top : 0,
+                        feedback ? feedback.getBoundingClientRect().bottom - box.top : 0);
                     chart.captionBottom = bottom.height ? box.bottom - bottom.top : 0;
                     chart.draw();
                 });
-                [wrap, notes, note, source].forEach(function (node) { chart.captionObserver.observe(node); });
+                [wrap, notes, note, source, feedback].forEach(function (node) { if (node) chart.captionObserver.observe(node); });
             }
             // The tab's own core has its lines drawn from the start: they are what it trades.
             viewChart.highlight = String(ref.core);
@@ -637,14 +659,14 @@ export function mountCoinView(host, ref, hooks) {
         chartLegend(legend, items);
     }
     /** A core's single-row summary and the order details available from More. */
-    function card(p, dp, mark) {
+    function card(p, dp) {
         var row = button("coin-core-row", "", toggle);
         row.setAttribute("data-core", String(p.core));
         var name = p.core_name || String(p.core);
-        var side = p.pending ? "BUY" : sideLabel(p.is_short ? "sell" : "buy");
-        var value = p.pending
-            ? finiteNumber(mark) && mark > 0 && finiteNumber(p.entry) ? (p.entry / mark - 1) * 100 : null
-            : p.pnl_pct;
+        var spotBuy = p.pending && !p.is_short && hooks && hooks.isSpot && hooks.isSpot(p.core);
+        var side = spotBuy ? "BUY" : sideLabel(p.is_short ? "sell" : "buy");
+        // The host computes directional entry distance for pending orders too.
+        var value = p.pnl_pct;
         var summary = side + (finiteNumber(value) ? " · " + signedPct(value) : "");
         var detail = [name, summary];
         if (finiteNumber(value)) detail.push(tr(p.pending ? "mini_coin_to_price" : "mini_coin_pnl"));
@@ -684,7 +706,6 @@ export function mountCoinView(host, ref, hooks) {
     function paintCards(d) {
         var list = Array.isArray(d.positions) ? d.positions : [];
         var dp = priceDecimals(d.price_decimals);
-        var mark = refPrice(d);
         var seen = {};
         var i;
         for (i = 0; i < list.length; i++) seen[String(list[i].core)] = true;
@@ -710,7 +731,7 @@ export function mountCoinView(host, ref, hooks) {
                 var core = String(list[i].core);
                 nth[core] = (nth[core] || 0) + 1;
                 var key = core + ":" + nth[core];
-                var fresh = card(list[i], dp, mark);
+                var fresh = card(list[i], dp);
                 var row = old[key];
                 if (row) {
                     delete old[key];
@@ -747,7 +768,7 @@ export function mountCoinView(host, ref, hooks) {
     function received(d) {
         live.okAt = Date.now();
         live.transient = 0;
-        if (current === "chart") markUpdated("chart");
+        chartRead("ticks", 200);
         mergeSnapshot(live, d, live.okAt);
         live.data = d;
         if (Object.prototype.hasOwnProperty.call(d, "book")) live.sessionKnown = true;
@@ -762,7 +783,16 @@ export function mountCoinView(host, ref, hooks) {
             live.seeded = true;
         }
         else {
-            live.candles = mergeCandles(live.candles, candleList(d.candles));
+            var incoming = candleList(d.candles);
+            // After a long detour the windows may no longer touch. Page backwards from
+            // the new window instead of stranding the gap behind an old cache floor.
+            if (live.candles.length && incoming.length && incoming[0][0] > live.candles[live.candles.length - 1][0] + mode().tf) {
+                live.gen += 1;
+                live.historyBusy = false;
+                live.page = candlePager();
+                live.candles = [];
+            }
+            live.candles = mergeCandles(live.candles, incoming);
             if (finiteNumber(d.last_tick_ms)) live.pollLast = d.last_tick_ms;
         }
         mergeMarks(d);
@@ -848,12 +878,13 @@ export function mountCoinView(host, ref, hooks) {
         // The host's price is its last print (`latest_price`); the newest streamed one is it,
         // so the axis tag keeps up with the tape instead of waiting for the next poll.
         if (Array.isArray(f.ticks) && f.ticks.length && live.ring.length) d.mark_price = live.ring[live.ring.length - 1][1];
-        if (finiteNumber(f.last_tick_ms) && (!finiteNumber(d.last_tick_ms) || f.last_tick_ms >= d.last_tick_ms)) d.last_tick_ms = f.last_tick_ms;
+        var advanced = finiteNumber(f.last_tick_ms) && (!finiteNumber(d.last_tick_ms) || f.last_tick_ms > d.last_tick_ms);
+        if (advanced) d.last_tick_ms = f.last_tick_ms;
         if (f.book && typeof f.book === "object" && (!d.book || f.book.at_ms >= d.book.at_ms)) d.book = f.book;
         live.okAt = Date.now();
         root.setAttribute("data-last", live.last == null ? "" : String(live.last));
-        var state = f.last_tick_ms === d.last_tick_ms ? f.state : retainedState(d.now_ms, d.last_tick_ms, f.state);
-        if (!late && typeof state === "string" && state !== d.state) {
+        var state = !late && f.last_tick_ms === d.last_tick_ms ? f.state : retainedState(d.now_ms, d.last_tick_ms, f.state);
+        if ((!late || advanced) && typeof state === "string" && state !== d.state) {
             d.state = state;
             paintState(d);
         }
@@ -1023,7 +1054,10 @@ export function mountCoinView(host, ref, hooks) {
         if (finiteNumber(ms)) ping.textContent = trf("mini_coin_ping", { ms: Math.round(ms) });
         var usd = d && finiteNumber(d.session_usd) ? d.session_usd : null;
         session.hidden = usd == null;
-        if (usd == null) return;
+        if (usd == null) {
+            session.textContent = "";
+            return;
+        }
         session.className = "trade-session num " + signClass(usd);
         session.textContent = trf("mini_coin_session", { usd: signedDollars(usd) });
     }

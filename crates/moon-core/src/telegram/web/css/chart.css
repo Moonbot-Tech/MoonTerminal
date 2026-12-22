@@ -52,7 +52,7 @@
 
 .sheet.chart-sheet {
     max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.92 - var(--inset-top));
-    padding-bottom: calc(var(--inset-bottom) + var(--sp-4));
+    padding-bottom: calc(var(--inset-bottom) + var(--sp-2));
 }
 
 /* Neutral mark beside a row's coin: the row opens a chart. Decoration only, never a target. */
@@ -135,12 +135,7 @@
 }
 
 .chart-waiting {
-    position: absolute;
-    z-index: 1;
-    left: var(--sp-4);
-    right: calc(74 * var(--px));
-    top: 50%;
-    transform: translateY(-50%);
+    margin-top: var(--sp-1);
     padding: var(--sp-2-5) var(--sp-3);
     border: 1px dashed var(--line);
     border-radius: var(--r-card);
@@ -148,7 +143,6 @@
     color: var(--sub);
     font-size: var(--fs-small);
     text-align: center;
-    pointer-events: none;
 }
 
 .chart-state {

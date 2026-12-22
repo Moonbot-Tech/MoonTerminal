@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use moon_ui::{MoonPalette, v_flex};
@@ -324,17 +325,19 @@ impl Render for Shell {
                 .read(cx)
                 .chart_pointer_guard
                 .waiting(window.window_handle());
-            window_mouse_hook(move |_e: &MouseMoveEvent, phase, window: &mut Window, cx| {
-                if phase == DispatchPhase::Capture && window.is_window_active() {
-                    backend.update(cx, |b, _| {
-                        if let Some(generation) = pending {
-                            b.chart_pointer_guard
-                                .moved(window.window_handle(), generation);
-                        }
-                        b.note_main_input(&group);
-                    });
-                }
-            })
+            window_mouse_hook(
+                move |_event: &MouseMoveEvent, phase, window: &mut Window, cx| {
+                    if phase == DispatchPhase::Capture && window.is_window_active() {
+                        backend.update(cx, |b, _| {
+                            if let Some(generation) = pending {
+                                b.chart_pointer_guard
+                                    .moved(window.window_handle(), generation);
+                            }
+                            b.note_main_input(&group);
+                        });
+                    }
+                },
+            )
         };
 
         // A modifier held for a MOUSE gesture — the Ctrl+Left order move, an Alt drag — is a
@@ -425,36 +428,41 @@ impl Render for Shell {
                     cx,
                 )
             }))
-            // Trading toolbar: fixed-height size, leverage, risk, exit, Live, and window-launch
-            // sections. It is one chrome row rather than a dock panel.
-            .children(chrome_stubbed().then(|| div().w_full().h(px(design::toolbar_height(cx)))))
-            .children((!chrome_stubbed()).then(|| {
-                let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
-                controls::toolbar(
-                    &self.backend,
-                    &self.group,
-                    self.size_edit.clone(),
-                    &self.size_input,
-                    self.sell_edit.clone(),
-                    &self.sell_input,
-                    &cx.entity(),
-                    metric_popup,
-                    toolbar_max_order,
-                    &toolbar_quote,
-                    chrome_width,
-                    &lite,
-                    cx,
-                )
-            }))
-            // One DockArea: Classic keeps its local tree; Auto adds the rail around shared topology.
             .child({
-                let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
-                self.workspace_body(chrome_width, p, cx)
-            })
-            // ── Status bar, fully ported from egui's lower `shell::ui` panel ──
-            .child({
-                let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);
-                self.status_bar(&status, snap, book_levels, fps, chrome_width, cx)
+                let toolbar = if chrome_stubbed() {
+                    div()
+                        .w_full()
+                        .h(px(design::toolbar_height(cx)))
+                        .into_any_element()
+                } else {
+                    let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
+                    controls::toolbar(
+                        &self.backend,
+                        &self.group,
+                        self.size_edit.clone(),
+                        &self.size_input,
+                        self.sell_edit.clone(),
+                        &self.sell_input,
+                        &cx.entity(),
+                        metric_popup,
+                        toolbar_max_order,
+                        &toolbar_quote,
+                        chrome_width,
+                        &lite,
+                        cx,
+                    )
+                    .into_any_element()
+                };
+                let dock = {
+                    let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
+                    self.workspace_body(chrome_width, p, cx)
+                };
+                let status = {
+                    let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);
+                    self.status_bar(&status, snap, book_levels, fps, chrome_width, cx)
+                        .into_any_element()
+                };
+                super::workspace_stack(toolbar, dock, status, &self.workspace_scroll, window, cx)
             })
             // The header's in-flow logo and spacer own dragging. A fixed overlay here would
             // cover MANUAL/AUTO when the responsive header hides its logo (#712).
@@ -464,6 +472,101 @@ impl Render for Shell {
             .children(self.preset_toast(p, cx))
             // The window-level input hooks, installed when these are painted.
             .child(activity_hook)
+            .child(dock_drag_hook(self.dock_dragging.clone()))
             .child(modifier_hook)
     }
+}
+
+/// Capture the same move and release signals that the dock consumes in bubble.
+/// A move with no button also terminates a drag released outside this window.
+pub(super) fn dock_drag_hook(dragging: std::rc::Rc<std::cell::Cell<bool>>) -> impl IntoElement {
+    let moving = dragging.clone();
+    div()
+        .absolute()
+        .size_0()
+        .child(window_mouse_hook(
+            move |event: &MouseMoveEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture {
+                    moving.set(event.dragging());
+                }
+            },
+        ))
+        .child(window_mouse_hook(move |_: &MouseUpEvent, phase, _, _| {
+            if phase == DispatchPhase::Capture {
+                dragging.set(false);
+            }
+        }))
+}
+
+/// Keep the frame buttons pinned. When stacked chrome leaves less than a chart and
+/// its controls, the toolbar, full dock and footer scroll together below the title.
+pub(crate) fn workspace_stack(
+    toolbar: impl IntoElement,
+    dock: impl IntoElement,
+    status: impl IntoElement,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let minimum = design::ui_px(cx, 300.);
+    let body = v_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .child(toolbar)
+        .child(
+            v_flex()
+                .w_full()
+                .flex_1()
+                .min_h(minimum)
+                // Inner lists own their wheel, even at the last item. The toolbar,
+                // footer and workspace scrollbar still reach the whole workspace.
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(dock),
+        )
+        .child(status);
+    let bar = moon_ui::moon_scrollbar_overlay_with_palette(
+        "workspace-overflow-bar",
+        scroll,
+        moon_ui::MoonScrollAxis::Vertical,
+        moon_ui::MoonScrollbarVisibility::Always,
+        MoonPalette::active(cx),
+        window,
+        cx,
+    );
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            body.id("workspace-overflow")
+                .h_full()
+                .overflow_y_scroll()
+                .track_scroll(scroll),
+        )
+        // The MoonUI overlay spans the workspace but only its track owns input.
+        // Block every mouse button there, including gestures bound to trading.
+        .when(scroll.max_offset().y > px(0.), |root| {
+            root.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(design::ui_px(cx, moon_ui::MOON_SCROLLBAR_TRACK)
+                        .max(design::ui_px(cx, 6.) + px(1.)))
+                    .occlude()
+                    .on_scroll_wheel({
+                        let scroll = scroll.clone();
+                        move |event, window, cx| {
+                            let delta = event.delta.pixel_delta(window.line_height());
+                            scroll.set_offset(point(px(0.), scroll.offset().y + delta.y));
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .children(bar),
+            )
+        })
 }

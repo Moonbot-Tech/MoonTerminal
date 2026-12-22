@@ -178,19 +178,8 @@ pub struct CoreStatusView {
     problems_table_state: Entity<MoonDataTableState>,
     /// Whether the alert-axis toggle popover (the gear beside the mode control) is open.
     warn_cfg_open: bool,
-    /// Findings in scope this operator has not looked at. Drives the dock-tab badge and the count
-    /// on the Problems tab.
-    ///
-    /// Cached rather than recomputed in `title_suffix`: the dock asks that on a per-frame path.
-    unseen_problems: usize,
-    /// Signature of the rows the read-mark last consumed, so a repeat frame does no work.
-    ///
-    /// NOT a "nothing unseen" test, which is what it started as and which was wrong: marking also
-    /// PRUNES kinds a core has stopped reporting, and a zero count skipped that prune — so a
-    /// finding that went away and came back stayed silent forever, the one property the identity
-    /// set exists to provide. A signature is the honest early-out: it skips only frames where what
-    /// is on screen has not moved.
-    problems_mark_sig: u64,
+    /// Distinct scoped cores needing attention, cached for the dock's per-frame suffix.
+    attention: usize,
     /// Last measured width of the Flat table, in pixels. `0` until the first frame measures it.
     ///
     /// `0` means "not measured yet". The column drop treats that as level 0, so the first frame
@@ -469,8 +458,7 @@ impl CoreStatusView {
             problems_table_state,
             updates_table_state,
             warn_cfg_open: false,
-            unseen_problems: 0,
-            problems_mark_sig: 0,
+            attention: 0,
             flat_measured_w: 0.0,
             flat_fill: None,
             servers_measured_w: 0.0,

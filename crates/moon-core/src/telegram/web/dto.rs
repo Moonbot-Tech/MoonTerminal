@@ -406,6 +406,10 @@ pub struct DayDto {
 /// Authenticated report for one [`ReportPeriodDto`].
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ReportDto {
+    /// Opaque identifier of the report grant and timezone for this WebView.
+    pub scope: String,
+    /// First instant when this period selects a different civil window.
+    pub valid_until_ms: i64,
     pub from: String,
     pub to: String,
     /// Window start as the chat report stamps it, `DD.MM.YYYY HH:MM` in the report zone.
@@ -429,7 +433,7 @@ pub enum ConnDto {
     Disconnected,
 }
 
-/// Live status of one core.
+/// Live status of one core, including the owner's outstanding buy orders when observable.
 ///
 /// `fault`, when present, is one of the closed kind keys [`crate::feed::fault_keys::fault_kind`]
 /// derives from [`crate::feed::ConnFaultKind`] (`key_empty`, `connect_timed_out`, ...). It is not
@@ -449,6 +453,8 @@ pub struct CoreStatusDto {
     pub trading: Option<bool>,
     /// Auto-detect switch; `None` when the core has not reported it.
     pub auto_detect: Option<bool>,
+    /// Cancel Buy targets, available only to the owner on a connected core.
+    pub pending_buys: Option<usize>,
     /// Core build text; `None` when the core has not reported its version.
     pub version: Option<String>,
     /// Memory the core process uses, in MB; `None` when not reported.
@@ -622,6 +628,11 @@ pub struct TradeDto {
     pub profit_pct_text: Option<String>,
     pub closed_at: i64,
     pub closed_text: String,
+    /// Report-zone date and clock. Both are empty when the close is unknown.
+    #[serde(default)]
+    pub closed_day: String,
+    #[serde(default)]
+    pub closed_time_text: String,
     /// Compact close time for the list row: `HH:MM` today, `DD.MM HH:MM` otherwise.
     pub closed_short_text: String,
     pub entry_text: Option<String>,
@@ -759,6 +770,9 @@ pub struct StrategyFieldDto {
     pub choices: Vec<String>,
     /// The value every selected strategy holds, or `None` when they differ.
     pub value: Option<String>,
+    /// Only for a mixed field, in target order, so a group save can be checked per strategy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
     /// No selected strategy stores this setting: `value` is the schema default.
     pub default: bool,
 }

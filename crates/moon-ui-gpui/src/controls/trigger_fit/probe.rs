@@ -84,6 +84,16 @@ impl Frame<'_> {
 pub(crate) fn every_locale(
     cx: &mut gpui::TestAppContext,
     build: impl Fn(&mut Window, &mut gpui::App) -> AnyElement + Clone + 'static,
+    check: impl FnMut(&mut Frame<'_>),
+) {
+    at_width(cx, 1600.0, build, check);
+}
+
+/// Draw the same locale and font matrix at the requested dock width.
+pub(crate) fn at_width(
+    cx: &mut gpui::TestAppContext,
+    width: f32,
+    build: impl Fn(&mut Window, &mut gpui::App) -> AnyElement + Clone + 'static,
     mut check: impl FnMut(&mut Frame<'_>),
 ) {
     crate::test_locale::warm();
@@ -101,7 +111,7 @@ pub(crate) fn every_locale(
             let build = build.clone();
             let (_, visual) =
                 cx.add_window_view(move |_, _| Probe(Box::new(move |w, a| build(w, a))));
-            visual.simulate_resize(gpui::size(px(1600.0), px(900.0)));
+            visual.simulate_resize(gpui::size(px(width), px(900.0)));
             for _ in 0..2 {
                 visual.update(|window, app| {
                     let _ = window.draw(app);

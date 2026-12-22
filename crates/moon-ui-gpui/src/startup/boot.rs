@@ -94,10 +94,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let detects_view = moon_core::config::DetectViewFile::load();
     let report_migrated =
         crate::panels::ReportPanel::migrate_ctx_visible(&mut layout, "report-table-v2");
-    // Read the unfiltered dock map before Shell checks its destructive version.
+    // The journal owns both selections. An existing account or settings file
+    // cannot turn an absent journal into a personal layout.
     let (mut presets, presets_dirty, presets_writable) = crate::shell::presets::boot_state(
         moon_core::config::presets::PresetState::load(),
-        moon_core::config::profile_age(),
+        moon_core::config::ProfileAge::FirstRun,
         &group_list,
         &layout,
         &dock_states,
@@ -282,6 +283,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         layout: layout.clone(),
         // Persist first-run workspace geometry even when the user makes no edits.
         layout_dirty: layout.is_first_run_profile() || policy_changed || report_migrated,
+        layout_save_failed: false,
         coin_suggest: HashMap::new(),
         ui_session: UiSessionState::default(),
         detects_view,
@@ -301,6 +303,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         header_ticker_default: None,
         last_header_ticker_refresh: None,
         dock_states,
+        manual_fits: Default::default(),
         dock_dirty: false,
         dock_layout_reset_generation: 0,
         dock_open_requests: Vec::new(),

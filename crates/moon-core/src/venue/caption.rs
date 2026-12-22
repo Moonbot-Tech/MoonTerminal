@@ -23,6 +23,38 @@ use crate::feed::ExchangeId;
 /// The caller's translator from a locale key to text; borrowed when the dictionary holds it.
 pub type Translate = dyn for<'a> Fn(&'a str) -> Cow<'a, str>;
 
+/// The display-only parts of a caption a venue id cannot recover after disconnection.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireCaption {
+    dex: String,
+    reported: String,
+}
+
+impl WireCaption {
+    /// Leave directory-only captions to the current language and platform table.
+    pub fn capture(venue: &CoreVenue) -> Option<Self> {
+        let reported = if venue.resolved().is_none() {
+            sanitized_wire_text(&venue.reported, REPORTED_MAX_CHARS)
+        } else {
+            None
+        };
+        // The directory orders DEXes by the full name, before the display clamp.
+        (!venue.dex.is_empty() || reported.is_some()).then(|| Self {
+            dex: venue.dex.clone(),
+            reported: reported.unwrap_or_default(),
+        })
+    }
+
+    /// The original discriminator remains authoritative even when the display name was clipped.
+    pub fn restore(&self, id: ExchangeId) -> CoreVenue {
+        CoreVenue {
+            id,
+            dex: self.dex.clone(),
+            reported: self.reported.clone(),
+        }
+    }
+}
+
 /// Locale key of the caption for a venue nothing can name.
 const UNIDENTIFIED_KEY: &str = "common.exchange_unknown";
 

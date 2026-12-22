@@ -1359,6 +1359,12 @@ fn chart_report_lookup_uses_display_id_and_carries_recorder_identity() {
     );
     assert_eq!(dto.exit_price, Some(1000.4));
     assert_eq!(dto.close_ms, Some(200000));
+    assert_eq!(dto.closed_day, "1970-01-01");
+    assert_eq!(dto.closed_time_text, "00:03");
+    let west = jiff::tz::TimeZone::fixed(jiff::tz::offset(-5));
+    let local = super::dto::trade_row_dto(&execution, &west, 300, String::new(), None, true);
+    assert_eq!(local.closed_day, "1969-12-31");
+    assert_eq!(local.closed_time_text, "19:03");
     let replay = |slots| {
         super::charts::trade_ok(
             moon_core::telegram::web::dto::TradeTicksDto::default(),

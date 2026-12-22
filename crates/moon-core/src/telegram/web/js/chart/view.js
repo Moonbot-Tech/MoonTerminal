@@ -181,7 +181,7 @@ export const viewMethods = {
     // the time axis below it). The same mapping `draw` uses for Y.
     priceAt: function (y) {
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var v = this.view;
         if (!(plotH > 6) || !(v.hi > v.lo) || y < 0 || y > plotH) return null;
         return v.hi - (y - 6) / (plotH - 6) * (v.hi - v.lo);
@@ -190,7 +190,7 @@ export const viewMethods = {
     // Price per CSS pixel of the price plot at the current window, or null while it has no size.
     pricePerPx: function () {
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var v = this.view;
         if (!(plotH > 6) || !(v.hi > v.lo)) return null;
         return (v.hi - v.lo) / (plotH - 6);
@@ -252,7 +252,7 @@ export const viewMethods = {
         if (Math.abs(off) <= room) return this.yMid;
         var target = price - (off > 0 ? room : -room);
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var perPrice = (plotH - 6) / range;
         if (!(perPrice > 0) || Math.abs(target - this.yMid) * perPrice > LIVE_CENTER_SNAP_PX) this.yMid = target;
         return this.yMid;
@@ -261,6 +261,7 @@ export const viewMethods = {
     // Set the price window to [lo, hi] moved by the finger's `moved`, and keep [lo, hi] as the
     // scale a window with nothing in it holds.
     putY: function (lo, hi, moved) {
+        this.watchScale = false;
         this.yHeld = { lo: lo, hi: hi };
         this.view.lo = lo + moved;
         this.view.hi = hi + moved;
@@ -298,7 +299,8 @@ export const viewMethods = {
             this.putY(mid - width / 2, mid + width / 2, moved);
             return;
         }
-        if (pct === 0 && this.opts.shortVolume && !this.opts.live && !ts.length && finiteNumber(ref) && ref > 0) {
+        if (pct === 0 && this.opts.shortVolume && !this.opts.live && !ts.length && finiteNumber(ref) && ref > 0
+            && !this.visibleCandles().length && !this.shownHistory().bars.length) {
             var radius = ref * LIVE_SCALE_SHARE / 2;
             var bottom = ref - radius;
             var top = ref + radius;
@@ -307,6 +309,7 @@ export const viewMethods = {
                 top = Math.max(top, level.price);
             }
             this.putY(bottom, top, moved);
+            this.watchScale = !moved;
             return;
         }
         if (pct == null && finiteNumber(ref) && ref > 0) {

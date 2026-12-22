@@ -14,7 +14,7 @@ pub const FIRST_RUN_WINDOW_FRACTION: f32 = 0.75;
 /// test rather than an inline branch reachable only by running startup against a real filesystem.
 ///
 /// Classic (MANUAL) is chosen for a brand-new profile: a newcomer starts in the manual workspace
-/// with the Lite workspace preset. A terminal with
+/// with the Classic workspace preset. A terminal with
 /// no core is not left on an empty chart either way: the connect wizard opens by itself until a
 /// core is added. It is a SEED and not an override: once written it is an ordinary stored value,
 /// and any group's own entry outranks it.

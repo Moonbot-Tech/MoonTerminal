@@ -75,8 +75,6 @@ use cores::CoreRoster;
 use mixed::MixedScope;
 pub(crate) use tabs::{ExpertTab, TabSource};
 
-/// Default window size: wide enough for the core list, Moonbot's tab strip and the pages.
-const DEFAULT_SIZE: (f32, f32) = (1180.0, 720.0);
 /// Smallest usable size. Below it the strip hands most of its tabs to the overflow menu and the
 /// footer buttons start to crowd.
 const MIN_SIZE: (f32, f32) = (860.0, 480.0);
@@ -571,39 +569,16 @@ fn open_bound(
         }
         return;
     }
-    let saved = backend.read(cx).layout.core_expert_window;
-    // The default and minimum sizes are design pixels; the window API takes the platform's.
     let zoom = moon_ui::MoonTheme::content_zoom(cx);
-    let bounds = saved.map_or(
-        Bounds {
-            origin: point(px(140.0), px(100.0)),
-            size: size(px(DEFAULT_SIZE.0 * zoom), px(DEFAULT_SIZE.1 * zoom)),
-        },
-        |g| Bounds {
-            origin: point(px(g.x as f32), px(g.y as f32)),
-            size: size(px(g.w as f32), px(g.h as f32)),
-        },
-    );
-    // Choose a display from the saved position when supported, otherwise from the owner: without a
-    // display id GPUI creates the window on the primary display and may discard off-screen bounds.
-    let display_id = crate::window::windowing::saved_or_owner_display_id(
-        saved.and_then(|g| g.display_uuid),
-        saved.is_some().then_some(bounds),
+    let title = |_: &App| t!("core_expert.window_title").to_string();
+    let opts = crate::window::windowing::ToolWindow::CoreExpert.tool_window_options(
+        title(cx),
+        backend.read(cx).layout.core_expert_window,
+        size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom)),
         owner,
         owner_display,
         cx,
     );
-    let title = |_: &App| t!("core_expert.window_title").to_string();
-    let mut opts = crate::window::windowing::tool_window_options(
-        title(cx),
-        crate::window::windowing::restored_window_bounds(
-            saved,
-            crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
-        ),
-        Some(size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom))),
-        owner,
-    );
-    opts.display_id = display_id;
     let b = backend.clone();
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "core-expert");
     let created = cx.open_window(opts, move |window, cx| {

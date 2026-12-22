@@ -1,11 +1,17 @@
 /* Chart owns its screen. Keep the two window status live regions above it without
    reserving the app header or changing the chrome of any other tab. */
 body:has(.chart-screen:not([hidden])) {
-    --chart-nav: calc(var(--chart-tap) + var(--sp-1-5));
+    --chart-nav: max(var(--chart-tap), calc(var(--chart-target) + var(--sp-1-5)));
     --tap: var(--chart-tap);
 }
 
 /* Short phones spend the available height on full-size targets before scaling margins. */
+@media (orientation: portrait) and (max-height: 800px) {
+    body:has(.chart-screen:not([hidden])) {
+        --chart-tap: var(--chart-target);
+    }
+}
+
 @media (orientation: landscape) and (max-height: 400px) {
     body:has(.chart-screen.rows-aside:not([hidden])) {
         --chart-tap: var(--chart-target);
@@ -13,7 +19,7 @@ body:has(.chart-screen:not([hidden])) {
     }
 }
 
-body:has(.chart-screen:not([hidden])) .app-header {
+body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     position: fixed;
     inset: calc(var(--inset-top) + 4 * var(--chart-tap)) auto auto var(--inset-left);
     width: var(--chart-plot-width, calc(100% - var(--inset-left) - var(--inset-right)));
@@ -23,32 +29,81 @@ body:has(.chart-screen:not([hidden])) .app-header {
     z-index: 3;
 }
 
-body:has(.chart-screen.watch-only:not(.rows-aside, [hidden])) .app-header {
+body:has(.chart-screen.watch-only:not(.rows-aside, .no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     top: calc(var(--inset-top) + 2 * var(--chart-tap));
 }
 
-body:has(.chart-screen.rows-aside:not([hidden])) .app-header {
+/* Leave room for either action column, including the paired holds on a short phone. */
+body:has(.chart-screen.rows-aside:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
     top: calc(var(--inset-top) + var(--chart-tap));
     left: calc(var(--inset-left) + var(--chart-side));
 }
 
-body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty) {
+/* Without a plot, keep the prompt and picker clear. Use the spare rail on short
+   screens, and the space directly above navigation on taller ones. */
+body:has(.chart-screen.no-market.rows-aside:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+    left: calc(var(--inset-left) + var(--sp-1));
+    right: auto;
+    bottom: calc(var(--inset-bottom) + 2 * var(--chart-tap) + var(--sp-1));
+    width: calc(var(--chart-side) - var(--sp-2));
+    max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 3 * var(--chart-tap) - var(--sp-2));
+}
+
+body:has(.chart-screen.no-market.rows-aside:not([hidden])) .cstack #fullscreen-status {
+    flex-shrink: 0;
+    padding: var(--sp-1);
+    max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 4 * var(--chart-tap) - var(--sp-4));
+    justify-content: safe center;
+}
+
+body:has(.chart-screen.no-market:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+    bottom: calc(var(--chart-nav) + var(--inset-bottom) + var(--sp-1));
+    /* Leave four tap heights for the centered prompt and picker, plus the toolbar.
+       Only the feedback scrollport changes size when a message arrives or expires. */
+    --feedback-room: min(30dvh, calc((100dvh - var(--inset-top) - var(--inset-bottom)
+        - var(--chart-nav) - 5 * var(--chart-tap)) / 2));
+    max-height: var(--feedback-room);
+}
+
+/* Scroll the command history first. Keep a command reachable even with a long window notice. */
+body:has(.chart-screen.no-market:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack #fullscreen-status {
+    flex-shrink: 0;
+    max-height: max(var(--tap), calc(var(--feedback-room) - var(--tap) - var(--sp-1-5)));
+    justify-content: safe center;
+}
+
+body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty) {
     width: fit-content;
     color: var(--ink);
     overflow-wrap: anywhere;
 }
 
-body:has(.chart-screen:not([hidden])) #fullscreen-status:not(:empty) {
+body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack #fullscreen-status:not(:empty) {
     color: var(--neg);
     border-color: currentColor;
 }
 
+/* A short landscape plot must fit a window failure, a market warning and the order captions. */
+body:has(.chart-screen.rows-aside:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty),
+.rows-aside .chart-notes .trade-note:is(.trade-unavailable, .neg) {
+    font-size: var(--fs-micro);
+    line-height: 1.15;
+    padding: var(--sp-1);
+}
+
+/* Permanent market failures stack below window feedback. The waiting hint resumes after it. */
+body:has(.cmd-status:not(:empty)) .chart-notes-list:has(.trade-unavailable, .trade-note.neg):not(:has(.trade-checking)) {
+    padding-top: var(--feedback-h, 0px);
+}
+
 /* A delayed window reply must yield to the price under the finger and the entire receipt. */
 body:has(.chart-screen:not([hidden]) :is(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking,
-    .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))) .app-header,
-body:has(.chart-screen:not([hidden])):has(.cmd-status:not(:empty)) .chart-notes .trade-note[title],
+    .trade-btn.armed, .chart-wrap[data-preview]:not([data-preview=""]), .coin-drawer:not([hidden]))):not(:has(#sheet:not([hidden]))) .cstack,
+body:has(.chart-screen:not([hidden])):has(#sheet:not([hidden]) .chart-more-grid) #fullscreen-status,
+body:has(.chart-screen:not([hidden])):has(.cmd-status:not(:empty)) .trade-stage :is(.trade-note[title], .coin-watch-note),
+.trade-stage:has(.chart-wrap[data-preview]:not([data-preview=""]), .trade-sending:not([hidden]), .trade-toast:not([hidden])) .coin-drawer,
 body:has(.chart-screen:not([hidden])) .app-header-row,
-body:has(.chart-screen:not([hidden])) .nav-label,
+body:has(.chart-screen:not([hidden])) .app-header,
 .chart-screen .coin-view > .sheet-head,
 .chart-screen .chart-follow,
 .chart-screen .chart-spacer,
@@ -79,6 +134,7 @@ body:has(.chart-screen:not([hidden])) #app-nav button {
 
 body:has(.chart-screen:not([hidden])) #app-nav .nav-icon {
     background: transparent;
+    height: var(--fs-stat);
 }
 
 body:has(.chart-screen:not([hidden])) #app-nav svg {
@@ -124,7 +180,8 @@ section.chart-screen:not([hidden]) {
 .chart-more {
     grid-area: 1 / 2;
     z-index: 1;
-    min-width: var(--chart-tap);
+    /* Leave a full target inside the viewport even when the last half pixel rounds out. */
+    min-width: max(var(--chart-tap), var(--chart-target) + var(--sp-0-5));
     padding-inline: var(--sp-3);
     font-size: var(--fs-small);
     color: var(--accent);
@@ -277,7 +334,17 @@ section.chart-screen:not([hidden]) {
     margin-right: 0;
 }
 
+.chart-screen .live-tag:is(.stale, .connecting) {
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: var(--sp-1-5);
+    padding: 0 var(--sp-1);
+    color: var(--sub);
+    font-size: var(--fs-micro);
+}
+
 .chart-screen .live-tag.stale {
+    border-color: currentColor;
     color: var(--warn);
 }
 
@@ -294,8 +361,17 @@ section.chart-screen:not([hidden]) {
     min-width: 0;
 }
 
-.chart-screen:not(.rows-aside) .chart-core {
-    overflow: hidden;
+.chart-screen:not(.rows-aside) .chart-core-balance {
+    max-width: calc(100% - var(--chart-target));
+}
+
+.chart-core-balance {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: var(--sp-1);
+    line-height: 1.05;
+    white-space: nowrap;
 }
 
 .chart-core.stale, .trade-min, .coin-ping {
@@ -341,50 +417,41 @@ section.chart-screen:not([hidden]) {
     display: none;
 }
 
-/* A long balance with a precise price may use both halves of the same 44px band. */
+/* Wrap the account only when its measured content cannot share the price line. */
+.chart-quote {
+    display: flex;
+    align-items: center;
+    gap: 0 var(--sp-1);
+    min-width: 0;
+    flex: 1;
+    flex-wrap: wrap;
+    container-type: inline-size;
+}
+
+.coin-view .chart-core {
+    max-width: 100%;
+    flex-grow: 1;
+    gap: var(--sp-1);
+    font-size: min(var(--fs-mini), 5.7cqw);
+}
+
+.coin-view .coin-modes {
+    grid-template-columns: repeat(4, var(--chart-target));
+}
+
+.coin-view .coin-modes .chart-chip {
+    min-width: var(--chart-target);
+}
+
+.chart-quote:has(.stale.live-tag) .coin-price {
+    font-size: min(var(--fs-label), 6cqw);
+}
+
+.chart-quote .live-tag:is(.stale, .connecting) {
+    font-size: min(var(--fs-micro), 5cqw);
+}
+
 @container (max-width: 440px) {
-    .coin-view .coin-hero {
-        display: grid;
-        grid-template-columns: auto auto minmax(0, 1fr) auto;
-        grid-template-rows: repeat(2, 1fr);
-        row-gap: 0;
-        column-gap: var(--sp-1);
-    }
-
-    .coin-view .coin-price, .coin-view .live-tag {
-        grid-row: 1 / 3;
-    }
-
-    .coin-view .coin-modes {
-        grid-area: 1 / 4 / 3 / 5;
-    }
-
-    .coin-view .chart-core {
-        grid-area: 1 / 3 / 3 / 4;
-        gap: var(--sp-1);
-    }
-
-    .coin-view .coin-hero:has(.connecting) :is(.chart-core, .live-tag) {
-        font-size: min(var(--fs-mini), 2.45vw);
-    }
-
-    .coin-view .coin-hero:has(.chart-core.wide) .chart-core {
-        grid-area: 2 / 1 / 3 / 4;
-        justify-content: flex-start;
-    }
-
-    .coin-view .coin-hero:has(.chart-core.wide) :is(.live-tag, .coin-price) {
-        grid-row: 1;
-    }
-
-    .coin-view .coin-hero:has(.live-tag.stale) .chart-core {
-        grid-area: 1 / 3 / 3 / 4;
-    }
-
-    .coin-view .coin-hero:has(.live-tag.stale) :is(.live-tag, .coin-price) {
-        grid-row: 1 / 3;
-    }
-
     .chart-status .trade-position {
         font-size: min(var(--fs-mini), 2.85vw);
     }
@@ -417,6 +484,24 @@ section.chart-screen:not([hidden]) {
     top: var(--sp-1-5);
 }
 
+/* Bound the receipt by the plot without covering the axis or moving trading controls. */
+.chart-notes:has(.trade-toast:not([hidden])) {
+    max-height: calc(100% - 2 * var(--sp-1-5));
+    grid-template-rows: minmax(0, 1fr);
+}
+
+.chart-notes .trade-toast.compact {
+    font-size: var(--fs-micro);
+    line-height: 1.15;
+    padding: var(--sp-1);
+}
+
+.chart-notes .trade-toast.scrollable {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+}
+
 .chart-notes-list, .chart-notes {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -431,7 +516,6 @@ section.chart-screen:not([hidden]) {
     overflow-wrap: anywhere;
 }
 
-body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
 .chart-notes .trade-note, .trade-toast {
     padding: var(--sp-1-25) var(--sp-2-5);
     border: 1px solid var(--line);
@@ -440,14 +524,21 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
     max-width: 100%;
 }
 
-.chart-notes .trade-note[title] {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+@container (height < 320px) {
+    .chart-notes .trade-note[title] {
+        font-size: var(--fs-micro);
+        line-height: 1.15;
+        padding: var(--sp-1);
+    }
+
+    /* Large still needs five complete targets just above the paired layout. */
+    .rows-aside .trade-actions {
+        --chart-tap: var(--chart-target);
+    }
 }
 
 .trade-stage:has(.chart-state) .chart-notes .trade-note[title],
-.trade-stage:has(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking) .coin-watch-note,
+.trade-stage:has(.trade-sending:not([hidden]), .trade-toast:not([hidden]), .trade-checking, .trade-unavailable, .trade-note.neg) .coin-watch-note,
 .trade-stage:has(.chart-wrap[data-preview]:not([data-preview=""])) :is(.coin-watch-note, .trade-note[title]),
 .trade-stage:has(.coin-watch-note:not([hidden])) .chart-notes .trade-note[title],
 .chart-notes:has(.trade-sending:not([hidden])) :is(.trade-toast, .chart-notes-list),
@@ -477,12 +568,12 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
     padding: 0;
     text-align: center;
     font-size: var(--fs-small);
-    background: transparent;
+    background: var(--page);
     border: 0;
 }
 
 .trade-stage .chart-provenance {
-    background: color-mix(in srgb, var(--page) 90%, transparent);
+    background: var(--page);
     bottom: calc(var(--plot-footer, 18px) + var(--sp-1));
     font-size: var(--fs-micro);
     padding: 0;
@@ -670,6 +761,17 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
     overflow: hidden;
 }
 
+.positions-row .coin-core-name {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+}
+
+.positions-row .coin-core-name span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .coin-drawer .coin-core-pnl {
     flex: none;
     white-space: nowrap;
@@ -723,7 +825,7 @@ body:has(.chart-screen:not([hidden])) .cmd-status:not(:empty),
 
 @container (max-width: 230px) {
     .coin-drawer :is(.coin-core-name, .coin-core-pnl, .coin-here-title h2, .coin-drawer-head h2.grow) {
-        font-size: min(var(--fs-mini), 7cqw);
+        font-size: min(var(--fs-mini), 6.6cqw);
     }
 
     .coin-drawer :is(.coin-here-title, .coin-core-row, .coin-drawer-head h2.grow) {
@@ -769,7 +871,8 @@ section.chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-side .chart-status {
-    height: calc(30 * var(--px));
+    height: auto;
+    min-height: calc(30 * var(--px));
     justify-content: space-between;
     font-size: var(--fs-micro);
     flex-wrap: wrap;
@@ -778,6 +881,7 @@ section.chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-side .chart-core {
+    max-width: 100%;
     font-size: inherit;
 }
 
@@ -846,8 +950,7 @@ section.chart-screen.rows-aside:not([hidden]) {
 }
 
 .chart-side .chart-core-balance {
-    white-space: normal;
-    overflow-wrap: anywhere;
+    max-width: 100%;
 }
 
 .chart-side :is(.trade-min, .coin-ping) {
@@ -900,6 +1003,7 @@ section.chart-screen.rows-aside:not([hidden]) {
     }
 
     .rows-aside:not(.watch-only) .trade-actions {
+        --paired-holds: 1;
         display: grid;
         width: calc(2 * var(--chart-tap) + 32 * var(--rail-unit));
         padding-left: calc(14 * var(--rail-unit));

@@ -722,35 +722,18 @@ pub(crate) fn open_login(
     }
 }
 
-/// Where the wizard opens: [`DEFAULT_SIZE`] at the content `zoom`, centred in `work` — the
-/// display's work area, the part the taskbar or dock leaves free — and held to its size, so the
-/// footer's buttons never open under a small screen's taskbar. Never under [`MIN_SIZE`]: a work
-/// area smaller than that is overhung rather than given a window its layout is not made for.
-/// Without a known display the default size stands at the origin.
+/// Reserve enough space for the translated start screen on first open. The user can still
+/// resize down to the smaller native minimum, and a smaller work area wins over both.
 fn opening_bounds(work: Option<Bounds<Pixels>>, zoom: f32) -> Bounds<Pixels> {
-    let fit = |want: f32, min: f32, room: Option<Pixels>| {
-        let held = room.map_or(want, |room| want.min(f32::from(room)));
-        px(held.max(min))
+    let start = size(px(DEFAULT_SIZE.0 * zoom), px(DEFAULT_SIZE.1 * zoom));
+    let Some(work) = work else {
+        return Bounds {
+            origin: Point::default(),
+            size: start,
+        };
     };
-    let size = size(
-        fit(
-            DEFAULT_SIZE.0 * zoom,
-            MIN_SIZE.0 * zoom,
-            work.map(|work| work.size.width),
-        ),
-        fit(
-            DEFAULT_SIZE.1 * zoom,
-            MIN_SIZE.1 * zoom,
-            work.map(|work| work.size.height),
-        ),
-    );
-    match work {
-        Some(work) => Bounds::centered_at(work.center(), size),
-        None => Bounds {
-            origin: point(px(0.0), px(0.0)),
-            size,
-        },
-    }
+    let wizard = crate::window::windowing::ToolWindow::ConnectWizard { zoom };
+    wizard.bounds(None, Some(work), || None, start)
 }
 
 /// Open the wizard, or bring up the one that is open.

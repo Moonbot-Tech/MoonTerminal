@@ -62,7 +62,7 @@ use zone::{elastic_band, filter_header_right, zone_anchor, zone_bounds, zone_sta
 impl RenderState {
     /// Draw every configured caption for one pane and publish its backing plates.
     ///
-    /// Returns whether the plates moved, which the caller folds into its readout-metrics flag.
+    /// Returns whether the readout batch needs new geometry or a different plate opacity.
     pub(in crate::chartdx) fn draw_pane_captions(
         &mut self,
         ctx: &mut gpui::GpuCanvasTextContext<'_>,
@@ -108,6 +108,7 @@ impl RenderState {
         // Cleared before the pass, so a frame that fails leaves no rectangle behind: the panel
         // would otherwise keep a button standing where nothing was drawn.
         self.panes[idx].action_rects.clear();
+        self.panes[idx].ladder_captions.clear();
         self.panes[idx].filter_header_hits.clear();
         self.panes[idx].filter_line_hits.clear();
         self.panes[idx].column_bands.clear();
@@ -198,13 +199,22 @@ impl RenderState {
         }
         act_draws.clear();
         pane.action_draws = act_draws;
-        let changed =
-            self.panes[idx].caption_plates != plates || self.panes[idx].caption_bars != bars;
+        // A candle wick through a decimal point reads as another digit. Keep the module's
+        // plate switch, but make an enabled venue plate block the entire plot underneath.
+        let mut opaque = [false; CAPTION_PLATES];
+        for band in &pane.column_bands {
+            opaque[band.row] = fit::caption_field(&cfg.rows[band.row], ARB_PART_BASE)
+                == Some(ChartLabelField::ArbColumn);
+        }
+        let changed = pane.caption_plates != plates
+            || pane.opaque_plates != opaque
+            || pane.caption_bars != bars;
         if changed {
-            self.panes[idx].caption_plates = plates;
+            pane.caption_plates = plates;
+            pane.opaque_plates = opaque;
             // Swapped rather than assigned: the published bars become the next pass's scratch, so
             // neither buffer is reallocated and what is published is replaced only when it moved.
-            std::mem::swap(&mut self.panes[idx].caption_bars, &mut bars);
+            std::mem::swap(&mut pane.caption_bars, &mut bars);
         }
         self.panes[idx].caption_bars_scratch = bars;
         // Rebuilt in place so a chart with a volume block allocates nothing per frame.
@@ -272,9 +282,7 @@ impl RenderState {
                 continue;
             }
             let total = zone_width(zone, &geom, &corner);
-            // How much the elastic band may hold its neighbours to — see [`widths`]. `None` leaves
-            // the zone undivided, which is what a cramped zone and a zone holding two elastic bands
-            // both get: captions that touch beat a caption that vanished.
+            // Reserve prose space only when both neighbours can remain legible.
             let cap = match elastic_band(&bands) {
                 Some(band) => widths::edge_cap(total, self.prose_width(ctx, texts, &band.rows)),
                 None => None,
@@ -288,10 +296,50 @@ impl RenderState {
             };
             // FIGURES first, COLUMNS next, wrapping prose last. A column has a natural width, but
             // that width is the longest skip line — routinely the whole plot — so it is drawn after
-            // the figures and spends only what they left. Stable sort keeps `LabelAlign::ALL`'s
-            // order inside each rank.
+            // the figures and spends only what they left. Prefer the scale at the right
+            // edge to the centred core title when the two would collide.
+            let trading = bands.each_ref().map(|band| {
+                band.rows
+                    .iter()
+                    .flat_map(|row| &row.cells)
+                    .flat_map(|cell| &cell.items)
+                    .any(|item| item.trading_button(texts))
+            });
+            // A saved layout may split the pair across anchors. Give both controls
+            // room before the first one can consume the other's entire budget.
+            let split_share = (trading.iter().filter(|&&active| active).count() > 1).then(|| {
+                let has = |align| {
+                    bands
+                        .iter()
+                        .zip(trading)
+                        .any(|(b, active)| active && b.align == align)
+                };
+                let inset = if has(LabelAlign::Left) {
+                    zone_anchor(zone, LabelAlign::Left, &geom, &corner).0
+                        - zone_bounds(zone, &geom, &corner).0
+                } else {
+                    0.
+                };
+                // A fixed centre needs matching clearances on both sides.
+                if has(LabelAlign::Center) {
+                    (total - 2. * (model::CAPTION_GAP + inset)) / 3.
+                } else {
+                    (total - model::CAPTION_GAP - inset) / 2.
+                }
+            });
             let mut order = [0usize, 1, 2];
-            order.sort_by_key(|&n| widths::band_rank(bands[n].elastic, bands[n].hungry));
+            order.sort_by_key(|&n| {
+                let band = &bands[n];
+                (
+                    !trading[n],
+                    widths::band_rank(band.elastic, band.hungry),
+                    match band.align {
+                        LabelAlign::Right => 0,
+                        LabelAlign::Left => 1,
+                        LabelAlign::Center => 2,
+                    },
+                )
+            });
             let mut taken = widths::Taken::default();
             for n in order {
                 if bands[n].is_empty() {
@@ -309,9 +357,15 @@ impl RenderState {
                 } else {
                     0.0
                 };
-                let max_w = (widths::band_max_w(total, cap, elastic, hungry, align, taken)
-                    - anchor_inset)
-                    .max(0.0);
+                let cap = if trading[n] { None } else { cap };
+                let mut max_w =
+                    (widths::band_max_w(total, cap, elastic, align, taken) - anchor_inset).max(0.0);
+                if trading[n]
+                    && let Some(share) = split_share
+                {
+                    max_w = max_w.min(share.max(0.));
+                    self.fit_split_controls(ctx, texts, &mut bands[n], max_w);
+                }
                 let column = Column {
                     x,
                     align: fraction,
@@ -355,7 +409,12 @@ impl RenderState {
                     act_draws,
                     hungry_budget,
                 )?;
-                taken.set_extent(align, used_w, used_h);
+                if used_w > 0. {
+                    // Depth is relative to the zone start. Only a left corner strip
+                    // offsets one band from its neighbours. Volumes lift all of them.
+                    let offset_y = start_y - zone_start_y(zone, LabelAlign::Right, &geom, &corner);
+                    taken.set_extent(align, used_w + anchor_inset, used_h + offset_y.max(0.));
+                }
                 // A module lives in exactly one band, so a band writes only its own slots and
                 // cannot overwrite another's.
                 for (module_ix, box_) in module_plates {

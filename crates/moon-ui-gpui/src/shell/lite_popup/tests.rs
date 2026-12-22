@@ -1,13 +1,16 @@
-//! Exercise the real picker layout at the group window's resize floor.
+//! Exercise the real picker layout at compact content widths.
 
 use super::{LiteControl, MoonPalette, editable, popup_width, presets};
-use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W};
+use crate::design::COMPACT_HEADER_W;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled,
     Window, div, px,
 };
 use moon_core::config::presets::PresetId;
 use std::rc::Rc;
+
+/// A small work area can still cap the native minimum on restore.
+const COMPACT_HEIGHT: f32 = 340.;
 
 /// Real picker cells with inert preview slots, at the same width as the popup content.
 struct LabelProbe(f32, bool, Rc<std::cell::RefCell<Vec<presets::Action>>>);
@@ -23,9 +26,9 @@ impl Render for LabelProbe {
             ));
         let palette = MoonPalette::active(cx);
         let row = presets::Row {
-            id: PresetId::builtin("detects"),
-            name: rust_i18n::t!("presets.name.detects").to_string(),
-            description: rust_i18n::t!("presets.description.detects").to_string(),
+            id: PresetId::builtin("style_moonbot"),
+            name: rust_i18n::t!("presets.name.style_moonbot").to_string(),
+            description: rust_i18n::t!("presets.description.style_moonbot").to_string(),
             active: true,
             edited: true,
             own: false,
@@ -60,6 +63,91 @@ impl Render for LabelProbe {
     }
 }
 
+/// Mount the same disclosure as the popup, with an inert preview instead of a live backend.
+struct ControlsProbe;
+
+impl Render for ControlsProbe {
+    /// Only the heading should take space until the operator asks for previews.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        super::controls_section(
+            rust_i18n::t!("presets.name.mine").to_string(),
+            &editable(Default::default()),
+            MoonPalette::active(cx),
+            window,
+            cx,
+            [div().debug_selector(|| "preview-probe".into()).h(px(32.))],
+        )
+    }
+}
+
+/// Check the first opening separately from toggling an already mounted section.
+fn check_controls_disclosure(cx: &mut gpui::TestAppContext) {
+    let window = cx.open_window(gpui::size(px(COMPACT_HEADER_W / 2.), px(250.)), |_, _| {
+        ControlsProbe
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    for expanded in [false, true, false] {
+        visual.update(|w, c| {
+            let _ = w.draw(c);
+        });
+        let heading = visual
+            .debug_bounds("preset-controls-heading")
+            .expect("summary");
+        assert_eq!(visual.debug_bounds("preview-probe").is_some(), expanded);
+        visual.simulate_click(heading.center(), gpui::Modifiers::none());
+    }
+    visual.update(|w, _| w.remove_window());
+}
+
+/// Selection and hover share one paint target in both palettes. GPUI test windows
+/// expose layout bounds but not painted quads, so also pin the paint owner.
+#[gpui::test]
+fn live4_picker_selection_uses_one_full_row_fill(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::UiThemeMode;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                app,
+            )
+        });
+        let window = cx.add_window(|w, c| {
+            let input = c.new(|cx| moon_ui::MoonInputState::new(w, cx));
+            let probe = c.new(|_| Probe(input, 1.));
+            moon_ui::Root::new(probe, w, c)
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.update(|w, c| {
+            let _ = w.draw(c);
+        });
+        for (label, row) in [
+            ("preset-name-1", "preset-row-1"),
+            ("preset-name-0", "preset-row-0"),
+        ] {
+            let name = visual.debug_bounds(label).expect("name");
+            let before = visual.debug_bounds(row).expect("row");
+            visual.simulate_mouse_move(name.center(), None, gpui::Modifiers::none());
+            visual.simulate_click(name.center(), gpui::Modifiers::none());
+            visual.simulate_frame();
+            assert_eq!(visual.debug_bounds(row), Some(before));
+        }
+        visual.update(|w, _| w.remove_window());
+    }
+    let source = include_str!("picker.rs");
+    let selection = source
+        .split_once("let select =")
+        .unwrap()
+        .1
+        .split_once(".child(select)")
+        .unwrap()
+        .0;
+    let (inner, row) = selection.split_once("preset-row-{index}").unwrap();
+    assert!(!inner.contains(".bg("), "nested focus background");
+    assert!(row.contains("!blocked && !row.active") && row.contains(".hover("));
+}
+
 /// Shape the full strings independently of any ellipsis or line limit used by their cells.
 #[gpui::test]
 fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
@@ -73,12 +161,14 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
             app,
         )
     });
+    assert!(cx.update(|app| popup_width(2090., app)) <= 630.);
     for language in Language::ALL {
         let _locale = crate::test_locale::force(language.code());
+        check_controls_disclosure(cx);
         for (viewport, writable) in [
-            (GROUP_WINDOW_MIN_W / 2., true),
-            (GROUP_WINDOW_MIN_W, true),
-            (GROUP_WINDOW_MIN_W, false),
+            (COMPACT_HEADER_W / 2., true),
+            (COMPACT_HEADER_W, true),
+            (COMPACT_HEADER_W, false),
             (2090., true),
         ] {
             let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -108,7 +198,7 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
             } else {
                 assert!(visual.debug_bounds("preset-warning").is_none());
                 assert!(matches!(actions.borrow().as_slice(),
-                    [presets::Action::Reset(id)] if *id == PresetId::builtin("detects")));
+                    [presets::Action::Reset(id)] if *id == PresetId::builtin("style_moonbot")));
             }
             let name = visual.debug_bounds("preset-name-0").expect("name");
             let desc = visual
@@ -116,8 +206,8 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
                 .expect("description");
             assert!(name.right() <= desc.left() || name.bottom() <= desc.top());
             for (id, key) in [
-                ("preset-name-0", "presets.name.detects"),
-                ("preset-description-0", "presets.description.detects"),
+                ("preset-name-0", "presets.name.style_moonbot"),
+                ("preset-description-0", "presets.description.style_moonbot"),
                 (
                     "lite-name-toolbar.size_buttons",
                     LiteControl::SizeButtons.label_key(),
@@ -181,13 +271,13 @@ struct Probe(Entity<moon_ui::MoonInputState>, f32);
 impl Render for Probe {
     /// Reserve the same two borders and 12 px insets as the picker popover.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = GROUP_WINDOW_MIN_W / self.1;
+        let viewport = COMPACT_HEADER_W / self.1;
         let width = popup_width(viewport, cx) - 26.;
         let list = [
             presets::Row {
-                id: PresetId::builtin("full"),
-                name: "Full".into(),
-                description: "All controls".into(),
+                id: PresetId::builtin("arbitrage"),
+                name: "Arbitrage".into(),
+                description: "Compare prices".into(),
                 active: false,
                 edited: false,
                 own: false,
@@ -201,25 +291,22 @@ impl Render for Probe {
                 own: true,
             },
         ];
-        div()
-            .w(px(viewport))
-            .h(px(GROUP_WINDOW_MIN_H / self.1))
-            .child(
-                div()
-                    .debug_selector(|| "picker".into())
-                    .w(px(popup_width(viewport, cx)))
-                    .border_1()
-                    .p(px(12.))
-                    .child(presets::catalogue(
-                        &list,
-                        Some(&self.0),
-                        Some(presets::Problem::Name),
-                        Rc::new(|_, _, _| {}),
-                        width,
-                        MoonPalette::active(cx),
-                        cx,
-                    )),
-            )
+        div().w(px(viewport)).h(px(COMPACT_HEIGHT / self.1)).child(
+            div()
+                .debug_selector(|| "picker".into())
+                .w(px(popup_width(viewport, cx)))
+                .border_1()
+                .p(px(12.))
+                .child(presets::catalogue(
+                    &list,
+                    Some(&self.0),
+                    Some(presets::Problem::Name),
+                    Rc::new(|_, _, _| {}),
+                    width,
+                    MoonPalette::active(cx),
+                    cx,
+                )),
+        )
     }
 }
 
@@ -249,7 +336,7 @@ fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppCo
                 });
             }
             let popup = visual.debug_bounds("picker").expect("picker");
-            assert!(popup.size.width <= px(GROUP_WINDOW_MIN_W / zoom));
+            assert!(popup.size.width <= px(COMPACT_HEADER_W / zoom));
             let a = visual.debug_bounds("preset-row-0").expect("first row");
             let b = visual.debug_bounds("preset-row-1").expect("long row");
             assert!(
@@ -503,7 +590,7 @@ fn p3_fix_shared_personal_selection_is_listed() {
         .entry("GROUP_B".into())
         .or_default()
         .insert(id.clone(), Default::default());
-    let list = presets::rows(&state, "GROUP_A", PresetMode::Auto, [520., 340.], &[]);
+    let list = presets::rows(state, "GROUP_A", PresetMode::Auto, [520., 340.], &[]);
     assert_eq!(list.iter().find(|r| r.active).expect("selection").id, id);
 }
 
@@ -562,6 +649,29 @@ fn p3_fix_delete_undo_is_single_use() {
     assert!(!picker_source().contains("restored && (!switch || self.switch_preset"));
 }
 
+/// A preview must report a narrow window instead of starting an invisible flash.
+#[gpui::test]
+fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.,
+            ),
+            app,
+        );
+        for control in [
+            LiteControl::MarketBadge,
+            LiteControl::Quiet,
+            LiteControl::Balance,
+        ] {
+            assert!(!control.fits(COMPACT_HEADER_W, app), "{control:?}");
+            assert!(control.fits(2090., app));
+        }
+        assert!(LiteControl::CoreGear.fits(COMPACT_HEADER_W, app));
+    });
+}
+
 /// A consumed or superseded reset may not leave its old button actionable.
 #[test]
 fn p3_fix_toast_checks_reset_generation() {
@@ -578,16 +688,20 @@ fn p3_fix_native_home() {
     assert!(!picker_source().contains("USERPROFILE"));
 }
 
-/// The two modes share the approved Full name in every dictionary.
+/// Each mode has a distinct name, including in the approved Russian catalogue.
 #[test]
-fn p3_fix_locale_names_and_aggregate_notices() {
+fn workspace_modes_have_distinct_catalogue_names() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
     for code in ["ru", "en", "tr", "es", "pt", "vi", "zh", "uk"] {
         let text = std::fs::read_to_string(root.join(code).join(format!("presets.{code}.yml")))
             .expect("locale");
         let value = |key: &str| text.lines().find_map(|s| s.strip_prefix(key)).expect("key");
-        assert_eq!(
-            value("presets.name.full: "),
+        if code == "ru" {
+            assert_eq!(value("presets.name.style_moonbot: "), r#""Классика""#);
+            assert_eq!(value("presets.name.full_auto: "), r#""Автопилот""#);
+        }
+        assert_ne!(
+            value("presets.name.style_moonbot: "),
             value("presets.name.full_auto: ")
         );
     }
@@ -616,7 +730,7 @@ struct CompactProbe(f32);
 impl Render for CompactProbe {
     /// Keep a full-width undo hitbox even with a long collision suffix in another message.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = GROUP_WINDOW_MIN_W / self.0;
+        let width = COMPACT_HEADER_W / self.0;
         let inner = popup_width(width, cx)
             - 26.
             - f32::from(crate::design::font_w_px(
@@ -636,7 +750,7 @@ impl Render for CompactProbe {
         div()
             .relative()
             .w(px(width))
-            .h(px(GROUP_WINDOW_MIN_H / self.0))
+            .h(px(COMPACT_HEIGHT / self.0))
             .debug_selector(|| "viewport".into())
             .child(
                 div()

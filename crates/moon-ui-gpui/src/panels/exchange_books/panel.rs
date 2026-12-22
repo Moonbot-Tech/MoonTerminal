@@ -3,15 +3,15 @@
 use gpui::*;
 use moon_core::config::{BookKind, HotkeysConfig, Placement};
 use moon_core::session::CoreId;
-use moon_ui::{
-    DockArea, DockEvent, MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _, Panel,
-    PanelEvent, PanelState,
-};
+use moon_ui::{DockArea, DockEvent, Panel, PanelEvent, PanelState};
 
 use super::ExchangeBooksPanel;
 use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
 use super::lifecycle::{OrderStatus, SentOrder};
-use super::view;
+use super::{
+    header::{self, Header},
+    view,
+};
 use crate::display_text::flatten_lines;
 use crate::panels::chart::click_series::{ClickSeries, press_is_close_residue};
 use crate::panels::chart::{
@@ -24,15 +24,17 @@ impl ExchangeBooksPanel {
     const NAME: &'static str = "ExchangeBooks";
 
     /// The group's Main target supplies the instrument again on restore.
-    pub(crate) fn saved_state(group: &str, kind: BookKind) -> PanelState {
+    pub(crate) fn saved_state(group: &str, kind: impl Into<Option<BookKind>>) -> PanelState {
         let mut state = dock_persist::panel_state_with_group(Self::NAME, group);
-        if let moon_ui::PanelInfo::Panel(payload) = &mut state.info {
+        if let Some(kind) = kind.into()
+            && let moon_ui::PanelInfo::Panel(payload) = &mut state.info
+        {
             payload["book_kind"] = serde_json::json!(kind);
         }
         state
     }
 
-    /// Old version-eight dumps had no style. Their factory still defaults to the ladder.
+    /// Missing choices, including old version-eight dumps, track the chart.
     pub(crate) fn saved_kind(info: &moon_ui::PanelInfo) -> Option<BookKind> {
         let moon_ui::PanelInfo::Panel(payload) = info else {
             return None;
@@ -45,19 +47,21 @@ impl ExchangeBooksPanel {
         info: Option<&moon_ui::PanelInfo>,
         detached: &[crate::window::detached::DetachedSpec],
         group: &str,
-    ) -> BookKind {
-        info.and_then(Self::saved_kind)
-            .or_else(|| {
-                detached
-                    .iter()
-                    .find(|spec| spec.key_ref() == (group, Self::NAME))
-                    .and_then(|spec| spec.book_kind)
-            })
-            .unwrap_or(BookKind::Ladder)
+    ) -> Option<BookKind> {
+        info.and_then(Self::saved_kind).or_else(|| {
+            detached
+                .iter()
+                .find(|spec| spec.key_ref() == (group, Self::NAME))
+                .and_then(|spec| spec.book_kind)
+        })
     }
 
     /// Presets and pointer clicks update the same panel-local choice.
-    pub(crate) fn select_kind(style: &Entity<BookKind>, kind: BookKind, cx: &mut App) {
+    pub(crate) fn select_kind(
+        style: &Entity<Option<BookKind>>,
+        kind: Option<BookKind>,
+        cx: &mut App,
+    ) {
         if *style.read(cx) != kind {
             style.update(cx, |current, cx| {
                 *current = kind;
@@ -78,13 +82,13 @@ impl ExchangeBooksPanel {
             });
         } else {
             let kind = *self.kind.read(cx);
-            self.backend.update(cx, |b, _| {
+            let _ = self.backend.update(cx, |b, _| {
                 if let Some(spec) = b
                     .detached
                     .iter_mut()
                     .find(|spec| spec.key_ref() == (self.group.as_str(), Self::NAME))
                 {
-                    spec.book_kind = Some(kind);
+                    spec.book_kind = kind;
                     b.detached_dirty = true;
                 }
             });
@@ -92,20 +96,40 @@ impl ExchangeBooksPanel {
         cx.notify();
     }
 
-    /// Keep a detached window and a narrow dock usable without displacing dock controls.
-    fn switch(&self, cx: &Context<Self>) -> Div {
-        view::switch(&self.kind, self.width, cx)
+    /// Persist only the user's decision, even if it matches the active chart today.
+    pub(crate) fn resolve_kind(choice: Option<BookKind>, chart: Option<BookKind>) -> BookKind {
+        choice.or(chart).unwrap_or(BookKind::Ladder)
     }
 
-    /// Reconcile subscriptions on catalog and membership wakes even while hidden. A quiet
-    /// timer tick only ages feedback and samples visible depth, including its freshness.
+    /// The view and the model must see the same effective choice after a graphics edit.
+    fn effective_kind(&self, cx: &App) -> BookKind {
+        let choice = *self.kind.read(cx);
+        let chart = self.charts(cx).map(|tabs| tabs.read(cx).book_kind(cx));
+        Self::resolve_kind(choice, chart)
+    }
+
+    /// Toolbar content is owned by the dock and is not redrawn by a panel-only notify.
+    fn refresh_toolbar(&self, cx: &mut App) {
+        if let Some(dock) = self.dock.as_ref().and_then(|d| d.upgrade()) {
+            cx.defer(move |cx| dock.update(cx, |_, cx| cx.notify()));
+        }
+    }
+
+    /// Reconcile subscriptions even while hidden. A visible book also follows any chart
+    /// movement that the GPU presented without redrawing the dock.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
+        let moved = visible && self.sync_plot(cx);
         let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
-        let backend = self.backend.clone();
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
         let mut reset_axis = false;
-        let kind = *self.kind.read(cx);
+        let kind = self.effective_kind(cx);
+        let style_changed = visible && self.model.depth_theme.is_some() != (kind == BookKind::Bars);
+        let mut header_changed = style_changed;
+        let mut chooser_changed = false;
         let notify = backend.update(cx, |b, _| {
             if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 self.ledger.sync(b, Default::default());
@@ -117,12 +141,21 @@ impl ExchangeBooksPanel {
                 return false;
             }
             if self.catalog_dirty
+                || b.layout
+                    .book_venues
+                    .as_ref()
+                    .is_some_and(|p| p != &self.model.chooser.prefs)
                 || self
                     .catalog
                     .target_changed(b.main_chart_target_ref(&self.group))
             {
                 let source = b.session.market_source();
                 let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
+                chooser_changed = true;
+                header_changed |= model.pair != self.model.pair || model.size != self.model.size;
+                if model.chooser.remember_new(&mut b.layout.book_venues) {
+                    b.layout_dirty = true;
+                }
                 model.retain_offline(&self.model);
                 self.ledger.sync(b, model.desired());
                 model.reconcile_feedback(&self.model, &mut self.status);
@@ -148,13 +181,32 @@ impl ExchangeBooksPanel {
                     if reset_axis { None } else { self.band },
                 );
             }
+            chooser_changed |= self.model.sync_availability();
             self.model.observe(b.session.store(), &mut self.status, now);
             visible && self.gate.should_notify(self.model.signature(b), now as f64)
         });
+        let failed = backend.read(cx).layout_save_failed;
+        if chooser_changed || self.menu.read(cx).failed != failed {
+            self.menu.update(cx, |menu, cx| {
+                if menu.list != self.model.chooser || menu.failed != failed {
+                    menu.list = self.model.chooser.clone();
+                    menu.failed = failed;
+                    cx.notify();
+                }
+            });
+        }
+        if header_changed {
+            self.menu.update(cx, |menu, cx| {
+                menu.pair.clone_from(&self.model.pair);
+                menu.size = self.model.size;
+                cx.notify();
+            });
+            self.refresh_toolbar(cx);
+        }
         if reset_axis {
             self.stop_tracking(cx);
         }
-        if notify || (reset_axis && visible) {
+        if style_changed || moved || notify || (reset_axis && visible) {
             cx.notify();
         }
     }
@@ -178,7 +230,10 @@ impl ExchangeBooksPanel {
         if column.cores.len() < 2 || column.feedback.locked() {
             return;
         }
-        let b = self.backend.read(cx);
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
+        let b = backend.read(cx);
         let items: Vec<_> = column
             .cores
             .iter()
@@ -187,53 +242,43 @@ impl ExchangeBooksPanel {
                 if !b.workspace_action_allows_core(Some(&self.group), core) {
                     return None;
                 }
-                let panel = cx.weak_entity();
-                let instrument = self.model.instrument.clone();
-                let venue = column.selected.venue.clone();
-                Some(
-                    MoonMenuItem::with_key(
-                        format!("book-core-{core}"),
-                        flatten_lines(&server.name),
-                    )
-                    .checked(core == selected)
-                    .on_click(move |_, window: &mut Window, app: &mut App| {
-                        window.close_context_menu(app);
-                        let _ = panel.update(app, |this, cx| {
-                            this.catalog_dirty = true;
-                            this.poll(cx);
-                            if core == selected
-                                || this.model.instrument != instrument
-                                || !this.model.columns.iter().any(|c| {
-                                    c.selected.venue == venue
-                                        && c.selected.core == selected
-                                        && !c.feedback.locked()
-                                        && c.cores.contains(&core)
-                                })
-                            {
-                                return;
-                            }
-                            this.picks.insert(venue.clone(), core);
-                            this.click.reset();
-                            this.last_press = None;
-                            this.catalog_dirty = true;
-                            this.market_dirty = true;
-                            this.poll(cx);
-                            cx.notify();
-                        });
-                    }),
-                )
+                Some((core, flatten_lines(&server.name)))
             })
             .collect();
-        if !items.is_empty() {
-            window.open_fitted_moon_context_menu(
-                cx,
-                "exchange-books-cores",
-                event.position(),
-                items,
-                view::COLUMN_W,
-                360.0,
-            );
-        }
+        let panel = cx.weak_entity();
+        let instrument = self.model.instrument.clone();
+        let venue = column.selected.venue.clone();
+        super::picker::open(
+            items,
+            selected,
+            event.position(),
+            move |core, app| {
+                let _ = panel.update(app, |this, cx| {
+                    this.catalog_dirty = true;
+                    this.poll(cx);
+                    if core == selected
+                        || this.model.instrument != instrument
+                        || !this.model.columns.iter().any(|c| {
+                            c.selected.venue == venue
+                                && c.selected.core == selected
+                                && !c.feedback.locked()
+                                && c.cores.contains(&core)
+                        })
+                    {
+                        return;
+                    }
+                    this.picks.insert(venue.clone(), core);
+                    this.click.reset();
+                    this.last_press = None;
+                    this.catalog_dirty = true;
+                    this.market_dirty = true;
+                    this.poll(cx);
+                    cx.notify();
+                });
+            },
+            window,
+            cx,
+        );
     }
 
     /// Match chart gestures in screen coordinates, then re-read the destination before enqueue.
@@ -262,7 +307,12 @@ impl ExchangeBooksPanel {
             f32::from(origin.y) + pos.1 * zoom,
         );
         let target = &binding.target;
-        let backend = self.backend.clone();
+        // A retained chart can pan between repaints. Read before borrowing the backend
+        // for dispatch, and compare the resulting axis with the actual rendered target.
+        let current_band = self.current_band(cx);
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
         let Some(BookOrderSent {
             placed,
             quote_refusal,
@@ -291,7 +341,16 @@ impl ExchangeBooksPanel {
             // uncached result on the next poll even if the previous binding is now invalid.
             self.catalog_dirty = true;
             let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
-            let current = live.current_target(b, &source, self.last_grid.as_ref(), binding);
+            let current =
+                live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
+            if binding.stale_target(current.as_ref()) {
+                self.click.reset();
+                self.last_press = None;
+                return Some(BookOrderSent {
+                    placed: false,
+                    quote_refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
+                });
+            }
             let core = target.core;
             let market = &target.market;
             let known = known_uids(b.session.store().core(core)?, market);
@@ -394,6 +453,13 @@ pub(super) fn press_count(
     screen: (f32, f32),
     closed: &mut Option<(f64, (f32, f32))>,
 ) -> Option<usize> {
+    // The axis validates the current order price, but a repaint alone does not
+    // change the clicked cell. Only normalize the private history copy.
+    if let Some(previous) = last
+        && previous.target.band != binding.target.band
+    {
+        std::rc::Rc::make_mut(&mut previous.target).band = binding.target.band;
+    }
     if last.as_ref() != Some(binding) {
         click.reset();
         *last = Some(binding.clone());
@@ -419,8 +485,10 @@ impl Focusable for ExchangeBooksPanel {
 
 impl Panel for ExchangeBooksPanel {
     /// A hidden tab owes one fresh snapshot on return.
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !active {
+            self.menu
+                .update(cx, |menu, cx| menu.close(false, window, cx));
             self.stop_tracking(cx);
         }
         if self.gate.set_active(active) {
@@ -436,9 +504,9 @@ impl Panel for ExchangeBooksPanel {
         Self::NAME
     }
 
-    /// Use the same localized label on the tab and detached window.
-    fn tab_name(&self, _: &App) -> Option<SharedString> {
-        panel_meta::tab_label(self.panel_name())
+    /// Leave room for dock controls before the tab viewport clips the label.
+    fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        Some(header::tab_name(self.width, cx))
     }
 
     /// Closing a books panel frees both subscriptions.
@@ -461,7 +529,17 @@ impl Panel for ExchangeBooksPanel {
         Self::saved_state(&self.group, *self.kind.read(cx))
     }
 
-    /// The shared detach control uses this handle to remove its source tab.
+    /// Use the dock's compact native detach button and its existing guarded shell route.
+    fn detachable(&self, _: &App) -> bool {
+        true
+    }
+
+    /// Keep close and detach available when the dock cannot also fit zoom.
+    fn zoomable(&self, cx: &App) -> bool {
+        header::zoom_fits(self.width, cx)
+    }
+
+    /// The toolbar owner must repaint when its measured content changes.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
@@ -472,7 +550,9 @@ impl Panel for ExchangeBooksPanel {
     }
 
     /// Parking and closing both release the sibling plot's reserved header space.
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu
+            .update(cx, |menu, cx| menu.close(false, window, cx));
         self.stop_tracking(cx);
         self.dock = None;
     }
@@ -483,18 +563,13 @@ impl Panel for ExchangeBooksPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
-        let mut items = Vec::new();
-        if self.width >= view::TOOLBAR_W {
-            items.push(self.switch(cx).into_any_element());
-        }
-        items.push(crate::panels::detach_button(
-            self.panel_name(),
-            self.group.clone(),
-            self.backend.clone(),
-            self.dock.clone(),
+        let plan = Header::measure(&self.model, self.width, false, cx);
+        Some(plan.toolbar(
+            &self.model.pair,
+            header::switch(&self.kind, self.effective_kind(cx)),
+            self.menu.clone(),
             cx,
-        ));
-        Some(items)
+        ))
     }
 }
 
@@ -510,13 +585,20 @@ impl Render for ExchangeBooksPanel {
             .size_full()
             .min_h_0()
             .overflow_hidden();
-        if self.dock.is_none() || self.width < view::TOOLBAR_W {
-            root = root.child(self.switch(cx));
+        let detached = self.dock.is_none();
+        if detached {
+            let header = Header::measure(&self.model, self.width, true, cx);
+            root = root.child(header.line(
+                &self.model.pair,
+                header::switch(&self.kind, self.effective_kind(cx)),
+                self.menu.clone(),
+                cx,
+            ));
         }
         let width = self.width;
         let content = view::books(
             &self.model,
-            &self.scroll,
+            (&self.scroll, width, detached),
             move |binding, event, window, cx| {
                 let _ = panel.update(cx, |this, cx| this.press(binding, event, window, cx));
             },
@@ -524,8 +606,19 @@ impl Render for ExchangeBooksPanel {
                 let _ = picker.update(cx, |this, cx| this.open_picker(selected, event, window, cx));
             },
             cx.listener(|this, _, window, cx| {
+                if this.model.state.offers_chooser() {
+                    this.menu
+                        .update(cx, |menu, cx| menu.open(false, window, cx));
+                    return;
+                }
+                if this.model.state != super::columns::PanelState::OneCore {
+                    return;
+                }
+                let Some(backend) = this.backend.upgrade() else {
+                    return;
+                };
                 crate::connect_wizard::open(
-                    this.backend.clone(),
+                    backend,
                     Some(window.window_handle()),
                     window.display(cx).map(|display| display.id()),
                     cx,
@@ -544,13 +637,8 @@ impl Render for ExchangeBooksPanel {
                         if width != next {
                             window.on_next_frame(move |_, cx| {
                                 let _ = measure.update(cx, |this, cx| {
-                                    if (this.width >= view::TOOLBAR_W) != (next >= view::TOOLBAR_W)
-                                        && let Some(dock) =
-                                            this.dock.as_ref().and_then(|d| d.upgrade())
-                                    {
-                                        dock.update(cx, |_, cx| cx.notify());
-                                    }
                                     this.width = next;
+                                    this.refresh_toolbar(cx);
                                     cx.notify();
                                 });
                             });

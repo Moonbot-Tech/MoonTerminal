@@ -75,7 +75,7 @@ pub(in crate::analytics) struct ProfitChartModel {
     pub(in crate::analytics) marker: Option<(String, String)>,
     /// Hint shown when "selected" is on with nothing picked.
     pub(in crate::analytics) hint: Option<String>,
-    /// The cores drawn, in legend order.
+    /// The cores drawn, in plot and popup order.
     pub(in crate::analytics) shown: Vec<ShownCore>,
     /// Total cumulative curve.
     pub(in crate::analytics) total: Rc<[f32]>,
@@ -304,6 +304,7 @@ pub(in crate::analytics) struct ChartActs {
 ///
 /// Args:
 ///     m: Card model.
+///     width: Outer card width in layout pixels.
 ///     hover: Bucket under the crosshair, if any.
 ///     acts: Callbacks into the view.
 ///     p: Active palette.
@@ -313,17 +314,20 @@ pub(in crate::analytics) struct ChartActs {
 ///     The card; it schedules nothing.
 pub(in crate::analytics) fn profit_chart_el(
     m: &ProfitChartModel,
+    width: f32,
     hover: Option<usize>,
     acts: &ChartActs,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
+    let pad = design::ui_px(cx, 12.0);
+    let content = width - 2.0 * (f32::from(pad) + 1.0);
     v_flex()
         .debug_selector(|| "sum-chart-card".into())
         .w_full()
         .min_w_0()
         .gap(design::ui_px(cx, 8.0))
-        .px(design::ui_px(cx, 12.0))
+        .px(pad)
         .py(design::ui_px(cx, 10.0))
         .rounded(design::ui_px(cx, 8.0))
         .bg(moon(p.panel))
@@ -334,9 +338,9 @@ pub(in crate::analytics) fn profit_chart_el(
             design::facet_surface(el, moon_ui::MoonFacetKind::Card, cx)
         })
         .child(header_el(m, acts, p, cx))
-        .child(legend_el(m, p, cx))
         .child(plot_el(m, hover, acts, p, cx))
-        // Fills a stretched slot; the plot below takes the extra height.
+        .child(legend_el(m, content, p, cx))
+        // The plot takes the extra height in a stretched slot.
         .flex_1()
         .into_any_element()
 }
@@ -417,88 +421,127 @@ fn header_el(m: &ProfitChartModel, acts: &ChartActs, p: MoonPalette, cx: &App) -
         )
 }
 
-/// Wrapping legend: total, each shown core with its total, the drawdown swatch, and the hint.
-fn legend_el(m: &ProfitChartModel, p: MoonPalette, cx: &App) -> Div {
+/// Name up to three leading lines in one row. Only the legend is ranked and folded:
+/// the plot and its hover popup keep every selected line in snapshot order.
+fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div {
+    const MAX_NAMES: usize = 3;
+    let gap = design::ui_value(cx, 14.0);
+    let inner = design::ui_value(cx, 5.0);
+    let swatch = design::ui_value(cx, 10.0);
+    let measure = |s: &str| design::mono_caption_text_width(cx, s, 400.0).ceil();
     let total = m.cum.last().copied().unwrap_or(0.0);
-    // An entry never grows past the card: its name shrinks to an ellipsis with the full name in a
-    // tooltip, while the swatch and the value keep their whole width. The name carries its
-    // measured width as its basis: a truncating text sized by content inside this nested row is
-    // measured at zero and every name collapses to "…", so it only shrinks when the entry alone
-    // is wider than the card.
-    let item = |i: usize, swatch: Div, text: String, value: Option<(String, u32)>| {
-        let name_w = design::mono_caption_text_width(cx, &text, 400.0).ceil();
-        h_flex()
-            .debug_selector(move || format!("sum-chart-legend-{i}"))
-            .flex_none()
-            .max_w_full()
-            .min_w_0()
-            .items_center()
-            .gap(design::ui_px(cx, 5.0))
-            .child(swatch)
-            .child(
-                div()
-                    .id(("an-sum-legend-name", i))
-                    .debug_selector(move || format!("sum-chart-legend-name-{i}"))
-                    .w(px(name_w))
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .truncate()
-                    .text_color(moon(p.text_soft))
-                    .tooltip(crate::panels::common::text_tooltip_value(text.clone()))
-                    .child(text),
-            )
-            .children(value.map(|(v, tone)| {
-                div()
-                    .debug_selector(move || format!("sum-chart-legend-value-{i}"))
-                    .flex_none()
-                    .text_color(moon(tone))
-                    .child(v)
-            }))
-    };
-    let dot = |c: Hsla| {
+    let total_text = t!("analytics.sum.chart.total", v = fmt_signed(total)).to_string();
+    let drawdown = t!("analytics.sum.chart.drawdown").to_string();
+    let others = t!("analytics.sum.chart.others").to_string();
+    let dot = |color: Hsla| {
         div()
             .flex_none()
-            .w(design::ui_px(cx, 10.0))
+            .w(px(swatch))
             .h(design::ui_px(cx, 3.0))
             .rounded(px(1.5))
-            .bg(c)
+            .bg(color)
     };
+    let fixed_labels = measure(&total_text) + measure(&drawdown) + 2.0 * (swatch + inner) + gap;
     let mut row = h_flex()
         .w_full()
-        .flex_wrap()
-        .gap_x(design::ui_px(cx, 14.0))
-        .gap_y(design::ui_px(cx, 4.0))
+        .flex_none()
+        .items_center()
+        .whitespace_nowrap()
+        .gap(px(gap))
         .font_family(design::mono())
         .text_size(design::t_caption(cx))
-        .child(item(
-            0,
-            dot(moon(sign_color(p, total))),
-            t!("analytics.sum.chart.total", v = fmt_signed(total)).to_string(),
-            None,
-        ));
-    for (k, core) in m.shown.iter().enumerate() {
-        row = row.child(item(
-            k + 1,
-            dot(core.color),
-            core.name.clone(),
-            Some((fmt_signed(core.total), sign_color(p, core.total))),
-        ));
+        .text_color(moon(p.text_soft))
+        .child(
+            h_flex()
+                .debug_selector(|| "sum-chart-legend-0".into())
+                .flex_none()
+                .items_center()
+                .gap(px(inner))
+                .child(dot(moon(sign_color(p, total))))
+                .child(total_text),
+        );
+
+    // Reserve both fixed labels first. When all the remaining names fit there is no
+    // "Others" entry to budget for. A lone oversized leader yields only its name.
+    let mut ranked: Vec<_> = m.shown.iter().collect();
+    ranked.sort_by(|a, b| b.total.total_cmp(&a.total));
+    let mut left = width - fixed_labels;
+    let mut named = 0;
+    for (k, core) in ranked.iter().take(MAX_NAMES).enumerate() {
+        let name = crate::display_text::flatten_lines(&core.name);
+        let value = fmt_signed(core.total);
+        let fixed = gap + swatch + 2.0 * inner + measure(&value);
+        let reserve = if k + 1 < ranked.len() {
+            gap + measure(&others)
+        } else {
+            0.0
+        };
+        let available = (left - fixed - reserve).floor();
+        let name_w = measure(&name);
+        if available < name_w && (k > 0 || available < measure("…")) {
+            break;
+        }
+        let i = k + 1;
+        let ix = core.ix;
+        row = row.child(
+            h_flex()
+                .debug_selector(move || format!("sum-chart-legend-{i}"))
+                .min_w_0()
+                .items_center()
+                .gap(px(inner))
+                .child(dot(core.color).debug_selector(move || format!("sum-chart-core-{ix}")))
+                .child(
+                    div()
+                        .id(("an-sum-legend-name", i))
+                        .debug_selector(move || format!("sum-chart-legend-name-{i}"))
+                        .w(px(name_w.min(available)))
+                        .min_w_0()
+                        .truncate()
+                        .tooltip(crate::panels::common::text_tooltip_value(name.clone()))
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("sum-chart-legend-value-{i}"))
+                        .flex_none()
+                        .text_color(moon(sign_color(p, core.total)))
+                        .child(value),
+                ),
+        );
+        left -= fixed + name_w;
+        named = i;
     }
-    row = row.child(item(
-        m.shown.len() + 1,
-        div()
+    if named < ranked.len() {
+        row = row.child(
+            div()
+                .debug_selector(|| "sum-chart-others".into())
+                .flex_none()
+                .child(others),
+        );
+    }
+    row.child(
+        h_flex()
+            .debug_selector(|| "sum-chart-drawdown".into())
             .flex_none()
-            .w(design::ui_px(cx, 10.0))
-            .h(design::ui_px(cx, 8.0))
-            .bg(moon_alpha(p.orange, 0.3)),
-        t!("analytics.sum.chart.drawdown").to_string(),
-        None,
-    ));
-    row.children(m.hint.clone().map(|hint| {
+            .items_center()
+            .gap(px(inner))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(swatch))
+                    .h(design::ui_px(cx, 8.0))
+                    .bg(moon_alpha(p.orange, 0.3)),
+            )
+            .child(drawdown),
+    )
+    .children(m.hint.clone().map(|hint| {
         div()
-            .flex_none()
+            .id("an-sum-pick-hint")
+            .min_w_0()
+            .truncate()
             .font_family(design::ui_font())
             .text_color(moon(p.text_muted))
+            .tooltip(crate::panels::common::text_tooltip(hint.clone()))
             .child(hint)
     }))
 }

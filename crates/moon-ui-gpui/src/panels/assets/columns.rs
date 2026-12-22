@@ -164,7 +164,8 @@ impl AssetCol {
     fn width(self) -> f32 {
         match self {
             AssetCol::Core => 90.0,
-            AssetCol::Coin => 80.0,
+            // Leave room for an icon, ticker, SELL mark and open-order count before Core grows.
+            AssetCol::Coin => 180.0,
             AssetCol::Qty => 130.0,
             AssetCol::Free => 110.0,
             AssetCol::Value => 110.0,

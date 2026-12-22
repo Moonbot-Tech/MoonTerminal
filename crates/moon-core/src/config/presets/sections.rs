@@ -88,6 +88,11 @@ pub(super) fn valid_identifier(name: &str) -> bool {
 /// Both docks share the same size units and differ only in mode.
 fn validate_dock(codec: &dyn SectionCodec, value: &Value, mode: PresetMode) -> Result<(), String> {
     let topology: PresetTopology = decode(codec, value, mode)?;
+    if topology.rail_width.is_some_and(|width| {
+        mode != PresetMode::Auto || crate::config::clamp_auto_workspace_rail_width(width) != width
+    }) {
+        return Err("invalid Auto rail width".into());
+    }
     if !topology.valid_fractions() || !topology.panel_names().iter().all(|n| valid_identifier(n)) {
         return Err("invalid dock sizes, duplicate panel or active tab".into());
     }

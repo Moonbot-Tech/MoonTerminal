@@ -63,30 +63,35 @@ fn every_step_key_is_in_every_language() {
     }
 }
 
-/// The hold would expose the hidden mode selector, so skip before publishing a reveal.
+/// Skip hidden coin search before a reveal can expose it. Even a legacy hide setting
+/// must leave the workspace selector reachable on the way back.
 #[test]
 fn preset_skips_hidden_controls_in_both_directions() {
     use crate::chrome::lite::LiteControl;
-    let mode = STEPS
+    let mode = LiteControl::WorkspaceMode;
+    let search = LiteControl::ChartCoinSearch;
+    let step = STEPS
         .iter()
-        .position(|s| s.target == super::TourTarget::Lite(LiteControl::WorkspaceMode))
-        .expect("workspace");
+        .position(|s| s.target == super::TourTarget::Lite(search))
+        .expect("coin search");
     let mut cfg = moon_core::config::LiteCfg {
         on: true,
         ..Default::default()
     };
+    cfg.set_shown(mode.key(), mode.lite_default(), false);
+    cfg.set_shown(search.key(), search.lite_default(), false);
     assert_eq!(
-        super::visible_step(&STEPS, mode, Dir::Back, Some(&cfg)),
-        Some((0, Dir::Back))
+        super::visible_step(&STEPS, step, Dir::Back, Some(&cfg)),
+        Some((step - 1, Dir::Back))
     );
-    assert!(
-        super::visible_step(&STEPS, mode, Dir::Forward, Some(&cfg))
-            .is_some_and(|(next, _)| next > mode)
-    );
-    cfg.set_shown(LiteControl::WorkspaceMode.key(), false, true);
     assert_eq!(
-        super::visible_step(&STEPS, mode, Dir::Forward, Some(&cfg)),
-        Some((mode, Dir::Forward))
+        super::visible_step(&STEPS, step, Dir::Forward, Some(&cfg)),
+        Some((step + 1, Dir::Forward))
+    );
+    cfg.set_shown(search.key(), search.lite_default(), true);
+    assert_eq!(
+        super::visible_step(&STEPS, step, Dir::Forward, Some(&cfg)),
+        Some((step, Dir::Forward))
     );
 }
 

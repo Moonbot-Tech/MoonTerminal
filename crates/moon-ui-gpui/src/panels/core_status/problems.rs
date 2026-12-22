@@ -172,51 +172,6 @@ fn columns() -> Vec<MoonDataTableColumn> {
     ]
 }
 
-/// The kinds among `rows` belonging to `core`, which is what "looked at" records.
-///
-/// Identity rather than a timestamp: a kind is either seen or it is not, so nothing here can be
-/// poisoned by a clock. See `TabBadgeSettings::seen_kinds` for what the timestamp version got
-/// wrong.
-///
-/// Taken from the ROWS the surface is about to draw, never from the store: the merged list is
-/// capped, and marking a finding read that the cap dropped is exactly the lie this whole surface
-/// exists to avoid.
-///
-/// Args:
-///     rows: The findings actually being rendered, in display order.
-///     core: The core to collect for.
-///
-/// Returns:
-///     That core's kinds, with duplicates left in — the store sorts and dedups.
-pub(super) fn drawn_kinds(rows: &[ProblemRow], core: CoreId) -> Vec<u8> {
-    rows.iter()
-        .filter(|row| row.core == core)
-        .map(|row| row.problem.kind)
-        .collect()
-}
-
-/// A cheap signature of the rows on screen, for the read-mark's early-out.
-///
-/// Order-sensitive and allocation-free, over the pairs that decide what gets marked. It must move
-/// whenever the drawn set does — a finding arriving, one leaving, a core dropping out of scope —
-/// because marking also prunes, and a missed prune is a returning finding that never speaks again.
-///
-/// Args:
-///     rows: The findings being rendered, in display order.
-///
-/// Returns:
-///     A hash of every `(core, kind)` pair, in order.
-pub(super) fn mark_signature(rows: &[ProblemRow]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    rows.len().hash(&mut hasher);
-    for row in rows {
-        row.core.hash(&mut hasher);
-        row.problem.kind.hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
 /// How many findings the list shows in total, across every core in scope.
 ///
 /// The wire count is a `u16`, so one core can state 65535 rows and every one of them is four heap

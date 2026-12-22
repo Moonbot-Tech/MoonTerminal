@@ -193,9 +193,18 @@ impl Backend {
     /// Returns:
     ///     `true` when Classic persistence accepted the state; Auto callers are ignored so their
     ///     shared topology and temporary panel instances cannot overwrite `docks.json`.
-    pub(crate) fn store_classic_dock_state(&mut self, group: String, state: DockAreaState) -> bool {
+    pub(crate) fn store_classic_dock_state(
+        &mut self,
+        group: String,
+        mut state: DockAreaState,
+    ) -> bool {
         if self.workspace_mode(&group) == WorkspaceMode::AutoTrading {
             return false;
+        }
+        // Orders and Alerts persist their payload without emitting a layout event.
+        // Restore the preferred bases before either hashing or saving any live dump.
+        if let Some(fit) = self.manual_fits.get(&group) {
+            fit.restore(&mut state);
         }
         if self.presets_writable
             && let Some(entry) = self.presets.groups.get_mut(&group)
@@ -537,6 +546,7 @@ impl Backend {
             .find(|(_, handle)| handle.window_id() == closed_id)
             .map(|(group, _)| group.clone())?;
         self.group_windows.remove(&group)?;
+        self.manual_fits.remove(&group);
         self.preset_charts.remove(&group);
         self.opening_group_windows.remove(&group);
         super::header_coins::remove_group_suggestions(&mut self.coin_suggest, &group);

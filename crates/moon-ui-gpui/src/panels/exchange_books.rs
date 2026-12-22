@@ -22,8 +22,13 @@ mod alignment;
 mod columns;
 mod depth;
 mod grid;
+mod header;
 mod lifecycle;
+mod menu;
 mod panel;
+mod picker;
+mod strip;
+mod venues;
 mod view;
 
 #[cfg(test)]
@@ -93,15 +98,17 @@ fn observe_eligibility(previous: &mut u64, current: u64, dirty: &mut bool) {
 
 /// One group-local reader. Closing or detaching it ends this instance's feedback and leases.
 pub struct ExchangeBooksPanel {
-    backend: Entity<Backend>,
+    backend: WeakEntity<Backend>,
     group: String,
     gate: RenderGate,
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
     scroll: ScrollHandle,
-    kind: Entity<BookKind>,
+    menu: Entity<menu::Menu>,
+    kind: Entity<Option<BookKind>>,
     width: f32,
     band: Option<alignment::Band>,
+    release_inset: Option<alignment::ReleaseInset>,
     tracking: bool,
     ledger: Ledger,
     catalog: Catalog,
@@ -117,6 +124,9 @@ pub struct ExchangeBooksPanel {
 }
 
 impl ExchangeBooksPanel {
+    /// The tab, overflow, chooser, detach and close need more room than a single venue.
+    pub(crate) const MIN_WIDTH: f32 = 254.;
+
     /// Start a reader shared by docked and detached hosts. The weak timer also runs off screen.
     pub(crate) fn new(
         backend: Entity<Backend>,
@@ -137,29 +147,25 @@ impl ExchangeBooksPanel {
         });
         cx.observe(&kind, |this, _, cx| this.style_changed(cx))
             .detach();
-        let mut panel = Self {
-            backend: backend.clone(),
-            group,
-            gate: RenderGate::default(),
-            focus: cx.focus_handle(),
-            dock: None,
-            scroll: ScrollHandle::new(),
-            kind,
-            width: 0.,
-            band: None,
-            tracking: false,
-            ledger: Ledger::default(),
-            catalog: Catalog::default(),
-            picks: HashMap::new(),
-            status: HashMap::new(),
-            click: ClickSeries::default(),
-            last_press: None,
-            last_grid: None,
-            model: BooksViewModel::default(),
-            started: Instant::now(),
-            catalog_dirty: true,
-            market_dirty: true,
-        };
+        let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
+        cx.subscribe(&panel.menu, |this, _, edit: &venues::Edit, cx| {
+            let _ = this.backend.update(cx, |b, _| {
+                let prefs = b
+                    .layout
+                    .book_venues
+                    .get_or_insert_with(|| this.model.chooser.prefs.clone());
+                venues::edit(prefs, edit.clone(), &this.model.venues);
+                b.layout_dirty = true;
+            });
+            this.catalog_dirty = true;
+            this.poll(cx);
+            this.menu.update(cx, |menu, cx| {
+                menu.reveal();
+                cx.notify();
+            });
+            cx.notify();
+        })
+        .detach();
         let fingerprint = |b: &Backend, group: &str| {
             let source = b.session.market_source();
             eligibility_fingerprint(
@@ -199,11 +205,6 @@ impl ExchangeBooksPanel {
         let data = backend.read(cx).market_data_revision();
         cx.observe(&data, |this, _, _| this.market_dirty = true)
             .detach();
-        cx.on_release(|this, cx| {
-            this.backend
-                .update(cx, |b, _| this.ledger.sync(b, Default::default()));
-        })
-        .detach();
         // The feed may go quiet after an enqueue or before a subscription installs its view.
         // Sample at the RenderGate floor so both cases make progress without a render callback.
         let executor = cx.background_executor().clone();
@@ -218,5 +219,46 @@ impl ExchangeBooksPanel {
         .detach();
         panel.poll(cx);
         panel
+    }
+
+    /// The reader owns its chart reservation even if the dock drops it without on_removed.
+    fn reader(
+        backend: WeakEntity<Backend>,
+        group: String,
+        kind: Entity<Option<BookKind>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.on_release(|this, cx| {
+            this.stop_tracking(cx);
+            let _ = this
+                .backend
+                .update(cx, |b, _| this.ledger.sync(b, Default::default()));
+        })
+        .detach();
+        Self {
+            backend,
+            group,
+            gate: RenderGate::default(),
+            focus: cx.focus_handle(),
+            dock: None,
+            scroll: ScrollHandle::new(),
+            menu: cx.new(|cx| menu::Menu::new(cx)),
+            kind,
+            width: 0.,
+            band: None,
+            release_inset: None,
+            tracking: false,
+            ledger: Ledger::default(),
+            catalog: Catalog::default(),
+            picks: HashMap::new(),
+            status: HashMap::new(),
+            click: ClickSeries::default(),
+            last_press: None,
+            last_grid: None,
+            model: BooksViewModel::default(),
+            started: Instant::now(),
+            catalog_dirty: true,
+            market_dirty: true,
+        }
     }
 }

@@ -11,13 +11,14 @@ import { clear, el } from "../../core/dom.js";
 import { finiteNumber, shortNumber, signClass, signedPct } from "../../core/format.js";
 import { haptic, hapticImpact, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
-import { tradePanelBox } from "../../trade/bar.js";
-import { chartMarket, chartUnavailable, chartViewOnly } from "../../trade/market.js";
+import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName } from "../../trade/market.js";
 import { marketChecking, priceText, sendChartWrite, sendPanic, tradeBusy, tradeReady } from "../../trade/order.js";
+import { syncInlineFeedback } from "../../ui/cmd-line.js";
 import { activeTab, chartLayers, chartSizeSel, chartSizes, chartStop, chartView } from "../../trade/prefs.js";
 import { orderTake } from "../../trade/presets.js";
 import { button, chartIcon } from "../../ui/button.js";
-import { setToastBox, tradeSay } from "../../ui/toast.js";
+import { setToastBox, setToastBusy, tradeSay } from "../../ui/toast.js";
+import { closeChartDrawer } from "./drawer.js";
 
 // Cancel Buy and Panic Sell fire only after this hold.
 const DANGER_HOLD_MS = 600;
@@ -71,10 +72,9 @@ export function onTradeTap(price, side, exact) {
     });
 }
 
-/** A dragged own line released at `price`: one move of that order's buy, take or stop. */
-export function onLineMove(level, price) {
+/** Move the buy, take or stop with the decimal the drag tag actually displayed. */
+export function onLineMove(level, text) {
     var core = Number(level.core);
-    var text = priceText(price);
     if (!level.uid || !Number.isSafeInteger(core) || !(Number(text) > 0)) return;
     if (!tradeReady()) {
         // The drag started while a move could be sent; something got in its way meanwhile.
@@ -85,7 +85,7 @@ export function onLineMove(level, price) {
     var t = activeTab();
     if (!t) return;
     // `market` keys the lock to that core's own market; it is not sent.
-    sendChartWrite("/api/chart/move", { core: core, uid: level.uid, line: level.kind, price: text, market: t.m });
+    sendChartWrite("/api/chart/move", { core: core, uid: level.uid, line: level.kind, price: text, market: t.m }, level.coreName);
 }
 
 /**
@@ -100,7 +100,8 @@ export function paintChartCore() {
     var core = d && d.chart_core && typeof d.chart_core === "object" ? d.chart_core : null;
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     // Never the bare id: until a read names the core the chip stays hidden.
-    var name = core && core.name ? core.name : m && m.core && !/^\d+$/.test(m.core) ? m.core : "";
+    var id = activeTab()?.c;
+    var name = displayCoreName(core && core.name, id) || displayCoreName(m && m.core, id);
     var bal = core && core.balance && typeof core.balance === "object" ? core.balance : null;
     var free = bal && bal.free_text ? bal.free_text : "";
     var total = bal && bal.total_text ? bal.total_text : "";
@@ -111,8 +112,6 @@ export function paintChartCore() {
     clear(box);
     box.hidden = !name;
     box.classList.toggle("stale", stale);
-    // Reserve the numeric pair first. Only the name can be shortened.
-    box.classList.toggle("wide", !chartViewOnly() && free.length + total.length > 12);
     box.appendChild(el("span", "chart-core-name", name));
     if (chartViewOnly()) {
         box.title = name;
@@ -128,8 +127,8 @@ export function paintChartCore() {
  * fill at once (a buy at or over the best ask, a short at or under the best bid; the last
  * price without a book), else how far above or below the market it stands.
  */
-export function previewLabel(price, side) {
-    var shown = priceText(price);
+export function previewLabel(price, side, exact) {
+    var shown = exact || priceText(price);
     var book = viewChart && viewChart.book && !viewChart.book.stale ? viewChart.book : null;
     var last = viewChart && finiteNumber(viewChart.mark) && viewChart.mark > 0 ? viewChart.mark : null;
     if (side !== "take") {
@@ -200,6 +199,8 @@ export function paintPosition() {
 }
 
 let chartNotesList = null;
+// A transient toast can hide or uncover the chart notice independently of navigation.
+const notesSize = typeof ResizeObserver === "function" ? new ResizeObserver(syncInlineFeedback) : null;
 let chartPositionBox = null;
 let chartMinBox = null;
 let sending = null;
@@ -213,16 +214,19 @@ export function paintTradeBusy() {
     // it: it cannot place a second order.
     var panicOff = tradeBusy || chartViewOnly() || !(chartMarket && typeof chartMarket === "object");
     Object.keys(tradeButtons).forEach(function (k) {
-        if (tradeButtons[k]) tradeButtons[k].disabled = k === "panic" ? panicOff : off;
+        if (!tradeButtons[k]) return;
+        tradeButtons[k].disabled = k === "panic" ? panicOff : off;
+        tradeButtons[k].setAttribute("aria-disabled", String(tradeButtons[k].disabled));
     });
     if (off && tradeArm && !tradeBusy) {
         tradeArm = null;
         tradeArmSticky = false;
         paintArm();
     }
-    if (tradePanelBox) tradePanelBox.classList.toggle("busy", tradeBusy);
+    if (tradeBusy) closeChartDrawer();
     if (sending) sending.hidden = !tradeBusy;
-    if (tradeBusy && tradeStage) tradeStage.querySelector(".trade-toast").hidden = true;
+    setToastBusy(tradeBusy);
+    syncInlineFeedback();
 }
 
 /** Clear gestures without painting when a new market mounts its own buttons. */
@@ -243,6 +247,7 @@ export function disarmTrade() {
 
 /** Light the armed side button and tell assistive tech which one is armed. */
 function paintArm() {
+    if (tradeArm) closeChartDrawer();
     Object.keys(tradeButtons).forEach(function (k) {
         if (!tradeButtons[k]) return;
         tradeButtons[k].classList.toggle("armed", tradeArm === k);
@@ -259,11 +264,12 @@ function paintArm() {
 export function paintSideButtons() {
     if (!tradeButtons.long) return;
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
-    var fut = !!(m && m.futures);
+    var tab = activeTab();
+    var fut = m ? m.futures : !!(tab && tab.f);
     var watch = chartViewOnly();
     var held = !!(m && m.position && m.position.qty);
     tradeButtons.long.hidden = watch || !fut;
-    tradeButtons.short.hidden = watch || !(fut && m.short_allowed !== false);
+    tradeButtons.short.hidden = watch || !(fut && (!m || m.short_allowed !== false));
     tradeButtons.buy.hidden = watch || fut;
     tradeButtons.take.hidden = watch;
     tradeButtons.join.hidden = watch || !held || !chartLayers.joinSplit;
@@ -430,7 +436,10 @@ export function mountTradeStage(view) {
     chartCoreBox = el("span", "chart-core");
     chartCoreBox.hidden = true;
     var hero = view.root.querySelector(".coin-hero");
-    hero.appendChild(chartCoreBox);
+    // The browser wraps the account as a unit using the actual price, badge and balance widths.
+    var quote = el("div", "chart-quote");
+    hero.prepend(quote);
+    quote.append(hero.querySelector(".coin-price"), hero.querySelector(".live-tag"), chartCoreBox);
     // The session remains pinned when the position and its actions move into the scroll area.
     var status = el("div", "chart-status");
     status.appendChild(hero.querySelector(".trade-session"));
@@ -442,13 +451,15 @@ export function mountTradeStage(view) {
     tradeStage.append(view.root.querySelector(".coin-watch-note"), view.root.querySelector(".chart-provenance"));
     var notes = tradeStage.appendChild(el("div", "chart-notes"));
     chartNotesList = notes.appendChild(el("div", "chart-notes-list"));
+    notesSize?.disconnect();
+    notesSize?.observe(chartNotesList);
     sending = notes.appendChild(el("div", "trade-note trade-sending", tr("mini_trade_sending")));
     sending.setAttribute("role", "status");
     var toast = notes.appendChild(el("div", "trade-toast"));
-    setToastBox(toast);
     toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
     toast.hidden = true;
+    setToastBox(toast);
     paintChartNotes();
     paintSideButtons();
     paintTradeBusy();

@@ -36,10 +36,12 @@ pub(super) fn zone_bounds(
     // button sits in the pane's top-right corner and is drawn over whatever is beneath it, so a
     // right-aligned caption on this band hides under it — `ZONE_PAD` is six pixels and the button
     // takes twenty-six. `corner.right_x` is the same inset the control strip already keeps
-    // (`caption_geom`), and taking the SMALLER of the two changes nothing while a book is drawn:
-    // the plot ends well before the strip does. It matters exactly where the book is off and the
-    // plot runs to the pane's edge — the trade-detail window, which draws no book at all.
+    // (`caption_geom`). With a book, the strip can start at the plot edge. Leave enough
+    // room for the backing plates of both the scale badge and the strip's first caption.
     let right = match zone {
+        LabelZone::ChartTop if geom.orderbook_enabled => {
+            (geom.plot_right - ZONE_PAD).min(corner.zone_left - CAPTION_GAP)
+        }
         LabelZone::ChartTop => (geom.plot_right - ZONE_PAD).min(corner.right_x),
         _ => geom.plot_right - ZONE_PAD,
     };

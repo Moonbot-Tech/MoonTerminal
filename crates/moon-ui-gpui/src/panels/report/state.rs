@@ -386,6 +386,65 @@ fn metadata_apply_plan(
 }
 
 impl ReportPanel {
+    /// Apply or undo the built-in's report default outside the layout fingerprint.
+    pub(crate) fn apply_preset_filters(
+        layout: &mut moon_core::config::WindowLayout,
+        previous: &moon_core::config::presets::PresetState,
+        next: &mut moon_core::config::presets::PresetState,
+        undo_open: Option<bool>,
+    ) -> bool {
+        let switched = previous.active_auto != next.active_auto;
+        let first = previous.pending_auto_apply && !next.pending_auto_apply;
+        let reset = previous.reset_generation != next.reset_generation
+            && next
+                .undo
+                .as_ref()
+                .is_some_and(|undo| undo.preset == next.active_auto);
+        if next.active_auto.0 == moon_core::config::presets::BUILTIN_FULL_AUTO
+            && (switched || first || reset || undo_open.is_some())
+        {
+            let filters = layout
+                .report_filters
+                .entry(AUTOPILOT_FILTERS.into())
+                .or_default();
+            if reset && let Some(undo) = next.undo.as_mut() {
+                undo.autopilot_show_open = Some(filters.show_open.unwrap_or(true));
+            }
+            filters.show_open = Some(undo_open.unwrap_or(true));
+            return true;
+        }
+        false
+    }
+
+    /// A retained dock can change modes or receive a reset without reconstructing the panel.
+    fn sync_open_positions(&mut self, cx: &Context<Self>) -> bool {
+        if self.scoped || self.detached {
+            return false;
+        }
+        let b = self.backend.read(cx);
+        let autopilot = b.workspace_mode(&self.group)
+            == moon_core::config::WorkspaceMode::AutoTrading
+            && b.presets.active_auto.0 == moon_core::config::presets::BUILTIN_FULL_AUTO;
+        if !self.autopilot && !autopilot {
+            return false;
+        }
+        self.autopilot = autopilot;
+        let dock;
+        let key = if autopilot {
+            AUTOPILOT_FILTERS
+        } else {
+            dock = filters_ctx_id(self.detached);
+            &dock
+        };
+        let open = b
+            .layout
+            .report_filters
+            .get(key)
+            .and_then(|prefs| prefs.show_open)
+            .unwrap_or(true);
+        std::mem::replace(&mut self.show_open, open) != open
+    }
+
     /// Resolve a missing preference or an unsupported import exactly like the dock.
     pub(crate) fn preset_visible_columns(keys: &[String]) -> Vec<String> {
         let local: Vec<_> = keys
@@ -881,6 +940,12 @@ impl ReportPanel {
         // The dedicated report-revision channel avoids repainting every shell on each commit.
         let report_revision = backend.read(cx).report_revision.clone();
         cx.observe(&report_revision, |this, _revision, cx| {
+            // A concurrent mode flip owns the scope reset and its query below.
+            if this.sync_open_positions(cx)
+                && this.report_scope(this.backend.read(cx)) == this.last_workspace_scope
+            {
+                this.request_requery(cx);
+            }
             // A core refused a hide/restore of rows picked under a report database it no longer
             // has: those rows may now name other deals, so they leave the selection here and the
             // report is read again — the user is not asked to do either by hand.
@@ -996,6 +1061,7 @@ impl ReportPanel {
             if this.standalone {
                 return;
             }
+            let lifecycle_changed = this.sync_open_positions(cx);
             // Leaving Auto takes the From/To fields off a docked tab while the panel lives on. A
             // typed day must not keep filtering the table from fields nobody can see or clear, so
             // it is dropped here; the fields themselves are emptied on the next render, which
@@ -1007,7 +1073,7 @@ impl ReportPanel {
             let scope = this.report_scope(this.backend.read(cx));
             // Dropped bounds change the row set exactly like a new scope does, so they take the
             // same clear-and-requery path below.
-            if scope == this.last_workspace_scope && !dates_cleared {
+            if scope == this.last_workspace_scope && !dates_cleared && !lifecycle_changed {
                 return;
             }
             let period_bucket =
@@ -1139,6 +1205,7 @@ impl ReportPanel {
             // value dormant: one default everywhere beats a field whose seed depends on a host
             // class it does not describe.
             show_open: true,
+            autopilot: false,
             // Close date, what the period has always filtered on; dormant in a scoped panel for
             // the same reason as `show_open` above.
             period_basis: db::PeriodBasis::CloseDate,
@@ -1183,6 +1250,7 @@ impl ReportPanel {
         // The panel is built docked here; a window re-reads under its own context in
         // `mark_table_detached`.
         this.restore_persisted_filters(cx);
+        this.sync_open_positions(cx);
         this.last_workspace_scope = this.report_scope(this.backend.read(cx));
         this.load_initial_metadata(expected_revisions, allow_app_visible, cx);
         this
@@ -1565,6 +1633,7 @@ impl ReportPanel {
     /// applying a different stored set requests fresh rows.
     pub(crate) fn mark_table_detached(&mut self, cx: &mut Context<Self>) {
         self.detached = true;
+        self.autopilot = false;
         self.widths_id = crate::persistence::table_persist::ctx_id("report-table-v2", true);
         let mut saved =
             crate::persistence::table_persist::saved(self.backend.read(cx), &self.widths_id);

@@ -1,5 +1,6 @@
 //! Workspace preset transitions and the boundary between restore and user gestures.
 
+mod fit;
 mod migration;
 pub(crate) mod sections;
 pub(super) mod topology;
@@ -15,6 +16,7 @@ use moon_core::config::presets::{
     CODECS, Preset, PresetId, PresetMode, PresetState, Sections, codec,
 };
 
+pub(crate) use fit::DockFit;
 pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_policies};
 pub(crate) use topology::{auto_fingerprint, fingerprint};
@@ -104,28 +106,44 @@ impl PresetCx<'_, '_> {
         [size.width.into(), size.height.into()]
     }
 
-    /// Only exclude panels with live detached owners in this group.
+    /// Use the same ownership projection for capture, installation and the picker.
     fn detached(&self) -> Vec<String> {
-        self.shell
-            .backend
-            .read(self.app)
-            .detached_panel_windows
-            .keys()
-            .filter(|(owner, _)| owner == &self.group)
-            .map(|(_, name)| name.clone())
-            .collect()
+        self.shell.preset_detached(self.app)
     }
 
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
-    fn capture_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
-        let dump = self.shell.dock.read(self.app).dump(self.app);
-        serde_json::to_value(topology::snapshot(
-            &dump,
+    fn capture_live_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
+        let backend = self.shell.backend.read(self.app);
+        let fit = match mode {
+            PresetMode::Manual => backend.manual_fits.get(&self.group),
+            PresetMode::Auto => Some(&self.shell.auto_fit),
+        };
+        Self::capture_dock(
+            self.shell.dock.read(self.app).dump(self.app),
+            fit,
             self.extent(),
-            &self.shell.backend.read(self.app).presets,
+            &backend.presets,
             &self.group,
             mode,
             &self.detached(),
+        )
+    }
+
+    /// Restore the preferred bases before converting the live dump to portable sizes.
+    pub(in crate::shell) fn capture_dock(
+        mut dump: moon_ui::DockAreaState,
+        fit: Option<&DockFit>,
+        extent: topology::Extent,
+        state: &PresetState,
+        group: &str,
+        mode: PresetMode,
+        detached: &[String],
+    ) -> Option<serde_json::Value> {
+        if let Some(fit) = fit {
+            fit.restore(&mut dump);
+        }
+        serde_json::to_value(topology::snapshot(
+            &dump, extent, state, group, mode, detached, fit,
         ))
         .ok()
     }
@@ -153,6 +171,48 @@ impl PresetCx<'_, '_> {
                 self.skipped.extend(report.skipped);
             }
         }
+    }
+
+    /// Only explicit topology edits may unlock an unreadable Auto file.
+    /// A recovered shared selection also updates each Auto group's local sections.
+    fn restore_selection(
+        &mut self,
+        state: &mut PresetState,
+        mode: PresetMode,
+        with_dock: bool,
+        pending_auto: bool,
+    ) {
+        let backend = self.shell.backend.read(self.app);
+        let id = state.active(&self.group, mode);
+        let others = if pending_auto {
+            other_auto_groups(state, &self.group, |g| backend.workspace_mode(g))
+        } else {
+            Vec::new()
+        };
+        let sections = restored_sections(
+            state,
+            &self.group,
+            mode,
+            with_dock,
+            backend.auto_dock_automatic_persistence_allowed,
+        );
+        self.apply(mode, &id, &sections, true);
+        self.apply_auto_groups(state, &id, others);
+    }
+
+    /// Auto dock events carry geometry and tab focus only. Restore local controls separately.
+    fn apply_auto_groups(&mut self, state: &mut PresetState, id: &PresetId, others: Vec<String>) {
+        let mode = PresetMode::Auto;
+        let group = self.group.clone();
+        for other in others {
+            self.group.clone_from(&other);
+            let destination = state.resolved(&other, id, |id| factory(mode, id));
+            state.group_mut(&other).pending_auto_add =
+                sections::chart_tabs::strip(&self.shell.backend, &other, self.app).is_none()
+                    && sections::chart_tabs::requests_add(&destination);
+            self.apply(mode, id, &destination, false);
+        }
+        self.group = group;
     }
 
     /// Refresh only shared fields. Other windows keep their local order and controls.
@@ -188,17 +248,22 @@ impl PresetCx<'_, '_> {
     }
 
     /// Publish the final Classic dump and selection together, ahead of queued dock events.
-    fn publish(&mut self, mut state: PresetState) {
+    fn publish(&mut self, state: PresetState) {
+        self.publish_with_filters(state, None);
+    }
+
+    /// Only a validated undo can restore a report preference alongside the layout.
+    fn publish_with_filters(&mut self, mut state: PresetState, undo_open: Option<bool>) {
         let dock = self
             .manual_applied
             .then(|| self.shell.dock.read(self.app).dump(self.app));
         self.shell.backend.update(self.app, |b, app| {
             if let Some(dock) = dock {
-                let entry = state.group_mut(&self.shell.group);
-                entry.applied_manual = Some(fingerprint(&dock));
-                entry.skip_manual_capture = false;
                 b.store_classic_dock_state(self.shell.group.clone(), dock);
                 if let Some(stored) = b.dock_states.get_mut(&self.shell.group) {
+                    let entry = state.group_mut(&self.shell.group);
+                    entry.applied_manual = Some(fingerprint(&stored.dock));
+                    entry.skip_manual_capture = false;
                     let visible = topology::raw(&stored.dock, [1.; 2]).panel_names();
                     stored.hidden.retain(|name, _| !visible.contains(name));
                     for panel in &self.shell.preset_hidden {
@@ -212,7 +277,18 @@ impl PresetCx<'_, '_> {
                 state.skip_auto_capture = false;
             }
             state.invalidate_rows();
+            let switched = state.active_auto != b.presets.active_auto;
+            let reset_filter = crate::panels::ReportPanel::apply_preset_filters(
+                &mut b.layout,
+                &b.presets,
+                &mut state,
+                undo_open,
+            );
+            b.layout_dirty |= reset_filter;
             b.presets = state;
+            if switched || reset_filter {
+                b.report_revision.update(app, |_, cx| cx.notify());
+            }
             b.presets_dirty = b.presets_writable;
             b.preset_switch_pending = b.presets_writable;
             // Wake sibling windows even when no market tick or Lite change follows a deletion.
@@ -256,7 +332,56 @@ fn other_auto_groups(
         .collect()
 }
 
+/// Resolve only the sections an automatic visit owns. Keep protected shared
+/// geometry away from the user-edit setter even while applying local chart options.
+fn restored_sections(
+    state: &PresetState,
+    group: &str,
+    mode: PresetMode,
+    with_dock: bool,
+    auto_writable: bool,
+) -> Sections {
+    let id = state.active(group, mode);
+    let mut sections = state.resolved(group, &id, |id| factory(mode, id));
+    sections
+        .retain(|key, _| included(key, mode, with_dock) && (key != "auto_dock" || auto_writable));
+    sections
+}
+
+/// Include pending and suspended windows, but let a live Classic dock defeat a stale spec.
+fn detached_names<'a>(
+    group: &str,
+    docked: &[String],
+    saved: &[crate::window::detached::DetachedSpec],
+    live: impl Iterator<Item = &'a (String, String)>,
+) -> Vec<String> {
+    let mut names: Vec<_> = live
+        .filter(|(owner, _)| owner == group)
+        .map(|(_, name)| name.clone())
+        .collect();
+    for spec in saved {
+        if spec.group == group && !docked.contains(&spec.panel) && !names.contains(&spec.panel) {
+            names.push(spec.panel.clone());
+        }
+    }
+    names
+}
+
 impl Shell {
+    /// Auto hosts temporary instances of detached Classic panels.
+    pub(super) fn preset_detached(&self, cx: &gpui::App) -> Vec<String> {
+        if self.applied_workspace_mode == WorkspaceMode::AutoTrading {
+            return Vec::new();
+        }
+        let b = self.backend.read(cx);
+        detached_names(
+            &self.group,
+            &self.dock.read(cx).topology_by_name(cx).panel_names(),
+            &b.detached,
+            b.detached_panel_windows.keys(),
+        )
+    }
+
     /// Rendering a disabled picker must not acquire an order guard or log every frame.
     pub(super) fn preset_blocked(&self, mode: PresetMode, cx: &gpui::App) -> bool {
         let b = self.backend.read(cx);
@@ -418,14 +543,7 @@ impl Shell {
         if mode == PresetMode::Manual {
             state.group_mut(&group).pending_manual_apply = false;
         }
-        for other in others {
-            ctx.group.clone_from(&other);
-            let destination = state.resolved(&other, id, |id| factory(mode, id));
-            state.group_mut(&other).pending_auto_add =
-                sections::chart_tabs::strip(&ctx.shell.backend, &other, ctx.app).is_none()
-                    && sections::chart_tabs::requests_add(&destination);
-            ctx.apply(mode, id, &destination, false);
-        }
+        ctx.apply_auto_groups(&mut state, id, others);
         ctx.publish(state);
         Ok(removed)
     }
@@ -466,6 +584,7 @@ impl Shell {
             return false;
         };
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+        let undo_open = state.undo.as_ref().and_then(|u| u.autopilot_show_open);
         let Some((group, id, _)) = state.undo_reset(generation) else {
             return false;
         };
@@ -475,7 +594,7 @@ impl Shell {
         let sections = state.resolved(&group, &id, |id| factory(mode, id));
         ctx.apply(mode, &id, &sections, true);
         ctx.refresh_shared(mode, &id, &state, &sections);
-        ctx.publish(state);
+        ctx.publish_with_filters(state, undo_open);
         true
     }
 
@@ -516,9 +635,7 @@ impl Shell {
         state.remember(&group, &id, ctx.capture(previous, false));
         let mode = next.into();
         let id = state.active(&group, mode);
-        // Older profiles may still have an unvisited Lite selection from their first launch.
-        let first = (id == moon_core::config::presets::model::initial_preset(mode)
-            || id == moon_core::config::presets::mode_default(mode))
+        let first = id == moon_core::config::presets::mode_default(mode)
             && !state
                 .groups
                 .get(&group)
@@ -545,12 +662,7 @@ impl Shell {
                             .auto_dock_topology()
                             .is_none()));
         ctx.shell.apply_workspace_mode(next, ctx.window, ctx.app);
-        ctx.apply(
-            mode,
-            &id,
-            &state.resolved(&group, &id, |id| factory(mode, id)),
-            with_dock,
-        );
+        ctx.restore_selection(&mut state, mode, with_dock, pending_auto);
         ctx.publish(state);
     }
 
@@ -590,13 +702,7 @@ impl Shell {
                     *live = Some(ctx.capture(mode, true));
                 }
                 if state.pending_first_apply.remove(&ctx.group) || pending_manual || pending_auto {
-                    let id = state.active(&ctx.group, mode);
-                    ctx.apply(
-                        mode,
-                        &id,
-                        &state.resolved(&ctx.group, &id, |id| factory(mode, id)),
-                        true,
-                    );
+                    ctx.restore_selection(&mut state, mode, true, pending_auto);
                     ctx.publish(state);
                 }
             });

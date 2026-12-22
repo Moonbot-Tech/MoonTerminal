@@ -126,7 +126,7 @@ impl AnalyticsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let scale = design::ui_value(cx, 1.0);
-        let cols = kpi::kpi_cols(chrome_width - 20.0 * scale, scale);
+        let cols = kpi::kpi_cols(chrome_width - 2.0 * states::PAGE_PAD * scale, scale);
         let marker = || {
             self.summary_scope_marker().map(|m| {
                 // `line`, not `facts`: the caption is its own flex child.
@@ -138,7 +138,8 @@ impl AnalyticsView {
         let face = states::face_of(&derived);
         let body: AnyElement = match (face, derived) {
             (states::Face::Data, Ok(derived)) => {
-                self.summary_data_page(&derived, cols, marker(), p, cx)
+                let width = states::chart_width(chrome_width, cols, cx);
+                self.summary_data_page(&derived, cols, width, marker(), p, cx)
             }
             (states::Face::Skeleton, _) => states::skeleton_el(cols, p, cx),
             (states::Face::Empty, _) => states::empty_el(
@@ -193,6 +194,7 @@ impl AnalyticsView {
         &self,
         derived: &std::rc::Rc<derived::SummaryDerived>,
         cols: kpi::KpiCols,
+        chart_width: f32,
         marker: Option<(String, String)>,
         p: MoonPalette,
         cx: &Context<Self>,
@@ -216,6 +218,7 @@ impl AnalyticsView {
             ),
             chart: profit_chart::profit_chart_el(
                 &profit_chart::ProfitChartModel::new(derived, ui, zone, marker, p),
+                chart_width,
                 self.hover_profit_bucket,
                 &self.profit_chart_acts(cx),
                 p,

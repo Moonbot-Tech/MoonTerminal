@@ -1,8 +1,65 @@
-//! Persisted panel placement and header ticker selection.
+//! Persisted panel placement, exchange book choices and header ticker selection.
 
 use std::collections::BTreeMap;
 
 use super::*;
+
+/// Mini chart asset, independent of the selected core and its market spelling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum MiniCoin {
+    #[default]
+    Btc,
+    Eth,
+}
+
+impl MiniCoin {
+    /// The catalog symbol is also the short label shown in the dock.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Btc => "BTC",
+            Self::Eth => "ETH",
+        }
+    }
+}
+
+/// Stable venue identity across core replacements, renames and localization.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct VenueKey {
+    /// Platform ordinal and DEX discriminator separated by a colon.
+    pub exchange: String,
+    /// Spot and derivatives books never share a preference.
+    pub spot: bool,
+}
+
+/// Wire captions that cannot be reconstructed from a platform code and a DEX hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookVenueCaption {
+    pub key: VenueKey,
+    pub caption: crate::venue::caption::WireCaption,
+}
+
+/// The order retains absent venues. An explicit all-off choice lists every known key in `off`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BookVenues {
+    pub order: Vec<VenueKey>,
+    pub off: Vec<VenueKey>,
+    pub captions: Vec<BookVenueCaption>,
+}
+
+impl BookVenues {
+    /// Remember first sighting so a later disconnect cannot change an entry's position.
+    pub fn discover(&mut self, keys: impl IntoIterator<Item = VenueKey>) -> bool {
+        let before = self.order.len();
+        for key in keys {
+            if !self.order.contains(&key) {
+                self.order.push(key);
+            }
+        }
+        before != self.order.len()
+    }
+}
 
 /// "Strategies" window panels: widths, their ownership, and the Versions collapsed state.
 /// Width values are clamped by the window when applied.

@@ -41,15 +41,23 @@ function groupKeyOf(item, keyFn) {
     return item && item.exchange ? String(item.exchange) : "";
 }
 
-// Every pane's groups start collapsed, including on a later refresh. A group the
-// user has toggled keeps that choice while the popup stays open.
-export function ensureCollapse(pane, items, keyFn) {
+/** Seed untouched groups only. Back and manual toggles override the pane default. */
+export function ensureCollapse(pane, items, keyFn, expanded = false) {
     var groups = groupBy(items, function (item) { return groupKeyOf(item, keyFn); });
     var i;
     for (i = 0; i < groups.length; i++) {
         var slot = "k:" + groups[i].key;
         if (collapseUser[pane][slot]) continue;
-        collapse[pane][slot] = true;
+        if (expanded) collapse[pane][slot] = false;
+        else collapse[pane][slot] = true;
+    }
+}
+
+/** Reveal just the groups named by an explicit navigation action. */
+export function revealGroups(pane, keys) {
+    for (var key of keys) {
+        collapse[pane]["k:" + key] = false;
+        collapseUser[pane]["k:" + key] = true;
     }
 }
 
@@ -103,32 +111,17 @@ export function appendGroups(parent, pane, items, isProblem, renderRow, repaint,
     }
 }
 
-/** Return whether a Cores, Orders, or Strategies exchange/core group is expanded. */
-export function anyGroupOpen() {
-    var panes = ["cores", "orders", "strategies"];
-    var p;
-    var slot;
-    for (p = 0; p < panes.length; p++) {
-        var map = collapse[panes[p]];
-        for (slot in map) {
-            if (Object.prototype.hasOwnProperty.call(map, slot) && !map[slot]) return true;
-        }
-    }
-    return false;
+/** Back only belongs to groups still mounted in the visible pane. */
+export function anyGroupOpen(section) {
+    return !!section && !!section.querySelector('.group-head[aria-expanded="true"]');
 }
 
-/** Collapse open Cores, Orders, and Strategies groups and retain that popup-local choice. */
-export function collapseOpenGroups() {
-    var panes = ["cores", "orders", "strategies"];
-    var p;
-    var slot;
-    for (p = 0; p < panes.length; p++) {
-        var pane = panes[p];
-        var map = collapse[pane];
-        for (slot in map) {
-            if (!Object.prototype.hasOwnProperty.call(map, slot) || map[slot]) continue;
-            map[slot] = true;
-            collapseUser[pane][slot] = true;
-        }
+/** Leave other tabs' choices intact. */
+export function collapseOpenGroups(pane) {
+    var map = collapse[pane];
+    for (var slot of Object.keys(map || {})) {
+        if (map[slot]) continue;
+        map[slot] = true;
+        collapseUser[pane][slot] = true;
     }
 }

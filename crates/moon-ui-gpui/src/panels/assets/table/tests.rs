@@ -81,6 +81,63 @@ fn the_title_less_actions_column_never_stretches() {
     );
 }
 
+/// A bare ticker width loses the SELL mark and order count even in the full-width dock.
+#[gpui::test]
+fn dock_assets_coin_holds_icon_sale_and_order_count(cx: &mut gpui::TestAppContext) {
+    use crate::controls::trigger_fit::probe;
+    probe::at_width(
+        cx,
+        2131.0,
+        |_, app| crate::panels::common::tests::dock_table(assets_columns(&AssetCol::ALL), app),
+        |frame| {
+            let width = frame.bounds("moon-table-cell-0-1-content").size.width;
+            let need = frame.measure(|app| {
+                14.0 + 3.0 * 4.0
+                    + crate::design::mono_body_text_width(app, "XALPHA", 500.0)
+                    + crate::design::mono_caption_text_width(app, "SELL12", 600.0)
+            });
+            assert!(
+                f32::from(width) >= need,
+                "{width:?} < {need} at {}",
+                frame.at
+            );
+            frame.assert_inside("moon-table-cell-0-6", "dock-table");
+        },
+    );
+}
+
+/// Sale status is a ticker mark. Only table selection may tint the whole row.
+#[test]
+fn dock_assets_sales_do_not_select_rows() {
+    let source = include_str!("../table.rs");
+    let row = source
+        .split_once("fn assets_row(")
+        .unwrap()
+        .1
+        .split_once("fn pnl_cell(")
+        .unwrap()
+        .0;
+    assert!(!row.contains(".selected("));
+    assert!(source.contains(".when(on_sale,") && source.contains("MoonText::new(\"SELL\")"));
+}
+
+/// Keep the transfer target visible without a tutorial, and leave unavailable actions blank.
+#[test]
+fn dock_assets_wallet_header_and_missing_action_are_quiet() {
+    let _locale = crate::test_locale::force("ru");
+    let source = include_str!("../table.rs");
+    let unavailable = source
+        .split_once("fn actions_cell(")
+        .unwrap()
+        .1
+        .split_once("let core = e.core")
+        .unwrap()
+        .0;
+    assert!(!unavailable.contains(".child(\"–\")"));
+    assert!(!source.contains(".child(t!(\"assets.wallets_hint\")"));
+    assert_eq!(rust_i18n::t!("assets.wallets"), "Кошельки");
+}
+
 /// The table renders exactly the chosen fields, in canonical order, with nothing appended.
 ///
 /// The plausible edit: restoring the old unconditional `push` of the action column after it became

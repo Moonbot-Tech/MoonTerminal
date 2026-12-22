@@ -20,6 +20,7 @@ use super::columns::{
 use super::depth::Depth;
 use super::grid::{self, BookLevel, GridRow};
 use super::lifecycle::{Candidate, OrderStatus};
+use super::venues::{self, Chooser, VenueRow};
 use crate::Backend;
 use crate::controls::{coin_search::COIN_MATCH_LIMIT, core_menu_sections};
 
@@ -208,16 +209,8 @@ impl Catalog {
         group: &str,
         picks: &HashMap<VenueKey, CoreId>,
     ) -> BooksViewModel {
-        let instrument = match self.main(b, source, group) {
-            Ok(instrument) => instrument,
-            Err(state) => {
-                return BooksViewModel {
-                    state,
-                    ..Default::default()
-                };
-            }
-        };
-        let chart = &instrument.chart;
+        let instrument = self.main(b, source, group);
+        let chart = instrument.as_ref().ok().map(|i| &i.chart);
         let mut ordered: Vec<_> = b
             .config
             .servers
@@ -233,7 +226,7 @@ impl Catalog {
             for (core, name) in members {
                 let allowed = b.workspace_action_allows_core(Some(group), core);
                 let Some(venue) = venues.get(&core).map(venue_key) else {
-                    if core != chart.core {
+                    if chart.is_some_and(|chart| core != chart.core) {
                         if allowed {
                             awaiting_venue |= venue_pending(
                                 b.session.store().core(core).map(|data| &data.status),
@@ -244,7 +237,9 @@ impl Catalog {
                     }
                     continue;
                 };
-                let listing = if allowed && core != chart.core && venue != chart.venue {
+                let listing = if let Some(chart) =
+                    chart.filter(|chart| allowed && core != chart.core && venue != chart.venue)
+                {
                     let listing = self.listing(source, core);
                     // Catalogs may be shared by provider. A Compact core's own whitelist is
                     // consumer-specific, just as it is for the manual-order guard.
@@ -288,8 +283,33 @@ impl Catalog {
                 });
             }
         }
+        let rows = |chart: Option<&ChartMarket>, specs: &[ColumnSpec]| {
+            venues::roster(chart, &facts, specs, venues, |id| {
+                b.config
+                    .servers
+                    .iter()
+                    .any(|s| s.id == id && s.group == group)
+                    && !b.core_displayed_in_group(group, id)
+            })
+        };
+        let instrument = match instrument {
+            Ok(instrument) => instrument,
+            Err(state) => {
+                let mut model = BooksViewModel {
+                    state,
+                    venues: rows(None, &[]),
+                    ..Default::default()
+                };
+                model.project(b.layout.book_venues.as_ref());
+                return model;
+            }
+        };
+        let chart = &instrument.chart;
         let (specs, mut state) = columns::build_columns(chart, &facts);
-        if specs.is_empty() {
+        let roster = rows(Some(chart), &specs);
+        // Unlisted placeholders are menu-only. Their presence cannot mask loading,
+        // a workspace remedy or a more specific exclusion on another venue.
+        if state != PanelState::Columns {
             if awaiting_venue {
                 state = PanelState::Loading;
             } else if has_hidden_book(
@@ -315,15 +335,20 @@ impl Catalog {
             }
         }
         let columns = select_columns(&specs, &facts, picks, venues);
-        BooksViewModel {
+        let mut model = BooksViewModel {
             state,
+            venues: roster,
+            chooser: Chooser::default(),
             pair: self.label.pair(),
             depth_theme: None,
             size: b.prospective_order_usd(chart.core),
             instrument: Some(instrument),
             grid: None,
             columns,
-        }
+        };
+        // A press-time resolve must use exactly the same ordered grid inputs as a poll.
+        model.project(b.layout.book_venues.as_ref());
+        model
     }
 }
 
@@ -431,6 +456,7 @@ pub(super) fn select_columns(
                 binding: None,
                 revision: None,
                 book_rev: None,
+                sampled_grid: None,
                 stale: false,
                 feedback: Feedback::Idle,
                 confirmed_row: None,
@@ -505,6 +531,15 @@ impl Grid {
         self.tick * self.step as f64
     }
 
+    /// A ladder cell is only clickable when both edges fit inside the chart plot.
+    pub(super) fn full_row(self, ticks: i64) -> bool {
+        let Some(band) = self.band else { return true };
+        let center = band.y(ticks as f64 * self.tick);
+        let half = (self.unit() * f64::from(band.axis.price_to_px)) as f32 / (2. * band.scale);
+        let bottom = (band.axis.bottom - band.axis.top) / band.scale + band.bottom.min(0.);
+        center >= half + (-band.top).max(0.) && center + half <= bottom
+    }
+
     /// Keep a full window even for instruments only a few ticks above zero.
     pub(super) fn rows(self) -> RangeInclusive<i64> {
         let first = (self.center - self.half_rows).max(1);
@@ -558,12 +593,12 @@ impl<'a> BookFeed<'a> {
     }
 }
 
-/// Main supplies the tick. Fit nearby displayed spreads together in core order.
+/// Main supplies the tick. Fit nearby visible spreads in the user's display order.
 /// A quiet venue keeps its own depth in view until a live book replaces it.
-fn chart_grid(
+fn chart_grid<'a>(
     feed: &BookFeed<'_>,
     instrument: &Instrument,
-    columns: &[BookColumn],
+    columns: impl Iterator<Item = &'a BookColumn>,
     previous: Option<&(Instrument, Grid)>,
     half_rows: i64,
     band: Option<Band>,
@@ -598,7 +633,7 @@ fn chart_grid(
         }
         let (lo, hi) = range.get_or_insert((mid, mid));
         let span = hi.max(mid) - lo.min(mid);
-        if tick.is_some_and(|tick| span <= 2.0 * (half_rows - 1) as f64 * tick) {
+        if tick.is_some_and(|tick| span <= 2.0 * (half_rows - 1).max(0) as f64 * tick) {
             *lo = lo.min(mid);
             *hi = hi.max(mid);
         }
@@ -610,8 +645,8 @@ fn chart_grid(
         .or_else(|| feed.source.latest_price(core, market).ok().map(f64::from));
     let mut grid = Grid::resolve(instrument, previous, tick, mid, half_rows)?;
     if let Some((lo, hi)) = range {
-        // Anchor hysteresis must not push either outer spread off the shared rail.
-        let margin = half_rows - 1;
+        // Keep both outer spreads within the visible rows as the anchor moves.
+        let margin = (half_rows - 1).max(0);
         let min = (hi / grid.tick).round() as i64 - margin;
         let max = ((lo / grid.tick).round() as i64).saturating_add(margin);
         grid.center = grid.center.max(min).min(max);
@@ -629,6 +664,8 @@ pub(super) struct OrderTarget {
     incarnation: u64,
     route: (CoreId, u64),
     size: Option<f64>,
+    local_center: Option<i64>,
+    pub(super) band: Option<Band>,
     pub(super) grid_tick: f64,
     pub(super) col_tick: f64,
 }
@@ -643,8 +680,7 @@ pub(super) struct RowBinding {
 }
 
 impl RowBinding {
-    /// Depth has continuous walls. Snap the exact pointer to the chart tick, never to
-    /// the more widely spaced labels on its shared price rail.
+    /// Depth is continuous. Snap the pointer to the native chart tick even at coarse zoom.
     pub(super) fn at_y(target: &Rc<OrderTarget>, band: Band, y: f32) -> Option<Self> {
         let y = y * band.scale;
         if !(band.axis.top..band.axis.bottom).contains(&y) {
@@ -662,11 +698,15 @@ impl RowBinding {
         })
     }
 
+    /// Certify the painted price, account, route and size together before either order path.
+    pub(super) fn stale_target(&self, current: Option<&OrderTarget>) -> bool {
+        current != Some(self.target.as_ref())
+    }
+
     /// A changed destination or tick must never reinterpret a press on a previous render.
     fn checked_target(&self, current: Option<&OrderTarget>, short: bool) -> Option<&OrderTarget> {
         let allowed = if short { self.sell } else { self.buy };
-        let target = self.target.as_ref();
-        (allowed && current == Some(target)).then_some(target)
+        (allowed && !self.stale_target(current)).then_some(self.target.as_ref())
     }
 
     /// Limit and pending orders take their price from the clicked row.
@@ -718,6 +758,7 @@ pub(super) struct BookColumn {
     binding: Option<Rc<OrderTarget>>,
     revision: Option<MarketRevisions>,
     book_rev: Option<u64>,
+    sampled_grid: Option<Grid>,
     stale: bool,
 }
 
@@ -785,6 +826,8 @@ impl BookColumn {
             incarnation: data.operation_incarnation(),
             route: (revision.provider, revision.generation),
             size: self.selected.size_usdt,
+            local_center: grid.band.is_none().then_some(grid.center),
+            band: grid.band,
             grid_tick: grid.tick,
             col_tick,
         })
@@ -822,6 +865,7 @@ impl BookColumn {
     ) {
         self.binding = None;
         self.book_rev = None;
+        self.sampled_grid = grid;
         let Some(market) = self.market().map(str::to_owned) else {
             return;
         };
@@ -846,16 +890,7 @@ impl BookColumn {
             return;
         };
         let rate = source.quote_usd_rate(core, &market);
-        let mut rows = grid::align(&levels, tick, grid.unit(), grid.rows(), rate);
-        for row in &mut rows {
-            row.price_ticks *= grid.step;
-            if grid.step != 1 {
-                // Aggregation may span a coarse venue's tick. Only a price that
-                // is valid on the original exchange grid can authorize a click.
-                row.buy = grid::passive_price(row.price_ticks, grid.tick, tick, false).is_some();
-                row.sell = grid::passive_price(row.price_ticks, grid.tick, tick, true).is_some();
-            }
-        }
+        let rows = grid::align(&levels, tick, grid.tick, grid.step, grid.rows(), rate);
         self.install_depth(
             rows,
             book_rev,
@@ -901,6 +936,8 @@ fn read_levels(
 /// A render never reads the backend or takes the source lock.
 #[derive(Default)]
 pub(super) struct BooksViewModel {
+    pub(super) venues: Vec<VenueRow>,
+    pub(super) chooser: Chooser,
     pub(super) depth_theme: Option<moon_core::config::ChartTheme>,
     pub(super) state: PanelState,
     pub(super) pair: String,
@@ -911,7 +948,61 @@ pub(super) struct BooksViewModel {
 }
 
 impl BooksViewModel {
-    /// Only depth uses the chart's wall palette. Ladder remains the legacy default.
+    /// Keep hidden columns in the feedback ledger so a toggle cannot release an order lock.
+    pub fn project(&mut self, saved: Option<&moon_core::config::layout::BookVenues>) {
+        self.chooser = Chooser::project(&self.venues, saved);
+        // A selected core can lack the coin while its sibling carries it. In that case
+        // retain the column and its picker. Only a wholly absent market disappears.
+        self.columns.retain(|col| {
+            self.venues
+                .iter()
+                .any(|row| row.key == col.selected.venue && row.available())
+        });
+        let order = &self.chooser.prefs.order;
+        self.columns
+            .sort_by_key(|col| order.iter().position(|key| key == &col.selected.venue));
+        if self.state == PanelState::Columns && self.visible().next().is_none() {
+            self.state = if self.columns.is_empty() {
+                PanelState::Nowhere
+            } else {
+                PanelState::AllOff
+            };
+        }
+    }
+
+    /// Reflect the selected consumer and its sampled feed, even if a sibling is healthy.
+    pub(super) fn sync_availability(&mut self) -> bool {
+        let mut changed = false;
+        for column in &self.columns {
+            let Some(row) = self
+                .chooser
+                .rows
+                .iter_mut()
+                .find(|r| r.key == column.selected.venue)
+            else {
+                continue;
+            };
+            let state = if column.offline() {
+                venues::Availability::Offline
+            } else {
+                venues::Availability::Available
+            };
+            if row.available() && row.availability != state {
+                row.availability = state;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The view and subscriptions always see the same visible venues.
+    pub fn visible(&self) -> impl Iterator<Item = &BookColumn> {
+        self.columns
+            .iter()
+            .filter(|col| !self.chooser.prefs.off.contains(&col.selected.venue))
+    }
+
+    /// Only depth uses the chart's wall palette. An unpinned panel follows the chart.
     pub(super) fn apply_kind(
         &mut self,
         kind: moon_core::config::BookKind,
@@ -952,6 +1043,7 @@ impl BooksViewModel {
                 column.rows = std::mem::take(&mut old.rows);
                 column.depth = std::mem::take(&mut old.depth);
                 column.book_rev = old.book_rev;
+                column.sampled_grid = old.sampled_grid;
                 column.stale = old.stale;
                 if old.selected.connected {
                     column.revision = old.revision;
@@ -962,8 +1054,7 @@ impl BooksViewModel {
 
     /// The registry of desired pairs is independent of whether the tab may repaint.
     pub(super) fn desired(&self) -> HashSet<Pair> {
-        self.columns
-            .iter()
+        self.visible()
             .filter_map(|column| Some((column.selected.core, column.market()?.to_owned())))
             .collect()
     }
@@ -975,21 +1066,21 @@ impl BooksViewModel {
         source: &MarketDataSource,
         previous: Option<&(Instrument, Grid)>,
         press: &RowBinding,
+        band: Option<Band>,
     ) -> Option<OrderTarget> {
         let instrument = self.instrument.as_ref()?;
         let column = self
-            .columns
-            .iter()
+            .visible()
             .find(|c| c.selected.venue == press.target.venue)?;
         let core = column.selected.core;
         let market = column.market()?;
         let grid = chart_grid(
             &BookFeed::live(b, source),
             instrument,
-            &self.columns,
+            self.visible(),
             previous,
             previous?.1.half_rows,
-            previous?.1.band,
+            band,
         )?;
         if !grid
             .rows()
@@ -1016,18 +1107,20 @@ impl BooksViewModel {
             *last_grid = None;
             return;
         };
-        let previous = self.grid;
-        self.grid = chart_grid(
+        let grid = chart_grid(
             feed,
             instrument,
-            &self.columns,
+            self.visible(),
             last_grid.as_ref(),
             half_rows,
             band,
         );
+        self.grid = grid;
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
-            if !column.selected.connected && self.grid == previous {
+            if self.chooser.prefs.off.contains(&column.selected.venue)
+                || (!column.selected.connected && self.grid == column.sampled_grid)
+            {
                 column.binding = None;
                 continue;
             }
@@ -1102,6 +1195,7 @@ impl BooksViewModel {
     pub(super) fn signature(&self, b: &Backend) -> u64 {
         let mut sig = DefaultHasher::new();
         self.state.hash(&mut sig);
+        self.chooser.prefs.off.hash(&mut sig);
         self.instrument.hash(&mut sig);
         self.pair.hash(&mut sig);
         self.size.map(f64::to_bits).hash(&mut sig);

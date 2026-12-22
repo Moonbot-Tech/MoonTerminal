@@ -3,6 +3,32 @@ use super::*;
 const LATE: Duration = Duration::from_secs(600);
 const EARLY: Duration = Duration::from_secs(3);
 
+/// Both relative days move at local midnight, both month windows at the next month.
+#[test]
+fn mini_report_descriptor_tracks_grant_and_civil_boundary() {
+    use ReportPeriodDto::{LastMonth, Month, Today, Yesterday};
+    use TelegramReportAccess::{Owner, Viewer};
+
+    let zone = TimeZone::fixed(jiff::tz::offset(-5));
+    // At 00:01 UTC on January 3 it is still January 2 on the report clock.
+    let now = 2 * 86400 + 60;
+    for period in [Today, Yesterday, Month, LastMonth] {
+        let day = if matches!(period, Today | Yesterday) {
+            2
+        } else {
+            31
+        };
+        assert_eq!(
+            valid_until_ms(period, now, &zone),
+            Some((day * 86400 + 5 * 3600) * 1000)
+        );
+    }
+    let scope = |access| report_scope(&access, &zone);
+    assert_eq!(scope(Viewer(vec![3, 5])), scope(Viewer(vec![5, 3])));
+    assert_ne!(scope(Viewer(vec![3])), scope(Viewer(vec![3, 5])));
+    assert_ne!(scope(Owner), scope(Viewer(vec![])));
+}
+
 #[test]
 fn another_chat_or_period_always_reads() {
     for age in [EARLY, LATE] {

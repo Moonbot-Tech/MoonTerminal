@@ -40,8 +40,7 @@ detects.cfg.vpos_below: "Debajo del gráfico (clic — encima)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "No hay alertas actuales. Activa SoundAlert para ver tarjetas de estrategias. KeepAlert fija su duración."
-detects.empty_settings_hint: "Vista de tarjetas: usa el engranaje de arriba a la izquierda"
+detects.empty: "Aún no hay detecciones"
 detects.empty_filtered: "Hay detecciones, pero el ámbito actual las oculta"
 detects.empty_no_cores: "No hay núcleos disponibles en este grupo: nada puede detectar aún"
 detects.field.none: "—"
@@ -114,9 +113,9 @@ dock.coins.count_few: "%{count} monedas"
 dock.coins.count_many: "%{count} monedas"
 dock.coins.exchange: "%{exchange} (núcleo del gráfico)"
 # BTC mini panel and the one-line Detects strip.
-dock.tab.btc_mini: "BTC"
+dock.tab.btc_mini: "BTC/ETH"
 dock.tab.detects_strip: "Detecciones (franja)"
-dock.btc_mini.empty: "No hay BTC en los núcleos conectados"
+dock.btc_mini.empty: "No hay %{coin} en los núcleos conectados"
 dock.btc_mini.ticks: "Ticks 2 h"
 dock.btc_mini.reference: "trazos — precio hace 24 h"
 dock.detects_strip.empty: "Detecciones — aún no hay detecciones"

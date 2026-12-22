@@ -63,7 +63,7 @@ impl Shell {
         // Restore a version-compatible saved layout through `DockArea::load`; PanelRegistry
         // recreates panels from panel name and group. Build the default layout only when no
         // compatible saved state exists. This ports full dock persistence.
-        // Late groups must freeze the old raw state before compatibility repair too.
+        // Register a late group's selection before its first dock application.
         if backend.read(cx).presets_writable
             && !backend.read(cx).presets.groups.contains_key(&group)
         {
@@ -242,6 +242,8 @@ impl Shell {
         // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();
         cx.observe(&auto_layout_revision, |this, _, cx| {
+            // The shared rail and edits made by another group have no local drag event.
+            this.picker.invalidate();
             this.defer_workspace_window_sync(cx);
             cx.notify();
         })
@@ -274,6 +276,7 @@ impl Shell {
             |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
                     this.sync_auto_dock_topology(None, window, cx);
+                    this.auto_fit.remember_preset(&event.0);
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
                             &event.0, dock, window, app,
@@ -302,6 +305,7 @@ impl Shell {
                             return;
                         }
                         this.defer_detach_panel(panel_name.to_string(), true, cx);
+                        return;
                     }
                     DockEvent::PanelCloseRequested { panel_name } => {
                         if auto {
@@ -309,6 +313,7 @@ impl Shell {
                             return;
                         }
                         this.defer_restore_closed_panel(panel_name.to_string(), cx);
+                        return;
                     }
                     DockEvent::PanelActivated { panel_name } => {
                         if let Some(panel_name) = super::workspace::auto_workspace_tab_to_persist(
@@ -340,6 +345,15 @@ impl Shell {
                         return;
                     }
                     DockEvent::LayoutChanged => {
+                        if this.applying_auto_topology {
+                            return;
+                        }
+                        // Publishing a transient divider position also reinstalls the
+                        // shared layout in every Auto window. Wait for end_resize.
+                        // GPUI tile drags have no final resize event and must persist normally.
+                        if this.dock_dragging.get() && !cx.has_active_drag() {
+                            return;
+                        }
                         if this.picker.invalidate() {
                             cx.notify();
                         }
@@ -353,9 +367,11 @@ impl Shell {
                         return;
                     }
                     let topology = dock.read(cx).topology_by_name(cx);
+                    let topology = this.auto_fit.preferred_topology(topology);
                     this.backend.update(cx, |backend, backend_cx| {
                         backend.set_auto_dock_topology(topology, backend_cx);
                     });
+                    this.refit_dock(window, cx);
                     return;
                 }
                 crate::diag::bump(&crate::diag::DOCK_DUMP);
@@ -365,6 +381,7 @@ impl Shell {
                 this.backend.update(cx, |b, _| {
                     b.store_manual_edit(group, state);
                 });
+                this.refit_dock(window, cx);
             },
         )
         .detach();
@@ -393,6 +410,7 @@ impl Shell {
                 // A platform that sends no such re-announcement simply costs the first press after
                 // the window comes back, which is the safe side of this trade.
                 this.modifier_watch.forget();
+                this.dock_dragging.set(false);
                 // The cancel hold dies with focus for the same reason the modifier snapshot does.
                 this.backend.update(cx, |b, _| b.cancel_hold.clear());
             }
@@ -599,6 +617,9 @@ impl Shell {
             exchange_logos_ready: false,
             rail_model: Default::default(),
             status_model: Default::default(),
+            workspace_scroll: Default::default(),
+            auto_fit: Default::default(),
+            dock_dragging: Default::default(),
             applying_auto_topology: false,
             auto_topology_guard_generation: 0,
             workspace_resize_state,

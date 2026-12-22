@@ -1,55 +1,99 @@
-// An order's owner actions: cancel and Panic Sell, in its sheet.
-//
-// Owns: the sheet's last confirmed Panic Sell state.
-// Exports: orderActions.
-// Must not: decide the outcome line: commands.js does.
+// The selected order owns the two existing actions. The shared command layer owns delivery.
+// Export orderActions. Never start a second read or change a target after confirmation.
 
 import { el } from "../core/dom.js";
-import { withCoin } from "../core/format.js";
-import { tr } from "../core/i18n.js";
+import { sideLabel, withCoin } from "../core/format.js";
+import { tr, trf } from "../core/i18n.js";
+import { payloads } from "../core/store.js";
+import { button } from "../ui/button.js";
 import { commandBusy, runCommand } from "./commands.js";
+import { compactCore } from "./outcomes.js";
 
-/** Keep the same sheet's label, confirmation and next target on the confirmed market state. */
-export function orderActions(host, order) {
-    var line = el("div", "order-actions");
-    var cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "cmd cmd-cancel";
-    cancel.textContent = "✕ " + tr("mini_cancel");
-    cancel.disabled = commandBusy;
-    var panic = document.createElement("button");
-    panic.type = "button";
-    panic.className = "cmd cmd-danger";
-    var armed = order.panic_armed;
-    /** Update only this button, preserving the sheet's live chart and focus. */
-    function paintPanic() {
-        panic.textContent = (armed ? "↺ " : "⚡ ") + tr(armed ? "mini_panic_off" : "mini_panic_sell");
+/** Only a returned boolean may update the whole market before the next snapshot. */
+function reflectPanic(order, armed) {
+    var market = JSON.stringify([order.core, order.market]);
+    for (var row of document.querySelectorAll(".order-row")) {
+        if (row.dataset.market !== market) continue;
+        var badge = row.querySelector(".order-armed");
+        if (!armed) badge?.remove();
+        else if (!badge) row.querySelector(".order-top").appendChild(el("span", "badge order-armed", tr("mini_panic_armed")));
     }
-    paintPanic();
-    panic.disabled = commandBusy;
-    cancel.addEventListener("click", function () {
-        if (commandBusy) return;
-        runCommand(
-            withCoin(tr("mini_cancel_confirm"), order.coin),
-            "/api/order/cancel",
-            { core: order.core, uid: order.uid }
-        );
+}
+
+/** Reconcile badges even when the response bytes match the previous, pre-command read. */
+export function syncPanicRows(orders) {
+    var byOrder = new Map(orders.map(o => [JSON.stringify([o.core, o.uid]), o]));
+    for (var row of document.querySelectorAll(".order-row")) {
+        var order = byOrder.get(row.dataset.order);
+        if (order && !!order.panic_armed !== !!row.querySelector(".order-armed")) reflectPanic(order, order.panic_armed);
+    }
+}
+
+/** Keep an outcome slot mounted even after the host stops offering actions. */
+export function orderActions(host, order, owner, denied) {
+    var slot = host.appendChild(el("div", "sheet-outcomes"));
+    slot.setAttribute("role", "status");
+    slot.dataset.order = JSON.stringify([order.core, order.uid]);
+    slot.dataset.market = JSON.stringify([order.core, order.market]);
+    var scope = host.appendChild(el("div", "order-scope"));
+    var line = host.appendChild(el("div", "order-actions"));
+    var armed = order.panic_armed;
+    var core = order.core_name || String(order.core);
+    var coin = order.coin || order.market;
+    var marker = order.emulator ? " (E)" : "";
+    var cancel = button("cmd cmd-cancel", tr("mini_cancel"), function () {
+        var same = payloads.orders?.orders?.some(o => o.core === order.core && o.market === order.market &&
+            o.uid !== order.uid && o.side === order.side);
+        var target = coin + " " + sideLabel(order.side);
+        if (same && order.entry_text) target = trf("mini_at_price", { coin: target, price: order.entry_text });
+        var ask = withCoin(trf("mini_cancel_confirm", { core }), target + marker);
+        runCommand(ask, "/api/order/cancel", { core: order.core, uid: order.uid }, null, order, { denied });
     });
-    panic.addEventListener("click", function () {
-        if (commandBusy) return;
+    var panic = button("cmd cmd-danger", "", function () {
         var key = armed ? "mini_panic_off_confirm" : "mini_panic_confirm";
-        runCommand(
-            withCoin(tr(key), order.coin),
-            "/api/panic",
-            { core: order.core, market: order.market, on: !armed },
+        var ask = trf(key, { coin, core });
+        if (!armed) {
+            // The core applies Panic to the whole market, even when opened from an emulator row.
+            var rows = (payloads.orders?.orders || []).filter(o => o.core === order.core && o.market === order.market);
+            var scope = trf("mini_panic_scope", { coin, core });
+            if (rows.length > 1) scope += ": " + rows.map(o =>
+                [sideLabel(o.side), o.entry_text, o.emulator ? "(E)" : ""].filter(Boolean).join(" ")).join(", ");
+            ask += "\n\n" + scope + "\n" + trf("mini_panic_other_cores", { coin });
+        }
+        runCommand(ask, "/api/panic", { core: order.core, market: order.market, on: !armed },
             function (result) {
                 if (typeof result.armed !== "boolean") return;
-                armed = result.armed;
-                paintPanic();
-            }
-        );
+                reflectPanic(order, result.armed);
+                paintPanic(result.armed);
+            }, order, { denied });
     });
-    line.appendChild(cancel);
-    line.appendChild(panic);
-    host.appendChild(line);
+    /** Preserve focus while the next poll confirms or rolls back the market flag. */
+    function paintPanic(value) {
+        armed = value;
+        panic.textContent = tr(armed ? "mini_panic_off" : "mini_panic_sell");
+        panic.classList.toggle("armed", !!armed);
+    }
+    /** Explain marketless orders without offering a command the host cannot address. */
+    function update(row, allowed, stopped) {
+        if (stopped || !row || !allowed) {
+            line.remove();
+            scope.textContent = stopped ? "" : tr(row ? "mini_view_only" : "mini_order_gone");
+            return;
+        }
+        order = row;
+        if (!line.isConnected || !line.childNodes.length) {
+            line.replaceChildren(cancel);
+            if (order.market) line.appendChild(panic);
+            for (var control of line.children) {
+                control.disabled = commandBusy;
+                control.setAttribute("aria-disabled", String(commandBusy));
+            }
+            host.appendChild(line);
+        }
+        paintPanic(row.panic_armed);
+        scope.textContent = tr("mini_cancel_scope") + marker + " · " +
+            (order.market ? trf("mini_panic_scope", { coin, core: compactCore(core) }) : tr("mini_order_no_market"));
+    }
+    update(order, owner);
+    return update;
 }

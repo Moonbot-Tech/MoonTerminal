@@ -26,9 +26,11 @@ import { addBackStop, bindChrome, defineTab, onPageVisibility, onTabChange, onVi
 import { STRATEGIES_TAB } from "./tabs/strategies.js";
 import { TRADES_TAB } from "./tabs/trades.js";
 import { stampLegacyLayers } from "./trade/prefs.js";
+import { syncInlineFeedback } from "./ui/cmd-line.js";
 import { syncHeaderHeight } from "./ui/header.js";
 import { bindSheetDrag, closeSheet, onSheetReset, onSheetToggle, sheetOpen } from "./ui/sheet.js";
 import { setRetry } from "./ui/state.js";
+import { syncReceipts } from "./ui/toast.js";
 
 if (labels.locale) {
     document.documentElement.lang = labels.locale;
@@ -81,11 +83,14 @@ onTabChange(dropCoreDetail);
 onTabChange(syncDetectsTicker);
 onTabChange(syncCoinView);
 onTabChange(syncDealsSwitch);
+onTabChange(syncInlineFeedback);
+onTabChange(syncReceipts);
 // The page shown or hidden: every poll of a hidden page stops, and resumes when it shows.
 onPageVisibility(syncLiveSheet);
 onPageVisibility(syncCoinView);
 onPageVisibility(syncChartDetects);
 onPageVisibility(syncDetectsTicker);
+onPageVisibility(syncReceipts);
 // Back closes the first of these that is open, else it folds the open groups.
 addBackStop({ open: function () { return sheetOpen; }, close: closeSheet });
 addBackStop({ open: chartDrawerShown, close: closeChartDrawer });
@@ -95,7 +100,7 @@ onSheetReset(stopSheetChart);
 onSheetToggle(syncBackButton);
 setRetry(refreshCurrent);
 
-bindChrome();
+bindChrome(settingsNavigate);
 mountReportChrome();
 mountDealsSwitch();
 bindPaneGestures();

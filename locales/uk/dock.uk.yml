@@ -40,8 +40,7 @@ detects.cfg.vpos_below: "Під графіком (клік — над ним)"
 # What the feed states instead of a blank pane. Four different facts, four strings: only
 # `empty_no_cores` asks the user to go and connect something, and the shared hidden-by-preset
 # sentence (`workspace.scope.all_hidden`) outranks all three from `scope_empty_text`.
-detects.empty: "Зараз сповіщень немає. Для карток стратегій увімкніть SoundAlert. Час показу задає KeepAlert."
-detects.empty_settings_hint: "Вигляд карток — шестірня ліворуч зверху"
+detects.empty: "Детектів поки немає"
 detects.empty_filtered: "Детекти є, але поточна область їх ховає"
 detects.empty_no_cores: "У цій групі немає доступних ядер — детектам нізвідки прийти"
 detects.field.none: "—"
@@ -114,9 +113,9 @@ dock.coins.count_few: "%{count} монети"
 dock.coins.count_many: "%{count} монет"
 dock.coins.exchange: "%{exchange} (ядро графіка)"
 # BTC mini panel and the one-line Detects strip.
-dock.tab.btc_mini: "BTC"
+dock.tab.btc_mini: "BTC/ETH"
 dock.tab.detects_strip: "Детекти (смуга)"
-dock.btc_mini.empty: "BTC немає на підключених ядрах"
+dock.btc_mini.empty: "%{coin} немає на підключених ядрах"
 dock.btc_mini.ticks: "тіки 2 год"
 dock.btc_mini.reference: "пунктир — ціна добу тому"
 dock.detects_strip.empty: "Детекти — детектів поки немає"

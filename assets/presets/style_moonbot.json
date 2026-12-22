@@ -8,11 +8,9 @@
     "key": "presets.description.style_moonbot"
   },
   "mode": "manual",
-  "builtin_version": 1,
   "sections": {
     "mode": "manual",
     "manual_dock": {
-      "exchange_books": "bars",
       "center": {
         "kind": "split",
         "axis": "horizontal",
@@ -21,6 +19,7 @@
             {
               "kind": "split",
               "axis": "vertical",
+              "fixed_px": 340,
               "children": [
                 [
                   {
@@ -33,13 +32,13 @@
                   {
                     "kind": "panel",
                     "name": "BtcMini",
-                    "fixed_px": 120
+                    "fixed_px": 205
                   },
                   0
                 ]
               ]
             },
-            0.265625
+            0
           ],
           [
             {
@@ -57,24 +56,8 @@
                 ],
                 [
                   {
-                    "kind": "split",
-                    "axis": "horizontal",
-                    "children": [
-                      [
-                        {
-                          "kind": "panel",
-                          "name": "ChartTabs"
-                        },
-                        null
-                      ],
-                      [
-                        {
-                          "kind": "panel",
-                          "name": "ExchangeBooks"
-                        },
-                        0.3191489361702128
-                      ]
-                    ]
+                    "kind": "panel",
+                    "name": "ChartTabs"
                   },
                   null
                 ],
@@ -108,6 +91,7 @@
     ],
     "chart_view": {
       "main": {
+        "chart_graphics": { "book_kind": "bars" },
         "orderbook_enabled": true,
         "show_zone": true
       },

@@ -39,6 +39,13 @@ pub const CHART_CORNER_BTN_SIZE: f32 = 15.0;
 /// `ChartTop` captions start below this, so a caption is never painted under a button.
 pub const CHART_CORNER_STRIP_H: f32 = CHART_CORNER_BTN_TOP + CHART_CORNER_BTN_SIZE;
 
+/// Close button bounds from the pane's top-right corner, in the caller's coordinates.
+/// GPUI uses content pixels directly. Chart text scales the button by the content zoom.
+pub fn chart_close_bounds(right: f32, top: f32, zoom: f32) -> [f32; 4] {
+    let side = 22.0 * zoom;
+    [right - 26.0 * zoom, top + 3.0 * zoom, side, side]
+}
+
 /// Header lockup width: the header strip is height-constrained, so the longer wordmark has to buy
 /// its room in width, or the mark shrinks inside a row whose height cannot follow it.
 const HEADER_LOGO_W: f32 = 86.0 * LOGO_PORT_SCALE;

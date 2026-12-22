@@ -89,7 +89,7 @@ impl Shell {
             return;
         }
         let width = f32::from(window.viewport_size().width);
-        if Self::lite_fits(control, width, cx) {
+        if control.fits(width, cx) {
             lite::start_reveal(control, window.window_handle(), cx);
             return;
         }
@@ -98,16 +98,6 @@ impl Shell {
                 .title(t!(control.label_key()).to_string()),
             cx,
         );
-    }
-
-    /// Whether the window's width leaves room for `control` — the predicates the header itself
-    /// applies (`design::window`). Only the ticker and the clock yield to the width.
-    fn lite_fits(control: LiteControl, width: f32, cx: &App) -> bool {
-        match control {
-            LiteControl::Ticker => crate::design::ticker_visible(cx, width),
-            LiteControl::Clock => crate::design::header_clock_visible(cx, width),
-            _ => true,
-        }
     }
 
     /// React to a change on the Lite channel: repaint, and drive the flash when it is in this
@@ -127,7 +117,7 @@ impl Shell {
     /// a coin menu's «places» (`drain_core_settings_goto`, which runs just before this), any popup
     /// from a click on a flashing control. The trigger hides again once the popup closes.
     ///
-    /// A popup is closed only on the EDGE where the configuration starts hiding its trigger — the
+    /// Close a popup when its trigger no longer fits or the configuration starts hiding it — the
     /// operator unticks it while it is open, or switches to Lite with it open. A popup's own
     /// `on_open_change` is the only other thing that closes it, and a trigger that is about to stop
     /// rendering cannot fire it. Removing the trigger while focus is inside its popover strands
@@ -172,11 +162,12 @@ impl Shell {
         let newly_hidden =
             hidden & !std::mem::replace(&mut self.lite_hidden_popup_controls, hidden);
         let mut closed = false;
+        let width = f32::from(window.viewport_size().width);
         for (control, is_open) in open {
             if !is_open {
                 continue;
             }
-            if newly_hidden & control.bit() == 0 {
+            if newly_hidden & control.bit() == 0 && control.fits(width, cx) {
                 lite.pin(control);
                 continue;
             }

@@ -6,6 +6,7 @@
 
 import { clamp01, finiteNumber } from "../core/format.js";
 import { hapticSelection } from "../core/haptics.js";
+import { pageVisible } from "../core/telegram.js";
 import { CENTER_HOLD_MS, CHART_DOUBLE_TAP_MS, CHART_DOUBLE_TAP_PX, CHART_DRAG_START_PX, CHART_HOLD_MS, LIVE_BREAK_HYSTERESIS_PX, LIVE_BREAK_SPEED, LIVE_BREAK_WINDOW_MS, PINCH_MIN_PX, SCALE_DRAG_PX, SCALE_MAX_PCT, SCALE_MIN_PCT, TWO_TAP_MS, WHEEL_DELTA_PER_NOTCH, WHEEL_LINES_PER_NOTCH, WHEEL_MAX_NOTCHES, WHEEL_PAN_PX_PER_NOTCH, WHEEL_PINCH_PX_PER_2X, WHEEL_PX_PER_2X } from "./constants.js";
 
 // TickChart methods of this subject; tick-chart.js puts them on the prototype.
@@ -66,7 +67,7 @@ export const gesturesMethods = {
         // The price line of the finger picking an order, or none once it left the zone.
         function preview(point, side) {
             var pick = self.orderPrice(point.y);
-            self.preview = pick ? { x: point.x, y: point.y, price: pick.price, text: pick.text, side: side, label: self.opts.previewLabel ? self.opts.previewLabel(pick.price, side) : "" } : null;
+            self.preview = pick ? { x: point.x, y: point.y, price: pick.price, text: pick.text, side: side } : null;
             self.draw();
         }
         function dropPreview() {
@@ -74,13 +75,32 @@ export const gesturesMethods = {
             self.preview = null;
             self.draw();
         }
-        // Long (Buy on spot) or Short at the cursor, when it stands on the book (cursor mode).
-        function tradeAtCursor(kind) {
+        /** Check the drawn decimal before recording a click or releasing a preview or line. */
+        function painted(pick) {
+            var tag = self.priceTag;
+            if (pick && tag && tag.visible && tag.text === pick.text && tag.side === pick.side &&
+                pageVisible() && cv.getClientRects().length) return true;
+            lastTap = bookTap = null;
+            if (self.opts.onTradeMiss) self.opts.onTradeMiss("moved");
+            return false;
+        }
+        /** A mouse Long may need two accepted left presses. Touch already counted its taps. */
+        function tradeAtCursor(kind, mouse) {
             var c = self.cursor;
             if (!c || !self.orderZone(c.x, c.y) || !self.opts.cursorSide) return false;
+            var previous = lastTap;
+            lastTap = null;
             var side = self.opts.cursorSide(kind);
-            var pick = self.orderPrice(c.y);
-            if (!side || !pick) return true;
+            // The tag owns the exact decimal string, including a snapped book quote.
+            var pick = c.pick;
+            if (!side || !painted(pick)) return true;
+            if (mouse && kind === "long" && !(self.opts.spotSingle && self.opts.spotSingle())) {
+                if (!previous || !previous.mouse || Date.now() - previous.at > CHART_DOUBLE_TAP_MS ||
+                    Math.abs(c.y - previous.y) > CHART_DOUBLE_TAP_PX) {
+                    lastTap = { at: Date.now(), y: c.y, mouse: true };
+                    return true;
+                }
+            }
             if (self.opts.onTradeTap) self.opts.onTradeTap(pick.price, side, pick.text);
             return true;
         }
@@ -89,6 +109,8 @@ export const gesturesMethods = {
                 try { cv.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer has no capture */ }
             }
             var at = rel(e);
+            // A second finger cannot start another price pick over a held order line.
+            if (self.dragLine) return;
             // A side button (Long, Short, Buy, Take) is held: this finger only picks a price.
             var side = self.opts.armed ? self.opts.armed() : null;
             if (side && !tradeTap) {
@@ -117,14 +139,17 @@ export const gesturesMethods = {
                 }
             }
             if (cursorMode() && e.pointerType === "mouse") {
-                // The mouse's cursor is the pointer: a click on the book trades (right: Short).
-                self.cursor = at;
-                self.draw();
+                // A book quote can expire between hover and press. Only the tag already
+                // painted at this pointer can trade; a new position needs another press.
+                var match = self.cursor && self.cursor.x === at.x && self.cursor.y === at.y;
+                if (!match) {
+                    self.cursor = at;
+                    self.draw();
+                }
                 if (self.orderZone(at.x, at.y)) {
-                    var twice = lastTap && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(at.y - lastTap.y) <= CHART_DOUBLE_TAP_PX;
-                    lastTap = twice ? null : { at: Date.now(), x: at.x, y: at.y };
-                    if (e.button === 2) tradeAtCursor("short");
-                    else if (twice || (self.opts.spotSingle && self.opts.spotSingle())) tradeAtCursor("long");
+                    if (!match) painted(null);
+                    else if (e.button === 2) tradeAtCursor("short", true);
+                    else if (e.button === 0) tradeAtCursor("long", true);
                     return;
                 }
             }
@@ -173,7 +198,7 @@ export const gesturesMethods = {
                         // and only once that travel is deliberate (`live`).
                         // A line grabbed where it is pinned to the edge goes to wherever the finger
                         // takes it: its price is far off the plot (panels/chart/trade.rs).
-                        self.dragLine = { level: line, price: line.price, id: holdId, grabY: hy - cv.getBoundingClientRect().top, live: false, pinned: self.levelPinned(line) };
+                        self.dragLine = { side: "move", level: line, price: line.price, id: holdId, grabY: hy - cv.getBoundingClientRect().top, live: false, pinned: self.levelPinned(line) };
                         self.draw();
                         return;
                     }
@@ -191,6 +216,8 @@ export const gesturesMethods = {
                 // touch held by no button is cancelled by any travel too: that is a scroll.
                 if (!self.orderZone(p.x, p.y) || (tradeTap.direct && Math.abs(p.y - tradeTap.y) > CHART_DOUBLE_TAP_PX)) {
                     tradeTap.out = true;
+                    // Some browsers deliver a final move even if the pointer stayed still.
+                    if (self.preview && !self.orderZone(self.preview.x, self.preview.y)) painted(null);
                     dropPreview();
                     hapticSelection();
                     return;
@@ -309,6 +336,7 @@ export const gesturesMethods = {
             }
             self.userMoved();
         });
+        /** Validate the last drawn quote before clearing the gesture and redrawing the plot. */
         function release(e, tapped) {
             stopHold();
             if (rightDrag && rightDrag.id === e.pointerId) {
@@ -330,9 +358,11 @@ export const gesturesMethods = {
                 var picked = tradeTap;
                 var shown = self.preview;
                 tradeTap = null;
-                dropPreview();
                 var p = rel(e);
-                if (!tapped || picked.out || !shown || !self.orderZone(p.x, p.y)) return;
+                // A new book can exclude a stationary pick without a pointermove.
+                var accepted = tapped && !picked.out && painted(self.orderZone(p.x, p.y) ? shown : null);
+                dropPreview();
+                if (!accepted) return;
                 if (picked.direct && self.opts.spotSingle && !self.opts.spotSingle()) {
                     // A spot order wants a double tap: the first one only remembers the row.
                     if (!(bookTap && Date.now() - bookTap.at <= CHART_DOUBLE_TAP_MS && Math.abs(p.y - bookTap.y) <= CHART_DOUBLE_TAP_PX)) {
@@ -353,13 +383,14 @@ export const gesturesMethods = {
             if (self.dragLine) {
                 // The new price is sent once, on release; a cancelled pointer sends nothing.
                 var moving = self.dragLine;
+                var now = self.currentLine(moving.level);
+                var send = tapped && moving.live && now && moving.price !== now.price && self.opts.onLineMove && painted(moving);
                 self.dragLine = null;
                 delete points[e.pointerId];
                 drag = null;
                 pinch = null;
                 self.draw();
-                var now = self.currentLine(moving.level);
-                if (tapped && moving.live && now && moving.price !== now.price && self.opts.onLineMove) self.opts.onLineMove(now, moving.price);
+                if (send) self.opts.onLineMove(now, moving.text);
                 return;
             }
             if (!Object.prototype.hasOwnProperty.call(points, e.pointerId)) return;
@@ -381,7 +412,7 @@ export const gesturesMethods = {
             var box = cv.getBoundingClientRect();
             var x = e.clientX - box.left;
             var y = e.clientY - box.top;
-            if (tap && lastTap && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS
+            if (tap && lastTap && !lastTap.mouse && Date.now() - lastTap.at <= CHART_DOUBLE_TAP_MS
                 && Math.abs(x - lastTap.x) <= CHART_DOUBLE_TAP_PX && Math.abs(y - lastTap.y) <= CHART_DOUBLE_TAP_PX) {
                 lastTap = null;
                 tap = false;

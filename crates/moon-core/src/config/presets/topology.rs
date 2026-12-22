@@ -17,7 +17,7 @@ fn is_false(value: &bool) -> bool {
 
 /// Fixed children carry fractions of their parent and flexible children omit the size.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum PresetNode {
     #[default]
     Empty,
@@ -34,14 +34,21 @@ pub enum PresetNode {
     },
     Split {
         axis: Axis,
+        /// A nested split may itself be a fixed-width column in its parent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixed_px: Option<f32>,
         children: Vec<(PresetNode, Option<f32>)>,
     },
 }
 
-/// Each side consumes a fraction of the window's width or height.
+/// Each side consumes a fraction of the window's width or height. Additive display
+/// options may occur both on the layout and on individual nodes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PresetTopology {
+    /// Auto's shared cores rail sits outside the dock. An absent preference
+    /// uses the same width as a fresh workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_width: Option<f32>,
     /// One ExchangeBooks per dock, including when it lives in a named tab strip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exchange_books: Option<crate::config::BookKind>,
@@ -72,6 +79,12 @@ pub fn px_from_frac(frac: f32, extent: f32, min_px: f32) -> f32 {
 }
 
 impl PresetTopology {
+    /// The rail stores logical pixels, independent of temporary window fitting.
+    pub fn auto_rail_width(&self) -> f32 {
+        self.rail_width
+            .unwrap_or(crate::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT)
+    }
+
     /// Visit occupied side docks in the same order used to enumerate names.
     fn sides(&self) -> impl Iterator<Item = &(PresetNode, f32)> {
         [&self.left, &self.right, &self.bottom]
@@ -118,6 +131,9 @@ impl PresetTopology {
 }
 
 impl PresetNode {
+    /// Larger live divider positions must use a portable fraction instead.
+    pub const MAX_FIXED_PX: f32 = 4000.;
+
     /// Select only an existing member. A changed layout never gains a missing panel.
     pub(super) fn select_tab(&mut self, name: &str) {
         match self {
@@ -137,14 +153,20 @@ impl PresetNode {
     fn valid_fractions(&self) -> bool {
         match self {
             Self::Empty => true,
-            Self::Panel { fixed_px, .. } => fixed_px.is_none_or(|px| px > 0.0 && px <= 4000.0),
+            Self::Panel { fixed_px, .. } => {
+                fixed_px.is_none_or(|px| px > 0.0 && px <= Self::MAX_FIXED_PX)
+            }
             Self::Tabs { panels, active } => {
                 active.as_ref().is_none_or(|name| panels.contains(name))
             }
-            Self::Split { children, .. } => {
-                children.iter().all(|(node, size)| {
-                    size.is_none_or(|f| (0.0..=1.0).contains(&f)) && node.valid_fractions()
-                }) && children.iter().filter_map(|(_, size)| *size).sum::<f32>() <= 1.0 + 1e-3
+            Self::Split {
+                children, fixed_px, ..
+            } => {
+                fixed_px.is_none_or(|px| px > 0.0 && px <= Self::MAX_FIXED_PX)
+                    && children.iter().all(|(node, size)| {
+                        size.is_none_or(|f| (0.0..=1.0).contains(&f)) && node.valid_fractions()
+                    })
+                    && children.iter().filter_map(|(_, size)| *size).sum::<f32>() <= 1.0 + 1e-3
             }
         }
     }
@@ -180,14 +202,28 @@ impl PresetNode {
                     *active = None;
                 }
             }
-            Self::Split { children, .. } => {
+            Self::Split {
+                children, fixed_px, ..
+            } => {
                 children.retain_mut(|(child, _)| {
                     child.retain(keep);
                     !matches!(child, Self::Empty)
                 });
                 match children.as_mut_slice() {
                     [] => *self = Self::Empty,
-                    [(only, _)] => *self = std::mem::take(only),
+                    // Tabs cannot carry their parent's fixed dimension. Keep its wrapper
+                    // but discard the surviving child's obsolete inner allocation.
+                    [(Self::Tabs { .. }, size)] if fixed_px.is_some() => *size = None,
+                    [(only, _)] => {
+                        // A child's former dimension was relative to the disappearing split.
+                        // The remaining panel now occupies the outer column or row.
+                        if let Self::Panel { fixed_px: size, .. }
+                        | Self::Split { fixed_px: size, .. } = only
+                        {
+                            *size = *fixed_px;
+                        }
+                        *self = std::mem::take(only);
+                    }
                     _ => {}
                 }
             }

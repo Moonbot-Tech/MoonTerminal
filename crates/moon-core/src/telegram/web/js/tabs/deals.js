@@ -40,10 +40,14 @@ function paintDealsPressed() {
     }
 }
 
-/** Put the Closed | Open switch over the two deals panes. */
+/** Keep both rail captions below the switch even when translated labels wrap. */
 export function mountDealsSwitch() {
     dealsSwitch = document.getElementById("deals-switch");
-    if (dealsSwitch) dealsSwitch.appendChild(dealsBar());
+    if (!dealsSwitch) return;
+    dealsSwitch.appendChild(dealsBar());
+    new ResizeObserver(() => {
+        dealsSwitch.parentElement.style.setProperty("--deals-h", dealsSwitch.offsetHeight + "px");
+    }).observe(dealsSwitch);
 }
 
 /** Show the switch on the deals panes only, with the shown one pressed (a tab-change listener). */

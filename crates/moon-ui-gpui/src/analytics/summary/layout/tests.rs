@@ -542,15 +542,15 @@ fn profit_chart_card_fits_every_language_theme_and_width(cx: &mut gpui::TestAppC
     let data = chart_summary();
     let all: BTreeSet<u64> = data.core_days.iter().map(|c| c.uid).collect();
     let last = data.days.len() - 1;
-    for (lines, picked, hover, shown) in [
-        (CoreLines::Top5, BTreeSet::new(), None, 5usize),
-        (CoreLines::Top5, BTreeSet::new(), Some(0usize), 5),
-        (CoreLines::Top5, BTreeSet::new(), Some(last), 5),
-        (CoreLines::Selected, all.clone(), Some(last / 2), 7),
+    for (lines, picked, hover) in [
+        (CoreLines::Top5, BTreeSet::new(), None),
+        (CoreLines::Top5, BTreeSet::new(), Some(0usize)),
+        (CoreLines::Top5, BTreeSet::new(), Some(last)),
+        (CoreLines::Selected, all.clone(), Some(last / 2)),
     ] {
         probe(
             cx,
-            |_| {
+            |width| {
                 let (data, picked) = (data.clone(), picked.clone());
                 Rc::new(move |p, cx| {
                     let derived = super::super::derived::derive_for_test(data.clone(), p);
@@ -568,7 +568,7 @@ fn profit_chart_card_fits_every_language_theme_and_width(cx: &mut gpui::TestAppC
                         on_bucket: Rc::new(|_, _, _| {}),
                         on_popup: Rc::new(|_, _, _, _| {}),
                     };
-                    profit_chart_el(&m, hover, &acts, p, cx)
+                    profit_chart_el(&m, width, hover, &acts, p, cx)
                 })
             },
             |visual, at, width| {
@@ -587,10 +587,15 @@ fn profit_chart_card_fits_every_language_theme_and_width(cx: &mut gpui::TestAppC
                 );
                 assert!(inside(marker, card), "scope marker escaped ({at})");
                 assert!(inside(plot, card), "plot escaped ({at})");
-                for i in 0..shown + 2 {
-                    let item = bounds(visual, &format!("sum-chart-legend-{i}"), at);
-                    assert!(inside(item, card), "legend item {i} escaped ({at})");
+                let total = bounds(visual, "sum-chart-legend-0", at);
+                let others = bounds(visual, "sum-chart-others", at);
+                let drawdown = bounds(visual, "sum-chart-drawdown", at);
+                assert!(total.origin.y >= plot.bottom(), "legend above plot ({at})");
+                for item in [total, others, drawdown] {
+                    assert!(inside(item, card), "legend escaped ({at})");
+                    assert_eq!(item.origin.y, total.origin.y, "legend wrapped ({at})");
                 }
+                assert!(total.right() <= others.origin.x && others.right() <= drawdown.origin.x);
                 let ticks: Vec<_> = (0..7)
                     .map(|i| bounds(visual, &format!("sum-chart-tick-{i}"), at))
                     .collect();
@@ -1058,6 +1063,7 @@ fn page(face: PageFace, width: f32) -> Rc<dyn Fn(MoonPalette, &gpui::App) -> Any
                     kpi: kpi_band_el(&band(true), cols, p, cx),
                     chart: profit_chart_el(
                         &ProfitChartModel::new(&derived, &ui, &jiff::tz::TimeZone::UTC, None, p),
+                        super::super::states::chart_width(width, cols, cx),
                         None,
                         &ChartActs {
                             on_lines: Rc::new(|_, _, _| {}),
@@ -1146,6 +1152,8 @@ fn assert_summary_tab_blocks_never_overlap(cx: &mut gpui::TestAppContext, face: 
                     let main = bounds(visual, "sum-main", at);
                     let chart = bounds(visual, "sum-main-chart", at);
                     let side = bounds(visual, "sum-side", at);
+                    let end = bounds(visual, "sum-chart-drawdown", at);
+                    assert!(inside(end, chart), "legend escaped the chart slot ({at})");
                     let ins = bounds(visual, "sum-ins-card", at);
                     let tr = bounds(visual, "sum-trades-card", at);
                     for (name, b) in [
@@ -1336,24 +1344,24 @@ fn risk_keeps_dd_of_profit_without_a_comparison(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Five long core names at a 1300 px card show whole in the legend, beside the total and the
-/// drawdown labels: no name is shortened, no two entries overlap, and the legend wraps rather
-/// than squeezing, in every language. A truncating name sized by its content collapses to "…".
+/// Long names used to wrap above the plot. Keep the highest earners whole in one row,
+/// even when picked in snapshot order, and fold the remaining names into one label.
 #[gpui::test]
-fn profit_legend_keeps_five_long_names_whole(cx: &mut gpui::TestAppContext) {
+fn profit_legend_folds_long_names_below_the_plot(cx: &mut gpui::TestAppContext) {
     use super::super::profit_chart::{ChartActs, ProfitChartModel, profit_chart_el};
     use super::super::state::{CoreLines, SummaryUi};
     let mut d = (*chart_summary()).clone();
     for (i, c) in d.core_days.iter_mut().enumerate() {
         c.name = format!("CORE_A{i} ~ EX-XX / ALPHA_GRID LONG VOLUMES (UNIT_0{i})");
+        c.total = i as f64 * 100.0;
     }
     let data = std::sync::Arc::new(d);
     let picked: BTreeSet<u64> = data.core_days[..5].iter().map(|c| c.uid).collect();
     probe_widths(
         cx,
-        &[1300.0],
+        &[1300.0, 2200.0],
         usdt,
-        |_| {
+        |width| {
             let (data, picked) = (data.clone(), picked.clone());
             Rc::new(move |p, cx| {
                 let derived = super::super::derived::derive_for_test(data.clone(), p);
@@ -1369,41 +1377,56 @@ fn profit_legend_keeps_five_long_names_whole(cx: &mut gpui::TestAppContext) {
                     on_bucket: Rc::new(|_, _, _| {}),
                     on_popup: Rc::new(|_, _, _, _| {}),
                 };
-                profit_chart_el(&m, None, &acts, p, cx)
+                profit_chart_el(&m, width, None, &acts, p, cx)
             })
         },
-        |visual, at, _| {
+        |visual, at, width| {
             let card = bounds(visual, "sum-chart-card", at);
-            let total = super::super::fmt_signed(data.days.iter().map(|d| d.profit).sum());
-            let mut texts = vec![t!("analytics.sum.chart.total", v = total).to_string()];
-            texts.extend(data.core_days[..5].iter().map(|c| c.name.clone()));
-            texts.push(t!("analytics.sum.chart.drawdown").to_string());
+            let plot = bounds(visual, "sum-chart-plot", at);
+            let total = bounds(visual, "sum-chart-legend-0", at);
+            assert!(total.origin.y >= plot.bottom(), "legend above plot ({at})");
+            let mut previous = total;
+            let mut count = 0;
+            for (i, core) in data.core_days[..5].iter().rev().enumerate() {
+                let Some(item) = visual.debug_bounds(leak(format!("sum-chart-legend-{}", i + 1)))
+                else {
+                    break;
+                };
+                let dot = bounds(visual, &format!("sum-chart-core-{}", 4 - i), at);
+                let name = bounds(visual, &format!("sum-chart-legend-name-{}", i + 1), at);
+                let need =
+                    visual.update(|_, cx| design::mono_caption_text_width(cx, &core.name, 400.0));
+                assert!(
+                    inside(dot, item) && fits(name, need),
+                    "wrong or cut name ({at})"
+                );
+                assert!(
+                    inside(item, card) && previous.right() <= item.origin.x,
+                    "{at}"
+                );
+                assert_eq!(item.origin.y, total.origin.y, "legend wrapped ({at})");
+                previous = item;
+                count += 1;
+            }
             assert!(
-                !texts[0].trim().is_empty() && !texts[6].trim().is_empty(),
+                (1..=3).contains(&count),
+                "unexpected core count {count} ({at})"
+            );
+            if width == 2200.0 {
+                assert_eq!(count, 3, "leaders folded with room to spare ({at})");
+            }
+            let others = bounds(visual, "sum-chart-others", at);
+            let need = visual.update(|_, cx| {
+                design::mono_caption_text_width(cx, &t!("analytics.sum.chart.others"), 400.0)
+            });
+            assert!(
+                fits(others, need) && previous.right() <= others.origin.x,
                 "{at}"
             );
-            let items: Vec<_> = (0..texts.len())
-                .map(|i| bounds(visual, &format!("sum-chart-legend-{i}"), at))
-                .collect();
-            for (i, text) in texts.iter().enumerate() {
-                let name = bounds(visual, &format!("sum-chart-legend-name-{i}"), at);
-                let need = visual.update(|_, cx| design::mono_caption_text_width(cx, text, 400.0));
-                assert!(fits(name, need), "legend name {i} shortened ({at})");
-                assert!(inside(items[i], card), "legend entry {i} escaped ({at})");
-                for (j, other) in items.iter().enumerate().skip(i + 1) {
-                    assert!(no_overlap(items[i], *other), "legend {i} over {j} ({at})");
-                }
-            }
-            let rows = items
-                .iter()
-                .map(|b| b.origin.y)
-                .fold(Vec::new(), |mut v, y| {
-                    if !v.iter().any(|r: &Pixels| (*r - y).abs() < px(1.0)) {
-                        v.push(y);
-                    }
-                    v
-                });
-            assert!(rows.len() > 1, "legend did not wrap ({at})");
+            assert!(
+                inside(others, card) && others.origin.y == total.origin.y,
+                "{at}"
+            );
         },
     );
 }
@@ -1421,7 +1444,7 @@ fn profit_legend_shrinks_a_very_long_name(cx: &mut gpui::TestAppContext) {
     let picked: BTreeSet<u64> = [data.core_days[0].uid].into_iter().collect();
     probe(
         cx,
-        |_| {
+        |width| {
             let (data, picked) = (data.clone(), picked.clone());
             Rc::new(move |p, cx| {
                 let derived = super::super::derived::derive_for_test(data.clone(), p);
@@ -1437,11 +1460,12 @@ fn profit_legend_shrinks_a_very_long_name(cx: &mut gpui::TestAppContext) {
                     on_bucket: Rc::new(|_, _, _| {}),
                     on_popup: Rc::new(|_, _, _, _| {}),
                 };
-                profit_chart_el(&m, None, &acts, p, cx)
+                profit_chart_el(&m, width, None, &acts, p, cx)
             })
         },
         |visual, at, _| {
             let card = bounds(visual, "sum-chart-card", at);
+            assert!(visual.debug_bounds("sum-chart-others").is_none(), "{at}");
             let item = bounds(visual, "sum-chart-legend-1", at);
             let name = bounds(visual, "sum-chart-legend-name-1", at);
             let value = bounds(visual, "sum-chart-legend-value-1", at);

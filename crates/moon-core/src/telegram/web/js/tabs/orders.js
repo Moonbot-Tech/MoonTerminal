@@ -10,10 +10,12 @@ import { pluralForm, tr, trf } from "../core/i18n.js";
 import { payloads } from "../core/store.js";
 import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { applyMoney } from "../ui/money.js";
-import { emptyState } from "../ui/state.js";
+import { emptyList } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
-import { openOrderSheet } from "./sheets/order-sheet.js";
-import { refreshAction, restoreScroll, sections } from "./shell.js";
+import { listSplit } from "./list-split.js";
+import { syncSheetDock } from "../ui/sheet.js";
+import { openOrderSheet, revokeOrderList, syncOrderSheet, selectedOrder } from "./sheets/order-sheet.js";
+import { restoreScroll, sections } from "./shell.js";
 
 // Dollar PnL of a set of orders: the sum of the server's dollar figures (order.pnl_usd) of
 // REAL orders, how many there were, and how many real orders with a PnL had no dollar value.
@@ -72,7 +74,7 @@ function orderChange(order) {
 }
 
 function orderResult(order) {
-    if (!order.pnl_text) return null;
+    if (!order.pnl_text) return el("span", "num order-pnl hint", "—");
     var node = el("span", "num order-pnl");
     // The server's text carries the unit: dollars for a USD-stable quote, else the quote. The
     // tone follows the sign of that rounded text, not the raw value.
@@ -92,32 +94,32 @@ function orderIsProblem() {
     return false;
 }
 
-/** Show status and figures here. Only the order sheet offers owner commands. */
+/** Keep both sides of the price comparison even when the host lacks a quote. */
 function orderRow(order, data) {
     var row = el("div", "row order-row");
     var main = el("div", "order-main");
     var top = el("div", "order-top");
     // (E) marks an emulated order, as the desktop orders table does.
-    coinTarget(top, order.coin, order.market, order.core, (order.coin || "") + (order.emulator ? " (E)" : ""));
+    var label = (order.coin || "") + (order.emulator ? " (E)" : "");
+    if (order.market) coinTarget(top, order.coin, order.market, order.core, label);
+    else top.appendChild(el("span", "name order-coin", label));
+    row.dataset.order = JSON.stringify([order.core, order.uid]);
+    row.dataset.market = JSON.stringify([order.core, order.market]);
+    row.classList.toggle("selected-row", selectedOrder() === row.dataset.order);
     top.appendChild(el("span", "badge order-side " + sideClass(order.side), sideLabel(order.side)));
     if (order.panic_armed) top.appendChild(el("span", "badge order-armed", tr("mini_panic_armed")));
     main.appendChild(top);
     // Entry -> current price, then entry volume. Each figure is one unbreakable unit and the
     // line wraps between them, so no price is ever cut to an ellipsis.
     var flow = el("div", "sub order-flow");
-    if (order.entry_text || order.mark_text) {
-        var prices = el("span", "order-bit");
-        prices.appendChild(el("span", "k", tr("mini_orders_entry")));
-        prices.appendChild(el("span", "num", order.entry_text || "?"));
-        if (order.mark_text) {
-            prices.appendChild(el("span", "order-arrow", " → "));
-            prices.appendChild(el("span", "num order-mark", order.mark_text));
-        }
-        flow.appendChild(prices);
-    }
+    var prices = flow.appendChild(el("span", "order-bit"));
+    prices.appendChild(el("span", "k", tr("mini_orders_entry")));
+    prices.appendChild(el("span", "num", order.entry_text || "—"));
+    prices.appendChild(el("span", "order-arrow", " → "));
+    prices.appendChild(el("span", "num order-mark", order.mark_text || "—"));
     if (order.volume_text) {
         var volume = el("span", "order-bit");
-        if (flow.firstChild) volume.appendChild(document.createTextNode("· "));
+        volume.appendChild(document.createTextNode("· "));
         volume.appendChild(el("span", "k", tr("mini_orders_volume")));
         volume.appendChild(el("span", "num", order.volume_text));
         flow.appendChild(volume);
@@ -148,39 +150,72 @@ function orderRow(order, data) {
     return row;
 }
 
-// Order count plus the dollar sum of real orders (knownPnl), same rounding as the group heads.
+/** Count all rows and explain the scope of any valued PnL. */
 function ordersSummary(orders) {
-    var line = el("p", "summary spread");
+    var line = el("div", "card order-summary pane-summary");
+    if (new Set(orders.map(orderCoreKey)).size === 1) line.appendChild(el("b", "order-owner", whereLabel(orders[0])));
     line.appendChild(el("span", "", tr("mini_orders_summary").replace("{n}", String(orders.length))));
     var pnl = knownPnl(orders);
     if (pnl.known || pnl.unvalued) {
         var fig = el("span", "");
         applyMoney(fig, "num money-col", pnl.unvalued ? null : signedDollars(pnl.sum), pnl.sum);
         line.appendChild(fig);
+        line.appendChild(el("small", "", tr("mini_pnl_scope")));
     }
     return line;
 }
 
+/** A single core does not need its own group header or another copy of the total. */
+function whereLabel(order) {
+    return [order.core_name, order.exchange].filter(Boolean).join(" · ");
+}
+
+// A wrapped name must scroll away when pinning it would cover the first tap target.
+const headerSizes = new ResizeObserver(function () {
+    var list = sections.orders.querySelector(".split-list");
+    if (!list?.clientHeight) return;
+    for (var head of list.querySelectorAll(".group-head")) {
+        head.classList.toggle("scroll-head", list.clientHeight - head.offsetHeight < 44);
+    }
+});
+
+/** Rebind the height check after a poll replaces the list and its group headers. */
 function paintOrders() {
+    headerSizes.disconnect();
     var host = sections.orders;
     var y = window.pageYOffset || 0;
-    clear(host);
+    if (!host.querySelector(".list-split")) clear(host);
     var data = payloads.orders || {};
     var orders = Array.isArray(data.orders) ? data.orders : [];
     if (!orders.length) {
-        host.appendChild(emptyState(tr("mini_empty_orders"), refreshAction()));
+        clear(host);
+        syncSheetDock();
+        host.appendChild(emptyList("inbox", "mini_empty_orders", "mini_empty_orders_note"));
         restoreScroll(y);
         return;
     }
-    host.appendChild(ordersSummary(orders));
-    ensureCollapse("orders", orders, orderCoreKey);
+    host.querySelector(".order-summary")?.remove();
+    host.prepend(ordersSummary(orders));
+    var root = listSplit(host, 252, syncSheetDock);
+    var list = root.querySelector(".split-list");
+    var previous = list.scrollTop;
+    clear(list);
+    root.querySelector(".split-detail").replaceChildren(el("p", "choose-item", tr("mini_choose_order")));
+    syncSheetDock();
+    if (new Set(orders.map(orderCoreKey)).size === 1) {
+        for (var order of orders) list.appendChild(orderRow(order, data));
+        list.scrollTop = previous;
+        restoreScroll(y);
+        return;
+    }
+    ensureCollapse("orders", orders, orderCoreKey, true);
     // Core groups arrive in exchange sections; each section gets the terminal's caption.
     var sectionsOf = groupBy(orders, function (order) { return String(order.exchange || ""); });
     var s;
     for (s = 0; s < sectionsOf.length; s++) {
-        if (sectionsOf[s].key) host.appendChild(el("h2", "section-label", sectionsOf[s].key));
+        if (sectionsOf[s].key) list.appendChild(el("h2", "section-label", sectionsOf[s].key));
         appendGroups(
-            host,
+            list,
             "orders",
             sectionsOf[s].items,
             orderIsProblem,
@@ -192,8 +227,16 @@ function paintOrders() {
             orderGroupSummary
         );
     }
+    headerSizes.observe(list);
+    for (var head of list.querySelectorAll(".group-head")) headerSizes.observe(head);
+    list.scrollTop = previous;
     restoreScroll(y);
 }
 
-// The open-orders pane of the deals tab.
-export const ORDERS_TAB = { paint: paintOrders, path: "/api/orders" };
+// The tape shares the list's grant. A denial must also retire the cached rows and clock.
+export const ORDERS_TAB = {
+    paint: paintOrders,
+    path: "/api/orders",
+    afterRead: syncOrderSheet,
+    revoke: revokeOrderList
+};

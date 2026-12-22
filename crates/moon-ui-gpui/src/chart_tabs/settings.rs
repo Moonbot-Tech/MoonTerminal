@@ -17,6 +17,11 @@ use moon_core::config::ChartBucket;
 use moon_ui::MoonInputState;
 
 impl ChartTabs {
+    /// Use the same normalized override and fallback as the active graphics popup.
+    pub(crate) fn book_kind(&self, cx: &App) -> moon_core::config::BookKind {
+        super::graphics_popup::GraphicsPopupHost::graphics_cfg(self, cx).book_kind
+    }
+
     /// Return the active tab's persistence key: Main is `(0, Shared)`; AddToChart and Custom use
     /// `(num, bucket)`. Persistence still skips Custom tabs; see `persist_active`.
     pub(super) fn active_stack_key(&self) -> (u32, ChartBucket) {

@@ -463,7 +463,7 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
     let body = cmd.split('}').next().unwrap_or("");
     assert!(
         body.contains("min-height: var(--tap);")
-            && css.contains("--tap: calc(44px * var(--ui-scale));")
+            && css.contains("--tap: calc(44px * max(1, var(--ui-scale)));")
             && body.contains("white-space: nowrap;"),
         "Panic Sell must stay on one line and keep the 44px tap height (at the Medium scale)"
     );
@@ -497,10 +497,11 @@ fn mini_list_groups_start_collapsed_until_the_user_toggles() {
         "row count and problems must not decide the default"
     );
     assert!(
-        js.contains("ensureCollapse(\"orders\", orders, orderCoreKey);")
+        js.contains("ensureCollapse(\"orders\", orders, orderCoreKey, true);")
+            && ensure.contains("if (expanded) collapse[pane][slot] = false;")
             && js.contains("ensureCollapse(\"strategies\", withRows, strategyCoreKey);")
             && js.contains("ensureCollapse(\"cores\", cores, null);"),
-        "orders, strategies and cores must seed the collapsed default"
+        "orders open by default while strategies and cores start collapsed"
     );
     assert!(
         js.contains(
@@ -644,10 +645,13 @@ fn mini_telegram_feedback_is_feature_detected() {
         js.contains("BackButton") && js.contains("typeof button.show"),
         "the header back button must be feature-detected"
     );
+    let css = read_mini_app_css();
+    let stamped = ".side-nav .updated:has(b) .age-label";
+    let status = ".side-nav .updated:is(.loading, .none, .failed) .age-label";
     assert!(
-        js.contains("header.clientWidth <= uiPx(300)"),
-        "the updated-time word is dropped at 300px of the Medium page (the cutoff follows \
-         Settings → Scale) so the title row does not wrap"
+        braced_body(&css, stamped).contains("display: none;")
+            && braced_body(&css, status).contains("display: block;"),
+        "the rail may hide the age label beside a timestamp but must keep read status visible"
     );
     let badge = braced_body(&js, "function balanceBadge(");
     assert!(
@@ -676,7 +680,9 @@ fn mini_failed_background_read_keeps_data_but_not_on_auth_failure() {
         "401 and 403 must skip the stale branch so the session error is shown: {guard}"
     );
     assert!(
-        stale.contains("showStale(") && stale.contains("return;"),
+        stale.contains("syncStale(name, res);")
+            && stale.contains("return;")
+            && braced_body(&js, "function syncStale(").contains("showStale(stale[name],"),
         "a failed background read must show the stale bar and stop there"
     );
     assert!(

@@ -7,33 +7,120 @@ use crate::Backend;
 
 use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
 
-/// Render the header selectors without a trading session.
+/// Feed synthetic names and a failed update into the production header layout.
 struct PresetHeader(f32, String, bool);
 
 impl gpui::Render for PresetHeader {
-    /// Exercise the same selector and highlight overlay used by the header.
+    /// Use the real pills, trading status, updater and frame controls without starting services.
     fn render(
         &mut self,
         _: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        use gpui::{ParentElement, Styled, px};
-        crate::design::chrome_section(cx)
-            .w(px(self.0))
-            .child(crate::chrome::terminal_chrome::workspace_pill(
-                "header-workspace-mode-pill",
-                "MANUAL".into(),
-                crate::design::ui_value(cx, 84.),
-                moon_ui::MoonPalette::active(cx),
+        use crate::chrome::terminal_chrome as chrome;
+        use crate::design;
+        use gpui::{IntoElement, ParentElement, Styled, px};
+        use moon_ui::{MoonPalette, MoonWindowFrame, h_flex};
+        let p = MoonPalette::active(cx);
+        let state = crate::update::UpdateState::Failed {
+            version: moon_core::update::ReleaseVersion {
+                major: 1,
+                minor: 2,
+                patch: 3,
+            },
+            message: "synthetic".into(),
+        };
+        let row = chrome::HeaderRow {
+            brand: chrome::header_brand(
+                MoonWindowFrame::main("header-brand", 0.).drag_handle(),
+                self.0,
+                p,
                 cx,
-            ))
-            .child(super::preset_trigger(self.1.clone(), self.2, false, cx))
+            )
+            .into_any_element(),
+            selectors: design::chrome_section(cx)
+                .child(chrome::workspace_pill(
+                    "header-workspace-mode-pill",
+                    rust_i18n::t!("workspace.mode.classic").to_string(),
+                    p,
+                    cx,
+                ))
+                .child(super::preset_trigger(
+                    self.1.clone(),
+                    self.2,
+                    false,
+                    self.0,
+                    cx,
+                )),
+            trading: design::chrome_section(cx)
+                .child(chrome::header_core_pill(
+                    &self.1, p.accent, false, self.0, p, cx,
+                ))
+                .children(chrome::header_trade_mode_tag(Some(false)))
+                .child(chrome::gear_trigger().render()),
+            room: h_flex().flex_1().min_w_0(),
+            update: Some(chrome::update_button::cluster(
+                chrome::update_button::update_button_label(&state).expect("retry"),
+                &state,
+                String::new(),
+                p,
+                cx,
+                self.0,
+                |_, _, _| {},
+            )),
+            ambient: Vec::new(),
+        };
+        row.render(
+            h_flex()
+                .w(px(self.0))
+                .h(design::header_height_px(cx))
+                .flex_none(),
+            self.0,
+            p,
+            cx,
+        )
+    }
+}
+
+/// The label and arrow are one centered row with the same spacing in both pickers.
+fn assert_selector_spacing(visual: &mut gpui::VisualTestContext) {
+    let mut previous = None;
+    for (pill, label, caret) in [
+        (
+            "header-workspace-mode-pill",
+            "header-workspace-mode-pill-label",
+            "header-workspace-mode-pill-caret",
+        ),
+        (
+            "header-preset-pill",
+            "header-preset-pill-label",
+            "header-preset-pill-caret",
+        ),
+    ] {
+        let pill = visual.debug_bounds(pill).expect("pill");
+        let label = visual.debug_bounds(label).expect("label");
+        let caret = visual.debug_bounds(caret).expect("caret");
+        let close = |a: gpui::Pixels, b: gpui::Pixels| {
+            assert!((a - b).abs() <= gpui::px(1.), "{a:?} vs {b:?}")
+        };
+        close(label.center().y, caret.center().y);
+        close(pill.center().y, caret.center().y);
+        let gap = caret.left() - label.right();
+        let pad = label.left() - pill.left();
+        assert!(gap > gpui::px(0.) && gap <= pad);
+        close(pad, pill.right() - caret.right());
+        if let Some((other_pad, other_gap)) = previous {
+            close(pad, other_pad);
+            close(gap, other_gap);
+        }
+        previous = Some((pad, gap));
     }
 }
 
 /// A long preset keeps a readable label budget while the ring leaves both hitboxes unchanged.
 #[gpui::test]
 fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppContext) {
+    use crate::design::COMPACT_HEADER_W;
     use crate::window::group_window::GROUP_WINDOW_MIN_W;
     use gpui::px;
     use moon_core::config::UiThemeMode;
@@ -52,26 +139,83 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
                 app,
             )
         });
-        for width in [GROUP_WINDOW_MIN_W, 2090.] {
-            let mut plain = None;
-            for highlighted in [false, true] {
-                let window =
-                    cx.add_window(move |_, _| PresetHeader(width, "W".repeat(64), highlighted));
-                let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-                visual.update(|window, app| {
-                    let _ = window.draw(app);
-                });
-                let mode = visual
-                    .debug_bounds("header-workspace-mode-pill")
-                    .expect("mode");
-                let preset = visual.debug_bounds("header-preset-pill").expect("preset");
-                assert!(preset.left() > mode.right() && preset.right() <= px(width));
-                assert_eq!(preset.size.height, mode.size.height);
-                assert!(preset.size.width >= px(120.) && preset.size.width < px(210.));
-                if let Some(bounds) = plain {
-                    assert_eq!(preset, bounds);
+        for code in ["en", "ru", "es", "uk", "tr", "pt", "vi", "zh"] {
+            let _locale = crate::test_locale::force(code);
+            for (width, stacked) in [
+                (COMPACT_HEADER_W / 2., true),
+                (COMPACT_HEADER_W / 1.25, true),
+                (COMPACT_HEADER_W, true),
+                (GROUP_WINDOW_MIN_W, false),
+                (2090., false),
+            ] {
+                let mut plain = None;
+                for highlighted in [false, true] {
+                    let window = cx.open_window(gpui::size(px(width), px(110.)), move |_, _| {
+                        PresetHeader(width, "W".repeat(64), highlighted)
+                    });
+                    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+                    visual.update(|window, app| {
+                        let _ = window.draw(app);
+                    });
+                    let mode = visual
+                        .debug_bounds("header-workspace-mode-pill")
+                        .expect("mode");
+                    let preset = visual.debug_bounds("header-preset-pill").expect("preset");
+                    assert!(preset.left() > mode.right() && preset.right() <= px(width));
+                    let core = visual.debug_bounds("core").expect("core");
+                    let controls = visual
+                        .debug_bounds("window-controls")
+                        .expect("window controls");
+                    let update = visual
+                        .debug_bounds("terminal-update")
+                        .expect("retry update");
+                    assert!(
+                        controls.right() <= px(width)
+                            && (!crate::design::show_custom_window_controls()
+                                || controls.size.width > px(0.)),
+                        "{width} {code} {controls:?}"
+                    );
+                    assert!(
+                        update.size.width > px(0.)
+                            && update.right() <= px(width)
+                            && update.left() >= core.right(),
+                        "{width} {code} {update:?} {core:?}"
+                    );
+                    assert_eq!(
+                        core.top() >= preset.bottom(),
+                        stacked,
+                        "{width} {code} {theme:?}"
+                    );
+                    if stacked {
+                        assert!(
+                            controls.left() >= preset.right() && update.top() >= preset.bottom(),
+                            "{width} {code} {controls:?} {preset:?} {update:?}"
+                        );
+                    } else {
+                        assert!(
+                            core.left() > preset.right() && controls.left() > update.right(),
+                            "{width} {code} {controls:?} {update:?}"
+                        );
+                    }
+                    assert_eq!(preset.size.height, mode.size.height);
+                    let minimum = if width < COMPACT_HEADER_W {
+                        30.
+                    } else if width == COMPACT_HEADER_W {
+                        55.
+                    } else {
+                        120.
+                    };
+                    assert!(
+                        preset.size.width >= px(minimum) && preset.size.width < px(210.),
+                        "{code} {width} {preset:?}"
+                    );
+                    assert_selector_spacing(&mut visual);
+                    if let Some(bounds) = plain {
+                        assert_eq!(preset, bounds);
+                    }
+                    plain = Some(preset);
+                    visual.update(|window, _| window.remove_window());
                 }
-                plain = Some(preset);
             }
         }
     }
@@ -153,6 +297,7 @@ fn the_newcomer_set_matches_the_specification() {
     assert_eq!(
         shown,
         vec![
+            LiteControl::WorkspaceMode,
             LiteControl::MarketBadge,
             LiteControl::Balance,
             LiteControl::SizeButtons,

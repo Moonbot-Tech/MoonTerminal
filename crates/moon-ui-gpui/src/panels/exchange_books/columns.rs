@@ -2,12 +2,7 @@
 
 use moon_core::session::CoreId;
 
-/// Spot and futures on the same exchange have independent order books.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct VenueKey {
-    pub(crate) exchange: String,
-    pub(crate) spot: bool,
-}
+pub(crate) use moon_core::config::layout::VenueKey;
 
 /// The chart supplies the reference instrument and already shows its own venue.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -69,12 +64,21 @@ pub(crate) enum PanelState {
     NoChart,
     Loading,
     Columns,
+    AllOff,
+    Nowhere,
     OneCore,
     AllOnChartMarket,
     HiddenByMode,
     NoneFit {
         excluded: Vec<(String, Exclusion)>,
     },
+}
+
+impl PanelState {
+    /// Keep the call to action and the destination of its click in sync.
+    pub(super) fn offers_chooser(&self) -> bool {
+        matches!(self, Self::AllOff | Self::HiddenByMode)
+    }
 }
 
 /// Only an extra numeric prefix denotes a scale difference, in either chart direction.
@@ -90,7 +94,7 @@ pub(super) fn different_coin(coin: &str, chart: &str) -> Exclusion {
 }
 
 /// Keep unresolved and unlisted venues, rejecting identity matches with different raw contracts.
-fn eligible_market<'a>(
+pub(super) fn eligible_market<'a>(
     chart: &ChartMarket,
     facts: &'a CoreFacts,
 ) -> Result<Option<&'a str>, Exclusion> {
@@ -148,12 +152,14 @@ pub(crate) fn build_columns(
 
     let state = if chart_only {
         PanelState::OneCore
-    } else if !columns.is_empty() {
+    } else if columns.iter().any(|c| c.loading || c.market.is_some()) {
         PanelState::Columns
-    } else if excluded.is_empty() {
-        PanelState::AllOnChartMarket
-    } else {
+    } else if !excluded.is_empty() {
         PanelState::NoneFit { excluded }
+    } else if !columns.is_empty() {
+        PanelState::Nowhere
+    } else {
+        PanelState::AllOnChartMarket
     };
     (columns, state)
 }

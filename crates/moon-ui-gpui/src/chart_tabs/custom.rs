@@ -1027,6 +1027,21 @@ fn same_charts(open: &[(CoreId, String)], wanted: &[(CoreId, String)]) -> bool {
     open.len() == wanted.len() && wanted.iter().all(|chart| open.contains(chart))
 }
 
+/// Resolve a single click or Enter before the bulk command consumes the new tab's membership.
+pub(super) fn open_picked_coin(
+    slot: super::popup_slot::PopupSlot,
+    selected: &mut HashSet<(CoreId, String)>,
+    coin: (CoreId, String),
+) -> Option<(CoreId, String)> {
+    if slot.picking_for_new_tab() {
+        selected.clear();
+        selected.insert(coin);
+        None
+    } else {
+        Some(coin)
+    }
+}
+
 /// Coin search in the tab strip. The selected coin opens on the ACTIVE tab (Main → fullscreen
 /// chart; Add/Custom → its stack). Popup plumbing lives in [`super::common`].
 impl CoinPopupHost for ChartTabs {
@@ -1048,8 +1063,15 @@ impl CoinPopupHost for ChartTabs {
         self.close_chart_popup(ChartPopup::Coin, cx);
         cx.notify();
     }
+    /// A single pick on the plus shortcut routes through normal scope checks and persistence.
     fn open_picked_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
-        self.open_coin_on_active(core, market, cx);
+        if let Some((core, market)) =
+            open_picked_coin(self.popup_slot(), &mut self.coin_selected, (core, market))
+        {
+            self.open_coin_on_active(core, market, cx);
+        } else {
+            self.open_selected_in_new_tab(cx);
+        }
     }
 
     fn coin_popup_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {

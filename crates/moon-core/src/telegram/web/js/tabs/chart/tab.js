@@ -16,19 +16,19 @@ import { payloads } from "../../core/store.js";
 import { uiPx } from "../../core/scale.js";
 import { pageVisible } from "../../core/telegram.js";
 import { paintScaleButton, paintTradePanel, setTradeBarHost, setTradePanelBox, tradePanelBox, watchTradeBar } from "../../trade/bar.js";
-import { chartMarket, chartUnavailable, chartViewOnly, setChartMarket, setChartUnavailable } from "../../trade/market.js";
-import { setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
+import { chartMarket, chartUnavailable, chartViewOnly, displayCoreName, setChartMarket, setChartUnavailable } from "../../trade/market.js";
+import { priceText, setOrderView, tradeReady, writeLocked } from "../../trade/order.js";
 import { activeTab, chartActive, chartLayers, chartTabs, chartView, closeChartTab, openChartTab, saveTabs, scaleOf, sessionFromMs, setChartActive, setChartScale, setTabFutures, tabKey } from "../../trade/prefs.js";
 import { button, chartIcon } from "../../ui/button.js";
-import { header } from "../../ui/header.js";
+import { landscape } from "../../ui/header.js";
 import { closeSheet } from "../../ui/sheet.js";
 import { emptyState } from "../../ui/state.js";
 import { tradeSay } from "../../ui/toast.js";
-import { markUpdated } from "../../ui/updated.js";
+import { chartRead } from "../../ui/updated.js";
 import { setMarketOpener } from "../market-link.js";
 import { sections, selectTab, syncBackButton } from "../shell.js";
 import { dropChartDetects, mountChartDetects, syncChartDetects } from "./detects.js";
-import { closeChartDrawer, mountChartDrawer, paintPositionsPanel, resetChartDrawer } from "./drawer.js";
+import { closeChartDrawer, denyChartDrawer, mountChartDrawer, paintPositionsPanel, resetChartDrawer } from "./drawer.js";
 import { openChartMore } from "./more.js";
 import { openMarketPicker } from "./picker.js";
 import { chartLiveButton, disarmTrade, mountTradeStage, onLineMove, onTradeTap, paintChartCore, paintChartNotes, paintPosition, paintSideButtons, paintTradeBusy, previewLabel, releaseArm, tradeArm } from "./stage.js";
@@ -49,6 +49,7 @@ let marketTabsBox = null;
 
 // Keep the horizontal viewport while the side panel lays the same list out vertically.
 let marketStrip = null;
+const feedback = document.querySelector(".cstack");
 const marketCoreNames = new Map();
 let revealSideMarket = false;
 
@@ -83,10 +84,23 @@ function closeMarketTab(key) {
     paintChart();
 }
 
+/** Invalidate earlier metadata and close trading controls without dropping a viewer's tape. */
+function denyTrading() {
+    chartMarketGen += 1;
+    clearTimeout(marketRetryTimer);
+    marketRetryTimer = null;
+    setChartMarket("forbidden");
+    setChartUnavailable(false);
+    disarmTrade();
+    paintTradePanel();
+    paintChartCore();
+    paintPosition();
+}
+
 /** Read the active tab's market: futures or spot, leverage, the position, the minimum. */
 function refreshChartMarket() {
     var t = activeTab();
-    if (!t) return;
+    if (!t || (viewLive && viewLive.stopped)) return;
     if (marketRetryTimer) clearTimeout(marketRetryTimer);
     marketRetryTimer = null;
     chartMarketGen += 1;
@@ -106,10 +120,12 @@ function refreshChartMarket() {
             if (chartUnavailable) retry();
             return;
         }
+        if (res.status === 401 || res.status === 403) chartRead("market", res.status);
         if (res.ok && res.data && typeof res.data.futures === "boolean") {
             setChartMarket(res.data);
+            if (viewLive) viewLive.refreshCards();
             setChartUnavailable(false);
-            if (current === "chart") markUpdated("chart");
+            chartRead("market", 200);
             if (t.f !== res.data.futures) {
                 setTabFutures(t, res.data.futures);
                 saveTabs();
@@ -124,9 +140,9 @@ function refreshChartMarket() {
             setChartMarket("missing");
             setChartUnavailable(false);
         } else if (res.status === 403) {
-            setChartMarket("forbidden");
-            setChartUnavailable(false);
-            paintMarketTabs();
+            denyTrading();
+            if (revealSideMarket) placeChartRows();
+            return;
         } else {
             // Preserve a known market and its permissions through a temporary failure.
             if (chartMarket !== "forbidden" && (!chartMarket || typeof chartMarket !== "object")) {
@@ -155,7 +171,6 @@ export function paintChart() {
         more.setAttribute("aria-haspopup", "dialog");
         host.appendChild(more);
         setTradePanelBox(host.appendChild(el("div", "trade-panel")));
-        watchTradeBar(tradePanelBox);
         chartBody = host.appendChild(el("div", "chart-tab-body"));
         chartSideBox = host.appendChild(el("aside", "chart-side"));
         chartSideBox.setAttribute("data-no-gestures", "");
@@ -173,7 +188,7 @@ export function paintChart() {
     host.classList.toggle("no-market", !t);
     paintMarketTabs();
     if (!t) {
-        header.style.removeProperty("--chart-plot-width");
+        feedback.style.removeProperty("--chart-plot-width");
         releaseArm();
         unmountCoinView();
         chartMounted = "";
@@ -198,7 +213,7 @@ export function paintChart() {
     if (chartMounted !== tabKey(t) || !viewLive) {
         chartMounted = tabKey(t);
         revealSideMarket = true;
-        header.style.removeProperty("--chart-plot-width");
+        feedback.style.removeProperty("--chart-plot-width");
         setChartMarket(null);
         setChartUnavailable(false);
         releaseArm();
@@ -215,9 +230,11 @@ export function paintChart() {
             },
             onTradeTap: onTradeTap,
             onLineMove: onLineMove,
-            onTradeMiss: function () {
+            /** A missed book and an unpainted quote need different retry instructions. */
+            onTradeMiss: function (reason) {
+                if (reason === "moved") disarmTrade();
                 haptic("error");
-                tradeSay(tr("mini_trade_tap_book"), "warn");
+                tradeSay(reason === "moved" ? tr("mini_trade_price_moved") : tr("mini_trade_tap_book"), "warn");
             },
             // Spot: the book itself buys (sensor mode, a market ready to trade).
             bookTap: function () {
@@ -240,6 +257,10 @@ export function paintChart() {
                 return kind;
             },
             previewLabel: previewLabel,
+            priceText: priceText,
+            isSpot: function (core) {
+                return Number(core) === t.c && chartMarket && chartMarket.futures === false;
+            },
             scale: function () { return scaleOf(mounted); },
             // Pinch changes the chart immediately. Fit the toolbar only when fingers lift.
             onScale: function (pct, pinching) {
@@ -258,15 +279,23 @@ export function paintChart() {
                 for (i = 0; i < list.length; i++) if (list[i].id === t.c && finiteNumber(list[i].ping_ms)) return list[i].ping_ms;
                 return null;
             },
+            feedback,
             onPlotWidth: function (width) {
-                header.style.setProperty("--chart-plot-width", width + "px");
+                if (width == null) feedback.style.removeProperty("--chart-plot-width");
+                else feedback.style.setProperty("--chart-plot-width", width + "px");
             },
-            onData: function () {
-                var core = viewLive.data.chart_core;
-                if (core && core.name && marketCoreNames.get(t.c) !== core.name) {
-                    marketCoreNames.set(t.c, core.name);
+            /** Revoke the current market before a pending read can rearm its controls. */
+            onDenied: function () {
+                denyTrading();
+                denyChartDrawer();
+                if (document.querySelector(".chart-more-grid")) closeSheet();
+            },
+            onData: function (d) {
+                var name = displayCoreName(d.chart_core && d.chart_core.name, t.c);
+                if (d.chart_core && marketCoreNames.get(t.c) !== name) {
+                    marketCoreNames.set(t.c, name);
                     marketTabsBox.querySelectorAll(".market-tab-core").forEach(function (label) {
-                        if (label.dataset.coreId === String(t.c)) label.textContent = " · " + core.name;
+                        if (label.dataset.coreId === String(t.c)) label.textContent = name ? " · " + name : "";
                     });
                 }
                 paintPosition();
@@ -278,6 +307,7 @@ export function paintChart() {
             }
         });
         mountTradeStage(view);
+        watchTradeBar(tradePanelBox);
         chartRows = {
             hero: view.root.querySelector(".coin-hero"), modes: view.root.querySelector(".coin-modes"),
             status: view.root.querySelector(".chart-status"), details: view.root.querySelector(".trade-details"),
@@ -312,17 +342,24 @@ export function initChartTab(settings) {
     window.addEventListener("resize", function () { placeChartRows(); });
     setMarketOpener(openChartMarket);
     setOrderView({
+        closeDrawer: closeChartDrawer,
+        denyTrading,
         paintBusy: paintTradeBusy,
         disarm: disarmTrade,
         paintPanel: paintTradePanel,
+        checkingShown: () => !!sections.chart.querySelector("[data-trade-checking]")?.getClientRects().length,
         reread: refreshChartMarket
     });
     setTradeBarHost({
         paintNotes: paintChartNotes,
+        /** The picker follows access even when a retry leaves the market and its kind unchanged. */
         paintStage: function () {
             var watch = chartViewOnly();
-            if (watch && document.querySelector(".chart-more-grid [data-mode]")) closeSheet();
-            sections.chart.classList.toggle("watch-only", watch);
+            if (watch && document.querySelector(".chart-more-grid [data-mode], .lev-grid")) closeSheet();
+            if (sections.chart.classList.contains("watch-only") !== watch) {
+                sections.chart.classList.toggle("watch-only", watch);
+                paintMarketTabs();
+            }
             paintSideButtons();
             paintTradeBusy();
         }
@@ -361,7 +398,7 @@ function watchChartRoom(host) {
 function placeChartRows(rebuilt) {
     var host = sections.chart;
     if (!host || !chartSideBox || !host.clientHeight) return;
-    var aside = window.matchMedia("(orientation: landscape) and (min-width: 500px) and (max-height: 540px)").matches;
+    var aside = landscape.matches;
     if (!rebuilt && marketStrip) rememberMarketScroll(marketTabsBox.querySelector(".market-list"));
     host.classList.toggle("rows-aside", aside);
     host.setAttribute("data-rows", aside ? "aside" : "top");
@@ -378,12 +415,15 @@ function placeChartRows(rebuilt) {
             marketTabsBox.after(r.min, r.ping);
         } else {
             r.stage.before(r.hero, r.status);
-            r.hero.append(r.ping, r.core, r.modes);
+            r.hero.querySelector(".chart-quote").appendChild(r.core);
+            r.hero.append(r.ping, r.modes);
             r.status.append(r.details, r.min);
         }
     }
-    if (!aside) placeMarketStrip(rebuilt || moved);
-    else if (moved || (revealSideMarket && chartMarket)) {
+    if (!aside) {
+        revealSideMarket = false;
+        placeMarketStrip(rebuilt || moved);
+    } else if (moved || (revealSideMarket && chartMarket)) {
         revealSideMarket = false;
         // Position and Join/Split arrive after the initial paint. Reveal once after layout.
         requestAnimationFrame(function () {
@@ -477,7 +517,7 @@ function paintMarketTabs() {
         var kind = open.appendChild(el("span", "market-tab-kind", t.f === null ? "" : t.f ? "F" : "S"));
         var listCores = payloads.cores && payloads.cores.cores;
         var core = Array.isArray(listCores) && listCores.find(function (item) { return item.id === t.c; });
-        var name = marketCoreNames.get(t.c) || (core && core.name);
+        var name = marketCoreNames.has(t.c) ? marketCoreNames.get(t.c) : displayCoreName(core && core.name, t.c);
         var label = kind.appendChild(el("span", "market-tab-core", name ? " · " + name : ""));
         label.dataset.coreId = String(t.c);
         tab.appendChild(open);

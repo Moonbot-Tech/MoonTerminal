@@ -8,7 +8,7 @@ use moon_ui::{DockArea, DockItem, PanelState, PanelView};
 
 use super::*;
 use crate::persistence::dock_persist;
-use crate::shell::presets::topology;
+use crate::shell::presets::{DockFit, topology};
 use crate::window::detached;
 
 /// Manual workspaces own their dock and selection per group.
@@ -55,8 +55,8 @@ fn activate(
     }
 }
 
-/// Return whether a layout was installed, removing omitted identities before MoonUI can append them.
-pub(crate) fn install(
+/// Return the temporary fit of the installed dock, keeping omitted identities out of MoonUI.
+pub(in crate::shell) fn install(
     dock: &mut DockArea,
     cx: &mut Context<DockArea>,
     window: &mut Window,
@@ -64,12 +64,12 @@ pub(crate) fn install(
     extent: topology::Extent,
     hidden: &mut Vec<Rc<dyn PanelView>>,
     restore: impl Fn(&str) -> PanelState,
-) -> bool {
+) -> Option<DockFit> {
     let mut requested = tree.panel_names();
     let mut seen = std::collections::HashSet::new();
     requested.retain(|name| seen.insert(name.clone()));
     if requested.is_empty() {
-        return false;
+        return None;
     }
     let live = dock.topology_by_name(cx).panel_names();
     for name in &live {
@@ -94,9 +94,28 @@ pub(crate) fn install(
             extra.push(panel);
         }
     }
-    dock.apply_topology_by_name(&topology::pixels(tree.clone(), extent), extra, window, cx);
+    let mut layout = topology::pixels(tree.clone(), extent);
+    let mut fit = DockFit::default();
+    fit.fit(&mut layout, extent);
+    fit.remember_preset(tree);
+    dock.apply_topology_by_name(&layout, extra, window, cx);
     activate_layout(tree, dock, window, cx);
-    true
+    Some(fit)
+}
+
+/// Rebudget only split bases. MoonUI retains the current panel instances, tabs and zoom.
+pub(in crate::shell) fn refit(
+    fit: &mut DockFit,
+    dock: &mut DockArea,
+    extent: topology::Extent,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let mut layout = dock.topology_by_name(cx);
+    fit.fit(&mut layout, extent);
+    if layout != dock.topology_by_name(cx) {
+        dock.apply_topology_by_name(&layout, Vec::new(), window, cx);
+    }
 }
 
 /// Activate each requested strip without reopening a deliberately collapsed side.
@@ -122,11 +141,15 @@ pub(in crate::shell) fn activate_layout(
 /// Update the existing panel even when the preset keeps the exact same topology.
 pub(crate) fn apply_book(
     tree: &PresetTopology,
-    style: &gpui::Entity<moon_core::config::BookKind>,
+    style: &gpui::Entity<Option<moon_core::config::BookKind>>,
     app: &mut gpui::App,
 ) {
-    if let Some(kind) = tree.exchange_books {
-        crate::panels::ExchangeBooksPanel::select_kind(style, kind, app);
+    if tree
+        .panel_names()
+        .iter()
+        .any(|name| name == "ExchangeBooks")
+    {
+        crate::panels::ExchangeBooksPanel::select_kind(style, tree.exchange_books, app);
     }
 }
 
@@ -138,7 +161,7 @@ impl SectionGlue for ManualDock {
 
     /// The structural dump adds active tabs to the otherwise name-only topology.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        cx.capture_dock(PresetMode::Manual)
+        cx.capture_live_dock(PresetMode::Manual)
     }
 
     /// Hidden panels remain owned by this Shell until the user returns.
@@ -156,7 +179,8 @@ impl SectionGlue for ManualDock {
             .get(&cx.group)
             .map(|stored| stored.hidden.clone())
             .unwrap_or_default();
-        cx.manual_applied = cx.shell.dock.update(cx.app, |dock, app| {
+        let generation = cx.shell.begin_auto_topology_application();
+        let fit = cx.shell.dock.update(cx.app, |dock, app| {
             install(
                 dock,
                 app,
@@ -172,6 +196,14 @@ impl SectionGlue for ManualDock {
                 },
             )
         });
+        cx.shell
+            .finish_auto_topology_application(generation, cx.app);
+        cx.manual_applied = fit.is_some();
+        if let Some(fit) = fit {
+            cx.shell.backend.update(cx.app, |b, _| {
+                b.manual_fits.insert(cx.group.clone(), fit);
+            });
+        }
         if cx.manual_applied
             && let Some(style) = cx
                 .shell

@@ -21,20 +21,30 @@ section.enter-left {
     to { opacity: 1; transform: none; }
 }
 
-/* Pull-to-refresh disc: rises from under the header while the list is pulled down. */
+/* Reserve space above the first row as the disc emerges from under the header. */
+main::before {
+    content: "";
+    display: block;
+    height: var(--pull-space, 0px);
+    transition: height 0.2s ease;
+}
+
+.pull-refresh.pulling ~ main::before { transition: none; }
+.pull-refresh.spinning ~ main::before { height: var(--pull-space, calc(var(--tap) + var(--sp-4))); }
+
 .pull-refresh {
     position: fixed;
     top: var(--header-h, 52px);
-    left: 50%;
+    left: calc((100% + var(--rail, var(--inset-left)) - var(--inset-right)) / 2);
     z-index: 5;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: calc(40 * var(--px));
-    height: calc(40 * var(--px));
+    width: var(--tap);
+    height: var(--tap);
     border-radius: 50%;
-    border: 1px solid var(--line);
-    background: var(--card);
+    border: 1px solid var(--shell-line);
+    background: var(--shell-panel);
     color: var(--hint);
     box-shadow: 0 2px 8px var(--shadow-soft);
     opacity: 0;
@@ -47,7 +57,14 @@ section.enter-left {
     transition: none;
 }
 
+/* Keep the disc's bounds and shadow fixed while its arrow turns. */
+.pull-refresh.pulling svg {
+    transform: rotate(var(--pull-turn, 0deg));
+}
+
 .pull-refresh.spinning {
+    /* A pending read belongs to the gap at the start of the document. */
+    position: absolute;
     transform: translate(-50%, var(--sp-2));
     opacity: 1;
 }
@@ -57,6 +74,7 @@ section.enter-left {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    main::before { transition: none; }
     .pull-refresh.spinning svg {
         animation: none;
     }
@@ -64,8 +82,7 @@ section.enter-left {
 
 .pull-refresh.armed,
 .pull-refresh.spinning {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--shell-link);
 }
 
 .pull-refresh svg {

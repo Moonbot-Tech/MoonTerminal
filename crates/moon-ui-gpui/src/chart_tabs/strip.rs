@@ -74,7 +74,7 @@ pub(super) fn hand_off_focus(
     }
 }
 
-/// The full MoonTabStrip order, including overflow items. Only numbered tabs have a badge source.
+/// All navigable tabs, including overflow items. Only numbered tabs have a badge source.
 pub(super) fn strip_tabs<'a, T>(
     add: &'a [(u32, ChartBucket, T)],
     custom: &'a [(u32, ChartBucket, T)],
@@ -185,10 +185,10 @@ impl Render for ChartTabs {
             },
             window.window_handle(),
         );
-        // Keep the click snapshot and the rendered items in exactly the keyboard's order.
+        // Keep one snapshot for the click and close callbacks, including the non-navigable shortcut.
         // How much room the tabs want, which the foldable buttons must leave them.
         let mut tab_widths = Vec::new();
-        let (tab_keys, items): (Vec<_>, Vec<_>) = strip_tabs(&self.add, &self.custom)
+        let (mut tab_keys, mut items): (Vec<_>, Vec<_>) = strip_tabs(&self.add, &self.custom)
             .map(|(tab, panel)| {
                 let label = match &tab {
                     Tab::Main => "Main".to_string(),
@@ -211,9 +211,12 @@ impl Render for ChartTabs {
                 if let Some(badge) = badge {
                     item = item.badge(badge);
                 }
-                (tab, item)
+                (Some(tab), item)
             })
             .unzip();
+        tab_keys.insert(1, None);
+        items.insert(1, MoonTabItem::new("+").closable(false));
+        tab_widths.insert(1, strip_fit::tab_width(cx, "+", None, false));
         let tab_keys = Rc::new(tab_keys);
         let view = cx.entity();
         // Match the strip height to `fit_height` so UI or font scaling keeps its underline aligned.
@@ -231,6 +234,14 @@ impl Render for ChartTabs {
                 let view = view.clone();
                 move |ix, event, window, app| {
                     let Some(tab_id) = tab_keys.get(ix).cloned() else {
+                        return;
+                    };
+                    let Some(tab_id) = tab_id else {
+                        view.update(app, |this, cx| {
+                            this.open_coin_popup(cx);
+                            this.popup_slot_mut().pick_for_new_tab();
+                            window.focus(&this.coin_input.read(cx).focus_handle(cx), cx);
+                        });
                         return;
                     };
                     // Read before entering the view update: the detached window must open on THIS
@@ -259,7 +270,7 @@ impl Render for ChartTabs {
                 let tab_keys = tab_keys.clone();
                 let view = view.clone();
                 move |ix, _event, _window, app| {
-                    let Some(tab_id) = tab_keys.get(ix).cloned() else {
+                    let Some(Some(tab_id)) = tab_keys.get(ix).cloned() else {
                         return;
                     };
                     if matches!(tab_id, Tab::Main) {
@@ -286,12 +297,15 @@ impl Render for ChartTabs {
 
         // Lite: what this strip draws this frame. A popup whose button it no longer draws closes
         // first, through that popup's own exit, so nothing below builds it.
-        let lite = crate::chrome::lite::LiteView::resolve(
+        let mut lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
             &self.group,
             window.window_handle(),
             cx,
         );
+        if self.popup_slot().picking_for_new_tab() {
+            lite.pin(LiteControl::ChartCoinSearch);
+        }
         super::lite::close_hidden_popup(self, &lite, window, cx);
         let p_strip = MoonPalette::active(cx);
         // Facet skin: the tab row carries no fill and closes on a fading rule; see the row below.

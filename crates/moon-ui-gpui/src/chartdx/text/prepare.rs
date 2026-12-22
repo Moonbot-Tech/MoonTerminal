@@ -43,7 +43,7 @@ impl RenderState {
         let ink = color(self.axis_label);
         let readout = color(self.readout_label);
         let label_neutral = color(self.label_neutral);
-        // The corner caption uses a dedicated chart-theme color without a backdrop.
+        // The caption foreground is independent of each module's backing plate.
         let caption_fg = color(self.caption_label);
         let mut firetest_text_drawn = false;
         let mut readout_metrics_changed = false;
@@ -112,14 +112,7 @@ impl RenderState {
             let plot_h = view.bounds[3] / sf;
             let plot_bottom = plot_top + plot_h;
             let plot_right = plot_left + plot_w;
-            // The ladder's row text goes first, so every label laid out after it — the cursor's
-            // values among them — prints over it rather than under it.
-            // The volume column's edge is this frame's: a hidden book or a bars book has none.
-            self.panes[idx].ladder_volumes_right = None;
-            if orderbook_enabled {
-                self.draw_ladder_text(ctx, idx, sf)?;
-            }
-            // Cluster labels likewise sit under every label laid out after them.
+            // Cluster labels sit under every label laid out after them.
             self.draw_cluster_labels(ctx, idx, sf)?;
             // Bottom-volume scale readout: the visible maximum against the band's top
             // reference line and the visible average against its own. Without them the two lines
@@ -280,6 +273,12 @@ impl RenderState {
             };
             readout_metrics_changed |=
                 self.draw_pane_captions(ctx, idx, caption_input, caption_fg)?;
+            // Use this frame's button positions, including on the first frame after a resize.
+            // Cursor labels below still need the edge of the volumes actually drawn.
+            self.panes[idx].ladder_volumes_right = None;
+            if orderbook_enabled {
+                self.draw_ladder_text(ctx, idx, sf)?;
+            }
             // This pane's captions were drawn from labels the substitution had already reached.
             // `refresh_pane_labels` runs on the SYNC paths and on the countdown tick, not on this
             // one, so a presented frame can still carry captions built before the swap; the flag

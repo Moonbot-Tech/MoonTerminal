@@ -62,31 +62,29 @@ impl Ticks {
         (i128::from(index) * i128::from(self.exchange_units)) as f64 / self.col_scale
     }
 
-    /// Every finer book can quote a passive edge. Coarse gaps must stay blank.
-    fn accepts_volume(&self, row: i64) -> bool {
-        self.col <= self.grid
-            || (i128::from(row) * i128::from(self.grid)) % i128::from(self.col) == 0
-    }
-
     /// A price between finer ticks rounds outwards, even when depth at that price would be
     /// displayed in the adjacent bucket. Coarse books still require an exact common price.
     fn passive_price(&self, row: i64, short: bool) -> Option<f64> {
-        if row <= 0 || !self.accepts_volume(row) {
-            return None;
-        }
         let price = i128::from(row) * i128::from(self.grid);
         let col = i128::from(self.col);
+        if row <= 0 || (self.col > self.grid && price % col != 0) {
+            return None;
+        }
         let index = ((price + if short { col - 1 } else { 0 }) / col)
             .try_into()
             .ok()?;
         Some(self.price(index))
     }
 
-    /// Map an exchange tick outward by side, or to the nearest coarse row.
-    fn row(&self, index: i64, ask: bool) -> Option<i64> {
+    /// Validate coarse levels against the native chart tick before zoom rounds
+    /// them to a display bucket. The bucket label need not be a tradable price.
+    fn row(&self, index: i64, ask: bool, step: i64) -> Option<i64> {
         let price = i128::from(index) * i128::from(self.col);
-        let grid = i128::from(self.grid);
-        let offset = if self.col > self.grid {
+        if self.col > self.grid && price % i128::from(self.grid) != 0 {
+            return None;
+        }
+        let grid = i128::from(self.grid) * i128::from(step);
+        let offset = if i128::from(self.col) > grid {
             grid / 2
         } else if ask {
             grid - 1
@@ -97,11 +95,12 @@ impl Ticks {
     }
 }
 
-/// Sum snapped level notionals in descending rows, preserving quote units without a USD rate.
+/// Sum venue notionals in descending buckets. Keep labels and order eligibility in native ticks.
 pub(crate) fn align(
     levels: &[BookLevel],
     col_tick: f64,
     grid_tick: f64,
+    step: i64,
     rows: RangeInclusive<i64>,
     usd_rate: Option<f64>,
 ) -> Vec<GridRow> {
@@ -117,6 +116,7 @@ pub(crate) fn align(
     let mut result: Vec<_> = rows
         .clone()
         .rev()
+        .map(|bucket| bucket * step)
         .map(|price_ticks| GridRow {
             price_ticks,
             bid_value: 0.0,
@@ -135,20 +135,18 @@ pub(crate) fn align(
             continue;
         }
         let index = index as i64;
-        let Some(row) = ticks.row(index, level.ask) else {
+        let Some(row) = ticks.row(index, level.ask, step) else {
             continue;
         };
         if !rows.contains(&row) {
             continue;
         }
         let cell = &mut result[(*rows.end() - row) as usize];
-        if ticks.accepts_volume(row) {
-            let volume = level.qty * ticks.price(index) * rate;
-            if level.ask {
-                cell.ask_value += volume;
-            } else {
-                cell.bid_value += volume;
-            }
+        let volume = level.qty * ticks.price(index) * rate;
+        if level.ask {
+            cell.ask_value += volume;
+        } else {
+            cell.bid_value += volume;
         }
     }
     result

@@ -1300,11 +1300,11 @@ fn a_chart_host_shows_one_overlay_at_a_time() {
     // hiding checks ownership so a late close report cannot shut the popup that replaced it.
     let slot = code_only(&read_src("chart_tabs/popup_slot.rs"));
     assert!(
-        slot.contains("self.0.replace(popup).filter(|prev| *prev != popup)"),
+        slot.contains("self.current.replace(popup).filter(|prev| *prev != popup)"),
         "popup_slot.rs: showing a popup must name the one it displaced"
     );
     assert!(
-        slot.contains("if self.0 != Some(popup)"),
+        slot.contains("if self.current != Some(popup)"),
         "popup_slot.rs: hiding must be a no-op unless that popup is the one showing"
     );
     // Every popover on a host routes its open/close report through the slot rather than a setter of

@@ -6,7 +6,7 @@
 //   loadDetectsPrefFromCloud, syncScaleChoices, settingsNavigate.
 // Must not: let a read replace a draft: SETTINGS_TAB.holdReads keeps it.
 
-import { api } from "../core/api.js";
+import { api, commandUnresolved } from "../core/api.js";
 import { clear, el, svgEl } from "../core/dom.js";
 import { inputNumber } from "../core/format.js";
 import { haptic, hapticImpact, hapticSelection } from "../core/haptics.js";
@@ -14,27 +14,33 @@ import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { UI_SCALES, setUiScale, uiScale } from "../core/scale.js";
 import { cloudStorage, prefTouched } from "../core/storage.js";
-import { payloads, storeRead } from "../core/store.js";
+import { forgetRead, payloads, storeRead } from "../core/store.js";
 import { headerBackAvailable } from "../core/telegram.js";
 import { SPAN_CHOICES, chartLayers, loadChartPrefsFromCloud, setChartLayers } from "../trade/prefs.js";
 import { button } from "../ui/button.js";
-import { emptyState } from "../ui/state.js";
-import { markUpdated } from "../ui/updated.js";
+import { markUpdated, readState } from "../ui/updated.js";
 import { paintSideButtons } from "./chart/stage.js";
 import { paintChart } from "./chart/tab.js";
 import { DETECTS_PREF_KEY, detectsAddToChart, setDetectsAddToChart } from "./detects.js";
-import { reloadPane, restoreScroll, sections } from "./shell.js";
+import { disable, searchBox, splitColumns } from "./settings-controls.js";
+import { refreshCurrent, reloadPane, restoreScroll, sections, selectTab, settingsOrigin, syncStale } from "./shell.js";
 
 // True while the Settings draft differs from the last loaded or saved settings,
 // or a save is still in flight. A reload must not replace that draft.
 function settingsBusy() {
-    return settingsSaving || settingsIsDirty();
+    return settingsSaving || !!unconfirmed || settingsIsDirty();
 }
 
 // Settings draft. Cores and zone are display data and stay out of the snapshot.
 let settingsForm = null;
 
-let settingsBaseSnap = "";
+let savedForm = null;
+let unconfirmed = null;
+let unavailable = "";
+let reverted = {};
+let readError = null;
+let split = false;
+let divider;
 
 let settingsRevision = 0;
 
@@ -63,13 +69,25 @@ const SETTINGS_CATEGORIES = [
 
 /** The chart's look in one line, as moon-mobile's Settings list sums it up. */
 function settingsChartSummary() {
-    function onOff(on) { return tr(on ? "mini_settings_on" : "mini_settings_off"); }
-    return [
-        tr("mini_settings_chart_mark") + " " + onOff(chartLayers.mark),
-        tr("mini_settings_chart_liq") + " " + onOff(chartLayers.liq),
-        tr(chartLayers.compact ? "mini_settings_chart_detects_compact_short" : "mini_settings_chart_detects_full_short"),
-        tr(chartLayers.gridStatic ? "mini_settings_chart_grid_static_short" : "mini_settings_chart_grid_dynamic_short")
-    ].join(" · ");
+    return tr(chartLayers.compact ? "mini_settings_chart_detects_compact_short" : "mini_settings_chart_detects_full_short");
+}
+
+/** Reflect late cloud reads without replacing the focused choice or either scroll container. */
+function syncChartSettings() {
+    var host = sections.settings;
+    var summary = host.querySelector('[data-settings-category="chart"] .settings-category-summary');
+    if (summary) summary.textContent = settingsChartSummary();
+    for (var control of host.querySelectorAll("[data-chart-layer]")) {
+        var value = chartLayers[control.dataset.chartLayer];
+        if (control.getAttribute("role") === "switch") control.setAttribute("aria-checked", String(value));
+        else {
+            var on = control.value === String(value);
+            control.classList.toggle("on", on);
+            control.setAttribute("aria-pressed", String(on));
+        }
+    }
+    var note = host.querySelector(".settings-compact-note");
+    if (note) note.textContent = tr(chartLayers.compact ? "mini_settings_chart_compact_note" : "mini_settings_chart_detects_note");
 }
 
 /**
@@ -85,68 +103,71 @@ function settingsChart(host) {
         setChartLayers(patch);
         paintSideButtons();
         hapticSelection();
-        settingsRender();
+        syncChartSettings();
     }
-    function toggle(attr, on, labelKey, noteKey, patch) {
+    /** Read the live layer when pressed, including any cloud update since rendering. */
+    function toggle(attr, field, labelKey, noteKey) {
         var row = el("div", "row spread settings-row");
         var text = el("div", "grow");
         text.appendChild(el("div", "settings-label", tr(labelKey)));
         if (noteKey) text.appendChild(el("div", "settings-caption", tr(noteKey)));
         row.appendChild(text);
-        row.appendChild(settingsSwitch(on, tr(labelKey), attr, function () { change(patch); }));
+        var control = settingsSwitch(chartLayers[field], tr(labelKey), attr, () => change({ [field]: !chartLayers[field] }));
+        control.dataset.chartLayer = field;
+        row.appendChild(control);
         card.appendChild(row);
     }
-    function choices(attr, titleKey, items, current, field, short) {
-        card.appendChild(el("div", "settings-label settings-sub", tr(titleKey)));
+    /** Keep a typed value for the write and a string value for matching subsequent reads. */
+    function choices(attr, titleKey, items, field, short) {
+        var block = card.appendChild(el("div", "settings-block"));
+        block.appendChild(el("div", "settings-label settings-sub", tr(titleKey)));
         var group = el("div", "settings-choices" + (short ? " short" : ""));
         group.setAttribute("role", "group");
         group.setAttribute("aria-label", tr(titleKey));
         items.forEach(function (item) {
-            var on = item.value === current;
-            var b = button("settings-choice" + (on ? " on" : ""), "", function () {
-                var patch = {};
-                patch[field] = item.value;
-                change(patch);
-            });
-            b.setAttribute("aria-pressed", on ? "true" : "false");
+            var b = button("settings-choice", "", () => change({ [field]: item.value }));
+            b.dataset.chartLayer = field;
+            b.value = item.value;
             b.setAttribute("data-settings", attr + ":" + item.value);
             b.appendChild(el("span", "settings-label", tr(item.key)));
             if (item.note) b.appendChild(el("span", "settings-caption", tr(item.note)));
             group.appendChild(b);
         });
-        card.appendChild(group);
+        block.appendChild(group);
+        if (field === "compact") block.appendChild(el("div", "settings-caption settings-compact-note"));
     }
-    toggle("chart-mark", chartLayers.mark, "mini_settings_chart_mark_title", "mini_settings_chart_mark_note", { mark: !chartLayers.mark });
-    toggle("chart-liq", chartLayers.liq, "mini_settings_chart_liq_title", "mini_settings_chart_liq_note", { liq: !chartLayers.liq });
+    toggle("chart-mark", "mark", "mini_settings_chart_mark_title", "mini_settings_chart_mark_note");
+    toggle("chart-liq", "liq", "mini_settings_chart_liq_title", "mini_settings_chart_liq_note");
     choices("chart-detects", "mini_settings_chart_detects", [
         { value: false, key: "mini_settings_chart_detects_full" },
         { value: true, key: "mini_settings_chart_detects_compact" }
-    ], chartLayers.compact, "compact");
+    ], "compact");
     choices("chart-session", "mini_settings_chart_session", [
         { value: "day", key: "mini_settings_chart_session_day" },
         { value: "month", key: "mini_settings_chart_session_month" },
         { value: "never", key: "mini_settings_chart_session_never" }
-    ], chartLayers.session, "session");
-    toggle("chart-join-split", chartLayers.joinSplit, "mini_settings_chart_join_split", "", { joinSplit: !chartLayers.joinSplit });
+    ], "session");
+    toggle("chart-join-split", "joinSplit", "mini_settings_chart_join_split", "");
     choices("chart-grid", "mini_settings_chart_grid", [
         { value: false, key: "mini_settings_chart_grid_dynamic" },
         { value: true, key: "mini_settings_chart_grid_static" }
-    ], chartLayers.gridStatic, "gridStatic");
+    ], "gridStatic");
     choices("chart-grid-level", "mini_settings_chart_grid_level", [
         { value: 0, key: "mini_settings_chart_grid_dim" },
         { value: 1, key: "mini_settings_chart_grid_normal" },
         { value: 2, key: "mini_settings_chart_grid_bright" },
         { value: 3, key: "mini_settings_chart_grid_contrast" }
-    ], chartLayers.gridLevel, "gridLevel", true);
+    ], "gridLevel", true);
     choices("chart-background", "mini_settings_chart_background", [
         { value: "theme", key: "mini_settings_chart_bg_theme" },
         { value: "dark_gray", key: "mini_settings_chart_bg_dark" },
         { value: "light_gray", key: "mini_settings_chart_bg_light" }
-    ], chartLayers.background, "background");
+    ], "background");
     choices("chart-span", "mini_settings_chart_span", SPAN_CHOICES.map(function (ms) {
         return { value: ms, key: "mini_settings_chart_span_" + ms / 60000 };
-    }), chartLayers.span, "span", true);
+    }), "span", true);
     host.appendChild(card);
+    syncChartSettings();
 }
 
 /** Say whether AddToChart detects are shown; the choice is this device's, not the bot's. */
@@ -175,33 +196,31 @@ function settingsDetects(host) {
 /** Summarize enabled notification kinds from the retained draft. */
 function settingsNotifySummary() {
     var active = [];
+    if (!settingsForm) return tr("mini_settings_summary_off");
     if (settingsForm.tradesOn) active.push(tr("mini_settings_summary_trades"));
     if (settingsForm.downOn) active.push(tr("mini_settings_summary_cores"));
     return active.length ? active.join(" · ") : tr("mini_settings_summary_off");
 }
 
 /** Open a registry category or return to the list without discarding unsaved edits. */
-export function settingsNavigate(id) {
+export function settingsNavigate(id, entering = false) {
+    if (entering && settingsForm && (settingsSaving || settingsPhase !== "idle")) id = "notifications";
     settingsCategoryId = id;
     hapticSelection();
     settingsRender();
     restoreScroll(0);
-    var focus = sections.settings.querySelector(id ? "[data-settings-back]" : "[data-settings-category]");
+    var focus = sections.settings.querySelector(id ? ".settings-detail h2" : ".settings-category");
     if (focus) focus.focus({ preventScroll: true });
 }
 
-/** Append the existing notification form under its category title. */
+/** Keep Save outside the independently scrolling notification form. */
 function settingsNotifications(host) {
-    host.appendChild(settingsNote());
-    host.appendChild(settingsTradesCard());
-    host.appendChild(settingsDownCard());
-    host.appendChild(settingsSaveBlock());
+    host.append(settingsNote(), settingsTradesCard(), settingsDownCard());
 }
 
-/** Return whether the current form differs from its last adopted settings baseline. */
+/** Compare against the last accepted snapshot, even after temporarily muting a card. */
 function settingsIsDirty() {
-    if (!settingsForm || !settingsBaseSnap) return false;
-    return settingsSnap(settingsForm) !== settingsBaseSnap;
+    return savedForm && settingsSnap(settingsForm) !== settingsSnap(savedForm);
 }
 
 /** Return a numerically sorted copy of `ids`, leaving the draft array untouched. */
@@ -301,41 +320,60 @@ function settingsRevisionOf(data) {
     return value;
 }
 
-/** Adopt the server baseline, keeping an empty explicit scope distinct from All.
- * Only visible IDs can survive the host's save-time intersection. */
-function settingsAdopt(data) {
-    var settings = data && data.settings;
-    var trades = settings && settings.trades;
-    var down = settings && settings.down;
-    if (!trades || !down) return false;
+/** Reject incomplete reads before the shell gives them a clock or caches them. */
+function validNotify(data) {
+    return !!data?.settings?.trades && !!data.settings.down && Array.isArray(data.cores);
+}
+
+/** Convert the wire snapshot without changing the editable draft during verification. */
+function fromNotify(data) {
+    var { trades, down } = data.settings;
     var scope = trades.cores || {};
-    settingsCores = Array.isArray(data.cores) ? data.cores : [];
-    var selected = scope.kind === "only" && Array.isArray(scope.ids) ? new Set(scope.ids) : new Set();
-    var minutes = down.after_minutes;
-    var form = {
+    return {
         tradesOn: trades.on === true,
         scopeKind: scope.kind === "only" ? "only" : "all",
-        scopeIds: settingsCores.map(function (core) { return core.id; }).filter(function (id) { return selected.has(id); }),
-        currencyRules: Array.isArray(trades.by_quote) && trades.by_quote.length > 0,
+        scopeIds: scope.kind === "only" && Array.isArray(scope.ids) ? scope.ids.slice() : [],
+        currencyRules: !!trades.by_quote?.length,
         volumeText: settingsDecimal(trades.min_volume_usd),
         profitText: settingsDecimal(trades.profit_at_least_usd),
         lossText: settingsDecimal(trades.loss_at_least_usd),
         downOn: down.on === true,
-        minutesText: typeof minutes === "number" ? String(minutes) : "5"
+        minutesText: String(down.after_minutes ?? 5)
     };
-    settingsForm = form;
+}
+
+/** Compare against the draft's original list, even after accepting a different baseline. */
+function reconcileCores(cores, previous = settingsCores) {
+    var ids = new Set(cores.map(core => core.id));
+    var selected = settingsForm.scopeIds;
+    var gone = previous.filter(core => selected.includes(core.id) && !ids.has(core.id));
+    settingsCores = cores;
+    settingsForm.scopeIds = selected.filter(id => ids.has(id));
+    unavailable = gone.length ? trf("mini_settings_gone", { names: gone.map(c => c.name).join(", ") })
+        : selected.length && !settingsForm.scopeIds.length ? tr("mini_settings_missing") : "";
+    return gone.map(c => c.name).join(", ");
+}
+
+/** Adopt only an authoritative read. A missing selection remains explicit, even at zero. */
+function settingsAdopt(data) {
+    readError = null;
+    unconfirmed = null;
+    reverted = {};
+    settingsForm = fromNotify(data);
+    reconcileCores(data.cores, []);
     settingsRevision = settingsRevisionOf(data);
-    settingsBaseSnap = settingsSnap(form);
-    return true;
+    savedForm = { ...settingsForm };
 }
 
 /** Cancel the saved-status timer and clear completed feedback when the draft changes. */
 function settingsTouch() {
+    if (unconfirmed) return;
     if (settingsSavedTimer) {
         clearTimeout(settingsSavedTimer);
         settingsSavedTimer = null;
     }
-    if (settingsPhase === "saved" || settingsPhase === "error") {
+    if (settingsPhase !== "idle") {
+        unconfirmed = null;
         settingsPhase = "idle";
         settingsError = "";
     }
@@ -348,52 +386,108 @@ function settingsArmSaved() {
         settingsSavedTimer = null;
         if (settingsPhase !== "saved") return;
         settingsPhase = "idle";
+        settingsError = "";
         settingsSyncChrome();
     }, 2000);
 }
 
-/** Refresh even a hidden Settings pane without moving the active tab's scroll position. */
-function settingsRender() {
-    var host = sections.settings;
-    if (!host || !settingsForm) return;
-    var y = window.pageYOffset || 0;
-    clear(host);
-    var category = null;
-    SETTINGS_CATEGORIES.forEach(function (entry) {
-        if (entry.id === settingsCategoryId) category = entry;
-    });
-    if (category) {
-        // Telegram's header back arrow already returns to the list; the text link is only
-        // for a client without that button.
-        if (!headerBackAvailable()) {
-            var back = button("settings-back", tr("mini_back"), function () { settingsNavigate(null); });
-            back.setAttribute("data-settings-back", "");
-            host.appendChild(back);
+/** One menu in both layouts. Only the remote category depends on the read. */
+function settingsMenu() {
+    var menu = el("div", "settings-menu");
+    if (!headerBackAvailable()) {
+        var origin = settingsOrigin();
+        menu.appendChild(button("settings-back", "‹ " + origin.label, () => selectTab(origin.tab)));
+    }
+    menu.appendChild(el("h2", "settings-title", tr("mini_tab_settings")));
+    var list = menu.appendChild(el("div", "card settings-categories"));
+    for (let entry of SETTINGS_CATEGORIES) {
+        var remote = entry.id === "notifications";
+        var failed = remote && readError;
+        var row = failed ? el("div", "settings-category-error")
+            : button("settings-category", "", () => settingsNavigate(entry.id));
+        var text = row.appendChild(el("span", "settings-category-text"));
+        text.appendChild(el("span", "settings-category-title", tr(entry.titleKey)));
+        var reason = failed && readError.kind === "noreply"
+            ? trf("mini_settings_failed", { reason: readError.error }) : readError?.error;
+        text.appendChild(el("span", "settings-category-summary", failed ? reason : entry.summary()));
+        if (failed) {
+            if (readError.retry) row.appendChild(button("retry", tr("mini_retry"), refreshCurrent));
         }
-        host.appendChild(el("h2", "settings-title", tr(category.titleKey)));
-        category.render(host);
-    } else {
-        settingsCategoryId = null;
-        host.appendChild(el("h2", "settings-title", tr("mini_tab_settings")));
-        var list = el("div", "card settings-categories");
-        SETTINGS_CATEGORIES.forEach(function (entry) {
-            var row = button("settings-category", "", function () { settingsNavigate(entry.id); });
-            row.setAttribute("data-settings-category", entry.id);
-            var text = el("span", "settings-category-text");
-            text.appendChild(el("span", "settings-category-title", tr(entry.titleKey)));
-            text.appendChild(el("span", "settings-category-summary", entry.summary()));
-            row.appendChild(text);
-            var arrow = el("span", "chev", "›");
-            arrow.setAttribute("aria-hidden", "true");
-            row.appendChild(arrow);
-            list.appendChild(row);
-        });
-        host.appendChild(list);
-        settingsScale(host);
+        else {
+            row.dataset.settingsCategory = entry.id;
+            row.appendChild(el("span", "chev", "›")).setAttribute("aria-hidden", "true");
+            if (split && entry.id === settingsCategoryId) row.setAttribute("aria-current", "page");
+            if (remote && !settingsForm) disable(row, tr("mini_loading"));
+        }
+        list.appendChild(row);
+    }
+    settingsScale(menu);
+    if (!settingsForm && !readError) {
+        list.inert = true;
+        menu.querySelector("[data-settings-scale]").inert = true;
+    }
+    return menu;
+}
+
+/** Reflow amounts after divider, font or viewport changes. Ignore our own height writes. */
+const formSizes = new ResizeObserver(entries => {
+    for (var { target, contentRect } of entries) {
+        if (!target.isConnected || !target.offsetWidth) continue;
+        if (target.matches(".settings-save-wrap")) {
+            document.documentElement.style.setProperty("--settings-footer-h", target.offsetHeight + "px");
+        } else if (target.dataset.measuredWidth !== String(contentRect.width)) {
+            target.dataset.measuredWidth = contentRect.width;
+            fitAmount(target);
+        }
+    }
+});
+
+/** Preserve both scroll positions across switches, validation and the save lifecycle. */
+function settingsRender() {
+    syncStale("settings");
+    var host = sections.settings;
+    if (!host) return;
+    if (!divider) divider = splitColumns(host, "mt_notify_width", tr("mini_tab_settings"), 180, 260, 220, 300, 0, function (wide) {
+        split = wide;
+        settingsRender();
+    });
+    var menuY = host.querySelector(".settings-menu")?.scrollTop || 0;
+    var prev = host.querySelector(".settings-content");
+    var list = host.querySelector(".settings-core-list");
+    if (list && settingsForm) settingsCoreScroll = list.scrollTop;
+    var y = prev?.dataset.id === settingsCategoryId ? prev.scrollTop : 0;
+    if (split && !settingsCategoryId) settingsCategoryId = readError ? "chart" : "notifications";
+    var category = SETTINGS_CATEGORIES.find(entry => entry.id === settingsCategoryId);
+    formSizes.disconnect();
+    clear(host);
+    host.classList.toggle("settings-loading", !settingsForm && !readError);
+    if (!category || split) {
+        var menu = host.appendChild(settingsMenu());
+        menu.scrollTop = menuY;
+    }
+    if (split) host.appendChild(divider);
+    if (category) {
+        var detail = host.appendChild(el("div", "settings-detail"));
+        var content = detail.appendChild(el("div", "settings-content"));
+        content.dataset.id = category.id;
+        if (!headerBackAvailable() && !split) {
+            var back = button("settings-back", "‹ " + tr("mini_back"), leaveSettingsCategory);
+            back.dataset.settingsBack = "";
+            content.appendChild(back);
+        }
+        var heading = content.appendChild(el("h2", "settings-title", tr(category.titleKey)));
+        heading.tabIndex = -1;
+        if (category.id !== "notifications" || settingsForm) category.render(content);
+        if (category.id === "notifications" && settingsForm) {
+            formSizes.observe(detail.appendChild(settingsSaveBlock()), { box: "border-box" });
+            for (var amount of detail.querySelectorAll("textarea.settings-input")) formSizes.observe(amount);
+            settingsSyncChrome();
+            settingsShown();
+        }
+        content.scrollTop = y;
     }
     var coreList = host.querySelector(".settings-core-list");
     if (coreList) coreList.scrollTop = settingsCoreScroll;
-    if (current === "settings") restoreScroll(y);
 }
 
 /**
@@ -401,10 +495,10 @@ function settingsRender() {
  * effect at once on every screen (core/scale.js); it is not part of the bot's settings draft.
  */
 function settingsScale(host) {
-    var card = el("div", "card settings-card");
+    var card = el("div", "card settings-card settings-block");
     card.setAttribute("data-settings-scale", "");
     card.appendChild(el("div", "settings-label settings-sub", tr("mini_settings_scale")));
-    card.appendChild(el("div", "settings-caption", tr("mini_settings_scale_note")));
+
     var group = el("div", "settings-choices short");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", tr("mini_settings_scale"));
@@ -422,7 +516,7 @@ function settingsScale(host) {
         b.appendChild(el("span", "settings-label", tr("mini_settings_scale_" + scale)));
         group.appendChild(b);
     });
-    card.appendChild(group);
+    card.append(group, el("div", "settings-caption", tr("mini_settings_scale_note")));
     host.appendChild(card);
 }
 
@@ -445,7 +539,7 @@ function settingsToggleDone() {
 /** Repainted switches keep keyboard focus, including the two separate notification cards. */
 function settingsSwitch(on, label, attr, onClick) {
     var control = button("settings-switch", "", function () {
-        if (settingsSaving) return;
+        if (control.disabled) return;
         var card = control.closest("[data-settings-card]");
         var scope = card ? '[data-settings-card="' + card.dataset.settingsCard + '"] ' : "";
         onClick();
@@ -456,70 +550,96 @@ function settingsSwitch(on, label, attr, onClick) {
     control.setAttribute("aria-checked", String(on));
     control.setAttribute("aria-label", label);
     control.setAttribute("data-settings", attr);
-    control.disabled = settingsSaving;
+    if (attr === "card-on") disable(control, lockedReason());
     return control;
 }
 
 /** Return a labelled text input; edits call `assign` and update validation without rebuilding it. */
 function settingsTextInput(attr, value, disabled, invalid, label, mode, assign) {
-    var input = document.createElement("input");
-    input.type = "text";
+    var input = document.createElement(mode === "numeric" ? "input" : "textarea");
+    if (mode === "decimal") input.rows = 1;
     input.setAttribute("inputmode", mode);
     input.setAttribute("autocomplete", "off");
     input.className = "settings-input" + (invalid ? " invalid" : "");
     input.value = value;
-    input.disabled = !!disabled;
+    disable(input, disabled ? lockedReason() || tr("mini_settings_summary_off") : "");
     input.setAttribute("aria-label", label);
     input.setAttribute("aria-invalid", invalid ? "true" : "false");
     input.setAttribute("data-settings", attr);
     /** Copy this input's value into the draft unless a save is in flight. */
     function apply() {
-        if (settingsSaving || !settingsForm) return;
+        if (settingsSaving || !settingsForm || !input.isConnected) return;
         assign(input.value);
+        delete reverted[attr];
         settingsTouch();
         settingsSyncChrome();
     }
     input.addEventListener("input", apply);
-    input.addEventListener("change", apply);
     return input;
+}
+
+/** Measure the wrapped text at its current width, allowing the field to shrink again. */
+function fitAmount(node) {
+    node.style.height = "auto";
+    node.style.height = node.scrollHeight + 2 + "px";
 }
 
 /** Update `node`'s visual and accessible invalid state, ignoring an absent node. */
 function settingsMarkField(node, invalid) {
     if (!node) return;
-    if (invalid) node.classList.add("invalid");
-    else node.classList.remove("invalid");
-    node.setAttribute("aria-invalid", invalid ? "true" : "false");
+    node.classList.toggle("invalid", invalid);
+    node.setAttribute("aria-invalid", String(invalid));
+    var warning = node.closest("label").querySelector(".settings-field-error");
+    warning.hidden = !invalid;
+    var long = node.value.length > 11;
+    node.closest("label").classList.toggle("long", long);
+    if (node.tagName === "TEXTAREA") fitAmount(node);
 }
 
-/** Refresh field errors, Save availability, and feedback while retaining input focus. */
+/** Only the write locks the draft. A verification read holds Save alone. */
+function lockedReason() {
+    return settingsSaving ? tr("mini_editor_saving") : "";
+}
+
+/** Refresh field errors, Save availability and feedback without interrupting typing. */
 function settingsSyncChrome() {
+    syncStale("settings");
     var host = sections.settings;
-    if (!host || !settingsForm) return;
     var form = settingsForm;
-    settingsMarkField(host.querySelector('[data-settings="min-volume"]'), !settingsAmountOk(form.volumeText));
-    settingsMarkField(host.querySelector('[data-settings="profit"]'), !settingsAmountOk(form.profitText));
-    settingsMarkField(host.querySelector('[data-settings="loss"]'), !settingsAmountOk(form.lossText));
+    var save = host.querySelector("[data-settings-save]");
+    if (!save || !form) return;
+    for (var [attr, key] of Object.entries(amounts)) {
+        settingsMarkField(host.querySelector('[data-settings="' + attr + '"]'), !settingsAmountOk(form[key]));
+    }
     settingsMarkField(host.querySelector('[data-settings="minutes"]'), !settingsMinutesOk(form.minutesText));
     var hint = host.querySelector("[data-settings-hint]");
-    if (hint) hint.textContent = settingsFilterSummary(form);
-    var save = host.querySelector("[data-settings-save]");
-    if (save) save.disabled = settingsSaving || !settingsFormValid(form) || !settingsIsDirty();
+    hint.textContent = settingsFilterSummary(form);
+    hint.classList.toggle("invalid", !settingsCores.length || !Object.values(amounts).every(key => settingsAmountOk(form[key])));
+    var pending = settingsPhase === "checking" ? tr("mini_settings_checking") : lockedReason();
+    disable(save, pending || (!settingsFormValid(form) ? tr(form.scopeKind === "only" && !form.scopeIds.length
+        ? "mini_settings_err_cores" : "mini_settings_err_invalid") : !settingsIsDirty() ? tr("mini_no_changes") : ""));
     var status = host.querySelector("[data-settings-status]");
-    if (!status) return;
-    if (settingsPhase === "saved") {
-        status.hidden = false;
-        status.className = "settings-status pos";
-        status.textContent = tr("mini_settings_saved");
-    } else if (settingsPhase === "error") {
-        status.hidden = false;
-        status.className = "settings-status neg";
-        status.textContent = settingsError;
-    } else {
-        status.hidden = true;
-        status.textContent = "";
-        status.className = "settings-status";
+    status.className = "settings-status " + settingsPhase;
+    status.textContent = pending || settingsError;
+    if (pending) status.prepend(settingsSpinner());
+    if (unconfirmed && !pending) status.appendChild(button("", tr("mini_settings_check"), verifySave));
+}
+
+const amounts = { "min-volume": "volumeText", profit: "profitText", loss: "lossText" };
+
+/** A muted card is still submitted. Restore invalid values only, never broaden the core selection. */
+function toggleCard(kind, onField) {
+    var form = settingsForm;
+    form[onField] = !form[onField];
+    var fields = kind === "down" ? { minutes: "minutesText" } : amounts;
+    for (var [attr, key] of Object.entries(fields)) {
+        delete reverted[attr];
+        var minutes = attr === "minutes";
+        if (form[onField] || (minutes ? settingsMinutesOk : settingsAmountOk)(form[key])) continue;
+        form[key] = savedForm[key];
+        reverted[attr] = form[key] ? form[key] + (minutes ? " " + tr("mini_settings_minutes") : " $") : tr("mini_settings_any");
     }
+    settingsToggleDone();
 }
 
 /** Return the localized explanation of where this chat receives notifications. */
@@ -536,19 +656,24 @@ function settingsCard(kind, titleKey, onField) {
     var head = el("div", "row spread settings-head");
     head.appendChild(el("div", "name", tr(titleKey)));
     head.appendChild(settingsSwitch(!!settingsForm[onField], tr(titleKey), "card-on", function () {
-        settingsForm[onField] = !settingsForm[onField];
-        settingsToggleDone();
+        toggleCard(kind, onField);
     }));
     card.appendChild(head);
     return card;
 }
 
-/** Return an options container with the inactive visual state when `on` is false. */
-function settingsOptions(on) {
-    return el("div", "settings-options" + (on ? "" : " is-off"));
+/** Attach validation and a fully legible restoration message to the affected field. */
+function fieldHints(row, attr) {
+    var error = row.appendChild(el("span", "settings-field-error",
+        tr(attr === "minutes" ? "mini_settings_minutes_error" : "mini_settings_amount_error")));
+    error.hidden = true;
+    if (reverted[attr]) {
+        var notice = row.appendChild(el("span", "settings-reverted", trf("mini_settings_reverted", { value: reverted[attr] })));
+        notice.setAttribute("role", "status");
+    }
 }
 
-/** Return a compact core row whose name truncates while its check remains visible. */
+/** Return a compact core row with independently wrapping name and exchange. */
 function settingsCoreRow(core, disabled) {
     var id = core.id;
     var selected = settingsForm.scopeKind === "only" && settingsForm.scopeIds.indexOf(id) >= 0;
@@ -568,7 +693,8 @@ function settingsCoreRow(core, disabled) {
     chip.setAttribute("aria-label", chip.title);
     chip.setAttribute("data-settings-core", String(id));
     chip.setAttribute("aria-pressed", selected ? "true" : "false");
-    chip.disabled = !!disabled;
+    chip.appendChild(el("span", "settings-exchange", core.exchange));
+    disable(chip, disabled ? lockedReason() : "");
     return chip;
 }
 
@@ -576,62 +702,83 @@ function settingsCoreRow(core, disabled) {
 function settingsCoreRows(list, disabled) {
     clear(list);
     var query = settingsCoreSearch.trim().toLocaleLowerCase();
+    var hidden = 0;
     settingsCores.forEach(function (core) {
         if (((core.name || "") + " " + (core.exchange || "")).toLocaleLowerCase().indexOf(query) >= 0) {
             list.appendChild(settingsCoreRow(core, disabled));
-        }
+        } else if (settingsForm.scopeIds.includes(core.id)) hidden++;
     });
-    if (!list.firstChild) list.appendChild(el("p", "settings-caption", tr("mini_settings_no_cores")));
+    var count = list.parentElement.querySelector(".settings-count");
+    count.textContent = trf("mini_settings_selected", { n: settingsForm.scopeIds.length, m: settingsCores.length }) +
+        (hidden ? " · " + trf("mini_settings_hidden", { n: hidden }) : "");
+    list.parentElement.querySelector(".settings-core-error")?.remove();
+    if (unavailable || !settingsForm.scopeIds.length) {
+        count.after(el("div", "settings-core-error", unavailable || tr("mini_settings_err_cores")));
+    }
+    if (!list.firstChild && settingsCores.length) list.appendChild(el("p", "settings-caption", tr("mini_settings_no_cores")));
     list.scrollTop = settingsCoreScroll;
+}
+
+/** Keep typing and the current scroll position through a change in access during Check. */
+function refreshCorePicker() {
+    var picker = sections.settings.querySelector(".settings-core-picker");
+    if (!picker) return;
+    var list = picker.querySelector(".settings-core-list");
+    if (!list || !settingsCores.length) {
+        picker.replaceWith(settingsCorePicker(false));
+        return;
+    }
+    settingsCoreScroll = list.scrollTop;
+    var focused = document.activeElement.dataset.settingsCore;
+    settingsCoreRows(list, false);
+    if (focused) {
+        var row = list.querySelector('[data-settings-core="' + focused + '"]');
+        (row || picker.querySelector("[data-settings-search]")).focus({ preventScroll: true });
+    }
 }
 
 /** Return search, the retained selection count, and a dense scrollable multi-select list. */
 function settingsCorePicker(disabled) {
     var picker = el("div", "settings-core-picker");
+    if (!settingsCores.length) {
+        picker.appendChild(el("div", "settings-core-error",
+            tr(savedForm.scopeKind === "only" ? "mini_settings_no_access" : "mini_empty_cores")));
+        return picker;
+    }
     var search = el("input", "settings-input settings-core-search");
     search.type = "search";
     search.placeholder = tr("mini_settings_search_cores");
     search.setAttribute("aria-label", search.placeholder);
     search.setAttribute("data-settings-search", "");
     search.value = settingsCoreSearch;
-    search.disabled = disabled;
-    picker.appendChild(search);
-    picker.appendChild(el("p", "settings-caption", trf("mini_settings_selected", {
-        n: settingsForm.scopeIds.length, m: settingsCores.length
-    })));
+    disable(search, disabled ? lockedReason() : "");
     var list = el("div", "settings-core-list");
-    search.addEventListener("input", function () {
-        settingsCoreSearch = search.value;
+    picker.appendChild(searchBox(search, function (value) {
+        settingsCoreSearch = value;
         settingsCoreScroll = 0;
         settingsCoreRows(list, disabled);
-    });
-    settingsCoreRows(list, disabled);
+    }));
+    picker.appendChild(el("div", "settings-count"));
     picker.appendChild(list);
+    settingsCoreRows(list, disabled);
     return picker;
 }
 
-/** Toggle `id` in the explicit scope; removing its last id restores the All scope. */
+/** Deselecting the final core must never opt the chat into all cores. */
 function settingsToggleCore(id) {
     if (settingsSaving || !settingsForm) return;
-    var form = settingsForm;
-    var ids = form.scopeIds.slice();
-    if (form.scopeKind !== "only") {
-        form.scopeKind = "only";
-        form.scopeIds = [id];
-    } else {
-        var at = ids.indexOf(id);
-        if (at >= 0) ids.splice(at, 1);
-        else ids.push(id);
-        form.scopeKind = ids.length ? "only" : "all";
-        form.scopeIds = ids;
-    }
+    var ids = settingsForm.scopeIds;
+    settingsForm.scopeIds = ids.includes(id) ? ids.filter(item => item !== id) : ids.concat(id);
+    unavailable = "";
     settingsToggleDone();
 }
 
 /** Describe the dollar filters and flag currencies with their own independent rules. */
 function settingsFilterSummary(form) {
-    if (form.scopeKind === "only" && !form.scopeIds.length) return tr("mini_settings_err_cores");
-    if (!form.tradesOn) return tr("mini_settings_summary_off");
+    var preview = settingsIsDirty() || unconfirmed ? "mini_settings_after" : "mini_settings_preview";
+    if (!settingsCores.length) return tr("mini_settings_none");
+    if (!form.tradesOn) return trf(preview, { trades: tr("mini_settings_summary_off") });
+    if (form.scopeKind === "only" && !form.scopeIds.length) return "";
     if (![form.volumeText, form.profitText, form.lossText].every(settingsAmountOk)) return tr("mini_settings_err_invalid");
     var volume = settingsAmountCanon(form.volumeText);
     var profit = settingsAmountCanon(form.profitText);
@@ -649,11 +796,9 @@ function settingsFilterSummary(form) {
             ? trf("mini_settings_filter_combined", { trades: trades, volume: volume })
             : trf("mini_settings_filter_volume", { volume: volume });
     }
-    if (form.currencyRules) {
-        var note = tr("mini_settings_currency_rules");
-        return trades ? trf("mini_settings_preview", { trades: trades }) + " · " + note : note;
-    }
-    return trf("mini_settings_preview", { trades: trades || tr("mini_settings_filter_all") });
+    trades = trades ? trf("mini_settings_filter_rule", { trades })
+        : tr(form.currencyRules ? "mini_settings_no_usd" : "mini_settings_filter_all");
+    return trf(preview, { trades }) + (form.currencyRules ? "\n" + tr("mini_settings_currency_rules") : "");
 }
 
 /** Bind one optional dollar amount directly to the draft, with no separate enabled state. */
@@ -666,44 +811,46 @@ function settingsThresholdRow(labelKey, inputAttr, textField, locked) {
     input.placeholder = tr("mini_settings_any");
     row.appendChild(input);
     row.appendChild(el("span", "settings-unit", "$"));
+    fieldHints(row, inputAttr);
     return row;
 }
 
 /** Return the trade card with its core picker, optional thresholds and live description. */
 function settingsTradesCard() {
     var card = settingsCard("trades", "mini_settings_trades", "tradesOn");
-    var options = settingsOptions(settingsForm.tradesOn);
     var locked = !settingsForm.tradesOn || settingsSaving;
-    var chips = el("div", "settings-chips");
-    var allOn = settingsForm.scopeKind !== "only";
-    var all = button("chip" + (allOn ? " on" : ""), tr("mini_settings_all_cores"), function () {
-        if (all.disabled || settingsSaving) return;
-        settingsForm.scopeKind = allOn ? "only" : "all";
-        settingsForm.scopeIds = [];
-        settingsToggleDone();
-    });
-    all.setAttribute("data-settings", "scope-all");
-    all.setAttribute("aria-pressed", allOn ? "true" : "false");
-    all.disabled = locked;
-    chips.appendChild(all);
-    options.appendChild(chips);
-    if (!allOn) options.appendChild(settingsCorePicker(locked));
-    options.appendChild(el("div", "settings-caption", tr("mini_settings_conditions")));
+    card.appendChild(el("div", "settings-label settings-scope-title", tr("mini_tab_cores")));
+    var chips = card.appendChild(el("div", "settings-chips settings-choices"));
+    for (let kind of ["all", "only"]) {
+        var on = settingsForm.scopeKind === kind;
+        var choice = button("settings-choice" + (on ? " on" : ""), tr(kind === "all" ? "mini_settings_all_cores" : "mini_settings_only"), function () {
+            if (settingsForm.scopeKind === kind) return;
+            settingsForm.scopeKind = kind;
+            unavailable = "";
+            settingsToggleDone();
+        });
+        choice.dataset.settings = "scope-" + kind;
+        choice.setAttribute("aria-pressed", String(on));
+        chips.appendChild(disable(choice, lockedReason()));
+    }
+    if (settingsForm.scopeKind === "only") card.appendChild(settingsCorePicker(settingsSaving));
+    var options = card.appendChild(el("div", "settings-options"));
+    options.appendChild(el("div", "settings-label", tr("mini_settings_conditions")));
+
     options.appendChild(settingsThresholdRow("mini_settings_volume_from", "min-volume", "volumeText", locked));
     options.appendChild(settingsThresholdRow("mini_settings_profit_from", "profit", "profitText", locked));
     options.appendChild(settingsThresholdRow("mini_settings_loss_from", "loss", "lossText", locked));
     var hint = el("p", "settings-hint", settingsFilterSummary(settingsForm));
     hint.setAttribute("data-settings-hint", "");
     hint.setAttribute("role", "status");
-    options.appendChild(hint);
-    card.appendChild(options);
+    card.appendChild(hint);
     return card;
 }
 
 /** Return the outage card with its retained delay and save-time validation state. */
 function settingsDownCard() {
     var card = settingsCard("down", "mini_settings_down", "downOn");
-    var options = settingsOptions(settingsForm.downOn);
+    var options = el("div", "settings-options");
     var locked = !settingsForm.downOn || settingsSaving;
     var row = el("label", "settings-field");
     row.appendChild(el("span", "settings-label", tr("mini_settings_silence")));
@@ -717,6 +864,7 @@ function settingsDownCard() {
         function (value) { settingsForm.minutesText = value; }
     ));
     row.appendChild(el("span", "settings-unit", tr("mini_settings_minutes")));
+    fieldHints(row, "minutes");
     options.appendChild(row);
     card.appendChild(options);
     return card;
@@ -745,100 +893,146 @@ function settingsSaveBlock() {
     var wrap = el("div", "settings-save-wrap");
     var btn = button("action-btn settings-save", tr("mini_settings_save"), settingsSave);
     btn.setAttribute("data-settings-save", "");
-    btn.disabled = settingsSaving || !settingsFormValid(settingsForm) || !settingsIsDirty();
-    if (settingsSaving) {
-        btn.appendChild(settingsSpinner());
-        btn.setAttribute("aria-busy", "true");
-    }
-    wrap.appendChild(btn);
-    var status = el("p", "settings-status");
-    status.setAttribute("data-settings-status", "");
+    if (settingsSaving) btn.setAttribute("aria-busy", "true");
+    var status = el("div", "settings-status");
+    status.dataset.settingsStatus = "";
     status.setAttribute("role", "status");
-    if (settingsPhase === "saved") {
-        status.className = "settings-status pos";
-        status.textContent = tr("mini_settings_saved");
-    } else if (settingsPhase === "error") {
-        status.className = "settings-status neg";
-        status.textContent = settingsError;
-    } else {
-        status.hidden = true;
-    }
-    wrap.appendChild(status);
+    wrap.append(status, btn);
     return wrap;
 }
 
-/** Submit a valid changed draft with its revision, retaining the request across tab switches. */
-function settingsSave() {
-    if (settingsSaving || !settingsForm) return;
-    if (!settingsFormValid(settingsForm) || !settingsIsDirty()) return;
+/** Commit a verified baseline and clear a stale warning only after an authoritative response. */
+function accepted(res, message, phase = "saved") {
+    settingsAdopt(res.data);
+    storeRead("settings", res.data, res.raw || null);
+    settingsPhase = phase;
+    settingsError = message;
+    markUpdated("settings");
+    syncStale("settings", null);
+}
+
+/** Submit once. Keep an exact normalized copy to compare if the response goes missing. */
+async function settingsSave() {
+    if (settingsSaving || settingsPhase === "checking" || !settingsFormValid(settingsForm) || !settingsIsDirty()) return;
+    unconfirmed = null;
+    settingsTouch();
     settingsSaving = true;
     settingsPhase = "saving";
-    settingsError = "";
+    var sent = settingsSnap(settingsForm);
     hapticImpact("light");
     settingsRender();
-    api("/api/notify/save", { settings: settingsPayload(settingsForm), revision: settingsRevision }, true).then(settingsSaved);
-}
-
-/** Retain a refused draft unless another window saved a newer revision.
- * A hidden pane shows this result on return, even if a read is held or byte-identical. */
-function settingsSaved(res) {
+    var res = await api("/api/notify/save", { settings: settingsPayload(settingsForm), revision: settingsRevision }, true);
     settingsSaving = false;
+    if (res.status === 401 || res.status === 403) return dropSettings(res);
+    if (!settingsForm) return;
+    var data = res.data;
+    settingsPhase = "failed";
     if (res.cancelled) {
         settingsPhase = "idle";
-    } else if (res.ok && res.data && res.data.fault === "stale" && settingsAdopt(res.data)) {
-        storeRead("settings", res.data, res.raw || null);
-        settingsPhase = "error";
-        settingsError = String(res.data.error);
-        haptic("error");
-    } else if (!res.ok || !res.data || res.data.error != null || !settingsAdopt(res.data)) {
-        settingsPhase = "error";
-        settingsError = res.ok && res.data && res.data.error != null
-            ? String(res.data.error)
-            : tr("mini_settings_err_save");
-        haptic("error");
+    } else if (commandUnresolved(res) || res.kind === "unreadable") {
+        unconfirmed = sent;
+        settingsPhase = "warning";
+        settingsError = tr("mini_settings_unconfirmed");
+    } else if (res.ok && data?.fault === "cores" && Array.isArray(data.cores)) {
+        reconcileCores(data.cores);
+        settingsPhase = "idle";
+    } else if (res.ok && validNotify(data) && data.fault === "stale") {
+        accepted(res, tr("mini_settings_changed"), "warning");
+    } else if (!res.ok || data?.error != null || data?.fault) {
+        settingsError = res.error || tr(data?.fault === "invalid" ? "mini_settings_err_invalid" : "mini_settings_err_save");
+    } else if (!validNotify(data)) {
+        unconfirmed = sent;
+        settingsPhase = "warning";
+        settingsError = tr("mini_settings_unconfirmed");
     } else {
-        storeRead("settings", res.data, res.raw || null);
-        settingsPhase = "saved";
-        settingsError = "";
-        haptic("success");
-        markUpdated("settings");
+        var gone = reconcileCores(data.cores);
+        accepted(res, gone && settingsForm.scopeKind === "only"
+            ? trf("mini_settings_narrowed", { core: gone, n: settingsForm.scopeIds.length }) : tr("mini_settings_saved"));
     }
+    if (!res.cancelled) haptic(settingsPhase === "saved" ? "success" : "error");
     settingsRender();
-    if (current === "settings") settingsShown();
 }
 
-/** Start the success timeout only once the user can see the completed save. */
+/** A check is a read, never a second write. An unrelated revision cannot authorize overwriting it. */
+async function verifySave() {
+    if (!unconfirmed || settingsSaving || settingsPhase === "checking") return;
+    var sent = unconfirmed;
+    settingsPhase = "checking";
+    settingsSyncChrome();
+    var res = await api("/api/notify", {}, true);
+    if (unconfirmed !== sent) return;
+    if (res.status === 401 || res.status === 403) return dropSettings(res);
+    if (!settingsForm) return;
+    settingsPhase = "failed";
+    if (!res.ok || !validNotify(res.data) || res.data.error || res.data.fault) {
+        settingsError = tr("mini_settings_check_failed");
+    } else if (settingsSnap(fromNotify(res.data)) === sent) {
+        var draft = settingsForm;
+        var previous = settingsCores;
+        var notices = reverted;
+        accepted(res, tr("mini_settings_verified"));
+        settingsForm = draft;
+        reverted = notices;
+        settingsForm.currencyRules = savedForm.currencyRules;
+        reconcileCores(res.data.cores, previous);
+    } else {
+        settingsPhase = "warning";
+        settingsError = tr(settingsRevisionOf(res.data) === settingsRevision ? "mini_settings_not_saved" : "mini_settings_other");
+        unconfirmed = null;
+    }
+    if (sections.settings.querySelector(".settings-content")?.contains(document.activeElement)) {
+        if (settingsPhase === "saved") refreshCorePicker();
+        settingsSyncChrome();
+        settingsShown();
+    } else settingsRender();
+}
+
+/** Start the success timeout only while the result is visible. */
 function settingsShown() {
-    if (settingsPhase === "saved" && !settingsSavedTimer) settingsArmSaved();
+    if (current === "settings" && settingsCategoryId === "notifications" && settingsPhase === "saved" && !settingsSavedTimer) settingsArmSaved();
 }
 
-/** Adopt loaded settings only for a clean idle form, then render the retained draft. */
-function paintSettings() {
-    var host = sections.settings;
-    if (!host) return;
-    var y = window.pageYOffset || 0;
-    // A dirty draft or a save in flight keeps what the user typed.
-    if (!settingsSaving && !settingsIsDirty()) {
-        if (!settingsAdopt(payloads.settings)) {
-            settingsForm = null;
-            settingsBaseSnap = "";
-            clear(host);
-            host.appendChild(emptyState(tr("mini_error_read")));
-            // The scale is this device's and needs nothing from the bot.
-            settingsScale(host);
-            restoreScroll(y);
-            return;
-        }
-    }
+/** Paint local preferences even before the notification endpoint answers. */
+function showMenu(error) {
+    readError = error;
+    if (settingsCategoryId === "notifications") settingsCategoryId = null;
     settingsRender();
 }
 
-// The Settings tab: never polled, and no read replaces a draft or a save in flight.
-export const SETTINGS_TAB = { paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy, shown: settingsShown };
+/** Only a clean form can be replaced by a shell read. */
+function paintSettings() {
+    if (!settingsBusy()) settingsAdopt(payloads.settings);
+    settingsRender();
+}
+
+/** Navigation and device callbacks cannot restore a form removed by an access failure. */
+function dropSettings(res) {
+    forgetRead("settings");
+    if (current === "settings") readState(false, res);
+    syncStale("settings", null);
+    settingsForm = savedForm = unconfirmed = null;
+    settingsCores = [];
+    settingsCoreSearch = "";
+    settingsCoreScroll = 0;
+    settingsCategoryId = null;
+    settingsTouch();
+    showMenu(res);
+}
+
+// Errors stay in the notification row. Access denials clear all remote settings without Retry.
+export const SETTINGS_TAB = {
+    paint: paintSettings, path: "/api/notify", manual: true, holdReads: settingsBusy,
+    shown: settingsShown, valid: validNotify,
+    loading: () => showMenu(null), failed: res => res.retry ? showMenu(res) : dropSettings(res),
+    left: function () {
+        clearTimeout(settingsSavedTimer);
+        settingsSavedTimer = null;
+    }
+};
 
 /** True while Settings shows a category: Back returns to the category list. */
 export function settingsCategoryOpen() {
-    return current === "settings" && settingsCategoryId != null;
+    return current === "settings" && !split && settingsCategoryId != null;
 }
 
 /** Back from a Settings category to the category list. */
@@ -850,7 +1044,7 @@ export function leaveSettingsCategory() {
 export function loadChartPrefs() {
     loadChartPrefsFromCloud(function () {
         if (current === "chart") paintChart();
-        if (current === "settings" && settingsCategoryId === "chart") settingsRender();
+        if (current === "settings") syncChartSettings();
     });
 }
 
@@ -866,7 +1060,11 @@ export function loadDetectsPrefFromCloud() {
             if (on === detectsAddToChart) return;
             setDetectsAddToChart(on, true);
             if (current === "detects") reloadPane("detects", false);
-            else if (current === "settings" && !settingsBusy()) settingsRender();
+            else if (current === "settings") {
+                var summary = sections.settings.querySelector('[data-settings-category="detects"] .settings-category-summary');
+                if (summary) summary.textContent = settingsDetectsSummary();
+                sections.settings.querySelector('[data-settings="detects-atc"]')?.setAttribute("aria-checked", String(on));
+            }
         });
     } catch (err) {
         /* a client that refuses the call keeps the local copy */

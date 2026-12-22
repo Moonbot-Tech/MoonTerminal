@@ -38,6 +38,8 @@ impl BookColumn {
             incarnation: 1,
             route: (core, 1),
             size: self.selected.size_usdt,
+            local_center: grid.band.is_none().then_some(grid.center),
+            band: grid.band,
             grid_tick: grid.tick,
             col_tick,
         }));
@@ -172,6 +174,186 @@ impl BooksViewModel {
     }
 }
 
+/// The same venue and tick remain live across a retained chart pan.
+#[test]
+fn aligned_press_is_invalid_after_a_pan() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let mut band = super::Band {
+        axis: moon_chart::price_level::PriceRows {
+            top: 0.,
+            bottom: 400.,
+            view_price0: 620.,
+            price_to_px: 20.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: 0.,
+    };
+    let store = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
+    let feed = super::BookFeed {
+        store: &store,
+        source: &source,
+        price_tick: |_, _, _| Some(1.),
+        now: super::now_unix_ms_i64(),
+    };
+    let mut previous = None;
+    books.sample(&feed, &mut previous, 14, true, Some(band));
+    let before = books.columns[0].depth_binding().expect("target");
+    let press = RowBinding::at_y(&before, band, 200.).expect("price");
+    assert!(press.price(Some(&before), false).is_some());
+    band.axis.view_price0 += 0.1;
+    books.sample(&feed, &mut previous, 14, true, Some(band));
+    let after = books.columns[0].depth_binding().expect("same venue");
+    let mut unchanged = (*after).clone();
+    unchanged.band = before.band;
+    assert_eq!(&unchanged, before.as_ref());
+    assert!(press.stale_target(Some(&after)));
+    assert!(press.stale_target(None));
+    assert!(press.price(Some(&after), false).is_none());
+    assert!(press.price(Some(&after), true).is_none());
+    for short in [false, true] {
+        assert!(
+            press
+                .submit_market(Some(&after), "GROUP_A", short, |_, _, _| {
+                    panic!("a market gesture bypassed the changed axis");
+                })
+                .is_none()
+        );
+    }
+
+    // A repaint can move a row by less than half a tick. The second press still
+    // addresses the same cell, but only its new axis may authorize the order.
+    let second = RowBinding::at_y(&after, band, 200.).expect("same price");
+    assert_eq!(press.price_ticks, second.price_ticks);
+    let mut series = ClickSeries::default();
+    let mut previous = None;
+    for (count, row) in [(1, &press), (2, &second)] {
+        let event = MouseDownEvent {
+            button: MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        };
+        assert_eq!(
+            press_count(
+                &mut series,
+                &mut previous,
+                row,
+                &event,
+                50.,
+                (10., 20.),
+                &mut None
+            ),
+            Some(count)
+        );
+    }
+    assert!(second.price(Some(&after), false).is_some());
+}
+
+/// Zoom must preserve native notionals without making rounded bucket labels actionable.
+#[test]
+fn exchange_books_zoom_keeps_coarse_venue_levels() {
+    let mut books = model(1, "XALPHA", None);
+    let store = MarketStore::shared(0.);
+    let source = MarketDataSource::new(store.clone());
+    source.set_provider_map(&HashMap::from([(2, 8)]));
+    let market = books.columns[0].market().expect("listed");
+    {
+        let mut store = store.write().expect("market store");
+        store.reset(8, market);
+        store.apply_book(
+            8,
+            market,
+            &OrderBook {
+                bids: vec![Level {
+                    price: 100.10,
+                    qty: 2.,
+                }],
+                asks: vec![
+                    Level {
+                        price: 100.20,
+                        qty: 1.,
+                    },
+                    Level {
+                        price: 100.30,
+                        qty: 3.,
+                    },
+                ],
+            },
+        );
+    }
+    let cores = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
+    let feed = super::BookFeed {
+        store: &cores,
+        source: &source,
+        price_tick: |_, core, _| Some(if core == 1 { 0.01 } else { 0.10 }),
+        now: super::now_unix_ms_i64(),
+    };
+    for (zoom, step) in [(1000., 2), (500., 4), (90., 20)] {
+        let band = super::Band {
+            axis: moon_chart::price_level::PriceRows {
+                top: 0.,
+                bottom: 400.,
+                view_price0: 100.,
+                price_to_px: zoom,
+            },
+            scale: 1.,
+            min_row_px: 17.,
+            top: 0.,
+            bottom: 0.,
+        };
+        books.sample(&feed, &mut None, 14, true, Some(band));
+        assert_eq!(books.grid.expect("grid").step, step);
+        let rows = &books.columns[0].rows;
+        let bids = rows.iter().map(|r| r.bid_value).sum::<f64>();
+        let asks = rows.iter().map(|r| r.ask_value).sum::<f64>();
+        assert!((bids - 200.20).abs() < 1e-8, "step {step}: {bids}");
+        assert!((asks - 401.10).abs() < 1e-8, "step {step}: {asks}");
+        if step == 4 {
+            let bid = rows.iter().find(|r| r.bid_value > 0.).expect("bid");
+            assert!(!bid.buy && !bid.sell);
+            assert!(books.columns[0].bind(bid).is_none());
+            assert!(
+                rows.iter()
+                    .any(|r| r.price_ticks == 10020 && r.buy && r.sell)
+            );
+        }
+    }
+}
+
+/// A broad chart range must expose all available price buckets, with no synthetic
+/// liquidity in the outer rows when the provider supplies a shorter book.
+#[test]
+fn exchange_books_full_plot_depends_on_provider_depth() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    for (bottom, px_per_price, expected) in [(586., 10., 40), (540., 5., 22)] {
+        let band = super::Band {
+            axis: moon_chart::price_level::PriceRows {
+                top: 0.,
+                bottom: 880.,
+                view_price0: bottom,
+                price_to_px: px_per_price,
+            },
+            scale: 1.,
+            min_row_px: 17.,
+            top: 0.,
+            bottom: 0.,
+        };
+        books.sample_band(&source, 4, super::now_unix_ms_i64(), Some(band));
+        let rows = &books.columns[0].rows;
+        let filled = rows
+            .iter()
+            .filter(|r| r.bid_value + r.ask_value > 0.)
+            .count();
+        assert_eq!(filled, expected);
+        let total: f64 = (1..=40).map(|i| f64::from((i % 7 + 1) * 1260)).sum();
+        assert_eq!(
+            rows.iter().map(|r| r.bid_value + r.ask_value).sum::<f64>(),
+            total
+        );
+    }
+}
+
 /// Removing the neighbouring chart must discard its offset and restore the local spread.
 #[test]
 fn panned_plot_does_not_move_the_fallback_anchor() {
@@ -203,6 +385,22 @@ fn panned_plot_does_not_move_the_fallback_anchor() {
     assert_eq!(depth.price(Some(&depth.target), true), Some(667.));
     books.sample_fixture(&source, 14, now);
     assert_eq!(books.grid.expect("local").rows(), 616..=644);
+
+    // Zoom beyond the coarsest ladder step. A live adjacent chart still exists,
+    // but the local grid is the authority on both paint and press.
+    let mut tiny = band;
+    tiny.axis.price_to_px = 0.00000001;
+    books.sample_band(&source, 14, now, Some(tiny));
+    let local = books.columns[0].depth_binding().expect("fallback target");
+    assert!(local.band.is_none());
+    let row = books.columns[0]
+        .rows
+        .iter()
+        .find(|r| r.price_ticks == 629)
+        .expect("bid");
+    let press = books.columns[0].bind(row).expect("local press");
+    assert!(!press.stale_target(Some(&local)));
+    assert!(press.stale_target(Some(&click.target)));
 }
 
 /// An expired snapshot must keep its two sides for context but lose its order bindings.
@@ -222,6 +420,38 @@ fn quiet_depth_stays_in_view_without_a_click_target() {
             .iter()
             .any(|row| books.columns[0].bind(row).is_some())
     );
+}
+
+/// Disjoint spreads use the first shown venue as the seed. A retained, hidden feed
+/// cannot pull the ladder away from the core the trader is watching.
+#[test]
+fn the_visible_order_alone_seeds_the_unaligned_grid() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let mut other = model(1, "XALPHA", Some(3)).columns.remove(0);
+    other.venue = CoreVenue::from_id(ExchangeId::new(3));
+    other.selected.venue = venue_key(&other.venue);
+    books.columns.push(other);
+    books.venues = books
+        .columns
+        .iter()
+        .map(|column| super::venues::VenueRow {
+            key: column.selected.venue.clone(),
+            venue: column.venue.clone(),
+            names: vec![],
+            availability: super::venues::Availability::Available,
+        })
+        .collect();
+    let mut prefs = super::Chooser::project(&books.venues, None).prefs;
+    prefs.order.reverse();
+    books.project(Some(&prefs));
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 5, now);
+    assert_eq!(books.grid.expect("reordered").center, 650);
+    prefs.off.push(prefs.order[0].clone());
+    books.project(Some(&prefs));
+    books.grid = None;
+    books.sample_fixture(&source, 5, now);
+    assert_eq!(books.grid.expect("visible").center, 630);
 }
 
 /// Two spreads twenty ticks apart fit together on a 29-row rail, even after a single book.
@@ -426,6 +656,35 @@ fn switching_a_picker_moves_only_its_selected_pair() {
     );
 }
 
+/// A healthy sibling cannot mask the displayed core's failure or change the counter.
+#[test]
+fn menu_tracks_the_selected_consumer_and_stale_feed() {
+    use super::venues::{Availability, VenueRow};
+    let (mut books, source) = BooksViewModel::routed_source();
+    let column = &books.columns[0];
+    assert_eq!(column.cores.len(), 2);
+    books.venues.push(VenueRow {
+        key: column.selected.venue.clone(),
+        venue: column.venue.clone(),
+        names: vec!["CORE_A".into(), "CORE_B".into()],
+        availability: Availability::Available,
+    });
+    books.project(None);
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 14, now + 10_001);
+    assert!(books.sync_availability());
+    assert_eq!(books.chooser.rows[0].availability, Availability::Offline);
+    assert_eq!(books.chooser.count(), Some((1, 1)));
+    assert!(!books.sync_availability());
+    books.sample_fixture(&source, 14, now);
+    assert!(books.sync_availability());
+    assert_eq!(books.chooser.rows[0].availability, Availability::Available);
+    books.columns[0].selected.connected = false;
+    assert!(books.sync_availability());
+    assert_eq!(books.chooser.rows[0].availability, Availability::Offline);
+    assert_eq!(books.chooser.count(), Some((1, 1)));
+}
+
 /// A lost catalog can keep a dim book on its own venue but must not authorize the next choice.
 #[test]
 fn offline_book_keeps_its_pair_and_pending_order_only_on_the_original_core() {
@@ -558,7 +817,7 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
     );
     let (rev, at_ms, levels) =
         read_levels(&source, 2, "X-2", grid, 0.01, &mut depth).expect("retained book");
-    column.rows = grid::align(&levels, 0.01, grid.tick, grid.rows(), Some(1.0));
+    column.rows = grid::align(&levels, 0.01, grid.tick, grid.step, grid.rows(), Some(1.0));
     let row = |ticks| {
         column
             .rows
@@ -639,6 +898,8 @@ fn binding() -> RowBinding {
             incarnation: 7,
             route: (8, 1),
             size: Some(50.0),
+            local_center: Some(123),
+            band: None,
             grid_tick: 0.01,
             col_tick: 0.01,
         }),
@@ -646,6 +907,67 @@ fn binding() -> RowBinding {
         buy: true,
         sell: true,
     }
+}
+
+/// A retained local price can disappear entirely, or change units without a chart pan.
+#[test]
+fn stale_local_prices_require_feedback() {
+    let press = binding();
+    assert!(press.stale_target(None));
+    let mut moved = press.target.as_ref().clone();
+    moved.local_center = Some(124);
+    assert!(press.stale_target(Some(&moved)));
+    for venue in [false, true] {
+        let mut current = press.target.as_ref().clone();
+        if venue {
+            current.col_tick *= 2.;
+        } else {
+            current.grid_tick *= 2.;
+        }
+        assert!(press.stale_target(Some(&current)));
+    }
+}
+
+/// A quote refusal must reach the same feedback path even with an unchanged axis.
+#[test]
+fn regression_stale_destination_requires_feedback() {
+    let press = binding();
+    for edit in 0..4 {
+        let mut live = press.target.as_ref().clone();
+        match edit {
+            0 => live.size = Some(75.),
+            1 => live.incarnation += 1,
+            2 => live.route.1 += 1,
+            _ => live.market = "X-3".into(),
+        }
+        assert!(press.stale_target(Some(&live)));
+    }
+}
+
+/// A hidden offline book must not return with rows from the pre-resize price range.
+#[test]
+fn offline_reveal_tracks_the_visible_grid() {
+    let (mut books, source) = BooksViewModel::routed_source();
+    let mut other = model(1, "XALPHA", Some(3)).columns.remove(0);
+    other.venue = CoreVenue::from_id(ExchangeId::new(3));
+    other.selected.venue = venue_key(&other.venue);
+    books.columns.push(other);
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 14, now);
+    assert_eq!(books.columns[0].rows.len(), 29);
+    books.columns[0].selected.connected = false;
+    books
+        .chooser
+        .prefs
+        .off
+        .push(books.columns[0].selected.venue.clone());
+    books.sample_fixture(&source, 2, now);
+    books.chooser.prefs.off.clear();
+    books.sample_fixture(&source, 2, now);
+    let prices = |c: &BookColumn| c.rows.iter().map(|r| r.price_ticks).collect::<Vec<_>>();
+    assert_eq!(prices(&books.columns[1]).len(), 5);
+    assert_eq!(prices(&books.columns[0]), prices(&books.columns[1]));
+    assert!(books.columns[0].depth_binding().is_none());
 }
 
 /// Each stale field must independently prevent a previously rendered row from sending.

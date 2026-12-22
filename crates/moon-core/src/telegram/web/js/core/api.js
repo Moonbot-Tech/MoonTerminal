@@ -3,7 +3,7 @@
 // Owns: the request queue and the job in flight, the one scheduled background read (setPoll), the
 //   read cadence (POLL_MS, REPORT_POLL_MS) and the retry policy.
 // Exports: api, cancelPending, cancelChartReads, setPoll / clearPoll, the failure tests (transientFailure,
-//   commandUnresolved), newIntent and the timing constants.
+//   commandUnresolved), onAccessDenied, newIntent and the timing constants.
 // Must not: paint anything or know a tab: callers decide what a reply means.
 
 import { tr } from "./i18n.js";
@@ -31,7 +31,14 @@ let currentJob = null;
 
 let pollTimer = null;
 
-// One POST at a time. 503 and 504 retry three times (1s, 2s, 4s) before mini_error_busy.
+let accessDenied;
+
+/** Notify the shell even when a chart, sheet or command bypasses the tab reader. */
+export function onAccessDenied(listener) {
+    accessDenied = listener;
+}
+
+// One POST at a time. Ordinary reads retry 503 and 504 three times (1s, 2s, 4s).
 // /api/report retries six times, two seconds apart, so a slow month read can land in the cache.
 // The tick polls and /api/detects never retry here: they ask again on their own timers.
 export function api(path, body, keep) {
@@ -104,9 +111,11 @@ function cancelReads(matches) {
     }
 }
 
+/** Revoke before any promise continuation can expose the previous grant's data. */
 function finish(job, result) {
     job.resolve(result);
     settle(job);
+    if (result.status === 401 || result.status === 403) accessDenied?.(result, job.path);
 }
 
 /** Send the active job and settle a cancelled read even if the transport completed. */
@@ -154,23 +163,9 @@ function runJob(job) {
                 }, wait);
                 return;
             }
-            finish(job, { ok: false, status: pack.status, error: tr("mini_error_busy"), retry: true });
-            return;
         }
-        if (pack.status === 401) {
-            finish(job, { ok: false, status: 401, error: tr("mini_error_stale_session"), retry: false });
-            return;
-        }
-        if (pack.status === 403) {
-            finish(job, { ok: false, status: 403, error: tr("mini_shell_denied"), retry: false });
-            return;
-        }
-        if (pack.status === 500) {
-            finish(job, { ok: false, status: 500, error: tr("mini_error_read"), retry: true });
-            return;
-        }
-        if (!pack.ok || !pack.parsed || typeof pack.parsed !== "object") {
-            finish(job, { ok: false, status: pack.status, error: tr("mini_error_read"), retry: true, data: pack.parsed || null });
+        if (!pack.ok || !pack.parsed || typeof pack.parsed !== "object" || Array.isArray(pack.parsed)) {
+            finish(job, failure(pack.status, pack.parsed, job.path));
             return;
         }
         finish(job, { ok: true, status: pack.status, data: pack.parsed, raw: pack.text });
@@ -180,8 +175,38 @@ function runJob(job) {
             finish(job, { ok: false, status: 0, cancelled: true, retry: false, error: "" });
             return;
         }
-        finish(job, { ok: false, status: 0, error: tr("mini_error_network"), retry: true });
+        finish(job, failure(0, null, job.path));
     });
+}
+
+/** Keep write rejections distinct from lost replies and retryable read failures. */
+export function failure(status, data, path) {
+    var reason = data && data.error;
+    var retry = status !== 401 && status !== 403;
+    var error = tr("mini_error_read");
+    var kind = "read";
+    if (status === 401) {
+        kind = "expired";
+        error = tr("mini_error_stale_session");
+    } else if (status === 403) {
+        kind = "denied";
+        error = tr("mini_shell_denied");
+    } else if (!status || (status === 503 && reason === "unavailable")) {
+        kind = status && WRITES[path] ? "rejected" : "noreply";
+        error = tr(kind === "rejected" ? "mini_cmd_failed" : "mini_error_noreply_note");
+    } else if (status === 503 && reason === "busy") {
+        kind = "busy";
+        error = tr("mini_error_busy");
+    } else if (status === 504 || status === 503) {
+        kind = "timeout";
+        error = tr("mini_error_timeout") + ". " + tr("mini_error_later") + ".";
+    } else if (status === 500 && path === "/api/strategies") {
+        kind = "readFailed";
+    } else if ((status >= 200 && status < 300) || (status === 500 && (slowRead(path) || path === "/api/detects"))) {
+        kind = "unreadable";
+        error = tr("mini_error_unreadable");
+    }
+    return { ok: false, status, data, kind, error, retry };
 }
 
 // Database reads (report, trades) get the long retry so a slow read can land in the cache.
@@ -189,15 +214,17 @@ function slowRead(path) {
     return path === "/api/report" || path === "/api/trades";
 }
 
-// A lost response does not imply a failed trade. Only chart writes with an intent can
-// check the result, and replaying a cancellation could affect newly opened orders.
-const TRADE_WRITES = {
+// A lost reply can follow admission. Replaying a cancellation could affect new orders.
+const WRITES = {
     "/api/panic": true,
     "/api/order/cancel": true,
     "/api/core/cancel_all": true,
+    "/api/core/reconnect": true,
     "/api/core/switch": true,
     "/api/cores/switch": true,
     "/api/strategy/toggle": true,
+    "/api/strategy/edit": true,
+    "/api/notify/save": true,
     "/api/chart/order": true,
     "/api/chart/move": true,
     "/api/chart/take": true,
@@ -207,12 +234,9 @@ const TRADE_WRITES = {
     "/api/chart/leverage": true
 };
 
-/** Keep trade commands single-shot and leave scheduled reads to their own timers. */
+/** Send each write once and leave scheduled reads to their own timers. */
 function retryLimit(job) {
-    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || TRADE_WRITES[job.path]) return 0;
-    // A strategy save that timed out may already be queued for the core; sending it again could
-    // land twice or read its own first copy as a change. The editor re-reads instead.
-    if (job.path === "/api/strategy/edit") return 0;
+    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || WRITES[job.path]) return 0;
     // The chart retries history and market metadata on its own timers. Sleeping in the
     // shared queue would hold up the price stream behind a busy market.
     if (job.path === "/api/coin/history" || job.path === "/api/chart/market") return 0;

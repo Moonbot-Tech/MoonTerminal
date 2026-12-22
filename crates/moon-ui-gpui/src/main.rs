@@ -277,6 +277,8 @@ struct Backend {
     /// the debounced coordination loop. Ported from egui's `WindowLayout` and `layout.toml`.
     layout: WindowLayout,
     layout_dirty: bool,
+    /// Last layout write failed. Independent acknowledgements cannot clear the retry notice.
+    layout_save_failed: bool,
     /// Cached empty-field coin suggestions, one entry per search field's core scope.
     ///
     /// Building a suggestion list walks every market of every provider, so it runs when a popup
@@ -301,7 +303,7 @@ struct Backend {
     /// Live docked chart controllers by group, without extending their window lifetimes.
     preset_charts: HashMap<String, gpui::WeakEntity<chart_tabs::ChartTabs>>,
     /// Share the display choice across dock and detached readers without retaining a reader.
-    preset_books: HashMap<String, gpui::WeakEntity<moon_core::config::BookKind>>,
+    preset_books: HashMap<String, gpui::WeakEntity<Option<moon_core::config::BookKind>>>,
     presets_writable: bool,
     /// Weak lifetimes prevent a cancelled drag or dismissed dialog from locking the workspace.
     preset_guards: shell::presets::OrderGuards,
@@ -336,6 +338,8 @@ struct Backend {
     /// Dock layouts mapped from group to `DockAreaState`, loaded at startup and saved to
     /// `docks.json` after `DockEvent::LayoutChanged` through the same debounce loop.
     dock_states: persistence::dock_persist::DockMap,
+    /// Window-local fit corrections shared by every Classic dump writer, never serialized.
+    manual_fits: HashMap<String, shell::presets::DockFit>,
     dock_dirty: bool,
     /// Runtime generation for an in-app dock-layout reset. Not persisted: a restart must not replay it.
     dock_layout_reset_generation: u64,

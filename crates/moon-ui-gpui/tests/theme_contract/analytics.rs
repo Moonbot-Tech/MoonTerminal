@@ -485,11 +485,20 @@ fn profit_monitor_controls_and_all_choice_persistence_stay_wired() {
             && controls.contains(".child(h_flex().w_full().justify_center().child(group_control))"),
         "narrow controls must move complete period/clock and grouping units onto two rows"
     );
-    let minimum = chain_between(&open, "Some(size(", ")),", "Profit Monitor minimum");
+    let minimum = chain_between(&open, "let minimum = size(", ");", "Profit Monitor minimum");
+    let placement = chain_between(&open, ".placement(", ");", "Profit Monitor placement");
+    let options = chain_between(
+        &open,
+        "profit_monitor_window_options(",
+        ");",
+        "Profit Monitor options",
+    );
     assert!(
         minimum.contains("design::ui_px(cx, MIN_WINDOW_WIDTH)")
-            && minimum.contains("design::ui_px(cx, 320.0)"),
-        "both OS window minimum dimensions must scale with the rendered geometry"
+            && minimum.contains("design::ui_px(cx, 320.0)")
+            && placement.contains("minimum,")
+            && options.contains("Some(minimum)"),
+        "first placement and the OS must use the same scaled minimum dimensions"
     );
     for key in [
         "profit_monitor_period",

@@ -8,13 +8,17 @@ use moon_ui::{
     PanelState,
 };
 
+use super::fit::{DockFit, dividers};
 use crate::persistence::panel_meta;
 
 /// Width and height after removing window chrome.
 pub(super) type Extent = [f32; 2];
 
+/// Shared readable minimum for a flexible strip or a fractional vertical allocation.
+pub(super) const MIN_SLOT_PX: f32 = 112.;
+
 /// Keep active choices while projecting away private panel payloads.
-fn raw_node(state: &PanelState) -> Node {
+pub(super) fn raw_node(state: &PanelState) -> Node {
     let names = || {
         state
             .children
@@ -41,6 +45,7 @@ fn raw_node(state: &PanelState) -> Node {
             active: None,
         },
         PanelInfo::Stack { sizes, axis } => Node::Split {
+            fixed_px: None,
             axis: if *axis == 0 {
                 Axis::Horizontal
             } else {
@@ -73,6 +78,7 @@ fn raw_pixels(state: &DockAreaState) -> PresetTopology {
         node.children.iter().find_map(books)
     }
     PresetTopology {
+        rail_width: None,
         exchange_books: books(&state.center).or_else(|| {
             [&state.left_dock, &state.right_dock, &state.bottom_dock]
                 .into_iter()
@@ -106,6 +112,7 @@ pub(in crate::shell) fn snapshot(
     group: &str,
     mode: PresetMode,
     detached: &[String],
+    fit: Option<&DockFit>,
 ) -> PresetTopology {
     let mut tree = raw_pixels(dump);
     let id = state.active(group, mode);
@@ -139,12 +146,41 @@ pub(in crate::shell) fn snapshot(
         }
     }
     scale(&mut tree, extent, true);
+    if let Some(fit) = fit {
+        fit.restore_fractions(&mut tree, dump);
+    }
     tree
 }
 
-/// Only matching panel paths inherit the sizing policy. A dragged divider replaces the
-/// preset height with the live pixel basis so that switching presets preserves the edit.
+/// Only matching paths inherit the sizing policy. A dragged divider replaces the
+/// preset extent with the live pixel basis so that switching presets preserves the edit.
 fn inherit_options(live: &mut Node, saved: &Node) {
+    // MoonUI normalizes a one-child split to its surviving tab strip. Tabs have
+    // no fixed_px of their own, so restore the portable wrapper on this path only.
+    if let Node::Split {
+        axis,
+        children,
+        fixed_px: Some(width),
+    } = saved
+        && let [(Node::Tabs { panels, .. }, _)] = children.as_slice()
+        && match live {
+            Node::Tabs { panels: names, .. } => names == panels,
+            Node::Panel { name, .. } => matches!(panels.as_slice(), [only] if only == name),
+            _ => false,
+        }
+    {
+        // A single tab also lost its strip. Recover the portable shape so
+        // comparing with the equally pruned preset cannot mark it edited.
+        if matches!(live, Node::Panel { .. }) {
+            *live = children[0].0.clone();
+        }
+        *live = Node::Split {
+            axis: *axis,
+            children: vec![(std::mem::replace(live, Node::Empty), None)],
+            fixed_px: Some(*width),
+        };
+        return;
+    }
     match (live, saved) {
         (
             Node::Panel {
@@ -162,22 +198,26 @@ fn inherit_options(live: &mut Node, saved: &Node) {
             *bare = *headerless;
         }
         (
-            Node::Split { axis, children },
+            Node::Split {
+                axis,
+                children,
+                fixed_px,
+            },
             Node::Split {
                 axis: original,
                 children: slots,
+                fixed_px: saved_size,
             },
         ) if axis == original => {
+            *fixed_px = *saved_size;
             for ((child, size), (slot, _)) in children.iter_mut().zip(slots) {
                 inherit_options(child, slot);
-                if *axis == Axis::Vertical
-                    && let Node::Panel {
-                        fixed_px: Some(height),
-                        ..
-                    } = child
+                if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = child
+                    && fixed_px.is_some()
                     && let Some(live) = size
                 {
-                    *height = *live;
+                    // Above the format limit keep the dragged basis as a fraction.
+                    *fixed_px = (*live <= Node::MAX_FIXED_PX).then_some(*live);
                 }
             }
         }
@@ -226,6 +266,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
                 items,
                 sizes,
             } => Node::Split {
+                fixed_px: None,
                 axis: if *horizontal {
                     Axis::Horizontal
                 } else {
@@ -241,6 +282,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
     }
     let side = |s: &DockTopologySide| (node(&s.item), s.size);
     let mut tree = PresetTopology {
+        rail_width: None,
         exchange_books: None,
         center: node(&tree.center),
         left_closed: tree.left.as_ref().is_some_and(|s| !s.open),
@@ -275,33 +317,37 @@ pub(in crate::shell) fn effective(
 ) {
     if let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) {
         super::sections::manual_dock::available(&mut tree, detached, auto);
+        if auto && tree.rail_width == Some(moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT) {
+            tree.rail_width = None;
+        }
         scale(&mut tree, extent, false);
         scale(&mut tree, extent, true);
         *value = serde_json::json!(tree);
     }
 }
 
-/// Resolve every split and side to logical pixels after omitted children have been removed.
-pub(super) fn pixels(mut tree: PresetTopology, extent: Extent) -> DockTopologyByName {
-    /// Transfer one resolved node to MoonUI.
-    fn node(item: Node) -> Live {
-        match item {
-            Node::Empty => Live::Empty,
-            Node::Panel { name, .. } => Live::Panel { name },
-            Node::Tabs { panels, .. } => Live::Tabs { names: panels },
-            Node::Split { axis, children } => {
-                let (items, sizes) = children
-                    .into_iter()
-                    .map(|(child, size)| (node(child), size))
-                    .unzip();
-                Live::Split {
-                    horizontal: axis == Axis::Horizontal,
-                    items,
-                    sizes,
-                }
+/// Transfer one resolved node to MoonUI.
+pub(super) fn node(item: Node) -> Live {
+    match item {
+        Node::Empty => Live::Empty,
+        Node::Panel { name, .. } => Live::Panel { name },
+        Node::Tabs { panels, .. } => Live::Tabs { names: panels },
+        Node::Split { axis, children, .. } => {
+            let (items, sizes) = children
+                .into_iter()
+                .map(|(child, size)| (node(child), size))
+                .unzip();
+            Live::Split {
+                horizontal: axis == Axis::Horizontal,
+                items,
+                sizes,
             }
         }
     }
+}
+
+/// Resolve every split and side to logical pixels after omitted children have been removed.
+pub(super) fn pixels(mut tree: PresetTopology, extent: Extent) -> DockTopologyByName {
     scale(&mut tree, extent, false);
     let side = |(item, size), closed: bool| DockTopologySide {
         item: node(item),
@@ -331,25 +377,29 @@ fn minimum(node: &Node) -> f32 {
             .fold(0., f32::max),
         Node::Empty => 0.,
     }
-    .max(112.)
+    .max(MIN_SLOT_PX)
 }
 
 /// Convert the stored size and return its actual pixel extent for recursion.
-fn convert(size: &mut f32, extent: f32, node: &Node, capturing: bool) -> f32 {
+fn convert(size: &mut f32, extent: f32, node: &Node, vertical: bool, capturing: bool) -> f32 {
     if capturing {
         let px = *size;
         *size = frac_from_px(px, extent);
         px
     } else {
-        *size = px_from_frac(*size, extent, minimum(node));
+        *size = px_from_frac(
+            *size,
+            extent,
+            if vertical { MIN_SLOT_PX } else { minimum(node) },
+        );
         *size
     }
 }
 
-/// Resolve vertical panel heights before dividing the remaining space among flexible children.
+/// Resolve fixed children along the split axis before dividing the remaining space.
 /// MoonUI accepts a pixel basis on a split child even below the usual panel minimum.
 fn split(node: &mut Node, extent: Extent, capturing: bool) {
-    let Node::Split { axis, children } = node else {
+    let Node::Split { axis, children, .. } = node else {
         return;
     };
     let i = usize::from(*axis == Axis::Vertical);
@@ -362,9 +412,28 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
     let sizes: Vec<_> = children
         .iter_mut()
         .map(|(child, size)| {
+            if capturing
+                && matches!(
+                    child,
+                    Node::Panel {
+                        fixed_px: Some(_),
+                        ..
+                    } | Node::Split {
+                        fixed_px: Some(_),
+                        ..
+                    }
+                )
+            {
+                // A fixed slot has no fractional preference. Keep its portable placeholder
+                // stable across viewport sizes while using the live basis for recursion.
+                return size.replace(0.);
+            }
             if !capturing
-                && *axis == Axis::Vertical
                 && let Node::Panel {
+                    fixed_px: Some(height),
+                    ..
+                }
+                | Node::Split {
                     fixed_px: Some(height),
                     ..
                 } = child
@@ -373,11 +442,12 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
                 return *size;
             }
             size.as_mut()
-                .map(|value| convert(value, length, child, capturing))
+                .map(|value| convert(value, length, child, i == 1, capturing))
         })
         .collect();
     let flexible = sizes.iter().filter(|s| s.is_none()).count().max(1);
-    let remaining = (length - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible as f32;
+    let available = (length - dividers(children.len())).max(0.);
+    let remaining = (available - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible as f32;
     for ((child, _), size) in children.iter_mut().zip(sizes) {
         let mut slot = extent;
         slot[i] = size.unwrap_or(remaining);
@@ -389,7 +459,7 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
 fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
     let mut center = extent;
     if let Some((node, size)) = &mut tree.bottom {
-        let height = convert(size, extent[1], node, capturing);
+        let height = convert(size, extent[1], node, true, capturing);
         split(node, [extent[0], height], capturing);
         if !tree.bottom_closed {
             center[1] = (center[1] - height).max(0.);
@@ -400,7 +470,7 @@ fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
         (&mut tree.right, tree.right_closed),
     ] {
         let Some((node, size)) = side else { continue };
-        let width = convert(size, extent[0], node, capturing);
+        let width = convert(size, extent[0], node, false, capturing);
         split(node, [width, center[1]], capturing);
         if !closed {
             center[0] = (center[0] - width).max(0.);

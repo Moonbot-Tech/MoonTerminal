@@ -267,6 +267,8 @@ pub(super) fn trade_row_dto(
 ) -> TradeDto {
     let profit = trade.profit_usdt.filter(|value| value.is_finite());
     let pct = trade.pct.filter(|value| value.is_finite());
+    let closed_text = display_time::format_minute(trade.close_utc, zone);
+    let (day, time) = closed_text.split_once(' ').unwrap_or_default();
     TradeDto {
         core: trade.core_uid,
         core_name: trade.core_name.clone(),
@@ -282,7 +284,9 @@ pub(super) fn trade_row_dto(
         profit_pct_text: pct
             .and_then(|value| fmt::signed_pct(value, MONEY_DECIMALS).map(|(text, _)| text)),
         closed_at: trade.close_utc,
-        closed_text: display_time::format_minute(trade.close_utc, zone),
+        closed_day: day.to_owned(),
+        closed_time_text: time.to_owned(),
+        closed_text,
         closed_short_text: display_time::format_short_minute(trade.close_utc, zone, now_secs),
         entry_text: price_text(trade.buy_price),
         exit_text: price_text(trade.sell_price),
@@ -451,11 +455,17 @@ pub(super) fn command_miss(error: CommandErrorDto) -> CommandResultDto {
 ///
 /// Returns:
 ///     The report, or `ReadFailed` when a window edge has no civil date.
-pub(super) fn report_dto(report: MiniReport) -> Result<ReportDto, MiniAppApiError> {
+pub(super) fn report_dto(
+    report: MiniReport,
+    scope: String,
+    valid_until_ms: i64,
+) -> Result<ReportDto, MiniAppApiError> {
     let zone = report.zone;
     let from = iso_day(report.from, &zone).ok_or(MiniAppApiError::ReadFailed)?;
     let to = iso_day(report.to, &zone).ok_or(MiniAppApiError::ReadFailed)?;
     Ok(ReportDto {
+        scope,
+        valid_until_ms,
         from,
         to,
         from_text: stamp(report.from, &zone),

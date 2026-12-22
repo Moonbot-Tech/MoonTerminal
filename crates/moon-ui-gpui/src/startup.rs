@@ -31,6 +31,9 @@ const BACKGROUND_REVISION_INTERVAL: Duration = Duration::from_secs(60);
 ///     Nothing; failures mark the complete affected authority dirty for a later full snapshot.
 pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: PersistenceAck) {
     let failed = acknowledgement.failed();
+    if acknowledgement.classes.layout {
+        backend.layout_save_failed = failed.layout;
+    }
     if failed.layout {
         backend.layout_dirty = true;
     }

@@ -98,7 +98,7 @@ export const bookMethods = {
         this.host.setAttribute("data-book-stale", book.stale ? "1" : "0");
     },
 
-    /** Spread level names along the left edge and prices along the axis, connecting displaced labels. */
+    /** Append a supplied distance only if the caption and its connector clear the axis. */
     drawSpread: function (g, color, tags, plotW, plotH, axisW, drawn, font) {
         var tagH = font.tagH;
         var labelH = tagH - 2;
@@ -106,6 +106,11 @@ export const bookMethods = {
         var dp = this.opts.dp;
         var mono = color("--font-mono");
         var ui = color("--font-ui");
+        /** Keep the terminal's stop line but give its numbers the chart's readable red. */
+        function labelInk(level) {
+            if (level.captionInk) return color(level.captionInk);
+            return color(level.kind === "stop" ? "--neg" : level.color);
+        }
         var labs = [];
         var i;
         drawn.labels = [];
@@ -121,13 +126,15 @@ export const bookMethods = {
         var space = labs.length * (labelH + 1);
         var bottom = Math.max(1 + space, plotH - 1 - Math.max(0, (this.captionBottom || 0) - this.volH - 18));
         var start = Math.min(bottom - space, Math.max(1, (this.captionTop || 0) + 1));
-        relaxLabels(labs, labelH + 1, start, bottom);
+        relaxLabels(labs, labelH + 1, start, bottom, this.captionGap);
         g.textAlign = "left";
         g.textBaseline = "middle";
         for (i = 0; i < labs.length; i++) {
             var l = labs[i].tag.level;
-            var col = color(l.color);
-            var tw = g.measureText(l.label).width + 10;
+            var col = labelInk(l);
+            var label = l.label;
+            if (l.distance && g.measureText(label + " " + l.distance).width + 24 <= plotW) label += " " + l.distance;
+            var tw = g.measureText(label).width + 10;
             // The connector runs to where the line is drawn: a pinned exit's edge row, or for a
             // line off the plot the edge its label stands at, never off the canvas.
             var raw = labs[i].tag.raw;
@@ -149,7 +156,7 @@ export const bookMethods = {
             g.lineWidth = 1;
             g.strokeRect(2.5, top + 0.5, tw - 1, labelH - 1);
             g.fillStyle = col;
-            g.fillText(l.label, 7, labs[i].y + 0.5);
+            g.fillText(label, 7, labs[i].y + 0.5);
             drawn.labels.push({ x: 2, y: top, w: tw, h: labelH });
             g.globalAlpha = 1;
         }
@@ -157,7 +164,7 @@ export const bookMethods = {
         for (i = 0; i < tags.length; i++) {
             var t = tags[i];
             // The current price has no order level and keeps its neutral colour.
-            var tagCol = t.level ? color(t.level.color) : color("--ink");
+            var tagCol = t.level ? labelInk(t.level) : color("--ink");
             g.globalAlpha = t.level ? this.dim(t.level.core, 0.35) : 1;
             if (Math.abs(t.y - t.want) > 1.5) {
                 g.strokeStyle = tagCol;

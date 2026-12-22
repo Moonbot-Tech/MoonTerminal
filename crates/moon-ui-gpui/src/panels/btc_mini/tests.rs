@@ -3,18 +3,20 @@
 use super::facts::{self, Candidate, Held, RefChange};
 use crate::design;
 use gpui::{
-    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
-    div, px, size,
+    AppContext, Context, IntoElement, ParentElement, Render, Styled, TestAppContext,
+    VisualTestContext, Window, div, px, size,
 };
 use moon_core::config::UiThemeMode;
-use moon_ui::MoonTheme;
+use moon_core::config::layout::{MiniCoin, WindowLayout};
+use moon_ui::{MoonTheme, Panel};
 use rust_i18n::t;
 
-fn cand(core: u64, connected: bool, btc: Option<&str>) -> Candidate {
+/// A synthetic core may retain a stale catalog while disconnected.
+fn cand(core: u64, connected: bool, market: Option<&str>) -> Candidate {
     Candidate {
         core,
         connected,
-        btc_market: btc.map(str::to_string),
+        market: market.map(str::to_string),
     }
 }
 
@@ -29,20 +31,20 @@ fn pick_prefers_chart_core_then_first_allowed_core_then_none() {
         cand(4, true, Some("BTCUSDC")),
     ];
     assert_eq!(
-        facts::pick_btc(Some(4), &cores),
+        facts::pick_market(Some(4), &cores),
         Some((4, "BTCUSDC".to_string()))
     );
     // A disconnected or BTC-less chart core falls through to workspace order.
     assert_eq!(
-        facts::pick_btc(Some(1), &cores),
+        facts::pick_market(Some(1), &cores),
         Some((3, "BTC-USDT".to_string()))
     );
     assert_eq!(
-        facts::pick_btc(Some(2), &cores),
+        facts::pick_market(Some(2), &cores),
         Some((3, "BTC-USDT".to_string()))
     );
     assert_eq!(
-        facts::pick_btc(
+        facts::pick_market(
             None,
             &[cand(1, false, Some("BTCUSDT")), cand(2, true, None)]
         ),
@@ -86,7 +88,7 @@ fn retain_lifecycle_switch_none_and_drop() {
 }
 
 /// At 240 px the one-line caption fits with a large BTC price and wide deltas, in every language
-/// and both themes; the no-BTC sentence is localized.
+/// and both themes. The unavailable market must be identified in every locale.
 #[gpui::test]
 fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
     crate::test_locale::warm();
@@ -115,7 +117,7 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
                     && row.bottom() >= line.bottom(),
                 "caption {row:?} clips the price line {line:?}"
             );
-            let window = cx.open_window(size(px(240.), px(92.)), |_, _| MiniProbe);
+            let window = cx.open_window(size(px(240.), px(92.)), |_, _| MiniProbe(false));
             let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
             view.update(|window, app| {
                 let _ = window.draw(app);
@@ -131,7 +133,227 @@ fn btc_mini_states_fit_at_240px_light_and_dark(cx: &mut TestAppContext) {
                         <= f32::from(price.size.width) + 1.
                 );
             });
-            assert!(!t!("dock.btc_mini.empty").starts_with("dock."));
+            for (coin, expected) in [(MiniCoin::Btc, "BTC"), (MiniCoin::Eth, "ETH-USDT")] {
+                let empty = super::empty_text(coin);
+                assert!(empty.contains(expected) && !empty.contains("%{"));
+                assert!(coin == MiniCoin::Btc || !empty.contains("BTC"));
+            }
+        }
+    }
+}
+
+/// A switch on the same core must move the subscription even if the core ID is unchanged.
+#[test]
+fn btc_mini_switch_releases_old_pair_and_restores_the_choice() {
+    let mut layout = WindowLayout::default();
+    let mut held = Held::restore(&layout, "A");
+    let mut dirty = false;
+    let pick = |coin| {
+        let candidate = Candidate::resolve(7, true, coin, |symbol, quote| match (symbol, quote) {
+            ("BTC", None) => Some("BTCUSDT".into()),
+            ("ETH", Some("USDT")) => Some("ETH-USDT".into()),
+            _ => None,
+        });
+        facts::pick_market(Some(7), &[candidate])
+    };
+    let btc = (7, "BTCUSDT".to_owned());
+    let eth = (7, "ETH-USDT".to_owned());
+    let initial = held.coin;
+    assert_eq!(
+        held.select(initial, pick(initial), "A", &mut layout, &mut dirty)
+            .retain,
+        Some(btc.clone())
+    );
+    assert!(!dirty);
+    assert_eq!(
+        held.select(
+            MiniCoin::Eth,
+            pick(MiniCoin::Eth),
+            "A",
+            &mut layout,
+            &mut dirty
+        ),
+        RefChange {
+            release: Some(btc),
+            retain: Some(eth.clone()),
+        }
+    );
+    assert!(dirty);
+    let restored: WindowLayout =
+        serde_json::from_slice(&serde_json::to_vec(&layout).expect("save")).expect("restore");
+    assert_eq!(pick(Held::restore(&restored, "A").coin), Some(eth.clone()));
+    assert_eq!(restored.mini_coin("B"), MiniCoin::Btc);
+    dirty = false;
+    let unavailable = held.select(MiniCoin::Btc, None, "A", &mut layout, &mut dirty);
+    assert_eq!(unavailable.release, Some(eth));
+    assert_eq!(unavailable.retain, None);
+    assert!(dirty);
+    assert_eq!(layout.mini_coin("A"), MiniCoin::Btc);
+}
+
+/// Exercise MoonUI's real dock controls with the same selector as the mini chart.
+struct HeaderProbe(MiniCoin, super::RenderGate);
+
+impl gpui::EventEmitter<moon_ui::PanelEvent> for HeaderProbe {}
+
+impl Panel for HeaderProbe {
+    /// Keep the registry ID independent of the displayed coin.
+    fn panel_name(&self) -> &'static str {
+        super::PANEL_NAME
+    }
+
+    /// Use the same tab caption and activation state as the live panel.
+    fn tab_name(&self, _: &gpui::App) -> Option<gpui::SharedString> {
+        Some(super::dock_label(self.0, &self.1))
+    }
+
+    /// Let MoonUI own the activation transition, as in the real dock.
+    fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<Self>) {
+        self.1.set_active(active);
+    }
+
+    /// Reserve the detach button too.
+    fn detachable(&self, _: &gpui::App) -> bool {
+        true
+    }
+
+    /// Run real pointer events through the production selector without a live backend.
+    fn toolbar_buttons(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<gpui::AnyElement>> {
+        let panel = cx.weak_entity();
+        let tabs = super::selector(self.0, cx, move |coin, window, cx| {
+            panel.update(cx, |p, _| p.0 = coin).expect("panel");
+            window.refresh();
+        });
+        Some(vec![tabs.into_any_element()])
+    }
+}
+
+impl Render for HeaderProbe {
+    /// The body starts below the header, so no header cell may extend into it.
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui::InteractiveElement;
+        div().size_full().debug_selector(|| "mini-body".into())
+    }
+}
+
+/// Own the panel independently of the dock's short-lived render elements.
+struct DockProbe(gpui::Entity<HeaderProbe>);
+
+impl Render for DockProbe {
+    /// Include the standard overflow, detach, zoom and close controls.
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        moon_ui::TabPanel::new("mini-dock", vec![std::rc::Rc::new(self.0.clone())])
+    }
+}
+
+/// The live panel needs a session. Pin its delegation to the rule exercised by the dock
+/// fixture so that putting a raw ticker back on the live tab also fails the layout test.
+#[test]
+fn btc_mini_header_uses_the_tested_dock_label() {
+    let (_, panel) = include_str!("mod.rs")
+        .split_once("impl Panel for BtcMiniPanel")
+        .expect("live panel");
+    let (_, label) = panel.split_once("fn tab_name(").expect("tab label");
+    let (_, body) = label.split_once('{').expect("tab label body");
+    let (body, _) = body.split_once('}').expect("end of tab label");
+    assert_eq!(body.trim(), "Some(dock_label(self.held.coin, &self.gate))");
+}
+
+/// A separate tab caption would repeat the selected ticker beside the two switch cells.
+/// Check both picks with the narrow and wide dock controls present.
+#[gpui::test]
+fn btc_mini_header_names_each_coin_once(cx: &mut TestAppContext) {
+    cx.update(moon_ui::init);
+    for width in [178., 340.] {
+        for selected in [MiniCoin::Btc, MiniCoin::Eth] {
+            let panel = cx.new(|_| HeaderProbe(selected, Default::default()));
+            let win = cx.open_window(size(px(width), px(205.)), |_, _| DockProbe(panel.clone()));
+            let mut view = VisualTestContext::from_window(win.into(), cx);
+            view.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let btc = view.debug_bounds("moon-segment-cell:0").expect("BTC");
+            let eth = view.debug_bounds("moon-segment-cell:1").expect("ETH");
+            let handle = view.debug_bounds("mini-dock:tab-host:0").expect("drag tab");
+            // The empty drag tab retains only MoonUI's two 8 px insets.
+            assert_eq!(handle.size.width, px(16.), "{width}: {handle:?}");
+            assert!(view.debug_bounds("moon-segment-cell:2").is_none());
+            assert!(btc.left() >= px(0.) && btc.right() <= eth.left() && eth.right() <= px(width));
+            view.update(|window, app| {
+                let tab = panel.read(app).tab_name(app).expect("no panel ID fallback");
+                assert!(tab.is_empty(), "{width}: {tab} repeats a switch label");
+                panel.update(app, |p, cx| {
+                    p.set_active(false, window, cx);
+                    assert_eq!(p.tab_name(cx).as_deref(), Some(selected.symbol()));
+                });
+                window.remove_window();
+            });
+        }
+    }
+}
+
+/// Tickers are locale-independent. Check both choices at the requested width, dock floor
+/// and preset column width, with the full header present.
+#[gpui::test]
+fn btc_mini_header_fits_and_switches_at_205px(cx: &mut TestAppContext) {
+    cx.update(moon_ui::init);
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+    ] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                app,
+            )
+        });
+        for width in [205., 220., 340.] {
+            let panel = cx.new(|_| HeaderProbe(MiniCoin::Btc, Default::default()));
+            let win = cx.open_window(size(px(width), px(205.)), |_, _| DockProbe(panel.clone()));
+            let mut view = VisualTestContext::from_window(win.into(), cx);
+            for coin in [MiniCoin::Eth, MiniCoin::Btc] {
+                view.update(|window, app| {
+                    // MoonUI caches the panel body. Repopulate its selectors on this frame.
+                    window.refresh();
+                    let _ = window.draw(app);
+                });
+                let tab = view.debug_bounds("mini-dock:tab-host:0").expect("dock tab");
+                let btc = view.debug_bounds("moon-segment-cell:0").expect("BTC");
+                let eth = view.debug_bounds("moon-segment-cell:1").expect("ETH");
+                let body = view.debug_bounds("mini-body").expect("panel body");
+                assert_eq!(btc.top(), eth.top());
+                assert!(
+                    btc.top() >= px(0.) && eth.bottom() <= body.top(),
+                    "{btc:?} {body:?}"
+                );
+                assert!(
+                    tab.left() >= px(0.)
+                        && tab.right() + px(20.) <= btc.left()
+                        && btc.right() <= eth.left()
+                        && eth.right() <= px(width),
+                    "{width} {mode:?} {tab:?} {btc:?} {eth:?}"
+                );
+                view.update(|_, app| {
+                    for (label, cell) in [("BTC", btc), ("ETH", eth)] {
+                        assert!(
+                            design::mono_caption_text_width(app, label, 600.)
+                                <= f32::from(cell.size.width)
+                        );
+                    }
+                });
+                let target = if coin == MiniCoin::Eth { eth } else { btc };
+                view.simulate_click(target.center(), gpui::Modifiers::none());
+                assert_eq!(view.update(|_, app| panel.read(app).0), coin);
+            }
+            view.update(|window, _| window.remove_window());
         }
     }
 }
@@ -153,7 +375,7 @@ fn caption_shows_unmeasured_delta_as_dash() {
 }
 
 /// Exercise the production plot and both captions with a short, irregular tape.
-struct MiniProbe;
+struct MiniProbe(bool);
 
 impl gpui::Render for MiniProbe {
     /// Include a six-digit price, both signed changes and a distinct day reference.
@@ -168,11 +390,15 @@ impl gpui::Render for MiniProbe {
                     let x = i as f32;
                     (
                         i * 30_000,
-                        123_800. - x * 1.6 + (x * 0.1).sin() * 85. + (x * 3.4).sin() * 21.,
+                        if self.0 {
+                            123_800. + (x / 239. * std::f32::consts::TAU).sin() * 85.
+                        } else {
+                            123_800. - x * 1.6 + (x * 0.1).sin() * 85. + (x * 3.4).sin() * 21.
+                        },
                     )
                 })
                 .collect(),
-            day: Some(123_700.),
+            day: Some(if self.0 { 150_000. } else { 123_700. }),
         };
         let ticker = moon_core::market::MeasuredTicker {
             last: 123_456.7,
@@ -189,6 +415,31 @@ impl gpui::Render for MiniProbe {
             cx,
         )
     }
+}
+
+/// The actual preset slot must leave at least 160 pixels of plot after both captions.
+#[gpui::test]
+fn btc_mini_two_hour_tape_is_centered(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let window = cx.open_window(size(px(338.), px(210.)), |_, _| MiniProbe(true));
+    let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+    view.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let plot = view.debug_bounds("btc-plot").expect("plot");
+    let last = view.debug_bounds("btc-last").expect("price");
+    assert!(plot.size.height >= px(160.), "{plot:?}");
+    assert!((last.center().y - plot.center().y).abs() <= plot.size.height / 6.);
+    let day = view
+        .debug_bounds("btc-day")
+        .expect("off-scale day reference");
+    assert!(day.bottom() <= last.top() && day.center().y <= plot.top() + px(1.));
 }
 
 /// At the preset minimum the plot and gutter are disjoint, and both captions are visible in full.
@@ -211,7 +462,7 @@ fn btc_mini_plot_at_300px(cx: &mut TestAppContext) {
         });
         for language in moon_core::config::Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            let window = cx.open_window(size(px(300.), px(118.)), |_, _| MiniProbe);
+            let window = cx.open_window(size(px(300.), px(118.)), |_, _| MiniProbe(false));
             let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
             view.update(|window, app| {
                 let _ = window.draw(app);

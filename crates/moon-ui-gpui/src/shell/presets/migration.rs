@@ -31,7 +31,19 @@ pub(crate) fn boot_state(
             if let Some(saved) = state.applied_auto {
                 state.skip_auto_capture |= auto.map(topology::auto_fingerprint) != Some(saved);
             }
+            let mut changed = false;
             for (group, entry) in &mut state.groups {
+                // The embedded catalogue is the authority for shipped selections.
+                // User presets load later and personal snapshots live in the journal.
+                if entry.active_manual.0.starts_with("builtin.")
+                    && crate::presets::builtin::find(PresetMode::Manual, &entry.active_manual)
+                        .is_none()
+                {
+                    entry.active_manual =
+                        moon_core::config::presets::mode_default(PresetMode::Manual);
+                    entry.pending_manual_apply = true;
+                    changed = true;
+                }
                 if let Some(saved) = entry.applied_manual
                     && !entry.skip_manual_capture
                 {
@@ -39,14 +51,28 @@ pub(crate) fn boot_state(
                         docks.get(group).map(|d| topology::fingerprint(&d.dock)) != Some(saved);
                 }
             }
+            if age == ProfileAge::FirstRun {
+                // A new group owns a fresh Manual layout. It must not reapply
+                // or replace the Auto selection shared by existing windows.
+                for group in groups {
+                    if !state.groups.contains_key(group) {
+                        let entry = state.group_mut(group);
+                        entry.active_manual =
+                            moon_core::config::presets::mode_default(PresetMode::Manual);
+                        entry.pending_manual_apply = true;
+                        changed = true;
+                    }
+                }
+            }
             if groups.iter().all(|g| state.groups.contains_key(g)) {
-                let changed = seed_origins(&mut state, groups, layout);
+                changed |= seed_origins(&mut state, groups, layout);
                 return (*state, changed, true);
             }
             Some(*state)
         }
         LoadResult::Absent => None,
     };
+    let fresh = existing.is_none() && age == ProfileAge::FirstRun;
     let extent = |group: &str| window_size(layout, group).map(|px| px as f32);
     let shared = std::cell::OnceCell::new();
     let mut personal_tabs = Vec::new();
@@ -98,6 +124,11 @@ pub(crate) fn boot_state(
         }
         sections
     });
+    // A surviving shared dock must not bypass the first Auto selection when
+    // the first opened group starts in Manual.
+    if fresh {
+        state.pending_auto_apply = true;
+    }
     for (group, name) in personal_tabs {
         state.group_mut(&group).personal_auto_tab = Some(name);
     }
@@ -274,12 +305,12 @@ pub(crate) fn seed_charts(
     changed
 }
 
-/// A group created after startup still gets an immutable personal baseline before dock repair.
+/// A group created after startup gets the same fresh selection as one discovered on boot.
 pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
     let loaded = LoadResult::Loaded(Box::new(std::mem::take(&mut b.presets)));
     let (mut state, _, _) = boot_state(
         loaded,
-        ProfileAge::Established,
+        ProfileAge::FirstRun,
         &[group.to_owned()],
         &b.layout,
         &b.dock_states,

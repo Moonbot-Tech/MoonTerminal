@@ -185,14 +185,32 @@ fn builtin_count(list: &[Row]) -> usize {
     list.partition_point(|row| !row.own && !matches!(row.id.0.as_str(), MINE_AUTO | MINE_MANUAL))
 }
 
-/// Display the current mode's built-ins, optional upgrade snapshot and local definitions.
+/// Compare the disposable picker copy in one coordinate system. Stored fractions
+/// stay portable even when this particular window clamps them to a minimum.
 pub(super) fn rows(
-    state: &PresetState,
+    mut state: PresetState,
     group: &str,
     mode: PresetMode,
     extent: [f32; 2],
     detached: &[String],
 ) -> Vec<Row> {
+    let (memory, dock_key) = match mode {
+        PresetMode::Manual => (&mut state.group_mut(group).memory, "manual_dock"),
+        PresetMode::Auto => (&mut state.auto_memory, "auto_dock"),
+    };
+    let project = |value: &mut serde_json::Value| {
+        crate::shell::presets::topology::effective(
+            value,
+            extent,
+            detached,
+            mode == PresetMode::Auto,
+        );
+    };
+    for sections in memory.values_mut() {
+        if let Some(value) = sections.get_mut(dock_key) {
+            project(value);
+        }
+    }
     let active = state.active(group, mode);
     let mut list = Vec::new();
     let mut append = |id: &PresetId, name: String, description: String, own: bool| {
@@ -206,13 +224,8 @@ pub(super) fn rows(
                 id,
                 |id| factory(mode, id),
                 |key, value| {
-                    if matches!(key, "manual_dock" | "auto_dock") {
-                        crate::shell::presets::topology::effective(
-                            value,
-                            extent,
-                            detached,
-                            mode == PresetMode::Auto,
-                        );
+                    if key == dock_key {
+                        project(value);
                     }
                 },
             ),
@@ -312,16 +325,9 @@ impl Shell {
             if size.width <= px(0.) || size.height <= px(0.) {
                 size = window.viewport_size();
             }
-            let detached = self
-                .backend
-                .read(cx)
-                .detached_panel_windows
-                .keys()
-                .filter(|(owner, _)| owner == &self.group)
-                .map(|(_, name)| name.clone())
-                .collect::<Vec<_>>();
+            let detached = self.preset_detached(cx);
             let list = rows(
-                &state,
+                state,
                 &self.group,
                 mode,
                 [size.width.into(), size.height.into()],
@@ -352,7 +358,7 @@ impl Shell {
                 self.picker
                     .problem(self.backend.read(cx).presets_writable, blocked),
                 send,
-                super::popup_width(window.viewport_size().width.into(), cx) - 26.,
+                super::picker::content_limit(window.viewport_size().width.into(), cx),
                 p,
                 cx,
             ),

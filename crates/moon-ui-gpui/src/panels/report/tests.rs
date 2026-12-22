@@ -15,6 +15,62 @@ use moon_core::db::{OffsetSegment, ReportAxis, ReportFilter, RowScope, report_re
 use rusqlite::Connection;
 use std::path::PathBuf;
 
+/// Exercise the same transitions that publish a new selection, a first visit and a reset.
+#[test]
+fn live5_autopilot_shows_open_positions_on_apply_and_reset() {
+    use moon_core::config::WindowLayout;
+    use moon_core::config::presets::{PresetId, PresetMode, PresetState, Sections};
+    let mut layout = WindowLayout::default();
+    let dock = super::filters_ctx_id(false);
+    layout
+        .report_filters
+        .entry(dock.clone())
+        .or_default()
+        .show_open = Some(false);
+    let id = PresetId::builtin("full_auto");
+    let mode = PresetMode::Auto;
+    let factory = |id: &PresetId| {
+        crate::presets::builtin::find(mode, id)
+            .map(|preset| preset.sections.clone())
+            .unwrap_or_default()
+    };
+    let mut state = PresetState::default();
+    let before = state.clone();
+    state.switch_plan("A", mode, &id, Sections::new(), factory);
+    let apply = super::ReportPanel::apply_preset_filters;
+    assert!(apply(&mut layout, &before, &mut state, None));
+    let key = super::AUTOPILOT_FILTERS;
+    assert_eq!(layout.report_filters[key].show_open, Some(true));
+    layout.report_filters.get_mut(key).expect("Auto").show_open = Some(false);
+    let before = state.clone();
+    state.reset("A", &PresetId::builtin("arbitrage"), |_| Sections::new());
+    assert!(!apply(&mut layout, &before, &mut state, None));
+    assert_eq!(layout.report_filters[key].show_open, Some(false));
+    assert!(!state.is_edited("A", &id, factory));
+    let before = state.clone();
+    state.reset("A", &id, factory);
+    assert!(apply(&mut layout, &before, &mut state, None));
+    assert_eq!(layout.report_filters[key].show_open, Some(true));
+    assert_eq!(layout.report_filters[&dock].show_open, Some(false));
+    let before = state.clone();
+    let undo_open = state
+        .undo
+        .as_ref()
+        .expect("reset snapshot")
+        .autopilot_show_open;
+    state
+        .undo_reset(state.reset_generation)
+        .expect("undo reset");
+    assert!(apply(&mut layout, &before, &mut state, undo_open));
+    assert_eq!(layout.report_filters[key].show_open, Some(false));
+    state.pending_auto_apply = true;
+    let before = state.clone();
+    state.pending_auto_apply = false;
+    layout.report_filters.clear();
+    assert!(apply(&mut layout, &before, &mut state, None));
+    assert_eq!(layout.report_filters[key].show_open, Some(true));
+}
+
 /// UTC Unix seconds of a UTC civil time.
 fn utc_secs(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> i64 {
     jiff::tz::Offset::UTC

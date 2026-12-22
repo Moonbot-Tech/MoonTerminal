@@ -244,7 +244,7 @@ main {
     min-height: calc(48 * var(--px));
     text-align: left;
     position: sticky;
-    top: var(--header-h, 52px);
+    top: var(--sticky-top);
     z-index: 2;
     background: var(--card);
 }

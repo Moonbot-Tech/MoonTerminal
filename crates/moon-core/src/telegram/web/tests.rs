@@ -494,6 +494,53 @@ fn chart_wire_contract_and_valid_routes() {
     );
 }
 
+/// The authenticated HTTP path must carry both cache guards and keep host-formatted totals.
+#[test]
+fn mini_report_response_carries_the_host_window_and_scope() {
+    use super::dto::{MoneyDto, ReportDto, ReportPeriodDto};
+
+    let (app, events) = handler_quiet();
+    let consumer = thread::spawn(move || {
+        let event = events.recv_timeout(Duration::from_secs(2)).unwrap();
+        let MiniAppApiRequest::Report { period, reply, .. } = event else {
+            panic!("expected report");
+        };
+        assert_eq!(period, ReportPeriodDto::Yesterday);
+        reply
+            .send(Ok(ReportDto {
+                scope: "grant-a".into(),
+                valid_until_ms: 172800000,
+                from: "1970-01-01".into(),
+                to: "1970-01-01".into(),
+                from_text: "01.01.1970 00:00".into(),
+                to_text: "01.01.1970 23:59".into(),
+                total: MoneyDto {
+                    usdt: Some(-0.005),
+                    text: Some("-0.01$".into()),
+                    orders: 1,
+                    unknown_orders: 0,
+                },
+                by_exchange: vec![],
+                by_core: vec![],
+                days: vec![],
+            }))
+            .unwrap();
+    });
+    let fresh = signed_at(stable_unix_now());
+    let (status, body) = post(
+        &app,
+        "/api/report",
+        Some(&fresh),
+        r#"{"period":"yesterday"}"#,
+    );
+    consumer.join().unwrap();
+    assert_eq!(status, 200);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["valid_until_ms"], 172800000);
+    assert_eq!(json["scope"], "grant-a");
+    assert_eq!(json["total"]["text"], "-0.01$");
+}
+
 /// A station replica row has no displayed id: its list row carries `rec_id` 0 and the recorder's
 /// `new_rec_id`. If the route went back to requiring a positive `rec_id`, every closed-trade chart
 /// on the station would answer 400 before the owner thread ever saw it, as it did in the field.
@@ -603,6 +650,8 @@ fn chart_v2_closing_and_closed_trade_serialize() {
         profit_pct_text: None,
         closed_at: 2,
         closed_text: "00:00:02".into(),
+        closed_day: "1970-01-01".into(),
+        closed_time_text: "00:00".into(),
         closed_short_text: "00:00".into(),
         entry_text: Some("10".into()),
         exit_text: Some("11".into()),
@@ -620,7 +669,13 @@ fn chart_v2_closing_and_closed_trade_serialize() {
     assert_eq!(value["trade"]["coin"], "XALPHA");
     assert_eq!(value["trade"]["exit_price"].as_f64(), Some(1000.4));
     assert_eq!(value["trade"]["close_ms"], 2000);
-    let old: TradeDto = serde_json::from_value(value["trade"].clone()).unwrap();
+    assert_eq!(value["trade"]["closed_day"], "1970-01-01");
+    assert_eq!(value["trade"]["closed_time_text"], "00:00");
+    let mut legacy = value["trade"].clone();
+    legacy.as_object_mut().unwrap().remove("closed_day");
+    legacy.as_object_mut().unwrap().remove("closed_time_text");
+    let old: TradeDto = serde_json::from_value(legacy).unwrap();
+    assert!(old.closed_day.is_empty() && old.closed_time_text.is_empty());
     assert_eq!(old.market, None);
 }
 
@@ -1093,9 +1148,9 @@ fn admission_changes_reach_the_running_listener() {
 }
 
 /// Moving Report back into the header would hide the way home and remove it from swipes.
-/// Pin the bar order, keep Settings in the header and reject the retired balances route.
+/// Pin the labelled bar, the single More entry and the absence of the retired balances route.
 #[test]
-fn mini_app_nav_starts_with_report_and_keeps_settings_in_the_header() {
+fn mini_app_nav_starts_with_report_and_keeps_settings_in_more() {
     const HTML: &str = include_str!("index.html");
     assert!(!HTML.contains("data-tab=\"balances\""));
     assert!(!HTML.contains("/api/balances"));
@@ -1113,8 +1168,18 @@ fn mini_app_nav_starts_with_report_and_keeps_settings_in_the_header() {
     );
     let header = &HTML[HTML.find("<header").expect("index.html has a header")
         ..HTML.find("</header>").expect("the header is closed")];
-    assert!(header.contains("data-tab=\"settings\""));
-    assert!(!header.contains("data-tab=\"report\""));
+    assert_eq!(header.matches("<button").count(), 1);
+    assert!(header.contains("id=\"app-more\""));
+    assert!(!header.contains("data-tab="));
+    let more = include_str!("js/ui/more.js");
+    assert!(more.contains("mini_tab_settings"));
+    assert!(more.contains("app-fullscreen"));
+    let nav = HTML.split_once("<nav ").expect("nav").1;
+    for cell in nav.split("<button ").skip(1) {
+        let button = cell.split_once("</button>").expect("closed button").0;
+        assert!(button.contains("class=\"nav-icon\""));
+        assert!(button.contains("class=\"nav-label\""));
+    }
 }
 
 /// `data-tab` values of the bottom-bar buttons, in document order.

@@ -38,6 +38,29 @@ fn core(id: CoreId, exchange: &str, coin: &str, quote: &str) -> CoreFacts {
     }
 }
 
+/// A negative listing cannot overwrite the actual reason another market is excluded.
+#[test]
+fn an_unlisted_venue_does_not_hide_other_quotes_or_workspace_exclusions() {
+    let mut missing = core(2, "B", "XALPHA", "USDT");
+    missing.listing = Listing::NotListed;
+    let chart = chart("XALPHA");
+    assert_eq!(
+        build_columns(&chart, std::slice::from_ref(&missing)).1,
+        PanelState::Nowhere
+    );
+    let mut other = core(3, "C", "XALPHA", "USDC");
+    for reason in [Exclusion::Quote, Exclusion::Workspace] {
+        other.workspace_allowed = reason != Exclusion::Workspace;
+        let (_, state) = build_columns(&chart, &[missing.clone(), other.clone()]);
+        assert_eq!(
+            state,
+            PanelState::NoneFit {
+                excluded: vec![("CORE_3".into(), reason)]
+            }
+        );
+    }
+}
+
 /// Canonical coin matching or grouping before filtering could admit an unsafe picker entry.
 #[test]
 fn rejects_scaled_coins_other_quotes_and_forbidden_cores() {

@@ -12,6 +12,30 @@ use super::{
 };
 use crate::config::{paths, toml_io};
 
+/// A legacy dock inherits an explicit choice in its definition. An absent choice
+/// on both sides means follow the chart, including future graphics edits.
+fn resolve_book_style(sections: &mut Sections, defaults: &Sections) {
+    let key = MANUAL_DOCK.key();
+    let Some(style) = defaults
+        .get(key)
+        .and_then(|dock| dock.get("exchange_books"))
+    else {
+        return;
+    };
+    let Some(dock) = sections.get_mut(key) else {
+        return;
+    };
+    if dock["exchange_books"].is_null()
+        && super::PresetTopology::deserialize(&*dock).is_ok_and(|tree| {
+            tree.panel_names()
+                .iter()
+                .any(|name| name == "ExchangeBooks")
+        })
+    {
+        dock["exchange_books"] = style.clone();
+    }
+}
+
 /// Migration runs before the first dock host is measured. Older journals omitted the basis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DockBasis {
@@ -72,6 +96,8 @@ pub struct UndoEntry {
     pub memory: Option<Sections>,
     pub profile_memory: Option<Sections>,
     pub auto_memory: Option<Sections>,
+    /// Report preference temporarily overridden by an Autopilot reset.
+    pub autopilot_show_open: Option<bool>,
 }
 
 /// A protected file must never trigger the first-run preset path.
@@ -214,7 +240,7 @@ impl PresetState {
         self.groups.entry(group.to_owned()).or_default()
     }
 
-    /// Personal layouts reset to their migration snapshot, even after switching away.
+    /// Resolve legacy display defaults without modifying the original migration snapshot.
     fn defaults(
         &self,
         group: &str,
@@ -252,7 +278,7 @@ impl PresetState {
         defaults
     }
 
-    /// Reassemble the local column order and shared visibility before applying a preset.
+    /// Merge shared visibility and inherited display settings before comparison or application.
     fn remembered(&self, group: &str, id: &PresetId, defaults: &Sections) -> Sections {
         let mut sections = self
             .groups
@@ -278,6 +304,7 @@ impl PresetState {
                 section.merge_shared(local, shared);
             }
         }
+        resolve_book_style(&mut sections, defaults);
         sections
     }
 
@@ -421,6 +448,7 @@ impl PresetState {
             memory: self.groups.get_mut(group).and_then(|g| g.memory.remove(id)),
             profile_memory: self.profile_memory.remove(id),
             auto_memory: self.auto_memory.remove(id),
+            autopilot_show_open: None,
         });
         self.defaults(group, id, factory)
     }

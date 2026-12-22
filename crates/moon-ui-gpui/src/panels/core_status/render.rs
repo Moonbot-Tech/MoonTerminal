@@ -18,8 +18,7 @@ impl Render for CoreStatusView {
     /// Render the active presentation with shared filters and counters.
     ///
     /// Args:
-    ///     window: Host window; its ACTIVE state gates the Problems read-mark, so a tab left in
-    ///         front while the operator works in another app does not consume the badge.
+    ///     window: Host window used to measure the current presentation.
     ///     cx: View context used for backend reads, palette, and callbacks.
     ///
     /// Returns:
@@ -41,11 +40,6 @@ impl Render for CoreStatusView {
         let ping_factor = self.backend.read(cx).warn_params().ping.yellow;
 
         let marker = self.cached_scope_marker;
-        // Built AFTER the mode content, not before: the Problems arm needs `&mut self` to record
-        // what it just drew as looked at, and these two hold a borrow of `self` that would outlive
-        // the match. The order is not merely free — it is better: the mode strip reads
-        // `unseen_problems`, so building it after the mark shows the count the operator has just
-        // consumed rather than the one from before they looked.
         let content = if rows.is_empty() {
             no_cores_empty(&self.backend, cx).into_any_element()
         } else {
@@ -137,19 +131,12 @@ impl Render for CoreStatusView {
                 }
                 CoreStatusMode::Problems => {
                     // Resolved from the store once per snapshot, sort and pick
-                    // (`CoreStatusView::frame_problems`). The backend borrow ends here, before
-                    // the read-mark, which needs `&mut self`.
+                    // (`CoreStatusView::frame_problems`).
                     let model = self.frame_problems(self.backend.read(cx));
                     // A pick whose core left the scope is dropped for good, not just for this
                     // frame: left behind, it would silently re-arm the moment that core came back.
                     if self.problems_picked != model.picked {
                         self.problems_picked = model.picked;
-                    }
-                    // Drawing the findings IS looking at them, the News panel's rule. The
-                    // window-active guard stops the badge being consumed unseen: an inactive
-                    // window still repaints on the shell's clock tick.
-                    if window.is_window_active() {
-                        self.mark_problems_seen(&model.rows, model.mark_sig, cx);
                     }
                     problems::problems_view(
                         "core-status-problems",

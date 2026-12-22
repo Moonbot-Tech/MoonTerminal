@@ -309,13 +309,13 @@ fn prepare_entries(
     previous: &[OrderEntry],
     previous_signature: Option<u64>,
 ) -> (Vec<OrderEntry>, usize, usize, u64) {
-    let count_real = entries.iter().filter(|entry| !entry.row.emulator).count();
-    let count_emu = entries.len() - count_real;
     entries.retain(|entry| match view.kind {
         OrderKind::All => true,
         OrderKind::Real => !entry.row.emulator,
         OrderKind::Emu => entry.row.emulator,
     });
+    let count_real = entries.iter().filter(|entry| !entry.row.emulator).count();
+    let count_emu = entries.len() - count_real;
     let signature = sort_or_reuse_entries(
         &mut entries,
         previous,
@@ -364,6 +364,8 @@ pub struct OrdersPanel {
     /// Owning it here allows initialization from `docks.json` and persistence after header drag
     /// reordering instead of leaving it in anonymous window `use_keyed_state` storage.
     table_state: Entity<MoonDataTableState>,
+    /// Actual row viewport, excluding the table header and any horizontal scroll gutter.
+    row_scroll: moon_ui::MoonVirtualListScrollHandle,
     /// Last persisted column-order list, preventing selection or resize notifications from dumping
     /// the dock unless that list actually changed.
     col_order_cache: Vec<SharedString>,
@@ -384,9 +386,7 @@ pub struct OrdersPanel {
     /// intervening render, expired map entries can remain allocated longer. Feed rows normally
     /// converge on the next tick because the feed keeps a matching override.
     pub(super) stop_overlay: std::collections::HashMap<(CoreId, u64, u8), (bool, Instant)>,
-    /// Footer counts for real and emulated orders: after the core, current-market, coin,
-    /// strategy-mask and origin filters, before the kind filter (the two counts ARE the kind breakdown, so filtering them by
-    /// kind would zero one of them). Updated by [`Self::rebuild_cache`].
+    /// Real and emulated orders in the filtered table, including rows below the fold.
     count_real: usize,
     count_emu: usize,
     dock: Option<WeakEntity<DockArea>>,
@@ -574,6 +574,7 @@ impl OrdersPanel {
             cached_sort_signature: None,
             order_revisions: HashMap::new(),
             table_state,
+            row_scroll: moon_ui::MoonVirtualListScrollHandle::new(),
             widths_id,
             col_order_cache: initial_order,
             main_open: Rc::new(HashSet::new()),
@@ -833,9 +834,7 @@ impl OrdersPanel {
 
     /// Collect, filter, and base-sort rows.
     ///
-    /// Return `(rows, real_count, emulated_count, sort_signature)`. Counts apply the core,
-    /// current-market, coin, strategy-mask and origin filters but precede the kind filter,
-    /// matching the footer totals.
+    /// Return the filtered rows, their real/emulated split and the sort signature.
     fn build_entries(
         &self,
         b: &Backend,

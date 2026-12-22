@@ -48,6 +48,9 @@ export const LIVE_RING = 4000;
 
 export const LIVE_KEEP_MS = 900000;
 
+// Mirror charts::live_state when the freshest sample and print arrive separately.
+export const LIVE_STALE_MS = 5000;
+
 export const LIVE_MAX_SPAN_MS = 960000;
 
 // The tick chart's minute history (`/api/coin/history`): asked again this often, sooner while

@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "Усі %{n} активів сховані ф
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "Дані на %{t}"
 assets.wallet.idle_scope: "Враховано лише ядра цього термінала."
-assets.wallets_hint: "Гаманці · перетягніть монету між контейнерами"
+assets.wallets: "Гаманці"
+assets.wallets_hint: "перетягніть монету між контейнерами"
 assets.refresh_hint: "Оновити баланси ядра"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "Налаштування гаманців"

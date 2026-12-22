@@ -39,12 +39,26 @@ pub(crate) enum ChartPopup {
 
 /// The single overlay slot: at most one [`ChartPopup`], so two cannot be open at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PopupSlot(Option<ChartPopup>);
+pub(crate) struct PopupSlot {
+    current: Option<ChartPopup>,
+    /// A single click or Enter after '+' creates a custom tab. The intent expires on dismissal.
+    new_tab: bool,
+}
 
 impl PopupSlot {
+    /// Keep the same intent when focus on the input reopens its own popup.
+    pub(super) fn pick_for_new_tab(&mut self) {
+        self.new_tab = self.shows(ChartPopup::Coin);
+    }
+
+    /// The shortcut also pins the search input in a workspace that hides it.
+    pub(super) fn picking_for_new_tab(self) -> bool {
+        self.new_tab
+    }
+
     /// Which overlay, if any, must be settled before its target tab changes.
     pub(super) fn current(self) -> Option<ChartPopup> {
-        self.0
+        self.current
     }
 
     /// Whether `popup` is the one showing.
@@ -55,7 +69,7 @@ impl PopupSlot {
     /// Returns:
     ///     `true` when the slot holds exactly that overlay.
     pub(crate) fn shows(self, popup: ChartPopup) -> bool {
-        self.0 == Some(popup)
+        self.current == Some(popup)
     }
 
     /// Put `popup` in the slot, displacing whatever was there.
@@ -67,7 +81,8 @@ impl PopupSlot {
     ///     The overlay it displaced, or `None` when the slot was empty or already held `popup`.
     ///     The caller settles that one's outstanding business (see `LayoutPopupHost`).
     pub(crate) fn show(&mut self, popup: ChartPopup) -> Option<ChartPopup> {
-        self.0.replace(popup).filter(|prev| *prev != popup)
+        self.new_tab &= popup == ChartPopup::Coin;
+        self.current.replace(popup).filter(|prev| *prev != popup)
     }
 
     /// Empty the slot, but only if `popup` is what it holds.
@@ -83,10 +98,11 @@ impl PopupSlot {
     /// Returns:
     ///     Whether it was the one showing, and so was hidden.
     pub(crate) fn hide(&mut self, popup: ChartPopup) -> bool {
-        if self.0 != Some(popup) {
+        if self.current != Some(popup) {
             return false;
         }
-        self.0 = None;
+        self.new_tab = false;
+        self.current = None;
         true
     }
 }

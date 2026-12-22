@@ -8,11 +8,9 @@
     "key": "presets.description.scalping"
   },
   "mode": "manual",
-  "builtin_version": 1,
   "sections": {
     "mode": "manual",
     "manual_dock": {
-      "exchange_books": "ladder",
       "center": {
         "kind": "split",
         "axis": "vertical",
@@ -32,9 +30,10 @@
                 [
                   {
                     "kind": "panel",
-                    "name": "ExchangeBooks"
+                    "name": "ExchangeBooks",
+                    "fixed_px": 398
                   },
-                  0.328125
+                  0
                 ]
               ]
             },

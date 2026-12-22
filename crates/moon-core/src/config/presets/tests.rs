@@ -16,7 +16,7 @@ fn malformed_file_is_refused() {
 fn only_the_current_format_is_accepted() {
     for version in [0, 2] {
         let file = json!({
-            "format": version, "id": "builtin.lite", "name": {"key": "presets.name.lite"},
+            "format": version, "id": "builtin.scalping", "name": {"key": "presets.name.scalping"},
             "mode": "manual", "sections": {}
         });
         assert_eq!(
@@ -128,6 +128,144 @@ fn dock_panel_options_survive_filtering_and_import() {
     assert_eq!(restored.center, panel);
 }
 
+/// A future display option must not make an otherwise supported layout unreadable.
+#[test]
+fn legacy_dock_accepts_additive_topology_fields() {
+    let file = json!({
+        "format": 1, "id": "user.a", "name": {"text": "Setup"}, "mode": "manual",
+        "sections": {"manual_dock": {
+            "center": {"kind": "panel", "name": "ExchangeBooks", "future_node": 42}, "future_option": true
+        }}
+    });
+    let preset = parse_preset(&file.to_string()).expect("compatible topology");
+    let restored = parse_preset(&to_json(&preset)).expect("round trip");
+    assert_eq!(restored.sections["manual_dock"]["future_option"], true);
+    assert_eq!(
+        restored.sections["manual_dock"]["center"]["future_node"],
+        42
+    );
+}
+
+/// A column keeps its width when its bottom panel moves to another window.
+#[test]
+fn collapsed_column_keeps_outer_dimension() {
+    let mut dock: PresetTopology = serde_json::from_value(json!({"center":{
+        "kind":"split","axis":"vertical","fixed_px":340,"children":[
+            [{"kind":"panel","name":"Coins"},null],
+            [{"kind":"panel","name":"BtcMini","fixed_px":152},0]
+        ]
+    }}))
+    .expect("dock");
+    for (removed, survivor) in [("Coins", "BtcMini"), ("BtcMini", "Coins")] {
+        let mut copy = dock.clone();
+        copy.retain_panels(|name| name != removed);
+        assert_eq!(copy.panel_names(), [survivor]);
+        assert_eq!(json!(copy.center)["fixed_px"], 340.0);
+    }
+    let mut tabbed = json!(dock);
+    tabbed["center"]["children"][0][0] = json!({
+        "kind":"tabs","panels":["Orders","Report"],"active":"Orders"
+    });
+    let mut tabbed: PresetTopology = serde_json::from_value(tabbed).expect("tabbed column");
+    tabbed.retain_panels(|name| name != "BtcMini");
+    assert_eq!(json!(tabbed.center)["fixed_px"], 340.0);
+    assert_eq!(tabbed.panel_names(), ["Orders", "Report"]);
+    dock.retain_panels(|_| false);
+    assert_eq!(dock.center, PresetNode::Empty);
+}
+
+/// An old user definition has the same initial style as a new default panel.
+#[test]
+fn legacy_dock_only_marks_an_explicit_style_change_as_edited() {
+    let dock = json!({"center": {"kind": "panel", "name": "ExchangeBooks"}});
+    let mut sections = Sections::from([("manual_dock".into(), dock)]);
+    let preset = user::snapshot("Setup", PresetMode::Manual, sections.clone()).expect("preset");
+    let id = preset.id.clone();
+    let mut state = PresetState::default();
+    state.users.push(preset);
+    state.remember("A", &id, sections.clone());
+    assert!(!state.is_edited("A", &id, |_| Sections::new()));
+    for style in ["ladder", "bars"] {
+        sections.get_mut("manual_dock").expect("dock")["exchange_books"] = json!(style);
+        state.remember("A", &id, sections.clone());
+        assert!(state.is_edited("A", &id, |_| Sections::new()));
+    }
+    let reset = state.reset("A", &id, |_| Sections::new());
+    assert!(reset["manual_dock"].get("exchange_books").is_none());
+
+    // A copy with an explicit default and an older dock journal must agree after resolution.
+    state.users[0]
+        .sections
+        .get_mut("manual_dock")
+        .expect("dock")["exchange_books"] = json!("bars");
+    state.remember("A", &id, reset);
+    assert!(!state.is_edited("A", &id, |_| Sections::new()));
+    assert_eq!(
+        state.resolved("A", &id, |_| Sections::new())["manual_dock"]["exchange_books"],
+        "bars"
+    );
+}
+
+/// The new default belongs to the destination even if its remembered tabs were rearranged.
+#[test]
+fn legacy_dock_inherits_the_destination_style_until_the_user_picks_one() {
+    let mut state = PresetState::default();
+    let id = PresetId::builtin("style_moonbot");
+    let factory = |_: &PresetId| {
+        Sections::from([(
+            "manual_dock".into(),
+            json!({
+                "center": {"kind": "panel", "name": "ExchangeBooks"}, "exchange_books": "bars"
+            }),
+        )])
+    };
+    let center = json!({"kind": "tabs", "panels": ["Orders", "ExchangeBooks"]});
+    let mut dock = json!({"center": center});
+    let remember = |state: &mut PresetState, dock| {
+        state.remember("A", &id, Sections::from([("manual_dock".into(), dock)]));
+    };
+    remember(&mut state, dock.clone());
+    let plan = state.switch_plan("A", PresetMode::Manual, &id, Sections::new(), factory);
+    assert_eq!(plan.apply["manual_dock"]["center"], center);
+    assert_eq!(plan.apply["manual_dock"]["exchange_books"], "bars");
+    assert_eq!(state.resolved("A", &id, factory), plan.apply);
+    dock["exchange_books"] = json!("ladder");
+    remember(&mut state, dock);
+    assert_eq!(
+        state.resolved("A", &id, factory)["manual_dock"]["exchange_books"],
+        "ladder"
+    );
+    remember(&mut state, json!({"center": {"kind": "empty"}}));
+    assert!(
+        state.resolved("A", &id, factory)["manual_dock"]
+            .get("exchange_books")
+            .is_none()
+    );
+}
+
+/// Auto rail edits travel with the preset and use the same bounds as workspace preferences.
+#[test]
+fn auto_rail_width_round_trips_only_in_auto() {
+    for (mode, key, width, valid) in [
+        ("auto", "auto_dock", 410., true),
+        ("auto", "auto_dock", 51., false),
+        ("auto", "auto_dock", 561., false),
+        ("manual", "manual_dock", 410., false),
+    ] {
+        let file = json!({
+            "format": 1, "id": "user.a", "name": {"text": "Setup"},
+            "mode": mode, "sections": {(key): {"center": {"kind":"panel","name":"Report"}, "rail_width": width}}
+        });
+        let parsed = parse_preset(&file.to_string());
+        assert_eq!(parsed.is_ok(), valid);
+        if let Ok(preset) = parsed {
+            let dock: PresetTopology =
+                serde_json::from_value(preset.sections[key].clone()).expect("dock");
+            assert_eq!(dock.auto_rail_width(), 410.);
+        }
+    }
+}
+
 /// Impossible sizes and dangling active tabs must fail before either dock is applied.
 #[test]
 fn dock_rejects_invalid_height_split_and_active_tab() {
@@ -178,6 +316,7 @@ fn missing_panels_collapse_empty_docks_and_single_child_splits() {
     };
     let mut topology = PresetTopology {
         center: PresetNode::Split {
+            fixed_px: None,
             axis: Axis::Horizontal,
             children: vec![
                 (unknown, Some(0.25)),
@@ -257,8 +396,8 @@ fn first_run_queues_each_window_only_once() {
         assert_eq!(state.active(group, PresetMode::Auto).0, "builtin.full_auto");
         assert!(state.pending_first_apply.remove(group));
     }
-    state.group_mut("GROUP_A").active_manual = PresetId::builtin("full");
-    state.group_mut("GROUP_B").active_manual = PresetId::builtin("lite");
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
+    state.group_mut("GROUP_B").active_manual = PresetId::builtin("scalping");
     let existing = init_state(
         Some(state),
         ProfileAge::FirstRun,
@@ -271,11 +410,11 @@ fn first_run_queues_each_window_only_once() {
     assert!(existing.pending_first_apply.is_empty());
     assert_eq!(
         existing.active("GROUP_B", PresetMode::Manual).0,
-        "builtin.lite"
+        "builtin.scalping"
     );
     assert_eq!(
         existing.active("GROUP_A", PresetMode::Manual).0,
-        "builtin.full"
+        "builtin.arbitrage"
     );
     assert_eq!(
         existing.active("GROUP_C", PresetMode::Auto).0,
@@ -290,7 +429,7 @@ fn switching_restores_captured_edits_until_reset() {
     let mode = PresetMode::Manual;
     let group = "GROUP_A";
     let a = state.active(group, mode);
-    let b = PresetId::builtin("lite");
+    let b = PresetId::builtin("scalping");
     let x = Sections::from([("lite".into(), json!({"cfg": {"size_buttons": 5}}))]);
     let y = Sections::from([("lite".into(), json!({"cfg": {"size_buttons": 2}}))]);
     let defaults = Sections::from([("lite".into(), json!({"cfg": {"size_buttons": 3}}))]);
@@ -349,7 +488,7 @@ fn shared_auto_has_one_selection_and_dock() {
     state.switch_plan(
         "A",
         PresetMode::Manual,
-        &BUILTIN_FULL.into(),
+        &PresetId::builtin("arbitrage"),
         Sections::new(),
         |_| Sections::new(),
     );
@@ -367,8 +506,8 @@ fn shared_auto_has_one_selection_and_dock() {
 fn columns_follow_each_window_independently() {
     let mut state = PresetState::default();
     let mode = PresetMode::Manual;
-    let a = PresetId::builtin("lite");
-    let b = PresetId::builtin("full");
+    let a = PresetId::builtin("scalping");
+    let b = PresetId::builtin("arbitrage");
     let capture = |column| {
         let table = json!({"visible": [column], "order": [column]});
         Sections::from([("columns".into(), json!({"report": table, "orders": table}))])
@@ -396,14 +535,14 @@ fn personal_reset_and_undo_preserve_the_upgrade() {
         original.clone()
     });
     let mine = state.active("A", mode);
-    let full = PresetId::from(BUILTIN_FULL);
+    let arbitrage = PresetId::builtin("arbitrage");
     let factory = |_: &PresetId| Sections::new();
-    assert!(!state.is_edited("A", &full, factory));
+    assert!(!state.is_edited("A", &arbitrage, factory));
     assert!(!state.is_edited("A", &mine, factory));
-    state.switch_plan("A", mode, &full, edit.clone(), factory);
+    state.switch_plan("A", mode, &arbitrage, edit.clone(), factory);
     assert!(state.is_edited("A", &mine, factory));
     state.switch_plan("A", mode, &mine, original.clone(), factory);
-    assert!(state.is_edited("A", &full, factory));
+    assert!(state.is_edited("A", &arbitrage, factory));
     assert_eq!(state.reset("A", &mine, factory), original);
     assert!(!state.is_edited("A", &mine, factory));
     assert_eq!(
@@ -527,7 +666,7 @@ fn phase_one_regression_star_group() {
 #[test]
 fn phase_one_regression_first_visit_orders() {
     let mut state = PresetState::default();
-    let id = PresetId::from(BUILTIN_FULL);
+    let id = PresetId::builtin("arbitrage");
     let columns = |visible, order| {
         let table = json!({"visible":[visible],"order":[order]});
         Sections::from([("columns".into(), json!({"orders":table,"report":table}))])
@@ -543,7 +682,7 @@ fn phase_one_regression_stale_reset() {
     let mut state = PresetState::default();
     let id = PresetId::from(MINE_MANUAL);
     state.reset("A", &id, |_| Sections::new());
-    for destination in [PresetId::from(BUILTIN_FULL), id] {
+    for destination in [PresetId::builtin("arbitrage"), id] {
         state.switch_plan(
             "A",
             PresetMode::Manual,
@@ -571,10 +710,10 @@ fn phase_one_regression_description_round_trip() {
 #[test]
 fn imported_files_cannot_impersonate_builtins() {
     for (id, name) in [
-        ("builtin.lite", json!({"text":"Sample"})),
+        ("builtin.scalping", json!({"text":"Sample"})),
         ("mine.manual", json!({"text":"Sample"})),
         ("user.", json!({"text":"Sample"})),
-        ("user.sample", json!({"key":"presets.name.lite"})),
+        ("user.sample", json!({"key":"presets.name.scalping"})),
     ] {
         let file =
             json!({"format":1,"id":id,"name":name,"mode":"manual","sections":{}}).to_string();
@@ -598,7 +737,7 @@ fn reset_requires_the_current_notification() {
 /// Built-in descriptions may use a localized key on the trusted path.
 #[test]
 fn shipped_description_preserves_key() {
-    let source = json!({"format":1,"id":"builtin.lite","name":{"key":"presets.name.lite"},"description":{"key":"presets.description.lite"},"mode":"manual","sections":{}});
+    let source = json!({"format":1,"id":"builtin.scalping","name":{"key":"presets.name.scalping"},"description":{"key":"presets.description.scalping"},"mode":"manual","sections":{}});
     let preset = parse_local_preset(&source.to_string()).expect("trusted file");
     for text in [to_json(&preset), to_export_json(&preset)] {
         let saved: serde_json::Value = serde_json::from_str(&text).expect("serialized");

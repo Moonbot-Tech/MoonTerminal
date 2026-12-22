@@ -27,7 +27,7 @@
 //!    flash ([`arm_reveal_repaint`]);
 //! 5. a control that owns a popup: close it when hidden, in `Shell::reconcile_lite_hidden_popups`
 //!    (or the owning view's twin), or the popup springs back open at the next flash;
-//! 6. a control the window WIDTH can drop: its predicate in `Shell::lite_fits`, so a click on its
+//! 6. a control the window WIDTH can drop: its predicate in `LiteControl::fits`, so a click on its
 //!    preview says "too narrow" instead of flashing nothing;
 //! 7. the label and section keys in `locales/<lang>/lite.<lang>.yml`, all eight languages.
 //!
@@ -189,6 +189,17 @@ pub(crate) enum LiteControl {
 }
 
 impl LiteControl {
+    /// Share responsive visibility with the popup that reveals a chosen control.
+    pub(crate) fn fits(self, width: f32, cx: &App) -> bool {
+        match self {
+            Self::Ticker => design::ticker_visible(cx, width),
+            Self::Clock => design::header_clock_visible(cx, width),
+            Self::Quiet | Self::MarketBadge => design::header_badges_visible(cx, width),
+            Self::Balance => design::header_balance_visible(cx, width),
+            _ => true,
+        }
+    }
+
     /// Every control, in the order the popup lists them (by section, then left to right).
     pub(crate) const ALL: [LiteControl; 32] = [
         LiteControl::WorkspaceMode,
@@ -389,7 +400,8 @@ impl LiteControl {
     /// Whether a new Lite preset shows the control before any overrides.
     pub(crate) fn lite_default(self) -> bool {
         match self {
-            LiteControl::MarketBadge
+            LiteControl::WorkspaceMode
+            | LiteControl::MarketBadge
             | LiteControl::Balance
             | LiteControl::SizeButtons
             | LiteControl::Leverage
@@ -399,8 +411,7 @@ impl LiteControl {
             | LiteControl::Settings
             | LiteControl::ChartCoinSearch
             | LiteControl::ChartScale => true,
-            LiteControl::WorkspaceMode
-            | LiteControl::CoreGear
+            LiteControl::CoreGear
             | LiteControl::ManualStrategy
             | LiteControl::Ticker
             | LiteControl::Quiet
@@ -533,7 +544,7 @@ impl LiteView {
             LiteKind::Toggle => match &self.cfg {
                 None => true,
                 Some(cfg) => {
-                    cfg.shows(control.key(), control.lite_default())
+                    !stored_hides(Some(cfg), control)
                         || self.flashing(control)
                         || self.pinned & control.bit() != 0
                         || self.held(control)
@@ -615,14 +626,21 @@ impl LiteView {
     }
 }
 
-/// Leave the full label budget available for long names, with separate room for padding and caret.
-fn preset_trigger(name: String, highlight: bool, open: bool, cx: &App) -> impl IntoElement {
+/// Bound only the preset name. The shared pill supplies padding and the dropdown glyph.
+fn preset_trigger(
+    name: String,
+    highlight: bool,
+    open: bool,
+    width: f32,
+    cx: &App,
+) -> impl IntoElement {
     let p = MoonPalette::active(cx);
-    let (label, width) = design::fit_text(&name, design::font_w(cx, 120.).max(120.), |text| {
-        design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., true)
-    });
-    let pill_width = (width + design::ui_value(cx, 36.)).ceil();
-    crate::chrome::terminal_chrome::workspace_pill("header-preset-pill", label, pill_width, p, cx)
+    let (label, _) = design::fit_text(
+        &name,
+        crate::chrome::terminal_chrome::header_label_cap(width, 120., cx),
+        |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., true),
+    );
+    crate::chrome::terminal_chrome::workspace_pill("header-preset-pill", label, p, cx)
         .id("header-preset-tip")
         .tooltip(crate::panels::common::text_tooltip(
             t!("presets.tooltip", name = name).to_string(),
@@ -643,7 +661,7 @@ fn preset_trigger(name: String, highlight: bool, open: bool, cx: &App) -> impl I
         })
 }
 
-/// Anchor the existing picker to the active preset, including when Lite hides the mode.
+/// Anchor the picker to the active preset beside the persistent mode selector.
 pub(crate) fn header_preset_picker(
     shell: Entity<Shell>,
     name: String,
@@ -653,19 +671,20 @@ pub(crate) fn header_preset_picker(
     width: f32,
     cx: &App,
 ) -> AnyElement {
+    let content_width = crate::shell::lite_popup::popup_width(width, cx) - 14.;
     crate::chrome::terminal_chrome::header_gear_popover(
         "header-presets",
         MoonPopoverPlacement::BottomStart,
-        crate::shell::lite_popup::CONTENT_W,
+        content_width,
         open,
         content,
-        preset_trigger(name, highlight, open, cx),
+        preset_trigger(name, highlight, open, width, cx),
         move |open, window, cx| {
             shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx))
         },
     )
     .chrome(MoonPopoverChrome::Picker)
-    .content_width(crate::shell::lite_popup::popup_width(width, cx) - 14.)
+    .content_width(content_width)
     .close_on_content_click(false)
     .into_any_element()
 }
@@ -805,9 +824,10 @@ pub(crate) fn config_hides(backend: &Backend, group: &str, control: LiteControl)
     stored_hides(backend.layout.lite_for(group), control)
 }
 
-/// [`config_hides`] on the stored section itself.
+/// A legacy override must never strand a window in its current workspace mode.
 pub(crate) fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
-    matches!(control.kind(), LiteKind::Toggle)
+    control != LiteControl::WorkspaceMode
+        && matches!(control.kind(), LiteKind::Toggle)
         && stored.is_some_and(|cfg| cfg.on && !cfg.shows(control.key(), control.lite_default()))
 }
 

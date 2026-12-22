@@ -5,6 +5,12 @@ use moon_chart::price_level::PriceRows;
 
 use super::{ExchangeBooksPanel, view};
 
+/// Release the exact strip that granted the inset, even if the group has since replaced it.
+pub(super) struct ReleaseInset {
+    owner: gpui::EntityId,
+    release: Box<dyn FnOnce(&mut App)>,
+}
+
 /// Device coordinates from the chart, plus the offset of the sibling GPUI content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Band {
@@ -63,70 +69,103 @@ impl Band {
 }
 
 impl ExchangeBooksPanel {
-    /// GPUI runs these callbacks before preparing the next GPU frame. Only a changed
-    /// vertical scale or position bypasses the ordinary quarter-second market gate.
+    /// Resolve the current strip, including after a workspace replaces the previous one.
+    pub(super) fn charts(&self, cx: &App) -> Option<gpui::Entity<crate::chart_tabs::ChartTabs>> {
+        self.backend
+            .upgrade()?
+            .read(cx)
+            .preset_charts
+            .get(&self.group)?
+            .upgrade()
+    }
+
+    /// Use the same live geometry at dispatch as at paint, including scale and scroll bounds.
+    pub(super) fn current_band(&self, cx: &App) -> Option<Band> {
+        self.dock.as_ref()?;
+        self.model.visible().next()?;
+        let instrument = self.model.instrument.as_ref()?;
+        let (slot, scale, axis) =
+            self.charts(cx)?
+                .read(cx)
+                .book_axis(instrument.chart.core, &instrument.market, cx)?;
+        Band::beside(slot, self.scroll.bounds(), axis, scale, cx)
+    }
+
+    /// Read the prepared axis once after layout. A changed band triggers another render,
+    /// while an idle plot must never request the next frame from its own callback.
     pub(super) fn track_plot(&mut self, window: &Window, cx: &Context<Self>) {
         if self.tracking || self.dock.is_none() {
             return;
         }
         self.tracking = true;
         let panel = cx.weak_entity();
-        window.on_next_frame(move |window, cx| {
+        window.on_next_frame(move |_, cx| {
             let _ = panel.update(cx, |this, cx| {
                 this.tracking = false;
-                if this.dock.is_none() || this.gate.defer_if_inactive() {
-                    return;
-                }
-                let charts = this
-                    .backend
-                    .read(cx)
-                    .preset_charts
-                    .get(&this.group)
-                    .and_then(|p| p.upgrade());
-                let band = charts.as_ref().and_then(|charts| {
-                    if this.model.columns.is_empty() {
-                        return None;
-                    }
-                    let instrument = this.model.instrument.as_ref()?;
-                    let (slot, scale, axis) =
-                        charts
-                            .read(cx)
-                            .book_axis(instrument.chart.core, &instrument.market, cx)?;
-                    Band::beside(slot, this.scroll.bounds(), axis, scale, cx)
-                });
-                if band != this.band
-                    && let Some(charts) = &charts
-                {
-                    charts.update(cx, |chart, cx| {
-                        chart.align_book(band.map(|b| [-b.top, -b.bottom]), cx)
-                    });
-                }
-                if this.band != band {
-                    this.band = band;
+                if !this.gate.defer_if_inactive() && this.sync_plot(cx) {
                     this.poll(cx);
                     cx.notify();
-                }
-                if this.model.instrument.is_some()
-                    && !this.model.columns.is_empty()
-                    && charts.is_some()
-                {
-                    this.track_plot(window, cx);
                 }
             });
         });
     }
 
-    /// A closed, parked or hidden book cannot reserve space in another panel.
-    pub(super) fn stop_tracking(&mut self, cx: &mut Context<Self>) {
-        if self.band.take().is_some()
-            && let Some(charts) = self
-                .backend
-                .read(cx)
-                .preset_charts
-                .get(&self.group)
-                .and_then(|p| p.upgrade())
+    /// Retained GPU frames can move the axis without redrawing this panel. The existing
+    /// market timer also samples it so an isolated pan or zoom cannot leave a stale scale.
+    pub(super) fn sync_plot(&mut self, cx: &mut App) -> bool {
+        if self.dock.is_none() {
+            return false;
+        }
+        let band = self.current_band(cx);
+        let charts = self.charts(cx);
+        if self.band == band
+            && (band.is_none()
+                || self.release_inset.as_ref().map(|r| r.owner)
+                    == charts.as_ref().map(|c| c.entity_id()))
         {
-            charts.update(cx, |chart, cx| chart.align_book(None, cx));
+            return false;
+        }
+        if let (Some(band), Some(charts)) = (band, charts) {
+            self.reserve_inset(band, &charts, crate::chart_tabs::ChartTabs::align_book, cx);
+        } else {
+            self.stop_tracking(cx);
+        }
+        true
+    }
+
+    /// Keep a weak owner so the book never extends the chart's lifetime.
+    pub(super) fn reserve_inset<T: 'static>(
+        &mut self,
+        band: Band,
+        charts: &gpui::Entity<T>,
+        align: fn(&mut T, Option<[f32; 2]>, &mut Context<T>),
+        cx: &mut App,
+    ) {
+        if self
+            .release_inset
+            .as_ref()
+            .is_some_and(|r| r.owner != charts.entity_id())
+        {
+            self.stop_tracking(cx);
+        }
+        self.band = Some(band);
+        charts.update(cx, |chart, cx| {
+            align(chart, Some([-band.top, -band.bottom]), cx)
+        });
+        let owner = charts.downgrade();
+        self.release_inset = Some(ReleaseInset {
+            owner: charts.entity_id(),
+            release: Box::new(move |app| {
+                let _ = owner.update(app, |chart, cx| align(chart, None, cx));
+            }),
+        });
+    }
+
+    /// A closed, parked or released book cannot reserve space in another panel.
+    pub(super) fn stop_tracking(&mut self, cx: &mut App) {
+        self.band = None;
+        if let Some(release) = self.release_inset.take() {
+            (release.release)(cx);
         }
     }
 }

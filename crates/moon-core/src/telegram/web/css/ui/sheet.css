@@ -2,10 +2,13 @@
    Loaded in the order index.html lists (assets.rs ASSETS): equal rules in a later sheet win,
    so a rule moves to another sheet only if no earlier rule it could meet changes order. */
 
+/* Lock the viewport. A scrolling body would take the sticky header away with it. */
+html:has(#sheet:not([hidden])) { overflow: hidden; }
+
 .sheet-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 5;
+    z-index: 8;
     background: var(--scrim);
 }
 
@@ -14,22 +17,28 @@
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 6;
+    z-index: 9;
     max-height: calc(var(--tg-viewport-stable-height, 100vh) * 0.8 - var(--inset-top));
     overflow-y: auto;
-    background: var(--card);
+    background: var(--shell-panel);
     border-top: 1px solid var(--line);
     border-radius: var(--r-sheet) var(--r-sheet) 0 0;
     padding-left: var(--inset-left);
     padding-right: var(--inset-right);
-    padding-bottom: var(--inset-bottom);
+    padding-bottom: calc(var(--inset-bottom) + var(--sp-2));
 }
 
 .sheet-head {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4) var(--sp-1);
+    padding: 0 var(--sp-2) 0 var(--sp-4);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    background: var(--shell-panel);
+    z-index: 3;
 }
 
 .sheet-result {
@@ -90,3 +99,85 @@
     from { opacity: 0; }
     to { opacity: 1; }
 }
+
+.sheet.side-sheet {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Keep the trading plot's palette independent of the sheet controls around it. */
+.side-sheet .trade-meta { color: var(--shell-muted); }
+.side-sheet .order-actions .cmd-danger { --danger: var(--shell-danger); }
+.side-sheet .chart-chip.on {
+    --accent: var(--shell-selected);
+    --tint: color-mix(in srgb, var(--shell-link) 10%, transparent);
+}
+
+.side-sheet::before, .side-sheet .sheet-head, .side-sheet .chart-actions { flex: none; }
+.sheet-scroll { overflow-y: auto; min-height: 0; scrollbar-width: none; }
+.sheet-scroll .chart-tf { flex-wrap: wrap; padding-inline: var(--sp-2); }
+.sheet-scroll .chart-chip {
+    min-height: var(--tap);
+    min-width: var(--tap);
+    padding-inline: var(--sp-1);
+}
+
+.sheet-outcomes { max-height: 42vh; }
+.sheet-outcomes .cmd-status { flex: none; }
+
+.view-only { margin: var(--sp-2) var(--sp-4); }
+.sheet .chart-actions .cmd { white-space: normal; overflow-wrap: anywhere; min-width: var(--tap); }
+
+/* A result for the previous target belongs over the backdrop. Keep the replacement
+   sheet's title and close button clear, even at the shortest landscape width. */
+body:has(#cmd-status:not(:empty)) #sheet:not([hidden], .side-nav .side-sheet) {
+    max-height: calc(100dvh - var(--inset-top) - var(--tap) - var(--sp-4));
+}
+
+.side-nav {
+    --detail-width: min(100%, max(52%, calc(300 * var(--px) + var(--inset-right))));
+}
+
+.side-nav:has(.side-sheet:not([hidden])) .cstack {
+    left: calc(var(--inset-left) + var(--sp-3));
+    right: calc(var(--detail-width) + var(--sp-3));
+    max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - var(--sp-4));
+}
+
+.side-nav .sheet.side-sheet {
+    left: auto;
+    top: var(--inset-top);
+    width: var(--detail-width);
+    max-height: none;
+    padding-left: 0;
+    border-radius: 0;
+    border-left: 1px solid var(--shell-line);
+    overscroll-behavior: contain;
+}
+
+.side-nav .side-sheet::before { display: none; }
+.side-nav .side-sheet .sheet-head { border-bottom: 1px solid var(--shell-line); }
+.side-nav .side-sheet .sheet-scroll {
+    flex: 1 1 0;
+    min-height: var(--tap);
+}
+.side-nav .sheet-scroll > .trade-meta {
+    padding: var(--sp-1) var(--sp-4);
+    overflow-wrap: anywhere;
+}
+
+/* Let only the result list shrink after reserving the title, a whole interactive
+   row and the trading controls, including when Telegram changes its insets. */
+.side-nav .side-sheet .chart-actions {
+    border-top: 1px solid var(--shell-line);
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+}
+.side-nav .side-sheet .order-actions {
+    flex: none;
+    padding-block: var(--sp-1) 0;
+}
+.side-nav .side-sheet .sheet-outcomes { min-height: 0; }

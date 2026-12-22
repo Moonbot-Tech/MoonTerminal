@@ -90,15 +90,124 @@
     opacity: .5;
 }
 
-/* Empty live regions stay mounted without adding height to the chart header. */
-.cmd-status:empty {
-    margin: 0;
+/* Keep the live regions mounted without pushing content when a result arrives. */
+.cstack {
+    position: fixed;
+    bottom: calc(var(--nav-h, 58px) + var(--sp-3));
+    left: calc(var(--inset-left) + var(--sp-3));
+    right: calc(var(--inset-right) + var(--sp-3));
+    z-index: 10;
+    pointer-events: none;
+    max-height: 40vh;
 }
 
+.cstack, #cmd-status, .sheet-outcomes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1-5);
+}
+
+/* Keep the summary and feedback inside the rail. Give up summary padding before
+   losing the last readable row, and scroll native and command messages together. */
+.side-nav {
+    --rail-room: calc(100dvh - var(--inset-top) - var(--rail-head-h, var(--tap)) - var(--nav-h) - var(--sp-1));
+}
+.side-nav:has(section:not([hidden]) .pane-summary) {
+    --summary-min: clamp(var(--tap), var(--rail-room) - var(--tap), var(--tap) + var(--sp-4));
+}
+/* A text-only summary can give up its second line for a transient native reply. */
+.side-nav:has(section:not([hidden]) .pane-summary):not(:has(section:not([hidden]) .pane-summary button)):has(.cstack #fullscreen-status:not(:empty)) {
+    --summary-min: clamp(var(--fs-caption) + var(--sp-4), var(--rail-room) - var(--tap) - var(--sp-4), var(--tap) + var(--sp-4));
+}
+
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack {
+    left: calc(var(--inset-left) + var(--sp-1));
+    width: calc(var(--shell-side) - var(--sp-2));
+    right: auto;
+    bottom: calc(var(--nav-h) + var(--sp-0-5));
+    max-height: calc(var(--rail-room) - var(--summary-min, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    pointer-events: auto;
+}
+
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack > :is(#cmd-status, #fullscreen-status) {
+    flex: none;
+    overflow: visible;
+}
+
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack .cmd-status {
+    padding: var(--sp-1);
+}
+.side-nav:not(:has(.chart-screen:not([hidden]), #sheet:not([hidden]))) .cstack #fullscreen-status {
+    font-size: var(--fs-small);
+    padding-block: var(--sp-0-5);
+}
+
+.side-nav:not(:has(#sheet:not([hidden]))):has(.cstack > :not(:empty)) .pane-summary {
+    bottom: calc(var(--nav-h) + var(--feedback-h, 0px) + var(--sp-1));
+}
+
+body:not(.side-nav):not(:has(.chart-screen:not([hidden]))) main {
+    padding-bottom: calc(var(--nav-reserve) + var(--inset-bottom) + var(--feedback-h, 0px));
+}
+
+body:has(#sheet:not([hidden])) .cstack {
+    bottom: auto;
+    top: calc(var(--inset-top) + var(--sp-2));
+    max-height: calc(100dvh - var(--inset-top) - var(--sheet-h, 0px) - var(--sp-3));
+}
+
+#cmd-status:not(:empty), #fullscreen-status:not(:empty), .sheet-outcomes {
+    pointer-events: auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+#cmd-status > .cmd-status { flex: none; }
+
+/* Keep an overflow cue on touch platforms where scrollbars disappear. */
+.more-lines {
+    scrollbar-color: var(--shell-muted) transparent;
+    mask-image: linear-gradient(transparent, black var(--sp-2), black calc(100% - var(--sp-1)), transparent);
+}
+
+.cmd-status:empty, #cmd-status:empty, .sheet-outcomes:empty { display: none; }
 .cmd-status {
-    margin: var(--sp-1) 0 0;
-    color: var(--hint);
+    --tone: var(--pill-on);
+    min-height: var(--tap);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: var(--sp-2) var(--sp-3-5);
+    color: var(--shell-text);
+    background: var(--card);
+    border: 1px solid var(--shell-line);
+    border-left: 4px solid var(--tone);
+    border-radius: var(--r-card);
+    box-shadow: 0 4px 14px var(--shadow-soft);
     font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
+.cmd-status[role="button"] { cursor: pointer; }
+.cmd-status[role="button"]:focus-visible { outline: 2px solid var(--shell-link); outline-offset: -2px; }
+.cmd-status.warn { --tone: var(--shell-warn); }
+.cmd-status.neg { --tone: var(--shell-danger); }
+.cmd-status.pending { --tone: var(--shell-link); }
+.cmd-status small, .view-only {
+    color: var(--shell-muted);
+    font-size: var(--fs-small);
+}
+
+.sheet .cmd-status {
+    margin: var(--sp-2) var(--sp-4) 0;
+    min-height: calc(36 * var(--px));
+    background: color-mix(in srgb, var(--tone) 12%, var(--shell-panel));
+    box-shadow: none;
+    padding: var(--sp-1-75) var(--sp-2-5);
 }
 
 .k {

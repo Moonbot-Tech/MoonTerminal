@@ -42,6 +42,24 @@ pub struct ColumnsSection {
     pub orders: TableColumns,
 }
 
+impl TableColumns {
+    /// Visibility is a set. An empty preference leaves it unresolved. The report
+    /// omits columns missing from the current database, so compare the order
+    /// only where both snapshots can express it.
+    fn equivalent(&self, current: &Self) -> bool {
+        let visible = self.visible.is_empty()
+            || current.visible.is_empty()
+            || (self.visible.len() == current.visible.len()
+                && self.visible.iter().all(|key| current.visible.contains(key)));
+        visible
+            && self
+                .order
+                .iter()
+                .filter(|key| current.order.contains(key))
+                .eq(current.order.iter().filter(|key| self.order.contains(key)))
+    }
+}
+
 /// Per-window table visibility and ordering.
 pub struct ColumnsCodec;
 
@@ -56,6 +74,19 @@ impl SectionCodec for ColumnsCodec {
     /// Require a compatible workspace and a valid ColumnsSection payload.
     fn validate(&self, v: &Value, mode: PresetMode) -> Result<(), String> {
         decode::<ColumnsSection>(self, v, mode).map(|_| ())
+    }
+
+    /// Schema availability and asynchronous visibility seeding are not user edits.
+    fn equivalent(&self, base: &Value, captured: &Value) -> bool {
+        base == captured
+            || ColumnsSection::deserialize(base)
+                .ok()
+                .zip(ColumnsSection::deserialize(captured).ok())
+                .is_some_and(|(saved, live)| {
+                    saved.report.equivalent(&live.report)
+                        && saved.orders.order == live.orders.order
+                        && saved.orders.equivalent(&live.orders)
+                })
     }
 
     /// Arbitrary strings in older local preferences must not appear in a shared file.

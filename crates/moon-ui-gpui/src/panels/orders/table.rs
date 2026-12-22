@@ -80,15 +80,17 @@ fn open_row_coin_menu(
     crate::controls::open_coin_menu(ctx, backend, pos, window, app);
 }
 
+/// Bind the filtered rows and their scroll handle together so the footer sees this table's viewport.
 pub(super) fn orders_table(
-    rows: Rc<Vec<OrderEntry>>,
-    columns: u32,
-    state: &Entity<MoonDataTableState>,
-    highlight: Rc<HashSet<(CoreId, u64)>>,
+    panel: &OrdersPanel,
     stop_overlay: Rc<std::collections::HashMap<(CoreId, u64, u8), bool>>,
     marker: ScopeMarker,
     cx: &Context<OrdersPanel>,
 ) -> impl IntoElement {
+    let rows = &panel.cached_entries;
+    let columns = panel.view.columns;
+    let state = &panel.table_state;
+    let highlight = panel.highlight.clone();
     let empty = rows.is_empty();
     let row_count = rows.len();
     let view = cx.entity();
@@ -128,6 +130,7 @@ pub(super) fn orders_table(
         })
         .columns(visible.iter().map(|c| column_def(*c)).collect::<Vec<_>>())
         .state(state)
+        .track_scroll(&panel.row_scroll)
         .style(design::table_style(p))
         .on_sort(move |key, ascending, _window, app| {
             let key = key.to_string();
@@ -188,7 +191,8 @@ pub(super) fn col_title(col: OrdCol) -> String {
 fn column_def(col: OrdCol) -> MoonDataTableColumn {
     let title = col_title(col);
     let column = match col {
-        OrdCol::Core => MoonDataTableColumn::new("core", title, 90.0),
+        // Core names are free text. Give them more of the spare width than short numeric cells.
+        OrdCol::Core => MoonDataTableColumn::new("core", title, 236.0),
         OrdCol::Side => MoonDataTableColumn::new("side", title, 82.0),
         OrdCol::Token => numeric_column("token", title, 70.0),
         OrdCol::Size => numeric_column("size", title, 70.0),
