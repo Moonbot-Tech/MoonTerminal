@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} núcleos"
 screener.core_group_more_one: "%{n} más"
 screener.core_group_more_few: "%{n} más"
 screener.core_group_more_many: "%{n} más"
-screener.footer_cores_one: "%{n} núcleo"
-screener.footer_cores_few: "%{n} núcleos"
-screener.footer_cores_many: "%{n} núcleos"
+screener.count_cores_one: "%{n} núcleo"
+screener.count_cores_few: "%{n} núcleos"
+screener.count_cores_many: "%{n} núcleos"
 screener.empty_query_and_vol: "No hay monedas que coincidan con «%{query}» (Vol. desde %{vol})"
 screener.empty_vol_filter: "No hay monedas con Vol. desde %{vol} — borra el filtro"
+screener.empty_query_and_vol_differs: "No hay monedas que coincidan con «%{query}» (cada exchange tiene su Vol. mínimo)"
+screener.empty_vol_differs: "Ninguna moneda alcanza el Vol. mínimo de su exchange — bájalo"
 
 screener.window_title: "MoonTerminal — Screener"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Screener"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Sin datos de mercado — conecta un núcleo"
 screener.empty_no_data: "Aún no se han recibido datos de mercado"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Ninguna fila coincide con los filtros actuales"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Los núcleos marcados no están conectados o están ocultos. Marca otros abajo o «%{all}»"
+screener.empty_cores_away: "Los núcleos marcados no están conectados o están ocultos. Marca otros arriba o «%{all}»"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "Futu."
 screener.default_view: "Vista predeterminada"
 screener.rows_per_core: "Una fila por núcleo"
 screener.remember_selection: "Recordar la selección"
-screener.remember_selection_tip: "Los filtros de la pestaña «%{tab}» vuelven cuando el Screener se abre de nuevo y tras reiniciar el terminal: núcleos, Type, Listed, moneda y volumen"
+screener.remember_selection_tip: "Los filtros de la pestaña «%{tab}» vuelven cuando el Screener se abre de nuevo y tras reiniciar el terminal: núcleos, Type, Listed y moneda"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -61,6 +63,11 @@ screener.copy_coins_on_screen: "Copiar monedas en pantalla"
 screener.copy_coins_through_row: "Copiar monedas hasta esta fila"
 screener.coins_copied: "Monedas copiadas: %{n}"
 screener.d72h_compact_tip: "Datos de un núcleo Compact: guarda unas 25 h de velas, así que aquí es el movimiento de unas 25 h, no de 72"
+screener.move.up: "el precio subió"
+screener.move.down: "el precio bajó"
+screener.move.up_and_back: "el precio subió y volvió"
+screener.move.down_and_back: "el precio bajó y volvió"
+screener.move.flat: "el precio casi no se movió"
 # The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
 screener.tab.coin: "Monedas"
 screener.tab.level: "Niveles"
@@ -80,11 +87,12 @@ screener.level.event_no_history: "Aún no hay dónde buscar «%{event}»: las mo
 screener.level.event_no_rows: "«%{event}» no tiene por qué buscar: ninguna fila de figuras automáticas tiene la marca %{mark}"
 screener.level.event_no_kind: "La compresión no tiene por qué buscar: entre las figuras automáticas no hay una fila «%{row}» con la marca %{mark}. Se puede añadir con el botón de figuras automáticas de arriba"
 screener.level.min_volume: "Volumen mín. 24h"
-screener.level.any_volume: "cualquiera"
 screener.level.most_volatile: "Más volátiles"
 screener.level.most_volatile_tip: "Entre cuántas de las monedas más volátiles en 24 horas elegir. 0: todas"
 screener.level.scanning: "Buscando monedas cerca de sus niveles…"
 screener.level.nothing: "Ninguna moneda cumple el exchange y el volumen elegidos arriba"
+screener.level.nothing_vol: "Ninguna moneda cumple el exchange elegido y un volumen desde %{vol}"
+screener.level.nothing_vol_differs: "Ninguna moneda alcanza el volumen mínimo de su exchange"
 screener.level.no_rows: "«Cerca de un nivel» no tiene por qué buscar: ninguna fila de figuras automáticas tiene la marca %{mark}. Las monedas van por volumen"
 screener.level.no_exchanges: "Aún no hay ningún exchange conectado"
 screener.level.no_candles: "Aún no hay velas"
@@ -99,10 +107,13 @@ screener.level.alert_armed: "Haz clic en el precio que quieras en el gráfico de
 screener.level.alert_place: "Alerta en %{price}"
 screener.level.alert_level: "Alerta en el nivel, %{price}"
 screener.level.alert_remove: "Eliminar la alerta en %{price}"
+screener.level.ruler_tip: "Medir un movimiento del precio en porcentaje: pulsa aquí y luego arrastra con el botón izquierdo sobre el gráfico de cualquier moneda"
+screener.level.ruler_tip_drag: "Medir un movimiento del precio en porcentaje: pulsa aquí y luego arrastra con el botón izquierdo sobre el gráfico de cualquier moneda. Sin el botón: %{drag}, pero entonces la medida desaparece al soltar"
+screener.level.ruler_armed: "Arrastra con el botón izquierdo sobre el gráfico de cualquier moneda: la medida queda hasta la próxima pulsación. Esc o % otra vez para cancelar"
 screener.level.arrival_flash: "%{tab}: marco parpadeante en la moneda nueva"
 screener.level.arrival_flash_tip: "Cuando la búsqueda pone otra moneda en la cuadrícula, su gráfico parpadea un momento, como uno recién abierto"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Vista"
 screener.preview.switch_tip: "El gráfico de la moneda elegida en la tabla"
 screener.preview.narrow: "No hay sitio para el gráfico junto a la tabla: ensancha la ventana"
@@ -110,15 +121,28 @@ screener.preview.back: "Moneda anterior de la tabla"
 screener.preview.next: "Moneda siguiente de la tabla"
 screener.preview.count: "Un gráfico o cuatro marcos temporales a la vez"
 screener.preview.choose: "Aquí irá el gráfico de la moneda elegida en la tabla"
+screener.preview.btc: "Corr. BTC"
+screener.preview.btc_tip: "Correlación con BTC en el mismo exchange en 24 horas, por movimientos del precio de cinco minutos: 100% — se mueve con él, 0% — va por su cuenta, −100% — siempre al revés. «—» — aún faltan datos"
+screener.preview.volume: "Vol. 1m"
+screener.preview.volume_tip: "Volumen negociado de la moneda en el último minuto, como en la tabla"
 screener.news.title: "Noticias"
 screener.news.switch_tip: "Las noticias de la moneda elegida en la tabla, debajo de ella"
 screener.news.none: "No hay noticias de esta moneda"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Ajustes del Screener"
+screener.settings.preview: "Vista junto a la tabla"
+screener.settings.four: "Cuatro marcos temporales"
+screener.settings.four_tip: "Qué muestran los cuatro gráficos de la vista, de izquierda a derecha y de arriba abajo. Si eliges el marco temporal de otro gráfico, los dos se intercambian"
+screener.settings.stats: "Correlación con BTC y volumen por minuto"
+screener.settings.stats_tip: "La línea bajo el gráfico de la vista"
 screener.open.title: "Un clic en una moneda abre"
 screener.open.coin: "Solo esa moneda"
 screener.open.pair: "Sus futuros y su spot en el mismo exchange"
 screener.open.all: "La moneda en todos los exchanges conectados"
 screener.open.ticked: "La moneda en los exchanges marcados"
 screener.open.no_exchanges: "Aún no hay ningún exchange conectado"
+
+screener.volumes.title: "Volumen mínimo en 24 h"
+screener.volumes.locked_tip: "Un solo número para todos los exchanges. Abre el candado para dar a cada uno el suyo"
+screener.volumes.unlocked_tip: "Cada exchange tiene su número. Cierra el candado y todos pasarán a %{vol}, el último que has puesto"

@@ -16,12 +16,14 @@ pub(crate) enum ColumnChoice {
 }
 
 /// Build the same chooser for both tables, including any host-specific options above the columns.
+/// Over `max_height`, given by a host whose window may be lower than the list, the list scrolls.
 pub(crate) fn columns_menu(
     id: &'static str,
     columns: impl Iterator<Item = &'static ColDef> + Clone,
     visible: &HashSet<String>,
     extras: impl IntoIterator<Item = MoonMenuItem>,
     choose: impl Fn(ColumnChoice, &mut Window, &mut App) + Clone + 'static,
+    max_height: Option<Pixels>,
     cx: &App,
 ) -> Stateful<Div> {
     let reset = choose.clone();
@@ -54,6 +56,9 @@ pub(crate) fn columns_menu(
                 .disabled(shown && visible.len() == 1)
                 .on_click(move |_, window, app| toggle(ColumnChoice::Toggle(key), window, app)),
         );
+    }
+    if let Some(max_height) = max_height {
+        menu = menu.menu_max_height(f32::from(max_height));
     }
     div()
         .id("screener-cols-tip")

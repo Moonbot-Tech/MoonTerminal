@@ -16,7 +16,10 @@ use moon_core::market::candles::{
     CANDLE_MODE_FILLED, CANDLE_MODE_OFF, CANDLE_MODE_OUTLINE, CANDLE_MODE_OUTLINE_IN_ZONE,
     CANDLE_ZONE_MAX, CandleViewCfg, is_candle_zone_max,
 };
-use moon_ui::{MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement, h_flex, v_flex};
+use moon_ui::{
+    MoonAccent, MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonSegmentDensity,
+    MoonSegmentItem, MoonSegmentedControl, h_flex, v_flex,
+};
 use rust_i18n::t;
 
 use super::common::{LayoutPopupHost, StackSetting, seg_row};
@@ -26,19 +29,26 @@ use crate::panels::{
     popup_apply_all_button, popup_close_button, popup_group, popup_group_inset_px, popup_title,
 };
 
-/// Time-frame labels kept in sync with `CANDLE_TF_CHOICES_MIN`.
+/// Timeframes in minutes with their label keys, kept in sync with `CANDLE_TF_CHOICES_MIN`.
 ///
-/// The 30-second option was removed entirely; legacy configs with `tf_min=0` are clamped to one
-/// minute by `tf_ms`.
+/// The one list behind this popup's row and the buttons in the host's header. The 30-second option
+/// was removed entirely; legacy configs with `tf_min=0` are clamped to one minute by `tf_ms`.
 const TFS: [(u32, &str); 7] = [
-    (1, "1м"),
-    (5, "5м"),
-    (15, "15м"),
-    (30, "30м"),
-    (60, "1ч"),
-    (240, "4ч"),
-    (1440, "1д"),
+    (1, "chart_labels.tf.m1"),
+    (5, "chart_labels.tf.m5"),
+    (15, "chart_labels.tf.m15"),
+    (30, "chart_labels.tf.m30"),
+    (60, "chart_labels.tf.h1"),
+    (240, "chart_labels.tf.h4"),
+    (1440, "chart_labels.tf.d1"),
 ];
+
+/// Design-reference side padding MoonUI gives a compact segment, and the largest size it draws a
+/// segment label at (`moon/segment.rs`).
+const TF_PAD_X: f32 = 8.0;
+const TF_LABEL_SIZE: f32 = 12.0;
+/// Weight of a selected segment label, the widest one a segment draws.
+const TF_LABEL_WEIGHT: f32 = 500.0;
 
 /// Modes with "Off" (a plain tick chart) first, followed by the Moonbot order.
 const MODES: [u8; 4] = [
@@ -153,6 +163,85 @@ fn write_cfg<T: CandlePopupHost>(
     });
 }
 
+/// The timeframes as `(label, lit)`, for both places that offer them.
+fn tf_choices(cfg: CandleViewCfg) -> impl Iterator<Item = (String, bool)> {
+    TFS.iter().map(move |(min, key)| {
+        // Highlight legacy 30-second configs (`tf_min=0`) as one minute, their clamp target.
+        let lit = *min == cfg.tf_min || (cfg.tf_min == 0 && *min == 1);
+        (t!(*key).to_string(), lit)
+    })
+}
+
+/// Take the timeframe at `ix` of [`TFS`] for the target, from either place that offers them.
+///
+/// Only the timeframe: with candles switched off the choice is stored and lit, and the chart keeps
+/// drawing trades alone until the mode says otherwise.
+fn pick_tf<T: CandlePopupHost>(entity: &Entity<T>, app: &mut App, ix: usize) {
+    if let Some((min, _)) = TFS.get(ix) {
+        write_cfg(entity, app, |c| c.tf_min = *min);
+    }
+}
+
+/// The timeframe buttons with nothing behind them yet, each exactly as wide as
+/// [`timeframes_width`] budgets it.
+fn timeframe_row(id: &'static str, cfg: CandleViewCfg, cx: &App) -> MoonSegmentedControl {
+    MoonSegmentedControl::new(id)
+        .accent(MoonAccent::Blue)
+        .density(MoonSegmentDensity::Compact)
+        .items(tf_choices(cfg).map(|(label, lit)| {
+            let width = timeframe_width(&label, cx);
+            MoonSegmentItem::new("", label)
+                .width(width)
+                .selected(lit)
+                .tooltip(t!("chart.candles.tf").to_string())
+        }))
+}
+
+/// Rendered width of one timeframe button. Glyph advances come from the shared cache, so the row
+/// is not shaped again on every frame.
+fn timeframe_width(label: &str, cx: &App) -> f32 {
+    let text = design::ui_text_width(cx, label, TF_LABEL_SIZE, TF_LABEL_WEIGHT, true);
+    (text + 2.0 * design::ui_value(cx, TF_PAD_X)).ceil()
+}
+
+/// Rendered width of the whole row, for the header's budget.
+pub(super) fn timeframes_width(cx: &App) -> f32 {
+    tf_choices(CandleViewCfg::default())
+        .map(|(label, _)| timeframe_width(&label, cx))
+        .sum()
+}
+
+/// The timeframe buttons of a chart host's header: the popup's row in one press, on the same target
+/// and through the same write.
+///
+/// Args:
+///     this: The chart host.
+///     id: Element id, distinct per host.
+///     cx: Host context.
+pub(super) fn render_timeframes<T: CandlePopupHost>(
+    this: &T,
+    id: &'static str,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let entity = cx.entity();
+    timeframe_row(id, this.candle_view_current(cx), cx)
+        .on_click(move |ix, _, _, app| pick_tf(&entity, app, ix))
+        .render()
+        .into_any_element()
+}
+
+/// The timeframe buttons for the Lite popup's preview. They show the main chart's default: the
+/// value is per chart tab, and that popup belongs to the window header, not to a tab.
+pub(super) fn timeframes_preview(backend: &Entity<crate::Backend>, cx: &App) -> AnyElement {
+    let cfg = backend
+        .read(cx)
+        .layout
+        .candle_view_for(moon_core::config::ChartTabKind::Main);
+    timeframe_row("chart-timeframes", cfg, cx)
+        .render()
+        .into_any_element()
+}
+
 /// Render popup content by reading target values on every render for the stateless controls.
 fn render_candle_popup<T: CandlePopupHost>(
     id: &str,
@@ -167,24 +256,11 @@ fn render_candle_popup<T: CandlePopupHost>(
         seg_row(
             format!("{id}-tf"),
             t!("chart.candles.tf").to_string(),
-            TFS.iter()
-                // Highlight legacy 30-second configs (`tf_min=0`) as one minute, their clamp target.
-                .map(|(m, l)| {
-                    (
-                        l.to_string(),
-                        *m == cfg.tf_min || (cfg.tf_min == 0 && *m == 1),
-                    )
-                })
-                .collect(),
+            tf_choices(cfg).collect(),
             42.0,
             p,
             cx,
-            move |ix, app| {
-                if let Some((m, _)) = TFS.get(ix) {
-                    let m = *m;
-                    write_cfg(&entity, app, |c| c.tf_min = m);
-                }
-            },
+            move |ix, app| pick_tf(&entity, app, ix),
         )
     };
     let mode_label = |m: u8| -> String {

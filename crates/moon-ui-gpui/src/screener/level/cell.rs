@@ -2,7 +2,7 @@
 //!
 //! A cell is an entity of its own so that it repaints alone. What makes it: its bars or its lines
 //! read anew ([`LevelCell::pulse`] starts that when a bar has closed or a top-up has landed), a live
-//! price that moved, an alert set or taken off anywhere, the grid's bell, and the pointer. The page's one-second pulse
+//! price that moved, an alert set or taken off anywhere, the armed tool, and the pointer. The page's one-second pulse
 //! asks each cell and nothing else drives it, so a cell nobody shows costs nothing; the blink of a
 //! coin that has just come in ([`super::arrival`]) runs its own short timer and ends.
 //!
@@ -19,8 +19,8 @@ use gpui::*;
 use moon_chart::auto_figures::FoundShape;
 use moon_chart::auto_figures::scan::MarketLine;
 use moon_chart::mini_chart::{FocusLevel, Viewport, focus_bars, series_slots};
-use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
+use moon_core::config::{ChartTheme, RulerDrag};
 use moon_core::market::kline_fill::{self, Priority};
 use moon_core::market::{ChartCandle, MarketDataSource};
 use moon_core::session::CoreId;
@@ -29,8 +29,8 @@ use moon_ui::{MoonPalette, MoonSpinner, v_flex};
 use rust_i18n::t;
 
 use super::alerts::{Alerts, Hot};
+use super::armed::{Armed, Tool};
 use super::arrival::Arrival;
-use super::bell::Bell;
 use super::host::CellHost;
 use super::lines::{NearLevel, any_swept, dress, main_line};
 use super::load::{Job, Loaded, load};
@@ -45,6 +45,8 @@ mod header;
 mod pointed;
 mod tools;
 
+use tools::Measure;
+
 /// Share of the plot left empty right of the newest bar on the grid.
 const BLANK_SHARE: f64 = 0.12;
 /// The same in the preview: one coin is looked at there, and the room is for where it may go.
@@ -58,7 +60,7 @@ const ZOOM_STEP: f64 = 1.25;
 /// Trackpad travel that zooms as one wheel notch, in pixels.
 const NOTCH_PX: f32 = 40.0;
 /// After a bar closes, before it is read: the last trades of it are still on their way.
-const CLOSE_LAG_MS: i64 = 3_000;
+pub(super) const CLOSE_LAG_MS: i64 = 3_000;
 /// Before a read that did not happen is tried again.
 const RETRY_MS: i64 = 2_000;
 /// Between two looks at history the top-up service has not answered for yet: as long as it waits
@@ -72,6 +74,8 @@ pub(super) struct CellStyle {
     /// The set the lines were found by: their styles, captions and opacity.
     pub(super) figures: AutoFiguresCfg,
     pub(super) volume_bars: bool,
+    /// The modifier that turns a drag into the percent ruler, the chart's own.
+    pub(super) ruler_drag: RulerDrag,
     /// Whether the exchange logos are rasterized; until then a cell names its exchange.
     pub(super) logos_ready: bool,
     /// The captions on the lines are words of this language.
@@ -130,7 +134,7 @@ impl CellPlace {
 pub(super) struct LevelCell {
     place: CellPlace,
     host: Rc<dyn CellHost>,
-    bell: Entity<Bell>,
+    armed: Entity<Armed>,
     source: MarketDataSource,
     style: Rc<CellStyle>,
     shown: Option<Shown>,
@@ -150,8 +154,8 @@ pub(super) struct LevelCell {
     /// `opening` was found with the coin's history in and stands until the coin leaves.
     opened: bool,
     press: Option<Press<Shown>>,
-    /// The percent ruler while its button is held: the time and the price it was pressed at.
-    ruler: Option<(f64, f64)>,
+    /// The percent ruler over the chart.
+    ruler: Option<Measure>,
     alerts: Alerts,
     /// Where the pointer rests over the chart with no button held.
     pointer: Option<Point<Pixels>>,
@@ -165,17 +169,21 @@ impl LevelCell {
     pub(super) fn new(
         place: CellPlace,
         host: Rc<dyn CellHost>,
-        bell: Entity<Bell>,
+        armed: Entity<Armed>,
         source: MarketDataSource,
         style: Rc<CellStyle>,
         rows: Arc<TfRows>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&bell, |_, _, cx| cx.notify()).detach();
+        cx.observe(&armed, |this, armed, cx| {
+            this.follow_armed(armed.read(cx).tool(), cx);
+            cx.notify();
+        })
+        .detach();
         Self {
             place,
             host,
-            bell,
+            armed,
             source,
             style,
             shown: None,
@@ -295,8 +303,7 @@ impl LevelCell {
         // What is received meanwhile leaves memory unseen: what is missing then is asked for anew.
         self.loaded.settled = false;
         self.press = None;
-        self.ruler = None;
-        self.chart.set_ruler(None);
+        self.drop_ruler(cx);
         self.drop_line();
         self.heat(Hot::Nothing, cx);
         self.point(None, false, cx);
@@ -494,8 +501,10 @@ impl LevelCell {
     fn press_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         self.press = None;
         self.point(None, false, cx);
+        let cleared = self.clear_measured(cx);
         if self.press_armed(event.position, cx)
             || self.press_ruler(event, cx)
+            || cleared
             || self.press_cross(event.position, cx)
         {
             return;
@@ -515,7 +524,7 @@ impl LevelCell {
         // The button came up somewhere this cell was not told of.
         if event.pressed_button != Some(MouseButton::Left) {
             self.press = None;
-            self.drop_ruler(cx);
+            self.leave_ruler(cx);
             if self.drop_line() {
                 cx.notify();
             }
@@ -540,7 +549,7 @@ impl LevelCell {
     }
 
     fn press_up(&mut self, cx: &mut Context<Self>) {
-        self.drop_ruler(cx);
+        self.leave_ruler(cx);
         if let Some(pressed) = self.press.take().and_then(Press::release) {
             self.alerts.held = None;
             self.host
@@ -583,9 +592,12 @@ impl Render for LevelCell {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .cursor(match (self.bell.read(cx).armed(), self.alerts.hot) {
-                        (true, _) if self.alerts.ready => CursorStyle::Crosshair,
-                        (true, _) | (_, Hot::Locked) => CursorStyle::OperationNotAllowed,
+                    .cursor(match (self.armed.read(cx).tool(), self.alerts.hot) {
+                        (Some(Tool::Ruler), _) => CursorStyle::Crosshair,
+                        (Some(Tool::Bell), _) if self.alerts.ready => CursorStyle::Crosshair,
+                        (Some(Tool::Bell), _) | (_, Hot::Locked) => {
+                            CursorStyle::OperationNotAllowed
+                        }
                         (_, Hot::Line) => CursorStyle::ResizeUpDown,
                         (_, Hot::Nothing | Hot::Cross(..)) => CursorStyle::PointingHand,
                     })
@@ -605,11 +617,15 @@ impl Render for LevelCell {
                             this.point(None, false, cx);
                         }
                     }))
+                    // The next press anywhere else, a header or another chart, takes it off too.
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.clear_measured(cx);
+                    }))
                     .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             this.press = None;
-                            this.drop_ruler(cx);
+                            this.leave_ruler(cx);
                             this.leave_line(cx);
                         }),
                     )

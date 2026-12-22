@@ -1,5 +1,6 @@
-//! OS-window host view for a detached chart tab (`DetachedChartHost`): a header with market search,
-//! scale, the ⚙ layout popup, and "close all charts" above the chart-stack panel. It writes window
+//! OS-window host view for a detached chart tab (`DetachedChartHost`): a header with the timeframe
+//! and drawing-tool buttons, market search, scale, the ⚙ layout popup, and "close all charts" above
+//! the chart-stack panel. It writes window
 //! geometry and per-tab settings to `charts.json` and requests repinning on close. Window creation,
 //! restoration, and repinning live in `windows.rs` under `impl ChartTabs`; traits from
 //! [`super::common`] provide shared ⚙ popup and market-search logic, implemented below.
@@ -99,6 +100,10 @@ pub(crate) struct DetachedChartHost {
     ground: crate::design::FacetGround,
     /// Lite repaint bookkeeping for the header's strip controls (`chrome::lite::LiteHost`).
     lite: crate::chrome::lite::LiteHost,
+    /// The drawing state the header was last asked to show (`fig_tools::follow_fig_state`).
+    fig_seen: super::fig_tools::FigState,
+    /// What the last frame measured for the header's foldable buttons.
+    strip_room: super::strip_fit::StripRoom,
 }
 
 impl DetachedChartHost {
@@ -180,6 +185,7 @@ impl DetachedChartHost {
             &mut taskbar_hidden,
         );
         cx.observe_in(&backend, window, |this, _, window, cx| {
+            super::fig_tools::follow_fig_state(this, |this| &mut this.fig_seen, cx);
             let mode = this.backend.read(cx).chart_follow(&this.group);
             if mode != this.taskbar_mode {
                 this.taskbar_mode = mode;
@@ -401,6 +407,7 @@ impl DetachedChartHost {
         // Focus the root immediately so Scale +/- hotkeys work without first clicking the window body.
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let fig_seen = super::fig_tools::FigState::read(backend.read(cx));
         Self {
             panel,
             backend,
@@ -429,6 +436,8 @@ impl DetachedChartHost {
             // building the host (`windowing::configure_chart_clear_color`).
             ground: crate::design::FacetGround::new(moon_ui::MoonPalette::active(cx).chart_bg),
             lite: crate::chrome::lite::LiteHost::default(),
+            fig_seen,
+            strip_room: super::strip_fit::StripRoom::default(),
         }
     }
 

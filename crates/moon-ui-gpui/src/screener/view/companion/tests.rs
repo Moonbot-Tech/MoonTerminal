@@ -1,7 +1,81 @@
 //! Where a step takes the chosen coin, and how the window is shared.
 
-use super::{PREVIEW_MIN_W, PREVIEW_SHARE, TABLE_MIN_W, line_from, preview_width, table_floor};
+use gpui::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, px, size,
+};
+use moon_core::config::UiThemeMode;
+use moon_ui::{MoonTheme, moon_h_resizable, moon_resizable_panel};
+
+use super::{
+    PREVIEW_MIN_W, PREVIEW_SHARE, Split, TABLE_MIN_W, line_from, preview_width, table_floor,
+};
 use crate::screener::table::COLS;
+
+/// A preview the trader left 500 pixels wide, beside a table of the default columns.
+struct Halves(Split);
+
+impl Render for Halves {
+    /// Draw the splitter as the window does.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = f32::from(window.viewport_size().width);
+        let table = table_floor(8, 1.0);
+        let width = preview_width(Some(500.0), room, table, 700.0, 1.0).expect("room for both");
+        let side = self.0.at(room, width, cx);
+        div().size_full().child(
+            moon_h_resizable("halves")
+                .with_state(side)
+                .child(
+                    moon_resizable_panel()
+                        .size_range(px(table)..Pixels::MAX)
+                        .child(div().size_full()),
+                )
+                .child(
+                    moon_resizable_panel()
+                        .size(px(width))
+                        .size_range(px(PREVIEW_MIN_W)..Pixels::MAX)
+                        .child(div().debug_selector(|| "halves-right".into()).size_full()),
+                ),
+        )
+    }
+}
+
+/// The preview is as wide as the trader left it in a window of any size: opened small and maximised
+/// after the first frame, as the window comes back; restored; maximised again.
+///
+/// Mutation: keep the splitter's state while the window changes, and the preview grows and shrinks with
+/// it, a third wider or narrower than he left it.
+#[gpui::test]
+fn the_preview_is_as_wide_as_it_was_left_in_any_window(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            cx,
+        );
+    });
+    let window = cx.open_window(size(px(1000.0), px(600.0)), |_, cx| Halves(Split::new(cx)));
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    for (room, wanted) in [
+        (1000.0, 500.0),
+        (2700.0, 500.0),
+        // No room for all of it: what the table leaves.
+        (700.0, 700.0 - table_floor(8, 1.0)),
+        (2700.0, 500.0),
+        (1500.0, 500.0),
+    ] {
+        visual.simulate_resize(size(px(room), px(600.0)));
+        for _ in 0..3 {
+            visual.update(|window, _| window.refresh());
+            visual.run_until_parked();
+        }
+        let drawn = visual
+            .debug_bounds("halves-right")
+            .expect("drawn")
+            .size
+            .width;
+        assert!((drawn - px(wanted)).abs() <= px(1.0), "{drawn:?} of {room}");
+    }
+}
 
 /// A step goes to the neighbour of the coin's own line and stops at the ends of the list. When the coin
 /// has left the list, the one that took its line is the next one, and the one above it the previous.

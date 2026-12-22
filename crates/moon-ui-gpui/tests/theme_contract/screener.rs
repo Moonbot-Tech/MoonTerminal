@@ -61,7 +61,7 @@ fn the_screener_asks_no_exchange_by_itself() {
 fn a_hidden_page_of_charts_drops_every_task() {
     for (file, view, tasks) in [
         ("screener/level/mod.rs", "struct LevelView", 3),
-        ("screener/level/preview.rs", "struct CoinPreview", 2),
+        ("screener/level/preview.rs", "struct CoinPreview", 3),
     ] {
         let page = code_only(&read_src(file));
         let hide = braced_body(&page, "fn set_shown(");
@@ -88,12 +88,14 @@ fn a_hidden_page_of_charts_drops_every_task() {
 #[test]
 fn the_preview_and_the_news_draw_without_the_backend() {
     let preview = code_only(&read_src("screener/level/preview.rs"));
+    let stats = code_only(&read_src("screener/level/preview/stats.rs"));
     let news = code_only(&read_src("screener/news.rs"));
     for (file, body) in [
         (&preview, "impl Render for CoinPreview"),
         (&preview, "fn header("),
         (&preview, "fn counts("),
         (&preview, "fn timeframes(&self, cx"),
+        (&stats, "fn stats_line("),
         (&news, "impl Render for CoinNews"),
         (&news, "fn header("),
     ] {

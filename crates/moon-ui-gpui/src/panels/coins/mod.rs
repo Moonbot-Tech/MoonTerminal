@@ -304,6 +304,7 @@ impl CoinsPanel {
             &self.visible,
             [],
             move |choice, _, app| view.update(app, |this, cx| this.choose_columns(choice, cx)),
+            None,
             cx,
         )
     }

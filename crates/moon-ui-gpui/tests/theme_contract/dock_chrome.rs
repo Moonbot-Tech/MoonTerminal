@@ -215,7 +215,10 @@ fn every_data_table_applies_the_chrome_header_style() {
         ("panels/core_status/warnings.rs", "fn alarms_table("),
         ("panels/orders/table.rs", "pub(super) fn orders_table("),
         ("panels/report/render.rs", "pub(super) fn table_el("),
-        ("screener/view.rs", "fn table(&self, cx: &Context<Self>)"),
+        (
+            "screener/view.rs",
+            "fn table(&self, cx: &mut Context<Self>)",
+        ),
         ("strategies/distribution/trades.rs", "fn trades_table("),
         // The Triggers tab's key × core matrix.
         ("strategies/triggers/matrix.rs", "fn matrix_table("),

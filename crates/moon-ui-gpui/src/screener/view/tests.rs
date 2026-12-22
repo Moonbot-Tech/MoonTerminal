@@ -43,7 +43,7 @@ fn bench_s_screener_keystroke() {
     let ranks: Vec<_> = (0..20).map(Some).collect();
     let query = CoinQuery::new("XA");
     bench::measure("screener_keystroke_warm_filtered_cached_sort", 24, || {
-        let selection = publication.select(&ranks, &query, 0.0, "vol24", true, false);
+        let selection = publication.select(&ranks, &query, &[0.0; 20], "vol24", true, false);
         assert_eq!(selection.total, 60_000);
         assert_eq!(selection.shown, 59_980);
         assert_eq!(selection.rows.len(), selection.shown);
@@ -78,7 +78,7 @@ fn order_count_memo_tracks_table_revision_and_fleet_epoch() {
 fn controls_resample_market_data_after_immediate_cached_selection() {
     let source = include_str!("../view.rs");
     let input = source
-        .split_once("cx.subscribe(input,")
+        .split_once("            &coin_input,\n")
         .unwrap()
         .1
         .split_once(".detach();")
@@ -161,13 +161,34 @@ fn a_hidden_table_starts_no_rebuild() {
     }
 }
 
-/// Every control of the bottom bar must keep the bar after it changed, or its last state is lost
+/// The controls of both tabs stand over what they filter, in one kind of row: with either undone, a
+/// switch of the tab moves them. A source contract, like the ones above.
+#[test]
+fn both_tabs_have_their_controls_on_top_in_the_same_row() {
+    let coins = include_str!("../view.rs");
+    let levels = include_str!("../level/controls.rs");
+    let (_, render) = coins
+        .split_once("impl Render for ScreenerView {")
+        .expect("the tab draws itself");
+    let (bar, content) = (
+        render.find("self.control_bar("),
+        render.find("self.content("),
+    );
+    assert!(bar.is_some() && bar < content);
+    for (row, of) in [("fn control_bar(", coins), ("fn controls(", levels)] {
+        let body = of.split_once(row).expect(row).1;
+        let body = body.split_once("\n    }\n").unwrap().0;
+        assert!(body.contains("control_row(cx)"), "{row}");
+    }
+}
+
+/// Every control of the bar must keep the bar after it changed, or its last state is lost
 /// with a crash. A source contract, like the ones above.
 #[test]
-fn every_bottom_bar_control_remembers_its_change() {
+fn every_control_of_the_bar_remembers_its_change() {
     let view = include_str!("../view.rs");
     for control in [
-        "cx.subscribe(input,",
+        "            &coin_input,\n",
         "fn after_core_selection_change(",
         "fn toggle_type(",
         "fn toggle_listed(",
@@ -444,9 +465,9 @@ fn scale_probe_market_rebuild() {
     println!("[probe] screener rows={} rebuild={ms:.3}ms", rows.len());
 }
 
-/// Footer counts are markets per provider; repeated core rows and filters must not change units.
+/// The bar counts markets per provider; repeated core rows and filters must not change units.
 #[test]
-fn footer_counts_keep_provider_identity_and_filter_semantics() {
+fn counts_keep_provider_identity_and_filter_semantics() {
     let entries = || {
         (0..6)
             .map(|i| Entry {
@@ -564,11 +585,11 @@ fn scale_probe_shared_market_rebuild() {
     );
 }
 
-/// Count the distinct markets among per-core rows, for the footer's coin count.
+/// Count the distinct markets among per-core rows, for the bar's coin count.
 ///
 /// Rows on one exchange repeat every market once per core, and two exchanges may list the same
 /// market name, so the key is the market together with its exchange — `row.provider`, the core
-/// its market half was read from. That is what the footer counted before rows went per-core.
+/// its market half was read from. That is what the bar counted before rows went per-core.
 ///
 /// Args:
 ///     entries: The rows to count over.
@@ -784,7 +805,7 @@ fn the_mark_matches_any_group_member() {
     let selection = prepared.select(
         &[Some(0), Some(1), None],
         &super::CoinQuery::new(""),
-        0.0,
+        &[0.0; 20],
         "market",
         false,
         true,
@@ -800,7 +821,7 @@ fn the_mark_matches_any_group_member() {
 
 /// Keep the multi-core suffix even when filters leave zero cores represented.
 #[test]
-fn footer_counter_names_cores_on_multi_scope() {
+fn market_counter_names_cores_on_multi_scope() {
     for (locale, grouped, empty, single) in [
         (
             "ru",
@@ -816,14 +837,14 @@ fn footer_counter_names_cores_on_multi_scope() {
         ),
     ] {
         let _locale = crate::test_locale::force(locale);
-        assert_eq!(super::footer_counter(8, 10, Some(22)), grouped);
-        assert_eq!(super::footer_counter(0, 10, Some(0)), empty);
-        assert_eq!(super::footer_counter(8, 10, None), single);
+        assert_eq!(super::market_counter(8, 10, Some(22)), grouped);
+        assert_eq!(super::market_counter(0, 10, Some(0)), empty);
+        assert_eq!(super::market_counter(8, 10, None), single);
     }
 }
 
 /// The per-core choice keeps a multi-core scope on one row per core: no row carries a group, so
-/// its leverage, PnL and Session are that core's own and the footer counts no cores.
+/// its leverage, PnL and Session are that core's own and the bar counts no cores.
 #[test]
 fn per_core_choice_keeps_a_multi_core_scope_ungrouped() {
     use super::super::prepared::Prepared;
@@ -836,7 +857,7 @@ fn per_core_choice_keeps_a_multi_core_scope_ungrouped() {
     let selection = prepared.select(
         &prepared.ranks_for(&admitted),
         &super::CoinQuery::new(""),
-        0.0,
+        &[0.0; 20],
         "market",
         false,
         grouped,
@@ -858,7 +879,7 @@ fn all_core_scope_groups_before_the_second_core_publishes() {
     let selection = prepared.select(
         &prepared.ranks_for(&admitted),
         &super::CoinQuery::new(""),
-        0.0,
+        &[0.0; 20],
         "market",
         false,
         grouped,
@@ -866,7 +887,7 @@ fn all_core_scope_groups_before_the_second_core_publishes() {
 
     assert!(selection.rows[0].group.is_some());
     assert_eq!(
-        super::footer_counter(
+        super::market_counter(
             selection.shown,
             selection.total,
             grouped.then_some(selection.cores_shown)
@@ -901,7 +922,8 @@ fn filter_entry() -> Entry {
 #[test]
 fn empty_text_names_active_vol_filter() {
     use super::super::prepared::Prepared;
-    use super::{CoinQuery, empty_filter_text, parse_vol};
+    use super::{CoinQuery, Spread, empty_filter_text, parse_vol};
+    use rust_i18n::t;
 
     let prepared = Prepared::new(vec![filter_entry()], "market", false);
     let vol = super::DEFAULT_MIN_VOL;
@@ -923,17 +945,21 @@ fn empty_text_names_active_vol_filter() {
                 let selection = prepared.select(
                     &[Some(0)],
                     &CoinQuery::new(query),
-                    parse_vol(vol),
+                    &[parse_vol(vol)],
                     "market",
                     false,
                     grouped,
                 );
                 assert!(selection.rows.is_empty());
-                assert_eq!(empty_filter_text(vol, query, &selection.filters), expected);
-                assert_eq!(
-                    empty_filter_text("0m", query, &selection.filters),
-                    empty_filter_text("", query, &selection.filters)
-                );
+                let text = |floors| empty_filter_text(floors, query, &selection.filters);
+                assert_eq!(text(Spread::Same(parse_vol(vol))), expected);
+                assert_eq!(text(Spread::Same(0.0)), t!("screener.empty_filtered"));
+                // No number to name where the exchanges have different ones.
+                let differs = match query {
+                    "XALPHA" => t!("screener.empty_vol_differs"),
+                    _ => t!("screener.empty_query_and_vol_differs", query = query),
+                };
+                assert_eq!(text(Spread::Differ(0.0)), differs);
             }
         }
     }

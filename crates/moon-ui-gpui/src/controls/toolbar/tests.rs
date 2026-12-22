@@ -24,6 +24,7 @@ fn adaptive_label_ladder_honors_every_exact_boundary() {
         analytics: 50.0,
         sell: 60.0,
         max_order_caption: 70.0,
+        screener: 80.0,
     };
     let expected = |rungs: usize| LabelLadder {
         size_unit: rungs >= 1,
@@ -33,10 +34,11 @@ fn adaptive_label_ladder_honors_every_exact_boundary() {
         analytics: rungs >= 5,
         sell: rungs >= 6,
         max_order_caption: rungs >= 7,
+        screener: rungs >= 8,
     };
 
     assert_eq!(label_ladder(100.0, widths), expected(0));
-    for (index, boundary) in [110.0, 130.0, 160.0, 200.0, 250.0, 310.0, 380.0]
+    for (index, boundary) in [110.0, 130.0, 160.0, 200.0, 250.0, 310.0, 380.0, 460.0]
         .into_iter()
         .enumerate()
     {
@@ -51,7 +53,7 @@ fn adaptive_label_ladder_honors_every_exact_boundary() {
             "exact boundary {boundary}"
         );
     }
-    assert_eq!(label_ladder(500.0, widths), expected(7));
+    assert_eq!(label_ladder(600.0, widths), expected(8));
 }
 
 #[test]

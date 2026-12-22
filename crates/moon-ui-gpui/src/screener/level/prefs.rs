@@ -5,8 +5,11 @@ use moon_chart::auto_figures::scan::Sought;
 use moon_core::config::auto_figures::{AutoFiguresCfg, TfId};
 use moon_core::config::{ScreenerLevels, WindowLayout};
 
+use crate::screener::volumes::Volumes;
+
 /// The timeframes a cell can show, finest first.
-pub(super) const TIMEFRAMES: [TfId; 5] = [TfId::M1, TfId::M5, TfId::M15, TfId::H1, TfId::H4];
+pub(in crate::screener) const TIMEFRAMES: [TfId; 5] =
+    [TfId::M1, TfId::M5, TfId::M15, TfId::H1, TfId::H4];
 
 /// Which timeframe the cells show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -160,10 +163,7 @@ impl Grid {
     }
 }
 
-/// The least 24-hour turnovers offered, USD.
-pub(super) const MIN_VOLUMES: [f64; 5] = [0.0, 5e6, 20e6, 50e6, 100e6];
-
-/// The floor the tab ships with. The most volatile coins of all the exchanges are not worth showing
+/// The least 24-hour turnover the tab ships with, USD. The most volatile coins of all the exchanges are not worth showing
 /// without one: on 20.12.2026 43 of the first 50 turned over less than a million dollars a day.
 const DEFAULT_MIN_VOLUME: f64 = 5e6;
 /// How many of the most volatile coins the tab ships choosing from: the ones that move enough to
@@ -179,8 +179,8 @@ pub(super) struct Prefs {
     pub(super) sort: SortBy,
     /// Only the coins with a line that shows this now.
     pub(super) event: Option<Sought>,
-    /// Least 24-hour turnover, USD.
-    pub(super) min_volume: f64,
+    /// The least 24-hour turnovers by exchange, USD.
+    pub(super) volumes: Volumes,
     /// How many of the most volatile coins are chosen from, zero for all.
     pub(super) most_volatile: usize,
     pub(super) grid: Grid,
@@ -212,10 +212,7 @@ impl Prefs {
                 .into_iter()
                 .flatten()
                 .find(|event| named(&saved.event, &|key| key == event_key(*event))),
-            min_volume: saved
-                .min_volume
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(DEFAULT_MIN_VOLUME),
+            volumes: Volumes::saved(layout, untouched_volume(saved)),
             most_volatile: saved.most_volatile.unwrap_or(DEFAULT_MOST_VOLATILE) as usize,
             grid: Grid::ALL
                 .into_iter()
@@ -226,12 +223,19 @@ impl Prefs {
         }
     }
 
+    /// Whether the exchanges shown have the same least turnovers under `self` and under `next`, which
+    /// show the same ones.
+    fn floors_alike(&self, next: &Self) -> bool {
+        self.volumes
+            .filter_alike(&next.volumes, self.exchange.as_deref())
+    }
+
     /// Whether the same coins, in whatever order, are on offer under `self` and under `next`. Under an
     /// event any change may move them: the rows, the timeframe and the number of coins decide which
     /// of them show it.
     pub(super) fn offers_alike(&self, next: &Self) -> bool {
         self.exchange == next.exchange
-            && self.min_volume == next.min_volume
+            && self.floors_alike(next)
             && self.event.is_none()
             && next.event.is_none()
     }
@@ -248,10 +252,18 @@ impl Prefs {
             || self.tf != next.tf
             || self.sort != next.sort
             || self.event != next.event
-            || self.min_volume != next.min_volume
+            || !self.floors_alike(next)
             || self.most_volatile != next.most_volatile
             || (unread && self.grid.cells() < next.grid.cells())
     }
+}
+
+/// The least turnover of the tab's own, from before the exchanges had each its number.
+pub(super) fn untouched_volume(saved: &ScreenerLevels) -> f64 {
+    saved
+        .min_volume
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(DEFAULT_MIN_VOLUME)
 }
 
 /// Store a choice of the tab.

@@ -17,11 +17,13 @@
 //!
 //! # Room
 //!
-//! The table comes first: its columns are not narrowed past where they would scroll
-//! ([`columns_floor`]). A window with no room for that and the preview goes without the preview, and
+//! The table comes first: it keeps a least of its own ([`columns_floor`]) and scrolls sideways once its
+//! columns need more. A window with no room for that and the preview goes without the preview, and
 //! what is not shown runs nothing. Until the trader drags the splitter, the preview takes no more than its
-//! own least and what the columns leave at their declared widths: narrower ones cut the numbers off, and
-//! the coin is chosen by them.
+//! own least and what the columns leave at their declared widths.
+//!
+//! The preview's width and the news' height are the trader's from then on: the window made larger,
+//! smaller or opened again gives them back as he left them, as far as it has the room ([`Split`]).
 
 use gpui::*;
 use moon_core::config::ScreenerCoin;
@@ -35,7 +37,7 @@ use moon_ui::{
 use super::super::keys::{scroll_by_key, step_of};
 use super::super::level::{CoinPreview, PreviewCoin, Step};
 use super::super::news::{CoinNews, header_h};
-use super::super::table::COLS;
+use super::super::table::{COLS, declared_width};
 use super::floor::columns_floor;
 use super::{ScreenerView, is_chosen};
 use crate::{Backend, design};
@@ -50,6 +52,34 @@ const TABLE_MIN_H: f32 = 120.0;
 const NEWS_MIN_H: f32 = 70.0;
 /// Design-unit height of the open news until the trader drags the splitter.
 const NEWS_H: f32 = 150.0;
+
+/// The state of a splitter, and the room and the size it was made for. A splitter keeps the size it is
+/// first given and spreads a change of the window over both of its sides, so the one the trader left
+/// would drift with the window: it is made anew whenever either changes. That stores nothing: only his
+/// own hand does.
+struct Split {
+    state: Entity<MoonResizableState>,
+    made_for: (f32, f32),
+}
+
+impl Split {
+    /// A splitter nothing was drawn with yet.
+    fn new(cx: &mut App) -> Self {
+        Self {
+            state: cx.new(|_| MoonResizableState::default()),
+            made_for: (0.0, 0.0),
+        }
+    }
+
+    /// The state to draw a panel `size` long with, in a window with `room` for both, in pixels.
+    fn at(&mut self, room: f32, size: f32, cx: &mut App) -> &Entity<MoonResizableState> {
+        if self.made_for != (room, size) {
+            self.made_for = (room, size);
+            self.state = cx.new(|_| MoonResizableState::default());
+        }
+        &self.state
+    }
+}
 
 /// The preview, the news, and what the table keeps for them.
 pub(super) struct Companion {
@@ -70,11 +100,9 @@ pub(super) struct Companion {
     awaited: bool,
     /// The line of the chosen coin, or the one it was last on.
     line: usize,
-    side: Entity<MoonResizableState>,
-    /// How wide the window was at the last draw of the preview while the trader had not dragged the
-    /// splitter, and what [`preview_width`] gave it there.
-    given: (f32, f32),
-    under: Entity<MoonResizableState>,
+    /// The splitters of the preview and of the news.
+    side: Split,
+    under: Split,
 }
 
 impl Companion {
@@ -112,9 +140,8 @@ impl Companion {
             // The first draw knows.
             fits: false,
             line: 0,
-            side: cx.new(|_| MoonResizableState::default()),
-            given: (0.0, 0.0),
-            under: cx.new(|_| MoonResizableState::default()),
+            side: Split::new(cx),
+            under: Split::new(cx),
         }
     }
 
@@ -311,7 +338,8 @@ impl ScreenerView {
     }
 
     /// The list was built anew, or another coin chosen: find the coin's line, and hand the coin as the
-    /// row has it to the preview and the news. Neither does anything for a row whose numbers moved.
+    /// row has it to the preview and the news. For a row whose numbers moved neither does anything but
+    /// the preview, which prints the turnover of its last minute.
     pub(super) fn follow_rows(&mut self, cx: &mut Context<Self>) {
         if !self.choosing() {
             return;
@@ -333,24 +361,31 @@ impl ScreenerView {
         let ways = (way(-1), way(1));
         let coin = line.map(|line| {
             let entry = self.rows[line].chart_entry(&self.prepared.entries);
-            (PreviewCoin::of(entry), entry.row.market.clone())
+            let volume = entry.row.vol_1m;
+            (PreviewCoin::of(entry), entry.row.market.clone(), volume)
         });
         let (preview, news) = (self.companion.preview.clone(), self.companion.news.clone());
         preview.update(cx, |preview, cx| preview.set_ways(ways, cx));
         // A coin that left the list keeps its chart; its news go on by its market.
         let market = match coin {
-            Some((coin, market)) => {
-                preview.update(cx, |preview, cx| preview.show(coin, cx));
+            Some((coin, market, volume)) => {
+                preview.update(cx, |preview, cx| {
+                    preview.show(coin, cx);
+                    preview.set_volume(Some(volume), cx);
+                });
                 Some(market)
             }
-            None => self.chosen.as_ref().map(|(_, market)| market.clone()),
+            None => {
+                preview.update(cx, |preview, cx| preview.set_volume(None, cx));
+                self.chosen.as_ref().map(|(_, market)| market.clone())
+            }
         };
         if let Some(market) = market.filter(|_| self.companion.news_on) {
             news.update(cx, |news, cx| news.follow(&market, cx));
         }
     }
 
-    /// A key pressed anywhere on the tab but in the bottom bar: Esc puts out an armed bell, the arrows
+    /// A key pressed anywhere on the tab but in the control bar: Esc puts down an armed tool, the arrows
     /// step through the rows while something is there to show them, and the rest scroll the table
     /// (`super::super::keys`).
     fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -393,7 +428,7 @@ impl ScreenerView {
             .update(cx, |preview, cx| preview.modifier(held, cx));
     }
 
-    /// Everything over the bottom bar: the table, and beside it the preview. It takes the keyboard for
+    /// Everything under the control bar: the table, and beside it the preview. It takes the keyboard for
     /// the tab, so the arrows reach the rows from the charts too.
     pub(super) fn content(
         &mut self,
@@ -406,11 +441,14 @@ impl ScreenerView {
         let table = table_floor(self.visible_cols.len(), scale);
         let coins = self.backend.read(cx).layout.screener_coins.as_deref();
         let stored = coins.and_then(|coins| coins.preview_width);
-        let columns = COLS
-            .iter()
-            .filter(|def| self.visible_cols.contains(def.0))
-            .map(|def| def.2)
-            .sum();
+        // Asked only of a splitter the trader has not dragged.
+        let columns = stored.map_or_else(
+            || {
+                let shown = COLS.iter().filter(|def| self.visible_cols.contains(def.0));
+                declared_width(shown, cx)
+            },
+            |_| 0.0,
+        );
         let width = preview_width(stored, room, table, columns, scale);
         let fits = width.is_some();
         if fits != self.companion.fits {
@@ -432,19 +470,15 @@ impl ScreenerView {
                 cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
             )
             .on_key_down(cx.listener(Self::key_pressed));
+        let coins = self.table_over_news(window, cx);
         let Some(width) = width.filter(|_| self.companion.on) else {
-            return content.child(self.table_over_news(cx));
+            return content.child(coins);
         };
-        // The splitter keeps the first width it is given: another window or other columns ask for
-        // another one, until the trader sets his own.
-        if stored.is_none() && self.companion.given != (room, width) {
-            self.companion.given = (room, width);
-            self.companion.side = cx.new(|_| MoonResizableState::default());
-        }
+        let side = self.companion.side.at(room, width, cx);
         let view = cx.entity().downgrade();
         content.child(
             moon_h_resizable("screener-preview-split")
-                .with_state(&self.companion.side)
+                .with_state(side)
                 .on_resize(move |state, _, cx| {
                     let scale = design::ui_value(cx, 1.0);
                     let Some(width) = state.read(cx).sizes().get(1).map(|w| w.as_f32() / scale)
@@ -460,7 +494,7 @@ impl ScreenerView {
                 .child(
                     moon_resizable_panel()
                         .size_range(px(table)..Pixels::MAX)
-                        .child(self.table_over_news(cx)),
+                        .child(coins),
                 )
                 .child(
                     moon_resizable_panel()
@@ -482,7 +516,7 @@ impl ScreenerView {
 
     /// The table with the news of the chosen coin under it: at the height the trader gave them while
     /// there are any, and only their header otherwise. Switched off, the table alone.
-    fn table_over_news(&self, cx: &Context<Self>) -> AnyElement {
+    fn table_over_news(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let news = AnyView::from(self.companion.news.clone());
         let table = v_flex().size_full().child(self.table(cx));
         if !self.companion.news_on {
@@ -509,9 +543,12 @@ impl ScreenerView {
             .filter(|height| height.is_finite())
             .unwrap_or(NEWS_H)
             .max(NEWS_MIN_H);
+        let height = design::ui_px(cx, height);
+        let room = f32::from(window.viewport_size().height);
+        let under = self.companion.under.at(room, f32::from(height), cx);
         let view = cx.entity().downgrade();
         moon_v_resizable("screener-news-split")
-            .with_state(&self.companion.under)
+            .with_state(under)
             .on_resize(move |state, _, cx| {
                 let scale = design::ui_value(cx, 1.0);
                 let Some(height) = state.read(cx).sizes().get(1).map(|h| h.as_f32() / scale) else {
@@ -529,7 +566,7 @@ impl ScreenerView {
             )
             .child(
                 moon_resizable_panel()
-                    .size(design::ui_px(cx, height))
+                    .size(height)
                     .size_range(design::ui_px(cx, NEWS_MIN_H)..Pixels::MAX)
                     .child(news.cached(StyleRefinement::default().size_full())),
             )

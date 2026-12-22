@@ -3,7 +3,7 @@
 use moon_chart::mini_chart::Viewport;
 
 /// Pixels the pointer may wander before a press is a drag.
-const SLOP_PX: f32 = 4.0;
+pub(super) const SLOP_PX: f32 = 4.0;
 
 /// A held button, from the press to the release.
 ///

@@ -4,11 +4,12 @@ use gpui::{
     Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext,
     VisualTestContext, Window, div, px, size,
 };
+use moon_core::config::RulerDrag;
 use moon_core::config::auto_figures::TfId;
 
 use super::super::tests::{cell_on, near_levels, shown};
 use super::super::{CellPlace, LevelCell, Shown};
-use super::distance_text;
+use super::{distance_text, ruler_tip};
 use crate::test_locale;
 
 /// The distance is a size: which side the level is on is on the chart.
@@ -22,6 +23,17 @@ fn the_distance_is_printed_without_a_sign() {
     );
     assert_eq!(distance_text((0.0, None)), printed("0.00%", None));
     assert_eq!(distance_text((f64::NAN, None)), None);
+}
+
+/// The tip names the gesture the hotkey settings leave, and none where it is switched off.
+///
+/// Breakage: Shift written into the text, for a trader who has the ruler on Alt or has none.
+#[test]
+fn the_ruler_names_the_gesture_that_is_set() {
+    let _locale = test_locale::force("en");
+    assert!(ruler_tip(false, RulerDrag::Alt).contains("Alt + left drag"));
+    let without = ruler_tip(false, RulerDrag::None);
+    assert!(!without.contains("Shift") && !without.contains("%{") && !without.contains("Off"));
 }
 
 /// A cell at a width of its own.
@@ -71,7 +83,9 @@ fn on_the_line(
         bell.right() <= px(width),
         "the bell left the cell: {bell:?}"
     );
-    let line = |b: &Bounds<Pixels>| b.top() < bell.bottom() && b.right() <= bell.left();
+    let ruler = cx.debug_bounds("level-cell-ruler").expect("the ruler");
+    assert!(ruler.right() <= bell.left(), "{ruler:?} {bell:?}");
+    let line = |b: &Bounds<Pixels>| b.top() < bell.bottom() && b.right() <= ruler.left();
     [
         "level-cell-coin",
         "level-cell-tf",
