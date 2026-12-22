@@ -547,3 +547,18 @@ fn turnover_columns_print_moonbots_report_ladder() {
     assert_eq!(text("quantity", Value::Real(0.001)), "0.001");
     assert_eq!(text("spentbtc", Value::Real(188_790_000.0)), "188790000.00");
 }
+
+/// Unknown ordinals cannot label a fallback as USDT, but a visible native amount still
+/// supports its percentage. Hiding that amount must hide the otherwise orphaned percentage.
+#[test]
+fn dock_report_unknown_quote_never_masquerades_as_usdt() {
+    let columns = ["profitbtc", "valuation_profit_usdt", "profitpct"].map(str::to_string);
+    let row = [Value::Real(12.34), Value::Null, Value::Real(4.5)];
+    let profits = super::ProfitColumns::new(&columns);
+    let p = MoonPalette::default();
+    let visible = profits.read(&row, None, Some(&[0, 1, 2]));
+    assert_eq!(visible.display("valuation_profit_usdt", p).unwrap().0, "—");
+    assert_eq!(visible.display("profitpct", p), None);
+    let hidden = profits.read(&row, None, Some(&[1, 2]));
+    assert_eq!(hidden.display("profitpct", p).unwrap().0, "—");
+}

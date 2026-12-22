@@ -24,31 +24,6 @@ impl Render for Probe {
     }
 }
 
-/// Use full-width element cells like the production Core and Coin cells. A text cell’s content
-/// box would only measure its glyphs.
-/// Lay out the default columns at the Auto dock's 2,131 px content width with one synthetic row.
-/// Tests inspect the actual cell content boxes after MoonUI distributes spare space and padding.
-pub(crate) fn dock_table(columns: Vec<moon_ui::MoonDataTableColumn>, cx: &gpui::App) -> AnyElement {
-    use gpui::InteractiveElement as _;
-    let count = columns.len();
-    gpui::div()
-        .debug_selector(|| "dock-table".into())
-        .w_full()
-        .h(px(150.0))
-        .child(
-            moon_ui::MoonDataTable::new("dock-table-probe", 1, move |_, _, _| {
-                moon_ui::MoonDataRow::new(
-                    (0..count)
-                        .map(|_| moon_ui::MoonDataCell::element(gpui::div().size_full()))
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .columns(columns)
-            .style(crate::design::table_style(moon_ui::MoonPalette::active(cx))),
-        )
-        .into_any_element()
-}
-
 /// One laid-out frame: where each instrumented element landed, plus the app to measure with.
 pub(crate) struct Frame<'a> {
     visual: &'a mut VisualTestContext,

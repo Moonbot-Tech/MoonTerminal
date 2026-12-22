@@ -339,6 +339,7 @@ fn dock_status_counts_current_attention_once_per_core() {
             rows[1].status = ConnStatus::Disconnected;
         }
     }
+    assert!(!include_str!("../scope.rs").contains("mark_core_kinds_seen"));
     let panel = include_str!("../panel.rs");
     assert!(
         panel.contains("self.attention") && panel.contains("counters_visible(self.panel_name())")

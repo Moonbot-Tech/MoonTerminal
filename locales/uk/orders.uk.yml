@@ -40,6 +40,7 @@ orders.only_current: "Лише ордери поточного ринку"
 # labels are the order-kind filter's own words (`orders.kind.real` / `.emu`) so the footer and the
 # dropdown above it name the same two things identically.
 orders.footer_total: "Разом: %{total} · реальні: %{real} · емуляторні: %{emu}"
+orders.footer_shown: "показано %{shown} із %{total}"
 # The footer counts the open orders left by all current filters.
 #
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the

@@ -1,13 +1,11 @@
-//! Core Status scope resolution and problem read tracking.
+//! Core Status scope resolution.
 
-use super::{CoreStatusView, problems};
+use super::CoreStatusView;
 use crate::Backend;
 use crate::workspace::scope_marker::ScopeMarker;
 use crate::workspace::{EffectiveCoreScope, RetainedCoreScope};
-use gpui::*;
 use moon_core::session::CoreId;
 use moon_core::session::core_order::{CoreOrder, OrderedCores};
-use moon_ui::Panel;
 
 impl CoreStatusView {
     /// Return this panel group's cores in canonical order.
@@ -45,70 +43,6 @@ impl CoreStatusView {
             RetainedCoreScope::Explicit(&retained)
         };
         b.effective_workspace_scope(&self.group, retained)
-    }
-
-    /// Record the findings on screen as looked at.
-    ///
-    /// Driven by the ROWS being drawn rather than by the store, so the list cap cannot consume a
-    /// finding the surface never showed. Called from the Problems arm under a window-active guard —
-    /// the News panel's rule, and for its reason: drawing the list IS reading it, while "the tab was
-    /// in front while you worked in another app" is not.
-    ///
-    /// Opening Problems marks the capped list, including virtualized rows below the fold.
-    /// The dock counter describes current health and is independent of this persisted history.
-    ///
-    /// Args:
-    ///     rows: The findings being rendered, already scoped and capped.
-    ///     sig: [`problems::mark_signature`] of `rows`, computed once when they were built.
-    ///     cx: View context used to mutate the backend and repaint.
-    ///
-    /// Returns:
-    ///     Nothing; a no-op when every core's set already matches what is shown.
-    pub(super) fn mark_problems_seen(
-        &mut self,
-        rows: &[problems::ProblemRow],
-        sig: u64,
-        cx: &mut Context<Self>,
-    ) {
-        // Skips only a REPEAT of the same rows. See `problems_mark_sig` for why a "nothing unseen"
-        // test cannot stand in for this.
-        if sig == self.problems_mark_sig {
-            return;
-        }
-        self.problems_mark_sig = sig;
-        let panel = self.panel_name();
-        let group = self.group.clone();
-        let marks: Vec<(CoreId, Vec<u8>)> = {
-            let b = self.backend.read(cx);
-            self.effective_scope(b)
-                .ids()
-                .iter()
-                .copied()
-                // A core that has NOT answered is skipped entirely rather than marked empty. The
-                // store clears `problems` on a replacement connection, so a core caught mid-
-                // reconnect shows nothing — and since marking REPLACES the set, marking it here
-                // would forget what was already read.
-                .filter(|core| {
-                    b.session
-                        .store()
-                        .core(*core)
-                        .is_some_and(|data| data.problems.supported)
-                })
-                .map(|core| (core, problems::drawn_kinds(rows, core)))
-                .collect()
-        };
-        self.backend.update(cx, |b, bcx| {
-            let mut changed = false;
-            for (core, kinds) in marks {
-                changed |= b
-                    .tab_badges
-                    .mark_core_kinds_seen(panel, &group, core, &kinds);
-            }
-            if changed {
-                b.tab_badges_dirty = true;
-                bcx.notify();
-            }
-        });
     }
 
     /// Build this panel's scope marker for the health strip and empty-state text.

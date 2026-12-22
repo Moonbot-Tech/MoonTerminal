@@ -36,6 +36,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::detects::tests::dock_detects_empty_is_one_short_line",
     "panels::orders::table::tests::dock_orders_core_fits_a_full_name",
     "panels::orders::tests::dock_orders_origin_shows_both_sources",
+    "panels::orders::tests::dock_orders_shows_viewport_and_filtered_total",
     "panels::report::totals::tests::dock_report_open_quotes_have_one_sign_each",
     "panels::report::widths::tests::dock_report_unvalued_profit_keeps_its_quote_and_pairs_missing_values",
     "chrome::terminal_chrome::tests::preview_balance_keeps_the_total_and_status",

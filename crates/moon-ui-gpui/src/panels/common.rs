@@ -1107,7 +1107,7 @@ impl RenderGate {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::panels) mod tests;
 
 /// Builds the toolbar action that opens a fresh detached window for a panel. After a successful
 /// spawn it removes the source panel when its dock handle is available and records a unique

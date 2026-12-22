@@ -364,6 +364,8 @@ pub struct OrdersPanel {
     /// Owning it here allows initialization from `docks.json` and persistence after header drag
     /// reordering instead of leaving it in anonymous window `use_keyed_state` storage.
     table_state: Entity<MoonDataTableState>,
+    /// Actual row viewport, excluding the table header and any horizontal scroll gutter.
+    row_scroll: moon_ui::MoonVirtualListScrollHandle,
     /// Last persisted column-order list, preventing selection or resize notifications from dumping
     /// the dock unless that list actually changed.
     col_order_cache: Vec<SharedString>,
@@ -572,6 +574,7 @@ impl OrdersPanel {
             cached_sort_signature: None,
             order_revisions: HashMap::new(),
             table_state,
+            row_scroll: moon_ui::MoonVirtualListScrollHandle::new(),
             widths_id,
             col_order_cache: initial_order,
             main_open: Rc::new(HashSet::new()),

@@ -40,6 +40,7 @@ orders.only_current: "仅当前市场的订单"
 # labels are the order-kind filter's own words (`orders.kind.real` / `.emu`) so the footer and the
 # dropdown above it name the same two things identically.
 orders.footer_total: "总计：%{total} · 真实：%{real} · 模拟：%{emu}"
+orders.footer_shown: "显示 %{shown} / %{total}"
 # The footer counts the open orders left by all current filters.
 #
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the

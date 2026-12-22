@@ -192,8 +192,6 @@ pub(super) struct ProblemsModel {
     pub(super) scope: problems::ProblemsScope,
     pub(super) picked: Option<CoreId>,
     pub(super) zone: jiff::tz::TimeZone,
-    /// [`problems::mark_signature`] of `rows`, so the read-mark's early-out costs nothing.
-    pub(super) mark_sig: u64,
 }
 
 /// One visible core a footer bulk update could enqueue.
@@ -667,14 +665,12 @@ impl CoreStatusView {
             picked: picked.is_some(),
             targets,
         };
-        let mark_sig = problems::mark_signature(&rows);
         ProblemsModel {
             rows: Rc::new(rows),
             core_names: Rc::new(core_names),
             scope,
             picked,
             zone,
-            mark_sig,
         }
     }
 

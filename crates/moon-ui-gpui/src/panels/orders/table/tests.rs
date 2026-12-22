@@ -92,7 +92,12 @@ fn dock_orders_core_fits_a_full_name(cx: &mut gpui::TestAppContext) {
     probe::at_width(
         cx,
         2131.0,
-        |_, app| probe::dock_table(OrdCol::ALL.into_iter().map(column_def).collect(), app),
+        |_, app| {
+            crate::panels::common::tests::dock_table(
+                OrdCol::ALL.into_iter().map(column_def).collect(),
+                app,
+            )
+        },
         |frame| {
             let width = frame.bounds("moon-table-cell-0-0-content").size.width;
             let name = frame.measure(|app| {

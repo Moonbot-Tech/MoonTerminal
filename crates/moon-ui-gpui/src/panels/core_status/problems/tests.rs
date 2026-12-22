@@ -9,9 +9,8 @@ use moon_core::util::display_time::format_minute;
 use rust_i18n::t;
 
 use super::{
-    ActionGate, ORDER_KEYS, ProblemRef, ProblemRow, ProblemsScope, category_label, core_label,
-    details_text, drawn_kinds, empty_text, fleet_refusal, mark_signature, notice_text,
-    order_and_cap, restore_problems_sort, shown_sort,
+    ActionGate, ORDER_KEYS, ProblemRef, ProblemsScope, category_label, core_label, details_text,
+    empty_text, fleet_refusal, notice_text, order_and_cap, restore_problems_sort, shown_sort,
 };
 
 /// A scope with nothing truncated, which is every case but the cap's own test.
@@ -260,93 +259,6 @@ fn the_fleet_actions_state_their_own_refusals() {
     );
 }
 
-/// What counts as looked at is taken from the ROWS on screen, per core.
-///
-/// Identity, not a timestamp: the stamps come off the wire unbounded and from each core's own
-/// clock, so a single far-future value would have raised a monotonic watermark past every real
-/// finding and silenced that core permanently, with nothing in the app able to reset it.
-///
-/// Driven by the drawn rows rather than the store because the merged list is capped: marking a
-/// finding read that the cap dropped is the same lie as calling a silent core healthy.
-#[test]
-fn only_the_kinds_actually_drawn_count_as_looked_at() {
-    let row = |core: u64, kind: u8| ProblemRow {
-        core,
-        problem: CoreProblem {
-            kind,
-            kind_name: "k".to_string(),
-            category: CoreProblemCategory::Machine,
-            title: "t".to_string(),
-            message: "m".to_string(),
-            technical_details: String::new(),
-            first_seen_ms: None,
-            confirmed_ms: None,
-            confirmations: 0,
-        },
-    };
-    let rows = vec![row(1, 10), row(1, 11), row(2, 10)];
-
-    assert_eq!(
-        drawn_kinds(&rows, 1),
-        vec![10, 11],
-        "this core's kinds only"
-    );
-    assert_eq!(drawn_kinds(&rows, 2), vec![10]);
-    assert_eq!(
-        drawn_kinds(&rows, 3),
-        Vec::<u8>::new(),
-        "a core with nothing drawn contributes nothing to mark"
-    );
-
-    // An undated finding is no longer a special case at all — there is no clock in the rule.
-    assert_eq!(drawn_kinds(&rows, 1).len(), 2);
-}
-
-/// The read-mark's early-out must move whenever the drawn set moves.
-///
-/// Regression target: the early-out started as "nothing unseen", which skipped the PRUNE as well as
-/// the count — so a finding that went away and came back stayed silent forever, the one property
-/// the identity set exists to provide. A signature over the drawn pairs cannot make that mistake:
-/// a row leaving changes it just as much as a row arriving.
-#[test]
-fn the_mark_signature_moves_whenever_the_drawn_set_does() {
-    let row = |core: u64, kind: u8| ProblemRow {
-        core,
-        problem: CoreProblem {
-            kind,
-            kind_name: "k".to_string(),
-            category: CoreProblemCategory::Machine,
-            title: "t".to_string(),
-            message: "m".to_string(),
-            technical_details: String::new(),
-            first_seen_ms: None,
-            confirmed_ms: None,
-            confirmations: 0,
-        },
-    };
-    let base = vec![row(1, 10), row(2, 11)];
-    let same = vec![row(1, 10), row(2, 11)];
-    assert_eq!(
-        mark_signature(&base),
-        mark_signature(&same),
-        "an unchanged screen must not re-mark every frame"
-    );
-
-    // A row LEAVING is the case the old early-out missed entirely.
-    assert_ne!(mark_signature(&base), mark_signature(&[row(1, 10)]));
-    // A row arriving.
-    assert_ne!(
-        mark_signature(&base),
-        mark_signature(&[row(1, 10), row(2, 11), row(2, 12)])
-    );
-    // The same kind on a different core is a different fact.
-    assert_ne!(
-        mark_signature(&base),
-        mark_signature(&[row(1, 10), row(3, 11)])
-    );
-    assert_ne!(mark_signature(&base), mark_signature(&[]));
-}
-
 /// One synthetic finding. `kind` is the identity the assertions read back.
 fn problem(
     kind: u8,
@@ -573,7 +485,7 @@ fn rows_in_the_same_printed_minute_keep_timestamp_order() {
 /// The 500-row cut keeps the rows the sort put first, not the head of the scope walk.
 ///
 /// Mutation: truncate before sorting. The newest finding, appended by a core that sorts late,
-/// would fall off the bottom, and the unseen badge would count the old row that remained.
+/// would fall off the bottom, leaving an older row in its place.
 #[test]
 fn the_row_cap_is_applied_after_the_sort() {
     let limit = super::PROBLEM_LIST_LIMIT;
@@ -608,12 +520,12 @@ fn the_row_cap_is_applied_after_the_sort() {
     );
     assert!(
         pairs.iter().all(|pair| pair.1 != 1),
-        "the oldest row is the one the cap drops, so the badge must not count it"
+        "the cap must drop the oldest row"
     );
-    let kept_unseen = pairs.iter().filter(|pair| pair.1 == 9).count();
+    let kept_newest = pairs.iter().filter(|pair| pair.1 == 9).count();
     assert_eq!(
-        kept_unseen, 1,
-        "the badge's row set is this capped list: the new finding is on it, the old one is not"
+        kept_newest, 1,
+        "the newest finding must appear exactly once after the cut"
     );
 }
 

@@ -180,9 +180,6 @@ pub struct CoreStatusView {
     warn_cfg_open: bool,
     /// Distinct scoped cores needing attention, cached for the dock's per-frame suffix.
     attention: usize,
-    /// Persist read history only when the drawn findings change. This is independent of uptime
-    /// and of the current health count on the tab.
-    problems_mark_sig: u64,
     /// Last measured width of the Flat table, in pixels. `0` until the first frame measures it.
     ///
     /// `0` means "not measured yet". The column drop treats that as level 0, so the first frame
@@ -462,7 +459,6 @@ impl CoreStatusView {
             updates_table_state,
             warn_cfg_open: false,
             attention: 0,
-            problems_mark_sig: 0,
             flat_measured_w: 0.0,
             flat_fill: None,
             servers_measured_w: 0.0,

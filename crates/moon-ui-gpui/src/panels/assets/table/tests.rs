@@ -88,7 +88,7 @@ fn dock_assets_coin_holds_icon_sale_and_order_count(cx: &mut gpui::TestAppContex
     probe::at_width(
         cx,
         2131.0,
-        |_, app| probe::dock_table(assets_columns(&AssetCol::ALL), app),
+        |_, app| crate::panels::common::tests::dock_table(assets_columns(&AssetCol::ALL), app),
         |frame| {
             let width = frame.bounds("moon-table-cell-0-1-content").size.width;
             let need = frame.measure(|app| {

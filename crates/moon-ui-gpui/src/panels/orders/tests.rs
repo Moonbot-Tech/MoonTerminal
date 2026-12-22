@@ -269,6 +269,60 @@ fn measure<T>(name: &str, iterations: u32, mut work: impl FnMut() -> T) {
     );
 }
 
+/// Four rows fit in this Auto dock. The denominator follows the active filter, and a
+/// single-kind tooltip must not say there are no orders of the other kind.
+#[gpui::test]
+fn dock_orders_shows_viewport_and_filtered_total(cx: &mut gpui::TestAppContext) {
+    use super::{
+        OrderKind,
+        render::{footer_counts, shown_orders},
+    };
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px};
+    use moon_ui::{MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn};
+    let scroll = moon_ui::MoonVirtualListScrollHandle::new();
+    let list = scroll.clone();
+    crate::controls::trigger_fit::probe::at_width(
+        cx,
+        2131.0,
+        move |_, app| {
+            let height = crate::design::table_head_h(app) + 4.0 * crate::design::table_row_h(app);
+            gpui::div()
+                .w_full()
+                .h(px(height))
+                .child(
+                    MoonDataTable::new("order-count-probe", 684, |_, _, _| {
+                        MoonDataRow::new(vec![MoonDataCell::text("XALPHA")])
+                    })
+                    .columns(vec![MoonDataTableColumn::new("coin", "X", 120.0)])
+                    .track_scroll(&list)
+                    .style(crate::design::table_style(
+                        moon_ui::MoonPalette::active(app),
+                    )),
+                )
+                .into_any_element()
+        },
+        |frame| {
+            let row_h = frame.measure(crate::design::table_row_h);
+            let shown = shown_orders(&scroll, row_h, 684);
+            assert_eq!(shown, Some(4), "{}", frame.at);
+            assert_eq!(shown_orders(&scroll, row_h, 2), Some(2));
+            if frame.at.starts_with("ru ") {
+                let (head, tip) = footer_counts(OrderKind::Real, 684, 0, shown);
+                assert_eq!(head, "показано 4 из 684");
+                assert_eq!(tip, "Реальные: 684");
+                assert_eq!(
+                    footer_counts(OrderKind::All, 684, 89, shown).0,
+                    "показано 4 из 773"
+                );
+                assert_eq!(
+                    footer_counts(OrderKind::Emu, 0, 2, Some(2)).0,
+                    "Эмуляторные: 2"
+                );
+            }
+        },
+    );
+}
+
 /// Borrow an owned key as the observer's inputs, field for field.
 fn inputs_of(key: &OrdersCacheKey) -> OrdersInputs<'_> {
     OrdersInputs {

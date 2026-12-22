@@ -318,7 +318,7 @@ pub(super) fn report_data_row(
         let quote = row_quote(cols, r);
         let ctx = RowCellCtx {
             quote,
-            profit: ProfitColumns::new(cols).read(r, quote),
+            profit: ProfitColumns::new(cols).read(r, quote, Some(vis)),
             p,
             axis,
             core_uid,
@@ -917,8 +917,15 @@ impl ProfitColumns {
         }
     }
 
-    /// Keep a valid conversion, otherwise use only money whose native unit is known.
-    pub(super) fn read(&self, row: &[Value], quote: Option<QuoteCurrency>) -> RowProfit {
+    /// A native amount with an unknown unit can support a percentage in its own column,
+    /// but must never appear under USDT. Width measurement passes no visibility mask so it
+    /// reserves room for the percentage even if the native column becomes visible later.
+    pub(super) fn read(
+        &self,
+        row: &[Value],
+        quote: Option<QuoteCurrency>,
+        visible: Option<&[usize]>,
+    ) -> RowProfit {
         let amount = |index: Option<usize>| {
             index
                 .and_then(|i| row.get(i))
@@ -927,8 +934,14 @@ impl ProfitColumns {
         };
         if amount(self.converted).is_some() {
             RowProfit::Converted
-        } else if let Some((value, currency)) = amount(self.native).zip(quote) {
-            RowProfit::Native(value, currency)
+        } else if let (Some(index), Some(value)) = (self.native, amount(self.native)) {
+            match quote {
+                Some(currency) => RowProfit::Native(value, currency),
+                None if visible.is_none_or(|columns| columns.contains(&index)) => {
+                    RowProfit::Separate
+                }
+                None => RowProfit::Missing,
+            }
         } else {
             RowProfit::Missing
         }
@@ -939,6 +952,7 @@ impl ProfitColumns {
 pub(super) enum RowProfit {
     Converted,
     Native(f64, QuoteCurrency),
+    Separate,
     Missing,
 }
 
@@ -953,7 +967,8 @@ impl RowProfit {
                     profit_color(*value, p),
                 ))
             }
-            (Self::Missing, db::VALUATION_PROFIT_COLUMN | "profitpct" | db::PROFIT_ABS_COLUMN) => {
+            (Self::Separate, db::VALUATION_PROFIT_COLUMN)
+            | (Self::Missing, db::VALUATION_PROFIT_COLUMN | "profitpct" | db::PROFIT_ABS_COLUMN) => {
                 Some(("—".to_string(), Some(p.text_soft)))
             }
             _ => None,

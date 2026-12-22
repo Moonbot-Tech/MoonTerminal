@@ -1,7 +1,35 @@
-//! Regression coverage for panel clock pacing and hidden-tab catch-up.
+//! Shared panel layout probes and regression coverage for repaint pacing.
 
 use super::{GateStep, RenderGate};
 use std::time::{Duration, Instant};
+
+/// Lay out the default dock columns with a synthetic row at the requested width.
+///
+/// Use full-width element cells like the production Core and Coin cells. The content box
+/// of a text cell would only measure its glyphs.
+pub(in crate::panels) fn dock_table(
+    columns: Vec<moon_ui::MoonDataTableColumn>,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px};
+    let count = columns.len();
+    gpui::div()
+        .debug_selector(|| "dock-table".into())
+        .w_full()
+        .h(px(150.0))
+        .child(
+            moon_ui::MoonDataTable::new("dock-table-probe", 1, move |_, _, _| {
+                moon_ui::MoonDataRow::new(
+                    (0..count)
+                        .map(|_| moon_ui::MoonDataCell::element(gpui::div().size_full()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .columns(columns)
+            .style(crate::design::table_style(moon_ui::MoonPalette::active(cx))),
+        )
+        .into_any_element()
+}
 
 /// Admit a subsequent sample without sleeping or weakening the production floor.
 fn elapse_floor(gate: &mut RenderGate) {

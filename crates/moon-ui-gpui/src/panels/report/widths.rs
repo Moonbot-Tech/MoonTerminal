@@ -436,7 +436,7 @@ fn natural_widths(
                     .and_then(|index| row.get(index))
                     .and_then(moon_core::db::QuoteCurrency::from_report_value);
                 let text = profits
-                    .read(row, quote)
+                    .read(row, quote, None)
                     .display(column, p)
                     .unwrap_or_else(|| {
                         columns::cell(
