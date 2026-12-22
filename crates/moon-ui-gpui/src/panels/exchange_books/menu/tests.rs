@@ -3,6 +3,99 @@
 use super::{Availability, Chooser, Menu, Stop, VenueRow};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
+/// Repeating Enter after moving to the top reverses direction, never visibility.
+#[test]
+fn keyboard_arrows_and_grips_follow_their_venue() {
+    use super::super::venues::{Edit, edit};
+    use gpui::{Modifiers, MouseButton};
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let _locale = crate::test_locale::force("en");
+        let mut cx = TestAppContext::single();
+        cx.update(moon_ui::init);
+        let rows = [3, 8].map(|code| {
+            let venue =
+                moon_core::venue::CoreVenue::from_id(moon_core::feed::ExchangeId::new(code));
+            VenueRow {
+                key: super::super::adapter::venue_key(&venue),
+                venue,
+                names: vec!["CORE_A".into()],
+                availability: Availability::Unlisted,
+            }
+        });
+        let [a, b] = rows.clone().map(|r| r.key);
+        let win = cx.open_window(size(px(420.), px(420.)), |_, cx| {
+            let mut menu = Menu::new(cx);
+            menu.list = Chooser::project(&rows, None);
+            cx.subscribe_self(move |menu: &mut Menu, action: &Edit, cx| {
+                edit(&mut menu.list.prefs, action.clone(), &rows);
+                menu.list = Chooser::project(&rows, Some(&menu.list.prefs));
+                menu.reveal();
+                cx.notify();
+            })
+            .detach();
+            menu
+        });
+        let visual = &mut VisualTestContext::from_window(win.into(), &cx);
+        win.update(&mut cx, |menu, window, cx| menu.open(true, window, cx))
+            .expect("menu");
+        visual.simulate_frame();
+        visual.simulate_frame();
+        visual.simulate_keystrokes("tab tab tab tab tab enter");
+        visual.simulate_frame();
+        win.update(&mut cx, |menu, _, _| {
+            assert_eq!(menu.list.rows[0].key, b);
+            assert_eq!(menu.active, Stop::Move(b.clone(), 1));
+        })
+        .expect("up");
+        visual.simulate_keystrokes("enter shift-tab alt-up");
+        visual.simulate_frame();
+        win.update(&mut cx, |menu, _, _| {
+            assert_eq!(menu.active, Stop::Grip(b.clone()));
+            assert_eq!(menu.list.rows[0].key, b);
+            assert!(menu.list.prefs.off.is_empty());
+        })
+        .expect("grip");
+        visual.simulate_keystrokes("alt-down");
+        visual.simulate_frame();
+        let grip = visual.debug_bounds("book-grip-0").expect("first grip");
+        let row = visual.debug_bounds("book-venue-1").expect("second venue");
+        let drop = gpui::point(row.center().x, row.bottom() - px(3.));
+        visual.simulate_mouse_down(grip.center(), MouseButton::Left, Modifiers::none());
+        visual.simulate_mouse_move(drop, MouseButton::Left, Modifiers::none());
+        visual.simulate_frame();
+        win.update(&mut cx, |menu, _, cx| {
+            let ghost = menu
+                .dragging
+                .as_ref()
+                .and_then(gpui::WeakEntity::upgrade)
+                .expect("dragging");
+            let ghost = ghost.read(cx);
+            assert_eq!(ghost.key, a);
+            assert_eq!(ghost.availability, Availability::Unlisted);
+            assert_eq!(
+                super::insertion(ghost, cx.entity_id(), &a, &menu.scroll, 0, drop.y),
+                None
+            );
+            for (y, after) in [(row.top() + px(2.), false), (drop.y, true)] {
+                assert_eq!(
+                    super::insertion(ghost, cx.entity_id(), &b, &menu.scroll, 1, y),
+                    Some(after)
+                );
+            }
+        })
+        .expect("preview");
+        visual.simulate_mouse_up(drop, MouseButton::Left, Modifiers::none());
+        visual.simulate_frame();
+        win.update(&mut cx, |menu, _, _| {
+            assert_eq!(menu.list.rows[1].key, a);
+            assert!(menu.list.prefs.off.is_empty());
+        })
+        .expect("dropped");
+        visual.update(|window, _| window.remove_window());
+        cx.quit();
+    });
+}
+
 /// Use a real popover so a focus handoff to the shell or a missing keyboard handler fails.
 #[test]
 fn gear_enter_traps_tab_and_escape_returns_focus() {
@@ -25,6 +118,8 @@ fn gear_enter_traps_tab_and_escape_returns_focus() {
         let visual = &mut VisualTestContext::from_window(win.into(), &cx);
         let (gear, focus) = win
             .update(&mut cx, |menu, window, cx| {
+                let (_, hint, tip) = super::captions(&menu.list.rows[0]);
+                assert!(tip.contains("CORE_A") && tip.contains(&hint) && !hint.contains("CORE_A"));
                 menu.gear.focus(window, cx);
                 (menu.gear.clone(), menu.focus.clone())
             })

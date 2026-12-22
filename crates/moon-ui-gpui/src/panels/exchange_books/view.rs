@@ -797,8 +797,16 @@ pub(super) fn books(
             .when_some(detail, |column, hint| {
                 column.child(
                     div()
+                        .id("exchange-books-help")
                         .max_w_full()
                         .debug_selector(|| "books-state-hint".into())
+                        .when_some(
+                            match &model.state {
+                                PanelState::NoneFit { excluded } => Some(exclusions(excluded)),
+                                _ => None,
+                            },
+                            |hint, reasons| hint.tooltip(text_tooltip(reasons)),
+                        )
                         .child(hint.to_string()),
                 )
             })

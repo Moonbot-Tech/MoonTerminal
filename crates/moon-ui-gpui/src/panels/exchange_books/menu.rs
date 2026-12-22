@@ -3,8 +3,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement,
-    h_flex, v_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonSegment, MoonCheckbox, MoonPalette, MoonPopover,
+    MoonPopoverPlacement, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -15,9 +15,10 @@ use crate::panels::common::{
     popup_close_button, popup_gear_trigger_dense, popup_title, text_tooltip,
 };
 
-/// The grip is pointer-only. The adjacent buttons offer the same moves to the keyboard.
+/// A single focus handle follows these stops across edits and scrolls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stop {
+    Grip(VenueKey),
     Tick(VenueKey),
     Move(VenueKey, isize),
     Reset,
@@ -34,6 +35,7 @@ pub(super) struct Menu {
     focus: FocusHandle,
     scroll: ScrollHandle,
     active: Stop,
+    dragging: Option<WeakEntity<Drag>>,
     keyboard: bool,
     keys: Option<Subscription>,
 }
@@ -50,7 +52,28 @@ struct Drag {
     key: VenueKey,
     label: String,
     detail: String,
+    availability: Availability,
     checked: bool,
+}
+
+/// Hover and drop share the same scrolled midpoint and reject the same invalid targets.
+fn insertion(
+    drag: &Drag,
+    owner: EntityId,
+    target: &VenueKey,
+    scroll: &ScrollHandle,
+    index: usize,
+    y: Pixels,
+) -> Option<bool> {
+    if drag.owner != owner || &drag.key == target {
+        return None;
+    }
+    let bounds = scroll.bounds_for_item(index)?;
+    Some(after_midpoint(
+        f32::from(bounds.top() + scroll.offset().y),
+        f32::from(bounds.size.height),
+        f32::from(y),
+    ))
 }
 
 impl Render for Drag {
@@ -66,7 +89,7 @@ impl Render for Drag {
             .child(labels(
                 &self.label,
                 &self.detail,
-                Availability::Available,
+                self.availability,
                 200.,
                 cx,
             ))
@@ -115,8 +138,8 @@ fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -
         )
 }
 
-/// Resolve reasons at paint time, including disconnected cores in the original slot.
-fn captions(row: &VenueRow) -> (String, String) {
+/// The compact hint leaves room for the reason. Its tooltip also identifies excluded cores.
+fn captions(row: &VenueRow) -> (String, String, String) {
     let label = moon_core::venue::caption::venue_label(&row.venue, &view::market_kind);
     let names = row
         .names
@@ -125,7 +148,7 @@ fn captions(row: &VenueRow) -> (String, String) {
         .collect::<Vec<_>>()
         .join(", ");
     let hint = match row.availability {
-        Availability::Available | Availability::Unknown => names,
+        Availability::Available | Availability::Unknown => names.clone(),
         Availability::Offline => format!("{names} · {}", t!("exchange_books.offline")),
         Availability::Chart => t!("books.venues.chart").to_string(),
         Availability::Gone => t!("books.venues.gone").to_string(),
@@ -133,7 +156,12 @@ fn captions(row: &VenueRow) -> (String, String) {
         Availability::Unlisted => t!("exchange_books.unlisted").to_string(),
         Availability::Excluded(reason) => view::reason_text(reason).to_string(),
     };
-    (label, hint)
+    let tip = if row.available() || row.availability == Availability::Unknown || names.is_empty() {
+        format!("{label}\n{hint}")
+    } else {
+        format!("{label}\n{names} — {hint}")
+    };
+    (label, hint, tip)
 }
 
 impl Menu {
@@ -148,6 +176,7 @@ impl Menu {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             active: Stop::Reset,
+            dragging: None,
             keyboard: false,
             keys: None,
         }
@@ -158,6 +187,7 @@ impl Menu {
         let mut stops = vec![];
         for (i, row) in self.list.rows.iter().enumerate() {
             stops.push(Stop::Tick(row.key.clone()));
+            stops.push(Stop::Grip(row.key.clone()));
             if i > 0 {
                 stops.push(Stop::Move(row.key.clone(), -1));
             }
@@ -228,7 +258,17 @@ impl Menu {
                 self.reveal();
                 cx.notify();
             }
+            "up" | "down" if key.modifiers.alt => {
+                let Stop::Grip(venue) = &self.active else {
+                    return;
+                };
+                cx.emit(Edit::Step(
+                    venue.clone(),
+                    if key.key == "up" { -1 } else { 1 },
+                ));
+            }
             "space" | "enter" => match self.active.clone() {
+                Stop::Grip(_) => {}
                 Stop::Tick(key) => cx.emit(Edit::Toggle(key)),
                 Stop::Move(key, d) => cx.emit(Edit::Step(key, d)),
                 Stop::Reset => cx.emit(Edit::Reset),
@@ -240,14 +280,17 @@ impl Menu {
         window.prevent_default();
     }
 
-    /// Follow the moved row, falling back to its tick when its arrow is now disabled.
+    /// Keep a move action focused at a boundary so repeated Enter never toggles the tick.
     pub fn reveal(&mut self) {
-        if let Stop::Tick(key) | Stop::Move(key, _) = &self.active
+        if let Stop::Tick(key) | Stop::Grip(key) | Stop::Move(key, _) = &self.active
             && let Some(i) = self.list.rows.iter().position(|r| r.key == *key)
         {
             self.scroll.scroll_to_item(i);
-            if !self.stops().contains(&self.active) {
-                self.active = Stop::Tick(key.clone());
+            if let Stop::Move(_, d) = self.active
+                && i.checked_add_signed(d)
+                    .is_none_or(|j| j >= self.list.rows.len())
+            {
+                self.active = Stop::Move(key.clone(), -d);
             }
         }
     }
@@ -274,9 +317,17 @@ impl Menu {
         let id = cx.entity_id();
         let key = row.key.clone();
         let checked = !self.list.prefs.off.contains(&key);
-        let (label, detail) = captions(row);
+        let (label, detail, tip) = captions(row);
+        let menu = cx.weak_entity();
+        let dragging = cx.has_active_drag()
+            && self
+                .dragging
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some_and(|drag| drag.read(cx).key == key);
         let grip = div()
             .id(("book-grip", index))
+            .debug_selector(move || format!("book-grip-{index}"))
             .cursor_grab()
             .text_color(rgb(p.text_muted))
             .tooltip(text_tooltip(t!("books.venues.drag").to_string()))
@@ -287,9 +338,22 @@ impl Menu {
                     key: key.clone(),
                     label: label.clone(),
                     detail: detail.clone(),
+                    availability: row.availability,
                     checked,
                 },
-                |drag, _, _, app| app.new(|_| drag.clone()),
+                move |drag, _, _, app| {
+                    let preview = app.new(|_| drag.clone());
+                    let _ = menu.update(app, |this, cx| {
+                        this.dragging = Some(preview.downgrade());
+                        cx.observe_release(&preview, |this, _, cx| {
+                            this.dragging = None;
+                            cx.notify();
+                        })
+                        .detach();
+                        cx.notify();
+                    });
+                    preview
+                },
             );
         let tick = MoonCheckbox::new(format!("book-check-{index}"))
             .checked(checked)
@@ -302,6 +366,8 @@ impl Menu {
                 }
             }));
         let target = key.clone();
+        let hover = key.clone();
+        let scroll = self.scroll.clone();
         let mut line = h_flex()
             .id(("book-venue", index))
             .debug_selector(move || format!("book-venue-{index}"))
@@ -312,25 +378,31 @@ impl Menu {
             .items_center()
             .gap(px(4.))
             .hover(move |s| s.bg(rgb(p.head_row)))
-            .drag_over::<Drag>(move |s, _, _, _| s.bg(rgb(p.panel_high)))
-            .on_drop(cx.listener(move |this, drag: &Drag, window, cx| {
-                if drag.owner != id || drag.key == target {
-                    return;
+            .when(dragging, |line| line.opacity(0.4))
+            .drag_over::<Drag>(move |s, drag, window, _| {
+                match insertion(drag, id, &hover, &scroll, index, window.mouse_position().y) {
+                    Some(true) => s.border_b(px(2.)).border_color(rgb(p.accent)),
+                    Some(false) => s.border_t(px(2.)).border_color(rgb(p.accent)),
+                    None => s,
                 }
-                let Some(bounds) = this.scroll.bounds_for_item(index) else {
+            })
+            .on_drop(cx.listener(move |this, drag: &Drag, window, cx| {
+                let Some(after) = insertion(
+                    drag,
+                    id,
+                    &target,
+                    &this.scroll,
+                    index,
+                    window.mouse_position().y,
+                ) else {
                     return;
                 };
-                let after = after_midpoint(
-                    f32::from(bounds.top() + this.scroll.offset().y),
-                    f32::from(bounds.size.height),
-                    f32::from(window.mouse_position().y),
-                );
                 this.active = Stop::Tick(drag.key.clone());
                 this.keyboard = false;
                 cx.emit(Edit::Drop(drag.key.clone(), target.clone(), after));
                 cx.stop_propagation();
             }))
-            .child(grip)
+            .child(self.stop(Stop::Grip(key.clone()), grip, cx))
             .child(self.stop(Stop::Tick(key.clone()), tick, cx))
             .child(
                 h_flex()
@@ -338,7 +410,7 @@ impl Menu {
                     .flex_1()
                     .min_w_0()
                     .cursor_pointer()
-                    .tooltip(text_tooltip(format!("{label}\n{detail}")))
+                    .tooltip(text_tooltip(tip))
                     .child(labels(&label, &detail, row.availability, room, cx))
                     .on_click(cx.listener({
                         let key = key.clone();
@@ -436,7 +508,7 @@ impl Render for Menu {
             .rows
             .iter()
             .map(|row| {
-                let (label, hint) = captions(row);
+                let (label, hint, _) = captions(row);
                 measure(&label) + measure(&hint) + 148.
             })
             .fold(
@@ -470,7 +542,11 @@ impl Render for Menu {
         let reset = MoonButton::new("book-venues-reset")
             .xsmall()
             .ghost()
-            .label(t!("books.venues.reset").to_string())
+            .segment(
+                MoonButtonSegment::new(t!("books.venues.reset").to_string())
+                    .color(if p.is_light() { 0x0A6FB8 } else { p.accent_fg })
+                    .font_size(11.),
+            )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active = Stop::Reset;
                 this.keyboard = false;
