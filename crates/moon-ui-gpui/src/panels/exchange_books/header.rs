@@ -15,6 +15,9 @@ use crate::{design, panels::common::text_tooltip};
 
 const PAD: f32 = 5.;
 const GAP: f32 = 6.;
+const SWITCH_H: f32 = 20.;
+const FRAME: f32 = 2.;
+const INSET: f32 = 6.;
 
 /// Natural widths include the cell padding and the shared divider.
 fn segments(cx: &App) -> [(String, f32); 2] {
@@ -34,9 +37,13 @@ pub(super) fn switch(
 ) -> Div {
     let labels = segments(cx);
     let total = labels.iter().map(|(_, w)| w).sum::<f32>();
-    let ratio = ((width - 4.) / total).clamp(0., 1.);
+    let ratio = ((width - FRAME) / total).clamp(0., 1.);
+    let width = (total + FRAME).min(width);
+    // At the minimum split keep the full labels before falling back to ellipses.
+    let step = if ratio < 1. { -5. } else { -4. };
     let p = MoonPalette::active(cx);
     let mut control = MoonSegmentedControl::new("exchange-book-kind")
+        .bounds(moon_ui::MoonRect::new(0., 0., width, SWITCH_H))
         .density(MoonSegmentDensity::Compact)
         .selection(MoonSegmentSelection::Filled);
     for (index, ((label, w), value)) in labels
@@ -54,13 +61,16 @@ pub(super) fn switch(
         control = control
             .item(
                 MoonSegmentItem::new("", "")
-                    .width((w * ratio).floor())
+                    .width((w * ratio).round())
                     .selected(selected),
             )
             .replace_item(
                 index,
                 h_flex()
                     .id(("book-style", index))
+                    .tab_index(0)
+                    .tab_stop(true)
+                    .focus_visible(move |cell| cell.border_1().border_color(rgb(ink)))
                     .size_full()
                     .min_w_0()
                     .overflow_hidden()
@@ -69,7 +79,7 @@ pub(super) fn switch(
                     .justify_center()
                     .px(px(PAD))
                     .font_family(design::ui_font())
-                    .text_size(design::t_body_step_px(cx, -4.))
+                    .text_size(design::t_body_step_px(cx, step))
                     .text_color(rgb(ink))
                     .when(selected, |cell| {
                         cell.bg(rgb(p.accent)).font_weight(FontWeight::SEMIBOLD)
@@ -84,7 +94,9 @@ pub(super) fn switch(
     }
     h_flex()
         .flex_none()
-        .w(px((total + 4.).min(width)))
+        .relative()
+        .h(px(SWITCH_H))
+        .w(px(width))
         .min_w_0()
         .items_center()
         .debug_selector(|| "books-switch".into())
@@ -108,7 +120,7 @@ impl Header {
         let measure = |s: &str, step, weight, mono| {
             design::ui_text_width_zoomed(cx, s, design::BODY_TEXT + step, weight, mono).ceil()
         };
-        let switch = segments(cx).iter().map(|(_, w)| w).sum::<f32>() + 4.;
+        let switch = segments(cx).iter().map(|(_, w)| w).sum::<f32>() + FRAME;
         let full = t!("exchange_books.order", size = view::order_size(model.size)).to_string();
         let short = t!(
             "exchange_books.order",
@@ -120,6 +132,7 @@ impl Header {
         .to_string();
         let known = !model.pair.is_empty();
         let pair_w = measure(&model.pair, -3., 600., true);
+        let separator = measure("·", -4., 400., true) + 2. * GAP;
         let tab = measure(&t!("dock.tab.exchange_books"), -4., 600., true) + 16.;
         // The dock also provides overflow, detach and close. Its tab cluster can shrink.
         let budget = if detached {
@@ -127,22 +140,22 @@ impl Header {
         } else {
             // Reserve the fixed overflow, gear, detach and close group before allowing
             // the scrollable tab to contract. The wide group includes the zoom action.
-            width - if zoom_fits(width) { 144. } else { 116. } - tab.min(24.)
+            width - if zoom_fits(width) { 144. } else { 116. } - tab.min(14.)
         };
         let fit = |room: f32| {
             [full.as_str(), short.as_str()]
                 .into_iter()
-                .find(|s| known && measure(s, -4., 400., false) <= room)
+                .find(|s| known && measure(s, -4., 400., true) <= room)
                 .map(str::to_owned)
         };
-        let mut order = fit(budget - pair_w - switch - GAP * 2.);
+        let mut order = fit(budget - pair_w - separator - switch - GAP);
         let below = (!detached && width < 360.) || budget < switch || (known && order.is_none());
         if below {
-            order = fit(budget - pair_w - GAP);
+            order = fit(budget - pair_w - separator);
         }
         let pair = known && pair_w <= budget;
         let lower_order = if pair && below && order.is_none() {
-            fit(width - switch - GAP - 8.)
+            fit(width - switch - 8. - 2. * INSET)
         } else {
             None
         };
@@ -157,7 +170,11 @@ impl Header {
             below,
             lower_order,
             tip,
-            switch_width: switch.min(width),
+            switch_width: switch.min(if below {
+                (width - 2. * INSET).max(1.)
+            } else {
+                width
+            }),
         }
     }
 
@@ -187,6 +204,16 @@ impl Header {
                         .text_color(rgb(p.text))
                         .tooltip(text_tooltip(self.tip.clone()))
                         .child(pair.to_owned()),
+                )
+            })
+            .when(self.pair && !lower && amount.is_some(), |row| {
+                row.child(
+                    div()
+                        .debug_selector(|| "books-separator".into())
+                        .flex_none()
+                        .text_size(design::t_body_step_px(cx, -4.))
+                        .text_color(rgb(p.text_muted))
+                        .child("·"),
                 )
             })
             .when_some(amount.clone(), |row, text| {
@@ -233,7 +260,8 @@ impl Header {
             .h(px(28.))
             .items_center()
             .justify_end()
-            .gap(px(4.))
+            .gap(px(if detached { 4. } else { 8. }))
+            .when(!detached, |row| row.px(px(INSET)))
             .bg(rgb(p.head_row))
             .border_b_1()
             .border_color(rgb(p.border))
@@ -241,7 +269,7 @@ impl Header {
                 row.pl(px(8.)).child(self.facts(pair, false, cx).flex_1())
             })
             .when(!detached && self.lower_order.is_some(), |row| {
-                row.pl(px(4.)).child(self.facts(pair, true, cx).flex_1())
+                row.child(self.facts(pair, true, cx).flex_1())
             })
             .when(!detached || !self.below, |row| row.child(selector))
             .children(gear)
