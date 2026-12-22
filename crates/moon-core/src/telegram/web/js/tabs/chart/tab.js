@@ -84,6 +84,20 @@ function closeMarketTab(key) {
     paintChart();
 }
 
+/** Invalidate earlier metadata and close trading controls without dropping a viewer's tape. */
+function denyTrading() {
+    chartMarketGen += 1;
+    clearTimeout(marketRetryTimer);
+    marketRetryTimer = null;
+    setChartMarket("forbidden");
+    setChartUnavailable(false);
+    disarmTrade();
+    paintTradePanel();
+    paintMarketTabs();
+    paintChartCore();
+    paintPosition();
+}
+
 /** Read the active tab's market: futures or spot, leverage, the position, the minimum. */
 function refreshChartMarket() {
     var t = activeTab();
@@ -127,9 +141,9 @@ function refreshChartMarket() {
             setChartMarket("missing");
             setChartUnavailable(false);
         } else if (res.status === 403) {
-            setChartMarket("forbidden");
-            setChartUnavailable(false);
-            paintMarketTabs();
+            denyTrading();
+            if (revealSideMarket) placeChartRows();
+            return;
         } else {
             // Preserve a known market and its permissions through a temporary failure.
             if (chartMarket !== "forbidden" && (!chartMarket || typeof chartMarket !== "object")) {
@@ -272,18 +286,9 @@ export function paintChart() {
             },
             /** Revoke the current market before a pending read can rearm its controls. */
             onDenied: function () {
-                chartMarketGen += 1;
-                clearTimeout(marketRetryTimer);
-                marketRetryTimer = null;
-                setChartMarket("forbidden");
-                setChartUnavailable(false);
-                disarmTrade();
+                denyTrading();
                 denyChartDrawer();
-                paintTradePanel();
-                paintMarketTabs();
                 if (document.querySelector(".chart-more-grid")) closeSheet();
-                paintChartCore();
-                paintPosition();
             },
             onData: function (d) {
                 var name = displayCoreName(d.chart_core && d.chart_core.name);
@@ -338,6 +343,7 @@ export function initChartTab(settings) {
     setMarketOpener(openChartMarket);
     setOrderView({
         closeDrawer: closeChartDrawer,
+        denyTrading,
         paintBusy: paintTradeBusy,
         disarm: disarmTrade,
         paintPanel: paintTradePanel,

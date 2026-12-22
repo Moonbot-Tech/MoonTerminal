@@ -2637,6 +2637,18 @@ const ROWS_SCREENS = [
         await p.waitForSelector("#coin-view .chart-state-title");
         if (await p.isVisible("#sheet [data-lev]:enabled")) throw new Error("leverage still actionable after denial");
     }, viewports: CHART_VIEWPORTS },
+    { name: "phone-intent-denied", api: receiptApi, viewports: [...CHART_VIEWPORTS, { width: 844, height: 390 }, { width: 568, height: 320 }], run: async p => {
+        const check = await holdIntentUnderPicker(p);
+        const writes = [];
+        p.on("request", r => { if (r.url().endsWith("/api/chart/leverage")) writes.push(r.postData()); });
+        await check.fulfill({ status: 403, json: {} });
+        await settle(p);
+        const choice = p.locator('[data-lev="5"]:enabled');
+        if (await choice.isVisible()) await choice.press("Enter");
+        await settle(p);
+        if (writes.length || await p.isVisible(".lev-grid") || !await p.isVisible(".chart-screen.watch-only"))
+            throw new Error("intent denial failed to revoke B's picker, writes: " + writes);
+    } },
     { name: "phone-leverage-results", api: receiptApi, run: p => checkQueuedResults(p, false), viewports: CHART_VIEWPORTS },
     { name: "phone-detached-results", api: receiptApi, run: p => checkQueuedResults(p, true), viewports: CHART_VIEWPORTS },
     { name: "phone-two-results", api: () => {
@@ -5639,16 +5651,19 @@ function receiptApi() {
     };
 }
 
-/** Resolve A under B's leverage picker, or both writes under More after the last tab closes. */
-async function checkQueuedResults(p, detached) {
-    let release;
-    const pending = new Promise(resolve => { release = resolve; });
-    await p.route("**/api/chart/intent", async route => {
-        await pending;
-        await route.fulfill({ json: { state: "done", result: { ok: false, error: "refused", refusal: "not_ready" } } });
+/** Resolve only when the fixture can actually release the intercepted lookup. */
+function interceptIntent(p) {
+    const request = p.waitForRequest("**/api/chart/intent");
+    const held = new Promise((resolve, reject) => {
+        p.route("**/api/chart/intent", route => resolve(route), { times: 1 }).catch(reject);
     });
+    return Promise.all([request, held]).then(([, route]) => route);
+}
+
+/** Keep A's lookup pending while B's leverage picker is actionable. */
+async function holdIntentUnderPicker(p) {
+    const check = interceptIntent(p);
     await openChartTab(p);
-    const checking = p.waitForRequest("**/api/chart/intent");
     await p.click('[data-trade="join"]');
     await p.waitForSelector("[data-trade-checking]");
     await p.evaluate(async () => {
@@ -5657,7 +5672,12 @@ async function checkQueuedResults(p, detached) {
     });
     await p.click('[data-trade="leverage"]:enabled');
     await p.waitForSelector('[data-lev="5"]:enabled');
-    await checking;
+    return check;
+}
+
+/** Resolve A under B's leverage picker, or both writes under More after the last tab closes. */
+async function checkQueuedResults(p, detached) {
+    const check = await holdIntentUnderPicker(p);
     const leverage = p.waitForResponse("**/api/chart/leverage");
     if (detached) {
         await p.click('[data-lev="5"]');
@@ -5666,7 +5686,7 @@ async function checkQueuedResults(p, detached) {
         await p.click(".chart-more");
         if (await p.isVisible(".app-header") || await p.locator(".trade-toast").count()) throw new Error("expected hidden header and no chart");
     }
-    release();
+    await check.fulfill({ json: { state: "done", result: { ok: false, error: "refused", refusal: "not_ready" } } });
     if (!detached) {
         await p.waitForFunction(async () => !(await import("/v/preview/js/trade/order.js")).writeLocked(2001, "XALPHAUSDT"));
         await p.click('[data-lev="5"]');
