@@ -240,6 +240,12 @@ section[data-tab="report"], section[data-tab="trades"] {
 .side-nav .report-section:has(.day-table) { padding-inline: var(--sp-2-5); }
 .side-nav .report-section :is(th, td):not(:first-child) { padding-left: var(--sp-2-5); }
 .side-nav .report-section:not(:has(.day-table)) .report-name { min-width: calc(96 * var(--px) / var(--ui-scale)); }
+/* Size against the whole pane so tightening the gaps cannot change the split decision. */
+.side-nav .report-lists { container-type: inline-size; }
+@container (max-width: 340px) {
+    .side-nav .report-section:not(:has(.day-table)) { padding-inline: var(--sp-1-5); }
+    .side-nav .report-section:not(:has(.day-table)) :is(th, td):not(:first-child) { padding-left: var(--sp-1-5); }
+}
 @media (max-width: 390px) {
     .report-section { padding-inline: var(--sp-3); }
     .report-section :is(th, td):not(:first-child) { padding-left: var(--sp-2); }
