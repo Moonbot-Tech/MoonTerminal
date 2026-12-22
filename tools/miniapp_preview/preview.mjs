@@ -532,6 +532,30 @@ function notifyTradesOn() {
     return Object.assign({}, base, { settings });
 }
 
+/** The menu needs 180px, the handle 44px and the notification form 300px after the shell rail. */
+async function assertSettingsRoot(page) {
+    await page.waitForSelector('[data-settings-category="notifications"]');
+    await page.evaluate(() => {
+        const host = document.querySelector('section[data-tab="settings"]');
+        const split = host.clientWidth >= 180 + 44 + 300;
+        const categories = [...host.querySelectorAll("[data-settings-category]")];
+        const current = categories.filter(c => c.hasAttribute("aria-current"));
+        const cards = [...host.querySelectorAll("[data-settings-card]")];
+        const menu = host.querySelector(".settings-menu").getBoundingClientRect();
+        const detail = host.querySelector(".settings-detail")?.getBoundingClientRect();
+        if (categories.map(c => c.dataset.settingsCategory).join() !== "notifications,detects,chart"
+            || categories.some(c => !c.offsetWidth)) throw new Error("Missing Settings categories");
+        if (split) {
+            if (current.length !== 1 || current[0].dataset.settingsCategory !== "notifications"
+                || !detail || detail.left < menu.right || !detail.width
+                || cards.map(c => c.dataset.settingsCard).join() !== "trades,down" || cards.some(c => !c.offsetWidth))
+                throw new Error("Wide Settings must open Notifications beside the menu");
+        } else if (current.length || detail || cards.length) {
+            throw new Error("Narrow Settings must open the menu alone");
+        }
+    });
+}
+
 // Horizontal overflow or a label that ellipsizes. Vertical scroll is allowed.
 async function assertSettingsFit(page) {
     const clip = await page.evaluate(() => {
@@ -1496,15 +1520,28 @@ async function assertTopBar(page) {
     return bar;
 }
 
-/** A drag on the chart pans it: the live edge lets go and LIVE comes up. Real touches (the page
- * never scrolls, no tab swipe, no pull-to-refresh) are driven in tradeInteractions. */
+/** A fast flick must leave the live edge and reveal LIVE on the time axis. Real touches
+ * (no tab swipe or pull-to-refresh) are driven in tradeInteractions. */
 async function assertChartPans(page) {
-    const box = await page.locator("#coin-view .chart-wrap").boundingBox();
-    const y = box.y + box.height * 0.45;
-    await pointerAt(page, "#coin-view canvas", "pointerdown", 11, box.x + box.width * 0.5, y);
-    for (const dx of [20, 60, 120]) await pointerAt(page, "#coin-view canvas", "pointermove", 11, box.x + box.width * 0.5 + dx, y + 8);
-    await pointerAt(page, "#coin-view canvas", "pointerup", 11, box.x + box.width * 0.5 + 120, y + 8);
-    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+        const canvas = document.querySelector("#coin-view canvas");
+        const box = canvas.getBoundingClientRect();
+        const now = Date.now;
+        const start = now();
+        // The live edge measures flick speed. Browser round trips must not turn it into a slow drag.
+        try {
+            for (const [type, dx, ms] of [["down", 0, 0], ["move", 20, 8], ["move", 60, 24], ["move", 120, 40], ["up", 120, 48]]) {
+                Date.now = () => start + ms;
+                canvas.dispatchEvent(new PointerEvent("pointer" + type, {
+                    pointerId: 11, pointerType: "touch", bubbles: true, cancelable: true,
+                    clientX: box.left + box.width / 2 + dx, clientY: box.top + box.height * 0.45 + (dx ? 8 : 0),
+                }));
+            }
+        } finally {
+            Date.now = now;
+        }
+    });
+    await page.waitForSelector(".plot-live");
     const state = await page.evaluate(() => ({
         follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
         live: (() => {
@@ -3565,7 +3602,7 @@ async function shellTrade(p, t) {
         throw new Error("Denied Chart kept its last clock");
 }
 
-/** Two uncertain writes must remain readable across an order sheet, a short rail and both More sheets. */
+/** Keep two uncertain writes and the full window notice readable without covering the empty Chart picker. */
 async function shellStack(p) {
     const issues = [];
     if (await p.evaluate(() => document.body.classList.contains("side-nav"))) {
@@ -3682,7 +3719,8 @@ async function shellStack(p) {
         const box = document.querySelector(".cstack").getBoundingClientRect();
         const prompt = document.querySelector(".chart-screen.no-market .empty");
         const native = document.getElementById("fullscreen-status");
-        if (native.scrollHeight > native.clientHeight + 1) return true;
+        if (!native.clientHeight || native.scrollHeight > native.clientHeight + 1)
+            throw new Error(`Empty Chart fullscreen notice needs ${native.scrollHeight}px, has ${native.clientHeight}px`);
         const parts = [...prompt.children].filter(c => c.offsetWidth);
         return !parts.length || parts.some(c => {
             const r = c.getBoundingClientRect();
@@ -5433,17 +5471,16 @@ const SCREENS = [
             throw new Error("Medium must drop the attribute and restore the sizes");
         }
     } },
+    /** Reload must reset the category, including when the menu stays beside the detail. */
     { name: "settings-root", run: async (p) => {
         await nav(p, "settings");
-        if (await p.locator("[data-settings-category]").count() !== 3
-            || await p.locator("[data-settings-card]").count() !== 0) {
-            throw new Error("Settings must open its category list (notifications, detects, chart) without notification cards");
-        }
-        await p.click('[data-settings-category="notifications"]');
+        await assertSettingsRoot(p);
+        await p.click('[data-settings-category="detects"]');
+        await p.waitForSelector('[data-settings="detects-atc"]');
         await p.reload();
         await p.waitForSelector("#app-nav:not([hidden])");
         await nav(p, "settings");
-        if (await p.locator("[data-settings-category]").count() !== 3) throw new Error("refresh must reset category navigation");
+        await assertSettingsRoot(p);
         await assertSettingsFit(p);
     } },
     { name: "settings-many-cores", api: {
