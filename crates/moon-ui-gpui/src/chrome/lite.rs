@@ -192,8 +192,8 @@ impl LiteControl {
         match self {
             Self::Ticker => design::ticker_visible(cx, width),
             Self::Clock => design::header_clock_visible(cx, width),
-            Self::Quiet | Self::MarketBadge => width >= design::font_w(cx, 640.),
-            Self::Balance => width >= design::font_w(cx, 760.),
+            Self::Quiet | Self::MarketBadge => design::header_badges_visible(cx, width),
+            Self::Balance => design::header_balance_visible(cx, width),
             _ => true,
         }
     }

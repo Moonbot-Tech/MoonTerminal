@@ -7,74 +7,78 @@ use crate::Backend;
 
 use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
 
-/// Render the header selectors without a trading session.
+/// Feed synthetic names and a failed update into the production header layout.
 struct PresetHeader(f32, String, bool);
 
 impl gpui::Render for PresetHeader {
-    /// Exercise the same selector and highlight overlay used by the header.
+    /// Use the real pills, trading status, updater and frame controls without starting services.
     fn render(
         &mut self,
         _: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        use gpui::{InteractiveElement, ParentElement, Styled, px};
-        let (_, core_width) = crate::chrome::terminal_chrome::fit_header_core_trigger(
-            &self.1,
-            crate::chrome::terminal_chrome::header_label_cap(
-                self.0,
-                crate::design::HEADER_LABEL_MAX_W,
-                cx,
-            ),
-            44.,
-            |text| {
-                crate::design::ui_text_width_zoomed(cx, text, crate::design::BODY_TEXT, 500., true)
+        use crate::chrome::terminal_chrome as chrome;
+        use crate::design;
+        use gpui::{IntoElement, ParentElement, Styled, px};
+        use moon_ui::{MoonPalette, MoonWindowFrame, h_flex};
+        let p = MoonPalette::active(cx);
+        let state = crate::update::UpdateState::Failed {
+            version: moon_core::update::ReleaseVersion {
+                major: 1,
+                minor: 2,
+                patch: 3,
             },
-        );
-        crate::design::chrome_section(cx)
-            .w(px(self.0))
-            .pl(px(crate::design::titlebar_leading_inset()))
-            .pr(px(crate::design::HEADER_PAD_X))
-            .child(crate::design::header_mark(cx))
-            .child(crate::design::chrome_divider(
-                cx,
-                moon_ui::MoonPalette::active(cx),
-            ))
-            .child(crate::chrome::terminal_chrome::workspace_pill(
-                "header-workspace-mode-pill",
-                "MANUAL".into(),
-                moon_ui::MoonPalette::active(cx),
-                cx,
-            ))
-            .child(super::preset_trigger(
-                self.1.clone(),
-                self.2,
-                false,
+            message: "synthetic".into(),
+        };
+        let row = chrome::HeaderRow {
+            brand: chrome::header_brand(
+                MoonWindowFrame::main("header-brand", 0.).drag_handle(),
                 self.0,
+                p,
                 cx,
-            ))
-            .child(crate::design::chrome_divider(
+            )
+            .into_any_element(),
+            selectors: design::chrome_section(cx)
+                .child(chrome::workspace_pill(
+                    "header-workspace-mode-pill",
+                    rust_i18n::t!("workspace.mode.classic").to_string(),
+                    p,
+                    cx,
+                ))
+                .child(super::preset_trigger(
+                    self.1.clone(),
+                    self.2,
+                    false,
+                    self.0,
+                    cx,
+                )),
+            trading: design::chrome_section(cx)
+                .child(chrome::header_core_pill(
+                    &self.1, p.accent, false, self.0, p, cx,
+                ))
+                .children(chrome::header_trade_mode_tag(Some(false)))
+                .child(chrome::gear_trigger().render()),
+            room: h_flex().flex_1().min_w_0(),
+            update: Some(chrome::update_button::cluster(
+                chrome::update_button::update_button_label(&state).expect("retry"),
+                &state,
+                String::new(),
+                p,
                 cx,
-                moon_ui::MoonPalette::active(cx),
-            ))
-            .child(
-                gpui::div()
-                    .debug_selector(|| "core".into())
-                    .flex_none()
-                    .w(px(core_width))
-                    .h(px(24.)),
-            )
-            .children(crate::chrome::terminal_chrome::header_trade_mode_tag(Some(
-                false,
-            )))
-            .child(crate::chrome::terminal_chrome::gear_trigger().render())
-            .child(gpui::div().flex_1().min_w_0())
-            .child(
-                moon_ui::MoonWindowFrame::main("header-controls", 0.)
-                    .show_controls(true)
-                    .visual_controls(cx)
-                    .flex_none()
-                    .debug_selector(|| "window-controls".into()),
-            )
+                self.0,
+                |_, _, _| {},
+            )),
+            ambient: Vec::new(),
+        };
+        row.render(
+            h_flex()
+                .w(px(self.0))
+                .h(design::header_height_px(cx))
+                .flex_none(),
+            self.0,
+            p,
+            cx,
+        )
     }
 }
 
@@ -134,42 +138,77 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
                 app,
             )
         });
-        for width in [GROUP_WINDOW_MIN_W, 2090.] {
-            let mut plain = None;
-            for highlighted in [false, true] {
-                let window =
-                    cx.add_window(move |_, _| PresetHeader(width, "W".repeat(64), highlighted));
-                let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-                visual.update(|window, app| {
-                    let _ = window.draw(app);
-                });
-                let mode = visual
-                    .debug_bounds("header-workspace-mode-pill")
-                    .expect("mode");
-                let preset = visual.debug_bounds("header-preset-pill").expect("preset");
-                assert!(preset.left() > mode.right() && preset.right() <= px(width));
-                let core = visual.debug_bounds("core").expect("core");
-                let controls = visual
-                    .debug_bounds("window-controls")
-                    .expect("window controls");
-                assert!(
-                    core.left() > preset.right()
-                        && controls.left() > core.right()
-                        && controls.right() <= px(width),
-                    "{width} {controls:?}"
-                );
-                assert_eq!(preset.size.height, mode.size.height);
-                let minimum = if width == GROUP_WINDOW_MIN_W {
-                    55.
-                } else {
-                    120.
-                };
-                assert!(preset.size.width >= px(minimum) && preset.size.width < px(210.));
-                assert_selector_spacing(&mut visual);
-                if let Some(bounds) = plain {
-                    assert_eq!(preset, bounds);
+        for code in ["en", "ru", "es", "uk", "tr", "pt", "vi", "zh"] {
+            let _locale = crate::test_locale::force(code);
+            for width in [
+                GROUP_WINDOW_MIN_W / 2.,
+                GROUP_WINDOW_MIN_W / 1.25,
+                GROUP_WINDOW_MIN_W,
+                2090.,
+            ] {
+                let mut plain = None;
+                for highlighted in [false, true] {
+                    let window = cx.open_window(gpui::size(px(width), px(110.)), move |_, _| {
+                        PresetHeader(width, "W".repeat(64), highlighted)
+                    });
+                    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+                    visual.update(|window, app| {
+                        let _ = window.draw(app);
+                    });
+                    let mode = visual
+                        .debug_bounds("header-workspace-mode-pill")
+                        .expect("mode");
+                    let preset = visual.debug_bounds("header-preset-pill").expect("preset");
+                    assert!(preset.left() > mode.right() && preset.right() <= px(width));
+                    let core = visual.debug_bounds("core").expect("core");
+                    let controls = visual
+                        .debug_bounds("window-controls")
+                        .expect("window controls");
+                    let update = visual
+                        .debug_bounds("terminal-update")
+                        .expect("retry update");
+                    assert!(
+                        controls.right() <= px(width)
+                            && (!crate::design::show_custom_window_controls()
+                                || controls.size.width > px(0.)),
+                        "{width} {code} {controls:?}"
+                    );
+                    assert!(
+                        update.size.width > px(0.)
+                            && update.right() <= px(width)
+                            && update.left() >= core.right(),
+                        "{width} {code} {update:?} {core:?}"
+                    );
+                    if core.top() >= preset.bottom() {
+                        assert!(
+                            controls.left() >= preset.right() && update.top() >= preset.bottom(),
+                            "{width} {code} {controls:?} {preset:?} {update:?}"
+                        );
+                    } else {
+                        assert!(
+                            core.left() > preset.right() && controls.left() > update.right(),
+                            "{width} {code} {controls:?} {update:?}"
+                        );
+                    }
+                    assert_eq!(preset.size.height, mode.size.height);
+                    let minimum = if width < GROUP_WINDOW_MIN_W {
+                        30.
+                    } else if width == GROUP_WINDOW_MIN_W {
+                        55.
+                    } else {
+                        120.
+                    };
+                    assert!(
+                        preset.size.width >= px(minimum) && preset.size.width < px(210.),
+                        "{code} {width} {preset:?}"
+                    );
+                    assert_selector_spacing(&mut visual);
+                    if let Some(bounds) = plain {
+                        assert_eq!(preset, bounds);
+                    }
+                    plain = Some(preset);
+                    visual.update(|window, _| window.remove_window());
                 }
-                plain = Some(preset);
             }
         }
     }

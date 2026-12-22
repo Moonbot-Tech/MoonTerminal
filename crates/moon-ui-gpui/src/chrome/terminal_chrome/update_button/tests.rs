@@ -102,6 +102,7 @@ impl Render for HeaderProbe {
                 String::new(),
                 p,
                 cx,
+                self.width,
                 |_, _, _| {},
             ))
             .child(

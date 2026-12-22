@@ -39,6 +39,29 @@ const TICKER_DELTAS_MIN_W: f32 = 1200.0;
 const TICKER_MIN_W: f32 = 1000.0;
 const HEADER_BALANCE_TOTAL_MIN_W: f32 = 900.0;
 const HEADER_CLOCK_MIN_W: f32 = 820.0;
+const HEADER_BALANCE_MIN_W: f32 = 760.;
+const HEADER_BADGES_MIN_W: f32 = 640.;
+const HEADER_SINGLE_ROW_MIN_W: f32 = 500.;
+
+/// Keep both account identity and the two selectors reachable at maximum content zoom.
+pub fn header_stacked(cx: &App, width: f32) -> bool {
+    width < font_w(cx, HEADER_SINGLE_ROW_MIN_W)
+}
+
+/// The market badge and quiet switch share a breakpoint.
+pub fn header_badges_visible(cx: &App, width: f32) -> bool {
+    width >= font_w(cx, HEADER_BADGES_MIN_W)
+}
+
+/// Hide the balance only after its optional total has already yielded.
+pub fn header_balance_visible(cx: &App, width: f32) -> bool {
+    width >= font_w(cx, HEADER_BALANCE_MIN_W)
+}
+
+/// The update action remains available as an icon below the label breakpoint.
+pub fn header_update_label_visible(cx: &App, width: f32) -> bool {
+    width >= font_w(cx, HEADER_BALANCE_TOTAL_MIN_W)
+}
 // The order of sacrifice above, held by the compiler rather than by the comment.
 const _: () = assert!(
     HEADER_WORDMARK_MIN_W > TICKER_DELTAS_MIN_W

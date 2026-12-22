@@ -23,7 +23,7 @@ use crate::shell::Shell;
 use crate::{Backend, design};
 
 mod preview;
-mod update_button;
+pub(super) mod update_button;
 
 pub(crate) use preview::{lite_preview, preview_balance_tip};
 
@@ -163,187 +163,128 @@ pub fn header(
         .map(|ms| lite.mark(LiteControl::ManualStrategy, ms, cx));
     let room_shell = shell.clone();
     let show_gear = lite.shows(LiteControl::CoreGear);
-    h_flex()
+    let base = h_flex()
         .w_full()
-        // Keep the drawn chrome on the same tier-derived height as the window drag overlay at all
-        // three densities; the old agreement existed only at Compact.
+        // The native frame controls must retain one full row even in stacked mode.
         .h(design::header_height_px(cx))
-        .flex_none()
-        .pl(design::ui_px(cx, design::titlebar_leading_inset()))
-        .pr(design::ui_px(cx, design::HEADER_PAD_X))
-        // One spacing rule across BOTH chrome strips — see `design::CHROME_GAP`: 8px inside a
-        // group, 8px + rule + 8px between groups. The brand cluster uses the same token
-        // internally, so the seams line up.
-        .gap(design::ui_px(cx, design::CHROME_GAP))
-        .bg(rgb(p.shell_high))
-        // Facet skin: the header is the upper half of one top-lit band whose lower half is the
-        // toolbar. Still opaque — the group window's root paints no fill behind this row.
-        // The band also carries the window's ambient light, which a tool window has in its
-        // backdrop; the layer goes in first, so the row's contents paint over it.
-        .when(design::is_facet(cx), |row| {
-            row.relative()
-                .bg(design::facet_header_fill(p))
-                .child(design::facet_band_lights(design::FacetBandRow::Header, cx))
-        })
-        // The brand carries its OWN trailing separator, so the groups below add only the seams
-        // after them. Its wordmark is the FIRST thing this row gives up on a narrow window
-        // (`design::header_wordmark_visible`), and the space goes to the readouts that carry
-        // information. The plane icon stays at every width: this region sizes to its content, so
-        // dropping the whole lockup left a zero-width drag target and a narrow window nothing to
-        // grab (#1082).
-        //
-        // The cluster is assembled here rather than through `MoonWindowFrame::brand_cluster`,
-        // which draws MoonUI's own Moonbot lockup: the terminal ships the MoonTerminal one from
-        // `assets/brand`. Only the drag handle comes from the frame — that region is what makes
-        // the titlebar grabbable, and `brand_cluster` is nothing more than that handle plus the
-        // two children added below, at the same `CHROME_GAP` and the same rule height. The rule
-        // itself is `chrome_divider`, not MoonUI's fainter `border` copy of it: owning the cluster
-        // means this seam answers to the same contrast rule as every other seam in the row.
-        .child(
-            MoonWindowFrame::main("terminal-header-brand-drag", 0.0)
-                .drag_handle()
-                .flex()
-                .items_center()
-                .gap(design::ui_px(cx, design::CHROME_GAP))
-                .map(|cluster| {
-                    if design::header_wordmark_visible(cx, chrome_width) {
-                        cluster.child(design::header_logo(cx))
-                    } else {
-                        cluster.child(design::header_mark(cx))
-                    }
-                })
-                .child(design::chrome_divider(cx, p))
-                .flex_none()
-                .h_full(),
-        )
-        // Workspace mode is fixed chrome rather than dock content, so it remains reachable while
-        // Auto independently controls which dock operations are allowed.
-        .child(
-            design::chrome_section(cx)
-                .child(lite.mark(
-                    LiteControl::WorkspaceMode,
-                    workspace_mode_selector(
-                        group,
-                        &backend,
-                        shell.clone(),
-                        workspace_mode_open,
-                        p,
-                        cx,
-                    ),
-                    cx,
-                ))
-                .child(lite.mark_target(
-                    crate::tour::TourTarget::Presets,
-                    crate::chrome::lite::header_preset_picker(
-                        shell.clone(),
-                        crate::shell::lite_popup::active_name(backend.read(cx), group),
-                        backend.read(cx).presets.highlight_picker,
-                        lite_settings_open,
-                        lite_settings_content,
-                        chrome_width,
-                        cx,
-                    ),
-                    cx,
-                )),
-        )
-        .child(design::chrome_divider(cx, p))
-        // Active trade core leads the trading context after the workspace preset. Balance, manual
-        // strategy, and ticker all read through it. Interactive widgets are never a drag zone.
-        .child(
-            design::chrome_section(cx)
-                // Never hidden by Lite, so not a Lite control: it is the core a newcomer trades on.
-                .child(core_selector(
-                    group,
+        .flex_none();
+    let brand = header_brand(
+        MoonWindowFrame::main("terminal-header-brand-drag", 0.0).drag_handle(),
+        chrome_width,
+        p,
+        cx,
+    );
+    let selectors = design::chrome_section(cx)
+        .child(lite.mark(
+            LiteControl::WorkspaceMode,
+            workspace_mode_selector(group, &backend, shell.clone(), workspace_mode_open, p, cx),
+            cx,
+        ))
+        .child(lite.mark_target(
+            crate::tour::TourTarget::Presets,
+            crate::chrome::lite::header_preset_picker(
+                shell.clone(),
+                crate::shell::lite_popup::active_name(backend.read(cx), group),
+                backend.read(cx).presets.highlight_picker,
+                lite_settings_open,
+                lite_settings_content,
+                chrome_width,
+                cx,
+            ),
+            cx,
+        ));
+    let trading = design::chrome_section(cx)
+        // Never hidden by Lite, so not a Lite control: it is the core a newcomer trades on.
+        .child(core_selector(
+            group,
+            &backend,
+            shell.clone(),
+            core_selector_open,
+            chrome_width,
+            p,
+            cx,
+        ))
+        // The core's book and settlement token, as MoonBot's button beside the exchange
+        // name names them (#855); a picker on a core that offers several quote currencies
+        // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
+        // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
+        .children(
+            (LiteControl::MarketBadge.fits(chrome_width, cx)
+                && lite.shows(LiteControl::MarketBadge))
+            .then(|| {
+                crate::chrome::market_badge::market_badge(
+                    scoped,
                     &backend,
                     shell.clone(),
-                    core_selector_open,
-                    chrome_width,
+                    market_open,
                     p,
                     cx,
-                ))
-                // The core's book and settlement token, as MoonBot's button beside the exchange
-                // name names them (#855); a picker on a core that offers several quote currencies
-                // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
-                // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
-                .children(
-                    (LiteControl::MarketBadge.fits(chrome_width, cx)
-                        && lite.shows(LiteControl::MarketBadge))
-                    .then(|| {
-                        crate::chrome::market_badge::market_badge(
-                            scoped,
-                            &backend,
-                            shell.clone(),
-                            market_open,
-                            p,
-                            cx,
-                        )
-                    })
-                    .flatten()
-                    .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
                 )
-                // Never hidden by Lite either: whether this core trades real money.
-                .children(header_trade_mode_tag(trade_emu))
-                // The gear edits ONE core's `CoreConfig`, so it goes with the rest of the
-                // per-core cluster in Overview. `Shell::reconcile_core_settings_popup` closes an
-                // already-open popup on the same predicate: without that, the state would stay
-                // open behind a button that is no longer drawn and the popup would reappear the
-                // moment a core is selected again.
-                // Expert mode replaces the popover with a plain button opening the full Moonbot
-                // settings window (`crate::core_expert`). The two faces cannot both be live: the
-                // expert window owns its own draft of the same page, and a popup staged beside it
-                // would give one core two pending pages with no rule for which OK wins.
-                .children(
-                    (!overview && expert_settings && show_gear)
-                        .then(|| {
-                            let backend = backend.clone();
-                            let group = group.to_string();
-                            gear_trigger()
-                                .on_click(move |_, window, cx| {
-                                    let owner_display =
-                                        crate::window::windowing::window_display_id(window, cx);
-                                    crate::core_expert::open(
-                                        backend.clone(),
-                                        Some(window.window_handle()),
-                                        owner_display,
-                                        group.clone(),
-                                        cx,
-                                    );
-                                })
-                                .render()
-                        })
-                        .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
-                )
-                .children(
-                    (!overview && !expert_settings && show_gear)
-                        .then(|| {
-                            let shell = shell.clone();
-                            header_gear_popover(
-                                "core-gear",
-                                MoonPopoverPlacement::BottomStart,
-                                crate::shell::core_settings_popup::CONTENT_W,
-                                core_settings_open,
-                                core_settings_content,
-                                gear_trigger().render(),
-                                move |open, window, cx| {
-                                    shell.update(cx, |s, cx| {
-                                        s.set_core_settings_open(open, window, cx)
-                                    });
-                                },
-                            )
-                            // The alert-sound pickers on the General tab are `MoonDropdown`s, whose menus
-                            // paint in their OWN deferred layers outside this popover's box; the bounds-
-                            // based `on_mouse_down_out` runs in the CAPTURE phase, so the click that picks
-                            // a sound would read as "outside" and shut the popup before the pick landed.
-                            // Until MoonUI suppresses that (the Popover entry in docs-internal/FORK_BUGS.md)
-                            // outside-click dismissal has to be off here — the same trade the detects,
-                            // core-status, tuner and chart-label popups already make. Cancel, OK and the
-                            // gear itself are the dismissal paths, and this popup has all three.
-                            .close_on_content_click(false)
-                            .overlay_closable(false)
-                        })
-                        .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
-                ),
+            })
+            .flatten()
+            .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
         )
+        // Never hidden by Lite either: whether this core trades real money.
+        .children(header_trade_mode_tag(trade_emu))
+        // The gear edits ONE core's `CoreConfig`, so it goes with the rest of the
+        // per-core cluster in Overview. `Shell::reconcile_core_settings_popup` closes an
+        // already-open popup on the same predicate: without that, the state would stay
+        // open behind a button that is no longer drawn and the popup would reappear the
+        // moment a core is selected again.
+        // Expert mode replaces the popover with a plain button opening the full Moonbot
+        // settings window (`crate::core_expert`). The two faces cannot both be live: the
+        // expert window owns its own draft of the same page, and a popup staged beside it
+        // would give one core two pending pages with no rule for which OK wins.
+        .children(
+            (!overview && expert_settings && show_gear)
+                .then(|| {
+                    let backend = backend.clone();
+                    let group = group.to_string();
+                    gear_trigger()
+                        .on_click(move |_, window, cx| {
+                            let owner_display =
+                                crate::window::windowing::window_display_id(window, cx);
+                            crate::core_expert::open(
+                                backend.clone(),
+                                Some(window.window_handle()),
+                                owner_display,
+                                group.clone(),
+                                cx,
+                            );
+                        })
+                        .render()
+                })
+                .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
+        )
+        .children(
+            (!overview && !expert_settings && show_gear)
+                .then(|| {
+                    let shell = shell.clone();
+                    header_gear_popover(
+                        "core-gear",
+                        MoonPopoverPlacement::BottomStart,
+                        crate::shell::core_settings_popup::CONTENT_W,
+                        core_settings_open,
+                        core_settings_content,
+                        gear_trigger().render(),
+                        move |open, window, cx| {
+                            shell.update(cx, |s, cx| s.set_core_settings_open(open, window, cx));
+                        },
+                    )
+                    // The alert-sound pickers on the General tab are `MoonDropdown`s, whose menus
+                    // paint in their OWN deferred layers outside this popover's box; the bounds-
+                    // based `on_mouse_down_out` runs in the CAPTURE phase, so the click that picks
+                    // a sound would read as "outside" and shut the popup before the pick landed.
+                    // Until MoonUI suppresses that (the Popover entry in docs-internal/FORK_BUGS.md)
+                    // outside-click dismissal has to be off here — the same trade the detects,
+                    // core-status, tuner and chart-label popups already make. Cancel, OK and the
+                    // gear itself are the dismissal paths, and this popup has all three.
+                    .close_on_content_click(false)
+                    .overlay_closable(false)
+                })
+                .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
+        );
+    let trading = trading
         // The figure names ONE account, so the divider is gated with it rather than separately —
         // hiding the label alone would leave a rule fencing off nothing, the same coupling the
         // manual cluster below already makes.
@@ -365,67 +306,165 @@ pub fn header(
                     cx,
                 ))
             },
-        )
-        // Shrinkable: the strategy summary inside truncates, so a long one yields space to the
-        // right-hand readouts instead of pushing them off the window.
-        .child(strat_room_row(
-            manual.map(|ms| {
-                h_flex()
-                    .min_w_0()
-                    .gap(design::ui_px(cx, design::CHROME_GAP))
-                    .items_center()
-                    .child(design::chrome_divider(cx, p))
-                    .child(ms)
-                    .into_any_element()
-            }),
-            // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
-            // after it (ticker, clock, window buttons) to the right edge, AND the region that
-            // drags the window by the empty part of the header. Swapping it for a plain
-            // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
-            MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
-                .drag_handle()
-                .h_full()
-                .flex_1()
+        );
+    let room = h_flex().flex_1().min_w_0().h_full().child(strat_room_row(
+        manual.map(|ms| {
+            h_flex()
                 .min_w_0()
-                .flex(),
-            move |room, window, cx| {
-                if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
-                    let shell = room_shell.clone();
-                    window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
-                }
-            },
-            cx,
-        ))
-        // The updater is a separate pre-ticker cluster: its coupled divider appears only with the
-        // button, preserving the right-edge ticker offset and leaving no empty separator. Being a
-        // rigid section outside `strat_room_row`, its CURRENT label is already out of the room the
-        // strategy buttons measure (#1191).
-        .when(chrome_width >= design::font_w(cx, 640.), |row| {
-            row.children(update_button::update_cluster(&updater, p, cx))
+                .gap(design::ui_px(cx, design::CHROME_GAP))
+                .items_center()
+                .child(design::chrome_divider(cx, p))
+                .child(ms)
+                .into_any_element()
+        }),
+        // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
+        // after it (ticker, clock, window buttons) to the right edge, AND the region that
+        // drags the window by the empty part of the header. Swapping it for a plain
+        // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
+        MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
+            .drag_handle()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .flex(),
+        move |room, window, cx| {
+            if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
+                let shell = room_shell.clone();
+                window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
+            }
+        },
+        cx,
+    ));
+    let update = update_button::update_cluster(&updater, p, cx, chrome_width);
+    let ambient = ambient_readouts(
+        group,
+        ticker_sel,
+        &backend,
+        shell,
+        quiet_settings_open,
+        quiet_settings_content,
+        lite,
+        chrome_width,
+        p,
+        cx,
+    );
+    HeaderRow {
+        brand: brand.into_any_element(),
+        selectors,
+        trading,
+        room,
+        update,
+        ambient,
+    }
+    .render(base, chrome_width, p, cx)
+}
+
+/// Keep a drag handle even where only the plane fits.
+pub(super) fn header_brand(handle: Div, chrome_width: f32, p: MoonPalette, cx: &App) -> Div {
+    handle
+        .flex()
+        .items_center()
+        .gap(design::ui_px(cx, design::CHROME_GAP))
+        .map(|cluster| {
+            if design::header_wordmark_visible(cx, chrome_width) {
+                cluster.child(design::header_logo(cx))
+            } else {
+                cluster.child(design::header_mark(cx))
+            }
         })
-        // The right edge holds the rate ticker, sleep, clock and window controls.
-        .child(
-            design::chrome_section(cx)
-                .children(ambient_readouts(
-                    group,
-                    ticker_sel,
-                    &backend,
-                    shell,
-                    quiet_settings_open,
-                    quiet_settings_content,
-                    lite,
-                    chrome_width,
-                    p,
-                    cx,
-                ))
-                .when(design::show_custom_window_controls(), |this| {
-                    this.child(
-                        MoonWindowFrame::main("terminal-header-controls", 0.0)
-                            .show_controls(true)
-                            .visual_controls(cx),
-                    )
-                }),
-        )
+        .child(design::chrome_divider(cx, p))
+        .flex_none()
+        .h_full()
+}
+
+/// The same production layout accepts controls backed by a session or by synthetic test facts.
+pub(super) struct HeaderRow {
+    pub(super) brand: AnyElement,
+    pub(super) selectors: Div,
+    pub(super) trading: Div,
+    pub(super) room: Div,
+    pub(super) update: Option<Div>,
+    pub(super) ambient: Vec<AnyElement>,
+}
+
+impl HeaderRow {
+    /// At high content zoom use a second row for trading controls. Keep the system buttons
+    /// on the title bar and leave the updater outside the measured strategy space.
+    pub(super) fn render(self, base: Div, width: f32, p: MoonPalette, cx: &App) -> AnyElement {
+        let compact = design::header_stacked(cx, width);
+        let edge = design::chrome_section(cx)
+            .children(self.ambient)
+            .when(!design::show_custom_window_controls(), |this| {
+                this.debug_selector(|| "window-controls".into())
+            })
+            .when(design::show_custom_window_controls(), |this| {
+                this.child(
+                    MoonWindowFrame::main("terminal-header-controls", 0.0)
+                        .show_controls(true)
+                        .visual_controls(cx)
+                        .flex_none()
+                        .debug_selector(|| "window-controls".into()),
+                )
+            });
+        let gap = design::ui_px(cx, if compact { 4. } else { design::CHROME_GAP });
+        let pad = design::ui_px(cx, if compact { 4. } else { design::HEADER_PAD_X });
+        let base = base
+            .items_center()
+            .gap(gap)
+            .px(pad)
+            .when(cfg!(target_os = "macos"), |row| {
+                row.pl(design::ui_px(cx, design::titlebar_leading_inset()))
+            })
+            .bg(rgb(p.shell_high))
+            // Facet skin: the header is the upper half of one top-lit band whose lower half is the
+            // toolbar. Still opaque — the group window's root paints no fill behind this row.
+            // The band also carries the window's ambient light, which a tool window has in its
+            // backdrop; the layer goes in first, so the row's contents paint over it.
+            .when(design::is_facet(cx), |row| {
+                row.relative()
+                    .bg(design::facet_header_fill(p))
+                    .child(design::facet_band_lights(design::FacetBandRow::Header, cx))
+            });
+        if compact {
+            let top = base
+                .child(self.selectors)
+                .child(
+                    MoonWindowFrame::main("terminal-header-top-drag", 0.)
+                        .drag_handle()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full(),
+                )
+                .child(edge);
+            let lower = h_flex()
+                .w_full()
+                .h(design::header_height_px(cx))
+                .flex_none()
+                .items_center()
+                .gap(gap)
+                .px(pad)
+                .bg(rgb(p.shell_high))
+                .child(self.brand)
+                .child(self.trading.gap(gap))
+                .child(self.room)
+                .children(self.update);
+            moon_ui::v_flex()
+                .w_full()
+                .flex_none()
+                .child(top)
+                .child(lower)
+                .into_any_element()
+        } else {
+            base.child(self.brand)
+                .child(self.selectors)
+                .child(design::chrome_divider(cx, p))
+                .child(self.trading)
+                .child(self.room)
+                .children(self.update)
+                .child(edge)
+                .into_any_element()
+        }
+    }
 }
 
 /// The balance figure and the emulator/real flag of the header's scoped core.
@@ -981,8 +1020,58 @@ pub(super) fn fit_header_core_trigger(
 /// Share space between the two unbounded names. At the group minimum, reserve the
 /// brand, mode, trading status, dividers and frame controls before fitting either label.
 pub(super) fn header_label_cap(width: f32, max: f32, cx: &App) -> f32 {
-    let extra = (width - crate::window::group_window::GROUP_WINDOW_MIN_W).max(0.);
-    (design::ui_value(cx, 36.) + extra * 0.22).min(design::font_w(cx, max))
+    let extra = width - crate::window::group_window::GROUP_WINDOW_MIN_W;
+    (design::ui_value(cx, 36.) + extra * 0.22)
+        .max(design::ui_value(cx, 16.))
+        .min(design::font_w(cx, max))
+}
+
+/// Render the measured core pill independently of the menu's session data.
+pub(super) fn header_core_pill(
+    raw_active_name: &str,
+    dot_color: u32,
+    auto: bool,
+    chrome_width: f32,
+    p: MoonPalette,
+    cx: &App,
+) -> Div {
+    // Chrome outside the label: left/right padding, status dot, gap, and borders. The absolute
+    // caret occupies the right-padding reservation instead of adding another flex child.
+    let (active_name, trigger_w) = fit_header_core_trigger(
+        raw_active_name,
+        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
+        design::ui_value(cx, 44.0),
+        |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true),
+    );
+    let trigger_h = design::action_control_h_value(cx);
+    // `MoonSelectorPill` takes `height` and `radius` in DESIGN units and scales them by
+    // `tokens.ui()` itself, while `bounds` takes final pixels. `trigger_h` is already scaled, so
+    // undo that once here and feed the design-unit value to the two that will be scaled again —
+    // otherwise the radius is scaled twice and the pill stops being a stadium at any `ui_scale`
+    // other than the default 1.0, where the double multiply is invisible.
+    let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
+    div()
+        .debug_selector(|| "core".into())
+        .relative()
+        .flex_none()
+        .w(px(trigger_w))
+        .h(px(trigger_h))
+        .child(
+            MoonSelectorPill::new("header-core-pill")
+                .bounds(MoonRect::new(0.0, 0.0, trigger_w, trigger_h))
+                .height(trigger_h_units)
+                .radius(trigger_h_units / 2.0)
+                .leading_dot(dot_color)
+                .disabled(auto)
+                .caret(!auto)
+                .segment(
+                    MoonSelectorSegment::new(active_name)
+                        .color(p.text)
+                        .weight(500.0)
+                        .font_size(design::body_font_base(cx, 0.0)),
+                )
+                .render(),
+        )
 }
 
 /// Build the active-core control for Classic or the passive Auto workspace scope indicator.
@@ -1078,22 +1167,6 @@ fn core_selector(
                 "—".to_string()
             }
         });
-    // Chrome outside the label: left/right padding, status dot, gap, and borders. The absolute
-    // caret occupies the right-padding reservation instead of adding another flex child.
-    let (active_name, trigger_w) = fit_header_core_trigger(
-        &raw_active_name,
-        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
-        design::ui_value(cx, 44.0),
-        |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true),
-    );
-    let trigger_h = design::action_control_h_value(cx);
-    // `MoonSelectorPill` takes `height` and `radius` in DESIGN units and scales them by
-    // `tokens.ui()` itself, while `bounds` takes final pixels. `trigger_h` is already scaled, so
-    // undo that once here and feed the design-unit value to the two that will be scaled again —
-    // otherwise the radius is scaled twice and the pill stops being a stadium at any `ui_scale`
-    // other than the default 1.0, where the double multiply is invisible.
-    let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
-
     // The header renders continuously, but exchange discovery scans every client snapshot. Build
     // the hidden menu only after controlled open state triggers a repaint.
     let items = if open && !auto {
@@ -1140,27 +1213,7 @@ fn core_selector(
     // The pill uses `p.panel` as its background and `p.border` as an explicit border, keeping the
     // shape legible against the `shell_high` header unlike the old borderless Panel variant.
     //
-    let pill = div()
-        .relative()
-        .flex_none()
-        .w(px(trigger_w))
-        .h(px(trigger_h))
-        .child(
-            MoonSelectorPill::new("header-core-pill")
-                .bounds(MoonRect::new(0.0, 0.0, trigger_w, trigger_h))
-                .height(trigger_h_units)
-                .radius(trigger_h_units / 2.0)
-                .leading_dot(dot_color)
-                .disabled(auto)
-                .caret(!auto)
-                .segment(
-                    MoonSelectorSegment::new(active_name)
-                        .color(p.text)
-                        .weight(500.0)
-                        .font_size(design::body_font_base(cx, 0.0)),
-                )
-                .render(),
-        );
+    let pill = header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx);
     if auto {
         return pill.into_any_element();
     }

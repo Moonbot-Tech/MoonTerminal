@@ -6,6 +6,7 @@
 //! label is already outside that room and the names stop at its left edge (#1191) without any
 //! estimate of the button kept here.
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette};
 use rust_i18n::t;
@@ -36,6 +37,7 @@ pub(crate) fn update_cluster(
     updater: &Entity<UpdateController>,
     p: MoonPalette,
     cx: &App,
+    width: f32,
 ) -> Option<Div> {
     let state = updater.read(cx).state();
     let label = update_button_label(&state)?;
@@ -46,23 +48,38 @@ pub(crate) fn update_cluster(
         _ => t!("update.tooltip").to_string(),
     };
     let updater = updater.clone();
-    Some(cluster(label, &state, tooltip, p, cx, move |_, _, cx| {
-        UpdateController::start_install(&updater, cx);
-    }))
+    Some(cluster(
+        label,
+        &state,
+        tooltip,
+        p,
+        cx,
+        width,
+        move |_, _, cx| {
+            UpdateController::start_install(&updater, cx);
+        },
+    ))
 }
 
 /// Section holding the button and its trailing divider, exactly as the header lays it out.
-fn cluster(
+pub(in crate::chrome) fn cluster(
     label: String,
     state: &UpdateState,
     tooltip: String,
     p: MoonPalette,
     cx: &App,
+    width: f32,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let compact = !design::header_update_label_visible(cx, width);
+    let (label, tooltip) = if compact {
+        (String::new(), format!("{label}\n{tooltip}"))
+    } else {
+        (label, tooltip)
+    };
     design::chrome_section(cx)
         .child(update_button(label, state, tooltip, on_click))
-        .child(design::chrome_divider(cx, p))
+        .when(!compact, |row| row.child(design::chrome_divider(cx, p)))
 }
 
 /// The button itself, split out so the layout test renders exactly what the header renders.
@@ -102,6 +119,15 @@ fn update_button(
         .tooltip(crate::panels::common::text_tooltip(tooltip))
         .child(
             MoonButton::new("terminal-update")
+                .when(label.is_empty(), |button| {
+                    button.leading_icon(moon_ui::MoonButtonIconSlot::new(
+                        if matches!(state, UpdateState::Failed { .. }) {
+                            "icons/refresh-cw.svg"
+                        } else {
+                            "icons/arrow-up.svg"
+                        },
+                    ))
+                })
                 .label(label)
                 .variant(variant)
                 .loading(state.busy())
