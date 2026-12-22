@@ -96,7 +96,7 @@ impl Render for Drag {
     }
 }
 
-/// Short captions share a baseline. Long explanations can wrap below the venue name.
+/// Keep reorder targets aligned. Both strings remain available in the row tooltip.
 fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -> Div {
     let p = MoonPalette::active(cx);
     let muted = !matches!(
@@ -104,18 +104,19 @@ fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -
         Availability::Available | Availability::Offline | Availability::Unknown
     );
     let names = !muted && state != Availability::Offline;
-    let needed = design::ui_text_width_zoomed(cx, label, design::BODY_TEXT - 3., 400., false)
-        + design::ui_text_width_zoomed(cx, detail, design::BODY_TEXT - 4., 400., names);
-    let stack = needed + 8. > room;
-    let line = if stack { v_flex() } else { h_flex() };
-    line.flex_1()
+    let status = design::ui_text_width_zoomed(cx, detail, design::BODY_TEXT - 4., 400., names);
+    let label_room = (room - status.ceil()).max(room * 0.55).max(0.);
+    h_flex()
+        .flex_1()
         .min_w_0()
         .overflow_hidden()
         .text_size(design::t_body_step_px(cx, -3.))
         .line_height(px(15.))
         .child(
             div()
-                .max_w_full()
+                .min_w_0()
+                .max_w(px(label_room))
+                .truncate()
                 .pr(px(6.))
                 .text_color(rgb(if muted { p.text_muted } else { p.text }))
                 .child(label.to_owned()),
@@ -124,11 +125,11 @@ fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -
             div()
                 .min_w_0()
                 .text_right()
-                .when(stack, |hint| hint.w_full())
-                .when(!stack, |hint| hint.flex_1())
+                .flex_1()
+                .truncate()
                 .debug_selector(|| "book-venue-hint".into())
                 .text_size(design::t_body_step_px(cx, -4.))
-                .when(names, |hint| hint.font_family(design::mono()).truncate())
+                .when(names, |hint| hint.font_family(design::mono()))
                 .text_color(rgb(if state == Availability::Offline {
                     design::danger_color(p)
                 } else {
@@ -376,7 +377,7 @@ impl Menu {
             .id(("book-venue", index))
             .debug_selector(move || format!("book-venue-{index}"))
             .w_full()
-            .min_h(px(26.))
+            .h(px(26.))
             .py(px(2.))
             .flex_none()
             .items_center()
@@ -519,7 +520,7 @@ impl Render for Menu {
                 measure(&t!("books.venues.reset")) + count.as_deref().map_or(0., measure) + 64.,
                 f32::max,
             )
-            .clamp(200., 360.)
+            .max(200.)
             .min(f32::from(viewport.width) - 12.);
         let height = (f32::from(viewport.height) - 154.).clamp(42., 420.);
         let list = v_flex()

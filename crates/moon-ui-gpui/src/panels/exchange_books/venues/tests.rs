@@ -31,6 +31,25 @@ fn row(code: u8, availability: Availability) -> VenueRow {
     }
 }
 
+/// The denominator represents the entire chooser, including checked but hidden venues.
+#[test]
+fn live4_counter_includes_every_listed_venue() {
+    let rows = [
+        Availability::Available,
+        Availability::Offline,
+        Availability::Chart,
+        Availability::Hidden,
+        Availability::Unlisted,
+        Availability::Unknown,
+        Availability::Gone,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, state)| row(i as u8 + 1, state))
+    .collect::<Vec<_>>();
+    assert_eq!(Chooser::project(&rows, None).count(), Some((2, 7)));
+}
+
 /// An unavailable row still takes edits. They apply when its coin comes back.
 #[test]
 fn unavailable_ticks_and_missing_positions_survive_coin_changes() {
@@ -39,11 +58,11 @@ fn unavailable_ticks_and_missing_positions_survive_coin_changes() {
     let c = row(3, Availability::Available);
     let live = [a.clone(), b.clone(), c.clone()];
     let mut list = Chooser::project(&live, None);
-    assert_eq!(list.count(), Some((1, 1)));
+    assert_eq!(list.count(), Some((1, 3)));
     edit(&mut list.prefs, Edit::Toggle(b.key.clone()), &live);
     let missing = Chooser::project(&[c.clone(), a], Some(&list.prefs));
     assert_eq!(missing.rows[1].availability, Availability::Gone);
-    assert_eq!(missing.count(), Some((1, 1)));
+    assert_eq!(missing.count(), Some((1, 3)));
     let next = [
         c,
         row(2, Availability::Available),
@@ -52,10 +71,14 @@ fn unavailable_ticks_and_missing_positions_survive_coin_changes() {
     let mut back = Chooser::project(&next, Some(&missing.prefs));
     assert_eq!(back.rows[1].key, b.key);
     assert_eq!(back.rows[3].key, next[2].key);
-    assert_eq!(back.count(), Some((2, 3)));
+    assert_eq!(back.count(), Some((2, 4)));
     edit(&mut back.prefs, Edit::Toggle(b.key), &next);
-    assert_eq!(back.count(), Some((3, 3)));
-    assert_eq!(Chooser::project(&[], Some(&back.prefs)).count(), None);
+    assert_eq!(back.count(), Some((3, 4)));
+    assert_eq!(
+        Chooser::project(&[], Some(&back.prefs)).count(),
+        Some((0, 4))
+    );
+    assert_eq!(Chooser::project(&[], None).count(), None);
 }
 
 /// Compare real insertion positions in both directions. The row being dragged no longer

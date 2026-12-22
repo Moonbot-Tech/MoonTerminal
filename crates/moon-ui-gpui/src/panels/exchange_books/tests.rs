@@ -956,13 +956,13 @@ fn absent_coin_keeps_the_row_and_can_leave_no_other_market() {
         [2, 4]
     );
     assert_eq!(books.chooser.rows.len(), 3);
-    assert_eq!(books.chooser.count(), Some((2, 2)));
+    assert_eq!(books.chooser.count(), Some((2, 3)));
     for row in &mut books.venues {
         row.availability = venues::Availability::Unlisted;
     }
     books.project(None);
     assert_eq!(books.state, PanelState::Nowhere);
-    assert_eq!(books.chooser.count(), None);
+    assert_eq!(books.chooser.count(), Some((0, 3)));
 }
 
 /// Hiding every column releases the feeds while preserving selection and order feedback.

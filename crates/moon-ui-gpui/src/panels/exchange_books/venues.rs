@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use super::adapter::venue_key;
 use super::columns::{ChartMarket, ColumnSpec, CoreFacts, Exclusion, VenueKey, eligible_market};
 
-/// A menu row can be edited in every state. Only available rows contribute to the counter.
+/// A menu row can be edited in every state. Only available rows can be shown as columns.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Availability {
     Unknown,
@@ -169,15 +169,14 @@ impl Chooser {
         false
     }
 
-    /// Count only venues that can show a column on this instrument.
+    /// Count displayed columns against every venue the user sees in the chooser.
     pub fn count(&self) -> Option<(usize, usize)> {
-        let mut shown = 0;
-        let mut total = 0;
-        for row in self.rows.iter().filter(|r| r.available()) {
-            total += 1;
-            shown += usize::from(!self.prefs.off.contains(&row.key));
-        }
-        (total != 0).then_some((shown, total))
+        let shown = self
+            .rows
+            .iter()
+            .filter(|row| row.available() && !self.prefs.off.contains(&row.key))
+            .count();
+        (!self.rows.is_empty()).then_some((shown, self.rows.len()))
     }
 }
 
