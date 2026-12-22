@@ -151,6 +151,20 @@ fn the_head_is_the_caption_and_one_money_figure() {
     );
 }
 
+/// An arithmetic join between already signed quotes would produce doubled or mixed signs.
+#[test]
+fn dock_report_open_quotes_have_one_sign_each() {
+    let _locale = crate::test_locale::force("en");
+    for (second, expected) in [(12.34, "+12.34 USDC"), (-12.34, "-12.34 USDC")] {
+        let open = moon_core::db::OpenPositions::from_groups(vec![
+            (Some(1), 2.45, 1),
+            (Some(8), second, 2),
+        ]);
+        let fact = super::open_positions_fact(&open).expect("open positions");
+        assert_eq!(fact.text, format!("open: 3 (+2.45 USDT · {expected})"));
+    }
+}
+
 /// A per-fact diagnostic must reach the ROW tooltip, not only the fact's own hover target.
 ///
 /// The oracle is the fixture's own detail string, which `footer_tooltip` never computes — it can

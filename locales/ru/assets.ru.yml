@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "Все %{n} активов скрыты фи
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "Данные на %{t}"
 assets.wallet.idle_scope: "Учитываются только ядра этого терминала."
-assets.wallets_hint: "Кошельки · перетащи монету между контейнерами"
+assets.wallets: "Кошельки"
+assets.wallets_hint: "перетащи монету между контейнерами"
 assets.refresh_hint: "Обновить балансы ядра"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "Настройки кошельков"

@@ -41,18 +41,18 @@ impl Panel for CoreStatusView {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::persistence::panel_meta::panel_title(self.panel_name())
     }
-    /// Draw what the tab has to announce while it is hidden behind a sibling: a warning triangle
-    /// while any server warns, and a count of core findings nobody has looked at.
-    ///
-    /// TWO markers, not one merged glyph. They mean different things — the triangle is this
-    /// terminal measuring a threshold, the count is the cores' own confirmed conclusions — and a
-    /// reader who cannot tell them apart cannot tell whether to look at our numbers or at the
-    /// core's words.
+    /// Show active warning thresholds separately from the Problems segment's current count.
     fn title_suffix(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = MoonPalette::active(cx);
         let warn = self.has_warn;
-        let unseen = self.unseen_problems;
-        (warn || unseen > 0).then(|| {
+        let attention = self.attention;
+        let show_count = attention > 0
+            && self
+                .backend
+                .read(cx)
+                .tab_badges
+                .counters_visible(self.panel_name());
+        (warn || show_count).then(|| {
             h_flex()
                 .gap(design::ui_px(cx, 3.0))
                 .items_center()
@@ -65,9 +65,9 @@ impl Panel for CoreStatusView {
                             .text_color(rgb(p.amber)),
                     )
                 })
-                .when(unseen > 0, |row| {
+                .when(show_count, |row| {
                     row.child(crate::panels::common::count_badge(
-                        unseen,
+                        attention,
                         design::danger_color(p),
                     ))
                 })

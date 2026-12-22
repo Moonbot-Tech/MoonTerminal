@@ -24,6 +24,31 @@ impl Render for Probe {
     }
 }
 
+/// Use full-width element cells like the production Core and Coin cells. A text cell’s content
+/// box would only measure its glyphs.
+/// Lay out the default columns at the Auto dock's 2,131 px content width with one synthetic row.
+/// Tests inspect the actual cell content boxes after MoonUI distributes spare space and padding.
+pub(crate) fn dock_table(columns: Vec<moon_ui::MoonDataTableColumn>, cx: &gpui::App) -> AnyElement {
+    use gpui::InteractiveElement as _;
+    let count = columns.len();
+    gpui::div()
+        .debug_selector(|| "dock-table".into())
+        .w_full()
+        .h(px(150.0))
+        .child(
+            moon_ui::MoonDataTable::new("dock-table-probe", 1, move |_, _, _| {
+                moon_ui::MoonDataRow::new(
+                    (0..count)
+                        .map(|_| moon_ui::MoonDataCell::element(gpui::div().size_full()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .columns(columns)
+            .style(crate::design::table_style(moon_ui::MoonPalette::active(cx))),
+        )
+        .into_any_element()
+}
+
 /// One laid-out frame: where each instrumented element landed, plus the app to measure with.
 pub(crate) struct Frame<'a> {
     visual: &'a mut VisualTestContext,
@@ -84,6 +109,16 @@ impl Frame<'_> {
 pub(crate) fn every_locale(
     cx: &mut gpui::TestAppContext,
     build: impl Fn(&mut Window, &mut gpui::App) -> AnyElement + Clone + 'static,
+    check: impl FnMut(&mut Frame<'_>),
+) {
+    at_width(cx, 1600.0, build, check);
+}
+
+/// Draw the same locale and font matrix at the requested dock width.
+pub(crate) fn at_width(
+    cx: &mut gpui::TestAppContext,
+    width: f32,
+    build: impl Fn(&mut Window, &mut gpui::App) -> AnyElement + Clone + 'static,
     mut check: impl FnMut(&mut Frame<'_>),
 ) {
     crate::test_locale::warm();
@@ -101,7 +136,7 @@ pub(crate) fn every_locale(
             let build = build.clone();
             let (_, visual) =
                 cx.add_window_view(move |_, _| Probe(Box::new(move |w, a| build(w, a))));
-            visual.simulate_resize(gpui::size(px(1600.0), px(900.0)));
+            visual.simulate_resize(gpui::size(px(width), px(900.0)));
             for _ in 0..2 {
                 visual.update(|window, app| {
                     let _ = window.draw(app);

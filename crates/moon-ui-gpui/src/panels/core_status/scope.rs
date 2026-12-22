@@ -1,7 +1,5 @@
 //! Core Status scope resolution and problem read tracking.
 
-use std::collections::HashMap;
-
 use super::{CoreStatusView, problems};
 use crate::Backend;
 use crate::workspace::scope_marker::ScopeMarker;
@@ -49,71 +47,6 @@ impl CoreStatusView {
         b.effective_workspace_scope(&self.group, retained)
     }
 
-    /// Recount the findings this operator has not looked at yet.
-    ///
-    /// A finding counts as unseen while its KIND is missing from that core's seen set — see
-    /// `TabBadgeSettings::seen_kinds` for why identity rather than a timestamp.
-    ///
-    /// Args:
-    ///     b: Backend snapshot holding the store and the persisted sets.
-    ///
-    /// Returns:
-    ///     How many findings on the sorted, capped list have not been looked at. Rows the cap
-    ///     dropped are not counted: the badge and the table describe the same set.
-    pub(super) fn count_unseen_problems(&self, b: &Backend) -> usize {
-        if !b.tab_badges.counters_visible(self.panel_name()) {
-            return 0;
-        }
-        // Same order and the same cut as the Problems render arm. Counting the pre-sort head
-        // would light the badge for a row newest-first has dropped, and stay dark for the new
-        // confirmation that view puts on top.
-        let (key, ascending) = problems::shown_sort(self.problems_sort.as_ref());
-        let zone = moon_core::util::display_time::zone_or_utc(b.header_clock_zone());
-        let core_names: HashMap<CoreId, String> = b
-            .config
-            .servers
-            .iter()
-            .map(|server| (server.id, server.name.clone()))
-            .collect();
-        let scope: Vec<CoreId> = self.effective_scope(b).ids().to_vec();
-        // The same VPS Ubuntu rows the Problems table lists (`build_problems`).
-        let linux_rows = super::linux::problem_rows(&scope, |id| b.session.store().core(id));
-        let mut refs = Vec::new();
-        for core in scope.iter().copied() {
-            if let Some(data) = b.session.store().core(core) {
-                problems::extend_supported(&mut refs, core, &data.problems);
-            }
-        }
-        // Counted only on a core that has answered with a list: `mark_problems_seen` marks only
-        // those (marking replaces a core's whole seen set), so a row on any other core could never
-        // be marked and would hold the badge lit. `problem_rows` prefers such a core.
-        refs.extend(
-            linux_rows
-                .iter()
-                .filter(|(core, _)| {
-                    b.session
-                        .store()
-                        .core(*core)
-                        .is_some_and(|data| data.problems.supported)
-                })
-                .map(|(core, problem)| problems::ProblemRef {
-                    core: *core,
-                    problem,
-                }),
-        );
-        problems::order_and_cap(&mut refs, &key, ascending, &core_names, &zone);
-        refs.iter()
-            .filter(|row| {
-                !b.tab_badges.core_kind_seen(
-                    self.panel_name(),
-                    &self.group,
-                    row.core,
-                    row.problem.kind,
-                )
-            })
-            .count()
-    }
-
     /// Record the findings on screen as looked at.
     ///
     /// Driven by the ROWS being drawn rather than by the store, so the list cap cannot consume a
@@ -121,10 +54,8 @@ impl CoreStatusView {
     /// the News panel's rule, and for its reason: drawing the list IS reading it, while "the tab was
     /// in front while you worked in another app" is not.
     ///
-    /// KNOWN LIMIT, shared with News: scrolling is not tracked. Opening the mode marks everything
-    /// the merged list holds, including rows below the fold. The alternative — consuming only what
-    /// the virtual list built this frame — would leave a badge lit for rows the operator has no way
-    /// to know about, which is worse than the reverse.
+    /// Opening Problems marks the capped list, including virtualized rows below the fold.
+    /// The dock counter describes current health and is independent of this persisted history.
     ///
     /// Args:
     ///     rows: The findings being rendered, already scoped and capped.
@@ -156,9 +87,7 @@ impl CoreStatusView {
                 // A core that has NOT answered is skipped entirely rather than marked empty. The
                 // store clears `problems` on a replacement connection, so a core caught mid-
                 // reconnect shows nothing — and since marking REPLACES the set, marking it here
-                // would forget what was already read and let the identical re-sent list light the
-                // badge again. `supported` is precisely "this core has answered on this
-                // connection".
+                // would forget what was already read.
                 .filter(|core| {
                     b.session
                         .store()
@@ -168,8 +97,8 @@ impl CoreStatusView {
                 .map(|core| (core, problems::drawn_kinds(rows, core)))
                 .collect()
         };
-        let mut changed = false;
         self.backend.update(cx, |b, bcx| {
+            let mut changed = false;
             for (core, kinds) in marks {
                 changed |= b
                     .tab_badges
@@ -180,14 +109,6 @@ impl CoreStatusView {
                 bcx.notify();
             }
         });
-        if changed {
-            let b = self.backend.clone();
-            self.unseen_problems = self.count_unseen_problems(b.read(cx));
-            // The backend notify above is raised mid-draw, where the window suppresses it for the
-            // entity it is already drawing — so this view has to ask for its own next frame or the
-            // dock tab keeps the count just consumed. News draws the same line for the same reason.
-            cx.notify();
-        }
     }
 
     /// Build this panel's scope marker for the health strip and empty-state text.

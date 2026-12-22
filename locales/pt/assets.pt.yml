@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "Todos os %{n} ativos estão ocultos pelo fil
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "Atualizado: %{t}"
 assets.wallet.idle_scope: "Só são considerados os núcleos deste terminal."
-assets.wallets_hint: "Carteiras · arraste uma moeda entre os contêineres"
+assets.wallets: "Carteiras"
+assets.wallets_hint: "arraste uma moeda entre os contêineres"
 assets.refresh_hint: "Atualizar os saldos do núcleo"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "Configurações das carteiras"

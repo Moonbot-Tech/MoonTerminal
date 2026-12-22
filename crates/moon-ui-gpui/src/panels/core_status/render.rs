@@ -19,7 +19,7 @@ impl Render for CoreStatusView {
     ///
     /// Args:
     ///     window: Host window; its ACTIVE state gates the Problems read-mark, so a tab left in
-    ///         front while the operator works in another app does not consume the badge.
+    ///         front while the operator works in another app does not mark findings as read.
     ///     cx: View context used for backend reads, palette, and callbacks.
     ///
     /// Returns:
@@ -41,11 +41,6 @@ impl Render for CoreStatusView {
         let ping_factor = self.backend.read(cx).warn_params().ping.yellow;
 
         let marker = self.cached_scope_marker;
-        // Built AFTER the mode content, not before: the Problems arm needs `&mut self` to record
-        // what it just drew as looked at, and these two hold a borrow of `self` that would outlive
-        // the match. The order is not merely free — it is better: the mode strip reads
-        // `unseen_problems`, so building it after the mark shows the count the operator has just
-        // consumed rather than the one from before they looked.
         let content = if rows.is_empty() {
             no_cores_empty(&self.backend, cx).into_any_element()
         } else {
@@ -146,7 +141,7 @@ impl Render for CoreStatusView {
                         self.problems_picked = model.picked;
                     }
                     // Drawing the findings IS looking at them, the News panel's rule. The
-                    // window-active guard stops the badge being consumed unseen: an inactive
+                    // window-active guard prevents background read marks: an inactive
                     // window still repaints on the shell's clock tick.
                     if window.is_window_active() {
                         self.mark_problems_seen(&model.rows, model.mark_sig, cx);

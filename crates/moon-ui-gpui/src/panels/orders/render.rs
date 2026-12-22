@@ -239,10 +239,7 @@ impl Render for OrdersPanel {
             cx,
         );
 
-        // Footer with total, real, and emulated open-order counts (after the origin filter, before
-        // the kind filter), plus the marker's own facts when the workspace preset hides a core.
-        // The head — the existing localized total string — is `flex_none` so the figures never
-        // yield; the marker's facts clip from the right.
+        // The entire filtered list, including rows outside the scroll viewport.
         let total = self.count_real + self.count_emu;
         let head = t!(
             "orders.footer_total",
@@ -263,8 +260,7 @@ impl Render for OrdersPanel {
             emu = self.count_emu
         )
         .to_string();
-        // Unlike the kind filter, the origin filter DOES narrow these counts (they are its rows,
-        // split by kind), so the explanation says so whenever it is on.
+        // Name the active origin filter alongside the filtered counts.
         let origin_label = match view.origin {
             OrderOrigin::All => None,
             OrderOrigin::Auto => Some(t!("orders.origin.auto")),

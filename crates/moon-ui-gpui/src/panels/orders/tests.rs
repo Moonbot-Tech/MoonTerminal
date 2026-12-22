@@ -886,3 +886,56 @@ fn unchanged_sort_keys_reuse_the_previous_permutation() {
     };
     assert_eq!(ids(&second), ids(&first.0));
 }
+
+/// Counting before the last filter would include emulator rows in a real-only list and vice versa.
+#[test]
+fn dock_orders_footer_counts_only_filtered_rows() {
+    use super::OrderKind;
+    let cores = fixture();
+    for (kind, expected) in [
+        (OrderKind::Real, (4, 0)),
+        (OrderKind::Emu, (0, 3)),
+        (OrderKind::All, (4, 3)),
+    ] {
+        let view = OrdersViewState {
+            kind,
+            ..Default::default()
+        };
+        let mut entries = reference_collect(&cores[..1]);
+        entries.truncate(7);
+        let (shown, real, emu, _) = prepare_entries(entries, &view, &HashMap::new(), &[], None);
+        assert_eq!((real, emu), expected);
+        assert_eq!(real + emu, shown.len());
+    }
+}
+
+/// A kind-sized cap cuts Auto/Manual even when the Auto dock has spare room.
+#[gpui::test]
+fn dock_orders_origin_shows_both_sources(cx: &mut gpui::TestAppContext) {
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px};
+    use rust_i18n::t;
+    crate::controls::trigger_fit::probe::at_width(
+        cx,
+        2131.0,
+        |_, app| {
+            gpui::div()
+                .flex()
+                .w(px(2131.0))
+                .debug_selector(|| "filters".into())
+                .child(
+                    gpui::div()
+                        .flex_none()
+                        .debug_selector(|| "origin".into())
+                        .child(super::controls::origin_trigger(
+                            t!("orders.origin.both"),
+                            app,
+                        )),
+                )
+                .into_any_element()
+        },
+        |frame| {
+            frame.assert_holds("origin", &t!("orders.origin.both"));
+            frame.assert_inside("origin", "filters");
+        },
+    );
+}

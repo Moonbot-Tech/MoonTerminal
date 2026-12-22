@@ -406,6 +406,7 @@ fn natural_widths(
     quote_index: Option<usize>,
     mut measure: impl FnMut(&str, FontWeight) -> f32,
 ) -> std::collections::HashMap<String, f32> {
+    let profits = columns::ProfitColumns::new(cols);
     visible
         .iter()
         .filter_map(|&column_index| {
@@ -431,18 +432,24 @@ fn natural_widths(
                 // Measured with the row's own quote, exactly as the renderer formats it: a
                 // BTC-denominated row prints eight decimals, and measuring it at two would size the
                 // column to clip them.
-                let text = columns::cell(
-                    column,
-                    value,
-                    quote_index
-                        .and_then(|index| row.get(index))
-                        .and_then(moon_core::db::QuoteCurrency::from_report_value),
-                    p,
-                    axis,
-                    core_uids.get(row_index).copied().unwrap_or(0),
-                    display_zone,
-                )
-                .0;
+                let quote = quote_index
+                    .and_then(|index| row.get(index))
+                    .and_then(moon_core::db::QuoteCurrency::from_report_value);
+                let text = profits
+                    .read(row, quote)
+                    .display(column, p)
+                    .unwrap_or_else(|| {
+                        columns::cell(
+                            column,
+                            value,
+                            quote,
+                            p,
+                            axis,
+                            core_uids.get(row_index).copied().unwrap_or(0),
+                            display_zone,
+                        )
+                    })
+                    .0;
                 width = width.max(measure(&text, weight));
                 // A date prints one fixed pattern of digits and separators in the monospaced
                 // body font, so every non-empty stamp is exactly as wide as the first. This is the
@@ -488,9 +495,9 @@ fn width_bounds(column: &str) -> (f32, f32) {
         "channelname" | "signaltype" | "fname" | "exorderid" => (90.0, 240.0),
         "core_name" => (88.0, 260.0),
         "coin" => (72.0, 140.0),
-        "profitbtc" | "profitpct" | "gainedbtc" | "spentbtc" | "valuation_profit_usdt" => {
-            (78.0, 130.0)
-        }
+        // A native fallback includes its ticker and can carry eight decimal places.
+        "valuation_profit_usdt" => (78.0, 220.0),
+        "profitbtc" | "profitpct" | "gainedbtc" | "spentbtc" => (78.0, 130.0),
         // A rate needs more room than a profit: eight significant digits, no thousands grouping.
         "valuation_rate" => (86.0, 150.0),
         "valuation_rate_source" => (100.0, 220.0),

@@ -577,7 +577,7 @@ pub(super) fn problem_rows<'a>(
     sorted.sort_unstable();
     // Per host: the newest state, and the core the row is attributed to — the lowest id among the
     // cores that have answered with a problem list, else the lowest id at all. Only an answering
-    // core's rows can be marked seen (`mark_problems_seen`), so the badge counts only those.
+    // core's rows can be marked seen (`mark_problems_seen`), so prefer one when available.
     struct Host {
         id: String,
         core: CoreId,

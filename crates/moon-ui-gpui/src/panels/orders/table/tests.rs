@@ -84,3 +84,30 @@ fn row_shortcuts_preserve_rail_authority_at_dispatch() {
     assert!(table.contains("Some(&group)"));
     assert!(table.contains("Some(workspace_group),"));
 }
+
+/// Equal expansion of a tiny Core base clips long labels beside half-empty price columns.
+#[gpui::test]
+fn dock_orders_core_fits_a_full_name(cx: &mut gpui::TestAppContext) {
+    use crate::controls::trigger_fit::probe;
+    probe::at_width(
+        cx,
+        2131.0,
+        |_, app| probe::dock_table(OrdCol::ALL.into_iter().map(column_def).collect(), app),
+        |frame| {
+            let width = frame.bounds("moon-table-cell-0-0-content").size.width;
+            let name = frame.measure(|app| {
+                crate::design::mono_body_text_width(
+                    app,
+                    "CORE_A / SYNTHETIC GROUP / UNIT_01",
+                    400.0,
+                )
+            });
+            assert!(
+                f32::from(width) >= name,
+                "{width:?} < {name} at {}",
+                frame.at
+            );
+            frame.assert_inside("moon-table-cell-0-15", "dock-table");
+        },
+    );
+}

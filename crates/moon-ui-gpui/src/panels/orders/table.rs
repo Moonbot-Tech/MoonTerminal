@@ -188,7 +188,8 @@ pub(super) fn col_title(col: OrdCol) -> String {
 fn column_def(col: OrdCol) -> MoonDataTableColumn {
     let title = col_title(col);
     let column = match col {
-        OrdCol::Core => MoonDataTableColumn::new("core", title, 90.0),
+        // Core names are free text. Give them more of the spare width than short numeric cells.
+        OrdCol::Core => MoonDataTableColumn::new("core", title, 236.0),
         OrdCol::Side => MoonDataTableColumn::new("side", title, 82.0),
         OrdCol::Token => numeric_column("token", title, 70.0),
         OrdCol::Size => numeric_column("size", title, 70.0),

@@ -5,14 +5,23 @@ use rust_i18n::t;
 
 /// Maximum fitted width that keeps the pinned Auto core inside the narrow Orders panel by itself.
 const AUTO_CORE_TRIGGER_MAX_W: f32 = 250.0;
-/// Font-scaled bounds of the origin trigger, which fits its current label between them. The
-/// ceiling is the kind trigger's own width, so the second axis never claims more than the first.
+/// Fit the current translation, including the caret, within a single narrow dock row.
 const ORIGIN_TRIGGER_MIN_W: f32 = 56.0;
-const ORIGIN_TRIGGER_MAX_W: f32 = 102.0;
+const ORIGIN_TRIGGER_MAX_W: f32 = 200.0;
 /// Minimum settings-menu width preserving the former compact footprint.
 const SETTINGS_MENU_MIN_W: f32 = 220.0;
 /// Maximum settings-menu width before unusually long translations truncate safely.
 const SETTINGS_MENU_MAX_W: f32 = 560.0;
+
+/// Build the closed order-origin selector independently of the menu's handlers.
+pub(super) fn origin_trigger(cur: impl Into<SharedString>, cx: &App) -> MoonDropdown {
+    MoonDropdown::new("orders-origin")
+        .label(cur)
+        .trigger_caret(true)
+        .trigger_variant(MoonButtonVariant::Soft)
+        .trigger_size(MoonButtonSize::density(cx))
+        .fit_trigger_width(ORIGIN_TRIGGER_MIN_W, ORIGIN_TRIGGER_MAX_W)
+}
 
 impl OrdersPanel {
     /// Build the effective core dropdown. Classic mode routes through
@@ -189,12 +198,7 @@ impl OrdersPanel {
             crate::panels::RadioMark::Check,
             move |app, origin| Self::mutate(&view, app, |v| v.origin = origin),
         );
-        MoonDropdown::new("orders-origin")
-            .label(cur)
-            .trigger_caret(true)
-            .trigger_variant(MoonButtonVariant::Soft)
-            .trigger_size(MoonButtonSize::density(cx))
-            .fit_trigger_width(ORIGIN_TRIGGER_MIN_W, ORIGIN_TRIGGER_MAX_W)
+        origin_trigger(cur, cx)
             .trigger_tooltip(t!("orders.origin.tip").to_string())
             .selected(self.view.origin != OrderOrigin::All)
             .fit_menu_width(138.0, 560.0)

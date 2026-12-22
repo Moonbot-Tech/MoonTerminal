@@ -317,3 +317,30 @@ fn problems_count_the_union_of_not_ready_and_chip_cores() {
     assert_eq!(summary.attention, 2);
     assert_eq!(segment_counts(&summary, &counts, 1).problems, 2);
 }
+
+/// Past alarms and multiple findings on one core cannot inflate the current Problems figure.
+#[test]
+fn dock_status_counts_current_attention_once_per_core() {
+    let mut rows = [
+        row("CORE_A", ConnStatus::Ready),
+        row("CORE_B", ConnStatus::Ready),
+    ];
+    rows[1].id = 2;
+    let now = 1_700_000_000_000;
+    for expected in [0, 1, 2] {
+        let counts = health_counts(&rows, &[now; 18], now);
+        let segments = segment_counts(&verdict(&rows, &counts, 1), &counts, 1);
+        assert_eq!(super::attention_count(&rows), expected);
+        assert_eq!((segments.problems, segments.alarms), (expected, 18));
+        if expected == 0 {
+            rows[0].ping_warn = true;
+            rows[0].api_notice = true;
+        } else {
+            rows[1].status = ConnStatus::Disconnected;
+        }
+    }
+    let panel = include_str!("../panel.rs");
+    assert!(
+        panel.contains("self.attention") && panel.contains("counters_visible(self.panel_name())")
+    );
+}

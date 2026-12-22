@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "全部 %{n} 项资产已被 %{thr}$ 价值�
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "数据时间 %{t}"
 assets.wallet.idle_scope: "仅考虑此终端内的内核。"
-assets.wallets_hint: "钱包 · 在容器之间拖动币种"
+assets.wallets: "钱包"
+assets.wallets_hint: "在容器之间拖动币种"
 assets.refresh_hint: "刷新内核余额"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "钱包设置"

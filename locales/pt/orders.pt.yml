@@ -40,13 +40,12 @@ orders.only_current: "Só ordens do mercado atual"
 # labels are the order-kind filter's own words (`orders.kind.real` / `.emu`) so the footer and the
 # dropdown above it name the same two things identically.
 orders.footer_total: "Total: %{total} · reais: %{real} · emulador: %{emu}"
-# Tooltip of that footer. States the scope the counts are taken over, and that the order-kind
-# filter above the table does not narrow them (the split is computed before that filter runs).
+# The footer counts the open orders left by all current filters.
 #
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the
 # exchange»: the count is `!OrderRow::emulator` alone, and a real order that is still
 # `OrderRow::pending` (`moon-core/src/feed/types.rs:250`) has not reached the exchange yet.
-orders.footer_total_tip: "Total: %{total} — ordens abertas dos núcleos selecionados (e só do mercado atual, quando esse filtro está ligado).\nReais: %{real} — ordens da conta real, não do emulador.\nEmulador: %{emu} — ordens do emulador Moonbot.\nO filtro Todas / Reais / Emulador não muda estas contagens."
+orders.footer_total_tip: "Total: %{total} — ordens abertas dos núcleos selecionados (e só do mercado atual, quando esse filtro está ligado).\nReais: %{real} — ordens da conta real, não do emulador.\nEmulador: %{emu} — ordens do emulador Moonbot."
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "Só são contadas as ordens «%{origin}»: o filtro Auto / Manuais está ligado."
 # Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.
