@@ -862,6 +862,69 @@ fn live4_side_width_protects_the_chart_pair() {
     assert_eq!(fit.preferred_topology(live), preferred);
 }
 
+/// A left-hand book folds behind the chart and resumes its own side after expansion.
+#[test]
+fn live4_reversed_book_recovers_split_order_and_width() {
+    let mut tree = layout(0.3);
+    let PresetNode::Split { children, .. } = &mut tree.center else {
+        panic!("root")
+    };
+    children[1].0 = panel("ExchangeBooks");
+    children.swap(0, 1);
+    let mut live = topology::pixels(tree, [1200., 720.]);
+    let original = live.clone();
+    let mut fit = super::DockFit::default();
+    fit.fit(&mut live, [500., 720.]);
+    assert!(
+        matches!(&live.center,DockTopologyNode::Tabs {names} if names == &["ChartTabs","ExchangeBooks"])
+    );
+    assert_eq!(fit.preferred_topology(live.clone()), original);
+    let mut dump = DockAreaState {
+        center: PanelState::new("tabs")
+            .child(PanelState::new("ChartTabs"))
+            .child(PanelState::new("ExchangeBooks"))
+            .info(PanelInfo::tabs(0)),
+        ..Default::default()
+    };
+    fit.restore(&mut dump);
+    assert_eq!(dump.center.children[0].panel_name, "ExchangeBooks");
+    assert_eq!(dump.center.info, PanelInfo::stack(vec![360., 0.], true));
+    fit.fit(&mut live, [1200., 720.]);
+    assert_eq!(live, original);
+}
+
+/// A group created after the journal cannot inherit a synthetic personal snapshot.
+#[test]
+fn live4_late_group_keeps_shared_selection_and_starts_classic() {
+    let shared = PresetId::builtin("full_auto");
+    let mut before = PresetState {
+        active_auto: shared.clone(),
+        ..Default::default()
+    };
+    before.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
+    let (state, dirty, _) = boot_state(
+        LoadResult::Loaded(Box::new(before)),
+        ProfileAge::FirstRun,
+        &["GROUP_A".into(), "GROUP_B".into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    assert!(dirty && state.groups["GROUP_B"].pending_manual_apply);
+    assert_eq!(
+        state.active("GROUP_B", PresetMode::Manual).0,
+        "builtin.style_moonbot"
+    );
+    assert!(!state.baselines.contains_key("GROUP_B"));
+    assert_eq!(
+        state.active("GROUP_A", PresetMode::Manual).0,
+        "builtin.arbitrage"
+    );
+    assert_eq!(state.active_auto, shared);
+    assert!(!state.pending_auto_apply);
+}
+
 /// A shared Auto column cannot take the entire height from a flexible chart.
 #[test]
 fn auto_budget_protects_the_chart() {
@@ -1933,14 +1996,15 @@ fn live4_full_identifies_detections_in_the_empty_panel() {
     let tree: PresetTopology =
         serde_json::from_value(sections["manual_dock"].clone()).expect("full");
     assert!(tree.panel_names().iter().any(|name| name == "Detects"));
-    let toolbar = include_str!("../../panels/detects/popup.rs")
-        .split_once("fn toolbar(")
-        .expect("gear")
+    let header = include_str!("../../panels/detects/mod.rs")
+        .split_once("fn show_dock_header(")
+        .expect("standalone header")
         .1
-        .split_once("\n}")
-        .expect("toolbar body")
+        .split_once("\n    }")
+        .expect("header body")
         .0;
-    assert!(toolbar.contains("dock.tab.detects"));
+    assert!(header.contains("!self.strip"));
+    assert!(!include_str!("../../panels/detects/popup.rs").contains("dock.tab.detects"));
 }
 
 /// Auto Full keeps the operational tabs above Orders, which gets a fifth or its minimum.

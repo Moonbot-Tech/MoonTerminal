@@ -67,7 +67,7 @@ type Slot = (bool, Vec<String>);
 pub(crate) struct DockFit {
     /// Only one chart/book pair exists. A narrow tab strip is a projection
     /// of its original split and must never leak into a saved layout.
-    tabbed_pair: Option<Vec<Option<f32>>>,
+    tabbed_pair: Option<Live>,
     sizes: HashMap<Slot, (f32, f32)>,
     /// Preferred pixel basis and its portable fraction before the host was resized.
     fractions: HashMap<Slot, (f32, f32)>,
@@ -133,7 +133,7 @@ impl DockFit {
 
     /// A dump carries panel payloads. Change only the affected split bases.
     fn restore_node(&self, state: &mut PanelState) {
-        if let Some(sizes) = &self.tabbed_pair
+        if let Some(Live::Split { items, sizes, .. }) = &self.tabbed_pair
             && matches!(state.info, PanelInfo::Tabs { .. })
             && state
                 .children
@@ -141,6 +141,9 @@ impl DockFit {
                 .map(|p| p.panel_name.as_str())
                 .eq(["ChartTabs", "ExchangeBooks"])
         {
+            if matches!(items.first(), Some(Live::Panel { name }) if name == "ExchangeBooks") {
+                state.children.swap(0, 1);
+            }
             state.panel_name = "stack".into();
             state.info =
                 PanelInfo::stack(sizes.iter().map(|s| s.unwrap_or_default()).collect(), true);
@@ -197,18 +200,11 @@ impl DockFit {
 
     /// Expand only a temporary strip that still has its original membership and order.
     fn expand_pair(&self, node: &mut Live) -> bool {
-        if let Some(sizes) = &self.tabbed_pair
+        if let Some(pair) = &self.tabbed_pair
             && let Live::Tabs { names } = node
             && names == &["ChartTabs", "ExchangeBooks"]
         {
-            *node = Live::Split {
-                horizontal: true,
-                items: names
-                    .iter()
-                    .map(|name| Live::Panel { name: name.clone() })
-                    .collect(),
-                sizes: sizes.clone(),
-            };
+            *node = pair.clone();
             return true;
         }
         false
@@ -455,11 +451,14 @@ impl DockFit {
                 *px = self.basis(previous, *horizontal, item, *px, portable[axis]);
             }
         }
-        if *horizontal
-            && matches!(items.as_slice(), [Live::Panel {name: chart}, Live::Panel {name: books}] if chart == "ChartTabs" && books == "ExchangeBooks")
-            && available < CHART_WIDTH + crate::panels::ExchangeBooksPanel::MIN_WIDTH
-        {
-            self.tabbed_pair = Some(sizes.clone());
+        let pair = *horizontal
+            && matches!(items.as_slice(),
+            [Live::Panel {name: a}, Live::Panel {name: b}] if matches!((a.as_str(),b.as_str()),
+                ("ChartTabs","ExchangeBooks") | ("ExchangeBooks","ChartTabs")));
+        if pair && available < CHART_WIDTH + crate::panels::ExchangeBooksPanel::MIN_WIDTH {
+            // Lead with the chart in the temporary strip, but restore either
+            // user-selected split order together with its original sizes.
+            self.tabbed_pair = Some(node.clone());
             *node = Live::Tabs {
                 names: vec!["ChartTabs".into(), "ExchangeBooks".into()],
             };
@@ -556,7 +555,9 @@ impl DockFit {
                         {
                             return None;
                         }
-                        let min = if *horizontal {
+                        let min = if pair {
+                            CHART_WIDTH
+                        } else if *horizontal {
                             MIN_SLOT_PX.min(available * 0.5)
                         } else {
                             vertical_reserve(item, None)

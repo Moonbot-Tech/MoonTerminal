@@ -520,7 +520,7 @@ impl Render for Menu {
                 measure(&t!("books.venues.reset")) + count.as_deref().map_or(0., measure) + 64.,
                 f32::max,
             )
-            .max(200.)
+            .clamp(200., 360.)
             .min(f32::from(viewport.width) - 12.);
         let height = (f32::from(viewport.height) - 154.).clamp(42., 420.);
         let list = v_flex()

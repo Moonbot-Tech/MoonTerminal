@@ -162,8 +162,7 @@ pub(crate) fn lite_gear_preview() -> AnyElement {
 /// Builds the panel toolbar whose gear button triggers the configurator's overlay popover.
 ///
 /// The gear is wrapped in Lite's flash ring while «Show» points at it (`lite`); whether it is
-/// drawn at all is the caller's decision. A standalone feed has no dock tab,
-/// so this band also identifies the panel when there are no cards.
+/// drawn at all is the caller's decision, since the band holds nothing else.
 pub(super) fn toolbar(
     this: &DetectsPanel,
     cfg: &DetectViewCfg,
@@ -207,19 +206,11 @@ pub(super) fn toolbar(
     if let Some(body) = body {
         popover = popover.content(body);
     }
-    crate::panels::panel_band(cx)
-        .child(lite.mark(crate::chrome::lite::LiteControl::DetectsGear, popover, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family(crate::design::ui_font())
-                .text_size(crate::design::t_caption(cx))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(p.text))
-                .child(t!("dock.tab.detects").to_string()),
-        )
+    crate::panels::panel_band(cx).child(lite.mark(
+        crate::chrome::lite::LiteControl::DetectsGear,
+        popover,
+        cx,
+    ))
 }
 
 /// Builds a slider row with a left caption and a right value label.

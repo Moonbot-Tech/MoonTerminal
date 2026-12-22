@@ -63,7 +63,7 @@ impl Shell {
         // Restore a version-compatible saved layout through `DockArea::load`; PanelRegistry
         // recreates panels from panel name and group. Build the default layout only when no
         // compatible saved state exists. This ports full dock persistence.
-        // Late groups must freeze the old raw state before compatibility repair too.
+        // Register a late group's selection before its first dock application.
         if backend.read(cx).presets_writable
             && !backend.read(cx).presets.groups.contains_key(&group)
         {

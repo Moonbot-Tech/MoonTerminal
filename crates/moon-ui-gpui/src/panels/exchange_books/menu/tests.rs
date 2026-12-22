@@ -24,7 +24,7 @@ fn live4_chooser_rows_share_a_height(cx: &mut TestAppContext) {
             availability: Availability::Available,
         }
     });
-    let win = cx.open_window(size(px(420.), px(420.)), |_, cx| {
+    let win = cx.open_window(size(px(1280.), px(420.)), |_, cx| {
         let mut menu = Menu::new(cx);
         menu.list = Chooser::project(&rows, None);
         menu
@@ -37,6 +37,7 @@ fn live4_chooser_rows_share_a_height(cx: &mut TestAppContext) {
     let a = visual.debug_bounds("book-venue-0").expect("short");
     let b = visual.debug_bounds("book-venue-1").expect("long");
     assert_eq!(a.size.height, b.size.height);
+    assert!(b.size.width <= px(360.));
     assert!(a.bottom() <= b.top());
 }
 

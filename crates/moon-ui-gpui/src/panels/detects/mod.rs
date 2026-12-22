@@ -744,6 +744,12 @@ impl Panel for DetectsPanel {
             "Detects"
         }
     }
+    /// Identify standalone cards with the same header MoonUI supplies in a tab
+    /// group. The one-line strip has its own caption and no space for another row.
+    fn show_dock_header(&self, _: &App) -> bool {
+        !self.strip
+    }
+
     /// Visible tab caption. `panel_name` is the stable persistence key and stays untouched.
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
         crate::persistence::panel_meta::tab_label(self.panel_name())
@@ -822,7 +828,7 @@ impl Render for DetectsPanel {
         };
 
         // Place the gear-triggered configuration toolbar and divider above the feed. The band
-        // identifies the standalone feed. Lite hiding the gear drops the band and its rule with it,
+        // holds nothing but the gear, so Lite hiding the gear drops the band and its rule with it,
         // and closes the popup it owned: a trigger that is not drawn can no longer close it.
         let lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
