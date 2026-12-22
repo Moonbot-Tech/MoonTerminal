@@ -1926,6 +1926,23 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
     .expect("window");
 }
 
+/// The full layout's standalone card feed must identify itself even before the first alert.
+#[test]
+fn live4_full_identifies_detections_in_the_empty_panel() {
+    let sections = super::factory(PresetMode::Manual, &PresetId::from(BUILTIN_FULL));
+    let tree: PresetTopology =
+        serde_json::from_value(sections["manual_dock"].clone()).expect("full");
+    assert!(tree.panel_names().iter().any(|name| name == "Detects"));
+    let toolbar = include_str!("../../panels/detects/popup.rs")
+        .split_once("fn toolbar(")
+        .expect("gear")
+        .1
+        .split_once("\n}")
+        .expect("toolbar body")
+        .0;
+    assert!(toolbar.contains("dock.tab.detects"));
+}
+
 /// Auto Full keeps the operational tabs above Orders, which gets a fifth or its minimum.
 #[test]
 fn builtins_match_the_shell_defaults() {

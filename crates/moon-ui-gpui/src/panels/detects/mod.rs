@@ -822,7 +822,7 @@ impl Render for DetectsPanel {
         };
 
         // Place the gear-triggered configuration toolbar and divider above the feed. The band
-        // holds nothing but the gear, so Lite hiding the gear drops the band and its rule with it,
+        // identifies the standalone feed. Lite hiding the gear drops the band and its rule with it,
         // and closes the popup it owned: a trigger that is not drawn can no longer close it.
         let lite = crate::chrome::lite::LiteView::resolve(
             self.backend.read(cx),
