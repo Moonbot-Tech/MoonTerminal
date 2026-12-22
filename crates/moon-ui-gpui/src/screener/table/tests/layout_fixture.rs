@@ -144,6 +144,16 @@ pub(in crate::screener::table) fn open(
     VisualTestContext::from_window(window.into(), cx)
 }
 
+/// The retained state of the table drawn in the window [`open`] gave.
+pub(in crate::screener::table) fn state(
+    visual: &mut VisualTestContext,
+) -> gpui::Entity<MoonDataTableState> {
+    visual.update(|window, cx| {
+        let table = window.root::<LayoutTable>().flatten().expect("the table");
+        table.read(cx).state.clone()
+    })
+}
+
 /// Flush the layout feedback from the table's viewport into its fitted columns.
 pub(in crate::screener::table) fn draw(visual: &mut VisualTestContext) {
     for _ in 0..4 {

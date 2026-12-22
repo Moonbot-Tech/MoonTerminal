@@ -31,9 +31,12 @@ const NAME_CHARS: usize = 6;
 /// its room.
 const SET_WIDTHS_SHARE: f32 = 0.5;
 
-/// The columns of the window's table, none narrower than its minimum. A width the trader set under it
-/// is raised in `state`: drawn narrower it would cut the values off, and a divider dragged further in
-/// would have to be dragged all the way back before the column moved.
+/// The columns of the window's table, none narrower than its minimum.
+///
+/// A stored width under it is raised for this draw alone. MoonUI holds a column to its minimum only where
+/// it shrinks the table, and takes the width itself from `state` alone, which is also what the layout file
+/// is written from: so the minimum stands there while the table is drawn, and the stored width is back
+/// before anything else reads it. It is the trader's, and only his own drag of that column writes another.
 ///
 /// Args:
 ///     cols: The visible columns.
@@ -44,16 +47,30 @@ pub(in crate::screener) fn window_columns(
     cx: &mut App,
 ) -> Vec<MoonDataTableColumn> {
     let floors: Vec<f32> = cols.iter().map(|def| column_floor(def.0, cx)).collect();
+    let mut under = Vec::new();
     let (set, room) = state.update(cx, |state, _| {
         let mut set = Vec::with_capacity(cols.len());
         for (def, &floor) in cols.iter().zip(&floors) {
             set.push(state.column_widths.get_mut(def.0).map(|width| {
-                *width = width.max(floor);
+                if *width < floor {
+                    under.push((def.0, *width));
+                    *width = floor;
+                }
                 *width
             }));
         }
         (set, state.viewport_width())
     });
+    if !under.is_empty() {
+        let state = state.clone();
+        // After the draw, and before the observers of anything it notifies: effects run in turn.
+        cx.defer(move |cx| {
+            state.update(cx, |state, _| {
+                let stored = under.into_iter().map(|(key, width)| (key.into(), width));
+                state.column_widths.extend(stored);
+            })
+        });
+    }
     let leasts = least_widths(&floors, &set, room);
     cols.iter()
         .zip(floors.iter().zip(leasts))
@@ -84,7 +101,7 @@ pub(in crate::screener) fn declared_width<'a>(
 ///
 /// Args:
 ///     floors: The columns' floors, in pixels.
-///     set: The stored widths, none under its floor. MoonUI stores all of them at the first drag, as
+///     set: The stored widths, each raised to its floor. MoonUI stores all of them at the first drag, as
 ///         they are drawn; `None` before that, and for a column shown since.
 ///     room: The table's own width, `0.0` before it is known.
 fn least_widths(floors: &[f32], set: &[Option<f32>], room: f32) -> Vec<f32> {

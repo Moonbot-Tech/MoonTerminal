@@ -1,6 +1,12 @@
 //! The least widths of the columns, and the rows they keep whole.
 
-use gpui::{TestAppContext, px};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use moon_core::config::UiThemeMode;
+use moon_ui::MoonTheme;
 
 use super::super::tests::layout_fixture::{self, bounds, draw, inside};
 use super::super::{COLS, DAY_MOVE_KEY, DEFAULT_COLS};
@@ -84,6 +90,94 @@ fn a_stored_width_under_the_floor_is_raised(cx: &mut TestAppContext) {
             px(floor),
             "{key}"
         );
+    }
+}
+
+/// The widths the layout holds: whatever the table's state has at each of its notifications, as
+/// `table_persist::persist` writes them.
+fn layout_of(visual: &mut VisualTestContext) -> Rc<RefCell<HashMap<String, f32>>> {
+    let state = layout_fixture::state(visual);
+    let layout = Rc::new(RefCell::new(
+        visual.read(|cx| state.read(cx).column_widths.clone()),
+    ));
+    let written = layout.clone();
+    visual.update(|_, cx| {
+        cx.observe(&state, move |state, cx| {
+            *written.borrow_mut() = state.read(cx).column_widths.clone();
+        })
+        .detach();
+    });
+    layout
+}
+
+/// A width stored under the floor stays as the trader left it: a draw does not write the floor over it,
+/// and neither does a sort after the draw, nor a font made larger and put back.
+///
+/// Mutation: leave the floor in the table's state after the draw, and the sort stores it.
+#[gpui::test]
+fn drawing_does_not_rewrite_a_stored_width(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    let mut visual = layout_fixture::open(cx, DEFAULT_COLS, Some(("vol24", 41.0)));
+    visual.simulate_resize(gpui::size(px(1600.0), px(400.0)));
+    let layout = layout_of(&mut visual);
+    let state = layout_fixture::state(&mut visual);
+    let mut drawn = Vec::new();
+    let own = design::DESIGN_FONT_DELTA;
+    for delta in [own, own + 6.0, own] {
+        visual.update(|_, cx| {
+            let theme = crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0);
+            MoonTheme::install_config(theme.with_font_delta(delta), cx);
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_sort("vol24", delta > own);
+                cx.notify();
+            })
+        });
+        draw(&mut visual);
+        assert_eq!(*layout.borrow(), HashMap::from([("vol24".into(), 41.0)]));
+        let floor = visual.update(|_, cx| column_floor("vol24", cx));
+        let width = bounds(&mut visual, cell(0, "vol24")).size.width;
+        assert_eq!(width, px(floor), "font +{delta}");
+        drawn.push(width);
+    }
+    assert!(drawn[1] > drawn[0], "{drawn:?}");
+    assert_eq!(drawn[2], drawn[0]);
+}
+
+/// A divider of a column stored under its floor goes on from where it is drawn. Pulled in past the floor
+/// the column waits there, and pulled out again it is as wide under the same pointer as before.
+///
+/// Mutation: hand MoonUI the stored width as it is, and in the wide window the column goes under its
+/// floor; hold a scrolling table at its floors, and in the narrow one the divider moves nothing.
+#[gpui::test]
+fn a_divider_moves_from_the_width_drawn(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    // Wide enough to spare room, and so narrow that the table scrolls.
+    for room in [1600.0, NARROW] {
+        let mut visual = layout_fixture::open(cx, DEFAULT_COLS, Some(("market", 41.0)));
+        visual.simulate_resize(gpui::size(px(room), px(400.0)));
+        draw(&mut visual);
+        let layout = layout_of(&mut visual);
+        let floor = px(cx.update(|cx| column_floor("market", cx)));
+        let start = bounds(&mut visual, "screener-layout:resize:market".into()).center();
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        let mut at = |by: f32| {
+            let to = point(start.x + px(by), start.y);
+            visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            draw(&mut visual);
+            bounds(&mut visual, cell(0, "market")).size.width
+        };
+        at(5.0);
+        let (near, far) = (at(30.0), at(60.0));
+        assert!(near > floor, "{room}: {near:?} of {floor:?}");
+        assert_eq!(far - near, px(30.0), "{room}");
+        assert_eq!(at(-50.0), floor, "{room}");
+        assert_eq!(at(30.0), near, "{room}");
+        assert_eq!(layout.borrow()["market"], near.as_f32(), "{room}");
+        let end = point(start.x + px(30.0), start.y);
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
     }
 }
 
