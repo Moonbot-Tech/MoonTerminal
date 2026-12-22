@@ -491,29 +491,17 @@ pub(super) fn core_list_version(core: &CoreData) -> Option<String> {
         .map(|v| fmt::core_build_named(v, core.server_version_suffix.as_deref()))
 }
 
-/// Use the host's feed profile so a reports-only station cannot acknowledge a cancellation.
-pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, MiniAppApiError> {
-    cores_for_profile(host, chat_id, moon_core::feed::station::profile())
-}
-
 /// Core status and balances in canonical order. Only the owner follows pending cancellations.
 ///
 /// The grand total and each exchange section use [`aggregate_account_figures`] over those same
 /// cores, so a stale figure counts and an awaiting or unpriced one does not. `total_text` is
 /// empty when nothing was counted.
-pub(super) fn cores_for_profile(
-    host: &dyn TgHost,
-    chat_id: i64,
-    profile: Option<moon_core::feed::station::Profile>,
-) -> Result<CoresDto, MiniAppApiError> {
+pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, MiniAppApiError> {
     let access = mini_access(host, chat_id).ok_or(MiniAppApiError::Rejected)?;
     let can_control = matches!(access, TelegramReportAccess::Owner);
     let listed = visible_cores(host, &access);
     let store = host.session().store();
     let venues = host.session().core_venues();
-    // The order side describes direction, so a filled long is also a buy. Use the same
-    // worker phases as the command, and never pass a missing order feed off as zero.
-    let tracks_buys = can_control && profile != Some(moon_core::feed::station::Profile::Reports);
     let mut cores = Vec::with_capacity(listed.len());
     let mut figures = Vec::with_capacity(listed.len());
     for (id, name, exchange) in &listed {
@@ -562,7 +550,8 @@ pub(super) fn cores_for_profile(
                 .map(|fault| fault_keys::fault_kind(&fault.kind).to_string()),
             trading: run.trading,
             auto_detect: run.auto_detect,
-            pending_buys: (tracks_buys && run.online)
+            // A filled long is also a buy. Count only the phases the command targets.
+            pending_buys: (can_control && run.online)
                 .then(|| crate::control::pending_buys(host, *id)),
             version: data.and_then(core_list_version),
             mem_mb: sys.used_memory_mb.map(u32::from),

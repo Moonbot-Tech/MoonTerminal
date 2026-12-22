@@ -453,7 +453,7 @@ pub struct CoreStatusDto {
     pub trading: Option<bool>,
     /// Auto-detect switch; `None` when the core has not reported it.
     pub auto_detect: Option<bool>,
-    /// Cancel Buy targets. A disconnected core or reports-only station cannot confirm zero.
+    /// Cancel Buy targets, available only to the owner on a connected core.
     pub pending_buys: Option<usize>,
     /// Core build text; `None` when the core has not reported its version.
     pub version: Option<String>,

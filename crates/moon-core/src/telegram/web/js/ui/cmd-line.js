@@ -182,16 +182,19 @@ export function showOrderCheck(path, body, context, timeout) {
     var deadline = Date.now() + 10000;
     /** A closed position can disappear before an armed Panic flag is ever seen. */
     function until(pane, data) {
-        if (all && pane === "cores" && Array.isArray(data.cores)) {
+        if (all) {
+            // A remaining row can be a position. Only Cores can tell whether buys remain.
+            if (pane === "orders" && Array.isArray(data.orders)) return !data.orders.some(o => o.core === body.core);
+            if (pane !== "cores" || !Array.isArray(data.cores)) return false;
             if (data.cores.some(c => c.id === body.core && c.pending_buys === 0)) return true;
         } else if (pane === "orders" && Array.isArray(data.orders)) {
             if (path === "/api/panic") {
                 var row = data.orders.find(o => o.core === body.core && o.market === body.market);
                 if (!row || row.panic_armed === body.on) return true;
-            } else if (!data.orders.some(o => o.core === body.core && (all || o.uid === body.uid))) return true;
+            } else if (!data.orders.some(o => o.core === body.core && o.uid === body.uid)) return true;
         } else return false;
         if (Date.now() < deadline) return false;
-        showCmdLine(tr("mini_cmd_unknown"), "warn", { ...context, alwaysLabel: true });
+        showCmdLine(tr("mini_cmd_unknown"), "warn", { ...context, alwaysLabel: all });
         return true;
     }
     var detail = tr(all ? "mini_cmd_wait_cores" : "mini_cmd_wait_orders");

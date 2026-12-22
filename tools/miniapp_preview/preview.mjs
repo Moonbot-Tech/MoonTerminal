@@ -5274,19 +5274,24 @@ const SCREENS = [
     { name: "shell-stack", run: shellStack },
     { name: "shell-trade", api: () => coinApi(coinFeed()), run: shellTrade },
     { name: "shell", clock: true, run: shellFrames },
-    { name: "late-unconfirmed", clock: true, run: async (p, t) => {
+    { name: "late-unconfirmed", clock: true, api: () => chartOrders(liveFeed()), run: async (p, t) => {
         await p.evaluate(async base => {
             const { commandResult } = await import(base + "/js/tabs/outcomes.js");
             const { failure } = await import(base + "/js/core/api.js");
             const target = { action: "Cancel", target: "CORE_A" };
             commandResult("/api/order/cancel", { core: 8, uid: "77" }, failure(504), target);
             commandResult("/api/core/cancel_all", { core: 9 }, failure(0), target);
+            commandResult("/api/core/cancel_all", { core: 10 }, failure(504), { ...target, target: "CORE_B" });
         }, ASSET_BASE);
         await p.clock.fastForward(11000);
         await p.evaluate(async base => {
             const { reportRead } = await import(base + "/js/ui/cmd-line.js");
-            reportRead("cores", { cores: [{ id: 8, pending_buys: 0 }, { id: 9, pending_buys: null }] });
-            reportRead("orders", { orders: [{ core: 8, uid: "77" }] });
+            const last = document.querySelector("#cmd-status .cmd-status:last-child");
+            reportRead("orders", { orders: [{ core: 8, uid: "77" }, { core: 9 }, { core: 10, pnl: 1 }] });
+            if (!last.isConnected || !last.textContent.includes(window.telegramLabels.mini_cmd_wait_cores))
+                throw new Error("A filled position expired the pending-buy check");
+            reportRead("cores", { cores: [{ id: 8, pending_buys: 0 }, { id: 9, pending_buys: null }, { id: 10, pending_buys: 0 }] });
+            if (last.isConnected) throw new Error("Zero pending buys did not settle the original check");
         }, ASSET_BASE);
         const lines = await p.locator("#cmd-status .warn").allTextContents();
         if (lines.length !== 2 || lines.some(line => !line.includes(t.mini_cmd_unknown) || line.includes(t.mini_error_later)))
@@ -5294,6 +5299,16 @@ const SCREENS = [
         await shellShot(p, "unconfirmed");
         await p.clock.fastForward(4100);
         if (await p.textContent("#cmd-status")) throw new Error("Unconfirmed cancellation stayed forever");
+        // A sheet already supplies its own compact target. Do not label it twice on expiry.
+        await openChartOrder(p);
+        await p.route("**/api/order/cancel", route => route.fulfill({ status: 504, json: {} }));
+        await p.click(".order-actions .cmd-cancel");
+        await p.waitForSelector(".sheet-outcomes .warn");
+        await p.clock.fastForward(11000);
+        await p.waitForFunction(text => document.querySelector(".sheet-outcomes")?.textContent.includes(text), t.mini_cmd_unknown);
+        const warning = await p.textContent(".sheet-outcomes");
+        if (warning.split(t.mini_cmd_cancel_order).length !== 2 || warning.split(CHART_ORDER.core_name).length !== 2)
+            throw new Error("Expected one cancellation target in the sheet: " + warning);
     } },
     { name: "shell-start", ready: "#startup .skeleton", api: { "/api/session": () => ({ delay: 5000, body: { ok: true } }) }, run: async () => {} },
     { name: "shell-check-failed", ready: "#startup .error", api: { "/api/session": () => ({ status: 500 }) }, run: async (p, t) => {

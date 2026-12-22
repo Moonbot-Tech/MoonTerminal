@@ -236,8 +236,7 @@ fn a_chart_tap_is_the_terminal_order_for_a_known_rule() {
 #[test]
 #[ignore = "drives a synthetic core; needs MOON_SYNTH_CORE_STATE=1"]
 fn chart_trade_live_over_a_synthetic_core() {
-    use crate::mini_app::reads::{cores_for_profile, mini_cores};
-    use moon_core::feed::station::Profile;
+    use crate::mini_app::reads::mini_cores;
     use moon_core::telegram::web::MiniAppApiRequest;
     use moon_core::telegram::web::dto::OrderLineDto;
     use std::sync::mpsc::sync_channel;
@@ -326,8 +325,6 @@ fn chart_trade_live_over_a_synthetic_core() {
 
     // The synthetic feed publishes a filled long, one resting entry and a filled short.
     assert_eq!(mini_cores(&host, 7).unwrap().cores[0].pending_buys, Some(1));
-    let reports = cores_for_profile(&host, 7, Some(Profile::Reports)).unwrap();
-    assert_eq!(reports.cores[0].pending_buys, None);
 
     // A chat that is not the owner is refused by the owner gate, and nothing is remembered.
     host.config.telegram.authorized_chat_ids.push(9);
