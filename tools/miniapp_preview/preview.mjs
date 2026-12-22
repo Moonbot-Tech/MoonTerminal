@@ -3299,6 +3299,10 @@ async function shellFrames(p, t) {
     let abortCancel;
     await p.route("**/api/order/cancel", route => { abortCancel = () => route.abort(); });
     await p.route("**/api/orders", route => route.fulfill({ status: 500, json: {} }));
+    const ordersTime = await p.getAttribute("#app-updated", "title");
+    const orderKeys = () => p.locator(".order-row").evaluateAll(rows => rows.map(row => row.dataset.order).join());
+    const savedOrders = await orderKeys();
+    if (!ordersTime || !savedOrders) throw new Error("Missing initial Orders snapshot");
     await p.click(".chart-actions .cmd-cancel");
     await p.waitForSelector(".sheet-outcomes .pending");
     await shot("sending");
@@ -3310,21 +3314,22 @@ async function shellFrames(p, t) {
     if (!(await p.textContent(".sheet-outcomes")).includes(t.mini_cmd_unknown)) throw new Error("unknown expired early");
     await shot("unknown");
     await p.keyboard.press("Escape");
-    await p.waitForSelector('section[data-tab="orders"] .error');
+    await p.waitForSelector(".stale-bar button");
     await shot("order-failed");
-    const lostClock = [];
     for (const state of ["order-more", "back-orders"]) {
+        if (await orderKeys() !== savedOrders || !await p.isVisible(".order-row") || !await p.isVisible(".stale-bar button"))
+            throw new Error("Lost Orders or Retry in " + state);
         await p.click("#app-more");
         await shot(state);
-        if (await p.getAttribute("#app-updated", "title") || await p.innerText(".chart-updated") !== t.mini_more_no_read)
-            lostClock.push(state);
+        const expected = t.mini_more_clock.replace("{time}", ordersTime).replace("{tab}", t.mini_tab_trades + " · " + t.mini_deals_open);
+        if (await p.getAttribute("#app-updated", "title") !== ordersTime || await p.textContent(".chart-updated") !== expected)
+            throw new Error("Lost or redated the last good Orders clock in " + state);
         if (state === "order-more") {
             await nav(p, "settings");
             await p.evaluate(() => window.previewBack());
-            await p.waitForSelector('section[data-tab="orders"] .error');
+            await p.waitForSelector(".stale-bar button");
         } else await p.keyboard.press("Escape");
     }
-    if (lostClock.length) throw new Error("Discarded Orders retained a clock in " + lostClock.join(", "));
     await p.unroute("**/api/orders");
     await nav(p, "cores");
     await openFirstGroup(p, "cores");
