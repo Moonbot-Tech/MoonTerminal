@@ -363,6 +363,23 @@ pub(in crate::analytics) struct DataBlocks {
     pub(in crate::analytics) cores: AnyElement,
 }
 
+/// Padding around the Summary data page.
+pub(super) const PAGE_PAD: f32 = 10.0;
+/// Space between the chart and the insights column in a wide window.
+const BLOCK_GAP: f32 = 8.0;
+/// Chart's flex weight beside the unit-weight insights column.
+const CHART_WEIGHT: f32 = 2.0;
+
+/// Give the legend the chart slot's width before layout, without a second render on resize.
+pub(super) fn chart_width(window_width: f32, cols: KpiCols, cx: &App) -> f32 {
+    let body = window_width - 2.0 * design::ui_value(cx, PAGE_PAD);
+    if cols == KpiCols::Four {
+        (body - design::ui_value(cx, BLOCK_GAP)) * CHART_WEIGHT / (CHART_WEIGHT + 1.0)
+    } else {
+        body
+    }
+}
+
 /// Assemble the data page: KPI band, the main row, and the cores card. Wide windows put
 /// the chart beside the side column (2:1); below the four-column width the chart takes the full
 /// row with the side cards in two columns under it; below the two-column width everything
@@ -376,7 +393,7 @@ pub(in crate::analytics) struct DataBlocks {
 /// Returns:
 ///     The page column, not yet scrolled.
 pub(in crate::analytics) fn data_page_el(cols: KpiCols, b: DataBlocks, cx: &App) -> Div {
-    let gap = design::ui_px(cx, 8.0);
+    let gap = design::ui_px(cx, BLOCK_GAP);
     let slot = |sel: &'static str, el: AnyElement| {
         div()
             .debug_selector(move || sel.into())
@@ -394,7 +411,7 @@ pub(in crate::analytics) fn data_page_el(cols: KpiCols, b: DataBlocks, cx: &App)
             .gap(gap)
             .child(
                 slot("sum-main-chart", b.chart)
-                    .flex_grow(2.0)
+                    .flex_grow(CHART_WEIGHT)
                     .flex()
                     .flex_col(),
             )
@@ -448,7 +465,7 @@ pub(in crate::analytics) fn data_page_el(cols: KpiCols, b: DataBlocks, cx: &App)
     v_flex()
         .debug_selector(|| "sum-page".into())
         .w_full()
-        .p(design::ui_px(cx, 10.0))
+        .p(design::ui_px(cx, PAGE_PAD))
         .gap(gap)
         .child(
             div()
