@@ -14,7 +14,7 @@ import { emptyList } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
 import { listSplit } from "./list-split.js";
 import { syncSheetDock } from "../ui/sheet.js";
-import { openOrderSheet, syncOrderSheet, selectedOrder } from "./sheets/order-sheet.js";
+import { openOrderSheet, revokeOrderList, syncOrderSheet, selectedOrder } from "./sheets/order-sheet.js";
 import { restoreScroll, sections } from "./shell.js";
 
 // Dollar PnL of a set of orders: the sum of the server's dollar figures (order.pnl_usd) of
@@ -226,5 +226,10 @@ function paintOrders() {
     restoreScroll(y);
 }
 
-// The open-orders pane of the deals tab.
-export const ORDERS_TAB = { paint: paintOrders, path: "/api/orders", afterRead: syncOrderSheet };
+// The tape shares the list's grant. A denial must also retire the cached rows and clock.
+export const ORDERS_TAB = {
+    paint: paintOrders,
+    path: "/api/orders",
+    afterRead: syncOrderSheet,
+    revoke: revokeOrderList
+};

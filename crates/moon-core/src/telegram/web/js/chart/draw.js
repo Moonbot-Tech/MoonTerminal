@@ -137,6 +137,8 @@ export const drawMethods = {
         }
         if (activeY < 0 || activeY > plotH) activeY = null;
         var font = chartText(color, plotH, levels.length + (nowPrice != null ? 1 : 0) + (activeY == null ? 0 : 1));
+        // A short sheet can spend the entire axis on tags. Round down to whole device rows.
+        if (compactOrder) font.tagH = Math.floor(font.tagH * ratio) / ratio;
         var tagH = font.tagH;
         var axisW = CHART_AXIS_W;
         g.font = "600 " + font.micro + " " + mono;
@@ -290,7 +292,7 @@ export const drawMethods = {
             }
             g.globalAlpha = 1;
             g.fillStyle = color("--hint");
-            if (waiting || (this.opts.orderSheet && plotH < 70)) continue;
+            if (waiting) continue;
             var timeLabel = columns[i].label;
             var halfTime = g.measureText(timeLabel).width / 2;
             var lx = Math.max(halfTime, Math.min(plotW - halfTime, tx));
