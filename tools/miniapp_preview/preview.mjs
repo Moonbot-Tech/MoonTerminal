@@ -3940,7 +3940,13 @@ async function shellRail(p, t) {
             const stack = document.querySelector(".cstack");
             const box = stack.getBoundingClientRect();
             const nav = document.getElementById("app-nav").getBoundingClientRect();
-            if (box.height < 44 || box.bottom > nav.top + 1) problems.push("feedback height or bounds " + box.height);
+            const periods = document.getElementById("report-period").getBoundingClientRect();
+            const report = document.getElementById("report-body").getBoundingClientRect();
+            const inRail = box.left < nav.right - 1;
+            if (box.height < 44 || box.bottom > innerHeight + 1 || (inRail && box.bottom > nav.top + 1) ||
+                (box.left < periods.right && box.top < periods.bottom - 1) ||
+                (!inRail && box.top < report.bottom - 1))
+                problems.push("feedback overlaps controls or report " + JSON.stringify(box));
             const native = document.getElementById("fullscreen-status").getBoundingClientRect();
             if (native.height <= box.height && (native.top < box.top - 1 || native.bottom > box.bottom + 1))
                 problems.push("new native reply was not revealed");
@@ -5019,6 +5025,32 @@ const SCREENS = [
         }, ASSET_BASE);
         if (denied !== 403 || await p.$("#report-body .hero, .trade-row"))
             throw new Error("A direct read denial retained financial views");
+    } },
+    { name: "report-late-toggle", clock: true, run: async p => {
+        await phoneInsets(p);
+        await lateToggle(p, "report");
+        const poll = p.waitForResponse(r => r.url().endsWith("/api/report") && r.ok());
+        await p.clock.fastForward(16000);
+        await poll;
+        await p.waitForSelector("#report-body .hero-value");
+        await settle(p);
+        const issues = await p.evaluate(() => {
+            const blocked = [...document.querySelectorAll("#report-period button, #report-body .hero-value")].filter(node => {
+                const r = node.getBoundingClientRect();
+                return !node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+            }).map(node => node.textContent);
+            const feedback = document.querySelector(".cstack").getBoundingClientRect();
+            const periods = document.querySelector("#report-period").getBoundingClientRect();
+            if (feedback.height < 44 || (feedback.left < periods.right && feedback.top < periods.bottom))
+                blocked.push("feedback " + feedback.top + " periods end " + periods.bottom);
+            return blocked;
+        });
+        if (issues.length) throw new Error("Late result obscures Report " + JSON.stringify(issues));
+        for (const period of ["month", "last_month"]) {
+            await p.click('[data-period="' + period + '"]');
+            await p.waitForSelector("#report-body .hero-value");
+            await settle(p);
+        }
     } },
     { name: "report-read-failure", api: {
         "/api/report": () => ({ status: 500 }), "/api/trades": () => ({ status: 500 }),
