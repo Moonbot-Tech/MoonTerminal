@@ -187,7 +187,11 @@ landscape.addEventListener("change", () => {
 
 export const TRADES_TAB = {
     paint: paintTrades,
-    loading: () => showLoading(sections.trades, ["46%", "38%", "52%", "34%", "44%", "40%", "50%", "36%"]),
+    /** A cold load replaces the split, so the next paint needs a fresh list host. */
+    loading: () => {
+        dropList();
+        showLoading(sections.trades, ["46%", "38%", "52%", "34%", "44%", "40%", "50%", "36%"]);
+    },
     path: "/api/trades",
     pollMs: REPORT_POLL_MS,
     revoke: revokeTrades,
