@@ -120,13 +120,7 @@ fn update_button(
         .child(
             MoonButton::new("terminal-update")
                 .when(label.is_empty(), |button| {
-                    button.leading_icon(moon_ui::MoonButtonIconSlot::new(
-                        if matches!(state, UpdateState::Failed { .. }) {
-                            "icons/refresh-cw.svg"
-                        } else {
-                            "icons/arrow-up.svg"
-                        },
-                    ))
+                    button.leading_icon(moon_ui::MoonButtonIconSlot::new("icons/arrow-up.svg"))
                 })
                 .label(label)
                 .variant(variant)
