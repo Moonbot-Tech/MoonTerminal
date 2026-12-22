@@ -343,7 +343,7 @@ impl ExchangeBooksPanel {
             let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
             let current =
                 live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
-            if binding.axis_changed(current.as_ref(), current_band) {
+            if binding.axis_changed(current.as_ref()) {
                 self.click.reset();
                 self.last_press = None;
                 return Some(BookOrderSent {

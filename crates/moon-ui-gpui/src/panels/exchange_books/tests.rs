@@ -1199,7 +1199,7 @@ fn exchange_books_reject_changed_axes_before_dispatch() {
     let (guard, dispatch) = press.split_once("match intent {").expect("dispatch");
     assert!(!guard.contains("=> target.band"));
     assert!(guard.contains("live.current_target("));
-    assert!(guard.contains("binding.axis_changed(current.as_ref(), current_band)"));
+    assert!(guard.contains("binding.axis_changed(current.as_ref())"));
     assert!(guard.contains("exchange_books.price_moved"));
     assert!(dispatch.contains("warn_in_active_window") && dispatch.contains("stop_propagation"));
 }
@@ -1227,7 +1227,11 @@ fn exchange_books_release_relinquishes_the_band(cx: &mut TestAppContext) {
         bottom: -5.,
     };
     panel.update(cx, |panel, cx| {
+        let old = cx.new(|_| None::<[f32; 2]>);
+        panel.reserve_inset(band, &old, |insets, gaps, _| *insets = gaps, cx);
+        assert_eq!(*old.read(cx), Some([8., 5.]));
         panel.reserve_inset(band, &insets, |insets, gaps, _| *insets = gaps, cx);
+        assert_eq!(*old.read(cx), None);
     });
     let retained = panel.clone();
     drop(panel);
@@ -1422,6 +1426,107 @@ fn exchange_books_unaligned_ladder_fits_whole_rows(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("books-row-2-627").is_none());
 }
 
+/// Exercise a real docked book under the stacked group header at maximum zoom.
+struct ShortGroup {
+    host: gpui::Entity<Host>,
+    scroll: ScrollHandle,
+}
+
+impl Render for ShortGroup {
+    /// Include the toolbar, strip and footer in the same vertical budget as the dock.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui::{ParentElement, Styled, div};
+        let toolbar = div().w_full().h(px(design::toolbar_height(cx))).flex_none();
+        let status = div()
+            .w_full()
+            .h(design::fit_h_px(cx, design::STATUS_H, 13., 4.5))
+            .flex_none();
+        let dock = moon_ui::v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(div().h(px(32.)).flex_none())
+            .child(div().flex_1().min_h_0().w_full().child(self.host.clone()))
+            .child(div().h(px(118.)).flex_none());
+        moon_ui::v_flex()
+            .size_full()
+            .child(div().h(px(2. * design::header_height(cx))).flex_none())
+            .child(crate::shell::workspace_stack(
+                toolbar,
+                dock,
+                status,
+                &self.scroll,
+                window,
+                cx,
+            ))
+    }
+}
+
+/// A short group must expose at least one complete, actionable price below both book headers.
+#[gpui::test]
+fn exchange_books_reachable_at_maximum_group_zoom(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let scroll = ScrollHandle::new();
+    let pressed = Rc::new(Cell::new(None));
+    let window = cx.open_window(size(px(260.), px(170.)), |_, cx| {
+        let probe = cx.new(|cx| {
+            let mut probe = Probe::with_controls(132., false, UiThemeMode::Light, cx);
+            probe.books = BooksViewModel::routed_fixture(2);
+            probe.pressed = pressed.clone();
+            probe
+        });
+        ShortGroup {
+            host: cx.new(|_| Host(probe)),
+            scroll: scroll.clone(),
+        }
+    });
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    scroll.set_offset(point(px(0.), -px(135.)));
+    draw(visual);
+    draw(visual);
+    let price = bounds(visual, "books-row-2-630");
+    assert!(
+        price.top() >= px(70.) && price.bottom() <= px(170.),
+        "{price:?}"
+    );
+    visual.simulate_click(price.center(), Modifiers::none());
+    assert_eq!(pressed.take(), Some((2, 630)));
+    visual.update(|window, _| window.remove_window());
+}
+
+/// An offline warning in the body leaves the ordinary amount beside the core.
+#[gpui::test]
+fn empty_offline_size_stays_beside_core(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let mut probe = Probe::new(Case::OwnSize);
+    let column = &mut probe.books.columns[0];
+    column.selected.connected = false;
+    column.rows.clear();
+    let window = cx.open_window(size(px(840.), px(600.)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let name = bounds(visual, "books-name-2");
+    let amount = bounds(visual, "books-suffix-2");
+    assert_eq!(amount.left() - name.right(), px(4.));
+    visual.update(|window, _| window.remove_window());
+}
+
 /// Until the next sample, a detached grid keeps its first price against the header.
 /// A 100px body fits five 17px rows and must not expose the sixth as a hit target.
 #[gpui::test]
@@ -1460,7 +1565,19 @@ fn exchange_books_detached_resize_keeps_whole_top_anchored_rows(cx: &mut TestApp
         let visual = &mut VisualTestContext::from_window(window.into(), cx);
         draw(visual);
         let top = bounds(visual, "books-head-2").bottom();
+        let x = bounds(visual, first).center().x;
         visual.simulate_resize(size(px(680.), top + px(108.)));
+        visual.simulate_mouse_down(
+            point(x, top + px(97.)),
+            gpui::MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert_eq!(pressed.take(), None, "clipped price on first frame");
+        visual.simulate_mouse_up(
+            point(x, top + px(97.)),
+            gpui::MouseButton::Left,
+            Modifiers::none(),
+        );
         draw(visual);
         let bottom = bounds(visual, "books-col-2").bottom();
         assert_eq!(bottom - top, px(100.));

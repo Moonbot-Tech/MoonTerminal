@@ -456,6 +456,7 @@ pub(super) fn select_columns(
                 binding: None,
                 revision: None,
                 book_rev: None,
+                sampled_grid: None,
                 stale: false,
                 feedback: Feedback::Idle,
                 confirmed_row: None,
@@ -663,6 +664,7 @@ pub(super) struct OrderTarget {
     incarnation: u64,
     route: (CoreId, u64),
     size: Option<f64>,
+    local_center: Option<i64>,
     pub(super) band: Option<Band>,
     pub(super) grid_tick: f64,
     pub(super) col_tick: f64,
@@ -696,10 +698,15 @@ impl RowBinding {
         })
     }
 
-    /// An adjacent chart may be too zoomed out to align. Compare the effective grid
-    /// on both sides, falling back to the raw axis only when the target disappeared.
-    pub(super) fn axis_changed(&self, current: Option<&OrderTarget>, raw: Option<Band>) -> bool {
-        self.target.band != current.map_or(raw, |target| target.band)
+    /// Compare effective price axes, including local anchors and both tick sizes.
+    /// A vanished target no longer certifies the painted price, even without a chart.
+    pub(super) fn axis_changed(&self, current: Option<&OrderTarget>) -> bool {
+        current.is_none_or(|live| {
+            self.target.band != live.band
+                || self.target.local_center != live.local_center
+                || self.target.grid_tick != live.grid_tick
+                || self.target.col_tick != live.col_tick
+        })
     }
 
     /// A changed destination or tick must never reinterpret a press on a previous render.
@@ -758,6 +765,7 @@ pub(super) struct BookColumn {
     binding: Option<Rc<OrderTarget>>,
     revision: Option<MarketRevisions>,
     book_rev: Option<u64>,
+    sampled_grid: Option<Grid>,
     stale: bool,
 }
 
@@ -825,6 +833,7 @@ impl BookColumn {
             incarnation: data.operation_incarnation(),
             route: (revision.provider, revision.generation),
             size: self.selected.size_usdt,
+            local_center: grid.band.is_none().then_some(grid.center),
             band: grid.band,
             grid_tick: grid.tick,
             col_tick,
@@ -863,6 +872,7 @@ impl BookColumn {
     ) {
         self.binding = None;
         self.book_rev = None;
+        self.sampled_grid = grid;
         let Some(market) = self.market().map(str::to_owned) else {
             return;
         };
@@ -1040,6 +1050,7 @@ impl BooksViewModel {
                 column.rows = std::mem::take(&mut old.rows);
                 column.depth = std::mem::take(&mut old.depth);
                 column.book_rev = old.book_rev;
+                column.sampled_grid = old.sampled_grid;
                 column.stale = old.stale;
                 if old.selected.connected {
                     column.revision = old.revision;
@@ -1103,7 +1114,6 @@ impl BooksViewModel {
             *last_grid = None;
             return;
         };
-        let previous = self.grid;
         let grid = chart_grid(
             feed,
             instrument,
@@ -1116,7 +1126,7 @@ impl BooksViewModel {
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
             if self.chooser.prefs.off.contains(&column.selected.venue)
-                || (!column.selected.connected && self.grid == previous)
+                || (!column.selected.connected && self.grid == column.sampled_grid)
             {
                 column.binding = None;
                 continue;

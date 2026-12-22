@@ -79,16 +79,19 @@ pub(super) fn half_rows(scroll: &ScrollHandle, cx: &App) -> i64 {
     half_rows_for_height(scroll.bounds().size.height, cx)
 }
 
+/// Count the rows that fit between the two-line header and the scrollbar.
+fn whole_rows(height: Pixels, cx: &App) -> usize {
+    let body = f32::from(height) - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
+    (body / row_height(cx)).floor() as usize
+}
+
 /// Center an odd number of whole rows. A partial cell must never take an order.
 pub(super) fn half_rows_for_height(height: Pixels, cx: &App) -> i64 {
-    let height = f32::from(height);
-    if height <= 0.0 {
+    if height <= px(0.) {
         // The first sample precedes layout. Start with the mockup's full ladder.
         return 14;
     }
-    let body = height - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
-    let rows = body / row_height(cx);
-    ((rows - 1.0) * 0.5).floor().max(0.0) as i64
+    (whole_rows(height, cx).saturating_sub(1) / 2) as i64
 }
 
 /// All venues share the same two-line header and row geometry.
@@ -243,9 +246,10 @@ fn core_line(
     let has_status = status.is_some();
     let full = flatten_lines(&selected.name);
     let picker = column.cores.len() > 1 && !column.feedback.locked();
+    let warning = column.offline() && !column.rows.is_empty() && !picker;
     let suffix = if has_status {
         None
-    } else if column.offline() && !column.rows.is_empty() && !picker {
+    } else if warning {
         Some(t!("exchange_books.offline").to_string())
     } else if selected.size_usdt != size {
         Some(format!("· {}", order_size(selected.size_usdt)))
@@ -328,9 +332,9 @@ fn core_line(
             line.child(
                 div()
                     .flex_none()
-                    .when(column.offline() && !picker, |status| status.ml_auto())
+                    .when(warning, |status| status.ml_auto())
                     .debug_selector(|| format!("books-suffix-{core}"))
-                    .text_color(rgb(if column.offline() && !picker {
+                    .text_color(rgb(if warning {
                         design::danger_color(p)
                     } else {
                         design::chrome_label_color(p)
@@ -559,9 +563,7 @@ fn book(
         let visible = if grid.band.is_some() || viewport_height <= px(0.) {
             rows.as_slice()
         } else {
-            let body =
-                f32::from(viewport_height) - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
-            let count = (body / row_height(cx)).floor() as usize;
+            let count = whole_rows(viewport_height, cx);
             if detached {
                 &rows[..count.min(rows.len())]
             } else {
@@ -580,6 +582,36 @@ fn book(
             })
             .debug_selector(|| format!("books-plot-{core}"))
             .when(column.offline(), |body| body.opacity(0.4));
+        // ScrollHandle still describes the prior frame during render. Prepaint sees
+        // the actual row boxes and every ancestor clip, including a resized dock.
+        let whole = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let painted = whole.clone();
+        let depth = model.depth_theme.is_some();
+        let continuous = depth && grid.band.is_some();
+        let body = body.when(!continuous, |body| {
+            body.on_children_prepainted(move |mut rows, window, _| {
+                let clip = window.content_mask().bounds;
+                if depth && !rows.is_empty() {
+                    rows.remove(0); // Full-height canvas, never a row.
+                }
+                rows.retain(|row| row.top() >= clip.top() && row.bottom() <= clip.bottom());
+                *painted.borrow_mut() = rows;
+            })
+        });
+        let press = move |binding: &RowBinding,
+                          event: &MouseDownEvent,
+                          window: &mut Window,
+                          cx: &mut App| {
+            let y = event.position.y;
+            if continuous
+                || whole
+                    .borrow()
+                    .iter()
+                    .any(|row| y >= row.top() && y < row.bottom())
+            {
+                press(binding, event, window, cx);
+            }
+        };
         if let Some(theme) = &model.depth_theme {
             let body = body
                 .debug_selector(|| format!("books-depth-{core}"))

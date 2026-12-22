@@ -186,8 +186,8 @@ impl Menu {
     fn stops(&self) -> Vec<Stop> {
         let mut stops = vec![];
         for (i, row) in self.list.rows.iter().enumerate() {
-            stops.push(Stop::Tick(row.key.clone()));
             stops.push(Stop::Grip(row.key.clone()));
+            stops.push(Stop::Tick(row.key.clone()));
             if i > 0 {
                 stops.push(Stop::Move(row.key.clone(), -1));
             }
@@ -205,7 +205,11 @@ impl Menu {
             return;
         }
         self.keyboard = keyboard;
-        self.active = self.stops().remove(0);
+        self.active = self
+            .list
+            .rows
+            .first()
+            .map_or(Stop::Reset, |row| Stop::Tick(row.key.clone()));
         self.scroll.set_offset(point(px(0.), px(0.)));
         let owner = window.window_handle();
         let weak = cx.weak_entity();
