@@ -100,7 +100,9 @@ export function openTradeSheet(trade, inline, deny, deselect) {
     }
     renderSummary();
     if (!inline) body.appendChild(result);
-    var chips = chartChips(body, TRADE_RANGES, "deal", function (key) {
+    // Fit the landscape plot and chips together before the scrollable details.
+    const plot = inline ? body.appendChild(el("div", "tape-plot")) : body;
+    var chips = chartChips(plot, TRADE_RANGES, "deal", function (key) {
         state.range = key;
         pressChip(chips, key);
         if (state.chart && state.data) {
@@ -109,7 +111,7 @@ export function openTradeSheet(trade, inline, deny, deselect) {
             provenance();
         }
     });
-    var area = chartArea(body);
+    var area = chartArea(plot);
     var legend = el("div", "chart-legend");
     legend.hidden = true;
     body.appendChild(legend);
@@ -273,8 +275,9 @@ export function openTradeSheet(trade, inline, deny, deselect) {
             }
         });
     }
+    /** Keep the tape frame mounted while the read is pending. */
     function load() {
-        chartSkeleton(area);
+        chartSkeleton(area, ["80%", "60%", "70%"]);
         legend.hidden = true;
         source.textContent = tr("mini_chart_loading");
         fetchTicks();

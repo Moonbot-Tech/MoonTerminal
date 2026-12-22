@@ -26,12 +26,11 @@
 .side-nav #deals-switch .segments { margin: 0; }
 .side-nav #deals-switch .segments button { padding: 0; font-size: min(var(--fs-small), 7cqi); }
 .side-nav #deals-switch { container-type: inline-size; }
-.side-nav:has(section[data-tab="orders"]:not([hidden])) #deals-switch {
-    position: static;
-    width: auto;
-    border: 0;
-    padding-inline: var(--sp-3);
+section[data-tab="trades"] .skel-row {
+    height: calc(30 * var(--px));
+    align-items: center;
 }
+section[data-tab="trades"] > .skeleton { overflow-y: auto; }
 
 .trade-panes { flex: 1; min-height: 0; display: flex; }
 .trade-list { min-width: 0; flex: 1; overflow-y: auto; scrollbar-width: none; }
@@ -63,7 +62,7 @@
     outline-offset: -2px;
 }
 .trade-row.selected {
-    background-color: color-mix(in srgb, var(--shell-link) 10%, transparent);
+    background-color: color-mix(in srgb, var(--shell-link) 7%, transparent);
     box-shadow: inset 3px 0 var(--shell-link);
 }
 .trade-row:active {
@@ -115,8 +114,8 @@ section[data-tab="trades"] .list-caption {
     padding: var(--sp-2-5) var(--sp-4) var(--sp-1-5);
     font-size: var(--fs-small);
 }
-.side-nav section[data-tab="trades"] .list-caption {
-    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--tap) + var(--sp-3) + 3 * var(--px));
+.side-nav section:is([data-tab="trades"], [data-tab="orders"]) .pane-summary {
+    top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--deals-h, var(--tap)));
     padding-inline: var(--sp-3);
 }
 .side-nav .trade-detail {
@@ -233,6 +232,12 @@ section[data-tab="trades"] .list-caption {
     font-size: var(--fs-small);
     gap: var(--sp-1);
 }
+.closed-detail .chart-state.chart-loading {
+    align-items: flex-start;
+    gap: var(--sp-2-5);
+    padding: var(--sp-4);
+}
+.closed-detail .chart-loading .skel { height: var(--sp-2-5); }
 .closed-detail .chart-retry {
     min-width: var(--tap);
     min-height: var(--tap);
@@ -269,7 +274,19 @@ section[data-tab="trades"] .list-caption {
 .trade-panes:not(.folded) .sheet-close { display: none; }
 .trade-detail .sheet-scroll .chart-tf { padding-inline: var(--sp-2); }
 .trade-detail .chart-area { margin-inline: var(--sp-2); }
-.trade-detail :is(.chart-state, .chart-wrap) { height: min(56dvh, calc(180 * var(--px))); }
+.tape-plot {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+}
+.tape-plot .chart-tf { flex: none; }
+.tape-plot .chart-area {
+    box-sizing: content-box;
+    height: calc(180 * var(--px));
+    min-height: calc(96 * var(--px) / var(--ui-scale));
+}
+.tape-plot :is(.chart-state, .chart-wrap) { height: 100%; }
+.tape-plot .chart-state { overflow-y: auto; justify-content: safe center; }
 .trade-detail .sheet-result { padding: var(--sp-1) var(--sp-3); border-top: 1px solid var(--shell-line); }
 .trade-detail .sheet-result .hero-value { font-size: calc(18 * var(--px)); }
 .trade-detail .trade-meta { padding: 0 var(--sp-3) var(--sp-2); }
