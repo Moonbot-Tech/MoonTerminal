@@ -1,5 +1,5 @@
 // The Report tab owns the selected period, its in-memory copies and the two
-// lists. Exports REPORT_TAB, mountReportChrome and clearReports. Only the shell reads.
+// lists. Exports REPORT_TAB and mountReportChrome. Only the shell reads.
 
 import { REPORT_POLL_MS } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
@@ -7,7 +7,7 @@ import { shortDate, yearOf } from "../core/format.js";
 import { hapticSelection } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
-import { forgetRead, hasData, lastRaw, payloads, setPayload, storeRead } from "../core/store.js";
+import { forgetRead, hasData, lastRaw, payloads, storeRead } from "../core/store.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
 import { applyMoney } from "../ui/money.js";
@@ -38,15 +38,14 @@ let scope;
 let split;
 let expiry;
 
-/** Discard all financial snapshots on access loss, including the shell's retained pane. */
-export function clearReports() {
+/** Discard every period alongside the shell's retained snapshot on access loss. */
+function clearReports() {
     clearTimeout(expiry);
     copies.clear();
     scope = null;
-    forgetRead("report");
-    setPayload("report", null);
     split?.stop();
-    clear(reportBody);
+    split = null;
+    reportExpanded = false;
 }
 
 /** Never carry a scope or a period across a host that cannot attest it. */
@@ -266,7 +265,7 @@ export const REPORT_TAB = {
             setSpinning(false);
     },
     afterRead: remember,
-    denied: clearReports,
+    revoke: clearReports,
     dropped: () => split?.stop(),
     path: "/api/report",
     body: function () { return { period: period }; },

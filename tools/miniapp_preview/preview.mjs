@@ -4119,6 +4119,48 @@ const SCREENS = [
         });
         if (!bounded) throw new Error("core list must be bounded with ellipsized names");
     } },
+    { name: "report-denial", api: () => ({
+        "/api/report": () => ({ body: { ...fixture("report_today"), scope: "A", valid_until_ms: Date.now() + 60000 } }),
+        "/api/cores": () => ({ status: 403 }),
+    }), run: async p => {
+        await p.waitForSelector("#report-body .hero");
+        await nav(p, "deals");
+        await p.waitForSelector(".trade-row");
+        await nav(p, "cores");
+        await p.waitForSelector('section[data-tab="cores"] .error');
+        // Inspect the same turn as navigation, before any replacement request can finish.
+        const leaks = await p.evaluate(async base => {
+            const { hasData, lastRaw, payloads } = await import(base + "/js/core/store.js");
+            const leaks = ["report", "trades"].filter(key => hasData[key] || lastRaw[key] || payloads[key]);
+            if (document.querySelector("#report-body .hero, .trade-row")) leaks.push("retained view");
+            for (const tab of ["report", "deals"]) {
+                document.querySelector('#app-nav [data-tab="' + tab + '"]').click();
+                if (!document.querySelector("section:not([hidden]) .skeleton") || document.querySelector(".stale-bar"))
+                    leaks.push(tab + " first paint");
+            }
+            return leaks;
+        }, ASSET_BASE);
+        if (leaks.length) throw new Error("Access loss retained " + leaks.join(", "));
+        await p.waitForSelector(".trade-row");
+        await p.route("**/api/report", route => route.fulfill({ status: 403, json: {} }));
+        await nav(p, "report");
+        await p.waitForSelector("#report-body .error");
+        if (await p.$(".trade-row")) throw new Error("Report denial retained trades");
+    } },
+    { name: "report-read-failure", api: {
+        "/api/report": () => ({ status: 500 }), "/api/trades": () => ({ status: 500 }),
+    }, run: async (p, t) => {
+        const failures = [];
+        for (const tab of ["report", "deals"]) {
+            if (tab === "deals") await nav(p, tab);
+            const panel = p.locator("section:not([hidden]) .error");
+            await panel.waitFor();
+            if (await panel.locator("h3").textContent() !== t.mini_error_unreadable ||
+                await panel.locator("p").textContent() !== t.mini_error_unreadable_note ||
+                !await panel.locator(".retry").isEnabled()) failures.push(tab);
+        }
+        if (failures.length) throw new Error("Wrong 500 panel on " + failures.join(", "));
+    } },
     { name: "report-transitions", clock: true, api: () => {
         let calls = 0;
         return { "/api/report": raw => {
