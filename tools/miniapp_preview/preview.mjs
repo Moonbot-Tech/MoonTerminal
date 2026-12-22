@@ -5533,6 +5533,7 @@ const SCREENS = [
         }, scaleFor(p));
         if (!bounded) throw new Error("Core list must scroll within five rows and show full names and exchanges");
     } },
+    /** A denial must clear Report and trade data even when a direct Chart read fails from Orders. */
     { name: "report-denial", api: () => ({
         "/api/report": () => ({ body: { ...fixture("report_today"), scope: "A", valid_until_ms: Date.now() + 60000 } }),
         "/api/cores": () => ({ status: 403 }),
@@ -5566,7 +5567,7 @@ const SCREENS = [
         await nav(p, "deals");
         await p.waitForSelector(".trade-row");
         await p.click('[data-seg="orders"]');
-        await p.waitForSelector("section[data-tab=orders] .summary");
+        await p.waitForSelector("section[data-tab=orders] .order-summary");
         // The Chart reader uses the API directly, outside the shell's tab-read lifecycle.
         await p.route("**/api/coin/ticks", route => route.fulfill({ status: 403, json: {} }));
         const denied = await p.evaluate(async base => {
