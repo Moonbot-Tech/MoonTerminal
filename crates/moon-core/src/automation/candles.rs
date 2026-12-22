@@ -3,9 +3,9 @@
 //! # Where the bars come from
 //!
 //! The same place the terminal's chart tops its history up from: the venue's PUBLIC kline REST,
-//! through [`crate::market::kline_fill`] — one worker thread, the process-wide per-host gate
-//! ([`crate::market::trade_replay::gate`], which for Binance also stops at 75% of the IP's
-//! reported weight, so a station sharing its server with a core leaves the core its share), the
+//! through [`crate::market::kline_fill`] — a queue per host, the process-wide per-host gate
+//! ([`crate::market::trade_replay::gate`], which keeps background requests to a fifth of the limit
+//! beside a core on the same address, and for Binance stops at 75% of the IP's reported weight), the
 //! venue's page size and depth limit, and a memo of every window already asked. The core is
 //! never asked: its `GetCoinCardCandles` spends the core's own exchange weight and moves the ONE
 //! candle timeframe a core holds, under any chart the terminal has open on it.
@@ -385,7 +385,8 @@ pub fn read(
             notes.insert(&market.name, NO_ROOM);
             continue;
         }
-        if fill.request(cache, exchange_key, venue, &market.name, window) > 0 {
+        let background = kline_fill::Priority::Background;
+        if fill.request(cache, exchange_key, venue, &market.name, window, background) > 0 {
             asked.push(market);
         }
     }

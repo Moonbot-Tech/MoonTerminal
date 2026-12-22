@@ -8,6 +8,7 @@
 //! makes each core its own provider (see `MarketDataMode`).
 
 pub mod candles;
+mod day_move;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod golden;
@@ -31,6 +32,7 @@ use crate::feed::{OrderBook, Tick};
 use crate::session::CoreId;
 
 pub use candles::{CandleViewCfg, ChartCandle};
+pub use day_move::{DayMove, DayShape};
 pub use screener::{MeasuredTicker, ScreenerRow, SharedScreenerRow, measured_signed_delta};
 pub use source::{
     ArbQuote, ArbVenue, CORE_ARCHIVE_RETENTION_MS, CandleReadParams, CatalogLookup,

@@ -56,24 +56,16 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
             let font = text.resolve_font(&gpui::font(tokens.font_family(true)));
             text.layout_width(font, px(tokens.font(10.5)), '0')
         });
-        let volumes = [1_234_567.0, 98_765.0, 12_345.0]
+        let volumes = [1_234_567.0, 2_345.0]
             .map(|volume| moon_core::util::fmt::short(volume, moon_core::util::fmt::Form::Label));
         for (row, key, full_text, always_overflows) in [
             (0, "market", LONG_COIN, true),
-            (0, "exchange", LONG_VENUE, true),
             (1, "core", LONG_CORE, true),
             (0, "vol24", &volumes[0], false),
-            (0, "hvol", &volumes[1], false),
-            (0, "vol5m", &volumes[2], false),
-            (0, "ask", "0.00000002972", true),
+            (0, "vol1m", &volumes[1], false),
             (0, "d24h", "25.3%", false),
-            (0, "d1h", "14.3%", false),
-            (0, "d15m", "2.3%", false),
-            (0, "funding", "-0.08%", false),
             (0, "lev", "5–20 / 20 I/C", false),
-            (0, "orders", "297", false),
             (0, "pnl", "-638.55$", false),
-            (0, "pos", "32592593", false),
         ] {
             let col = super::DEFAULT_COLS
                 .iter()
@@ -99,13 +91,17 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
             bounds(&mut visual, format!("moon-table-cell-tooltip:{full_text}"));
         }
 
+        let mut keys = super::DEFAULT_COLS.to_vec();
+        keys.push("exchange");
+        let mut visual = layout_fixture::open(cx, &keys, false);
+        draw(&mut visual);
         let logo = bounds(&mut visual, "screener-exchange-logo".into());
         assert!(
             (0..2).any(|row| inside(
                 logo,
                 bounds(&mut visual, format!("moon-table-cell-{row}-1"))
             )),
-            "the loaded logo must fit the default Exchange cell"
+            "the loaded logo must fit the Exchange cell added to the default view"
         );
 
         let mut narrow = layout_fixture::open(cx, &["exchange"], true);
@@ -126,11 +122,11 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
         bounds(&mut narrow, format!("moon-table-cell-tooltip:{LONG_VENUE}"));
 
         // These optional columns share the production renderer and must fit when enabled.
-        let mut keys = super::DEFAULT_COLS.to_vec();
+        let mut keys = super::FORMER_COLS.to_vec();
         keys.extend([super::TYPE_KEY, super::LISTED_KEY, "step"]);
         let mut visual = layout_fixture::open(cx, &keys, false);
         draw(&mut visual);
-        for key in [super::TYPE_KEY, super::LISTED_KEY, "step"] {
+        for key in keys.iter().copied() {
             let col = COLS
                 .iter()
                 .filter(|col| keys.contains(&col.0))
@@ -147,12 +143,11 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
     }
 }
 
-/// The default order must match the rendered schema and contain the agreed 15 columns.
+/// The default order must match the rendered schema and contain the agreed eight columns.
 #[test]
-fn default_view_is_fifteen_columns_in_order() {
+fn default_view_is_eight_columns_in_order() {
     let expected = [
-        "market", "exchange", "core", "vol24", "hvol", "vol5m", "ask", "d24h", "d1h", "d15m",
-        "funding", "lev", "orders", "pnl", "pos",
+        "market", "core", "vol24", "vol1m", "d24h", "move24h", "lev", "pnl",
     ];
     assert_eq!(super::DEFAULT_COLS, expected);
     let rendered: Vec<_> = COLS
@@ -179,12 +174,56 @@ fn fresh_layout_gets_default_cols_and_vol_desc() {
     }
 }
 
+/// Eight columns are for a trader who opens the Screener for the first time. Any trace of an earlier
+/// opening, and he keeps the sixteen of that time, listed in his layout or not.
+///
+/// Breakage: judging by the stored list alone — a trader of an older version who never touched the
+/// columns has none, and half of his table would be gone after an update.
+#[test]
+fn only_a_first_opening_gets_the_short_view() {
+    let id = "screener-table:win";
+    let shown = |change: &dyn Fn(&mut moon_core::config::WindowLayout)| {
+        let mut layout = moon_core::config::WindowLayout::default();
+        change(&mut layout);
+        assert!(super::migrate_layout(&mut layout, id));
+        layout.table_visible_columns[id].clone()
+    };
+    assert_eq!(shown(&|_| ()), super::DEFAULT_COLS);
+    // The terminal used without its Screener.
+    assert_eq!(
+        shown(&|layout| layout.profit_monitor_open = true),
+        super::DEFAULT_COLS
+    );
+
+    assert_eq!(
+        shown(&|layout| layout.screener_columns_migration = Some(1)),
+        super::FORMER_COLS
+    );
+    let place = moon_core::config::GeomRect {
+        x: 100,
+        y: 80,
+        w: 1500,
+        h: 760,
+        maximized: false,
+        fullscreen: false,
+        display_uuid: None,
+    };
+    assert_eq!(
+        shown(&|layout| layout.screener_window = Some(place)),
+        super::FORMER_COLS
+    );
+    assert_eq!(
+        shown(&|layout| layout.screener_columns = Some(vec!["market".into()])),
+        super::FORMER_COLS
+    );
+}
+
 /// Install version four once, including on a fresh layout so the marker gets flushed.
 #[test]
 fn reset_runs_once_and_marker_blocks_second_run() {
     let mut layout = moon_core::config::WindowLayout::default();
     assert!(super::migrate_layout(&mut layout, "screener-table:win"));
-    assert_eq!(layout.screener_columns_migration, Some(4));
+    assert_eq!(layout.screener_columns_migration, Some(5));
     assert!(!super::migrate_layout(&mut layout, "screener-table:win"));
 }
 
@@ -198,11 +237,46 @@ fn user_choice_after_reset_survives_reopen() {
         .table_visible_columns
         .get_mut(id)
         .unwrap()
-        .retain(|column| column != "funding");
+        .retain(|column| column != "lev");
     assert!(!super::migrate_layout(&mut layout, id));
     let visible = super::restore_visible_columns(layout.table_visible_columns.get(id).cloned());
-    assert_eq!(visible.len(), 14);
-    assert!(!visible.contains("funding"));
+    assert_eq!(visible.len(), super::DEFAULT_COLS.len() - 1);
+    assert!(!visible.contains("lev"));
+}
+
+/// The view as it was shipped before the `24h Move` column gets it, once; a list the trader changed
+/// stays his, and hiding the new column holds.
+///
+/// Breakage: raise the version with a reset, and every trader's view is gone; leave it as it was, and
+/// nobody who has opened the Screener ever sees the column.
+#[test]
+fn a_column_shipped_later_joins_an_untouched_view_only() {
+    let id = "screener-table:win";
+    let old = |list: Vec<String>| {
+        let mut layout = moon_core::config::WindowLayout::default();
+        layout.screener_columns_migration = Some(4);
+        layout.table_visible_columns.insert(id.into(), list);
+        layout
+    };
+    let mut shipped: Vec<String> = super::FORMER_COLS.iter().map(|k| k.to_string()).collect();
+    shipped.retain(|key| key != "move24h");
+
+    let mut untouched = old(shipped.clone());
+    assert!(super::migrate_layout(&mut untouched, id));
+    let list = untouched.table_visible_columns.get_mut(id).unwrap();
+    assert!(list.contains(&"move24h".to_string()) && list.len() == super::FORMER_COLS.len());
+    *list = shipped.clone();
+    assert!(!super::migrate_layout(&mut untouched, id));
+    assert_eq!(untouched.table_visible_columns[id], shipped);
+
+    let own: Vec<String> = shipped
+        .iter()
+        .filter(|k| *k != "funding")
+        .cloned()
+        .collect();
+    let mut changed = old(own.clone());
+    assert!(super::migrate_layout(&mut changed, id));
+    assert_eq!(changed.table_visible_columns[id], own);
 }
 
 /// A file saved while the table had the auto-figures column: the column goes and nothing else does.
@@ -283,7 +357,7 @@ fn reset_replaces_full_market_desc_layout() {
         .table_column_order
         .insert(id.into(), vec!["market".into(), "ask".into()]);
     assert!(super::migrate_layout(&mut layout, id));
-    assert_eq!(layout.table_visible_columns[id], super::DEFAULT_COLS);
+    assert_eq!(layout.table_visible_columns[id], super::FORMER_COLS);
     assert!(layout.screener_columns.is_none());
     assert_eq!(layout.table_sorts[id].column, "vol24");
     assert!(!layout.table_sorts[id].ascending);
@@ -380,7 +454,7 @@ fn cached_float_keys_match_standard_total_order_across_bit_patterns() {
 #[test]
 fn index_sort_matches_direct_rows_for_every_column_and_direction() {
     use super::{Entry, lev_sort, num_key};
-    use moon_core::market::ScreenerRow;
+    use moon_core::market::{DayMove, DayShape, ScreenerRow};
     let entries = || {
         [
             f64::NAN,
@@ -414,6 +488,10 @@ fn index_sort_matches_direct_rows_for_every_column_and_direction() {
                 d_72h: value,
                 funding_pct: value,
                 mark_delta_pct: (i % 3 != 0).then_some(value),
+                day_move: (i % 3 != 0).then_some(DayMove {
+                    change_pct: value,
+                    shape: DayShape::Up,
+                }),
                 price_step: value,
                 core_pnl: value,
                 session: (i % 3 != 0).then_some(value),

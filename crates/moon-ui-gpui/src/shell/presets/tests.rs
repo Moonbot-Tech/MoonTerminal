@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::{AppContext, IntoElement, div, px, size};
 use moon_core::config::presets::sections::columns::ColumnsSection;
 use moon_core::config::presets::{
-    Axis, BUILTIN_FULL, LoadResult, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode, PresetNode,
-    PresetState, PresetTopology, Sections,
+    Axis, LoadResult, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode, PresetNode, PresetState,
+    PresetTopology, Sections,
 };
 use moon_core::config::{DetectViewFile, LiteCfg, ProfileAge, WindowLayout};
 use moon_ui::{
@@ -18,6 +18,32 @@ use serde_json::json;
 use super::sections::{columns, manual_dock};
 use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
+
+/// A retired built-in cannot leave the picker without an active row after restart.
+#[test]
+fn live5_missing_builtin_reopens_the_mode_default() {
+    let mut state = PresetState::default();
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("full");
+    state.group_mut("GROUP_B").active_manual = PresetId::builtin("scalping");
+    let (state, dirty, _) = boot_state(
+        LoadResult::Loaded(Box::new(state)),
+        ProfileAge::FirstRun,
+        &["GROUP_A".into(), "GROUP_B".into()],
+        &WindowLayout::default(),
+        &Default::default(),
+        None,
+        &DetectViewFile::default(),
+    );
+    assert_eq!(
+        state.active("GROUP_A", PresetMode::Manual),
+        PresetId::builtin("style_moonbot")
+    );
+    assert!(dirty && state.groups["GROUP_A"].pending_manual_apply);
+    assert_eq!(
+        state.active("GROUP_B", PresetMode::Manual),
+        PresetId::builtin("scalping")
+    );
+}
 
 /// A pre-upgrade journal stored visibility separately and only the report's live schema.
 /// Reading the same dock through the smaller host must not turn either personal row dirty.
@@ -1123,7 +1149,8 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
             app,
         );
     });
-    for (width, expected) in [(800., 220.), (1600., 400.)] {
+    // At 800 the divider and chart leave 154 px. At 880 the full quarter fits.
+    for (width, expected) in [(800., 154.), (880., 220.), (1600., 400.)] {
         let mut area = None;
         let window = cx.open_window(size(px(width), px(600.)), |window, cx| {
             let dock = cx.new(|cx| DockArea::new("workspace", Some(DOCK_VERSION), window, cx));
@@ -1143,14 +1170,14 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                 })
                 .collect();
             let extent = [width, 600.];
-            let full = PresetId::from(BUILTIN_FULL);
+            let expanded = PresetId::builtin("arbitrage");
             let minimal = PresetId::user("chart");
             let mut state = PresetState::default();
             let mode = PresetMode::Manual;
             let group = "GROUP_A";
-            state.group_mut(group).active_manual = full.clone();
+            state.group_mut(group).active_manual = expanded.clone();
             let factory = |id: &PresetId| {
-                let tree = if id == &full {
+                let tree = if id == &expanded {
                     layout(0.25)
                 } else {
                     PresetTopology {
@@ -1195,9 +1222,9 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
             )]);
             let lean = state.switch_plan(group, mode, &minimal, captured, factory);
             assert_eq!(apply(lean.apply, cx).panel_names(), ["ChartTabs"]);
-            let back = state.switch_plan(group, mode, &full, Sections::new(), factory);
+            let back = state.switch_plan(group, mode, &expanded, Sections::new(), factory);
             assert_eq!(apply(back.apply, cx), moved);
-            let reset = apply(state.reset(group, &full, factory), cx);
+            let reset = apply(state.reset(group, &expanded, factory), cx);
             let DockTopologyNode::Split { sizes, .. } = reset.center else {
                 panic!("split lost")
             };
@@ -1640,7 +1667,7 @@ fn shared_auto_switch_includes_closed_groups() {
 fn reset_and_undo_broadcast_visibility_without_order() {
     let mut state = PresetState::default();
     let mut layout = WindowLayout::default();
-    let id = PresetId::from(BUILTIN_FULL);
+    let id = PresetId::builtin("arbitrage");
     let columns = |visible: &str, order: &str| {
         let mut c = ColumnsSection::default();
         c.report.visible = vec![visible.into()];
@@ -1787,7 +1814,7 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     );
     assert!(column >= 200.);
     fit.fit(&mut dock, [1280., 720.]);
-    // At 900 px the preferred book and a full plot still need 24 px more.
+    // At 900 px the preferred book must yield to the chart and its controls.
     // The pair is back in a split and the drag must survive the local clamp.
     let DockTopologyNode::Split { items, sizes, .. } = &dock.center else {
         panic!("root")
@@ -1799,7 +1826,7 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     let DockTopologyNode::Split { sizes, .. } = &items[1] else {
         panic!("expanded pair")
     };
-    assert_eq!(sizes[1], Some(374.));
+    assert_eq!(sizes[1], Some(254.));
     assert_eq!(fit.preferred_topology(dock), preferred);
 }
 
@@ -1828,7 +1855,7 @@ fn arbitrage_short_host_and_outer_drag_keep_a_whole_venue() {
         panic!("pair")
     };
     let books = sizes[1].expect("books");
-    assert!(books >= 134. && width - books - 6. >= 520.);
+    assert!(books >= 254. && width - books - 6. >= 640.);
     dock = fit.preferred_topology(dock);
     assert_eq!(dock, original);
 }
@@ -1849,7 +1876,9 @@ fn explicit_middle_chart_yields_only_above_the_book_minimum() {
     let preferred = dock.clone();
     let mut fit = super::DockFit::default();
     fit.fit(&mut dock, [1280., 720.]);
-    assert_eq!(dock, preferred);
+    // The width already compresses the books. Only height should change below.
+    let fitted = dock.clone();
+    assert_eq!(fit.preferred_topology(fitted.clone()), preferred);
     fit.fit(&mut dock, [1280., 300.]);
     let DockTopologyNode::Split { items, .. } = &dock.center else {
         panic!("root")
@@ -1860,7 +1889,8 @@ fn explicit_middle_chart_yields_only_above_the_book_minimum() {
     assert!(sizes[1].expect("chart") >= 156.);
     assert!((sizes.iter().flatten().sum::<f32>() - 288.).abs() < 0.01);
     fit.fit(&mut dock, [1280., 720.]);
-    assert_eq!(dock, preferred);
+    assert_eq!(dock, fitted);
+    assert_eq!(fit.preferred_topology(dock), preferred);
 }
 
 /// Removing a leaf changes a column's identity but must not convert its fitted width into an edit.
@@ -1912,7 +1942,7 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
             app,
         )
     });
-    let extent = [1280., 720.];
+    let extent = [1440., 720.];
     let mut area = None;
     let window = cx.open_window(size(px(extent[0]), px(extent[1])), |window, cx| {
         let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));
@@ -2004,24 +2034,6 @@ fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext)
     .expect("window");
 }
 
-/// The full layout's standalone card feed must identify itself even before the first alert.
-#[test]
-fn live4_full_identifies_detections_in_the_empty_panel() {
-    let sections = super::factory(PresetMode::Manual, &PresetId::from(BUILTIN_FULL));
-    let tree: PresetTopology =
-        serde_json::from_value(sections["manual_dock"].clone()).expect("full");
-    assert!(tree.panel_names().iter().any(|name| name == "Detects"));
-    let header = include_str!("../../panels/detects/mod.rs")
-        .split_once("fn show_dock_header(")
-        .expect("standalone header")
-        .1
-        .split_once("\n    }")
-        .expect("header body")
-        .0;
-    assert!(header.contains("!self.strip"));
-    assert!(!include_str!("../../panels/detects/popup.rs").contains("dock.tab.detects"));
-}
-
 /// Auto Full keeps the operational tabs above Orders, which gets a fifth or its minimum.
 #[test]
 fn builtins_match_the_shell_defaults() {
@@ -2031,13 +2043,6 @@ fn builtins_match_the_shell_defaults() {
         let portable: PresetTopology = serde_json::from_value(sections[key].clone()).expect("dock");
         topology::pixels(portable, [1280., 720.])
     };
-    let full = tree(PresetMode::Manual, BUILTIN_FULL, "manual_dock");
-    let mut classic = super::migration::default_classic().normalized();
-    let DockTopologyNode::Split { sizes, .. } = &mut classic.center else {
-        panic!("missing Classic split")
-    };
-    sizes[1] = Some(144.);
-    assert_eq!(full, classic);
     let auto = tree(PresetMode::Auto, BUILTIN_FULL_AUTO, "auto_dock");
     let mut expected =
         crate::shell::workspace::topology::default_auto_workspace_topology().normalized();
@@ -2537,11 +2542,15 @@ fn p3_fix_manual_drag_refreshes_signature() {
 /// At short heights the lower panel needs its minimum instead of a fifth.
 #[test]
 fn p3_fix_effective_dock_comparison() {
-    let id = PresetId::from(BUILTIN_FULL);
-    let mode = PresetMode::Manual;
+    let id = PresetId::user("short-host");
     let extent = [1280., 440.];
-    let base = super::factory(mode, &id);
-    let tree: PresetTopology = serde_json::from_value(base["manual_dock"].clone()).expect("tree");
+    let mut tree = layout(0.2);
+    let PresetNode::Split { axis, children, .. } = &mut tree.center else {
+        panic!("split");
+    };
+    *axis = Axis::Vertical;
+    children[1].0 = panel("Orders");
+    let base = Sections::from([("manual_dock".into(), json!(tree))]);
     let installed = topology::pixels(tree.clone(), extent);
     let mut captured = topology::capture(&installed, extent);
     if let (PresetNode::Split { children: a, .. }, PresetNode::Split { children: b, .. }) =

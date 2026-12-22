@@ -7,7 +7,10 @@ use gpui::{
 use moon_core::config::UiThemeMode;
 use moon_ui::{MoonButtonSize, MoonTheme};
 
-use super::super::{filters_captions, filters_dropdown, filters_trigger_w};
+use super::super::{
+    bar_switch, bar_switch_w, filters_captions, filters_dropdown, filters_trigger_w,
+    switch_captions,
+};
 use super::min_window_size;
 use crate::controls::trigger_fit;
 
@@ -84,15 +87,36 @@ fn the_filters_button_reserves_what_it_draws(cx: &mut TestAppContext) {
     }
 }
 
-/// Catches the floor creeping back up from where dropping the auto-figures controls put it, in any
-/// language at the default font: a control added to the bar, a caption grown in a translation, or a
-/// yielding part (the count) reserved again would make the Screener wider beside a chart (#1423).
+/// Catches the floor measuring a switch differently from what draws: its caption in another font or size
+/// than the component's would clip the column menu right of it.
 #[gpui::test]
-fn the_window_goes_as_narrow_as_its_shipped_columns(cx: &mut TestAppContext) {
+fn the_switches_reserve_what_they_draw(cx: &mut TestAppContext) {
+    install_theme(cx);
+    for locale in LOCALES {
+        let _locale = crate::test_locale::force(locale);
+        for caption in switch_captions().map(Some).into_iter().chain([None]) {
+            let reserved = cx.update(|cx| bar_switch_w(caption.as_deref(), cx));
+            let shown = caption.clone();
+            let drawn = drawn_width(cx, move |_| {
+                bar_switch("probe-switch", shown.clone()).into_any_element()
+            });
+            assert!(
+                (drawn - reserved).abs() <= 1.0,
+                "{locale}: {caption:?} draws {drawn} px, the floor reserves {reserved}"
+            );
+        }
+    }
+}
+
+/// Catches the floor creeping back up, in any language at the default font: a control added to the
+/// bar, a caption grown in a translation, or a yielding part (the count) reserved again would make
+/// the Screener wider beside a chart (#1423).
+#[gpui::test]
+fn the_window_goes_narrow_beside_a_chart(cx: &mut TestAppContext) {
     install_theme(cx);
     for locale in LOCALES {
         let _locale = crate::test_locale::force(locale);
         let width = cx.update(|cx| min_window_size(cx)).width;
-        assert!(width <= px(620.0), "{locale}: the window needs {width:?}");
+        assert!(width <= px(660.0), "{locale}: the window needs {width:?}");
     }
 }

@@ -284,24 +284,84 @@ impl KlineRoute {
         }
     }
 
+    /// Bars of `kind_min` minutes one request of this route may ask for: [`Self::max_rows`], and
+    /// fewer where the venue also caps the TIME one request spans.
+    ///
+    /// Bitget futures is the one that does ([`BITGET_FUTURES_WINDOW_MIN`]), and only the daily bar
+    /// reaches its cap inside a page.
+    pub const fn page_bars(self, kind_min: u32) -> usize {
+        let (rows, bar) = (self.max_rows(), kind_min as usize);
+        match self {
+            Self::BitgetFutures if bar * rows > BITGET_FUTURES_WINDOW_MIN => {
+                BITGET_FUTURES_WINDOW_MIN / bar
+            }
+            _ => rows,
+        }
+    }
+
+    /// Least time between two candle pages on this route's host.
+    ///
+    /// Venues that count requests, read or measured on 2026-12-22; a quarter of the limit is left
+    /// free at least, as on Binance's ledger:
+    ///
+    /// - OKX `history-candles`: 20 requests per 2 seconds per IP;
+    /// - Bitget `history-candles`: no figure found in its documentation; its answers carry
+    ///   `x-mbx-used-remain-limit`, which read 4 after one request, so a second's quota is taken
+    ///   to be 5;
+    /// - Gate, 200 per 10 seconds per endpoint, and Bybit, 600 per 5 seconds, are far above the
+    ///   gate's own floor.
+    ///
+    /// Binance and Hyperliquid count weight ([`Self::request_weight`]).
+    pub const fn page_interval(self) -> std::time::Duration {
+        match self {
+            Self::OkxSpot | Self::OkxSwap => std::time::Duration::from_millis(134),
+            Self::BitgetSpot | Self::BitgetFutures => std::time::Duration::from_millis(267),
+            Self::BinanceSpot
+            | Self::BinanceUsdM
+            | Self::BinanceCoinM
+            | Self::Bybit
+            | Self::GateSpot
+            | Self::GateFutures
+            | Self::Hyperliquid => super::gate::MIN_INTERVAL,
+        }
+    }
+
     /// Weight to reserve before sending a page of up to [`Self::max_rows`] candles.
     ///
     /// Binance USD-M and COIN-M klines weigh by `limit`: 1 below 100, 2 below 500, 5 through
-    /// 1 000, and 10 above that, so the 1 500-row page this route asks for weighs 10. Spot
+    /// 1 000, and 10 above that, so a full page of 1 500 rows weighs 10. Spot
     /// klines weigh 2 flat (`binance-spot-api-docs` rest-api.md, read 2026-09-26).
     ///
     /// Hyperliquid charges 20 for `candleSnapshot` plus one per 60 returned candles.
-    /// The count is unknown at admission, so reserve a full page and round up the last group.
+    /// The count is unknown at admission, so what the page may hold is reserved, and the last group
+    /// rounded up.
     /// <https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits>
     ///
     /// Returns:
     ///     Weight against the host's IP budget, or 0 for venues that count requests directly.
     pub const fn request_weight(self) -> u32 {
+        self.weight_of(self.max_rows())
+    }
+
+    /// [`Self::request_weight`] of a request for up to `rows` candles.
+    pub const fn weight_of(self, rows: usize) -> u32 {
         match self {
-            Self::BinanceUsdM | Self::BinanceCoinM => futures_kline_weight(self.max_rows()),
+            Self::BinanceUsdM | Self::BinanceCoinM => futures_kline_weight(rows),
             Self::BinanceSpot => 2,
-            Self::Hyperliquid => 20 + self.max_rows().div_ceil(60) as u32,
+            Self::Hyperliquid => 20 + rows.div_ceil(60) as u32,
             _ => 0,
+        }
+    }
+
+    /// The `limit` to send for a request that `rows` candles at most can answer.
+    ///
+    /// Binance futures charge by it, whatever they return: a day of 5-minute bars weighs 10 at 1 500
+    /// and 2 at 288, with the same answer (MEASURED on 2026-12-22, USD-M and COIN-M). Elsewhere it
+    /// costs nothing, and [`Self::max_rows`] goes out.
+    pub const fn limit_for(self, rows: usize) -> usize {
+        match self {
+            Self::BinanceUsdM | Self::BinanceCoinM if rows < self.max_rows() => rows,
+            _ => self.max_rows(),
         }
     }
 
@@ -323,6 +383,11 @@ impl KlineRoute {
         }
     }
 }
+
+/// The longest window, in minutes, one Bitget futures candle request may span. MEASURED on
+/// 2026-12-22: 90 days are answered and 91 refused with `40017`, whatever the bar. Bitget spot has
+/// no such cap: it answers 200 daily bars.
+const BITGET_FUTURES_WINDOW_MIN: usize = 90 * 1_440;
 
 /// USD-M and COIN-M `GET /klines` weight for a `limit` of `rows`.
 ///
@@ -420,8 +485,8 @@ impl TradeRoute {
     /// arms' `exchangeInfo`, read 2026-09-26). The planned pace stays at or under 75% of that
     /// budget, 1 800 weight per minute, which is one page every 670 ms: 90 pages in a minute
     /// spend exactly 1 800, and 667 ms would not. Kline pages on the same host are not free —
-    /// a 1 500-row page weighs 10 — and [`super::gate::ReplayGate::pace_weighted`] counts both
-    /// against that 1 800, so the floor alone is not the whole budget. Spot aggTrades weigh 4
+    /// a 1 500-row page weighs 10 — and [`super::gate::ReplayGate::pace_as`] counts both against
+    /// that 1 800, of which background work gets less, so the floor alone is not the whole budget. Spot aggTrades weigh 4
     /// (spot rest-api.md, 2026-09-26) and the default floor already sits under 75% of spot's
     /// 6 000. Every other route's documented limit is met by the gate's default floor.
     ///

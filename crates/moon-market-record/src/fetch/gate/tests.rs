@@ -167,7 +167,7 @@ fn a_missing_or_malformed_weight_header_does_not_stop_the_host() {
     assert_eq!(parse_u32_header(Some(" 1801 ")), Some(1801));
 
     let limit = binance_weight_limit("fapi.binance.com").expect("futures limit");
-    assert_eq!(weight_budget(limit), 1_800);
+    assert_eq!(share_of(limit, WEIGHT_SHARE_PERCENT), 1_800);
     assert!(!weight_over_share(1_800, limit), "75% exactly is allowed");
     assert!(weight_over_share(1_801, limit));
 
@@ -477,7 +477,10 @@ fn hyperliquid_books_snapshot_weight_without_binance_header_stops() {
     let host = route.host();
     let slot = gate.pace_weighted(host, MIN_INTERVAL, route.request_weight());
     assert_eq!(gate.paced.lock().unwrap()[host].weights, [(slot, 29)]);
-    assert_eq!(pacing_weight_limit(host).map(weight_budget), Some(900));
+    assert_eq!(
+        pacing_weight_limit(host).map(|limit| share_of(limit, WEIGHT_SHARE_PERCENT)),
+        Some(900)
+    );
     assert!(!gate.note_used_weight(host, 1_201, slot, 1_700_000_000));
 }
 
@@ -486,7 +489,7 @@ fn hyperliquid_books_snapshot_weight_without_binance_header_stops() {
 #[test]
 fn the_pace_keeps_agg_trades_and_klines_under_1800_a_minute() {
     let limit = binance_weight_limit("fapi.binance.com").expect("futures limit");
-    let budget = weight_budget(limit);
+    let budget = share_of(limit, WEIGHT_SHARE_PERCENT);
     assert_eq!(budget, 1_800);
     let floor = TradeRoute::BinanceUsdMAggTrades.page_interval();
     assert!(floor >= Duration::from_millis(667));
@@ -500,7 +503,10 @@ fn the_pace_keeps_agg_trades_and_klines_under_1800_a_minute() {
     assert_eq!(crate::fetch::venue_caps::futures_kline_weight(100), 2);
     // Spot's documented weights at the default 100 ms floor already sit under 75% of 6 000,
     // which is why that host joins the same ledger without a longer floor.
-    let spot_budget = weight_budget(binance_weight_limit("data-api.binance.vision").unwrap());
+    let spot_budget = share_of(
+        binance_weight_limit("data-api.binance.vision").unwrap(),
+        WEIGHT_SHARE_PERCENT,
+    );
     assert_eq!(spot_budget, 4_500);
     let spot_flat_out = 600 * TradeRoute::BinanceSpotAggTrades.request_weight()
         + 600 * KlineRoute::BinanceSpot.request_weight();
@@ -549,5 +555,137 @@ fn the_pace_keeps_agg_trades_and_klines_under_1800_a_minute() {
     assert!(
         in_window <= budget,
         "window holding the kline spent {in_window}"
+    );
+}
+
+/// Beside a core, background work spends a fifth of what the exchange allows, evenly; without one,
+/// nothing but the host's floor is between two requests.
+///
+/// Breakage: the fifth taken of 75 % and not of the limit, or a host that counts requests left at
+/// its full pace.
+#[test]
+fn a_core_beside_leaves_background_a_fifth_of_the_limit() {
+    let gap = |route: KlineRoute, weight| background_gap(route.host(), weight).as_millis();
+    let a_minute = 60_000;
+    // 480 weight of Binance futures' 2 400: 24 pages of trades a minute, 96 candle pages of 5.
+    assert_eq!(gap(KlineRoute::BinanceUsdM, 20) * 24, a_minute);
+    assert_eq!(gap(KlineRoute::BinanceUsdM, 5) * 96, a_minute);
+    // 2 of OKX's 10 requests a second, 1 of Bitget's 5, 4 of Gate's 20.
+    assert_eq!(gap(KlineRoute::OkxSpot, 0), 500);
+    assert_eq!(gap(KlineRoute::BitgetSpot, 0), 1_000);
+    assert_eq!(gap(KlineRoute::GateSpot, 0), 250);
+    assert_eq!(gap(KlineRoute::Bybit, 0), 0, "24 a second: above the floor");
+
+    let gate = ReplayGate::new();
+    let host = KlineRoute::OkxSpot.host();
+    let ask = |priority| gate.pace_as(priority, host, MIN_INTERVAL, 0);
+    let core = gate.core_beside(host);
+    let first = ask(Priority::Background);
+    let opened = ask(Priority::Now);
+    assert!(
+        opened - first < Duration::from_millis(400),
+        "a chart does not pay for the background"
+    );
+    let second = ask(Priority::Background);
+    assert!(second - first >= Duration::from_millis(500));
+    drop(core);
+    // What the last one owes still stands, the ones after it owe nothing.
+    let third = ask(Priority::Background);
+    let fourth = ask(Priority::Background);
+    assert!(fourth - third < Duration::from_millis(400));
+}
+
+/// Two cores beside are two notes: the host is free again when both are gone.
+#[test]
+fn the_last_core_gone_gives_the_budget_back() {
+    let gate = ReplayGate::new();
+    let host = KlineRoute::BinanceUsdM.host();
+    let (one, two) = (gate.core_beside(host), gate.core_beside(host));
+    drop(one);
+    assert_eq!(gate.cores()[host], 1);
+    drop(two);
+    assert_eq!(gate.cores()[host], 0);
+}
+
+/// A chart opened while background work waits for the budget goes first.
+///
+/// Breakage: background work that books its slot ahead, a minute away here, and every later request
+/// behind it.
+#[test]
+fn background_work_waiting_for_the_budget_holds_no_slot() {
+    let gate = std::sync::Arc::new(ReplayGate::new());
+    let host = KlineRoute::BinanceUsdM.host();
+    let _core = gate.core_beside(host);
+    // The background fifth is spent: 480 in one request.
+    let spent = gate.pace_as(Priority::Background, host, Duration::ZERO, 480);
+    let waiting = gate.clone();
+    // Left behind: its turn comes a minute from now.
+    std::thread::spawn(move || waiting.pace_as(Priority::Background, host, MIN_INTERVAL, 5));
+    std::thread::sleep(Duration::from_millis(100));
+    let opened = gate.pace_as(Priority::Now, host, MIN_INTERVAL, 5);
+    assert!(opened - spent < Duration::from_secs(5));
+}
+
+/// Without a core background work leaves a chart opened after it a part of the minute's budget.
+///
+/// Breakage: one share for both, where the chart waits for the minute to pass.
+#[test]
+fn a_spent_background_share_leaves_a_chart_its_own() {
+    let gate = ReplayGate::new();
+    let host = KlineRoute::Hyperliquid.host();
+    // 70 % of 1 200.
+    let spent = gate.pace_as(Priority::Background, host, Duration::ZERO, 840);
+    let opened = gate.pace_as(Priority::Now, host, MIN_INTERVAL, 45);
+    assert!(opened - spent < Duration::from_secs(5));
+}
+
+/// A page of trades keeps 670 ms from the request before it and still gets its turn among candle
+/// pages that keep 100 ms.
+///
+/// Breakage: background work that takes a slot only once it is due. The trades never see 670 ms of
+/// silence while the candles load, and the tuner stands still.
+#[test]
+fn a_heavy_page_gets_its_turn_among_light_ones() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = std::sync::Arc::new(ReplayGate::new());
+    let host = KlineRoute::BinanceUsdM.host();
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let (light, stop) = (gate.clone(), done.clone());
+    let candles = std::thread::spawn(move || {
+        // Bounded: a page that never gets its turn fails the test instead of hanging it.
+        for _ in 0..40 {
+            if !stop.load(Ordering::Relaxed) {
+                light.pace_as(Priority::Background, host, MIN_INTERVAL, 1);
+            }
+        }
+    });
+    let asked = Instant::now();
+    let floor = TradeRoute::BinanceUsdMAggTrades.page_interval();
+    std::thread::sleep(Duration::from_millis(150));
+    gate.pace_as(Priority::Background, host, floor, 20);
+    let waited = asked.elapsed();
+    done.store(true, Ordering::Relaxed);
+    candles.join().expect("the candle thread");
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
+}
+
+/// The slot found without booking is the first at which the window has room, however many bookings
+/// have to leave it.
+#[test]
+fn a_heavy_request_waits_for_as_many_bookings_as_it_needs() {
+    let start = Instant::now();
+    let at = |s: u64| start + Duration::from_secs(s);
+    let booked = VecDeque::from([(at(0), 40), (at(10), 30), (at(20), 30)]);
+    let slot = |now, weight| {
+        let slot = free_slot(Some(at(20)), &booked, now, Duration::ZERO, weight, 100);
+        (slot - start).as_secs()
+    };
+    assert_eq!(slot(at(30), 40), 60);
+    assert_eq!(slot(at(30), 41), 70);
+    assert_eq!(slot(at(75), 41), 75, "two have left by then");
+    assert_eq!(
+        slot(at(30), 500),
+        80,
+        "heavier than the budget: when it is alone"
     );
 }

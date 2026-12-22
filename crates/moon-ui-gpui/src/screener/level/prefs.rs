@@ -30,7 +30,7 @@ impl CellTf {
     ];
 
     /// What the layout stores: the timeframe in minutes, or `auto`.
-    fn key(self) -> String {
+    pub(super) fn key(self) -> String {
         match self {
             Self::Auto => "auto".to_string(),
             Self::One(tf) => (tf.ms() / 60_000).to_string(),

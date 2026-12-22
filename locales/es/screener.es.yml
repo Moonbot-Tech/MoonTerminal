@@ -94,12 +94,25 @@ screener.level.figures: "Figuras automáticas: las líneas por las que se eligen
 screener.level.change_tip: "Cambio del precio en 24 horas"
 screener.level.distance_tip: "Hasta el nivel más cercano: en porcentaje del precio y en ATR, el rango medio de una barra"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
-screener.level.alert_tip: "Poner una alerta en el nivel, %{price}"
-screener.level.alert_set: "Ya hay una alerta en %{price}. Arrastra la línea para moverla, quítala con un clic derecho en ella"
+screener.level.alert_tip: "Poner una alerta: pulsa aquí y luego haz clic en el precio que quieras en el gráfico de cualquier moneda"
+screener.level.alert_armed: "Haz clic en el precio que quieras en el gráfico de cualquier moneda. Para cancelar, Esc o la campana otra vez"
 screener.level.alert_place: "Alerta en %{price}"
+screener.level.alert_level: "Alerta en el nivel, %{price}"
 screener.level.alert_remove: "Eliminar la alerta en %{price}"
 screener.level.arrival_flash: "%{tab}: marco parpadeante en la moneda nueva"
 screener.level.arrival_flash_tip: "Cuando la búsqueda pone otra moneda en la cuadrícula, su gráfico parpadea un momento, como uno recién abierto"
+# The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
+# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+screener.preview.switch: "Vista"
+screener.preview.switch_tip: "El gráfico de la moneda elegida en la tabla"
+screener.preview.narrow: "No hay sitio para el gráfico junto a la tabla: ensancha la ventana"
+screener.preview.back: "Moneda anterior de la tabla"
+screener.preview.next: "Moneda siguiente de la tabla"
+screener.preview.count: "Un gráfico o cuatro marcos temporales a la vez"
+screener.preview.choose: "Aquí irá el gráfico de la moneda elegida en la tabla"
+screener.news.title: "Noticias"
+screener.news.switch_tip: "Las noticias de la moneda elegida en la tabla, debajo de ella"
+screener.news.none: "No hay noticias de esta moneda"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Ajustes del Screener"

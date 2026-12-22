@@ -1,9 +1,9 @@
 //! The tour's steps, in the order they are shown.
 //!
-//! One step is one entry of [`STEPS`]: the control it points at and its two locale keys. The
-//! recipe for a new step is in the module doc of [`super`].
+//! One step is one entry of a tour's list ([`Tour::steps`]): the control it points at and its two
+//! locale keys. The recipe for a new step is in the module doc of [`super`].
 
-use super::TourTarget;
+use super::{ScreenerStop, TourTarget};
 use crate::chrome::lite::LiteControl;
 
 /// One step of the tour: what it points at and what it says.
@@ -17,7 +17,26 @@ pub(crate) struct TourStep {
     pub text: &'static str,
 }
 
-/// Every step, first to last.
+/// Which tour runs: each has its own window and its own steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tour {
+    /// The newcomer's tour of the main window.
+    Newcomer,
+    /// The tour of the Screener window's coin table.
+    Screener,
+}
+
+impl Tour {
+    /// The tour's steps, first to last.
+    pub(super) fn steps(self) -> &'static [TourStep] {
+        match self {
+            Tour::Newcomer => &STEPS,
+            Tour::Screener => &SCREENER_STEPS,
+        }
+    }
+}
+
+/// Every step of the newcomer's tour, first to last.
 ///
 /// The order follows the newcomer's first look at the window: how to get the hidden controls back,
 /// which workspace they are in, then the trading row left to right from picking a coin to the exit
@@ -72,5 +91,35 @@ pub(crate) const STEPS: [TourStep; 10] = [
         target: TourTarget::Lite(LiteControl::Settings),
         title: "tour.settings.title",
         text: "tour.settings.text",
+    },
+];
+
+/// Every step of the Screener's tour: its tabs, then the coin tab's bottom bar left to right, then
+/// the window's settings with the button that starts the tour.
+const SCREENER_STEPS: [TourStep; 5] = [
+    TourStep {
+        target: TourTarget::Screener(ScreenerStop::Tabs),
+        title: "tour.screener_tabs.title",
+        text: "tour.screener_tabs.text",
+    },
+    TourStep {
+        target: TourTarget::Screener(ScreenerStop::Cores),
+        title: "tour.screener_cores.title",
+        text: "tour.screener_cores.text",
+    },
+    TourStep {
+        target: TourTarget::Screener(ScreenerStop::Preview),
+        title: "tour.screener_preview.title",
+        text: "tour.screener_preview.text",
+    },
+    TourStep {
+        target: TourTarget::Screener(ScreenerStop::Columns),
+        title: "tour.screener_columns.title",
+        text: "tour.screener_columns.text",
+    },
+    TourStep {
+        target: TourTarget::Screener(ScreenerStop::Settings),
+        title: "tour.screener_settings.title",
+        text: "tour.screener_settings.text",
     },
 ];

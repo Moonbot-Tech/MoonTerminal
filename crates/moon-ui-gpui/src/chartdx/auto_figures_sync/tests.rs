@@ -1189,7 +1189,7 @@ fn a_caption_names_the_tag_and_skips_what_a_line_lacks() {
 /// Unnamed period-extreme lines name their own period and side, while named rows keep the row name
 /// plus tag; merged captions use the same per-line name.
 ///
-/// Breakage: restoring the combined row title on each line ("Day high and low · High"), or building
+/// Breakage: restoring the combined row title on each line ("Max/Min today · High"), or building
 /// a merged caption from a different name than the standalone one.
 #[test]
 fn unnamed_period_extremes_name_each_line_and_merged_caption() {
@@ -1233,7 +1233,7 @@ fn unnamed_period_extremes_name_each_line_and_merged_caption() {
     let mut day = row_for(ExtremePeriod::Day);
     day.preset = Some(AutoFigurePreset::Extremes24h);
     let title = RowTitle::of(&day, DetectorKind::PeriodExtreme);
-    assert_eq!(title.text(), "Day high and low");
+    assert_eq!(title.text(), "Max/Min today");
     let high = CaptionValues {
         title: &title,
         tag: Some(LineTag::High),

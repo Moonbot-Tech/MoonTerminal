@@ -189,16 +189,20 @@ impl AutoFigureRow {
 
     /// Locale key of the name this row takes when [`Self::name`] is empty, if it has one: its
     /// preset's, read against the detector it holds now ([`AutoFigurePreset::title_key`]), so a
-    /// calendar row named by its period follows the period the reader picked.
+    /// calendar row named by its period follows the period the reader picked. A row of a period's
+    /// high and low is named by the period with no preset too: several of them stand side by side,
+    /// and the kind alone would call them all the same.
     ///
     /// The model carries no dictionary, so the key is all it can hand over; the terminal turns it
     /// into words with `t!()`.
     pub fn title_key(&self) -> Option<&'static str> {
         self.name
             .is_empty()
-            .then(|| {
-                self.preset
-                    .and_then(|preset| preset.title_key(&self.detector, self.tf))
+            .then(|| match self.detector.known() {
+                Some(DetectorParams::PeriodExtreme(p)) => Some(presets::extremes_key(p.period)),
+                _ => self
+                    .preset
+                    .and_then(|preset| preset.title_key(&self.detector, self.tf)),
             })
             .flatten()
     }

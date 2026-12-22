@@ -1,11 +1,13 @@
-//! Keyboard scrolling of the Screener table.
+//! What the keyboard does to the Screener table: it scrolls, and with the preview or the news on
+//! screen the arrows step through the coins instead ([`step_of`]).
 //!
 //! The table runs in `controlled_row_selection` mode (#1424) so that the opened-coin mark is the
 //! only tint a row ever gets. In that mode `MoonDataTable` no longer reacts to Up, Down, Home,
 //! End, PageUp or PageDown: in its own mode each of them moved the table's line-number selection
 //! and scrolled only to keep that line on screen, so a controlled table leaves the keys to its
 //! owner. This module gives them back as pure scrolling of the table's own scroll handle — the
-//! viewport moves, no row is selected, and the mark stays on the coin it names.
+//! viewport moves, no row is selected, and the mark stays on the coin it names. With the preview
+//! or the news on screen the arrows move that mark instead: it is what they step through.
 
 use gpui::{App, KeyDownEvent, Modifiers, ScrollStrategy, Window};
 use moon_ui::MoonVirtualListScrollHandle;
@@ -40,6 +42,19 @@ pub(super) struct Viewport {
     pub(super) row_h: f32,
     /// Rows the table lists.
     pub(super) row_count: usize,
+}
+
+/// How many rows further the chosen coin is after a key that steps through them, `None` for any other
+/// key. A press under Ctrl, Alt or Cmd belongs to whoever binds it, as in [`scroll_target`].
+pub(super) fn step_of(key: &str, modifiers: Modifiers) -> Option<isize> {
+    if modifiers.control || modifiers.alt || modifiers.platform {
+        return None;
+    }
+    match key {
+        "up" | "left" => Some(-1),
+        "down" | "right" => Some(1),
+        _ => None,
+    }
 }
 
 /// Map one key press to the viewport position it asks for.
@@ -128,8 +143,8 @@ fn apply(handle: &MoonVirtualListScrollHandle, target: ScrollTarget) {
 
 /// Scroll the table for one key press that bubbled up from it, selecting nothing.
 ///
-/// Called from a key listener on an element that wraps the table alone, so it only ever sees keys
-/// pressed while the table has focus. A handled key stops there, as the table's own handler
+/// Called from a key listener that covers the table and what stands beside it, never the bottom bar, so
+/// a key typed into a filter box is not heard. A handled key stops there, as the table's own handler
 /// stopped it in uncontrolled mode.
 ///
 /// Args:

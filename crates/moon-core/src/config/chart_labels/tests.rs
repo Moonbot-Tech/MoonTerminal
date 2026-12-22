@@ -1291,7 +1291,7 @@ fn a_label_timeframe_resolves_auto_against_the_chart() {
     );
 }
 
-/// The caption's timeframes are the chart's timeframes. Two hand-written tables of the same six
+/// The caption's timeframes are the chart's timeframes. Two hand-written tables of the same
 /// periods exist; this is what stops them drifting apart silently when a new one is added.
 #[test]
 fn the_label_timeframes_are_exactly_the_charts_own() {

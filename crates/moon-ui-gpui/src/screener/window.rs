@@ -12,14 +12,16 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonBackgroundPolicy, MoonPalette, MoonTabItem, MoonTabStrip, MoonWindowFrame, Root, h_flex,
-    v_flex,
+    MoonBackgroundPolicy, MoonButton, MoonButtonVariant, MoonPalette, MoonSize, MoonTabItem,
+    MoonTabStrip, MoonWindowFrame, Root, h_flex, v_flex,
 };
 use rust_i18n::t;
 
 use super::tabs::{ScreenerTab, TabDeck};
 use super::view::min_window_size;
+use crate::chrome::lite::LiteBus;
 use crate::design::{moon, moon_alpha};
+use crate::tour::{self, ScreenerStop, TourTarget};
 use crate::{Backend, design};
 
 /// Design-unit height of the title bar.
@@ -31,13 +33,17 @@ pub(super) struct ScreenerWindow {
     pub(super) deck: TabDeck,
     /// Whether the settings popup hangs under the gear.
     pub(super) settings_open: bool,
+    /// The control the window's tour points at, as last drawn.
+    toured: Option<TourTarget>,
 }
 
 impl ScreenerWindow {
-    /// Open on the tab the last window was left on.
+    /// Open on the tab the trader last picked.
     fn new(backend: Entity<Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let tab = ScreenerTab::from_key(backend.read(cx).layout.screener_tab.as_deref());
         let page = tab.build(&backend, window, cx);
+        // Keys a page listens for reach it only while the focus is inside it.
+        window.focus(&page.focus, cx);
 
         // Persist window position and size in the layout so the window reopens in the same geometry.
         cx.observe_window_bounds(window, |this, window, cx| {
@@ -51,28 +57,76 @@ impl ScreenerWindow {
             });
         })
         .detach();
+        // A step of the window's tour is published on the Lite channel, like every tour's.
+        cx.observe_global_in::<LiteBus>(window, Self::follow_tour)
+            .detach();
+        // After the window has its root, which the tour's popup hangs on.
+        cx.defer_in(window, |this, window, cx| {
+            if tour::screener_due(&this.backend, cx) {
+                this.start_tour(window, cx);
+            }
+        });
         Self {
             backend,
             deck: TabDeck::new(tab, page),
             settings_open: false,
+            toured: None,
         }
     }
 
-    /// Show another tab, remember it for the next window, and hand it the keyboard.
-    fn select_tab(&mut self, tab: ScreenerTab, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend.clone();
-        if !self.deck.select(tab, window, cx, |window, cx| {
-            tab.build(&backend, window, cx)
-        }) {
+    /// Draw the ring of the window's tour where its step moved to; the tour over, give the keyboard
+    /// back to the page, which its popup had taken it from.
+    fn follow_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = tour::hold_in(window.window_handle(), cx).map(|hold| hold.target);
+        if self.toured == target {
             return;
         }
-        self.backend.update(cx, |b, _| {
-            b.layout.screener_tab = Some(tab.key().to_string());
-            b.layout_dirty = true;
-        });
-        // Keys a page listens for reach it only while the focus is inside it.
-        window.focus(&self.deck.page().focus, cx);
+        self.toured = target;
+        if target.is_none() {
+            window.focus(&self.deck.page().focus, cx);
+        }
         cx.notify();
+    }
+
+    /// Walk the trader through the window, on the coin table the tour is about. The tab remembered
+    /// for the next window stays the one he chose himself.
+    fn start_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_settings(false, cx);
+        self.show_tab(ScreenerTab::Coin, window, cx);
+        tour::start_screener(&self.backend, window, cx);
+    }
+
+    /// The «?» beside the gear: the window's tour again.
+    fn tour_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        MoonButton::new("screener-tour")
+            .label("?")
+            .tooltip(t!("tour.screener_start_tip").to_string())
+            .size(MoonSize::Xs)
+            .variant(MoonButtonVariant::Ghost)
+            .on_click(cx.listener(|this, _, window, cx| this.start_tour(window, cx)))
+            .render()
+    }
+
+    /// Show the tab the trader picked and remember it for the next window.
+    fn select_tab(&mut self, tab: ScreenerTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(tab, window, cx);
+        self.backend.update(cx, |b, _| {
+            if b.layout.screener_tab.as_deref() != Some(tab.key()) {
+                b.layout.screener_tab = Some(tab.key().to_string());
+                b.layout_dirty = true;
+            }
+        });
+    }
+
+    /// Show another tab and hand it the keyboard; nothing to do on the tab already shown.
+    fn show_tab(&mut self, tab: ScreenerTab, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        if self.deck.select(tab, window, cx, |window, cx| {
+            tab.build(&backend, window, cx)
+        }) {
+            window.focus(&self.deck.page().focus, cx);
+            cx.notify();
+        }
     }
 
     /// The row under the title: the tabs on the left, the settings gear on the right.
@@ -126,12 +180,25 @@ impl ScreenerWindow {
                         false => line.bg(moon_alpha(p.border, 0.78)),
                     }),
             )
-            .child(div().flex_1().min_w_0().h_full().child(strip))
+            .child(div().flex_1().min_w_0().h_full().child(tour::mark(
+                TourTarget::Screener(ScreenerStop::Tabs),
+                strip,
+                window,
+                cx,
+            )))
             .child(
-                div()
+                h_flex()
                     .flex_none()
+                    .items_center()
                     .px(design::ui_px(cx, 8.0))
-                    .child(self.gear(p, cx)),
+                    .gap(design::ui_px(cx, 4.0))
+                    .child(self.tour_button(cx))
+                    .child(tour::mark(
+                        TourTarget::Screener(ScreenerStop::Settings),
+                        self.gear(p, cx),
+                        window,
+                        cx,
+                    )),
             )
             .into_any_element()
     }

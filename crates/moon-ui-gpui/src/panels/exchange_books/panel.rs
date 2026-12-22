@@ -504,9 +504,9 @@ impl Panel for ExchangeBooksPanel {
         Self::NAME
     }
 
-    /// Use the same localized label on the tab and detached window.
-    fn tab_name(&self, _: &App) -> Option<SharedString> {
-        panel_meta::tab_label(self.panel_name())
+    /// Leave room for dock controls before the tab viewport clips the label.
+    fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        Some(header::tab_name(self.width, cx))
     }
 
     /// Closing a books panel frees both subscriptions.
@@ -535,8 +535,8 @@ impl Panel for ExchangeBooksPanel {
     }
 
     /// Keep close and detach available when the dock cannot also fit zoom.
-    fn zoomable(&self, _: &App) -> bool {
-        header::zoom_fits(self.width)
+    fn zoomable(&self, cx: &App) -> bool {
+        header::zoom_fits(self.width, cx)
     }
 
     /// The toolbar owner must repaint when its measured content changes.
@@ -566,7 +566,7 @@ impl Panel for ExchangeBooksPanel {
         let plan = Header::measure(&self.model, self.width, false, cx);
         Some(plan.toolbar(
             &self.model.pair,
-            || header::switch(&self.kind, self.effective_kind(cx), plan.switch_width, cx),
+            header::switch(&self.kind, self.effective_kind(cx)),
             self.menu.clone(),
             cx,
         ))
@@ -586,19 +586,14 @@ impl Render for ExchangeBooksPanel {
             .min_h_0()
             .overflow_hidden();
         let detached = self.dock.is_none();
-        let header = Header::measure(&self.model, self.width, detached, cx);
-        let selector =
-            || header::switch(&self.kind, self.effective_kind(cx), header.switch_width, cx);
         if detached {
+            let header = Header::measure(&self.model, self.width, true, cx);
             root = root.child(header.line(
                 &self.model.pair,
-                selector(),
-                Some(self.menu.clone().into_any_element()),
+                header::switch(&self.kind, self.effective_kind(cx)),
+                self.menu.clone(),
                 cx,
             ));
-        }
-        if header.below {
-            root = root.child(header.line(&self.model.pair, selector(), None, cx));
         }
         let width = self.width;
         let content = view::books(
@@ -611,9 +606,12 @@ impl Render for ExchangeBooksPanel {
                 let _ = picker.update(cx, |this, cx| this.open_picker(selected, event, window, cx));
             },
             cx.listener(|this, _, window, cx| {
-                if this.model.state == super::columns::PanelState::AllOff {
+                if this.model.state.offers_chooser() {
                     this.menu
                         .update(cx, |menu, cx| menu.open(false, window, cx));
+                    return;
+                }
+                if this.model.state != super::columns::PanelState::OneCore {
                     return;
                 }
                 let Some(backend) = this.backend.upgrade() else {

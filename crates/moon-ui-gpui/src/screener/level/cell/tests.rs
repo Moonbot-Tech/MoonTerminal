@@ -1,13 +1,16 @@
 //! A cell on its own: when it repaints, what it keeps, and what it opens.
 //!
 //! The stand — [`cell`] over a [`Desk`] in place of the terminal — also serves the tests of its
-//! header and of its tools.
+//! header, of its tools and of pointing at its lines.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
+    VisualTestContext, Window, div, px, size,
+};
 use moon_chart::auto_figures::scan::{ScanResult, Sought};
 use moon_core::config::auto_figures::TfId;
 use moon_core::config::{ChartTheme, RulerDrag, WindowLayout};
@@ -19,11 +22,12 @@ use moon_core::market::mini_bars::MarketRows;
 use moon_core::market::{MarketDataSource, MarketStore};
 use moon_core::session::CoreId;
 
+use super::super::bell::Bell;
 use super::super::host::{AlertLine, CellHost};
 use super::super::load::Loaded;
 use super::super::scan::TfRows;
 use super::super::select::MarketId;
-use super::{CLOSE_LAG_MS, CellStyle, LevelCell, OWED_MS, RETRY_MS, Shown};
+use super::{CLOSE_LAG_MS, CellPlace, CellStyle, LevelCell, OWED_MS, RETRY_MS, Shown};
 use crate::test_locale;
 
 const M5: i64 = 300_000;
@@ -77,6 +81,8 @@ pub(super) fn loaded(n: i64) -> Loaded {
 #[derive(Default)]
 pub(super) struct Desk {
     pub(super) opened: RefCell<Vec<String>>,
+    /// The timeframe the last of them was opened on.
+    opened_on: Cell<Option<TfId>>,
     /// The alerts by market.
     pub(super) alerts: RefCell<Vec<(String, AlertLine)>>,
     rev: Cell<u64>,
@@ -106,8 +112,9 @@ impl Desk {
 }
 
 impl CellHost for Rc<Desk> {
-    fn open(&self, _: CoreId, market: String, _: &mut App) {
+    fn open(&self, _: CoreId, market: String, tf: TfId, _: &mut App) {
         self.opened.borrow_mut().push(market);
+        self.opened_on.set(Some(tf));
     }
 
     fn ruler_drag(&self, _: &App) -> RulerDrag {
@@ -158,8 +165,16 @@ impl CellHost for Rc<Desk> {
     }
 }
 
-/// A cell showing SOL on five minutes, and how often it asked to be repainted.
+/// A cell of the grid showing SOL on five minutes, and how often it asked to be repainted.
 pub(super) fn cell(
+    cx: &mut VisualTestContext,
+) -> (Entity<LevelCell>, Rc<RefCell<usize>>, Rc<Desk>) {
+    cell_on(CellPlace::Grid, cx)
+}
+
+/// The same cell standing in `place`.
+pub(super) fn cell_on(
+    place: CellPlace,
     cx: &mut VisualTestContext,
 ) -> (Entity<LevelCell>, Rc<RefCell<usize>>, Rc<Desk>) {
     let desk = Rc::new(Desk::default());
@@ -173,7 +188,12 @@ pub(super) fn cell(
         locale: "en".into(),
     });
     let source = MarketDataSource::new(MarketStore::shared(0.0));
-    let cell = cx.update(|_, cx| cx.new(|_| LevelCell::new(host, source, style, rows(TfId::M5))));
+    let cell = cx.update(|_, cx| {
+        let page = cx.focus_handle();
+        let bell = cx.new(|_| Bell::new(page));
+        let rows = rows(TfId::M5);
+        cx.new(|cx| LevelCell::new(place, host, bell, source, style, rows, cx))
+    });
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
             cell.show(Some(shown("SOL", TfId::M5)), rows(TfId::M5), cx);
@@ -319,7 +339,7 @@ fn a_resting_cell_holds_nothing(cx: &mut TestAppContext) {
             cell.due_ms = 0;
             cell.pulse(cx);
             assert!(cell.loading.is_some());
-            cell.rest();
+            cell.rest(cx);
             assert!(cell.loading.is_none() && cell.press.is_none());
         });
     });
@@ -328,7 +348,8 @@ fn a_resting_cell_holds_nothing(cx: &mut TestAppContext) {
     assert_eq!(*repaints.borrow(), 0, "the dropped read must not land");
 }
 
-/// A ranking puts DOGE into the cell while the button is held on SOL: SOL opens.
+/// A ranking puts DOGE into the cell while the button is held on SOL: SOL opens, on the timeframe it
+/// was shown on.
 #[gpui::test]
 fn a_release_opens_the_coin_that_was_pressed(cx: &mut TestAppContext) {
     let _locale = test_locale::force("en");
@@ -337,13 +358,14 @@ fn a_release_opens_the_coin_that_was_pressed(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
             cell.press_down(&gpui::MouseDownEvent::default(), cx);
-            cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
+            cell.show(Some(shown("DOGE", TfId::H4)), cell.rows.clone(), cx);
             cell.press_up(cx);
             // A release without a press of its own opens nothing.
             cell.press_up(cx);
         });
     });
     assert_eq!(desk.opened.take(), ["SOL"]);
+    assert_eq!(desk.opened_on.get(), Some(TfId::M5));
 }
 
 /// `n` bars at 100.5 under two spikes, the higher first — a later wick past a level ends it — then one
@@ -413,6 +435,28 @@ fn the_opening_view_is_held_while_the_coin_stays(cx: &mut TestAppContext) {
     });
 }
 
+/// The preview opens on the last bars with room for where the price goes, whatever level the coin
+/// stands at, and a level that is found later moves nothing.
+///
+/// Mutation: open the preview by the level as the grid does, and running through the rows shows every
+/// coin in another zoom.
+#[gpui::test]
+fn the_preview_opens_on_the_last_bars(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let cx = cx.add_empty_window();
+    let (cell, _, _) = cell_on(CellPlace::Preview, cx);
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            cell.take(Some(loaded(400)), T0, cx);
+            let opened = cell.view;
+            assert!((opened.right() / opened.shown() - 0.4).abs() < 1e-9);
+            assert!((opened.shown() - opened.right() - 200.0).abs() < 1e-9);
+            cell.take(Some(near_levels(400)), T0, cx);
+            assert_eq!(cell.view, opened);
+        });
+    });
+}
+
 /// A blink belongs to the coin that has come: it runs for one cell, ends by itself, and another coin
 /// in the cell, or another tab, ends it at once. After it nothing wakes the cell.
 ///
@@ -438,7 +482,7 @@ fn a_blink_ends_and_leaves_no_timer(cx: &mut TestAppContext) {
     assert!(blinks(cx));
     assert!(tick(cx) > 0 && tick(cx) > 0);
     // The rhythm is told by the wall clock, which a test does not turn: the tab goes away instead.
-    cx.update(|_, cx| cell.update(cx, |cell, _| cell.rest()));
+    cx.update(|_, cx| cell.update(cx, |cell, cx| cell.rest(cx)));
     assert!(!blinks(cx));
     assert_eq!(tick(cx), 1, "the frame is taken off");
     assert_eq!(tick(cx), 0);
@@ -474,5 +518,36 @@ fn another_event_is_another_line_at_once(cx: &mut TestAppContext) {
             cell.show(Some(shown("SOL", TfId::M5)), rows, cx);
             assert_eq!(stands_for(cell), Some(105.0));
         });
+    });
+}
+
+struct Frame(Entity<LevelCell>);
+
+impl Render for Frame {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(400.0)).h(px(300.0)).child(self.0.clone())
+    }
+}
+
+/// A cell on screen with bars and levels in it, and the window it is in.
+pub(super) fn on_screen(
+    cx: &mut TestAppContext,
+) -> (Entity<LevelCell>, Rc<Desk>, VisualTestContext) {
+    cx.update(moon_ui::init);
+    let empty = cx.add_empty_window();
+    let (cell, _, desk) = cell(empty);
+    empty.update(|_, cx| {
+        cell.update(cx, |cell, cx| cell.take(Some(near_levels(400)), T0, cx));
+    });
+    let shown = cell.clone();
+    let window = empty.open_window(size(px(900.0), px(600.0)), |_, _| Frame(shown));
+    let mut cx = VisualTestContext::from_window(window.into(), empty);
+    draw(&mut cx);
+    (cell, desk, cx)
+}
+
+pub(super) fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
     });
 }

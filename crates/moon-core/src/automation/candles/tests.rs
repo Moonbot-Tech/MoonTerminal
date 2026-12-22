@@ -5,7 +5,7 @@ use super::{
 use crate::market::candles::ChartCandle;
 use crate::market::kline_cache::retention_days;
 use crate::market::trade_replay::page_spans;
-use crate::market::trade_replay::venue_caps::kline_route;
+use crate::market::trade_replay::venue_caps::{KlineRoute, kline_route};
 
 const MIN: i64 = 60_000;
 const HOUR: i64 = 3_600_000;
@@ -124,7 +124,8 @@ fn keep_from_sits_inside_the_cache_retention() {
 }
 
 /// The largest call the tool accepts costs a bounded number of venue requests: every route's page
-/// size divides the batch's row budget into a handful of pages, even on the smallest page.
+/// size divides the batch's row budget into a handful of pages, even on the smallest page. Bitget
+/// futures takes no more than 90 days in one request, which is a third of the bars of a daily page.
 #[test]
 fn the_largest_call_is_a_handful_of_pages_on_every_route() {
     let now = DAY0 + 20 * HOUR;
@@ -136,10 +137,15 @@ fn the_largest_call_is_a_handful_of_pages_on_every_route() {
             let mut pages = 0;
             for markets in [1, MAX_MARKETS] {
                 let p = plan(kind, None, None, MAX_ROWS_PER_MARKET, markets, now).unwrap();
-                let one = page_spans(p.from_ms, p.to_ms - 1, p.kind_ms(), route.max_rows()).len();
+                let one =
+                    page_spans(p.from_ms, p.to_ms - 1, p.kind_ms(), route.page_bars(kind)).len();
                 pages = pages.max(one * markets);
             }
-            assert!(pages <= 10, "{route:?} kind {kind}: {pages} pages");
+            let most = match (route, kind) {
+                (KlineRoute::BitgetFutures, 1_440) => 30,
+                _ => 10,
+            };
+            assert!(pages <= most, "{route:?} kind {kind}: {pages} pages");
         }
     }
 }

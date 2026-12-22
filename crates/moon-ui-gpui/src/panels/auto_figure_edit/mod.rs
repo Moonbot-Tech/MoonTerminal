@@ -89,8 +89,8 @@ pub(crate) fn write_auto_figures(
     })
 }
 
-/// The name a row is listed and titled by: the user's own, else its preset's in the active
-/// language, else its detector kind's — the same rule the chart's captions and hover card print
+/// The name a row is listed and titled by: the user's own, else its period's for a high and low of
+/// a period, else its preset's in the active language, else its detector kind's — the same rule the chart's captions and hover card print
 /// by ([`RowTitle`]); a row of a detector this build lacks says so with the kind the newer build
 /// wrote.
 pub(crate) fn row_title(row: &AutoFigureRow) -> String {

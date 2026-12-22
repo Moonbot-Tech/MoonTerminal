@@ -1,10 +1,10 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use std::sync::mpsc::{Receiver, channel};
-
 use super::{
-    FillMemo, FillState, FillWindow, Job, KlineFill, MAX_ATTEMPTS, MAX_QUEUED, RECENT_5M_DAYS,
-    Settle, clamp_to_depth, holes_in, plan_fill,
+    FillMemo, FillState, FillWindow, Job, KlineFill, Lane, LaneWork, MAX_ATTEMPTS, MAX_QUEUED,
+    Priority, RECENT_5M_DAYS, RETRY_AFTER, Settle, clamp_to_depth, holes_in, plan_fill, retry_wait,
+    spends_attempt,
 };
 use crate::candles::ChartCandle;
 use crate::fetch::venue_caps::KlineRoute;
@@ -179,43 +179,81 @@ fn gate_window_is_clamped_to_its_depth() {
 #[test]
 fn in_flight_follows_each_key_to_its_last_settle() {
     let mut state = FillState::default();
+    let host = KlineRoute::BinanceUsdM.host();
     let mine = ("4:00000000".to_string(), "BTCUSDT".to_string(), 60);
     let other = ("4:00000000".to_string(), "ETHUSDT".to_string(), 60);
-    state.enqueue(&mine);
-    state.enqueue(&mine);
-    state.enqueue(&other);
-    state.release(&mine);
+    state.enqueue(host, &mine);
+    state.enqueue(host, &mine);
+    state.enqueue(host, &other);
+    state.release(host, &mine);
     assert!(state.in_flight.contains_key(&mine), "one window still out");
-    state.release(&mine);
+    state.release(host, &mine);
     assert!(!state.in_flight.contains_key(&mine));
     assert!(state.in_flight.contains_key(&other));
-    assert_eq!(state.queued, 1);
+    assert_eq!(state.queued[host], 1);
 }
 
-/// The service with its worker replaced by the test, which receives the jobs and settles them.
+/// Of the coins stepped through, the one looked at last loads first, its kinds in the order it asked
+/// for them, and one come back to is the last again.
+///
+/// Breakage: first come, first served, where the coin on screen waits for every coin left behind.
+#[test]
+fn the_coin_looked_at_last_loads_first() {
+    let bench = Bench::new();
+    let daily = FillWindow {
+        kind_min: 1440,
+        min_ms: 1440 * MIN,
+        ..bench.window
+    };
+    for market in ["AUSDT", "BUSDT", "CUSDT"] {
+        assert_eq!(bench.open(market, bench.window), 1);
+        assert!(bench.open(market, daily) > 0);
+    }
+    assert_eq!(bench.open("BUSDT", bench.window), 0);
+    assert_eq!(bench.open("BUSDT", daily), 0);
+    let order: Vec<_> = std::iter::from_fn(|| bench.job())
+        .map(|job| (job.market, job.kind_min))
+        .collect();
+    let of = |market: &str| [(market.to_string(), 60), (market.to_string(), 1440)];
+    assert_eq!(order, [of("BUSDT"), of("CUSDT"), of("AUSDT")].concat());
+}
+
+/// The service with its workers replaced by the test, which takes the jobs and settles them.
 struct Bench {
     service: KlineFill,
-    jobs: Receiver<Job>,
+    /// The lane of [`Self::venue`]'s host, and that of a neighbour, Gate.
+    lane: Arc<Lane>,
+    gate_lane: Arc<Lane>,
     cache: KlineCache,
     window: FillWindow,
 }
 
 const BTC: &str = "BTCUSDT";
+const BACKGROUND: Priority = Priority::Background;
+/// What an ordinary worker serves.
+const ALL: &[Priority] = &[Priority::Now, Priority::Background];
 
 impl Bench {
     fn new() -> Self {
-        let (tx, jobs) = channel();
+        // Lanes without threads: what is queued stays there for the test.
+        let (lane, gate_lane) = (Arc::new(Lane::default()), Arc::new(Lane::default()));
         let service = KlineFill {
             state: Default::default(),
             landed_any: Default::default(),
-            tx: Default::default(),
+            lanes: std::sync::Mutex::new(
+                [
+                    (KlineRoute::BinanceUsdM.host(), lane.clone()),
+                    (KlineRoute::GateFutures.host(), gate_lane.clone()),
+                ]
+                .into(),
+            ),
         };
-        assert!(service.tx.set(Some(tx)).is_ok());
         let hour = 60 * MIN;
         let now = crate::clock::now_unix_ms_i64().div_euclid(hour) * hour;
         Self {
             service,
-            jobs,
+            lane,
+            gate_lane,
             cache: KlineCache::stalled_for_tests().0,
             window: FillWindow {
                 kind_min: 60,
@@ -236,16 +274,28 @@ impl Bench {
         let (key, venue) = ("4:00000000", Self::venue());
         let queued = self
             .service
-            .request(&self.cache, key, venue, market, self.window);
+            .request(&self.cache, key, venue, market, self.window, BACKGROUND);
         (
             queued,
             self.service.settled(key, venue, market, self.window),
         )
     }
 
+    /// Hand `window` of `market` over as a chart the user opened does: how many requests that queued.
+    fn open(&self, market: &str, window: FillWindow) -> usize {
+        let (key, venue) = ("4:00000000", Self::venue());
+        self.service
+            .request(&self.cache, key, venue, market, window, Priority::Now)
+    }
+
+    /// The next job a worker of the venue's host would take.
+    fn job(&self) -> Option<Job> {
+        self.lane.lock().next(Instant::now(), ALL).ok()
+    }
+
     /// Let the worker settle the next job.
     fn settle(&self, settle: Settle) {
-        let job = self.jobs.try_recv().expect("a job");
+        let job = self.job().expect("a job");
         self.service.settle(&job, settle);
     }
 
@@ -302,7 +352,7 @@ fn a_given_up_window_is_asked_again_after_the_wait() {
     assert_eq!(bench.ask(BTC), (0, false), "the service is waiting");
     bench.wait_out_the_retry();
     assert_eq!(bench.ask(BTC), (1, false));
-    let job = bench.jobs.try_recv().expect("the rest");
+    let job = bench.job().expect("the rest");
     assert_eq!(job.asked, (bench.window.from_ms, left_to));
     bench.service.settle(&job, Settle::Answered);
     assert_eq!(bench.ask(BTC), (0, true));
@@ -321,4 +371,91 @@ fn what_nobody_serves_is_settled() {
     };
     let gate = venue(8).expect("Gate");
     assert!(bench.service.settled("8:00000000", gate, BTC, old));
+}
+
+/// A market's jobs wait behind its own exchange only.
+///
+/// Breakage: one queue for all, where a Gate answer that hung for 16 seconds held up the bars of
+/// every Binance chart.
+#[test]
+fn a_host_does_not_wait_for_another() {
+    let bench = Bench::new();
+    let gate = venue(9).expect("Gate Futures");
+    // As many as Gate may have waiting: the neighbour's room is its own too.
+    let ask = |market: &str| {
+        let (cache, window) = (&bench.cache, bench.window);
+        bench
+            .service
+            .request(cache, "9:00000000", gate, market, window, BACKGROUND)
+    };
+    assert_eq!(ask("BTC_USDT"), 1);
+    for n in 1..MAX_QUEUED {
+        assert_eq!(ask(&format!("C{n}_USDT")), 1);
+    }
+    assert_eq!(ask("LATE_USDT"), 0);
+    assert!(bench.job().is_none(), "not in the neighbour's queue");
+    assert_eq!(bench.ask(BTC).0, 1);
+    assert_eq!(bench.job().expect("its own").market, BTC);
+    let job = bench.gate_lane.lock().next(Instant::now(), ALL).ok();
+    assert_eq!(job.expect("the Gate job").market, "BTC_USDT");
+}
+
+/// An attempt that was put off comes back on time, ahead of what was queued meanwhile, and holds
+/// nothing up until then.
+#[test]
+fn a_put_off_attempt_waits_beside_the_queue() {
+    let bench = Bench::new();
+    for market in ["AUSDT", "BUSDT", "CUSDT"] {
+        assert_eq!(bench.ask(market).0, 1);
+    }
+    let mut work = std::mem::take(&mut *bench.lane.lock());
+    let now = Instant::now();
+    let due = now + Duration::from_secs(30);
+    let market = |work: &mut LaneWork, at| work.next(at, ALL).map(|job| job.market);
+    let first = work.next(now, ALL).expect("the first");
+    work.waiting.push((due, first));
+    assert_eq!(market(&mut work, now), Ok("BUSDT".into()));
+    assert_eq!(market(&mut work, due), Ok("AUSDT".into()));
+    let last = work.next(now, ALL).expect("the last");
+    work.waiting.push((due, last));
+    assert_eq!(market(&mut work, now), Err(Some(due)), "when to look again");
+    assert_eq!(market(&mut work, due), Ok("CUSDT".into()));
+    assert_eq!(market(&mut work, due), Err(None));
+}
+
+/// The next attempt goes out when the host opens, not two minutes later, and a ban of hours is not
+/// waited out in the queue.
+#[test]
+fn a_retry_waits_for_the_host_to_open() {
+    assert_eq!(retry_wait(Some(30)), Duration::from_secs(30));
+    assert_eq!(retry_wait(Some(7_200)), RETRY_AFTER);
+    assert_eq!(retry_wait(None), RETRY_AFTER, "the attempt's own failure");
+    // Nothing was sent to a host closed for a minute, so nothing is used up; one closed for long
+    // gives the window back in the end.
+    assert!(spends_attempt(None));
+    assert!(!spends_attempt(Some(60)));
+    assert!(spends_attempt(Some(7_200)));
+}
+
+/// A chart the user opened does not stand behind the background's queue: its jobs are taken first,
+/// and by a worker the background cannot occupy. What the background had queued of the same candles
+/// moves up with it.
+///
+/// Breakage: one order for all, where a chart opened while 60 cells load waits for all of them.
+#[test]
+fn an_opened_chart_goes_ahead_of_the_background() {
+    let bench = Bench::new();
+    for market in ["AUSDT", "BUSDT", "CUSDT"] {
+        assert_eq!(bench.ask(market).0, 1);
+    }
+    assert_eq!(bench.open(BTC, bench.window), 1);
+    assert_eq!(bench.open("CUSDT", bench.window), 0, "asked already");
+    let next = |priorities: &[Priority]| {
+        let job = bench.lane.lock().next(Instant::now(), priorities);
+        job.map(|job| job.market).ok()
+    };
+    assert_eq!(next(&[Priority::Now]).as_deref(), Some("CUSDT"));
+    assert_eq!(next(ALL).as_deref(), Some(BTC));
+    assert_eq!(next(&[Priority::Now]), None, "the rest is the background's");
+    assert_eq!(next(ALL).as_deref(), Some("AUSDT"));
 }

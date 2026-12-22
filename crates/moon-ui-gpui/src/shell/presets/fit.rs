@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use super::topology::{Extent, MIN_SLOT_PX, node, raw_node};
 use crate::persistence::panel_meta;
 
-/// Keep the plot legible beside the chart's own depth, axis and action overlays.
-const CHART_WIDTH: f32 = 520.;
+/// Leave about 400px of plot beside the default depth and price axis.
+const CHART_WIDTH: f32 = 640.;
 
 /// The flexible side of a nested split needs both a chart and one complete venue.
 fn flexible_width(node: &Live) -> f32 {
@@ -45,7 +45,7 @@ fn flexible_width(node: &Live) -> f32 {
 }
 
 /// Height reserved for a chart paired with a book, including the dock header,
-/// narrow switch, venue identity, scrollbar and three price rows.
+/// venue identity, scrollbar and three price rows.
 const BOOK_HEIGHT: f32 = 156.;
 
 /// The first slot may be a short strip when every pane has an explicit basis.

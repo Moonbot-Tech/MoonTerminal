@@ -9,7 +9,6 @@ use crate::config::WorkspaceMode;
 pub const MINE_MANUAL: &str = "mine.manual";
 pub const MINE_AUTO: &str = "mine.auto";
 pub const BUILTIN_FULL_AUTO: &str = "builtin.full_auto";
-pub const BUILTIN_FULL: &str = "builtin.full";
 
 /// Stable across renames and usable as a JSON map key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -320,6 +320,21 @@ section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-
     .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-chip {
         min-height: calc(var(--tap) / max(1, var(--ui-scale)));
     }
+    /* A wrapped title and a stale tape can coincide with a three-line cancel error.
+       Keep the actions pinned at the minimum tap size and give the rest to the message. */
+    [data-ui-scale="large"] .side-nav #sheet:has(.order-toolbar) {
+        padding-bottom: calc(var(--inset-bottom) + var(--sp-1));
+    }
+    [data-ui-scale="large"] .side-nav #sheet:has(.order-toolbar) .order-actions .cmd,
+    [data-ui-scale="large"] .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-wrap {
+        min-height: calc(var(--tap) / var(--ui-scale));
+    }
+    [data-ui-scale="large"] .side-nav #sheet:has(.order-toolbar) .sheet-outcomes:has(> .neg:only-child) {
+        height: auto;
+    }
+    [data-ui-scale="large"] .side-nav #sheet:has(.order-toolbar) .chart-provenance.failed {
+        padding-bottom: var(--sp-0-5);
+    }
 }
 .side-nav #sheet:has(.order-toolbar) .chart-state { height: auto; margin: 0; }
 .side-nav #sheet:has(.order-toolbar) .chart-chip { font-size: var(--fs-mini); padding-inline: var(--sp-1); }

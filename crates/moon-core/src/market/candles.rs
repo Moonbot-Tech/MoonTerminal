@@ -29,7 +29,9 @@ pub(crate) use moon_market_record::candles::{aggregate_trade, split_wire_volume,
 /// from the set at the user's request (2026-07-12): it relied only on trades and had no
 /// deep-history base. A 5-minute snapshot can contribute only when the target timeframe
 /// is at least 5 minutes and divisible by 5; the 1-minute timeframe has no such fallback.
-pub const CANDLE_TF_CHOICES_MIN: [u32; 6] = [1, 5, 30, 60, 240, 1440];
+/// The core keeps no 15-minute history: that timeframe is resampled from the 5-minute one
+/// ([`deep_kind_min_for_tf`]).
+pub const CANDLE_TF_CHOICES_MIN: [u32; 7] = [1, 5, 15, 30, 60, 240, 1440];
 
 /// Candle rendering modes used by `CandleViewCfg::mode`.
 pub const CANDLE_MODE_FILLED: u8 = 0;

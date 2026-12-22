@@ -91,6 +91,7 @@ pub(crate) use detects::{
 pub use exchange_books::ExchangeBooksPanel;
 pub use log::LogPanel;
 pub use news::NewsView;
+pub(crate) use news::{coin_news, coin_news_sig, news_row};
 pub use orders::OrdersPanel;
 pub use report::{ReportPanel, ReportScope, ReportScopeSubject, open_scoped as open_scoped_report};
 pub use stub::StubPanel;

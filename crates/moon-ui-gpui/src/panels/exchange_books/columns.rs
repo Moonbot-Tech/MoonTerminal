@@ -74,6 +74,13 @@ pub(crate) enum PanelState {
     },
 }
 
+impl PanelState {
+    /// Keep the call to action and the destination of its click in sync.
+    pub(super) fn offers_chooser(&self) -> bool {
+        matches!(self, Self::AllOff | Self::HiddenByMode)
+    }
+}
+
 /// Only an extra numeric prefix denotes a scale difference, in either chart direction.
 pub(super) fn different_coin(coin: &str, chart: &str) -> Exclusion {
     let prefix = coin

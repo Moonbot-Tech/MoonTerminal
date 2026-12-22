@@ -42,7 +42,8 @@ pub(crate) enum RowTitle {
 }
 
 impl RowTitle {
-    /// The title `row` goes by; `kind` names a row with neither a name nor a preset.
+    /// The title `row` goes by; `kind` names a row that nothing else does: no name, no period of
+    /// its own, no preset.
     pub(crate) fn of(row: &AutoFigureRow, kind: DetectorKind) -> Self {
         if !row.name.is_empty() {
             return RowTitle::Named(row.name.as_str().into());

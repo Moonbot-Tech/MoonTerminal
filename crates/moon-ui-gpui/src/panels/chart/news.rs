@@ -9,10 +9,9 @@
 //! - the CARD is a GPUI overlay: wrapping, theme colours and the font-size slider all come for free,
 //!   and it appears only while Ctrl is held over a mark, which is a rare, user-driven repaint.
 //!
-//! COLOUR comes from the user's per-tag palette (`NewsTagSettings`, the same colours the News panel
-//! paints its chips with): every DISTINCT colour among an item's VISIBLE tags takes one wedge of the
-//! gem. A tag unticked in the News panel paints nothing here either, a colourless tag contributes
-//! nothing, and an item with no coloured tag at all stays one neutral gem.
+//! COLOUR comes from the user's per-tag palette: which items a chart marks, in which colours, and how
+//! the card reads an item out is `panels::news::card`, shared with the Screener. Each colour takes one
+//! wedge of the gem, and an item with no coloured tag at all stays one neutral gem.
 //!
 //! Pointer cost: a move pays the Delphi movement threshold first (as `INPUT_HOTPATH_NORMS.md`
 //! requires of chart hit-tests), then — only when this chart HAS marks — a pane lookup and its plot
@@ -29,18 +28,16 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{MoonPalette, MoonSurface, MoonSurfaceVariant, h_flex, v_flex};
+use moon_ui::{MoonPalette, MoonSurface, MoonSurfaceVariant, v_flex};
 use rust_i18n::t;
 
 use moon_chart::news_marks::{MarkHit, NewsMark};
-use moon_core::config::Language;
 use moon_core::feed::NewsItem;
-use moon_core::feed::news_marks;
 use moon_core::util::now_unix_ms_i64;
 
 use super::ChartPanel;
 use crate::design;
-use crate::panels::news::{news_badge, tag_color, tag_palette_sig};
+use crate::panels::news::{coin_news, coin_news_sig, news_row};
 
 /// Card width in logical pixels — wide enough for a two-line headline, narrow enough to sit over a
 /// chart without covering it. It goes through `design::ui_px` like the card's padding, so the whole
@@ -54,9 +51,6 @@ const CARD_TOP_INSET: f32 = 8.0;
 const CARD_MIN_H: f32 = 48.0;
 /// How many stacked items the card spells out before collapsing the rest into a counter.
 const CARD_MAX_ITEMS: usize = 3;
-/// Longest body the card renders. News bodies are service-controlled and unbounded; beyond this the
-/// card is a wall of text nobody reads and GPUI shapes glyphs that the slot then clips away.
-const CARD_BODY_CHARS: usize = 320;
 
 /// This chart's news marks and the hover they drive.
 ///
@@ -83,15 +77,6 @@ pub(super) struct NewsState {
     ctrl: bool,
 }
 
-/// Clamp a body to [`CARD_BODY_CHARS`] on a CHARACTER boundary (news is UTF-8 from a live service).
-/// Borrows when it fits, which is the usual case.
-fn clamp_body(text: &str) -> std::borrow::Cow<'_, str> {
-    match text.char_indices().nth(CARD_BODY_CHARS) {
-        Some((cut, _)) => std::borrow::Cow::Owned(format!("{}…", &text[..cut])),
-        None => std::borrow::Cow::Borrowed(text),
-    }
-}
-
 impl ChartPanel {
     /// Rebuild this chart's news marks when the news revision, the tag filter, or the palette moved,
     /// and publish them to the engine. Returns whether the engine's geometry changed.
@@ -104,12 +89,7 @@ impl ChartPanel {
             return self.clear_news(cx);
         };
         let palette = MoonPalette::active(cx);
-        let sig = {
-            let b = self.backend.read(cx);
-            news_marks::signature(b.session.store(), &b.news_tag_settings)
-                // Tag colours are resolved into the instances here, so a theme switch rebuilds them.
-                .wrapping_add(tag_palette_sig(palette))
-        };
+        let sig = coin_news_sig(self.backend.read(cx), palette);
         // The market is compared by value, not folded into the hash: a collision there would show
         // another coin's news on this chart.
         if self.news.sig == Some(sig) && self.news.market.as_deref() == Some(market.as_str()) {
@@ -117,25 +97,7 @@ impl ChartPanel {
         }
         self.news.sig = Some(sig);
         self.news.market = Some(market.clone());
-        let now_ms = now_unix_ms_i64();
-        let collected = {
-            let b = self.backend.read(cx);
-            let settings = &b.news_tag_settings;
-            news_marks::collect(b.session.store(), &market, settings, now_ms)
-                .into_iter()
-                .map(|(item, time_ms)| {
-                    // Every distinct palette colour among the item's VISIBLE tags takes a wedge; a
-                    // tag the user unticked in the News panel paints nothing here either.
-                    let colors = item.tags.iter().filter_map(|tag| {
-                        (!settings.is_hidden(&tag.to_lowercase()))
-                            .then(|| tag_color(tag, settings, palette))
-                            .flatten()
-                    });
-                    let mark = NewsMark::new(time_ms, colors);
-                    (item, mark)
-                })
-                .collect::<Vec<_>>()
-        };
+        let collected = coin_news(self.backend.read(cx), &market, palette);
         self.news.marks = Rc::new(collected.iter().map(|(_, mark)| *mark).collect());
         self.news.items = Rc::new(collected);
         // Indices into the old list mean nothing now; re-derive the hover from the live cursor.
@@ -373,67 +335,4 @@ impl ChartPanel {
                 .into_any_element(),
         )
     }
-}
-
-/// How much later than publication the mark sits, in ms, or `None` when there is nothing to say.
-///
-/// The mark is drawn at delivery — when the news became actionable — while the item keeps its
-/// publication stamp. The difference is the delivery delay, the same figure the copied text puts in
-/// brackets. Saturating: these stamps are service-controlled.
-fn delivery_lag_ms(item: &NewsItem, mark_time_ms: i64) -> Option<i64> {
-    let published = (item.time_ms > 0).then_some(item.time_ms)?;
-    let lag = mark_time_ms.saturating_sub(published);
-    (lag > 0).then_some(lag)
-}
-
-/// One news item inside the card: the clock, its tag-colour dots and source, then the body.
-fn news_row(item: &NewsItem, mark: &NewsMark, now_ms: i64, p: MoonPalette, cx: &App) -> AnyElement {
-    // The chart's own axis formatter, so the card and the axis under it cannot disagree about where
-    // the gem sits — and it adds the date when the mark is not from today.
-    let clock = crate::chartdx::axes::format_clock_dated(mark.time_ms as f64, true, now_ms as f64);
-    let mut head = h_flex()
-        .w_full()
-        .items_center()
-        .gap(design::ui_px(cx, 5.0))
-        .child(
-            div()
-                .flex_none()
-                .text_size(design::t_caption(cx))
-                .text_color(rgb(p.text_muted))
-                .font_family(design::mono())
-                .child(clock),
-        );
-    // The gem sits at DELIVERY; this says how much later than publication that was, so the gap
-    // between the move and the mark has a number on it. Absent when the item carries no
-    // publication stamp of its own, or when the two coincide.
-    if let Some(lag) = delivery_lag_ms(item, mark.time_ms) {
-        head = head.child(
-            div()
-                .flex_none()
-                .text_size(design::t_caption(cx))
-                .text_color(rgb(p.amber))
-                .font_family(design::mono())
-                .child(format!("+{lag} {}", t!("news.lat.unit"))),
-        );
-    }
-    // The same colours the gem is cut into, so the card explains what a coloured mark meant.
-    for &color in mark.colors() {
-        head = head.child(design::status_dot(color, cx));
-    }
-    if !item.source.is_empty() {
-        head = head.child(news_badge(item.source.to_uppercase(), p.text_muted));
-    }
-    let lang = Language::from_code(&rust_i18n::locale()).unwrap_or(Language::En);
-    v_flex()
-        .w_full()
-        .gap(design::ui_px(cx, 3.0))
-        .child(head)
-        .child(
-            div()
-                .w_full()
-                .text_size(design::t_body(cx))
-                .text_color(rgb(p.text))
-                .child(clamp_body(item.body(lang)).into_owned()),
-        )
-        .into_any_element()
 }

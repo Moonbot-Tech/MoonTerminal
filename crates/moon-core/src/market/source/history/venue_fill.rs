@@ -247,6 +247,13 @@ fn ask_holes(
     );
     let fill = kline_fill::shared();
     for window in plan_fill(&holes, target.native_kind_min, target.series_tf_ms, now_ms) {
-        fill.request(cache, exchange, venue, target.market, window);
+        fill.request(
+            cache,
+            exchange,
+            venue,
+            target.market,
+            window,
+            kline_fill::Priority::Now,
+        );
     }
 }

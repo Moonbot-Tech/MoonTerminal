@@ -94,12 +94,25 @@ screener.level.figures: "自动图形：用来挑选币种的线"
 screener.level.change_tip: "24 小时价格变化"
 screener.level.distance_tip: "到最近水平位的距离：价格百分比，以及 ATR（K线平均振幅）"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
-screener.level.alert_tip: "在水平位 %{price} 设置预警"
-screener.level.alert_set: "%{price} 已有预警。拖动该线可移动，右键点击可移除"
+screener.level.alert_tip: "设置预警：点击此处，然后在任意币种的图表上点击所需价格"
+screener.level.alert_armed: "在任意币种的图表上点击所需价格。按 Esc 或再次点击铃铛可取消"
 screener.level.alert_place: "在 %{price} 设置预警"
+screener.level.alert_level: "在水平位 %{price} 设置预警"
 screener.level.alert_remove: "删除 %{price} 的预警"
 screener.level.arrival_flash: "%{tab}：新币种的边框闪烁"
 screener.level.arrival_flash_tip: "筛选把另一个币种放入网格时，它的图表会短暂闪烁，就像刚打开的图表"
+# The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
+# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+screener.preview.switch: "预览"
+screener.preview.switch_tip: "表格中所选币种的图表"
+screener.preview.narrow: "表格旁边放不下图表：请加宽窗口"
+screener.preview.back: "表格中的上一个币种"
+screener.preview.next: "表格中的下一个币种"
+screener.preview.count: "单个图表，或同时显示四个时间周期"
+screener.preview.choose: "这里显示表格中所选币种的图表"
+screener.news.title: "新闻"
+screener.news.switch_tip: "表格中所选币种的新闻，显示在表格下方"
+screener.news.none: "该币种暂无新闻"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "筛选器设置"

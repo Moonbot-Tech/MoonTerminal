@@ -9,6 +9,7 @@ use moon_chart::mini_chart::{Direction, PlotRect, Scale, Span, price_range, visi
 use moon_ui::MoonPalette;
 
 use super::MiniChartSpec;
+use super::cross::{Cross, cross_box};
 use super::lines::{Pt, clip, dash_pattern, figure_ends, stroke_dashed};
 use crate::chartdx::axes as clock;
 use crate::design::{self, moon, moon_alpha};
@@ -31,6 +32,10 @@ const CAPTION_GAP: f32 = 3.0;
 
 /// Line height of a caption as a share of its font size.
 pub(super) const CAPTION_LINE: f32 = 1.25;
+
+/// Share of its box a cross leaves free on each side, and its stroke in pixels.
+const CROSS_INSET: f32 = 0.28;
+const CROSS_PX: f32 = 1.5;
 
 /// What a picture depends on besides its spec.
 #[derive(Clone, PartialEq)]
@@ -62,6 +67,9 @@ pub(super) struct Picture {
     plot: Bounds<Pixels>,
     quads: Vec<PaintQuad>,
     strokes: Vec<(Path<Pixels>, Rgba)>,
+    /// The boxes of the crosses and the crosses in them, over every line: a level may run through
+    /// the end of the alert that stands at it.
+    crosses: Vec<(PaintQuad, Path<Pixels>, Rgba)>,
     texts: Vec<(ShapedLine, Point<Pixels>)>,
     line_h: Pixels,
     /// What prices and times were turned into pixels by; `None` when there was nothing to scale.
@@ -86,6 +94,10 @@ impl Picture {
             }
             for (path, color) in &self.strokes {
                 window.paint_path(path.clone(), *color);
+            }
+            for (ground, cross, color) in &self.crosses {
+                window.paint_quad(ground.clone());
+                window.paint_path(cross.clone(), *color);
             }
         });
         for (line, origin) in &self.texts {
@@ -169,7 +181,7 @@ impl Picture {
         picture.grid(spec, price_plot, price_labels, line_h);
         picture.candles(spec, &scale, volume);
         picture.bands(spec, &scale);
-        picture.lines(spec, &scale, &text, line_h);
+        picture.lines(spec, key, &scale, &text, line_h);
         if spec.axes {
             picture.times(&scale, &text, ink, plot);
         }
@@ -242,10 +254,33 @@ impl Picture {
         }
     }
 
-    /// The figure lines in the dash and width of each, and their captions.
-    fn lines(&mut self, spec: &MiniChartSpec, scale: &Scale, text: &Captions, line_h: f32) {
+    /// The figure lines in the dash and width of each, their crosses, and their captions. A caption
+    /// a cross would cover moves left of it.
+    fn lines(
+        &mut self,
+        spec: &MiniChartSpec,
+        key: &PictureKey,
+        scale: &Scale,
+        text: &Captions,
+        line_h: f32,
+    ) {
         let plot = scale.plot();
         let mut captions: Vec<PlotRect> = Vec::new();
+        let mut boxes: Vec<PlotRect> = Vec::new();
+        for line in &spec.lines {
+            let Some((look, place)) =
+                line.cross
+                    .zip(cross_box(&line.figure.kind, scale, key.font_size))
+            else {
+                continue;
+            };
+            let color = match look {
+                Cross::Resting => rgba(u32::from_be_bytes(line.figure.color)),
+                Cross::Hot => rgb(key.palette.red),
+            };
+            self.cross(place, moon(design::rgb_to_u32(spec.theme.bg)), color);
+            boxes.push(place);
+        }
         for line in &spec.lines {
             let figure = &line.figure;
             let Some((a, b)) = figure_ends(&figure.kind, scale.window()) else {
@@ -264,14 +299,30 @@ impl Picture {
                 continue;
             };
             let shaped = text.shape(caption.clone(), color.into());
-            let place = caption_place((a, b), f32::from(shaped.width()), line_h, plot);
-            let covers = |other: &PlotRect| {
-                place.left < other.right
-                    && other.left < place.right
-                    && place.top < other.bottom
-                    && other.top < place.bottom
-            };
-            if !captions.iter().any(covers) {
+            let width = f32::from(shaped.width());
+            let mut place = caption_place((a, b), width, line_h, plot);
+            let beside = boxes.iter().filter(|cross| overlap(&place, cross));
+            if let Some(right) = beside.map(|cross| cross.left).min_by(f32::total_cmp) {
+                let room = PlotRect {
+                    right: right - CAPTION_GAP,
+                    ..plot
+                };
+                place = caption_place((a, b), width, line_h, room);
+            }
+            let taken = |place: &PlotRect| captions.iter().any(|other| overlap(place, other));
+            if taken(&place) && line.cross.is_some() {
+                // The alert at a level says its price on the other side of the line.
+                let under = PlotRect {
+                    top: place.bottom + 1.0,
+                    bottom: place.bottom + 1.0 + line_h,
+                    ..place
+                };
+                let free = !boxes.iter().any(|cross| overlap(&under, cross));
+                if free && under.bottom <= plot.bottom {
+                    place = under;
+                }
+            }
+            if !taken(&place) {
                 captions.push(place);
                 self.texts
                     .push((shaped, point(px(place.left), px(place.top))));
@@ -315,6 +366,32 @@ impl Picture {
         }
     }
 
+    /// Add the cross of one line in its box, on `ground`.
+    fn cross(&mut self, place: PlotRect, ground: Hsla, color: Rgba) {
+        let inset = place.width() * CROSS_INSET;
+        let (left, right) = (place.left + inset, place.right - inset);
+        let (top, bottom) = (place.top + inset, place.bottom - inset);
+        let mut path = PathBuilder::stroke(px(CROSS_PX));
+        for (from, to) in [
+            ((left, top), (right, bottom)),
+            ((left, bottom), (right, top)),
+        ] {
+            path.move_to(point(px(from.0), px(from.1)));
+            path.line_to(point(px(to.0), px(to.1)));
+        }
+        if let Ok(path) = path.build() {
+            let ground = quad(
+                bounds_of(place),
+                px(2.0),
+                ground,
+                px(1.0),
+                color,
+                BorderStyle::Solid,
+            );
+            self.crosses.push((ground, path, color));
+        }
+    }
+
     /// Add one filled rectangle from its top left to its bottom right corner.
     fn quad(&mut self, from: Pt, to: Pt, color: Hsla) {
         let corners =
@@ -355,6 +432,11 @@ fn caption_place((a, b): (Pt, Pt), width: f32, line_h: f32, plot: PlotRect) -> P
         right: left + width,
         bottom: top + line_h,
     }
+}
+
+/// Whether two boxes share any ground.
+fn overlap(a: &PlotRect, b: &PlotRect) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
 /// `rect` as gpui bounds.

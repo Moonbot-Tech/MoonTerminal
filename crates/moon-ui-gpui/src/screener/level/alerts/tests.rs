@@ -48,6 +48,21 @@ fn the_pointer_means_the_nearest_line() {
     assert_eq!(core(120.0), None);
 }
 
+/// A press takes the cross it is on and no line's body, and of two crosses that overlap the nearer.
+/// Mutation: ask for the line under the pointer instead — a click on a line deletes its alert.
+#[test]
+fn a_cross_is_taken_at_the_end_of_its_line_only() {
+    let held = alerts(vec![at_price(1, 200.0), at_price(2, 210.0)]);
+    let core = |x, y| {
+        let line = held.crossed((x, y), &scale(), gpui::px(10.0));
+        line.map(|line| line.core)
+    };
+    assert_eq!(core(50.0, 100.0), None);
+    assert_eq!(core(290.0, 101.0), Some(1));
+    assert_eq!(core(290.0, 94.0), Some(2));
+    assert_eq!(core(290.0, 60.0), None);
+}
+
 /// A sloped alert is under the pointer where it runs, not all along its price range.
 #[test]
 fn a_sloped_line_is_hit_where_it_runs() {
@@ -59,23 +74,22 @@ fn a_sloped_line_is_hit_where_it_runs() {
     assert!(held.at((100.0, 100.0), &scale()).is_some());
     assert!(held.at((20.0, 100.0), &scale()).is_none());
     assert!(
-        held.stand_at(200.0, None).is_none(),
+        !held.stands_at(200.0, None),
         "a sloped line stands at no one price"
     );
 }
 
-/// The bell rests on the level it was pressed for, also when that level has crept on since, and on
-/// no other. Mutation: compare exactly — a sloped level collects an alert with every press; within a
+/// The menu offers no second alert at a level that has one, also when that level has crept on since,
+/// and offers it at any other. Mutation: compare exactly — a sloped level collects an alert with every press; within a
 /// percent — a level next to an old alert cannot be given its own.
 #[test]
 fn an_alert_stands_at_its_own_price_only() {
     let held = alerts(vec![at_price(1, 0.123_4)]);
-    let at = Some(0.123_4);
-    assert_eq!(held.stand_at(0.123_4, None), at);
-    assert_eq!(held.stand_at(0.123_5, None), None);
+    assert!(held.stands_at(0.123_4, None));
+    assert!(!held.stands_at(0.123_5, None));
     // An ATR of 0.002: a tenth of it is two steps of the last digit.
-    assert_eq!(held.stand_at(0.123_5, Some(0.002)), at);
-    assert_eq!(held.stand_at(0.123_7, Some(0.002)), None);
+    assert!(held.stands_at(0.123_5, Some(0.002)));
+    assert!(!held.stands_at(0.123_7, Some(0.002)));
 }
 
 /// An armed figure looks here as it does on the chart: heavier, in the inverse of its colour.
@@ -86,7 +100,8 @@ fn an_alert_is_drawn_as_the_chart_draws_it() {
     line.figure.color = [255, 0, 10, 255];
     line.figure.thickness = 1.0;
     let held = alerts(vec![line]);
-    let drawn = held.drawn(&"alert".into()).next().expect("a line");
+    let drawn = held.drawn("alert", Some(0.5)).next().expect("a line");
+    assert_eq!(drawn.caption.as_deref(), Some("alert 200.0"));
     assert_eq!(drawn.figure.color, [0, 255, 245, 255]);
     assert!(drawn.figure.thickness > 2.0);
 }

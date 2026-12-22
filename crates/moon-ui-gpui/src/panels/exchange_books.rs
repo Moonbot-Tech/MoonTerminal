@@ -124,8 +124,8 @@ pub struct ExchangeBooksPanel {
 }
 
 impl ExchangeBooksPanel {
-    /// A complete venue column plus the two dock borders.
-    pub(crate) const MIN_WIDTH: f32 = view::COLUMN_W + 2.;
+    /// The tab, overflow, chooser, detach and close need more room than a single venue.
+    pub(crate) const MIN_WIDTH: f32 = 254.;
 
     /// Start a reader shared by docked and detached hosts. The weak timer also runs off screen.
     pub(crate) fn new(

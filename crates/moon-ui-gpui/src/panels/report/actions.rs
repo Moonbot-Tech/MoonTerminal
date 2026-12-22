@@ -405,6 +405,12 @@ impl ReportPanel {
         let mut overview_cores: Vec<u64> = self.overview_cores.iter().copied().collect();
         overview_cores.sort_unstable();
         prefs.overview_cores = Some(overview_cores);
+        if self.autopilot {
+            // A change to another filter must not copy the Auto switch into Manual.
+            prefs.show_open =
+                crate::persistence::table_persist::report_filters(self.backend.read(cx), &id)
+                    .and_then(|stored| stored.show_open);
+        }
         crate::persistence::table_persist::set_report_filters(&self.backend, &id, prefs, cx);
     }
 
@@ -568,7 +574,19 @@ impl ReportPanel {
     pub(super) fn set_show_open(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.show_open != on {
             self.show_open = on;
-            self.persist_filters(None, cx);
+            if self.autopilot {
+                self.backend.update(cx, |b, app| {
+                    b.layout
+                        .report_filters
+                        .entry(AUTOPILOT_FILTERS.into())
+                        .or_default()
+                        .show_open = Some(on);
+                    b.layout_dirty = true;
+                    b.report_revision.update(app, |_, cx| cx.notify());
+                });
+            } else {
+                self.persist_filters(None, cx);
+            }
             self.request_requery(cx);
         }
     }

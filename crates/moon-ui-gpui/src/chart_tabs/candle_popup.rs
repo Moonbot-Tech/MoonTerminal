@@ -11,6 +11,7 @@
 //! other lines — they used to be three checkboxes at the bottom of the trades frame.
 
 use gpui::*;
+use moon_core::config::auto_figures::TfId;
 use moon_core::market::candles::{
     CANDLE_MODE_FILLED, CANDLE_MODE_OFF, CANDLE_MODE_OUTLINE, CANDLE_MODE_OUTLINE_IN_ZONE,
     CANDLE_ZONE_MAX, CandleViewCfg, is_candle_zone_max,
@@ -29,9 +30,10 @@ use crate::panels::{
 ///
 /// The 30-second option was removed entirely; legacy configs with `tf_min=0` are clamped to one
 /// minute by `tf_ms`.
-const TFS: [(u32, &str); 6] = [
+const TFS: [(u32, &str); 7] = [
     (1, "1м"),
     (5, "5м"),
+    (15, "15м"),
     (30, "30м"),
     (60, "1ч"),
     (240, "4ч"),
@@ -374,6 +376,20 @@ fn render_candle_popup<T: CandlePopupHost>(
         .into_any_element()
 }
 
+/// `cfg` drawing candles of `tf`, or `None` when it already does. Candles switched off come back
+/// filled: on a chart of trades alone the timeframe would show nowhere.
+fn candles_of(mut cfg: CandleViewCfg, tf: TfId) -> Option<CandleViewCfg> {
+    let off = cfg.mode == CANDLE_MODE_OFF;
+    if cfg.tf_ms() == tf.ms() && !off {
+        return None;
+    }
+    cfg.tf_min = (tf.ms() / 60_000) as u32;
+    if off {
+        cfg.mode = CANDLE_MODE_FILLED;
+    }
+    Some(cfg)
+}
+
 /// Host for the candle popup in either the tab strip or a detached-window header.
 ///
 /// The target is the strip's active tab or the window panel. Applying and persisting use
@@ -395,6 +411,14 @@ pub(super) trait CandlePopupHost: LayoutPopupHost {
     /// Apply settings to the target stacks and persist them in the tab spec.
     fn apply_candle_view(&mut self, cfg: CandleViewCfg, cx: &mut Context<Self>) {
         self.apply_tab_setting(StackSetting::CandleView(cfg), cx);
+    }
+
+    /// Switch the target to candles of `tf`, as a pick in this popup does; nothing to do when it
+    /// draws them already. For a coin opened from a chart on that timeframe.
+    fn show_candles_of(&mut self, tf: TfId, cx: &mut Context<Self>) {
+        if let Some(cfg) = candles_of(self.candle_view_current(cx), tf) {
+            self.apply_candle_view(cfg, cx);
+        }
     }
 
     /// Close the popup.
@@ -462,3 +486,6 @@ pub(super) fn candle_popup_host<T: CandlePopupHost>(
     );
     popover
 }
+
+#[cfg(test)]
+mod tests;

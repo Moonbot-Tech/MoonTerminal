@@ -1661,7 +1661,8 @@ detector = { kind = "swing" }
 
 /// A preset row is named by what it reads NOW: the profile and extremes presets by their period —
 /// 24 hours by default, and whatever the reader switched it to; the hour-named levels and trend
-/// rows by their timeframe; a row switched to another kind by its detector (no preset name). Rows
+/// rows by their timeframe; a row switched to another kind by its detector (no preset name). An
+/// extremes row is named by its period without a preset too. Rows
 /// saved before 20.11.2026 keep their stored period and are named by it: the yesterday profile
 /// stored `period = "prev_day"`, and a day-extremes row stored nothing (the calendar day is the
 /// kind's default).
@@ -1697,6 +1698,12 @@ fn a_preset_row_is_named_by_what_it_reads_now() {
         extremes.title_key(),
         Some("auto_figures.preset.week_extremes")
     );
+    extremes.preset = None;
+    assert_eq!(
+        extremes.title_key(),
+        Some("auto_figures.preset.week_extremes")
+    );
+    extremes.preset = Some(AutoFigurePreset::Extremes24h);
     extremes.detector = RowDetector::Known(DetectorParams::Swing(SwingParams::default()));
     assert_eq!(extremes.title_key(), None);
 

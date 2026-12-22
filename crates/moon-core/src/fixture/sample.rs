@@ -11,7 +11,7 @@
 //!
 //! The figures are invented, like everything a synthetic core reports.
 
-use crate::market::ScreenerRow;
+use crate::market::{DayMove, DayShape, ScreenerRow};
 use crate::session::CoreId;
 
 /// A market of the sample catalog, beside the one the bench charts.
@@ -22,6 +22,8 @@ struct Sample {
     vol_24h: f64,
     /// Change over 24 hours, 1 hour and 1 minute, in percent.
     deltas: (f64, f64, f64),
+    /// The way the price went over those 24 hours.
+    shape: DayShape,
     funding_pct: f64,
     max_leverage: i32,
 }
@@ -33,6 +35,7 @@ const MARKETS: [Sample; 6] = [
         price: None,
         vol_24h: 18_400_000.0,
         deltas: (4.2, 0.8, 0.1),
+        shape: DayShape::Up,
         funding_pct: 0.01,
         max_leverage: 25,
     },
@@ -41,6 +44,7 @@ const MARKETS: [Sample; 6] = [
         price: Some(0.000_31),
         vol_24h: 6_200_000.0,
         deltas: (-3.1, -0.4, 0.0),
+        shape: DayShape::Down,
         funding_pct: 0.005,
         max_leverage: 20,
     },
@@ -49,6 +53,7 @@ const MARKETS: [Sample; 6] = [
         price: Some(0.052),
         vol_24h: 9_700_000.0,
         deltas: (12.6, 2.3, 0.4),
+        shape: DayShape::Up,
         funding_pct: -0.012,
         max_leverage: 25,
     },
@@ -57,6 +62,7 @@ const MARKETS: [Sample; 6] = [
         price: Some(0.118),
         vol_24h: 4_100_000.0,
         deltas: (-1.4, 0.2, -0.1),
+        shape: DayShape::UpAndBack,
         funding_pct: 0.01,
         max_leverage: 20,
     },
@@ -65,6 +71,7 @@ const MARKETS: [Sample; 6] = [
         price: Some(0.84),
         vol_24h: 2_900_000.0,
         deltas: (7.9, -1.1, 0.2),
+        shape: DayShape::DownAndBack,
         funding_pct: 0.018,
         max_leverage: 12,
     },
@@ -73,6 +80,7 @@ const MARKETS: [Sample; 6] = [
         price: Some(0.026),
         vol_24h: 1_300_000.0,
         deltas: (-6.5, 0.6, 0.0),
+        shape: DayShape::Flat,
         funding_pct: -0.004,
         max_leverage: 10,
     },
@@ -167,6 +175,10 @@ pub fn screener_rows(provider: CoreId) -> Vec<ScreenerRow> {
                 d_1m,
                 d_72h: d_24h * 1.5,
                 d_5m: d_1h / 4.0,
+                day_move: Some(DayMove {
+                    change_pct: d_24h,
+                    shape: sample.shape,
+                }),
                 // A sample signed move: half the unsigned range, falling on odd coins.
                 coin_delta_1h: Some(
                     if sample.coin.len() % 2 == 0 {

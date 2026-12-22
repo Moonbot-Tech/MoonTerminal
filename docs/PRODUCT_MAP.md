@@ -26,7 +26,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
    assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
    dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
    lines, horizontal_ray, tick_volume, coin_bl_places, moon_streamer, key_change (changing a
-   core's connection key), lite (Lite mode's Controls display popup) and tour (the newcomer tour).
+   core's connection key), lite (Lite mode's Controls display popup) and tour (the newcomer tour and the
+   Screener's).
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
    trading, Core order, Classic/Auto, venue directory, editing strategies,
@@ -257,11 +258,24 @@ login the menu offers to add one; when the server's status reports a failed exch
 core's card shows a banner with Retry. The connection key of any connected core is changed
 from its card: the terminal makes the new key and keeps the old one until the core accepts it.
 
-**Other**: Screener (a window of tabs that reopens on the last one, a tab behind another following
+**Other**: Screener (a window of tabs that reopens on the last one picked, a tab behind another following
 no data until it is shown; the gear beside the tabs holds what concerns the whole window: whether
 the selection is remembered, and what a click on a coin opens: that coin alone on Main, the default, or a comparison tab — its
 futures and spot on the same exchange, every connected exchange, or the ticked ones, always among
-the cores of the clicked core's group. The Levels tab is a grid of mini charts of the coins
+the cores of the clicked core's group. The Coins tab is the table of every market; its `24h Move`
+column says where the last 24 hours took the price, with the sign, and by what way: up, down, flat,
+up and back, down and back; it stays empty until the core's candles reach a day back. Beside the table
+stands the preview of the coin chosen in it, behind the bottom bar's Preview switch (on as shipped):
+the Levels tab's own cell with its lines, bell, ruler and Ctrl captions, on one timeframe (1h as
+shipped) or on 1m, 5m, 15m and 1h at once, opened on the last 200 bars with room right of the price. A
+click on a row chooses its coin, and so do the arrow keys and the preview's back and next buttons, in
+the order the table shows; the row is highlighted, the last chosen coin is remembered, and a coin that
+leaves the filter stays in the preview. A click on the coin's name or a double click on the row opens
+it on a chart, as without the preview. Under the table are the coin's five newest news, behind
+the News switch beside the other (on as shipped); either works without the other, and with both off a
+click on a row chooses nothing. Both splitters are dragged and remembered; a window with no room for the
+table and the preview goes without the preview. A short tour walks through these controls by itself the first time the
+window opens, and again from the «?» beside the window's gear. The Levels tab is a grid of mini charts of the coins
 nearest to a level: every market of the connected exchanges, or of one, over a minimum 24-hour
 turnover in USD, delivery contracts aside, ranked once a minute by the distance to its nearest
 horizontal level in ATRs (a level touched once stands farther back), of the auto-figure rows marked for
@@ -275,8 +289,9 @@ anew in the ranking's order once a filter, the order, the timeframe, the grid or
 picked by is changed; timeframe Auto (each
 coin on the one its level is nearest on), 1m, 5m, 15m, 1h or 4h, a thousand bars of each; the nearest level stands out, the cell's
 head shows the 24-hour change and the distance in percent and ATR; the wheel zooms, a drag pans, a
-click opens the coin; the bell sets an alert at the nearest level, a right click sets or deletes one at any
-price, a drag on an alert line moves it, the ruler's modifier measures; candles come from the local cache, minutes from the trades in memory too, and
+click opens the coin on the cell's timeframe, in the preview too; the bell, pressed in any cell, makes the next click on any chart an alert at that
+price (Esc or the bell again cancels), a drag on its line moves it, the cross at the line's right end
+deletes it, a right click does the same and sets one at the nearest level too, the ruler's modifier measures; candles come from the local cache, minutes from the trades in memory too, and
 what is missing from the exchange, once per coin and timeframe: for the charts at once, for the coins
 the grid chooses from one request after another while the tab is on screen, for the 100 most volatile
 at most and never when it chooses from all; 2x2 to 6x4 charts, fewer where the window has no room. All of
@@ -300,9 +315,10 @@ all for that window only — unless "Remember selection" in the gear (off by def
 sources, Type, Listed, Market and Vol. for the next window and across a restart; a ticked core that is
 away keeps its tick, and the table says so when none of the ticked ones is there; the Market and Vol.
 boxes name themselves by placeholder and tooltip, the coin count ellipsizes first in a narrow window,
-and the window goes as narrow as the footer and the shipped columns need, about 620 px, with the
+and the window goes as narrow as the footer needs, with the
 columns stretched to whatever width it has; Default view in the column menu restores the shipped
-columns, sort and Vol. filter), the news panel
+sort, Vol. filter and eight columns — Market, Core, Vol., 1m vol, 24h Delta, 24h Move, Leverage and
+PnL; a trader who had the Screener before they became the default keeps his own), the news panel
 (per-core feed, tag filters, jump to a coin), Log (core lines, addresses
 redacted; for a core on a Linux server the terminal can enter, its whole trading log for a
 chosen day pulled into the file list beside the live copy, which holds only the hours the terminal

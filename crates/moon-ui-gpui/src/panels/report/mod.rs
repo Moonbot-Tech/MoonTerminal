@@ -590,6 +590,9 @@ fn filters_ctx_id(detached: bool) -> String {
     crate::persistence::table_persist::ctx_id("report-filters", detached)
 }
 
+/// Only this switch belongs to Autopilot. All other filters retain their host context.
+const AUTOPILOT_FILTERS: &str = "report-filters:autopilot";
+
 /// An independent Report's opening filter, over either a strategy or one or more exact coins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReportScopeSubject {
@@ -969,6 +972,8 @@ pub struct ReportPanel {
     /// rows of one list. [`Self::closed_only`] still wins outright over it; the precedence is
     /// spelled once, in [`row_scope_for`].
     pub(super) show_open: bool,
+    /// Remember the last host so leaving Autopilot restores the dock's own switch.
+    autopilot: bool,
     /// Which timestamp the period bounds apply to: close date by default, open date on the user's
     /// pick. Persisted beside [`Self::side`]; [`Self::closed_only`] forces the close date, spelled
     /// once in [`period_basis_for`].

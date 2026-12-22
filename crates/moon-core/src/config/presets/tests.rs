@@ -396,7 +396,7 @@ fn first_run_queues_each_window_only_once() {
         assert_eq!(state.active(group, PresetMode::Auto).0, "builtin.full_auto");
         assert!(state.pending_first_apply.remove(group));
     }
-    state.group_mut("GROUP_A").active_manual = PresetId::builtin("full");
+    state.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
     state.group_mut("GROUP_B").active_manual = PresetId::builtin("scalping");
     let existing = init_state(
         Some(state),
@@ -414,7 +414,7 @@ fn first_run_queues_each_window_only_once() {
     );
     assert_eq!(
         existing.active("GROUP_A", PresetMode::Manual).0,
-        "builtin.full"
+        "builtin.arbitrage"
     );
     assert_eq!(
         existing.active("GROUP_C", PresetMode::Auto).0,
@@ -488,7 +488,7 @@ fn shared_auto_has_one_selection_and_dock() {
     state.switch_plan(
         "A",
         PresetMode::Manual,
-        &BUILTIN_FULL.into(),
+        &PresetId::builtin("arbitrage"),
         Sections::new(),
         |_| Sections::new(),
     );
@@ -507,7 +507,7 @@ fn columns_follow_each_window_independently() {
     let mut state = PresetState::default();
     let mode = PresetMode::Manual;
     let a = PresetId::builtin("scalping");
-    let b = PresetId::builtin("full");
+    let b = PresetId::builtin("arbitrage");
     let capture = |column| {
         let table = json!({"visible": [column], "order": [column]});
         Sections::from([("columns".into(), json!({"report": table, "orders": table}))])
@@ -535,14 +535,14 @@ fn personal_reset_and_undo_preserve_the_upgrade() {
         original.clone()
     });
     let mine = state.active("A", mode);
-    let full = PresetId::from(BUILTIN_FULL);
+    let arbitrage = PresetId::builtin("arbitrage");
     let factory = |_: &PresetId| Sections::new();
-    assert!(!state.is_edited("A", &full, factory));
+    assert!(!state.is_edited("A", &arbitrage, factory));
     assert!(!state.is_edited("A", &mine, factory));
-    state.switch_plan("A", mode, &full, edit.clone(), factory);
+    state.switch_plan("A", mode, &arbitrage, edit.clone(), factory);
     assert!(state.is_edited("A", &mine, factory));
     state.switch_plan("A", mode, &mine, original.clone(), factory);
-    assert!(state.is_edited("A", &full, factory));
+    assert!(state.is_edited("A", &arbitrage, factory));
     assert_eq!(state.reset("A", &mine, factory), original);
     assert!(!state.is_edited("A", &mine, factory));
     assert_eq!(
@@ -666,7 +666,7 @@ fn phase_one_regression_star_group() {
 #[test]
 fn phase_one_regression_first_visit_orders() {
     let mut state = PresetState::default();
-    let id = PresetId::from(BUILTIN_FULL);
+    let id = PresetId::builtin("arbitrage");
     let columns = |visible, order| {
         let table = json!({"visible":[visible],"order":[order]});
         Sections::from([("columns".into(), json!({"orders":table,"report":table}))])
@@ -682,7 +682,7 @@ fn phase_one_regression_stale_reset() {
     let mut state = PresetState::default();
     let id = PresetId::from(MINE_MANUAL);
     state.reset("A", &id, |_| Sections::new());
-    for destination in [PresetId::from(BUILTIN_FULL), id] {
+    for destination in [PresetId::builtin("arbitrage"), id] {
         state.switch_plan(
             "A",
             PresetMode::Manual,

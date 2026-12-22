@@ -55,6 +55,7 @@ pub(crate) use main_stack::{MainChartStack, crowd_cards, crowd_rule_for_run, emp
 use popup_slot::ChartPopup;
 use sig::chart_tabs_sig;
 
+use crate::chart_tabs::candle_popup::CandlePopupHost as _;
 use crate::chart_tabs::labels_popup::LabelsPopupHost as _;
 use crate::persistence::chart_persist::StackLayoutMode;
 
@@ -948,7 +949,7 @@ impl ChartTabs {
                 bcx,
             )
         });
-        if let Some((core, market, history, activate)) = req {
+        if let Some((core, market, history, tf, activate)) = req {
             // Captured before `history` moves. A Report-scoped request is the coin click in the
             // Report table, which is the ONE non-activating gesture that hands the chart the
             // keyboard below; every other `activate: false` producer — detect, log, screener,
@@ -957,6 +958,9 @@ impl ChartTabs {
             self.main
                 .update(cx, |p, pcx| p.open_or_focus(core, market, history, pcx));
             self.active = Tab::Main;
+            if let Some(tf) = tf {
+                self.show_candles_of(tf, cx);
+            }
             self.last_sig = chart_tabs_sig(self.backend.read(cx), self.group.as_str());
             // Raise and focus Main for a live activating request from a chart double-click or
             // Alerts coin click; construction still consumes the request without stealing focus.
@@ -1017,8 +1021,8 @@ impl ChartTabs {
                 // and lets the tab gather the rest.
                 CompareWith::Chart(anchor) => self.open_compare_with(anchor, (core, market), cx),
                 CompareWith::EveryExchange => self.open_compare_tab(core, market, cx),
-                CompareWith::Exchanges(exchanges) => {
-                    self.open_on_exchanges(core, market, &exchanges, cx)
+                CompareWith::Exchanges(exchanges, tf) => {
+                    self.open_on_exchanges(core, market, &exchanges, tf, cx)
                 }
             }
             self.last_sig = chart_tabs_sig(self.backend.read(cx), self.group.as_str());

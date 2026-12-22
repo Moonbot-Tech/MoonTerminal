@@ -11,9 +11,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonButtonSize, MoonButtonVariant, MoonDataTable, MoonDataTableState, MoonDropdown, MoonInput,
-    MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, MoonVirtualListScrollHandle, h_flex,
-    v_flex,
+    MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDataTable, MoonDataTableState,
+    MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette,
+    MoonVirtualListScrollHandle, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -24,6 +24,7 @@ use moon_core::venue::{CoreVenue, MarketKind};
 use crate::controls::CoreComboHost;
 use crate::display_text::plural_key;
 use crate::panels::data_table_host;
+use crate::tour::{self, ScreenerStop, TourTarget};
 use crate::workspace::scope_marker::{self, ScopeMarker};
 use crate::{Backend, design};
 
@@ -34,6 +35,7 @@ use super::table::{
     restore_visible_columns, screener_row, table_column,
 };
 
+mod companion;
 mod floor;
 mod remember;
 
@@ -96,7 +98,7 @@ const LISTED_CHOICES: [Listing; 4] = [
 ];
 
 /// Smallest window height accepted by the Screener's native host. The smallest width is worked out
-/// from the bottom bar and the shipped columns instead ([`min_window_size`]).
+/// from the bottom bar instead ([`min_window_size`]).
 const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
 
 /// Design-unit horizontal inset of the bottom bar, on each side.
@@ -255,15 +257,18 @@ pub struct ScreenerView {
     col_order_cache: Vec<SharedString>,
     /// One trailing refresh coalesces feed events without losing their final publication.
     refresh_task: Option<Task<()>>,
-    /// Session-only: core and canonical market of the last coin opened on a chart FROM this
-    /// window (#1424), painted with the table's selected-row tint on whichever line lists it now.
+    /// Core and canonical market of the coin chosen in the table, painted with the table's
+    /// selected-row tint on whichever line lists it now: the one the preview and the news show, or
+    /// with both off the last one opened on a chart FROM this window (#1424). See [`companion`].
     ///
     /// The identity, not a line number: the list is rebuilt about once a second and its default
-    /// order is volume, so the coin leaves the line it was clicked on. Only the coin-name click
-    /// and the row double-click set it; a chart opened anywhere else leaves it where it was.
-    opened_mark: Option<(CoreId, String)>,
-    /// Vertical scroll of the table's rows, held here so the arrow, Home, End and Page keys can
-    /// move it (`super::keys`): the controlled table no longer handles those keys itself.
+    /// order is volume, so the coin leaves the line it was clicked on. A chart opened anywhere else
+    /// leaves it where it was.
+    chosen: Option<(CoreId, String)>,
+    /// The preview beside the table and the news under it.
+    companion: companion::Companion,
+    /// Vertical scroll of the table's rows, held here so that the keys can move it (`super::keys`):
+    /// the controlled table no longer handles them itself.
     rows_scroll: MoonVirtualListScrollHandle,
     /// Whether the table is on screen. While another tab of the window covers it, nothing the
     /// feed or the cores publish reaches it (`set_shown`).
@@ -398,6 +403,7 @@ impl ScreenerView {
                 .await;
             let _ = view.update(cx, |this, cx| {
                 this.exchange_logos_ready = true;
+                this.companion.logos_ready(cx);
                 cx.notify();
             });
         })
@@ -408,7 +414,9 @@ impl ScreenerView {
             .layout
             .screener_rows_per_core
             .unwrap_or(false);
+        let focus = cx.focus_handle();
         let mut this = Self {
+            companion: companion::Companion::new(&backend, focus.clone(), cx),
             backend,
             rows: Rc::new(Vec::new()),
             cores_shown: 0,
@@ -439,10 +447,10 @@ impl ScreenerView {
             table_state,
             col_order_cache,
             refresh_task: None,
-            opened_mark: None,
+            chosen: None,
             rows_scroll: MoonVirtualListScrollHandle::new(),
             shown_on_screen: true,
-            focus: cx.focus_handle(),
+            focus,
         };
         this.rebuild(cx);
         this
@@ -614,6 +622,7 @@ impl ScreenerView {
         self.shown = selection.shown;
         self.cores_shown = selection.cores_shown;
         self.filter_matches = selection.filters;
+        self.follow_rows(cx);
         displayed
     }
 
@@ -865,8 +874,8 @@ impl ScreenerView {
         self.open_coin(core, market, cx);
     }
 
-    /// Open `market` of `core` as the Screener's setting says ([`super::open::open_coin`]) and move
-    /// the opened-row mark onto it.
+    /// Open `market` of `core` as the Screener's setting says ([`super::open::open_coin`]) and make it
+    /// the chosen coin.
     ///
     /// The one path both opening gestures of this table take — the coin-name click and the row
     /// double-click — so the mark cannot be set by one and forgotten by the other. The list is not
@@ -877,11 +886,8 @@ impl ScreenerView {
     ///     market: Canonical market name of the clicked row.
     ///     cx: Screener context, notified so the tint moves in the next frame.
     pub(super) fn open_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
-        super::open::open_coin(&self.backend, (core, market.clone()), cx);
-        if self.opened_mark.as_ref() != Some(&(core, market.clone())) {
-            self.opened_mark = Some((core, market));
-            cx.notify();
-        }
+        super::open::open_coin(&self.backend, (core, market.clone()), None, cx);
+        self.choose((core, market), cx);
     }
 
     /// The coin lists the row menu's copy entries offer, taken from the rows listed now.
@@ -906,7 +912,8 @@ impl ScreenerView {
         let prepared = self.prepared.clone();
         let sort_view = cx.entity();
         let dbl_view = cx.entity();
-        let opened_mark = self.opened_mark.clone();
+        let click_view = cx.entity();
+        let chosen = self.chosen.clone();
         // Share one canonically ordered visible-column list between the header and row renderer.
         let visible: Rc<Vec<&'static ColDef>> = Rc::new(
             COLS.iter()
@@ -952,58 +959,40 @@ impl ScreenerView {
             ),
             p,
             cx,
-            // The wrapper holds only the table, so its key listener hears a key only while the
-            // table itself has focus, never while a footer input does.
-            div()
-                .size_full()
-                .on_key_down(cx.listener(Self::scroll_by_key))
-                .child(
-                    MoonDataTable::new("screener-table", row_count, move |ix, _window, _app| {
-                        let row = &table_rows[ix];
-                        screener_row(row, &prepared, &view, p, &row_cols, &row_style)
-                            .selected(is_opened(opened_mark.as_ref(), row, &prepared.entries))
-                    })
-                    .track_scroll(&self.rows_scroll)
-                    .columns(
-                        visible
-                            .iter()
-                            .map(|def| table_column(def, def.1.into()))
-                            .collect::<Vec<_>>(),
-                    )
-                    .state(&self.table_state)
-                    .style(design::table_style(p))
-                    .on_sort(move |key, ascending, _window, app| {
-                        let key = key.to_string();
-                        sort_view.update(app, |t, cx| t.set_sort(&key, !ascending, cx));
-                    })
-                    .on_double_click_row(move |ix, _window, app| {
-                        dbl_view.update(app, |t, cx| t.open_chart(ix, cx));
-                    })
-                    // The only tint a row gets is the opened-row mark, which the row itself
-                    // carries. The table's own selection is a LINE number — set by a click and
-                    // by the arrow, Home, End and Page keys — and would light another coin after
-                    // the next rebuild, beside the mark and in the same colour, so the table owns
-                    // none. That mode also leaves those keys unhandled; `scroll_by_key` gives
-                    // them back as scrolling only.
-                    .controlled_row_selection(true),
-                ),
+            MoonDataTable::new("screener-table", row_count, move |ix, _window, _app| {
+                let row = &table_rows[ix];
+                screener_row(row, &prepared, &view, p, &row_cols, &row_style).selected(is_chosen(
+                    chosen.as_ref(),
+                    row,
+                    &prepared.entries,
+                ))
+            })
+            .track_scroll(&self.rows_scroll)
+            .columns(
+                visible
+                    .iter()
+                    .map(|def| table_column(def, def.1.into()))
+                    .collect::<Vec<_>>(),
+            )
+            .state(&self.table_state)
+            .style(design::table_style(p))
+            .on_sort(move |key, ascending, _window, app| {
+                let key = key.to_string();
+                sort_view.update(app, |t, cx| t.set_sort(&key, !ascending, cx));
+            })
+            .on_double_click_row(move |ix, _window, app| {
+                dbl_view.update(app, |t, cx| t.open_chart(ix, cx));
+            })
+            .on_select_row(move |ix, _window, app| {
+                click_view.update(app, |t, cx| t.choose_line(ix, cx));
+            })
+            // The only tint a row gets is the chosen-coin mark, which the row itself carries. The
+            // table's own selection is a LINE number — set by a click and by the arrow, Home, End
+            // and Page keys — and would light another coin after the next rebuild, beside the mark
+            // and in the same colour, so the table owns none. That mode also leaves those keys
+            // unhandled; `companion` gives them back.
+            .controlled_row_selection(true),
         )
-    }
-
-    /// Scroll the table for Up, Down, PageUp, PageDown, Home and End, selecting nothing.
-    ///
-    /// The controlled table passes these keys through unhandled (#1424), so without this they
-    /// would do nothing at all. Only the viewport moves: no row is selected and the opened-coin
-    /// mark stays on its coin (`super::keys::scroll_by_key`).
-    ///
-    /// Args:
-    ///     event: The key press that bubbled up from the focused table.
-    ///     window: Window the table lives in.
-    ///     cx: Screener context, notified so the next frame lays the list out at its new offset.
-    fn scroll_by_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if super::keys::scroll_by_key(&self.rows_scroll, self.rows.len(), event, window, cx) {
-            cx.notify();
-        }
     }
 
     /// Build the core multi-selector over the cores the display preset shows.
@@ -1165,9 +1154,10 @@ impl ScreenerView {
     }
 
     /// Build the bottom bar: the core selector, the Filters menu, the Market and Vol. boxes on the
-    /// left, the filtered/total count and the column menu on the right. Exact ticker mode shows `=`
-    /// after the Market box.
-    fn bottom_bar(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+    /// left, the filtered/total count, the Preview and News switches and the column menu on the right.
+    /// Exact ticker mode shows `=` after the Market box.
+    fn bottom_bar(&self, window: &Window, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+        let toured = |stop, el: AnyElement| tour::mark(TourTarget::Screener(stop), el, window, cx);
         // A filter box names itself by its placeholder while empty and by its tooltip always:
         // the captions that stood beside the boxes cost the bar the width a window beside a chart
         // does not have (#1423).
@@ -1216,7 +1206,10 @@ impl ScreenerView {
             .when(facet, |this| {
                 design::facet_top_rule(this, design::facet_ink(p, design::FACET_CHROME_RULE))
             })
-            .child(div().flex_none().child(self.source_combo(cx)))
+            .child(div().flex_none().child(toured(
+                ScreenerStop::Cores,
+                self.source_combo(cx).into_any_element(),
+            )))
             .child(div().flex_none().child(self.filters_menu(cx)))
             .child(filter_box(
                 "scr-coin-tip",
@@ -1265,7 +1258,61 @@ impl ScreenerView {
                     .child(footer.head),
             )
             .children(footer_tail)
-            .child(div().flex_none().child(self.columns_menu(cx)))
+            .child(div().flex_none().child(toured(
+                ScreenerStop::Preview,
+                self.switches(window, cx).into_any_element(),
+            )))
+            .child(div().flex_none().child(toured(
+                ScreenerStop::Columns,
+                self.columns_menu(cx).into_any_element(),
+            )))
+    }
+
+    /// The switches of what stands around the table: the preview beside it and the news under it. In a
+    /// window with no room for the preview its tooltip says so; in one with no room for their captions
+    /// the ticks stand alone, named by the tooltips.
+    fn switches(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let captioned =
+            f32::from(window.viewport_size().width) >= floor::bottom_bar_width(cx, true);
+        let preview_tip = match self.companion.on && !self.companion.fits {
+            true => t!("screener.preview.narrow"),
+            false => t!("screener.preview.switch_tip"),
+        };
+        let news_tip = t!("screener.news.switch_tip");
+        let [preview, news] = switch_captions();
+        let switch = |id: &'static str, caption: String, tip: String, on, set: SetSwitch| {
+            let view = cx.entity();
+            div()
+                .id(SharedString::from(format!("{id}-tip")))
+                .flex_none()
+                .tooltip(crate::panels::common::text_tooltip(tip))
+                .child(
+                    bar_switch(id, captioned.then_some(caption))
+                        .checked(on)
+                        .on_change(move |on: &bool, _window, app| {
+                            let on = *on;
+                            view.update(app, |this, cx| set(this, on, cx));
+                        }),
+                )
+        };
+        h_flex()
+            .flex_none()
+            .gap(design::ui_px(cx, BAR_GAP))
+            .items_center()
+            .child(switch(
+                "screener-preview-switch",
+                preview,
+                preview_tip.to_string(),
+                self.companion.on,
+                Self::set_preview,
+            ))
+            .child(switch(
+                "screener-news-switch",
+                news,
+                news_tip.to_string(),
+                self.companion.news_on,
+                Self::set_news,
+            ))
     }
 }
 
@@ -1286,6 +1333,7 @@ impl super::tabs::ScreenerPage for ScreenerView {
             self.prepare_task = None;
             self.scope_prime = None;
         }
+        self.sync_preview(cx);
     }
 
     /// "Remember selection" may just have been switched on: keep the bar as it stands.
@@ -1302,8 +1350,8 @@ impl Focusable for ScreenerView {
 }
 
 impl Render for ScreenerView {
-    /// Draw the table and its bottom bar; the window around them draws the ground.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Draw the table with what stands beside it, and its bottom bar; the window around them draws the ground.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         v_flex()
             .size_full()
@@ -1311,9 +1359,9 @@ impl Render for ScreenerView {
             .font_family(design::mono())
             .text_size(design::t_body(cx))
             .line_height(design::line_px(cx, 14.0))
-            .track_focus(&self.focus)
-            .child(self.table(cx))
-            .child(self.bottom_bar(p, cx))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .child(self.content(window, p, cx))
+            .child(self.bottom_bar(window, p, cx))
     }
 }
 
@@ -1339,16 +1387,16 @@ fn type_admits(selected: &HashSet<Option<MarketKind>>, kind: Option<MarketKind>)
     selected.is_empty() || selected.contains(&kind)
 }
 
-/// Match the market and any visible member so a regrouped row keeps its opened mark.
+/// Match the market and any visible member so a regrouped row keeps its mark.
 ///
 /// Args:
-///     mark: Core and canonical market of the last coin opened from this window, if any.
+///     mark: Core and canonical market of the chosen coin, if any.
 ///     row: The listed row being drawn.
 ///     entries: The publication referenced by the row's lead and members.
 ///
 /// Returns:
 ///     `true` when the row includes the chart core for the marked market.
-pub(super) fn is_opened(
+pub(super) fn is_chosen(
     mark: Option<&(CoreId, String)>,
     row: &SelectedRow,
     entries: &[Entry],
@@ -1518,6 +1566,40 @@ pub(super) fn filters_dropdown(caption: &str, cx: &App) -> MoonDropdown {
         .trigger_size(MoonButtonSize::density(cx))
         .fit_trigger_width(width, width)
         .fit_menu_width(FILTERS_MENU_W.0, FILTERS_MENU_W.1)
+}
+
+/// What a switch of the bottom bar turns on or off.
+type SetSwitch = fn(&mut ScreenerView, bool, &mut Context<ScreenerView>);
+
+/// The captions of the bottom bar's switches, in the order they stand.
+fn switch_captions() -> [String; 2] {
+    [
+        t!("screener.preview.switch").to_string(),
+        t!("screener.news.title").to_string(),
+    ]
+}
+
+/// A switch of the bottom bar with nothing wired to it yet, its tick alone without a `caption`.
+fn bar_switch(id: &'static str, caption: Option<String>) -> MoonCheckbox {
+    caption
+        .into_iter()
+        .fold(MoonCheckbox::new(id), MoonCheckbox::label)
+}
+
+/// Rendered width of that switch, in pixels.
+fn bar_switch_w(caption: Option<&str>, cx: &App) -> f32 {
+    use crate::panels::common::{CHECKBOX_METRICS, COMPACT_CHECKBOX_WEIGHT};
+    let label = caption.map_or(0.0, |caption| {
+        design::ui_value(cx, CHECKBOX_METRICS.gap)
+            + design::ui_text_width_zoomed(
+                cx,
+                caption,
+                CHECKBOX_METRICS.font,
+                COMPACT_CHECKBOX_WEIGHT,
+                false,
+            )
+    });
+    design::ui_value(cx, CHECKBOX_METRICS.mark) + label
 }
 
 /// One multi-select section of the Filters menu: its title, an All row and a tick per choice.

@@ -491,7 +491,7 @@ pub(super) fn core_list_version(core: &CoreData) -> Option<String> {
         .map(|v| fmt::core_build_named(v, core.server_version_suffix.as_deref()))
 }
 
-/// Core status in canonical order, limited to the chat's cores, with each core's balance.
+/// Core status and balances in canonical order. Only the owner follows pending cancellations.
 ///
 /// The grand total and each exchange section use [`aggregate_account_figures`] over those same
 /// cores, so a stale figure counts and an awaiting or unpriced one does not. `total_text` is
@@ -550,6 +550,9 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
                 .map(|fault| fault_keys::fault_kind(&fault.kind).to_string()),
             trading: run.trading,
             auto_detect: run.auto_detect,
+            // A filled long is also a buy. Count only the phases the command targets.
+            pending_buys: (can_control && run.online)
+                .then(|| crate::control::pending_buys(host, *id)),
             version: data.and_then(core_list_version),
             mem_mb: sys.used_memory_mb.map(u32::from),
             free_mem_mb: sys.free_physical_memory_mb.map(u32::from),

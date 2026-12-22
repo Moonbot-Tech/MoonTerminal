@@ -143,6 +143,23 @@ pub enum AutoFigurePreset {
     AllTimeExtremes,
 }
 
+/// Locale key of the name of a row that draws the high and the low of `period`.
+pub(super) fn extremes_key(period: ExtremePeriod) -> &'static str {
+    match period {
+        ExtremePeriod::Day => "auto_figures.preset.day_extremes",
+        ExtremePeriod::PrevDay => "auto_figures.preset.prev_day_extremes",
+        ExtremePeriod::Week => "auto_figures.preset.week_extremes",
+        ExtremePeriod::PrevWeek => "auto_figures.preset.prev_week_extremes",
+        ExtremePeriod::Last4h => "auto_figures.preset.extremes_last4h",
+        ExtremePeriod::Last12h => "auto_figures.preset.extremes_last12h",
+        ExtremePeriod::Last24h => "auto_figures.preset.extremes_last24h",
+        ExtremePeriod::Last48h => "auto_figures.preset.extremes_last48h",
+        ExtremePeriod::Month => "auto_figures.preset.month_extremes",
+        ExtremePeriod::Year => "auto_figures.preset.year_extremes",
+        ExtremePeriod::AllTime => "auto_figures.preset.all_time_extremes",
+    }
+}
+
 impl AutoFigurePreset {
     /// Every preset the "Add" menu offers, in its order. [`Self::NakedPoc`] is not offered (its
     /// doc says why).
@@ -216,7 +233,8 @@ impl AutoFigurePreset {
     /// lines under it (LinKvo, 20.11.2026: a profile row switched to today still captioned
     /// "yesterday"), so each is read from the row as it is now:
     ///
-    /// - extremes and profile rows are named by their period;
+    /// - a profile row is named by its period, and so is an extremes row, by [`extremes_key`]: that
+    ///   one needs no preset, so [`AutoFigureRow::title_key`] asks for it before this;
     /// - the hour-named levels and trend rows by their timeframe, falling back to the plain name of
     ///   what they look for on any other one;
     /// - a row switched to another kind has no preset name at all, and the caller names it by its
@@ -235,27 +253,6 @@ impl AutoFigurePreset {
             _ => plain,
         };
         Some(match (self, params) {
-            (
-                AutoFigurePreset::Extremes24h
-                | AutoFigurePreset::PrevDayExtremes
-                | AutoFigurePreset::WeekExtremes
-                | AutoFigurePreset::MonthExtremes
-                | AutoFigurePreset::YearExtremes
-                | AutoFigurePreset::AllTimeExtremes,
-                DetectorParams::PeriodExtreme(p),
-            ) => match p.period {
-                ExtremePeriod::Day => "auto_figures.preset.day_extremes",
-                ExtremePeriod::PrevDay => "auto_figures.preset.prev_day_extremes",
-                ExtremePeriod::Week => "auto_figures.preset.week_extremes",
-                ExtremePeriod::PrevWeek => "auto_figures.preset.prev_week_extremes",
-                ExtremePeriod::Last4h => "auto_figures.preset.extremes_last4h",
-                ExtremePeriod::Last12h => "auto_figures.preset.extremes_last12h",
-                ExtremePeriod::Last24h => "auto_figures.preset.extremes_last24h",
-                ExtremePeriod::Last48h => "auto_figures.preset.extremes_last48h",
-                ExtremePeriod::Month => "auto_figures.preset.month_extremes",
-                ExtremePeriod::Year => "auto_figures.preset.year_extremes",
-                ExtremePeriod::AllTime => "auto_figures.preset.all_time_extremes",
-            },
             (AutoFigurePreset::Profile24h, DetectorParams::VolumeProfile(p)) => match p.period {
                 ProfilePeriod::Day => "auto_figures.preset.day_profile",
                 ProfilePeriod::PrevDay => "auto_figures.preset.prev_day_profile",

@@ -1,5 +1,5 @@
 //! The line over a cell's chart: whose it is on the left, where its price stands on the right, and
-//! the bell that sets an alert at its level.
+//! the grid's bell ([`super::super::bell`]).
 //!
 //! In a narrow cell something has to give way, and it is decided here rather than by whatever is
 //! cut off: on the right the distance in ATR, on the left the exchange's name, where there is no logo
@@ -8,7 +8,6 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_chart::axes::format_price;
 use moon_core::util::fmt;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonSize,
@@ -16,7 +15,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::{LevelCell, Shown};
+use super::{CellPlace, LevelCell, Shown};
 use crate::chartdx::auto_figures_sync::caption::tf_key;
 use crate::design;
 use crate::panels::common::text_tooltip;
@@ -78,11 +77,18 @@ impl LevelCell {
                         None => line,
                     }),
             )
-            .children(self.level_price().map(|price| self.bell(price, p, cx)))
+            .child(self.bell(p, cx))
     }
 
-    /// The coin with its exchange's logo, and the timeframe while there is room for it.
+    /// The coin with its exchange's logo, and the timeframe while there is room for it. In the
+    /// preview the timeframe alone: one header names the coin over all of its charts.
     fn whose(&self, shown: &Shown, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+        let timeframe = part("level-cell-tf")
+            .text_color(design::moon(p.text_muted))
+            .child(t!(tf_key(shown.tf)).to_string());
+        if self.place == CellPlace::Preview {
+            return one_line().flex_none().child(timeframe);
+        }
         let logo = self
             .style
             .logos_ready
@@ -115,24 +121,17 @@ impl LevelCell {
                             .child(shown.coin.clone()),
                     ),
             )
-            .child(
-                part("level-cell-tf")
-                    .text_color(design::moon(p.text_muted))
-                    .child(t!(tf_key(shown.tf)).to_string()),
-            )
+            .child(timeframe)
             .children(named)
     }
 
-    /// The bell: sets an alert at `price`, the level the coin stands on the grid for. Lit and
-    /// resting while one stands there already, disabled with the reason while the core is away.
-    fn bell(&self, price: f64, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
-        let atr = self.main().and_then(|line| line.atr);
-        let (stands, ready) = (self.alerts.stand_at(price, atr), self.alerts.ready);
-        let set = stands.is_some();
-        let printed = format_price(stands.unwrap_or(price), self.loaded.tick);
-        let tip = match (set, ready) {
-            (true, _) => t!("screener.level.alert_set", price = printed),
-            (false, true) => t!("screener.level.alert_tip", price = printed),
+    /// The bell: lit in every cell while it waits for a click on a chart, disabled with the reason
+    /// while the core of this one is away.
+    fn bell(&self, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+        let (armed, ready) = (self.bell.read(cx).armed(), self.alerts.ready);
+        let tip = match (armed, ready) {
+            (true, _) => t!("screener.level.alert_armed"),
+            (false, true) => t!("screener.level.alert_tip"),
             (false, false) => t!("alerts.arm.offline"),
         };
         let icon = MoonButtonIconSlot::new("icons/bell.svg");
@@ -143,13 +142,19 @@ impl LevelCell {
             .tooltip(text_tooltip(tip.to_string()))
             .child(
                 MoonButton::new("level-cell-bell-button")
-                    .variant(MoonButtonVariant::Ghost)
+                    .variant(match armed {
+                        true => MoonButtonVariant::Blue,
+                        false => MoonButtonVariant::Ghost,
+                    })
                     .size(MoonButtonSize::Tier(MoonSize::Xs))
-                    .leading_icon(icon.color(if set { p.accent } else { p.text_muted }))
-                    .disabled(!set && !ready)
-                    .when(!set, |bell| {
-                        bell.on_click(cx.listener(|this, _, _, cx| this.alert_at_level(cx)))
-                    }),
+                    .leading_icon(match armed {
+                        true => icon,
+                        false => icon.color(p.text_muted),
+                    })
+                    .disabled(!armed && !ready)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.bell.update(cx, |bell, cx| bell.press(window, cx));
+                    })),
             )
     }
 }

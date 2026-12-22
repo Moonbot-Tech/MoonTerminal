@@ -1,11 +1,8 @@
 //! HTTP client and response parsers for the public replay endpoints.
 //!
-//! The client is built the same way the valuation provider builds its own — HTTPS-only, one
-//! bounded global timeout, HTTP status returned rather than raised — because that shape is already
-//! proven against these same vendors in this same process. What is deliberately NOT shared is the
-//! code: the valuation provider asks a different question (one minute's rate for a conversion) and
-//! its range arithmetic, its symbol routing and its failure vocabulary all answer that question.
-//! Reusing its private types would couple the market layer to a report-valuation detail.
+//! The report's valuation provider asks a different question (one minute's rate for a conversion),
+//! so it keeps its own range arithmetic, parsers and failure vocabulary. The client and the gate
+//! are the same ones: it sends through [`super::single`].
 //!
 //! # One module per venue, and why the file is not one file
 //!
@@ -108,7 +105,7 @@ fn clear_exchange_notice() {
 ///
 /// Returns:
 ///     Parsed weight and `Retry-After`, with absent or non-integer values left as `None`.
-fn notice_from_headers(status: u16, headers: &ureq::http::HeaderMap) -> ExchangeNotice {
+pub(super) fn notice_from_headers(status: u16, headers: &ureq::http::HeaderMap) -> ExchangeNotice {
     let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     ExchangeNotice {
         status,

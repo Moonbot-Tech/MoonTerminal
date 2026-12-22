@@ -38,7 +38,7 @@ export function onAccessDenied(listener) {
     accessDenied = listener;
 }
 
-// One POST at a time. 503 and 504 retry three times (1s, 2s, 4s) before reporting the final failure.
+// One POST at a time. Ordinary reads retry 503 and 504 three times (1s, 2s, 4s).
 // /api/report retries six times, two seconds apart, so a slow month read can land in the cache.
 // The tick polls and /api/detects never retry here: they ask again on their own timers.
 export function api(path, body, keep) {
@@ -179,7 +179,7 @@ function runJob(job) {
     });
 }
 
-/** Only an explicit queue rejection means busy. Keep the final reason after retries. */
+/** Keep write rejections distinct from lost replies and retryable read failures. */
 export function failure(status, data, path) {
     var reason = data && data.error;
     var retry = status !== 401 && status !== 403;
@@ -192,9 +192,7 @@ export function failure(status, data, path) {
         kind = "denied";
         error = tr("mini_shell_denied");
     } else if (!status || (status === 503 && reason === "unavailable")) {
-        var write = TRADE_WRITES[path] || path === "/api/core/reconnect" ||
-            path === "/api/strategy/edit" || path === "/api/notify/save";
-        kind = status && write ? "rejected" : "noreply";
+        kind = status && WRITES[path] ? "rejected" : "noreply";
         error = tr(kind === "rejected" ? "mini_cmd_failed" : "mini_error_noreply_note");
     } else if (status === 503 && reason === "busy") {
         kind = "busy";
@@ -216,15 +214,17 @@ function slowRead(path) {
     return path === "/api/report" || path === "/api/trades";
 }
 
-// A lost response does not imply a failed trade. Only chart writes with an intent can
-// check the result, and replaying a cancellation could affect newly opened orders.
-const TRADE_WRITES = {
+// A lost reply can follow admission. Replaying a cancellation could affect new orders.
+const WRITES = {
     "/api/panic": true,
     "/api/order/cancel": true,
     "/api/core/cancel_all": true,
+    "/api/core/reconnect": true,
     "/api/core/switch": true,
     "/api/cores/switch": true,
     "/api/strategy/toggle": true,
+    "/api/strategy/edit": true,
+    "/api/notify/save": true,
     "/api/chart/order": true,
     "/api/chart/move": true,
     "/api/chart/take": true,
@@ -234,11 +234,9 @@ const TRADE_WRITES = {
     "/api/chart/leverage": true
 };
 
-/** Keep trade commands single-shot and leave scheduled reads to their own timers. */
+/** Send each write once and leave scheduled reads to their own timers. */
 function retryLimit(job) {
-    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || TRADE_WRITES[job.path]) return 0;
-    // Both editors verify lost writes by reading. Replaying a save could conflict with itself.
-    if (job.path === "/api/strategy/edit" || job.path === "/api/notify/save") return 0;
+    if (job.path === "/api/detects" || job.path === "/api/chart/intent" || WRITES[job.path]) return 0;
     // The chart retries history and market metadata on its own timers. Sleeping in the
     // shared queue would hold up the price stream behind a busy market.
     if (job.path === "/api/coin/history" || job.path === "/api/chart/market") return 0;

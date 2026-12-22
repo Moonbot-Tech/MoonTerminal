@@ -1,5 +1,6 @@
 //! Bounded trade-page walks and interrupted coverage.
 
+use super::gate::Priority;
 use super::venue_caps::TradeRoute;
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
@@ -57,6 +58,15 @@ impl ReplayIntent {
         match self {
             Self::Chart => 0,
             Self::Model => MODEL_PAD_MS,
+        }
+    }
+
+    /// What its requests to the venue are to the host's gate: a window the user opened is waited for,
+    /// a model's batch runs on its own.
+    pub fn priority(self) -> Priority {
+        match self {
+            Self::Chart => Priority::Now,
+            Self::Model => Priority::Background,
         }
     }
 
@@ -615,14 +625,18 @@ pub(crate) fn paginate_ticks_with_limit(
             }
             // A page that already came back over the IP's weight share stopped the host.
             // The first page was claimed before the loop; every later one has to look again,
-            // or the walk keeps sending into a minute the header just closed.
-            if pages_fetched > 0 && observer.host_closed(host) {
+            // or the walk keeps sending into a minute the header just closed. And every page once
+            // it had its turn: another lane may have closed the host meanwhile.
+            let closed = (pages_fetched > 0 && observer.host_closed(host)) || {
+                observer.pace(host);
+                observer.host_closed(host)
+            };
+            if closed {
                 complete = false;
                 stop_reason = Some(TickAbandon::RateLimited);
                 interrupted = Some((slice_from, slice_to, start_len, cursor));
                 break 'walk;
             }
-            observer.pace(host);
             let page = match fetch(slice_from, slice_to, cursor) {
                 Ok(page) => page,
                 Err(FetchError::OutOfRetention) => {

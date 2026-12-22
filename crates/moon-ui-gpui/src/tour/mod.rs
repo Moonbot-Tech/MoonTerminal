@@ -1,15 +1,21 @@
-//! The newcomer tour: one popup per step beside a real control of the main window, «N of M»,
-//! Back / Next / Close and «Don't show again».
+//! The tours: one popup per step beside a real control of the window, «N of M» and Back / Next /
+//! Close. The newcomer's tour walks the main window; the Screener window has a short one of its own
+//! ([`Tour`]).
 //!
 //! # Where it starts
 //!
-//! By itself when the connect wizard that opened by itself at startup for a profile that never
-//! had a core (`connect_wizard::WizardOrigin::at_startup`) closes, whatever it ended with
-//! ([`auto_start`], called from `connect_wizard`), unless the operator ticked «Don't show again» —
-//! the one persisted fact, `WindowLayout::tour` (`moon_core::config::tour`). The wizard an
-//! established trader opens to add or move a core never starts it, nor does the startup wizard of
-//! a profile that removed all its cores. By hand from the «Tour» button of the preset popup
-//! (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
+//! What is remembered of the tours is `WindowLayout::tour` (`moon_core::config::tour`).
+//!
+//! The Screener's starts by itself once, the first time its window opens ([`screener_due`]), and is
+//! never shown unasked again, however it ended: so it offers no «Don't show again». By hand it starts
+//! from the «?» beside the window's settings gear ([`start_screener`]).
+//!
+//! The newcomer's starts by itself when the connect wizard that opened by itself at startup for a
+//! profile that never had a core (`connect_wizard::WizardOrigin::at_startup`) closes, whatever it
+//! ended with ([`auto_start`], called from `connect_wizard`), unless the operator ticked «Don't show
+//! again». The wizard an established trader opens to add or move a core never starts it, nor does the
+//! startup wizard of a profile that removed all its cores. By hand from the «Tour» button of the
+//! preset popup (`shell::lite_popup`), from the first step and whatever that flag says ([`start`]).
 //!
 //! # What a step does
 //!
@@ -37,12 +43,13 @@
 //!
 //! # Adding a step
 //!
-//! 1. One entry in [`steps::STEPS`], at the place in the order where it belongs: the target and
+//! 1. One entry in the tour's list (`steps`), at the place in the order where it belongs: the target and
 //!    two locale keys, `tour.<id>.title` and `tour.<id>.text`.
 //! 2. Those two keys in `locales/<lang>/tour.<lang>.yml`, all eight languages (`locales/README.md`).
 //! 3. The target: a registry control (`TourTarget::Lite`) needs nothing more, its renderer already
 //!    wraps it in `LiteView::mark`. A control outside the registry gets a [`TourTarget`] variant
-//!    and its renderer wraps it in `LiteView::mark_target` with that variant.
+//!    and its renderer wraps it in `LiteView::mark_target` with that variant, or in [`mark`] where
+//!    no `LiteView` is resolved.
 
 mod steps;
 mod view;
@@ -55,7 +62,7 @@ use gpui::*;
 use moon_core::config::tour::TourCfg;
 use moon_ui::Root;
 
-pub(crate) use steps::STEPS;
+use steps::{Tour, TourStep};
 
 use crate::Backend;
 use crate::chrome::lite::{self, LiteControl, LiteKind};
@@ -70,6 +77,23 @@ pub(crate) enum TourTarget {
     Presets,
     /// The toolbar's stop loss: its switch and its value. Not in the registry: Lite never hides it.
     StopLoss,
+    /// A control of the Screener window, framed through [`mark`].
+    Screener(ScreenerStop),
+}
+
+/// A control of the Screener window its tour points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenerStop {
+    /// The tab strip.
+    Tabs,
+    /// The core selector, first of the coin table's filters.
+    Cores,
+    /// The Preview and News switches.
+    Preview,
+    /// The column menu.
+    Columns,
+    /// The settings gear.
+    Settings,
 }
 
 impl TourTarget {
@@ -86,7 +110,7 @@ impl TourTarget {
                 LiteKind::Toggle => control.bit(),
                 LiteKind::Count { .. } => 0,
             },
-            TourTarget::Presets | TourTarget::StopLoss => 0,
+            TourTarget::Presets | TourTarget::StopLoss | TourTarget::Screener(_) => 0,
         }
     }
 }
@@ -96,8 +120,9 @@ impl TourTarget {
 pub(crate) struct TourHold {
     /// The control the step points at.
     pub target: TourTarget,
-    /// When the step opened, for the flash's blink.
-    since: Instant,
+    /// When the step opened, for the flash's blink; `None` for a ring that is lit from the start.
+    /// The Screener's is: a blink would redraw its whole table ten times a second.
+    since: Option<Instant>,
     /// Where the control was last painted, written by [`frame`] and read by the popup.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -111,11 +136,13 @@ enum Dir {
 
 /// The running tour.
 struct Active {
+    /// Which tour it is.
+    tour: Tour,
     /// Owner of the persisted layout, for «Don't show again».
     backend: Entity<Backend>,
     /// The window the tour runs in.
     window: AnyWindowHandle,
-    /// Index into [`STEPS`].
+    /// Index into the tour's steps.
     step: usize,
     /// The direction that led to this step.
     dir: Dir,
@@ -148,8 +175,8 @@ pub(crate) fn hold_in(window: AnyWindowHandle, cx: &App) -> Option<TourHold> {
         .as_ref()
         .filter(|active| active.window == window)?;
     Some(TourHold {
-        target: STEPS.get(active.step)?.target,
-        since: active.since,
+        target: active.tour.steps().get(active.step)?.target,
+        since: (active.tour == Tour::Newcomer).then_some(active.since),
         bounds: active.bounds.clone(),
     })
 }
@@ -160,8 +187,10 @@ pub(crate) fn hold_in(window: AnyWindowHandle, cx: &App) -> Option<TourHold> {
 /// of the flash, then lit. A changed position asks for one more frame of the view that drew it, and
 /// that repaint reaches MoonUI's Root, which re-anchors the popup.
 pub(crate) fn frame(hold: &TourHold, el: impl IntoElement, cx: &App) -> AnyElement {
-    let elapsed = hold.since.elapsed();
-    let lit = elapsed >= crate::pulse::FLASH || lite::blink_lit(elapsed);
+    let lit = hold.since.is_none_or(|since| {
+        let elapsed = since.elapsed();
+        elapsed >= crate::pulse::FLASH || lite::blink_lit(elapsed)
+    });
     let sink = hold.bounds.clone();
     div()
         .relative()
@@ -182,9 +211,53 @@ pub(crate) fn frame(hold: &TourHold, el: impl IntoElement, cx: &App) -> AnyEleme
         .into_any_element()
 }
 
-/// Start the tour from its first step in `window`, whatever «Don't show again» says.
+/// `el` framed when the open step of this window points at `target`, untouched otherwise: what
+/// `LiteView::mark_target` is to a renderer that resolves no `LiteView`.
+pub(crate) fn mark(
+    target: TourTarget,
+    el: impl IntoElement,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    match hold_in(window.window_handle(), cx).filter(|hold| hold.target == target) {
+        Some(hold) => frame(&hold, el, cx),
+        None => el.into_any_element(),
+    }
+}
+
+/// Start the newcomer's tour from its first step in `window`, whatever «Don't show again» says.
 pub(crate) fn start(backend: &Entity<Backend>, window: &mut Window, cx: &mut App) {
-    open_step(backend.clone(), 0, Dir::Forward, window, cx);
+    open_step(Tour::Newcomer, backend.clone(), 0, Dir::Forward, window, cx);
+}
+
+/// Start the Screener's tour from its first step in `window`, the Screener's own, and remember that
+/// it has been shown.
+pub(crate) fn start_screener(backend: &Entity<Backend>, window: &mut Window, cx: &mut App) {
+    remember(backend, cx, |cfg| cfg.screener_seen = true);
+    open_step(Tour::Screener, backend.clone(), 0, Dir::Forward, window, cx);
+}
+
+/// Whether the Screener's window, just opened, is to start its tour by itself: it has not been shown
+/// yet, and no tour is running that it would end.
+pub(crate) fn screener_due(backend: &Entity<Backend>, cx: &App) -> bool {
+    let running = cx
+        .try_global::<TourState>()
+        .is_some_and(|state| state.active.is_some());
+    let stored = backend.read(cx).layout.tour;
+    !running && !stored.is_some_and(|cfg| cfg.screener_seen)
+}
+
+/// Change what is remembered of the tours: in the layout at once, written by its next autosave like
+/// every other layout setting.
+fn remember(backend: &Entity<Backend>, cx: &mut App, change: impl FnOnce(&mut TourCfg)) {
+    backend.update(cx, |b, _| {
+        let mut cfg = b.layout.tour.unwrap_or_default();
+        change(&mut cfg);
+        if b.layout.tour != Some(cfg) {
+            b.layout.tour = Some(cfg);
+            b.layout_dirty = true;
+        }
+    });
 }
 
 /// Start the tour after the connect wizard closed, when [`starts_after_wizard`] says so.
@@ -244,10 +317,14 @@ fn visible(target: TourTarget, stored: Option<&moon_core::config::LiteCfg>) -> b
 }
 
 /// One-based progress excludes hidden steps on both sides of the current target.
-fn progress(step: usize, stored: Option<&moon_core::config::LiteCfg>) -> (usize, usize) {
+fn progress(
+    steps: &[TourStep],
+    step: usize,
+    stored: Option<&moon_core::config::LiteCfg>,
+) -> (usize, usize) {
     let mut ordinal = 0;
     let mut total = 0;
-    for (i, item) in STEPS.iter().enumerate() {
+    for (i, item) in steps.iter().enumerate() {
         if i == step || visible(item.target, stored) {
             total += 1;
             if i <= step {
@@ -260,31 +337,40 @@ fn progress(step: usize, stored: Option<&moon_core::config::LiteCfg>) -> (usize,
 
 /// Resolve the destination before the hold itself can temporarily reveal a hidden control.
 fn visible_step(
+    steps: &[TourStep],
     mut step: usize,
     mut dir: Dir,
     stored: Option<&moon_core::config::LiteCfg>,
 ) -> Option<(usize, Dir)> {
     loop {
-        if visible(STEPS.get(step)?.target, stored) {
+        if visible(steps.get(step)?.target, stored) {
             return Some((step, dir));
         }
-        (step, dir) = skip(step, dir, STEPS.len())?;
+        (step, dir) = skip(step, dir, steps.len())?;
     }
 }
 
-/// Open step `step`, reached going `dir`: hold its control and show its popup.
-fn open_step(backend: Entity<Backend>, step: usize, dir: Dir, window: &mut Window, cx: &mut App) {
+/// Open step `step` of `tour`, reached going `dir`: hold its control and show its popup.
+fn open_step(
+    tour: Tour,
+    backend: Entity<Backend>,
+    step: usize,
+    dir: Dir,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let steps = tour.steps();
     let b = backend.read(cx);
     let stored = b
         .group_windows
         .iter()
         .find(|(_, h)| h.window_id() == window.window_handle().window_id())
         .and_then(|(group, _)| b.layout.lite_for(group));
-    let Some((step, dir)) = visible_step(step, dir, stored) else {
+    let Some((step, dir)) = visible_step(steps, step, dir, stored) else {
         close(window, cx);
         return;
     };
-    let Some(entry) = STEPS.get(step) else {
+    let Some(entry) = steps.get(step) else {
         close(window, cx);
         return;
     };
@@ -306,6 +392,7 @@ fn open_step(backend: Entity<Backend>, step: usize, dir: Dir, window: &mut Windo
         })
     });
     let previous = cx.default_global::<TourState>().active.replace(Active {
+        tour,
         backend,
         window: handle,
         step,
@@ -315,7 +402,7 @@ fn open_step(backend: Entity<Backend>, step: usize, dir: Dir, window: &mut Windo
         probed: Rc::default(),
         _root_watch: root_watch,
     });
-    // A tour restarted from another group window leaves nothing behind in the first one.
+    // A tour restarted from another window leaves nothing behind in the first one.
     // Its popup held that window's focus, so the focus is handed back there too (see [`close`]).
     if let Some(previous) = previous.filter(|previous| previous.window != handle) {
         let _ = previous.window.update(cx, |_, window, cx| {
@@ -368,10 +455,10 @@ fn close_overlay(window: &mut Window, cx: &mut App) {
 
 /// «Next» (or «Done» on the last step) and «Back».
 fn go(dir: Dir, window: &mut Window, cx: &mut App) {
-    let Some((backend, step)) = cx
+    let Some((tour, backend, step)) = cx
         .try_global::<TourState>()
         .and_then(|state| state.active.as_ref())
-        .map(|active| (active.backend.clone(), active.step))
+        .map(|active| (active.tour, active.backend.clone(), active.step))
     else {
         return;
     };
@@ -383,8 +470,8 @@ fn go(dir: Dir, window: &mut Window, cx: &mut App) {
             None => return,
         },
     };
-    if next < STEPS.len() {
-        open_step(backend, next, dir, window, cx);
+    if next < tour.steps().len() {
+        open_step(tour, backend, next, dir, window, cx);
     } else {
         close(window, cx);
     }
@@ -393,16 +480,16 @@ fn go(dir: Dir, window: &mut Window, cx: &mut App) {
 /// Where the open step's control was painted, and whether to queue its presence check.
 struct Shown {
     progress: (usize, usize),
-    /// Index into [`STEPS`].
-    step: usize,
+    /// The step itself.
+    step: &'static TourStep,
     /// The control's painted bounds; `None` before its first paint.
     bounds: Option<Bounds<Pixels>>,
     /// The step's presence-check flag.
     probed: Rc<Cell<bool>>,
     /// The step's bounds cell, weakly: identifies the step to a check that runs a frame later.
     token: Weak<Cell<Option<Bounds<Pixels>>>>,
-    /// Whether «Don't show again» is ticked.
-    disabled: bool,
+    /// Whether «Don't show again» is ticked; `None` for a tour that starts by itself only once.
+    disabled: Option<bool>,
 }
 
 /// The open step as the popup needs it, or `None` when no tour runs in `window`.
@@ -419,21 +506,20 @@ fn shown(window: &Window, cx: &App) -> Option<Shown> {
         .find(|(_, handle)| handle.window_id() == active.window.window_id())
         .and_then(|(group, _)| b.layout.lite_for(group));
     Some(Shown {
-        progress: progress(active.step, stored),
-        step: active.step,
+        progress: progress(active.tour.steps(), active.step, stored),
+        step: active.tour.steps().get(active.step)?,
         bounds: active.bounds.get(),
         probed: active.probed.clone(),
         token: Rc::downgrade(&active.bounds),
-        disabled: !moon_core::config::tour::auto_start(
-            active.backend.read(cx).layout.tour.as_ref(),
-        ),
+        disabled: (active.tour == Tour::Newcomer)
+            .then(|| !moon_core::config::tour::auto_start(b.layout.tour.as_ref())),
     })
 }
 
 /// The presence check, run one frame after the step opened: a control that has not painted by then
 /// is not on screen, and its step is skipped in the direction the operator was going.
 fn probe(token: Weak<Cell<Option<Bounds<Pixels>>>>, window: &mut Window, cx: &mut App) {
-    let Some((backend, step, dir)) = cx
+    let Some((tour, backend, step, dir)) = cx
         .try_global::<TourState>()
         .and_then(|state| state.active.as_ref())
         // A step changed or a tour closed since the check was queued: nothing to judge.
@@ -443,12 +529,12 @@ fn probe(token: Weak<Cell<Option<Bounds<Pixels>>>>, window: &mut Window, cx: &mu
                 .is_some_and(|t| Rc::ptr_eq(&t, &active.bounds))
         })
         .filter(|active| active.bounds.get().is_none())
-        .map(|active| (active.backend.clone(), active.step, active.dir))
+        .map(|active| (active.tour, active.backend.clone(), active.step, active.dir))
     else {
         return;
     };
-    match skip(step, dir, STEPS.len()) {
-        Some((next, dir)) => open_step(backend, next, dir, window, cx),
+    match skip(step, dir, tour.steps().len()) {
+        Some((next, dir)) => open_step(tour, backend, next, dir, window, cx),
         None => close(window, cx),
     }
 }
@@ -468,8 +554,7 @@ fn skip(step: usize, dir: Dir, len: usize) -> Option<(usize, Dir)> {
     }
 }
 
-/// «Don't show again»: stored in the layout at once and written by its next autosave, like every
-/// other layout setting.
+/// «Don't show again» of the newcomer's tour.
 fn set_disabled(disabled: bool, window: &mut Window, cx: &mut App) {
     let Some(backend) = cx
         .try_global::<TourState>()
@@ -478,13 +563,7 @@ fn set_disabled(disabled: bool, window: &mut Window, cx: &mut App) {
     else {
         return;
     };
-    backend.update(cx, |b, _| {
-        let cfg = TourCfg { disabled };
-        if b.layout.tour != Some(cfg) {
-            b.layout.tour = Some(cfg);
-            b.layout_dirty = true;
-        }
-    });
+    remember(&backend, cx, |cfg| cfg.disabled = disabled);
     // The popup reads the flag back; Root rebuilds it, and nothing under it repaints.
     if let Some(root) = window.root::<Root>().flatten() {
         root.update(cx, |_, cx| cx.notify());

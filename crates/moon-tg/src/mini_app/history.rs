@@ -10,7 +10,7 @@
 //! Each series uses [`coin_candles_from`] over the cache's one- or five-minute rows, then
 //! the prints the host holds (the core's ring with its chart archive, or the
 //! station's recorder). Minutes older than everything the host holds are asked of the venue's
-//! public kline REST ([`kline_fill`]: one worker, the per-host gate, its memo and its retry cap),
+//! public kline REST ([`kline_fill`]: a queue per host, the per-host gate, its memo and its retry cap),
 //! in the background, and stored in the candle cache: the terminal's market source keeps one; the
 //! station lends its one `klines.sqlite` handle, shared with its AI tool `market_candles`
 //! ([`TgHost::candle_cache`]). The core is never asked — its CoinCard request spends the core's own
@@ -167,7 +167,7 @@ pub(super) fn mini_coin_history(
 /// [`kline_fill`]; the seam lets the unit tests stand a fake venue in its place.
 trait TopUp {
     /// Whether a window of this market and resolution is still queued or being fetched, including one
-    /// waiting out [`kline_fill::RETRY_AFTER`] before its next attempt.
+    /// waiting for its next attempt.
     fn fetching(&self) -> bool;
     /// Whether the data disk can take `bytes` more and still keep its reserve.
     fn room(&self, bytes: u64) -> bool;
@@ -194,7 +194,14 @@ impl TopUp for VenueTopUp<'_> {
     }
 
     fn ask(&self, window: FillWindow) {
-        kline_fill::shared().request(&self.cache, &self.exchange, self.venue, self.market, window);
+        kline_fill::shared().request(
+            &self.cache,
+            &self.exchange,
+            self.venue,
+            self.market,
+            window,
+            kline_fill::Priority::Now,
+        );
     }
 }
 
@@ -250,7 +257,7 @@ fn read_history(
 /// One answer: the series, any pending fill, and whether an older page can still be filled.
 ///
 /// A window is asked only while none is in flight, so a failing venue costs [`kline_fill`]'s own
-/// bounded retries ([`kline_fill::MAX_ATTEMPTS`], [`kline_fill::RETRY_AFTER`] apart) and never one
+/// bounded retries ([`kline_fill::MAX_ATTEMPTS`], [`kline_fill::RETRY_AFTER`] apart at most) and never one
 /// more request per page read. `in_flight` is looked at before the read as well: a fill that
 /// lands between the read and a later look would otherwise answer `pending: false` with candles
 /// missing the bars it just stored. Never below what the cache keeps of the requested rows

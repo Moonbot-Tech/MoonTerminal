@@ -37,10 +37,12 @@ use moon_core::market::ChartCandle;
 
 use crate::chartdx::RulerSpan;
 
+mod cross;
 mod lines;
 mod picture;
 mod ruler;
 
+pub(crate) use cross::{Cross, cross_box};
 pub(crate) use lines::{dash_pattern, draws, stroke_dashed};
 
 use picture::{Picture, PictureKey};
@@ -53,6 +55,8 @@ pub(crate) struct FigureLine {
     /// segment and a ray.
     pub figure: Figure,
     pub caption: Option<SharedString>,
+    /// The cross that deletes the line, on lines that can be deleted here ([`cross_box`]).
+    pub cross: Option<Cross>,
 }
 
 /// Everything one mini chart shows. The default is an empty chart: it paints nothing.
@@ -63,7 +67,8 @@ pub(crate) struct MiniChartSpec {
     pub tf_ms: i64,
     pub view: Viewport,
     pub theme: ChartTheme,
-    /// Drawn in order; a caption that would cover an earlier one is left out.
+    /// Drawn in order; a caption that would cover an earlier one is left out, or, on a line with a
+    /// cross, written under the line while there is room.
     pub lines: Vec<FigureLine>,
     /// Zones, under the lines and over the candles.
     pub bands: Vec<FigureBand>,

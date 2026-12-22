@@ -4,6 +4,7 @@ use super::ChartHistoryScope;
 use crate::Backend;
 use gpui::Context;
 use moon_core::config::WorkspaceMode;
+use moon_core::config::auto_figures::TfId;
 use moon_core::market::MarketLimits;
 use moon_core::session::CoreId;
 
@@ -96,14 +97,14 @@ impl Backend {
     ///     cx: Backend context used to wake the request's newly resolved owner.
     ///
     /// Returns:
-    ///     Owned target, history scope, and activation bit only when current session ownership
-    ///     still matches.
+    ///     Owned target, history scope, timeframe, and activation bit only when current session
+    ///     ownership still matches.
     pub(crate) fn take_open_main_request_if_matches(
         &mut self,
         group: &str,
         expected: &(CoreId, String),
         cx: &mut Context<Self>,
-    ) -> Option<(CoreId, String, ChartHistoryScope, bool)> {
+    ) -> Option<(CoreId, String, ChartHistoryScope, Option<TfId>, bool)> {
         if self.reconcile_open_main_request_group() {
             cx.notify();
         }

@@ -2,17 +2,20 @@
 
 use std::collections::HashSet;
 
+use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
 /// Atomic identity of the most recent request to open a market on a group's Main chart.
 ///
-/// The target, routing authority, owning group, activation bit, and revision move together.
+/// The target, its timeframe, routing authority, owning group, activation bit, and revision move
+/// together.
 /// Draining clears `pending` and `activate`; no parallel field can retain stale routing data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OpenMainRequest {
     target: Option<(CoreId, String)>,
     history: ChartHistoryScope,
+    tf: Option<TfId>,
     group: Option<String>,
     authority_group: Option<String>,
     revision: u64,
@@ -46,6 +49,7 @@ impl OpenMainRequest {
     /// Args:
     ///     target: Live core and canonical market to open.
     ///     history: Default or published Report durable-history scope for that same target.
+    ///     tf: The timeframe Main is switched to, or `None` to leave it on its own.
     ///     group: Owning group resolved from that same live core.
     ///     authority_group: Immutable group that owned the producer, or `None` for an unscoped
     ///         global/internal request that may follow a core moved by Settings.
@@ -57,12 +61,14 @@ impl OpenMainRequest {
         &mut self,
         target: (CoreId, String),
         history: ChartHistoryScope,
+        tf: Option<TfId>,
         group: String,
         authority_group: Option<String>,
         activate: bool,
     ) {
         self.target = Some(target);
         self.history = history;
+        self.tf = tf;
         self.group = Some(group);
         self.authority_group = authority_group;
         self.revision = self.revision.wrapping_add(1);
@@ -190,13 +196,13 @@ impl OpenMainRequest {
     ///     expected: Target copied during the preceding read phase.
     ///
     /// Returns:
-    ///     Owned core, market, history scope, and activation bit, or `None` if another producer
-    ///     replaced it.
+    ///     Owned core, market, history scope, timeframe, and activation bit, or `None` if another
+    ///     producer replaced it.
     pub(crate) fn take_if_matches(
         &mut self,
         group: &str,
         expected: &(CoreId, String),
-    ) -> Option<(CoreId, String, ChartHistoryScope, bool)> {
+    ) -> Option<(CoreId, String, ChartHistoryScope, Option<TfId>, bool)> {
         if !self.pending
             || self.group.as_deref() != Some(group)
             || self.target.as_ref() != Some(expected)
@@ -205,9 +211,10 @@ impl OpenMainRequest {
         }
         self.pending = false;
         let activate = std::mem::take(&mut self.activate);
+        let tf = self.tf;
         self.target
             .as_ref()
-            .map(|(core, market)| (*core, market.clone(), self.history.clone(), activate))
+            .map(|(core, market)| (*core, market.clone(), self.history.clone(), tf, activate))
     }
 }
 
@@ -224,8 +231,9 @@ pub(crate) enum CompareWith {
     /// destination.
     Chart((CoreId, String)),
     /// The coin on these exchanges and no others: a Screener click, under the setting that names
-    /// them. It travels with the request, so no later comparison can pick it up.
-    Exchanges(HashSet<ExchangeId>),
+    /// them. It travels with the request, so no later comparison can pick it up. The timeframe is
+    /// the clicked chart's, for the coin that has no second exchange and opens on Main after all.
+    Exchanges(HashSet<ExchangeId>, Option<TfId>),
 }
 
 /// One comparison-tab navigation plus the immutable group authority of its producer.
@@ -258,7 +266,7 @@ impl OpenCompareRequest {
     pub(super) fn anchor_for_test(&self) -> Option<&(CoreId, String)> {
         match &self.with {
             CompareWith::Chart(anchor) => Some(anchor),
-            CompareWith::EveryExchange | CompareWith::Exchanges(_) => None,
+            CompareWith::EveryExchange | CompareWith::Exchanges(..) => None,
         }
     }
 
@@ -277,10 +285,14 @@ impl OpenCompareRequest {
 
     /// The target's coin beside itself on the named exchanges only, from a producer that belongs to
     /// no group.
-    pub(super) fn on_exchanges(target: (CoreId, String), exchanges: HashSet<ExchangeId>) -> Self {
+    pub(super) fn on_exchanges(
+        target: (CoreId, String),
+        exchanges: HashSet<ExchangeId>,
+        tf: Option<TfId>,
+    ) -> Self {
         Self {
             target,
-            with: CompareWith::Exchanges(exchanges),
+            with: CompareWith::Exchanges(exchanges, tf),
             authority_group: None,
         }
     }

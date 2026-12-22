@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use moon_market_record::fetch::gate::{self, ReplayGate};
+use moon_market_record::fetch::rest;
+use moon_market_record::fetch::single::{self, AskError, HostState};
+use moon_market_record::fetch::venue_caps::KlineRoute;
 use serde_json::Value;
 
 use moon_report_model::valuation::source::{FetchFailure, SpotCandle, SpotRateSource};
@@ -14,11 +18,15 @@ mod tests;
 /// Maximum lifetime of one Hyperliquid spot-universe snapshot.
 const HYPERLIQUID_META_TTL: Duration = Duration::from_secs(5 * 60);
 
+/// Weight Hyperliquid charges for `spotMeta`, as for every info request it names no other for.
+/// <https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits>
+const HYPERLIQUID_META_WEIGHT: u32 = 20;
+
 /// Production HTTP implementation of the canonical spot-rate boundary.
 pub(crate) struct HttpSpotRateSource {
     agent: ureq::Agent,
-    /// Last public request start, shared across every provider route.
-    last_request: Mutex<Option<Instant>>,
+    /// The gate every request to an exchange goes through, charts and archives included.
+    gate: &'static ReplayGate,
     /// Fetch time and Hyperliquid neutral pair to dynamic `@universe-index` mapping.
     hyperliquid_markets: Mutex<Option<(Instant, BTreeMap<String, String>)>>,
 }
@@ -29,29 +37,55 @@ impl HttpSpotRateSource {
     /// Returns:
     ///     Public-market-data client suitable for the dedicated valuation worker.
     pub(crate) fn new() -> Self {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .https_only(true)
-            .http_status_as_error(false)
-            .build();
+        Self::with_gate(gate::shared())
+    }
+
+    /// [`Self::new`] behind a gate of the caller's.
+    fn with_gate(gate: &'static ReplayGate) -> Self {
         Self {
-            agent: ureq::Agent::new_with_config(config),
-            last_request: Mutex::new(None),
+            agent: rest::agent(),
+            gate,
             hyperliquid_markets: Mutex::new(None),
         }
     }
 
-    /// Pace public requests so sparse historical backfills cannot burst into exchange IP limits.
-    fn pace_request(&self) {
-        const MIN_INTERVAL: Duration = Duration::from_millis(100);
-        let mut last = self
-            .last_request
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(previous) = *last {
-            std::thread::sleep(MIN_INTERVAL.saturating_sub(previous.elapsed()));
-        }
-        *last = Some(Instant::now());
+    /// Ask one question when the host's shared limits allow it.
+    ///
+    /// Args:
+    ///     route: Endpoint family, whose host and pace apply.
+    ///     weight: Weight the request spends.
+    ///     request: Sends it.
+    ///     read: Classifies and parses the answer.
+    ///
+    /// Returns:
+    ///     What `read` returned, or an outage the resolver may answer from another provider.
+    fn ask<T>(
+        &self,
+        route: KlineRoute,
+        weight: u32,
+        request: impl FnOnce() -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        read: impl FnOnce(ureq::http::Response<ureq::Body>) -> Result<T, FetchFailure>,
+    ) -> Result<T, FetchFailure> {
+        single::ask(
+            self.gate,
+            route.host(),
+            (route.page_interval(), weight),
+            request,
+            read,
+            |failure| match failure {
+                FetchFailure::Missing => HostState::Answering,
+                FetchFailure::Unavailable(_) => HostState::Failing,
+                FetchFailure::Transient(_) => HostState::Unknown,
+            },
+        )
+        .map_err(|error| match error {
+            // Without the seconds: a text that changes with every retry would redraw the status.
+            AskError::Closed(_) => {
+                FetchFailure::Unavailable(format!("{} is on hold", route.host()))
+            }
+            AskError::Transport(error) => classify_http_error(error),
+            AskError::Answer(failure) => failure,
+        })
     }
 
     /// Request one Binance Spot minute range and parse its array response.
@@ -69,24 +103,26 @@ impl HttpSpotRateSource {
         start_minute_utc: i64,
         end_minute_utc: i64,
     ) -> Result<Vec<SpotCandle>, FetchFailure> {
-        self.pace_request();
         let start_ms = start_minute_utc.saturating_mul(1_000);
         let end_ms = end_minute_utc.saturating_mul(1_000).saturating_add(59_999);
         let limit = range_limit(start_minute_utc, end_minute_utc);
-        let response = self
-            .agent
-            .get("https://data-api.binance.vision/api/v3/klines")
-            .query("symbol", symbol)
-            .query("interval", "1m")
-            .query("startTime", start_ms.to_string())
-            .query("endTime", end_ms.to_string())
-            .query("limit", limit.to_string())
-            .call()
-            .map_err(classify_http_error)?;
-        let status = response.status().as_u16();
-        let value = read_response(response, "binance")?;
-        classify_binance_status(status, &value)?;
-        parse_binance(&value, start_minute_utc, end_minute_utc)
+        let route = KlineRoute::BinanceSpot;
+        let request = || {
+            self.agent
+                .get(route.url())
+                .query("symbol", symbol)
+                .query("interval", "1m")
+                .query("startTime", start_ms.to_string())
+                .query("endTime", end_ms.to_string())
+                .query("limit", limit.to_string())
+                .call()
+        };
+        self.ask(route, route.weight_of(limit), request, |response| {
+            let status = response.status().as_u16();
+            let value = read_response(response, "binance")?;
+            classify_binance_status(status, &value)?;
+            parse_binance(&value, start_minute_utc, end_minute_utc)
+        })
     }
 
     /// Request one Bybit Spot minute range and parse its reverse-ordered envelope.
@@ -104,51 +140,52 @@ impl HttpSpotRateSource {
         start_minute_utc: i64,
         end_minute_utc: i64,
     ) -> Result<Vec<SpotCandle>, FetchFailure> {
-        self.pace_request();
         let start_ms = start_minute_utc.saturating_mul(1_000);
         let end_ms = end_minute_utc.saturating_mul(1_000).saturating_add(59_999);
         let limit = range_limit(start_minute_utc, end_minute_utc);
-        let response = self
-            .agent
-            .get("https://api.bybit.com/v5/market/kline")
-            .query("category", "spot")
-            .query("symbol", symbol)
-            .query("interval", "1")
-            .query("start", start_ms.to_string())
-            .query("end", end_ms.to_string())
-            .query("limit", limit.to_string())
-            .call()
-            .map_err(classify_http_error)?;
-        let status = response.status().as_u16();
-        let value = read_response(response, "bybit")?;
-        if !(200..300).contains(&status) {
-            return Err(FetchFailure::Transient(format!("bybit HTTP {status}")));
-        }
-        parse_bybit(&value, start_minute_utc, end_minute_utc)
+        let route = KlineRoute::Bybit;
+        let request = || {
+            self.agent
+                .get(route.url())
+                .query("category", "spot")
+                .query("symbol", symbol)
+                .query("interval", "1")
+                .query("start", start_ms.to_string())
+                .query("end", end_ms.to_string())
+                .query("limit", limit.to_string())
+                .call()
+        };
+        self.ask(route, route.weight_of(limit), request, |response| {
+            let status = response.status().as_u16();
+            let value = read_response(response, "bybit")?;
+            if !(200..300).contains(&status) {
+                return Err(FetchFailure::Transient(format!("bybit HTTP {status}")));
+            }
+            parse_bybit(&value, start_minute_utc, end_minute_utc)
+        })
     }
 
     /// Execute one paced Hyperliquid public-info request.
     ///
     /// Args:
+    ///     weight: Weight the request spends.
     ///     payload: JSON request body accepted by the public info endpoint.
     ///
     /// Returns:
     ///     Decoded successful response or a classified provider failure.
-    fn hyperliquid_info(&self, payload: Value) -> Result<Value, FetchFailure> {
-        self.pace_request();
-        let response = self
-            .agent
-            .post("https://api.hyperliquid.xyz/info")
-            .send_json(payload)
-            .map_err(classify_http_error)?;
-        let status = response.status().as_u16();
-        let value = read_response(response, "hyperliquid")?;
-        if !(200..300).contains(&status) {
-            return Err(FetchFailure::Transient(format!(
-                "hyperliquid HTTP {status}"
-            )));
-        }
-        Ok(value)
+    fn hyperliquid_info(&self, weight: u32, payload: Value) -> Result<Value, FetchFailure> {
+        let route = KlineRoute::Hyperliquid;
+        let request = || self.agent.post(route.url()).send_json(payload);
+        self.ask(route, weight, request, |response| {
+            let status = response.status().as_u16();
+            let value = read_response(response, "hyperliquid")?;
+            if !(200..300).contains(&status) {
+                return Err(FetchFailure::Transient(format!(
+                    "hyperliquid HTTP {status}"
+                )));
+            }
+            Ok(value)
+        })
     }
 
     /// Discover one Hyperliquid spot market without relying on unstable provider indexes.
@@ -168,7 +205,10 @@ impl HttpSpotRateSource {
                 return markets.get(pair).cloned().ok_or(FetchFailure::Missing);
             }
         }
-        let value = self.hyperliquid_info(serde_json::json!({"type": "spotMeta"}))?;
+        let value = self.hyperliquid_info(
+            HYPERLIQUID_META_WEIGHT,
+            serde_json::json!({"type": "spotMeta"}),
+        )?;
         let markets = parse_hyperliquid_markets(&value)?;
         let coin = markets.get(pair).cloned();
         *cached = Some((Instant::now(), markets));
@@ -191,15 +231,18 @@ impl HttpSpotRateSource {
         end_minute_utc: i64,
     ) -> Result<Vec<SpotCandle>, FetchFailure> {
         let coin = self.hyperliquid_coin(pair)?;
-        let value = self.hyperliquid_info(serde_json::json!({
-            "type": "candleSnapshot",
-            "req": {
-                "coin": coin,
-                "interval": "1m",
-                "startTime": start_minute_utc.saturating_mul(1_000),
-                "endTime": end_minute_utc.saturating_mul(1_000).saturating_add(59_999)
-            }
-        }))?;
+        let value = self.hyperliquid_info(
+            hyperliquid_candles_weight(start_minute_utc, end_minute_utc),
+            serde_json::json!({
+                "type": "candleSnapshot",
+                "req": {
+                    "coin": coin,
+                    "interval": "1m",
+                    "startTime": start_minute_utc.saturating_mul(1_000),
+                    "endTime": end_minute_utc.saturating_mul(1_000).saturating_add(59_999)
+                }
+            }),
+        )?;
         parse_hyperliquid(&value, start_minute_utc, end_minute_utc)
     }
 
@@ -333,6 +376,24 @@ fn range_limit(start_minute_utc: i64, end_minute_utc: i64) -> usize {
         .div_euclid(60)
         .saturating_add(1)
         .clamp(1, MAX_RANGE_MINUTES as i64) as usize
+}
+
+/// Weight of one Hyperliquid candle request. Its range has no row limit, unlike the other two
+/// providers', and a search for the next traded minute asks up to the present.
+///
+/// Args:
+///     start_minute_utc: First requested UTC minute.
+///     end_minute_utc: Last requested UTC minute.
+///
+/// Returns:
+///     Weight of every minute asked for, up to the depth the venue keeps.
+fn hyperliquid_candles_weight(start_minute_utc: i64, end_minute_utc: i64) -> u32 {
+    let route = KlineRoute::Hyperliquid;
+    let minutes = end_minute_utc.saturating_sub(start_minute_utc).max(0) / 60 + 1;
+    let rows = route
+        .depth_bars()
+        .map_or(minutes, |depth| minutes.min(depth));
+    route.weight_of(rows as usize)
 }
 
 /// Classify one ureq failure without turning service or rate-limit errors into permanent misses.
@@ -490,7 +551,12 @@ fn parse_bybit(
                 || format!("bybit retCode {code}: missing retMsg"),
                 |message| format!("bybit retCode {code}: {message}"),
             );
-            Err(FetchFailure::Transient(detail))
+            Err(match code {
+                // Server timeout, API rate limit, server error, IP rate limit, as an HTTP 200:
+                // <https://bybit-exchange.github.io/docs/v5/error>.
+                10000 | 10006 | 10016 | 10018 => FetchFailure::Unavailable(detail),
+                _ => FetchFailure::Transient(detail),
+            })
         };
     }
     let rows = value

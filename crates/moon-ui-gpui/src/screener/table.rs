@@ -9,7 +9,7 @@ use moon_ui::{MoonDataCell, MoonDataRow, MoonPalette, MoonTheme, MoonTone, MoonT
 use rust_i18n::t;
 
 use moon_core::config::{TableSortPreference, WindowLayout};
-use moon_core::market::SharedScreenerRow;
+use moon_core::market::{DayMove, DayShape, SharedScreenerRow};
 use moon_core::session::CoreId;
 use moon_core::util::fmt::{self, DeltaSign};
 
@@ -51,6 +51,9 @@ pub(crate) const COLS: &[ColDef] = &[
     ("high1h", "H.High", 88.0, true),
     ("maxord", "Max.Order", 68.0, true),
     ("d24h", "24h Delta", 68.0, true),
+    // The day's change with its sign and the way the price went (`DayMove`). Not a Moonbot column:
+    // its `24h Delta` beside it is the size of the day's range alone.
+    (DAY_MOVE_KEY, "24h Move", 98.0, true),
     ("d3h", "3h.Delta", 62.0, true),
     ("d1h", "h.Delta", 62.0, true),
     ("d15m", "15m Delta", 68.0, true),
@@ -92,8 +95,22 @@ pub(crate) fn table_column(def: &ColDef, title: SharedString) -> moon_ui::MoonDa
     }
 }
 
-/// Visible columns in the default view, in source order.
+/// Visible columns in the default view, in source order: what a trader sees the first time, and what
+/// "Default view" brings back.
 pub(super) const DEFAULT_COLS: &[&str] = &[
+    "market",
+    "core",
+    "vol24",
+    "vol1m",
+    "d24h",
+    DAY_MOVE_KEY,
+    "lev",
+    "pnl",
+];
+
+/// The default view until 2026-12-22, in source order. A trader who had opened the Screener by then
+/// keeps the columns he had.
+const FORMER_COLS: &[&str] = &[
     "market",
     EXCHANGE_KEY,
     "core",
@@ -102,6 +119,7 @@ pub(super) const DEFAULT_COLS: &[&str] = &[
     "vol5m",
     "ask",
     "d24h",
+    DAY_MOVE_KEY,
     "d1h",
     "d15m",
     "funding",
@@ -207,6 +225,8 @@ pub(super) fn migrate_legacy_widths(
 const COIN_KEY: &str = "coin";
 /// Key of the exchange column: the venue caption with its logo.
 const EXCHANGE_KEY: &str = "exchange";
+/// Key of the column with the day's change and its shape.
+const DAY_MOVE_KEY: &str = "move24h";
 /// Key of the market-kind column.
 const TYPE_KEY: &str = "type";
 /// Key of the cross-listing column.
@@ -222,19 +242,29 @@ pub(super) const UNKNOWN_CHOICE: &str = "?";
 /// turns into an answer within the minute.
 const PENDING_MARK: &str = "…";
 
-/// The migration version that installs the curated Screener view.
+/// The last version of the stored Screener view.
 ///
-/// Raised only to throw a stored view away. A column that is retired does not need it: its key is
-/// dropped as the stored columns, order and sort are read, everything beside it stays, and a build
-/// that still has the column finds a view it need not reset. The auto-figures column
-/// (`auto_figures`, retired 2026-12-21 for the Levels tab) went that way.
-pub(super) const COLUMNS_MIGRATION: u32 = 4;
+/// Below [`CURATED_VIEW`] a stored view is thrown away for the default one. Above it a raise only adds
+/// what a version ships new, and only to a view nobody changed ([`migrate_layout`]). A column that is
+/// retired does not need it: its key is dropped as the stored columns, order and sort are read,
+/// everything beside it stays, and a build that still has the column finds a view it need not reset.
+/// The auto-figures column (`auto_figures`, retired 2026-12-21 for the Levels tab) went that way.
+pub(super) const COLUMNS_MIGRATION: u32 = 5;
+/// The version that installed the curated view.
+const CURATED_VIEW: u32 = 4;
+/// Which of [`FORMER_COLS`] came after [`CURATED_VIEW`].
+const ADDED_COLS: &[&str] = &[DAY_MOVE_KEY];
 
 /// Replace the saved view for this table and release widths and order to the column schema.
 pub(super) fn reset_layout_to_default(layout: &mut WindowLayout, id: &str) {
+    reset_layout_to(layout, id, DEFAULT_COLS);
+}
+
+/// [`reset_layout_to_default`], showing `cols`.
+fn reset_layout_to(layout: &mut WindowLayout, id: &str, cols: &[&str]) {
     layout.table_visible_columns.insert(
         id.to_string(),
-        DEFAULT_COLS.iter().map(|&key| key.to_string()).collect(),
+        cols.iter().map(|&key| key.to_string()).collect(),
     );
     layout.screener_columns = None;
     layout.table_sorts.insert(
@@ -248,12 +278,40 @@ pub(super) fn reset_layout_to_default(layout: &mut WindowLayout, id: &str) {
     layout.table_column_order.remove(id);
 }
 
-/// Reset a pre-curated layout once and report whether the caller must save the marker.
+/// Whether the Screener has been opened with this layout: every opening since the version was first
+/// stored leaves it, and one before that left the window's place or a choice of columns.
+fn opened_before(layout: &WindowLayout, id: &str) -> bool {
+    layout.screener_columns_migration.is_some()
+        || layout.screener_window.is_some()
+        || layout.screener_columns.is_some()
+        || layout.table_visible_columns.contains_key(id)
+}
+
+/// Bring a stored view up to [`COLUMNS_MIGRATION`] once: a pre-curated one is reset, and one that
+/// still lists the default columns of its time gets the ones added since. A list the user made his
+/// own stays as he made it. A first opening stores the default view.
+///
+/// Returns:
+///     Whether the caller must save the layout.
 pub(super) fn migrate_layout(layout: &mut WindowLayout, id: &str) -> bool {
-    if layout.screener_columns_migration.unwrap_or(0) >= COLUMNS_MIGRATION {
+    let version = layout.screener_columns_migration.unwrap_or(0);
+    if version >= COLUMNS_MIGRATION {
         return false;
     }
-    reset_layout_to_default(layout, id);
+    if version < CURATED_VIEW {
+        let cols = match opened_before(layout, id) {
+            true => FORMER_COLS,
+            false => DEFAULT_COLS,
+        };
+        reset_layout_to(layout, id, cols);
+    } else if let Some(keys) = layout.table_visible_columns.get_mut(id) {
+        let visible = restore_visible_columns(Some(keys.clone()));
+        let shipped = FORMER_COLS.iter().filter(|key| !ADDED_COLS.contains(key));
+        if visible.len() == shipped.clone().count() && shipped.clone().all(|k| visible.contains(*k))
+        {
+            keys.extend(ADDED_COLS.iter().map(|key| key.to_string()));
+        }
+    }
     layout.screener_columns_migration = Some(COLUMNS_MIGRATION);
     true
 }
@@ -330,7 +388,9 @@ impl Entry {
 
     /// Keep unavailable numbers behind measurements regardless of the dock's sort direction.
     pub(crate) fn missing_number(&self, key: &str) -> bool {
-        (key == "d15m" && !self.row.range_15m_measured) || !num_key(self, key).is_finite()
+        (key == "d15m" && !self.row.range_15m_measured)
+            || (key == DAY_MOVE_KEY && self.row.day_move.is_none())
+            || !num_key(self, key).is_finite()
     }
 }
 
@@ -457,6 +517,8 @@ fn num_key(e: &Entry, key: &str) -> f64 {
         "d72h" => r.d_72h,
         "funding" => r.funding_pct,
         "markd" => r.mark_delta_pct.unwrap_or(0.0),
+        // Among the zeros too, by the rule `session_profit` states below.
+        DAY_MOVE_KEY => r.day_move.map_or(0.0, |day| day.change_pct),
         "step" => r.price_step,
         "orders" => f64::from(r.orders),
         "pnl" => r.core_pnl,
@@ -508,6 +570,24 @@ fn pct_parts(formatted: Option<(String, DeltaSign)>) -> (String, MoonTone) {
         ),
         None => ("—".to_string(), MoonTone::Muted),
     }
+}
+
+/// The day's signed change and the way the price went, the number first: a narrow column cuts the
+/// arrows off before it.
+fn day_move_cell(day: Option<DayMove>) -> MoonDataCell {
+    let change = day.and_then(|day| Some((fmt::signed_pct(day.change_pct, 1)?, day.shape)));
+    let Some(((change, sign), shape)) = change else {
+        return pct_cell(None);
+    };
+    // Two places each in the table's fixed-width face, so the numbers stay in line.
+    let way = match shape {
+        DayShape::Flat => "↔\u{a0}",
+        DayShape::Up => "↑\u{a0}",
+        DayShape::Down => "↓\u{a0}",
+        DayShape::UpAndBack => "↑↓",
+        DayShape::DownAndBack => "↓↑",
+    };
+    pct_cell(Some((format!("{change} {way}"), sign)))
 }
 
 /// Signed dollar cell for a profit counter, at the two fixed places a money column lines up on.
@@ -851,6 +931,7 @@ fn market_row(
             }
             "maxord" => vol_cell(r.max_order),
             "d24h" => delta_cell(r.d_24h),
+            DAY_MOVE_KEY => day_move_cell(r.day_move),
             "d3h" => delta_cell(r.d_3h),
             "d1h" => delta_cell(r.d_1h),
             "d15m" => delta_cell(r.d_15m),

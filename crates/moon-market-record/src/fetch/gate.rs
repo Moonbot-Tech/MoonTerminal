@@ -17,7 +17,9 @@
 //! [`ReplayGate::pace`] is the NORMAL path: a floor between consecutive requests to one host,
 //! kept under one lock per host across every thread that calls it (the host's lanes, see
 //! `worker`): each caller books the instant its own request may go and waits for it, so the
-//! floor is process-wide for the host rather than per-caller wishful thinking.
+//! floor is process-wide for the host rather than per-caller wishful thinking. [`Priority`] says who
+//! goes first and how much of the host's budget the caller may spend: background work waits first
+//! and books shortly before its slot.
 //!
 //! [`ReplayGate::claim`] is the FAILURE path: a
 //! check-before-send against the host's refusal history. [`ReplayGate::refuse`],
@@ -39,7 +41,8 @@ use std::time::{Duration, Instant};
 use super::paging::{TickAbandon, TickVerdict};
 use super::rest;
 
-/// Return the single gate shared by replay, archive and station catch-up callers.
+/// Return the single gate of every request to an exchange: candles, replay, archives, station
+/// catch-up and the report's currency rates.
 pub fn shared() -> &'static ReplayGate {
     static GATE: OnceLock<ReplayGate> = OnceLock::new();
     GATE.get_or_init(ReplayGate::new)
@@ -50,7 +53,7 @@ pub fn shared() -> &'static ReplayGate {
 pub(crate) enum NoticeEffect {
     /// No rate-limit header the gate acts on.
     None,
-    /// HTTP 429 or 418, with a header wait or the refusal curve.
+    /// HTTP 429 or 418, with a header wait or the refusal curve; Bybit's 403, with its ban.
     Throttled,
     /// Binance weight exceeded the planned share until the next UTC minute.
     WeightStop,
@@ -69,9 +72,15 @@ pub(crate) fn absorb_response_notice(
     notice: &rest::ExchangeNotice,
 ) -> NoticeEffect {
     let now = Instant::now();
-    let throttled = notice.status == 429 || notice.status == 418;
+    let banned = notice.status == 403 && host == super::venue_caps::KlineRoute::Bybit.host();
+    let throttled = banned || notice.status == 429 || notice.status == 418;
+    if banned {
+        log::warn!(
+            target: "moon_core::market::trade_replay::gate", "[x] HTTP 403 from {host}: the address is over its limit, or its region is blocked; pausing {BYBIT_BAN_S}s"
+        );
+    }
     if throttled {
-        match notice.retry_after_s {
+        match notice.retry_after_s.or(banned.then_some(BYBIT_BAN_S)) {
             Some(seconds) => gate.honour_retry_after(host, now, seconds),
             None => gate.refuse(host, now),
         }
@@ -154,17 +163,49 @@ pub fn settle_verdict(
 
 /// Floor between two consecutive requests to one host, when the route names no higher one.
 ///
-/// The same value the valuation provider paces its public calls with; a shared number is worth
-/// more here than a per-venue table nobody can keep current with the vendors. A route whose
+/// A shared number is worth more here than a per-venue table nobody can keep current with the
+/// vendors. A route whose
 /// documented weight makes this floor a refusal — Binance futures' aggTrades, see
 /// `TradeRoute::page_interval` — hands its own floor to [`ReplayGate::pace_at`].
 pub const MIN_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How long Bybit bans an address that went over its limit, in seconds. It answers 403 without a
+/// `Retry-After`; its documentation says to stop and "wait for at least 10 minutes". A blocked
+/// region gets the same status, and asking it more often would bring nothing either.
+/// <https://bybit-exchange.github.io/docs/v5/rate-limit>
+const BYBIT_BAN_S: u32 = 600;
 
 /// Shortest backoff after a host refuses, in seconds.
 const RETRY_MIN_S: u32 = 30;
 
 /// Longest backoff, in seconds.
 const RETRY_MAX_S: u32 = 600;
+
+/// Who a request is for, which decides what it may spend and who goes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// Somebody waits for it — a chart or a trade window the user opened — or it cannot be asked
+    /// later, as a quote being recorded. It books its slot ahead and may spend the whole planned
+    /// share, a core beside or not.
+    Now,
+    /// Work nobody is waiting for on the spot. It takes a slot at most [`BACKGROUND_AHEAD`] early, so
+    /// a [`Self::Now`] request does not stand long behind it, and spends [`BACKGROUND_PERCENT`], or
+    /// [`BESIDE_CORE_PERCENT`] beside a core.
+    Background,
+}
+
+/// Share of a host's limit background work may spend while a core trades there from this address, in
+/// percent. The exchange counts the address, so what is spent here is not there for the core's
+/// orders, and the terminal cannot see what the core spends on most exchanges.
+const BESIDE_CORE_PERCENT: u64 = 20;
+
+/// The same share with no core beside: what is left up to [`WEIGHT_SHARE_PERCENT`] is there for a
+/// chart opened right after background work has spent its own.
+const BACKGROUND_PERCENT: u64 = 70;
+
+/// How long before its slot a background request may take it. Without any, a request that keeps a
+/// longer distance from the one before it would lose every turn to a stream of lighter ones.
+const BACKGROUND_AHEAD: Duration = Duration::from_secs(1);
 
 /// Share of a host's documented IP weight the planned pace may spend, in percent.
 ///
@@ -203,15 +244,38 @@ fn pacing_weight_limit(host: &str) -> Option<u32> {
     }
 }
 
-/// The planned pace's ceiling for a host: [`WEIGHT_SHARE_PERCENT`] of its documented limit.
-///
-/// Args:
-///     limit: The host's documented weight per minute.
-///
-/// Returns:
-///     Weight this process may book in any 60 s window.
-pub(crate) fn weight_budget(limit: u32) -> u32 {
-    (u64::from(limit) * WEIGHT_SHARE_PERCENT / 100) as u32
+/// `percent` of a host's documented limit: what may be booked in any [`WEIGHT_WINDOW`].
+fn share_of(limit: u32, percent: u64) -> u32 {
+    (u64::from(limit) * percent / 100) as u32
+}
+
+/// Requests a second a host that counts requests takes from one address, where a background share of
+/// it is slower than the gate's own floor. See `KlineRoute::page_interval` for the sources; Bybit's
+/// 120 a second is far above.
+fn requests_per_second(host: &str) -> Option<u32> {
+    use super::venue_caps::KlineRoute;
+    [
+        (KlineRoute::OkxSwap, 10),
+        (KlineRoute::BitgetFutures, 5),
+        (KlineRoute::GateFutures, 20),
+    ]
+    .into_iter()
+    .find_map(|(route, rate)| (route.host() == host).then_some(rate))
+}
+
+/// How long a background request of `weight` keeps the next one waiting beside a core: its own part
+/// of [`BESIDE_CORE_PERCENT`], so that the share is spent evenly and not in the first seconds of a
+/// minute.
+fn background_gap(host: &str, weight: u32) -> Duration {
+    let per_minute = pacing_weight_limit(host)
+        .filter(|_| weight > 0)
+        .map(|limit| (weight, share_of(limit, BESIDE_CORE_PERCENT)))
+        .or_else(|| {
+            requests_per_second(host).map(|rate| (1, share_of(rate * 60, BESIDE_CORE_PERCENT)))
+        });
+    per_minute.map_or(Duration::ZERO, |(cost, budget)| {
+        Duration::from_millis((u64::from(cost) * 60_000).div_ceil(u64::from(budget)))
+    })
 }
 
 /// Whether `used` is strictly over [`WEIGHT_SHARE_PERCENT`] of `limit`.
@@ -313,11 +377,14 @@ struct Attempt {
 }
 
 /// One host's booked send slots and the weights those sends spend.
+#[derive(Default)]
 struct HostPace {
     /// Last booked slot, which may still lie in the future.
-    last: Instant,
+    last: Option<Instant>,
     /// `(slot, weight)` oldest first. Empty for a host this gate does not budget.
     weights: VecDeque<(Instant, u32)>,
+    /// Before this no background request goes out, see [`background_gap`].
+    background_from: Option<Instant>,
 }
 
 /// Next backoff after `previous`, doubling from the floor and saturating at the cap.
@@ -358,13 +425,12 @@ fn imposed_delay_s(prev: &Attempt) -> u32 {
 /// a budget, keeps every 60 s window of booked weight at or under `budget`.
 ///
 /// Bookings are monotonic: the caller holds the host's lock, so every entry already in
-/// `weights` is at or before `last`. A request heavier than the whole budget is booked anyway
+/// `weights` is at or before `last`. A request heavier than the whole budget gets a slot anyway
 /// — one call cannot be split — which does not arise for the weights this crate sends.
 ///
 /// Args:
 ///     last: The host's previous booked slot, or `None` when it has never been paced.
-///     weights: Booked `(slot, weight)` pairs, oldest first. Updated with the new slot when
-///         `weight` is non-zero.
+///     weights: Booked `(slot, weight)` pairs, oldest first.
 ///     now: Current instant.
 ///     floor: Least time since the previous slot.
 ///     weight: Weight this request spends. Zero skips the budget.
@@ -372,6 +438,34 @@ fn imposed_delay_s(prev: &Attempt) -> u32 {
 ///
 /// Returns:
 ///     The slot this request may start at.
+fn free_slot(
+    last: Option<Instant>,
+    weights: &VecDeque<(Instant, u32)>,
+    now: Instant,
+    floor: Duration,
+    weight: u32,
+    budget: u32,
+) -> Instant {
+    let mut slot = last.map_or(now, |last| now.max(last + floor));
+    if weight == 0 || budget == 0 {
+        return slot;
+    }
+    let mut used: u32 = weights.iter().map(|(_, booked)| *booked).sum();
+    for &(at, booked) in weights {
+        let leaves = at + WEIGHT_WINDOW;
+        if leaves > slot {
+            if used.saturating_add(weight) <= budget {
+                break;
+            }
+            slot = leaves;
+        }
+        used -= booked;
+    }
+    slot
+}
+
+/// Take the [`free_slot`]: its weight, when it spends a budget, joins `weights`, and what has left
+/// the window by then is dropped.
 fn book_slot(
     last: Option<Instant>,
     weights: &mut VecDeque<(Instant, u32)>,
@@ -380,34 +474,17 @@ fn book_slot(
     weight: u32,
     budget: u32,
 ) -> Instant {
-    let mut slot = match last {
-        Some(last) => now.max(last + floor),
-        None => now,
-    };
-    if weight == 0 || budget == 0 {
-        return slot;
-    }
-    loop {
-        let window_start = slot.checked_sub(WEIGHT_WINDOW).unwrap_or(slot);
-        while weights.front().is_some_and(|(at, _)| *at <= window_start) {
+    let slot = free_slot(last, weights, now, floor, weight, budget);
+    if weight > 0 && budget > 0 {
+        while weights
+            .front()
+            .is_some_and(|(at, _)| *at + WEIGHT_WINDOW <= slot)
+        {
             weights.pop_front();
         }
-        let used: u32 = weights.iter().map(|(_, booked)| *booked).sum();
-        if used.saturating_add(weight) <= budget || weights.is_empty() {
-            weights.push_back((slot, weight));
-            return slot;
-        }
-        let Some(&(oldest, _)) = weights.front() else {
-            weights.push_back((slot, weight));
-            return slot;
-        };
-        let opens_at = oldest + WEIGHT_WINDOW;
-        if opens_at <= slot {
-            weights.pop_front();
-            continue;
-        }
-        slot = opens_at;
+        weights.push_back((slot, weight));
     }
+    slot
 }
 
 /// How long the host is still refused for, or `None` when it is due and a permit may be taken.
@@ -567,6 +644,23 @@ pub struct ReplayGate {
     paced: Mutex<HashMap<&'static str, HostPace>>,
     /// Refusal history per host.
     claims: Mutex<HashMap<&'static str, Attempt>>,
+    /// How many cores trade on a host from this address, see [`Self::core_beside`].
+    cores: Mutex<HashMap<&'static str, usize>>,
+}
+
+/// A core that trades on a host from this machine's own address, for as long as this is held.
+pub struct CoreBeside<'a> {
+    gate: &'a ReplayGate,
+    host: &'static str,
+}
+
+impl Drop for CoreBeside<'_> {
+    /// The core is gone, and its host's budget is this process's again.
+    fn drop(&mut self) {
+        if let Some(count) = self.gate.cores().get_mut(self.host) {
+            *count = count.saturating_sub(1);
+        }
+    }
 }
 
 impl ReplayGate {
@@ -578,12 +672,24 @@ impl ReplayGate {
         Self::default()
     }
 
+    fn cores(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, usize>> {
+        self.cores
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Note a core that trades on `host` from the address this process asks from: until the answer
+    /// is dropped, background work there keeps to [`BESIDE_CORE_PERCENT`].
+    pub fn core_beside(&self, host: &'static str) -> CoreBeside<'_> {
+        *self.cores().entry(host).or_default() += 1;
+        CoreBeside { gate: self, host }
+    }
+
     /// Sleep until this host may be called again.
     ///
     /// Called on a lane thread immediately before a request. It BLOCKS, which is correct here
-    /// and only here: the caller has booked the next slot of its host under the lock, so the
-    /// sleep serialises that host's calls across its lanes rather than stalling a caller who
-    /// could have proceeded.
+    /// and only here: the slots of a host are booked under its lock, so the sleep serialises that
+    /// host's calls across its lanes rather than stalling a caller who could have proceeded.
     ///
     /// Args:
     ///     host: Stable host key, from the route.
@@ -606,65 +712,82 @@ impl ReplayGate {
         self.pace_weighted(host, floor, 0)
     }
 
-    /// [`Self::pace_at`] that also spends `weight` against the host's 75% budget.
+    /// [`Self::pace_as`] for background work.
+    pub fn pace_weighted(&self, host: &'static str, floor: Duration, weight: u32) -> Instant {
+        self.pace_as(Priority::Background, host, floor, weight)
+    }
+
+    /// [`Self::pace_at`] that also spends `weight` against the share of the host's limit that
+    /// `priority` may spend.
     ///
     /// A host with no weight limit, or a request of weight zero, keeps the time
     /// floor only. Binance futures and spot share one ledger per host, so an aggTrades page
-    /// and a kline page on `fapi.binance.com` draw from the same 1 800 weight per minute.
+    /// and a kline page on `fapi.binance.com` draw from the same weight.
     /// The sleep is the gap until the booked slot, on this host's lane; other hosts are other
     /// lanes and are not held.
     ///
     /// Args:
+    ///     priority: Who the request is for.
     ///     host: Stable host key, from the route.
     ///     floor: Least time since the host's previous request.
     ///     weight: Documented weight of this request. Zero skips the budget.
     ///
     /// Returns:
     ///     The slot this call booked.
-    pub fn pace_weighted(&self, host: &'static str, floor: Duration, weight: u32) -> Instant {
-        let budget = pacing_weight_limit(host)
-            .filter(|_| weight > 0)
-            .map(weight_budget)
-            .unwrap_or(0);
-        let (slot, wait) = {
+    pub fn pace_as(
+        &self,
+        priority: Priority,
+        host: &'static str,
+        floor: Duration,
+        weight: u32,
+    ) -> Instant {
+        let limit = pacing_weight_limit(host).filter(|_| weight > 0);
+        loop {
+            let beside = priority == Priority::Background
+                && self.cores().get(host).is_some_and(|cores| *cores > 0);
+            let percent = match priority {
+                Priority::Now => WEIGHT_SHARE_PERCENT,
+                Priority::Background if beside => BESIDE_CORE_PERCENT,
+                Priority::Background => BACKGROUND_PERCENT,
+            };
+            let budget = limit.map_or(0, |limit| share_of(limit, percent));
             let mut paced = self
                 .paced
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let pace = paced.entry(host).or_default();
             let now = Instant::now();
-            // Booked against the host's LAST BOOKED slot, which may still lie in the future
-            // when another lane of the host is waiting for it — `elapsed` on a future instant
-            // reads zero and would let this caller book a slot before that one's plus the
-            // floor.
-            let slot = if let Some(pace) = paced.get_mut(host) {
-                let slot = book_slot(
-                    Some(pace.last),
-                    &mut pace.weights,
-                    now,
-                    floor,
-                    weight,
-                    budget,
-                );
-                pace.last = slot;
-                slot
-            } else {
-                let mut weights = VecDeque::new();
-                let slot = book_slot(None, &mut weights, now, floor, weight, budget);
-                paced.insert(
-                    host,
-                    HostPace {
-                        last: slot,
-                        weights,
-                    },
-                );
-                slot
+            let from = match (priority, pace.background_from) {
+                (Priority::Background, Some(at)) => now.max(at),
+                _ => now,
             };
-            (slot, slot.saturating_duration_since(now))
-        };
-        if !wait.is_zero() {
-            std::thread::sleep(wait);
+            // Against the host's LAST BOOKED slot, which may still lie in the future when another
+            // lane of the host is waiting for it — `elapsed` on a future instant reads zero and
+            // would let this caller book a slot before that one's plus the floor.
+            let slot = free_slot(pace.last, &pace.weights, from, floor, weight, budget);
+            let wait = slot.saturating_duration_since(now);
+            // Background work looks again shortly before a slot further off: one booked that early
+            // would hold a request that came later, and that somebody waits for, behind itself.
+            let books = priority == Priority::Now || wait <= BACKGROUND_AHEAD;
+            if books {
+                book_slot(pace.last, &mut pace.weights, from, floor, weight, budget);
+                pace.last = Some(slot);
+                if beside {
+                    pace.background_from = Some(slot + background_gap(host, weight));
+                }
+            }
+            drop(paced);
+            let sleep = match books {
+                true => wait,
+                false => wait - BACKGROUND_AHEAD,
+            };
+            if !sleep.is_zero() {
+                std::thread::sleep(sleep);
+            }
+            if books {
+                return slot;
+            }
         }
-        slot
     }
 
     /// Whether a host may be sent to, or how long it is still refused for.

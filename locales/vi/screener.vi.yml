@@ -94,12 +94,25 @@ screener.level.figures: "Hình tự động: các đường dùng để chọn c
 screener.level.change_tip: "Thay đổi giá trong 24 giờ"
 screener.level.distance_tip: "Đến mức gần nhất: theo phần trăm giá và theo ATR, biên độ trung bình của một nến"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
-screener.level.alert_tip: "Đặt cảnh báo tại mức giá, %{price}"
-screener.level.alert_set: "Đã có cảnh báo tại %{price}. Kéo đường để di chuyển, nhấp chuột phải vào đường để gỡ"
+screener.level.alert_tip: "Đặt cảnh báo: nhấn vào đây, rồi nhấp vào mức giá bạn muốn trên biểu đồ của coin bất kỳ"
+screener.level.alert_armed: "Nhấp vào mức giá bạn muốn trên biểu đồ của coin bất kỳ. Hủy bằng Esc hoặc nhấn lại chuông"
 screener.level.alert_place: "Cảnh báo tại %{price}"
+screener.level.alert_level: "Cảnh báo tại mức, %{price}"
 screener.level.alert_remove: "Xóa cảnh báo tại %{price}"
 screener.level.arrival_flash: "%{tab}: nháy khung của coin mới"
 screener.level.arrival_flash_tip: "Khi bộ lọc đưa coin khác vào lưới, biểu đồ của coin đó nháy một lúc, như biểu đồ vừa mở"
+# The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
+# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+screener.preview.switch: "Xem trước"
+screener.preview.switch_tip: "Biểu đồ của coin được chọn trong bảng"
+screener.preview.narrow: "Không đủ chỗ cho biểu đồ bên cạnh bảng: hãy mở rộng cửa sổ"
+screener.preview.back: "Coin trước trong bảng"
+screener.preview.next: "Coin tiếp theo trong bảng"
+screener.preview.count: "Một biểu đồ hoặc bốn khung thời gian cùng lúc"
+screener.preview.choose: "Biểu đồ của coin được chọn trong bảng sẽ hiện ở đây"
+screener.news.title: "Tin tức"
+screener.news.switch_tip: "Tin tức về coin được chọn trong bảng, ở dưới bảng"
+screener.news.none: "Không có tin tức về coin này"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Cài đặt bộ lọc"

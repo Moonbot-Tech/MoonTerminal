@@ -34,8 +34,7 @@ fn short_prose_costs_the_figures_almost_nothing() {
     assert_eq!(edge_cap(ZONE, 100.0), Some(442.0));
 }
 
-/// A zone too small to divide keeps its old behaviour — captions that touch — rather than losing a
-/// band under `MIN_LEGIBLE_W`, which is dropped rather than truncated.
+/// A narrow zone cannot reserve prose in advance. Individual bands still clear each other.
 #[test]
 fn a_cramped_zone_is_not_divided_at_all() {
     assert_eq!(edge_cap(40.0, ZONE), None);
@@ -166,7 +165,7 @@ fn a_clear_line_still_yields_to_a_tall_far_edge() {
 fn a_hungry_band_takes_only_what_the_figures_left() {
     let taken = taken(&[(LabelAlign::Center, 200.0)]);
     assert_eq!(
-        band_max_w(ZONE, None, false, true, LabelAlign::Left, taken),
+        band_max_w(ZONE, None, false, LabelAlign::Left, taken),
         free_width(ZONE, LabelAlign::Left, taken),
     );
 }
@@ -175,7 +174,7 @@ fn a_hungry_band_takes_only_what_the_figures_left() {
 #[test]
 fn a_hungry_band_with_empty_neighbours_keeps_the_zone() {
     assert_eq!(
-        band_max_w(ZONE, None, false, true, LabelAlign::Left, Taken::default()),
+        band_max_w(ZONE, None, false, LabelAlign::Left, Taken::default()),
         ZONE,
     );
 }
@@ -187,19 +186,18 @@ fn a_hungry_band_with_empty_neighbours_keeps_the_zone() {
 fn a_hungry_band_uses_the_figure_cap_when_prose_is_dividing_the_zone() {
     let cap = edge_cap(ZONE, 5000.0);
     assert_eq!(
-        band_max_w(ZONE, cap, false, true, LabelAlign::Left, Taken::default()),
+        band_max_w(ZONE, cap, false, LabelAlign::Left, Taken::default()),
         cap.unwrap(),
     );
 }
 
-/// Figures still spend the whole zone when nothing wraps and nothing is a column. Narrowing them
-/// against each other was never the defect, and would truncate the coin and the core name.
+/// A later figure must use the available edge instead of overprinting the centre.
 #[test]
-fn a_figure_band_is_not_narrowed_against_another_figure() {
+fn a_figure_band_clears_an_earlier_figure() {
     let taken = taken(&[(LabelAlign::Center, 200.0)]);
     assert_eq!(
-        band_max_w(ZONE, None, false, false, LabelAlign::Left, taken),
-        ZONE,
+        band_max_w(ZONE, Some(430.), false, LabelAlign::Left, taken),
+        400. - CAPTION_GAP,
     );
 }
 

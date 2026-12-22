@@ -15,6 +15,7 @@ use super::{AddChartStack, CUSTOM_NUM_BASE, ChartTabs, Tab, coin_search};
 use crate::Backend;
 use crate::persistence::chart_persist::{StackLayoutMode, StackOrientation};
 use moon_core::config::ChartBucket;
+use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
@@ -476,18 +477,21 @@ impl ChartTabs {
     ///     core: Core of the clicked row.
     ///     market: Its canonical market.
     ///     exchanges: Where to look for the coin beside the clicked exchange.
+    ///     tf: The clicked chart's timeframe, for the coin that opens on Main. A comparison keeps
+    ///         the timeframe of its tab.
     ///     cx: ChartTabs context.
     pub(super) fn open_on_exchanges(
         &mut self,
         core: CoreId,
         market: String,
         exchanges: &HashSet<ExchangeId>,
+        tf: Option<TfId>,
         cx: &mut Context<Self>,
     ) {
         let coins = self.coins_across_exchanges(core, &market, Some(exchanges), cx);
         if coins.len() < 2 {
             self.backend
-                .update(cx, |b, _| b.open_on_main((core, market), false));
+                .update(cx, |b, _| b.open_on_main_at((core, market), tf));
             // Drained here, not left for the next pass of the Backend observer: this runs inside
             // that pass, which signs off with the request already in its signature.
             self.handle_open_request(true, cx);

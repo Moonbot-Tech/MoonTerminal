@@ -45,7 +45,14 @@ impl RenderState {
                 // A wrapping skip list that would open beside the core name is moved past it.
                 // Squeezing the first sentence into the leftover next to a one-line caption wraps
                 // it in half and still reads as printing through the name.
-                if row.cells.iter().any(Cell::has_wrap) {
+                // Venue prices also need an intact line above the market buttons.
+                if row.cells.iter().any(|cell| {
+                    cell.has_wrap()
+                        || cell
+                            .items
+                            .iter()
+                            .any(|item| texts[item.pos].venue.is_some())
+                }) {
                     let clear_at = budget.taken.blocking_height(budget.align) + CAPTION_GAP;
                     if clear_at > travelled {
                         let extra = clear_at - travelled;

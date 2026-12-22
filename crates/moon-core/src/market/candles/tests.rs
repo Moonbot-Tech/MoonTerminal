@@ -325,8 +325,8 @@ fn cfg_defaults_sane() {
         cfg.carried_lines.is_none(),
         "a fresh value carries nothing to migrate"
     );
-    // Clamp an unknown or removed timeframe to 5 minutes, including legacy 15-minute configs.
-    let bad = CandleViewCfg { tf_min: 15, ..cfg };
+    // Clamp an unknown timeframe to 5 minutes.
+    let bad = CandleViewCfg { tf_min: 7, ..cfg };
     assert_eq!(bad.tf_ms(), TF5);
     // Map legacy 30-second code 0 to 1 minute, and verify the one-day timeframe.
     assert_eq!(CandleViewCfg { tf_min: 0, ..cfg }.tf_ms(), 60_000);

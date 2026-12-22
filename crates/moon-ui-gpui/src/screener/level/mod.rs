@@ -45,6 +45,11 @@
 //! while the tab is on screen ([`load::PoolTopUp`]) — of the most volatile ones only, never of all.
 //! The service remembers what was asked and answered. The coins whose history came are ranked anew
 //! with all the others, a little earlier than in their turn.
+//!
+//! # Beside the coin table
+//!
+//! The Coins tab shows the coin chosen in its table in the same cells ([`preview`]): it lives here
+//! because it is made of this module's parts, and shares nothing with the grid while it runs.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -68,6 +73,7 @@ use crate::{Backend, design};
 
 mod alerts;
 mod arrival;
+mod bell;
 mod cell;
 mod controls;
 mod figures;
@@ -76,15 +82,18 @@ mod lines;
 mod load;
 mod prefs;
 mod press;
+mod preview;
 mod scan;
 mod select;
 mod source;
 
 pub(super) use arrival::blinks;
-use cell::{CellStyle, LevelCell, Shown};
+use bell::Bell;
+use cell::{CellPlace, CellStyle, LevelCell, Shown};
 use host::CellHost;
 use load::{Lack, PoolTopUp};
 use prefs::{Grid, Prefs, store_most_volatile};
+pub(super) use preview::{CoinPreview, PreviewCoin, Step};
 use scan::{LevelScan, SLICE, TfRows};
 use select::{MarketId, Offer, Ranking, most_volatile, to_scan, to_top_up};
 use source::CacheSource;
@@ -123,6 +132,8 @@ struct Exchange {
 pub(super) struct LevelView {
     backend: Entity<Backend>,
     focus: FocusHandle,
+    /// The bell the cells share.
+    bell: Entity<Bell>,
     prefs: Prefs,
     style: Rc<CellStyle>,
     /// The auto-figures popup while it is up: the list it shows, as last read from the settings.
@@ -184,9 +195,11 @@ impl LevelView {
         })
         .detach();
         let coins_input = coins_input(prefs.most_volatile, window, cx);
+        let focus = cx.focus_handle();
         let mut this = Self {
             backend,
-            focus: cx.focus_handle(),
+            bell: cx.new(|_| Bell::new(focus.clone())),
+            focus,
             figures_popup: None,
             rows: rows_of(&prefs),
             grid: fitting(prefs.grid, window, cx),
@@ -237,10 +250,7 @@ impl LevelView {
             cx.notify();
         }
         // A theme or a language chosen in the settings window.
-        let drawn = &self.style;
-        if chart_theme(self.backend.read(cx)) != &drawn.theme
-            || *rust_i18n::locale() != *drawn.locale
-        {
+        if outdated(&self.style, self.backend.read(cx)) {
             self.set_style(self.style.logos_ready, cx);
         }
         // Settings edited elsewhere: Main's rows, from a chart.
@@ -392,10 +402,11 @@ impl LevelView {
         let host: Rc<dyn CellHost> = Rc::new(self.backend.clone());
         self.cells.truncate(count);
         while self.cells.len() < count {
-            let (host, source) = (host.clone(), source.clone());
+            let (host, bell, source) = (host.clone(), self.bell.clone(), source.clone());
             let (style, rows) = (self.style.clone(), self.rows_on(TfId::M15));
-            self.cells
-                .push(cx.new(|_| LevelCell::new(host, source, style, rows)));
+            self.cells.push(
+                cx.new(|cx| LevelCell::new(CellPlace::Grid, host, bell, source, style, rows, cx)),
+            );
         }
         for (cell, next) in self.cells.iter().zip(next) {
             let rows = self.rows_on(next.as_ref().map_or(TfId::M15, |next| next.tf));
@@ -485,13 +496,7 @@ impl LevelView {
         let was = std::mem::replace(&mut self.prefs, next);
         // Only what the detectors read and the event looked for: a line drawn in another colour is
         // found just the same.
-        let mut figures = false;
-        for (tf, rows) in rows_of(&self.prefs) {
-            if self.rows.get(&tf).is_none_or(|held| *held != rows) {
-                figures = true;
-                self.rows.insert(tf, rows);
-            }
-        }
+        let figures = take_rows(&mut self.rows, &self.prefs);
         self.set_style(self.style.logos_ready, cx);
         if figures || was.tf != self.prefs.tf {
             self.ranking.forget_levels();
@@ -575,9 +580,29 @@ fn rows_of(prefs: &Prefs) -> HashMap<TfId, Arc<TfRows>> {
         .collect()
 }
 
+/// Bring `held` to the figure rows of `prefs`, keeping the allocation of every set that stands.
+///
+/// Returns:
+///     Whether any of them changed.
+fn take_rows(held: &mut HashMap<TfId, Arc<TfRows>>, prefs: &Prefs) -> bool {
+    let mut changed = false;
+    for (tf, rows) in rows_of(prefs) {
+        if held.get(&tf).is_none_or(|held| *held != rows) {
+            changed = true;
+            held.insert(tf, rows);
+        }
+    }
+    changed
+}
+
 /// The colours the charts are drawn with now: the settings window's draft while one is open.
 fn chart_theme(b: &Backend) -> &ChartTheme {
     b.preview.as_ref().unwrap_or(&b.config).chart_theme()
+}
+
+/// Whether `style` was made under another theme or language than the terminal has now.
+fn outdated(style: &CellStyle, b: &Backend) -> bool {
+    chart_theme(b) != &style.theme || *rust_i18n::locale() != *style.locale
 }
 
 /// The style of the cells under `prefs`.
@@ -694,8 +719,9 @@ impl ScreenerPage for LevelView {
             self.take_coins(cx);
             self.typed_task = None;
             self.figures_popup = None;
+            self.bell.update(cx, |bell, cx| bell.disarm(cx));
             for cell in &self.cells {
-                cell.update(cx, |cell, _| cell.rest());
+                cell.update(cx, |cell, cx| cell.rest(cx));
             }
         }
     }
@@ -723,6 +749,21 @@ impl Render for LevelView {
         v_flex()
             .size_full()
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let esc = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+                if esc && this.bell.update(cx, |bell, cx| bell.disarm(cx)) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    // A pointer that left the window straight from a cell still rests there for it.
+                    let held = event.modifiers.secondary() && window.is_window_hovered();
+                    for cell in &this.cells {
+                        cell.update(cx, |cell, cx| cell.modifier(held, cx));
+                    }
+                }),
+            )
             .font_family(design::ui_font())
             .text_size(design::t_body(cx))
             .child(self.controls(p, cx))

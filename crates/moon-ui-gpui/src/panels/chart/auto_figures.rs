@@ -951,6 +951,7 @@ impl ChartPanel {
     }
 }
 
+pub(crate) mod card;
 mod menu;
 
 #[cfg(test)]

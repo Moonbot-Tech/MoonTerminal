@@ -36,6 +36,7 @@ use super::strategies;
 mod account_reconciliation;
 mod archive_probe;
 mod automation_origin;
+mod beside;
 mod capture;
 mod client_settings;
 mod commands;
@@ -524,6 +525,11 @@ pub(super) fn run(
     // MoonBot never answers that method, and a warn per retry for the life of the session would be
     // noise. The first failure is worth seeing; the rest are not.
     let mut is_ready = false;
+    // The exchange host this core shares an address with this process on, and the note of it to the
+    // request gate while the core is connected: one that is not may have been shut down, and nothing
+    // here tells that from a lost link.
+    let mut beside_host = None;
+    let mut core_beside = None;
     // When the connection last became operational, `None` while it is not: the gate a live action
     // in the command queue must pass (`stale`) so one that waited out an outage is not delivered.
     let mut ready_since: Option<Instant> = None;
@@ -772,7 +778,12 @@ pub(super) fn run(
                         reported: info.exchange_name.clone().unwrap_or_default(),
                     });
                     identity_sent = true;
+                    beside_host = beside::shared_host(endpoint.address, code.stable_id());
                 }
+            }
+            let trades_beside = beside_host.filter(|_| is_ready);
+            if trades_beside.is_some() != core_beside.is_some() {
+                core_beside = trades_beside.map(beside::note);
             }
             if identity_sent {
                 if let Some(base) = publish_gate::base_to_publish(

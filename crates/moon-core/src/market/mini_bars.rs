@@ -64,12 +64,12 @@ const LIVE_REACH_MS: i64 = 24 * 3_600_000;
 
 /// The IP weight a minute that background top-ups spend on one host at most ([`pause_after`]): less
 /// than half of the smallest budget the request gate plans with (75 % of Hyperliquid's 1 200), so a
-/// chart opened meanwhile never waits for a minute to pass. The gate keeps the budget by putting the
-/// service's one worker to sleep until there is some again, whoever is next in its queue.
+/// chart opened meanwhile finds some left and does not wait for a minute to pass. Beside a core the
+/// gate itself lets less through.
 const BACKGROUND_WEIGHT_PER_MIN: u32 = 400;
 
-/// Between two pages of background top-ups for a host that counts requests and not weight, ms.
-const BACKGROUND_PAGE_MS: i64 = 200;
+/// Of a host that counts requests and not weight, background top-ups take one page in so many.
+const BACKGROUND_PAGE_SHARE: i64 = 2;
 
 /// The 5-minute base of a market, assembled into `out` from the cache's two kinds: `real`, the
 /// real candles (kind 5), and `ring`, the core's ring rows ([`RING_5M_KIND`]) — the first step of
@@ -548,11 +548,13 @@ pub struct TopUp {
 ///
 /// Args:
 ///     exchange: The cache's exchange key, whose platform code names the venue to ask.
+///     priority: Whether the user waits for these bars.
 pub fn request_missing(
     cache: &KlineCache,
     exchange: &str,
     market: &str,
     windows: &[FillWindow],
+    priority: kline_fill::Priority,
 ) -> TopUp {
     let mut out = TopUp {
         queued: 0,
@@ -563,7 +565,7 @@ pub fn request_missing(
     };
     let service = kline_fill::shared();
     for &window in windows {
-        out.queued += service.request(cache, exchange, venue, market, window);
+        out.queued += service.request(cache, exchange, venue, market, window, priority);
         out.settled &= service.settled(exchange, venue, market, window);
     }
     out
@@ -584,9 +586,17 @@ pub fn pause_after(exchange: &str, window: FillWindow) -> i64 {
         return 0;
     };
     let bars = (window.to_ms - window.from_ms) / (i64::from(window.kind_min.max(1)) * MINUTE_MS);
-    let pages = (bars.max(0) as usize).div_ceil(route.max_rows()) as i64;
-    let page_ms = i64::from(route.request_weight() * 60_000 / BACKGROUND_WEIGHT_PER_MIN);
-    pages * page_ms.max(BACKGROUND_PAGE_MS)
+    let (bars, page) = (bars.max(0) as usize, route.page_bars(window.kind_min));
+    let paced_ms = route.page_interval().as_millis() as i64 * BACKGROUND_PAGE_SHARE;
+    let pause_of = |rows: usize| {
+        let weighed_ms = route.weight_of(rows) * 60_000 / BACKGROUND_WEIGHT_PER_MIN;
+        i64::from(weighed_ms).max(paced_ms)
+    };
+    let rest = match bars % page {
+        0 => 0,
+        rows => pause_of(rows),
+    };
+    (bars / page) as i64 * pause_of(page) + rest
 }
 
 #[cfg(test)]

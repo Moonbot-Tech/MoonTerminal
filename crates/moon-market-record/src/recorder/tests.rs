@@ -215,6 +215,7 @@ fn removed_market_survives_an_unanswered_bar_poll() {
         RestKlinePoll::finish(KlineWalk {
             rows: vec![],
             answered: 0,
+            sent: true,
             end,
         })
         .unwrap_err()
@@ -232,6 +233,7 @@ fn removed_market_survives_an_unanswered_bar_poll() {
     let partial = RestKlinePoll::finish(KlineWalk {
         rows: vec![ChartCandle::default()],
         answered: 1,
+        sent: true,
         end: WalkEnd::UnknownSymbol,
     });
     assert_eq!(partial.unwrap().len(), 1);

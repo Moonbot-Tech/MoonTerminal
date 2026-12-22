@@ -248,7 +248,12 @@ impl PresetCx<'_, '_> {
     }
 
     /// Publish the final Classic dump and selection together, ahead of queued dock events.
-    fn publish(&mut self, mut state: PresetState) {
+    fn publish(&mut self, state: PresetState) {
+        self.publish_with_filters(state, None);
+    }
+
+    /// Only a validated undo can restore a report preference alongside the layout.
+    fn publish_with_filters(&mut self, mut state: PresetState, undo_open: Option<bool>) {
         let dock = self
             .manual_applied
             .then(|| self.shell.dock.read(self.app).dump(self.app));
@@ -272,7 +277,18 @@ impl PresetCx<'_, '_> {
                 state.skip_auto_capture = false;
             }
             state.invalidate_rows();
+            let switched = state.active_auto != b.presets.active_auto;
+            let reset_filter = crate::panels::ReportPanel::apply_preset_filters(
+                &mut b.layout,
+                &b.presets,
+                &mut state,
+                undo_open,
+            );
+            b.layout_dirty |= reset_filter;
             b.presets = state;
+            if switched || reset_filter {
+                b.report_revision.update(app, |_, cx| cx.notify());
+            }
             b.presets_dirty = b.presets_writable;
             b.preset_switch_pending = b.presets_writable;
             // Wake sibling windows even when no market tick or Lite change follows a deletion.
@@ -568,6 +584,7 @@ impl Shell {
             return false;
         };
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
+        let undo_open = state.undo.as_ref().and_then(|u| u.autopilot_show_open);
         let Some((group, id, _)) = state.undo_reset(generation) else {
             return false;
         };
@@ -577,7 +594,7 @@ impl Shell {
         let sections = state.resolved(&group, &id, |id| factory(mode, id));
         ctx.apply(mode, &id, &sections, true);
         ctx.refresh_shared(mode, &id, &state, &sections);
-        ctx.publish(state);
+        ctx.publish_with_filters(state, undo_open);
         true
     }
 

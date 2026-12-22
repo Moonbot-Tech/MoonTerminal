@@ -2,7 +2,7 @@
 
 use include_dir::{Dir, include_dir};
 use moon_core::config::presets::{
-    BUILTIN_FULL, BUILTIN_FULL_AUTO, Preset, PresetId, PresetMode, parse_local_preset,
+    BUILTIN_FULL_AUTO, Preset, PresetId, PresetMode, parse_local_preset,
 };
 use std::sync::LazyLock;
 
@@ -13,7 +13,6 @@ const PICKER_ORDER: &[&str] = &[
     "builtin.style_moonbot",
     "builtin.arbitrage",
     "builtin.scalping",
-    BUILTIN_FULL,
     BUILTIN_FULL_AUTO,
 ];
 

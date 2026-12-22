@@ -6,7 +6,7 @@ import { clockAt, sideLabel } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { payloads } from "../core/store.js";
-import { showCmdLine } from "../ui/cmd-line.js";
+import { showCmdLine, showOrderCheck } from "../ui/cmd-line.js";
 import { sheetToken } from "../ui/sheet.js";
 
 /** Keep the same short name in the idle scope and the two-line receipt. */
@@ -151,7 +151,27 @@ function strategyRead(body) {
             folder.strategies?.some(strategy => strategy.id === body.id)));
 }
 
-/** Keep inline order receipts compact without abbreviating a late reply in the shell. */
+/** Follow the original target without replaying a write that can still take effect. */
+function followUnknown(path, body, context, timeout) {
+    if (path === "/api/strategy/toggle") {
+        showCmdLine(tr("mini_strategy_check"), "neg", {
+            ...context, until: strategyRead(body),
+            refreshing: { pane: "strategies", text: tr("mini_strategy_unknown") }
+        });
+        return;
+    }
+    if (path === "/api/panic" || path === "/api/order/cancel" || path === "/api/core/cancel_all") {
+        showOrderCheck(path, body, context, timeout);
+        return;
+    }
+    var sent = timeout && path === "/api/core/reconnect";
+    var detail = context.strategySwitch ? "" : tr("mini_cmd_wait_cores");
+    showCmdLine(tr(sent ? "mini_cmd_sent" : "mini_cmd_unknown_core"), sent ? "warn" : "neg", {
+        ...context, alwaysLabel: true, detail, until: coresRead(body.cores || [body.core])
+    });
+}
+
+/** Keep an admitted timeout in observation, without reporting success to the caller. */
 export function commandResult(path, body, res, context) {
     var core = path.startsWith("/api/core") || path === "/api/strategy/toggle";
     var toggle = path === "/api/strategy/toggle";
@@ -161,25 +181,8 @@ export function commandResult(path, body, res, context) {
         var named = path === "/api/panic" && res.ok && res.data?.ok && typeof res.data.armed === "boolean";
         context = { ...context, receipt: named ? target : context.action + " · " + target };
     }
-    // A switch timeout still awaits observation. Reconnect has its own terminal timeout text.
-    var switchCore = path === "/api/core/switch" || path === "/api/cores/switch";
-    if (commandUnresolved(res) && (toggle || switchCore || res.status !== 504)) {
-        if (toggle) {
-            showCmdLine(tr("mini_strategy_check"), "neg", {
-                ...context, until: strategyRead(body),
-                refreshing: { pane: "strategies", text: tr("mini_strategy_unknown") }
-            });
-            return false;
-        }
-        var waitForCore = core && !cancelAll;
-        var until = waitForCore ? coresRead(body.cores || [body.core])
-            : (pane, data) => pane === "orders" && Array.isArray(data.orders);
-        var detail = waitForCore ? "" : context.action + " · " + tr("mini_cmd_wait_orders");
-        if (waitForCore && !context.strategySwitch) {
-            detail = tr("mini_cmd_wait_cores");
-            context = { ...context, alwaysLabel: true };
-        }
-        showCmdLine(tr(waitForCore ? "mini_cmd_unknown_core" : "mini_cmd_unknown"), "neg", { ...context, detail, until });
+    if (commandUnresolved(res)) {
+        followUnknown(path, body, context, res.status === 504);
         return false;
     }
     if (!res.ok) {

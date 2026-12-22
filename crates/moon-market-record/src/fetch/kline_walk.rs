@@ -12,9 +12,9 @@
 //! own wait, before it has decided anything else about the request.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::gate::{self, NoticeEffect, ReplayGate, absorb_notice};
+use super::gate::{NoticeEffect, Priority, ReplayGate, absorb_notice};
 use super::rest;
 use super::venue_caps::KlineRoute;
 use crate::candles::ChartCandle;
@@ -31,6 +31,8 @@ pub struct KlineWalk {
     pub rows: Vec<ChartCandle>,
     /// How many leading spans answered; the next one is where a retry would start.
     pub answered: usize,
+    /// Whether any request went out: one the gate held back says nothing of the venue.
+    pub sent: bool,
     /// Why the walk stopped.
     pub end: WalkEnd,
 }
@@ -44,7 +46,7 @@ pub enum WalkEnd {
     Cancelled,
     /// The deadline passed before the next page was sent.
     Overdue,
-    /// The gate refused a later page or the venue throttled; [`ReplayGate::refused_for`] names
+    /// The gate refused a page or the venue throttled; [`ReplayGate::refused_for`] names
     /// the wait.
     RateLimited,
     /// The venue refused the range as older than it keeps.
@@ -60,11 +62,12 @@ pub enum WalkEnd {
 /// Args:
 ///     agent: Shared HTTPS client ([`rest::agent`]).
 ///     gate: The process-wide host gate.
+///     priority: Who the candles are for.
 ///     route: Venue endpoint family.
 ///     kind_min: Bar length in minutes, as [`rest::fetch_klines`] takes it.
 ///     market: Exchange-native market name.
 ///     category: Bybit product category; ignored elsewhere.
-///     spans: Inclusive `(from_ms, to_ms)` pages, each within [`KlineRoute::max_rows`] bars.
+///     spans: Inclusive `(from_ms, to_ms)` pages, each within [`KlineRoute::page_bars`].
 ///     asked_at: When the caller's opening claim was granted; a venue answer clears refusals
 ///         recorded before it.
 ///     deadline: No page is sent at or after this instant.
@@ -76,6 +79,7 @@ pub enum WalkEnd {
 pub fn walk_klines(
     agent: &ureq::Agent,
     gate: &ReplayGate,
+    priority: Priority,
     route: KlineRoute,
     kind_min: u32,
     market: &str,
@@ -85,9 +89,11 @@ pub fn walk_klines(
     deadline: Instant,
     cancel: &AtomicBool,
 ) -> KlineWalk {
+    let rows_of = |from_ms, to_ms| span_rows(route, kind_min, from_ms, to_ms);
     walk_klines_with(
         gate,
-        (route.host(), route.request_weight()),
+        (priority, route.host(), route.page_interval()),
+        |from_ms, to_ms| route.weight_of(rows_of(from_ms, to_ms)),
         spans,
         asked_at,
         deadline,
@@ -101,16 +107,26 @@ pub fn walk_klines(
                 category,
                 from_ms,
                 to_ms,
-                route.max_rows(),
+                route.limit_for(rows_of(from_ms, to_ms)),
             )
         },
     )
 }
 
+/// The most candles of `kind_min` minutes that can open inside the inclusive span, and never more
+/// than one page of `route` holds.
+pub fn span_rows(route: KlineRoute, kind_min: u32, from_ms: i64, to_ms: i64) -> usize {
+    let bars = (to_ms - from_ms).max(0) / (i64::from(kind_min.max(1)) * 60_000) + 1;
+    usize::try_from(bars).map_or(route.max_rows(), |bars| bars.min(route.max_rows()))
+}
+
 /// Walk candle pages through a supplied transport while keeping admission and pacing in one place.
+/// `weight` is what the page over a span spends.
+#[allow(clippy::too_many_arguments)] // as in `walk_klines`
 pub(super) fn walk_klines_with(
     gate: &ReplayGate,
-    (host, weight): (&'static str, u32),
+    (priority, host, floor): (Priority, &'static str, Duration),
+    weight: impl Fn(i64, i64) -> u32,
     spans: &[(i64, i64)],
     asked_at: Instant,
     deadline: Instant,
@@ -119,6 +135,7 @@ pub(super) fn walk_klines_with(
 ) -> KlineWalk {
     let mut rows: Vec<ChartCandle> = Vec::new();
     let mut answered = 0usize;
+    let mut sent = false;
     let end = 'walk: {
         for (index, (from_ms, to_ms)) in spans.iter().copied().enumerate() {
             if cancel.load(Ordering::Relaxed) {
@@ -130,19 +147,27 @@ pub(super) fn walk_klines_with(
                 return KlineWalk {
                     rows,
                     answered,
+                    sent,
                     end: WalkEnd::Overdue,
                 };
             }
             // The opening claim is the caller's. A later page looks again: the previous response,
-            // or another lane of this host, may have stopped it since.
-            if index > 0 && gate.claim(host, Instant::now()).is_err() {
+            // or another lane of this host, may have stopped it since. And every page once it had
+            // its turn, which can be a while.
+            let closed = || gate.claim(host, Instant::now()).is_err();
+            let stopped = (index > 0 && closed()) || {
+                gate.pace_as(priority, host, floor, weight(from_ms, to_ms));
+                closed()
+            };
+            if stopped {
                 return KlineWalk {
                     rows,
                     answered,
+                    sent,
                     end: WalkEnd::RateLimited,
                 };
             }
-            gate.pace_weighted(host, gate::MIN_INTERVAL, weight);
+            sent = true;
             let failed = match fetch(from_ms, to_ms) {
                 Ok(page) => {
                     rows.extend(page);
@@ -188,6 +213,7 @@ pub(super) fn walk_klines_with(
             return KlineWalk {
                 rows,
                 answered,
+                sent,
                 end: failed,
             };
         }
@@ -198,6 +224,7 @@ pub(super) fn walk_klines_with(
     KlineWalk {
         rows,
         answered,
+        sent,
         end,
     }
 }

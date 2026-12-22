@@ -11,10 +11,8 @@
 //! measured ahead of being drawn; the one measurement this costs is a single line of the elastic
 //! band, and this pass runs on every presented frame.
 //!
-//! What is divided, and what is not: a zone holding exactly ONE elastic band, and only while the
-//! division leaves the figures a legible width. Two figure bands that would meet in the middle are
-//! left alone — they were never the defect, and narrowing figures against each other would truncate
-//! captions that print fine today. A COLUMN is not a figure: its natural width is the longest line
+//! Every band clears its predecessors. A single elastic band can also reserve a share
+//! before figures are drawn. A COLUMN is not a figure: its natural width is the longest line
 //! it holds, which is routinely the whole plot, so a line of it yields to figures that actually
 //! share its Y — and spends the rest of the zone once those figures have ended. It is not elastic
 //! either — two wrapping bands skip the split, and a column is not prose.
@@ -107,12 +105,7 @@ impl Taken {
 
 /// How wide the figure bands of a zone may print when an elastic band shares it with them.
 ///
-/// `None` means the zone is not divided at all: its bands keep the whole width and print over each
-/// other as they did before. That is deliberate, and it mirrors the vertical axis — `draw_stack`
-/// exempts the first line of a band from its own clamp for the same reason. Under
-/// [`MIN_LEGIBLE_W`] a caption is not truncated but DROPPED, so the guard is where truncating a
-/// figure band turns into losing it, and a pane that loses its coin and its core name is worse off
-/// than one whose captions touch.
+/// `None` skips the advance reservation. Each band still clears earlier captions.
 ///
 /// Args:
 ///     total: Width of the whole zone, in logical pixels.
@@ -209,23 +202,19 @@ pub(super) fn band_rank(elastic: bool, hungry: bool) -> u8 {
 
 /// Width one band may spend, given the zone split and what has already been drawn.
 ///
-/// Figures keep the whole zone when nothing wraps. A column — not elastic — is drawn after them
-/// and spends only what they left. When a wrapping band IS dividing the zone, the column takes the
-/// same figure cap the detect line already reserved, rather than the leftover of an empty `taken`
-/// (which would be the whole zone and print through the sentence).
+/// The cap reserves prose space. Earlier bands may already occupy part of that budget.
 pub(super) fn band_max_w(
     total: f32,
     cap: Option<f32>,
     elastic: bool,
-    hungry: bool,
     align: LabelAlign,
     taken: Taken,
 ) -> f32 {
-    match (cap, elastic, hungry) {
-        (None, false, true) => free_width(total, align, taken),
-        (None, _, _) => total,
-        (Some(cap), false, _) => cap,
-        (Some(_), true, _) => free_width(total, align, taken),
+    let remaining = free_width(total, align, taken);
+    if elastic {
+        remaining
+    } else {
+        remaining.min(cap.unwrap_or(total))
     }
 }
 

@@ -10,7 +10,7 @@ use moon_ui::{
     MoonVirtualListScrollHandle,
 };
 
-use super::{ScrollTarget, Viewport, scroll_by_key, scroll_target};
+use super::{ScrollTarget, Viewport, scroll_by_key, scroll_target, step_of};
 use crate::design;
 use crate::test_support::fixtures;
 
@@ -26,6 +26,21 @@ fn viewport_at(scroll_top: f32) -> Viewport {
 
 fn target(key: &str, scroll_top: f32) -> Option<ScrollTarget> {
     scroll_target(key, Modifiers::default(), viewport_at(scroll_top))
+}
+
+/// The arrows step through the coins one by one, the way the rows go; a page key and an arrow under a
+/// modifier do not — those scroll, or belong to a hotkey.
+#[test]
+fn only_a_bare_arrow_steps_through_the_coins() {
+    let bare = Modifiers::default();
+    assert_eq!(step_of("down", bare), Some(1));
+    assert_eq!(step_of("right", bare), Some(1));
+    assert_eq!(step_of("up", bare), Some(-1));
+    assert_eq!(step_of("left", bare), Some(-1));
+    for key in ["pagedown", "end", "enter"] {
+        assert_eq!(step_of(key, bare), None, "{key}");
+    }
+    assert_eq!(step_of("down", Modifiers::control()), None);
 }
 
 #[test]

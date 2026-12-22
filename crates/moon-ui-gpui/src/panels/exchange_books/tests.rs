@@ -228,12 +228,20 @@ fn levels(index: usize, grid: Grid) -> Vec<super::grid::GridRow> {
 
 /// Use the production column selection and price alignment with no backend or trading session.
 fn model(case: Case) -> BooksViewModel {
+    if case == Case::HiddenByMode {
+        let mut hidden = model(Case::Three);
+        hidden.state = PanelState::HiddenByMode;
+        hidden.columns.clear();
+        for row in &mut hidden.chooser.rows {
+            row.availability = venues::Availability::Hidden;
+        }
+        return hidden;
+    }
     let state = match case {
         Case::NoChart => PanelState::NoChart,
         Case::WaitingForChart => PanelState::Loading,
         Case::OneCore => PanelState::OneCore,
         Case::SameMarket => PanelState::AllOnChartMarket,
-        Case::HiddenByMode => PanelState::HiddenByMode,
         Case::NoneFit => PanelState::NoneFit {
             excluded: vec![
                 ("CORE_B".into(), Exclusion::Scale),
@@ -428,8 +436,8 @@ impl moon_ui::Panel for Probe {
     }
 
     /// The overflow list and tab take the actual translated name.
-    fn tab_name(&self, _: &App) -> Option<gpui::SharedString> {
-        crate::persistence::panel_meta::tab_label("ExchangeBooks")
+    fn tab_name(&self, cx: &App) -> Option<gpui::SharedString> {
+        Some(header::tab_name(self.selector.as_ref()?.2, cx))
     }
 
     /// Exercise the native detach and close buttons even at minimum width.
@@ -438,10 +446,10 @@ impl moon_ui::Panel for Probe {
     }
 
     /// Apply the same dock chrome budget as the live panel.
-    fn zoomable(&self, _: &App) -> bool {
+    fn zoomable(&self, cx: &App) -> bool {
         self.selector
             .as_ref()
-            .is_some_and(|(_, _, w)| header::zoom_fits(*w))
+            .is_some_and(|(_, _, w)| header::zoom_fits(*w, cx))
     }
 
     /// Use the same toolbar assembly and style entity as the standalone fixture.
@@ -456,7 +464,7 @@ impl moon_ui::Panel for Probe {
         let plan = header::Header::measure(&self.books, *width, false, cx);
         Some(plan.toolbar(
             &self.books.pair,
-            || header::switch(kind, selected, plan.switch_width, cx),
+            header::switch(kind, selected),
             menu.clone(),
             cx,
         ))
@@ -508,12 +516,19 @@ impl Render for Probe {
             .controls
             .as_ref()
             .is_some_and(|(_, detached)| *detached);
+        let menu = self.controls.as_ref().map(|(menu, _)| menu.clone());
+        let choose = self.books.state.offers_chooser();
         let body = view::books(
             &self.books,
             (&self.scroll, width, detached),
             move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
             move |core, _, _, _| picked.set(Some(core)),
-            move |_, _, _| connect.set(true),
+            move |_, window, cx| {
+                connect.set(true);
+                if choose && let Some(menu) = &menu {
+                    menu.update(cx, |menu, cx| menu.open(false, window, cx));
+                }
+            },
             window,
             cx,
         );
@@ -522,28 +537,24 @@ impl Render for Probe {
         if let Some((kind, _, width)) = &self.selector {
             let selected = kind.read(cx).unwrap_or(moon_core::config::BookKind::Ladder);
             if let Some((menu, detached)) = &self.controls {
-                let plan = header::Header::measure(&self.books, *width, *detached, cx);
-                let switch = || header::switch(kind, selected, plan.switch_width, cx);
                 if *detached {
+                    let plan = header::Header::measure(&self.books, *width, true, cx);
                     root = root.child(plan.line(
                         &self.books.pair,
-                        switch(),
-                        Some(menu.clone().into_any_element()),
+                        header::switch(kind, selected),
+                        menu.clone(),
                         cx,
                     ));
                 }
-                if plan.below {
-                    root = root.child(plan.line(&self.books.pair, switch(), None, cx));
-                }
             } else {
-                root = root.child(header::switch(kind, selected, *width, cx));
+                root = root.child(header::switch(kind, selected));
             }
         }
         if self.controls.is_none() && !self.books.pair.is_empty() {
             let header = header::Header::measure(&self.books, 600., true, cx);
             root = root.child(
                 header
-                    .facts(&self.books.pair, false, cx)
+                    .facts(&self.books.pair, cx)
                     .h(design::micro_control_h(cx))
                     .flex_none()
                     .w_full(),
@@ -631,28 +642,47 @@ fn draw(visual: &mut VisualTestContext) {
 /// Two standard venue columns fit without a price rail.
 const TWO_BOOKS: f32 = 264.;
 
+/// Hidden venues use the chooser even when no columns survive filtering.
+#[gpui::test]
+fn live5_hidden_books_offer_the_chooser(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    let _locale = crate::test_locale::force("ru");
+    cx.update(moon_ui::init);
+    let win = cx.open_window(size(px(398.), px(420.)), |_, cx| {
+        Host(cx.new(|cx| {
+            let mut probe = Probe::with_controls(396., false, UiThemeMode::Light, cx);
+            probe.books = model(Case::HiddenByMode);
+            let menu = &probe.controls.as_ref().expect("menu").0;
+            menu.update(cx, |m, _| m.list = probe.books.chooser.clone());
+            probe
+        }))
+    });
+    let visual = &mut VisualTestContext::from_window(win.into(), cx);
+    draw(visual);
+    assert!(visual.debug_bounds("books-state-hint").is_none());
+    let button = bounds(visual, "books-connect");
+    visual.simulate_click(button.center(), Modifiers::none());
+    draw(visual);
+    visual.simulate_frame();
+    visual.simulate_frame();
+    assert!(visual.debug_bounds("book-venue-hint").is_some());
+    visual.update(|window, _| window.remove_window());
+}
+
 /// Empty states must show their own text and expose the connect button only for one core.
 fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>) {
     let root = bounds(visual, "books-root");
     if case == Case::HiddenByMode {
-        let (title, hint) = view::empty_message(&PanelState::HiddenByMode).expect("hidden state");
-        let path = hint.expect("visibility path");
-        assert_eq!(title, t!("exchange_books.hidden_by_mode"));
-        assert_ne!(title, "exchange_books.hidden_by_mode");
-        assert_ne!(title, t!("exchange_books.none_fit"));
-        // The sentence inflects "Settings" in Russian. The standalone path must use
-        // the actual window title, followed by the same four steps as the scope hint.
-        let steps = path
-            .strip_prefix(t!("settings.title").as_ref())
-            .expect("Settings");
-        assert_eq!(steps.matches(" → ").count(), 4);
-        assert!(t!("workspace.scope.all_hidden_hint").contains(steps));
-        let line = bounds(visual, "books-state-title");
-        let hint = bounds(visual, "books-state-hint");
+        let (title, hint) = view::empty_message(&model(case)).expect("hidden state");
+        assert!(hint.is_none() && visual.debug_bounds("books-state-hint").is_none());
+        assert!(title.contains("XALPHA") && !title.contains('→'));
+        let line = fits(visual, "books-state-title", &title, 12., false);
+        let button = bounds(visual, "books-connect");
         inside(root, line);
-        inside(root, hint);
-        assert!(line.bottom() <= hint.origin.y);
-        assert!(visual.debug_bounds("books-connect").is_none());
+        inside(root, button);
+        assert!(line.bottom() <= button.top());
+        visual.simulate_click(button.center(), Modifiers::none());
+        assert!(connect.get());
         return;
     }
     let (title, hint) = match case {
@@ -1815,8 +1845,7 @@ fn check_routed_book() {
     cx.quit();
 }
 
-/// Pointer and keyboard activation use the same style entity in both directions. The minimum
-/// split still leaves both actions reachable, with the full label in the tooltip.
+/// Pointer and keyboard toggle the same persisted choice in both directions.
 fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     use gpui::AppContext;
     use moon_core::config::BookKind;
@@ -1826,16 +1855,11 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     let window = cx.open_window(size(px(width), px(HEIGHT + 20.)), |_, _| probe);
     let visual = &mut VisualTestContext::from_window(window.into(), cx);
     draw(visual);
-    let first = bounds(visual, "moon-segment-cell:0");
-    let second = bounds(visual, "moon-segment-cell:1");
-    assert!(
-        first.right() <= second.left() && second.right() <= px(width),
-        "{first:?} {second:?}"
-    );
-    assert!(first.top() == second.top() && first.bottom() <= bounds(visual, "books-root").top());
+    let toggle = bounds(visual, "books-switch");
+    assert!(toggle.right() <= px(width) && toggle.bottom() <= bounds(visual, "books-root").top());
     assert!(visual.debug_bounds("books-depth-2").is_none());
-    for (key, expected) in [("enter", BookKind::Ladder), ("space", BookKind::Bars)] {
-        visual.update(|window, app| window.focus_next(app));
+    visual.update(|window, app| window.focus_next(app));
+    for (key, expected) in [("enter", BookKind::Bars), ("space", BookKind::Ladder)] {
         draw(visual);
         visual.simulate_keystrokes(key);
         visual.simulate_event(gpui::KeyUpEvent {
@@ -1844,12 +1868,7 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
         draw(visual);
         assert_eq!(visual.update(|_, app| *style.read(app)), Some(expected));
     }
-    visual.simulate_click(first.center(), Modifiers::default());
-    assert_eq!(
-        visual.update(|_, app| *style.read(app)),
-        Some(BookKind::Ladder)
-    );
-    visual.simulate_click(second.center(), Modifiers::default());
+    visual.simulate_click(toggle.center(), Modifiers::default());
     draw(visual);
     assert_eq!(
         visual.update(|_, app| *style.read(app)),
@@ -1865,7 +1884,7 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
         bounds(visual, "books-depth-2");
         assert!(visual.debug_bounds("books-value-2-633").is_none());
     }
-    visual.simulate_click(first.center(), Modifiers::default());
+    visual.simulate_click(toggle.center(), Modifiers::default());
     draw(visual);
     assert_eq!(
         visual.update(|_, app| *style.read(app)),
@@ -1876,6 +1895,94 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
         assert!(visual.debug_bounds("books-depth-2").is_none());
     }
     visual.update(|window, _| window.remove_window());
+}
+
+/// A style change must not consume any plot height or push the chooser off the header.
+#[gpui::test]
+fn live5_books_style_is_in_the_header(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    let _locale = crate::test_locale::force("ru");
+    cx.update(moon_ui::init);
+    let win = cx.open_window(size(px(398.), px(420.)), |_, cx| {
+        Host(cx.new(|cx| Probe::with_controls(396., false, UiThemeMode::Light, cx)))
+    });
+    let visual = &mut VisualTestContext::from_window(win.into(), cx);
+    draw(visual);
+    let gear = bounds(visual, "book-gear");
+    let toggle = bounds(visual, "books-switch");
+    assert!(toggle.right() <= gear.left() && toggle.center().y == gear.center().y);
+    let gap = bounds(visual, "books-strip").top() - bounds(visual, "book-dock:tab-host:0").bottom();
+    assert!((px(0.)..=px(4.)).contains(&gap), "{gap:?}");
+    visual.update(|window, _| window.remove_window());
+}
+
+/// The tab host is unshrinkable, but its parent clips it before the overflow trigger.
+#[gpui::test]
+fn live5_books_tab_has_room_for_its_text(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for width in [
+            super::ExchangeBooksPanel::MIN_WIDTH,
+            256.,
+            284.,
+            360.,
+            398.,
+            420.,
+            580.,
+        ] {
+            let win = cx.open_window(size(px(width), px(420.)), |_, cx| {
+                Host(cx.new(|cx| {
+                    let mut probe = Probe::with_controls(width - 2., false, UiThemeMode::Light, cx);
+                    probe.books.pair = "XALPHA-USDT".into();
+                    probe.books.size = Some(2500.);
+                    probe
+                }))
+            });
+            let visual = &mut VisualTestContext::from_window(win.into(), cx);
+            draw(visual);
+            let host = bounds(visual, "book-dock:tab-host:0");
+            let first = visual
+                .debug_bounds("books-pair")
+                .unwrap_or_else(|| bounds(visual, "books-switch"));
+            let label = visual.update(|_, app| header::tab_name(width - 2., app));
+            if language.code() == "ru" || width >= 398. {
+                assert_eq!(label.as_ref(), t!("dock.tab.exchange_books").as_ref());
+            }
+            let label = label.to_uppercase();
+            let advance = visual.update(|window, _| {
+                let run = gpui::TextRun {
+                    len: label.len(),
+                    font: gpui::Font {
+                        weight: gpui::FontWeight::SEMIBOLD,
+                        ..gpui::font(design::mono())
+                    },
+                    ..Default::default()
+                };
+                f32::from(
+                    window
+                        .text_system()
+                        .shape_line(label.clone().into(), px(13.), &[run], None)
+                        .width,
+                )
+            });
+            // Eight pixels of inset at each end, a 20px trigger and two 4px gaps.
+            let visible = host.right().min(first.left() - px(28.)) - host.left();
+            assert!(
+                visible + px(1.) >= px(advance + 16.),
+                "{label} @ {width}: {advance} {host:?} {first:?}"
+            );
+            visual.update(|window, _| window.remove_window());
+        }
+    }
 }
 
 /// The active tab must not disappear behind the overflow trigger at the factory width.
@@ -1912,7 +2019,7 @@ fn live4_book_title_precedes_market_extras(cx: &mut TestAppContext) {
     }
 }
 
-/// A full switch and whole, equal-width venues must survive both dock minima and detaching.
+/// A single toolbar row must leave the entire body available to the book strip.
 fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detached: bool) {
     let win = cx.open_window(size(px(width), px(420.)), |_, cx| {
         use gpui::AppContext;
@@ -1928,39 +2035,28 @@ fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detach
     let visual = &mut VisualTestContext::from_window(win.into(), cx);
     draw(visual);
     let strip = bounds(visual, "books-strip");
-    let left = bounds(visual, "moon-segment-cell:0");
-    let right = bounds(visual, "moon-segment-cell:1");
+    let left = bounds(visual, "books-switch");
     let gear = bounds(visual, "book-gear");
-    let switch = bounds(visual, "books-switch");
-    assert_eq!(switch.size.height, px(20.));
-    if switch.top() >= gear.bottom() {
-        assert!(switch.left() >= px(6.) && switch.right() <= px(width - 6.));
-        assert!(strip.top() - switch.bottom() >= px(3.));
-    }
-    assert_eq!(left.top(), right.top());
     assert!(
-        left.left() >= px(0.) && left.right() <= right.left() && right.right() <= px(width),
-        "{width} {detached} {mode:?} {left:?} {right:?} {gear:?}"
+        left.left() >= px(0.) && left.right() <= gear.left() && gear.right() <= px(width),
+        "{width} {detached} {mode:?} {left:?} {gear:?}"
     );
-    assert!(
-        gear.right() <= px(width) && (gear.left() >= right.right() || gear.bottom() <= left.top()),
-        "{width} {detached} {mode:?} {left:?} {right:?} {gear:?}"
-    );
-    assert!(strip.top() >= right.bottom() && strip.top() >= gear.bottom());
+    assert_eq!(left.center().y, gear.center().y);
+    assert!(strip.top() >= gear.bottom() && strip.top() - gear.bottom() < px(10.));
     if !detached {
         // Two trailing Xs controls and their gaps must remain inside the host.
         assert!(gear.right() + px(48.) <= px(width), "{width} {gear:?}");
         assert_eq!(strip.size.width, px(width - 2.));
     }
     if detached {
-        assert!(gear.left() - right.right() <= px(10.));
+        assert!(gear.left() - left.right() <= px(10.));
         assert_eq!(
             bounds(visual, "books-row-2-644").top(),
             bounds(visual, "books-head-2").bottom()
         );
     }
     if let Some(pair) = visual.debug_bounds("books-pair") {
-        assert!(pair.left() >= px(0.) && pair.right() <= gear.left());
+        assert!(pair.left() >= px(0.) && pair.right() <= left.left());
         if let Some(order) = visual.debug_bounds("books-order-size") {
             assert!(pair.right() <= order.left() || pair.bottom() <= order.top());
             if pair.bottom() > order.top() {
@@ -2008,7 +2104,7 @@ fn run_layout() {
             let _guard = crate::test_locale::force(language.code());
             let order = t!("exchange_books.order", size = "250 USDT").to_string();
             let width = TWO_BOOKS;
-            for width in [112., 220., 420.] {
+            for width in [super::ExchangeBooksPanel::MIN_WIDTH, 420.] {
                 check_controls(&mut cx, mode, width, false);
             }
             check_controls(&mut cx, mode, 420., true);

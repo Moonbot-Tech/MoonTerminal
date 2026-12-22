@@ -549,6 +549,18 @@ function detailSwitch(core, label, key) {
     return line;
 }
 
+/** Reveal a cancellation warning above the switches, respecting the detail pane's sticky name. */
+function revealCancelWarning(node) {
+    if (!node.matches(".neg") || !window.matchMedia("(max-height: 360px)").matches) return;
+    var detail = node.closest('[data-ui-scale="large"] .side-nav .split-detail');
+    if (!detail) return;
+    var port = detail.getBoundingClientRect();
+    var start = detail.querySelector(".core-pin.stuck > div")?.getBoundingClientRect().bottom || port.top;
+    var row = node.getBoundingClientRect();
+    if (row.top < start) detail.scrollTop += Math.floor(row.top - start);
+    else if (row.bottom > port.bottom) detail.scrollTop += Math.ceil(row.bottom - port.bottom);
+}
+
 /** One-tap switches and reconnect retain their original semantics. Cancel still asks once. */
 function detailControls(core) {
     var controls = el("div", "card detail-controls");
@@ -558,7 +570,8 @@ function detailControls(core) {
     controls.appendChild(detailSwitch(core, tr("mini_autodetect"), "auto_detect"));
     var line = controls.appendChild(el("div", "detail-actions"));
     var cancel = button("cmd action-btn cmd-danger", tr("mini_cancel_all"), function () {
-        runCommand(tr("mini_cancel_all_confirm"), "/api/core/cancel_all", { core: core.id }, null, null, feedbackFor(core.id));
+        runCommand(tr("mini_cancel_all_confirm"), "/api/core/cancel_all", { core: core.id }, null, null,
+            { ...feedbackFor(core.id), reveal: revealCancelWarning });
     });
     line.appendChild(cancel);
     if (core.conn !== "ready") {

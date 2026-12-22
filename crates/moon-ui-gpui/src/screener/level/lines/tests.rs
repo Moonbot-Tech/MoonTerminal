@@ -3,13 +3,14 @@
 use moon_chart::auto_figures::events::EventSet;
 use moon_chart::auto_figures::scan::{MarketLine, ScanLine, ScanRow, Sought};
 use moon_chart::auto_figures::{Found, FoundShape, Side, Touch};
+use moon_chart::mini_chart::{PlotRect, Scale};
 use moon_core::config::auto_figures::{
     AutoEvent, AutoFigurePreset, AutoFigureRow, AutoFiguresCfg, BrokenPolicy, CaptionPart,
     CaptionShow, DetectorKind, DetectorParams, EventMarks, LevelRule, SwingParams, Take, TfId,
 };
 use moon_core::config::{ChartTheme, WindowLayout};
 
-use super::{NearLevel, any_swept, dress, main_line};
+use super::{NearLevel, any_swept, dress, line_at, main_line};
 use crate::test_locale;
 
 /// A level at `price` of row `row_ix`, on a market at 100, its row's ATR being `atr`.
@@ -167,7 +168,7 @@ fn the_nearest_line_stands_out() {
     let row = cfg.rows.iter().position(on_hover).expect("one is shipped");
     cfg.opacity = 0.4;
     let lines = [level(row, 105.0, Some(1.0)), level(row, 99.0, Some(1.0))];
-    let dressed = dress(&lines, &cfg, None, &ChartTheme::default(), 10.0, None);
+    let dressed = dress(&lines, &cfg, None, None, &ChartTheme::default(), 10.0, None);
     assert_eq!(
         dressed.near.and_then(|near| near.price(100.0, 10.0)),
         Some(99.0)
@@ -182,13 +183,65 @@ fn the_nearest_line_stands_out() {
     assert_eq!((main.figure.color[3], other.figure.color[3]), (255, 102));
 }
 
+/// The line pointed at says its name although its row waits for a hover, right after the main one, whose
+/// caption wins where the two would overlap; nothing else about it changes.
+#[test]
+fn the_line_pointed_at_is_captioned() {
+    let _locale = test_locale::force("en");
+    let mut cfg = shipped();
+    cfg.rows[0].caption.show = CaptionShow::OnHover;
+    let lines = [103.0, 99.0, 105.0].map(|price| level(0, price, Some(1.0)));
+    let drawn = |pointed| {
+        let theme = ChartTheme::default();
+        let dressed = dress(&lines, &cfg, None, pointed, &theme, 10.0, None);
+        let captions = dressed.figures.into_iter().map(|line| line.caption);
+        captions
+            .map(|text| text.map(|text| text.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let pointed = drawn(Some(2));
+    assert!(pointed[1].as_ref().expect("captioned").contains("105"));
+    assert!(pointed[2].is_none());
+    assert_eq!(drawn(None).iter().flatten().count(), 1);
+    assert_eq!(drawn(Some(1)), drawn(None));
+}
+
+/// The nearest line within reach of the pointer is the one under it; past the reach there is none, and a
+/// line whose row is gone is not there to be pointed at. Of two at one price it is the level the coin
+/// stands for, the heavy one, wherever it is in the list.
+#[test]
+fn a_line_is_found_under_the_pointer() {
+    let cfg = shipped();
+    let plot = PlotRect {
+        left: 0.0,
+        top: 0.0,
+        right: 100.0,
+        bottom: 100.0,
+    };
+    // One price step is one pixel, 150 at the top.
+    let scale = Scale::new(plot, (0.0, 100.0), (50.0, 150.0)).expect("a scale");
+    let lines = [
+        level(0, 100.0, None),
+        level(0, 103.0, None),
+        level(99, 60.0, None),
+    ];
+    let under = |y| line_at(&lines, &cfg, None, (50.0, y), &scale, 10.0);
+    assert_eq!(under(49.0), Some(0));
+    assert_eq!(under(48.0), Some(1));
+    assert_eq!(under(70.0), None);
+    assert_eq!(under(90.0), None);
+    let one_price = [level(1, 101.0, None), level(0, 101.0, None)];
+    let under = line_at(&one_price, &cfg, None, (50.0, 49.0), &scale, 10.0);
+    assert_eq!(under, Some(1));
+}
+
 /// A line of a row that is not in the set any more — the set was edited a moment ago — is left out
 /// rather than drawn in a neighbour's style.
 #[test]
 fn a_line_without_its_row_is_not_drawn() {
     let cfg = WindowLayout::default().picking_figures();
     let gone = [level(7, 99.0, Some(1.0))];
-    let dressed = dress(&gone, &cfg, None, &ChartTheme::default(), 10.0, None);
+    let dressed = dress(&gone, &cfg, None, None, &ChartTheme::default(), 10.0, None);
     assert!(dressed.figures.is_empty());
 }
 
@@ -205,7 +258,7 @@ fn a_coin_picked_by_an_event_stands_for_its_line() {
     lines[1].events.insert(AutoEvent::Breakout);
     lines[1].events.insert(AutoEvent::Approach);
     let caption = |cfg: &_, event| {
-        let dressed = dress(&lines, cfg, event, &ChartTheme::default(), 10.0, None);
+        let dressed = dress(&lines, cfg, event, None, &ChartTheme::default(), 10.0, None);
         let level = dressed.near.and_then(|near| near.price(100.0, 10.0));
         let text = dressed.figures[0].caption.clone().expect("captioned");
         (level, text.to_string())
@@ -229,6 +282,7 @@ fn a_coin_picked_by_an_event_stands_for_its_line() {
         &lines,
         &cfg,
         Some(Sought::Squeeze),
+        None,
         &ChartTheme::default(),
         10.0,
         None,
