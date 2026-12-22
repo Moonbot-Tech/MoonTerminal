@@ -1878,6 +1878,40 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     visual.update(|window, _| window.remove_window());
 }
 
+/// The active tab must not disappear behind the overflow trigger at the factory width.
+#[gpui::test]
+fn live4_book_title_precedes_market_extras(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    let _locale = crate::test_locale::force("ru");
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    for width in [398., 420.] {
+        let win = cx.open_window(size(px(width), px(420.)), |_, cx| {
+            Host(cx.new(|cx| {
+                let mut probe = Probe::with_controls(width - 2., false, UiThemeMode::Light, cx);
+                probe.books.pair = "SYMBOL-USDT".into();
+                probe.books.size = Some(2500.);
+                probe
+            }))
+        });
+        let visual = &mut VisualTestContext::from_window(win.into(), cx);
+        draw(visual);
+        let title = bounds(visual, "book-dock:tab-host:0");
+        let gear = bounds(visual, "book-gear");
+        let first = visual.debug_bounds("books-pair").unwrap_or(gear);
+        assert!(
+            title.right() + px(20.) <= first.left(),
+            "{width} {title:?} {first:?}"
+        );
+        visual.update(|window, _| window.remove_window());
+    }
+}
+
 /// A full switch and whole, equal-width venues must survive both dock minima and detaching.
 fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detached: bool) {
     let win = cx.open_window(size(px(width), px(420.)), |_, cx| {

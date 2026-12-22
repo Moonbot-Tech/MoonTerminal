@@ -133,14 +133,18 @@ impl Header {
         let known = !model.pair.is_empty();
         let pair_w = measure(&model.pair, -3., 600., true);
         let separator = measure("·", -4., 400., true) + 2. * GAP;
-        let tab = measure(&t!("dock.tab.exchange_books"), -4., 600., true) + 16.;
-        // The dock also provides overflow, detach and close. Its tab cluster can shrink.
+        // Match the uppercase MoonText and both tab insets. MoonUI clips the
+        // flexible tab cluster before shrinking any toolbar item.
+        let tab = measure(
+            &t!("dock.tab.exchange_books").to_uppercase(),
+            -3.,
+            600.,
+            true,
+        ) + design::ui_value(cx, 16.);
         let budget = if detached {
             width - 40.
         } else {
-            // Reserve the fixed overflow, gear, detach and close group before allowing
-            // the scrollable tab to contract. The wide group includes the zoom action.
-            width - if zoom_fits(width) { 144. } else { 116. } - tab.min(14.)
+            width - design::ui_value(cx, if zoom_fits(width) { 144. } else { 116. }) - tab
         };
         let fit = |room: f32| {
             [full.as_str(), short.as_str()]
@@ -154,7 +158,7 @@ impl Header {
             order = fit(budget - pair_w - separator);
         }
         let pair = known && pair_w <= budget;
-        let lower_order = if pair && below && order.is_none() {
+        let lower_order = if known && below && order.is_none() {
             fit(width - switch - 8. - 2. * INSET)
         } else {
             None
