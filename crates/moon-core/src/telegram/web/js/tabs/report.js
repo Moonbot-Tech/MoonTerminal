@@ -289,12 +289,19 @@ export function mountReportChrome() {
     paintPeriodPressed();
     onPageVisibility(expire);
     onTabChange(name => { if (name === "report") expire(false); });
-    // Keep at least one full target's height for the total or scroll it with the report.
+    // Choose the feedback column independently of its wrapping there, then fit the total.
+    const feedback = document.querySelector(".cstack");
     const rail = new ResizeObserver(() => {
+        if (!reportPeriod.offsetHeight) return;
         const room = nav.getBoundingClientRect().top - reportPeriod.getBoundingClientRect().bottom;
-        reportBody.classList.toggle("inline-total", landscape.matches && room < reportPeriod.querySelector("button").offsetHeight);
-        reportBody.style.setProperty("--period-h", reportPeriod.offsetHeight + "px");
+        const target = reportPeriod.querySelector("button").offsetHeight;
+        const short = landscape.matches && room < 2 * target;
+        reportBody.classList.toggle("short-rail", short);
+        document.body.style.setProperty("--period-h", reportPeriod.offsetHeight + "px");
+        const reserved = short || !document.getElementById("sheet").hidden ? 0 : feedback.offsetHeight;
+        reportBody.classList.toggle("inline-total", landscape.matches && room - reserved < target);
     });
+    rail.observe(feedback);
     rail.observe(reportPeriod);
     rail.observe(reportBody);
     rail.observe(nav);

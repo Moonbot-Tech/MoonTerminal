@@ -118,9 +118,9 @@ section[data-tab="trades"] .list-caption {
     top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--deals-h, var(--tap)));
     padding-inline: var(--sp-3);
 }
-/* With a pinned switch the rail may have less than one line left for feedback.
-   Reserve the bottom of the list for messages, keeping both rail controls reachable. */
-.side-nav:has(#deals-switch:not([hidden])):not(:has(#sheet:not([hidden]))) .cstack {
+/* A pinned switch or a short Report rail leaves too little room for feedback.
+   Reserve the bottom of the content column so the controls stay reachable. */
+.side-nav:has(#deals-switch:not([hidden]), section:not([hidden]) > #report-body.short-rail):not(:has(#sheet:not([hidden]))) .cstack {
     left: var(--rail);
     right: var(--inset-right);
     width: auto;
@@ -129,10 +129,10 @@ section[data-tab="trades"] .list-caption {
     background: var(--shell-bg);
     mask-image: none;
 }
-.side-nav:has(#deals-switch:not([hidden])):not(:has(#sheet:not([hidden]))) main {
+.side-nav:has(#deals-switch:not([hidden]), section:not([hidden]) > #report-body.short-rail):not(:has(#sheet:not([hidden]))) main {
     padding-bottom: calc(var(--inset-bottom) + var(--feedback-h, 0px));
 }
-.side-nav:has(#deals-switch:not([hidden])):not(:has(#sheet:not([hidden]))) .pane-summary {
+.side-nav:has(#deals-switch:not([hidden]), section:not([hidden]) > #report-body.short-rail):not(:has(#sheet:not([hidden]))) .pane-summary {
     bottom: var(--nav-h);
 }
 .side-nav .trade-detail {

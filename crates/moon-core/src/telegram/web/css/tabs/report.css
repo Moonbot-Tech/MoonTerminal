@@ -214,6 +214,10 @@ section[data-tab="report"], section[data-tab="trades"] {
     .side-nav #report-period { padding-block: var(--sp-0-5); }
     .side-nav #report-period .segments button { min-height: calc(var(--tap) / max(1, var(--ui-scale))); }
 }
+/* The period controls stay in the rail even when the total scrolls with the report. */
+.side-nav:has(section:not([hidden]) > #report-body) .cstack {
+    --summary-min: var(--period-h);
+}
 .side-nav #report-body .hero {
     top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--period-h, 100px));
     padding: var(--sp-1) var(--sp-2-5);
