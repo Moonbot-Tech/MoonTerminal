@@ -8,6 +8,7 @@ import { clear, el } from "../core/dom.js";
 import { clockAt, compactQty, finiteNumber, millisTail, qtyText, shortNumber } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { uiPx } from "../core/scale.js";
+import { pageVisible } from "../core/telegram.js";
 import { bookDepthAt } from "./book.js";
 import { CHART_AXIS_W, CHART_VOL_H, CHART_VOL_MIN_CANVAS_H, DEAL_ARROW_HALF_H, DEAL_CONNECTOR_ALPHA, DEAL_CONNECTOR_W, GRID_COLS, GRID_GAIN, GRID_SHARE } from "./constants.js";
 import { gridRows } from "./grid.js";
@@ -33,23 +34,22 @@ function chartText(color, plotH, count) {
 }
 
 /**
- * A new cursor price must survive a paint before a mouse press can send it.
+ * A cursor or held price must survive a paint before a gesture can send it.
  * Identical stream redraws keep the same tag, even on a feed faster than the display.
  */
-function confirmCursorTag(chart, cursor) {
-    var pick = cursor && cursor.pick;
-    if (!pick) {
-        chart.cursorTag = null;
+function confirmPriceTag(chart, pick) {
+    if (!pick || !pageVisible()) {
+        chart.priceTag = null;
         return;
     }
-    if (chart.cursorTag && chart.cursorTag.text === pick.text) return;
-    var tag = { text: pick.text, visible: false };
-    chart.cursorTag = tag;
+    if (chart.priceTag && chart.priceTag.text === pick.text && chart.priceTag.side === pick.side) return;
+    var tag = { text: pick.text, side: pick.side, visible: false };
+    chart.priceTag = tag;
     requestAnimationFrame(function () {
-        if (chart.cursorTag !== tag) return;
+        if (chart.priceTag !== tag) return;
         requestAnimationFrame(function () {
-            if (chart.cursorTag !== tag) return;
-            if (document.hidden || !chart.canvas.getClientRects().length) chart.cursorTag = null;
+            if (chart.priceTag !== tag) return;
+            if (!pageVisible() || !chart.canvas.getClientRects().length) chart.priceTag = null;
             else tag.visible = true;
         });
     });
@@ -61,7 +61,10 @@ export const drawMethods = {
     draw: function () {
         var cv = this.canvas;
         var g = cv.getContext ? cv.getContext("2d") : null;
-        if (!g || !cv.width || !cv.height) return;
+        if (!g || !cv.width || !cv.height) {
+            this.priceTag = null;
+            return;
+        }
         var ratio = this.ratio || 1;
         var W = cv.width / ratio;
         var H = cv.height / ratio;
@@ -623,9 +626,9 @@ export const drawMethods = {
             heldPick.label = this.opts.previewLabel ? this.opts.previewLabel(Number(heldPick.text || heldPick.price), heldPick.side, heldPick.text) : "";
         }
         this.host.setAttribute("data-preview-label", this.preview ? this.preview.label : "");
-        if (this.preview) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
+        if (this.preview && activeY != null) this.drawPreview(g, color, Y, W, plotW, plotH, axisW, font);
         this.host.setAttribute("data-cursor", "");
-        confirmCursorTag(this, cursor);
+        confirmPriceTag(this, activeY == null ? null : active);
         if (cursor) {
             this.drawCursor(g, color, W, plotW, plotH, axisW, nowPrice, vis, font, drawn.cursorTime);
             return;
@@ -784,9 +787,6 @@ export const drawMethods = {
         var tagH = font.tagH;
         var p = this.preview;
         var y = Y(p.price);
-        // Release may use only a price actually painted in this frame.
-        p.visible = y >= 0 && y <= plotH;
-        if (!p.visible) return;
         // In the colour of the line the order becomes: a placed entry of that side (a plain
         // limit, no buy condition), or the exit.
         var tone = color(p.side === "short" ? "--short-placed" : p.side === "take" ? "--take" : "--entry-placed");

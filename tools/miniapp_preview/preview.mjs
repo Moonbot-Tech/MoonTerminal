@@ -2474,6 +2474,76 @@ const ROWS_SCREENS = [
             if (errors.length) throw new Error(errors.join(", "));
         });
     }, viewports: CHART_VIEWPORTS },
+    { name: "phone-quote-guard", api: () => coinApi(coinFeed()), viewports: [...CHART_VIEWPORTS, { width: 844, height: 390 }, { width: 568, height: 320 }], run: async (p, t) => {
+        await openChartTab(p);
+        await choosePreset(p, "sizes", 1);
+        await settle(p);
+        await p.waitForFunction(async () => !(await import("/v/preview/js/chart/coin-view.js")).viewLive.inflight);
+        await p.evaluate(async warning => {
+            const { viewChart: c, viewLive } = await import("/v/preview/js/chart/coin-view.js");
+            // Only the two controlled book updates below should move the quote.
+            clearTimeout(viewLive.timer);
+            const errors = [];
+            const sent = [];
+            const cv = c.canvas;
+            const r = cv.getBoundingClientRect();
+            const x = r.right - 5, y = r.top + (r.height - c.volH - 12) / 2;
+            const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const pointer = (type, id, pointerType = "touch", button = 0, dx = 0) =>
+                cv.dispatchEvent(new PointerEvent("pointer" + type, { bubbles: true, pointerType,
+                    pointerId: id, button, clientX: x + dx, clientY: y }));
+            /** Replace a snapped decimal in the same canvas row. */
+            function quote(text) {
+                c.putY(99, 101, 0);
+                c.book = { bids: [], asks: [{ price: Number(text), text, qty: 1 }] };
+                c.draw();
+            }
+            /** Catch any write crossing the chart boundary, even if a later busy check would block it. */
+            function refused(kind) {
+                const toast = document.querySelector(".trade-toast");
+                if (sent.length) errors.push(kind + " sent " + sent.splice(0));
+                if (!warning || toast.hidden || toast.textContent !== warning) errors.push(kind + " missing refusal");
+                if (kind !== "direct") toast.textContent = "";
+            }
+            c.opts.onTradeTap = (_, side, text) => sent.push(side + " " + text);
+            c.opts.cursorMode = () => true;
+            c.opts.spotSingle = () => false;
+            quote("100.010");
+            pointer("move", 1, "mouse");
+            pointer("down", 1, "mouse", 2);
+            refused("unpainted right click");
+            await paint();
+            pointer("down", 1, "mouse");
+            if (sent.length) errors.push("one left after rejected right sent " + sent.splice(0));
+            pointer("down", 1, "mouse");
+            if (sent.splice(0).join() !== "long 100.010") errors.push("valid double click lost");
+            await new Promise(done => setTimeout(done, 350));
+            for (const kind of ["double tap", "two fingers", "armed", "direct"]) {
+                const preview = kind === "armed" || kind === "direct";
+                c.opts.cursorMode = () => !preview;
+                c.opts.armed = () => kind === "armed" ? "long" : null;
+                c.opts.bookTap = () => kind === "direct" ? "buy" : null;
+                c.opts.spotSingle = () => true;
+                quote("100.010");
+                await paint();
+                if (kind === "double tap") {
+                    pointer("down", 2);
+                    pointer("up", 2);
+                }
+                pointer("down", 3);
+                if (kind === "two fingers") pointer("down", 4);
+                await paint();
+                if (!cv.previewFrame.texts.some(t => t.label === "100.010")) errors.push(kind + " missing first tag");
+                quote("100.005");
+                if (preview) pointer("move", 3, "touch", 0, 1);
+                if (!cv.previewFrame.texts.some(t => t.label === "100.005")) errors.push(kind + " missing replacement");
+                pointer("up", 3);
+                if (kind === "two fingers") pointer("up", 4);
+                refused(kind);
+            }
+            if (errors.length) throw new Error(errors.join(", "));
+        }, t.mini_trade_price_moved);
+    } },
     { name: "phone-prices", api: () => coinApi(coinFeed()), run: async (p, t) => {
         await openChartTab(p);
         await choosePreset(p, "sizes", 1);
@@ -6234,7 +6304,7 @@ async function gestureInteractions(browser, html, texts) {
 /** Dispatch one pointer event of `kind` (touch by default) at the centre of `selector`, or at
  * (x, y) in page px. Synthetic pointers have no capture; the page tolerates that. */
 async function pointerAt(page, selector, type, id, x = null, y = null, kind = "touch") {
-    await page.evaluate(({ selector, type, id, x, y, kind }) => {
+    await page.evaluate(async ({ selector, type, id, x, y, kind }) => {
         const node = document.querySelector(selector);
         if (!node) throw new Error(`no ${selector}`);
         const box = node.getBoundingClientRect();
@@ -6243,6 +6313,10 @@ async function pointerAt(page, selector, type, id, x = null, y = null, kind = "t
         node.dispatchEvent(new PointerEvent(type, {
             pointerId: id, pointerType: kind, clientX: cx, clientY: cy, bubbles: true, cancelable: true, isPrimary: id === 1,
         }));
+        // A normal pick holds through a paint. The same-frame refusal tests dispatch directly.
+        if (type !== "pointerup" && node.matches("#coin-view canvas") &&
+            (node.closest(".chart-wrap").dataset.preview || node.closest(".chart-wrap").dataset.cursor))
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     }, { selector, type, id, x, y, kind });
 }
 
@@ -6389,7 +6463,10 @@ async function tradeInteractions(browser, html, texts) {
                 const b = document.querySelector(`[data-trade="${s}"]`).getBoundingClientRect();
                 return [b.left + b.width / 2, b.top + b.height / 2];
             }, side)));
-            await page.mouse.click(x, y);
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            await page.mouse.up();
         } else {
             await pointerAt(page, `[data-trade="${side}"]`, "pointerdown", 1);
             await pointerAt(page, "#coin-view canvas", "pointerdown", 2, x, y);
