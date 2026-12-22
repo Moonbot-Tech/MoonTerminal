@@ -1196,11 +1196,10 @@ fn exchange_books_reject_changed_axes_before_dispatch() {
         .split_once("fn press(")
         .expect("handler")
         .1;
-    let (guard, dispatch) = press
-        .split_once("live.current_target(")
-        .expect("live resolution");
+    let (guard, dispatch) = press.split_once("match intent {").expect("dispatch");
     assert!(!guard.contains("=> target.band"));
-    assert!(guard.contains("target.band != current_band"));
+    assert!(guard.contains("live.current_target("));
+    assert!(guard.contains("binding.axis_changed(current.as_ref(), current_band)"));
     assert!(guard.contains("exchange_books.price_moved"));
     assert!(dispatch.contains("warn_in_active_window") && dispatch.contains("stop_propagation"));
 }

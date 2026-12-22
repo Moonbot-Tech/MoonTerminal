@@ -17,7 +17,7 @@ use moon_core::config::presets::{
 
 pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_policies};
-pub(crate) use topology::{auto_fingerprint, fingerprint};
+pub(crate) use topology::{DockFit, auto_fingerprint, fingerprint};
 
 use super::Shell;
 use crate::presets::GLUES;
@@ -112,8 +112,15 @@ impl PresetCx<'_, '_> {
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
     fn capture_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
         let mut dump = self.shell.dock.read(self.app).dump(self.app);
-        if mode == PresetMode::Manual {
-            self.shell.manual_fit.restore(&mut dump);
+        if mode == PresetMode::Manual
+            && let Some(fit) = self
+                .shell
+                .backend
+                .read(self.app)
+                .manual_fits
+                .get(&self.group)
+        {
+            fit.restore(&mut dump);
         }
         serde_json::to_value(topology::snapshot(
             &dump,
@@ -227,18 +234,16 @@ impl PresetCx<'_, '_> {
 
     /// Publish the final Classic dump and selection together, ahead of queued dock events.
     fn publish(&mut self, mut state: PresetState) {
-        let dock = self.manual_applied.then(|| {
-            let mut state = self.shell.dock.read(self.app).dump(self.app);
-            self.shell.manual_fit.restore(&mut state);
-            state
-        });
+        let dock = self
+            .manual_applied
+            .then(|| self.shell.dock.read(self.app).dump(self.app));
         self.shell.backend.update(self.app, |b, app| {
             if let Some(dock) = dock {
-                let entry = state.group_mut(&self.shell.group);
-                entry.applied_manual = Some(fingerprint(&dock));
-                entry.skip_manual_capture = false;
                 b.store_classic_dock_state(self.shell.group.clone(), dock);
                 if let Some(stored) = b.dock_states.get_mut(&self.shell.group) {
+                    let entry = state.group_mut(&self.shell.group);
+                    entry.applied_manual = Some(fingerprint(&stored.dock));
+                    entry.skip_manual_capture = false;
                     let visible = topology::raw(&stored.dock, [1.; 2]).panel_names();
                     stored.hidden.retain(|name, _| !visible.contains(name));
                     for panel in &self.shell.preset_hidden {

@@ -1117,6 +1117,42 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     assert_eq!(dock, preferred);
 }
 
+/// Removing a leaf changes a column's identity but must not convert its fitted width into an edit.
+#[test]
+fn arbitrage_refit_survives_closing_a_panel_but_respects_a_drag() {
+    let sections = super::factory(PresetMode::Manual, &PresetId::builtin("arbitrage"));
+    let tree = serde_json::from_value(sections["manual_dock"].clone()).expect("dock");
+    let mut dock = topology::pixels(tree, [1280., 720.]);
+    let mut fit = topology::DockFit::default();
+    fit.fit(&mut dock, [520., 720.]);
+    let DockTopologyNode::Split { sizes, items, .. } = &mut dock.center else {
+        panic!("root")
+    };
+    items[0] = DockTopologyNode::Panel {
+        name: "Coins".into(),
+    };
+    let fitted = sizes[0].expect("column");
+    assert!(fitted < 340.);
+    for (basis, expected) in [(fitted, 340.), (fitted + 8., fitted + 8.)] {
+        let mut dump = DockAreaState {
+            center: PanelState::new("")
+                .child(PanelState::new("Coins"))
+                .info(PanelInfo::stack(vec![basis], true)),
+            ..Default::default()
+        };
+        fit.restore(&mut dump);
+        let PanelInfo::Stack { sizes, .. } = dump.center.info else {
+            panic!("column")
+        };
+        assert_eq!(sizes, [expected]);
+    }
+    fit.fit(&mut dock, [1280., 720.]);
+    let DockTopologyNode::Split { sizes, .. } = &dock.center else {
+        panic!("root")
+    };
+    assert_eq!(sizes[0], Some(340.));
+}
+
 /// Exercise every embedded definition with live views, including future optional panels.
 #[gpui::test]
 fn all_embedded_docks_install_at_reference_extent(cx: &mut gpui::TestAppContext) {

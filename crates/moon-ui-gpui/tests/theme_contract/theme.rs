@@ -627,7 +627,7 @@ fn header_ticker_deltas_take_their_tone_from_the_shared_delta_mapping() {
 #[test]
 fn header_core_pill_shares_the_toolbar_buttons_fit_rule() {
     let source = read_src("chrome/terminal_chrome.rs");
-    let signature = "fn core_selector(";
+    let signature = "fn header_core_pill(";
     assert_eq!(
         source.matches(signature).count(),
         1,
@@ -694,7 +694,7 @@ fn toolbar_unset_readouts_resolve_their_colour_through_readout_color() {
 #[test]
 fn core_pill_height_and_radius_use_design_units_not_final_pixels() {
     let source = read_src("chrome/terminal_chrome.rs");
-    let signature = "fn core_selector(";
+    let signature = "fn header_core_pill(";
     assert_eq!(
         source.matches(signature).count(),
         1,

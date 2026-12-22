@@ -871,6 +871,21 @@ fn panel_payload_persistence_cannot_overwrite_classic_from_auto() {
                     .unwrap()
     );
 
+    let restore = helper
+        .find("fit.restore(&mut state)")
+        .expect("undo temporary fit");
+    assert!(
+        restore
+            < helper
+                .find("fingerprint(&state)")
+                .expect("manual signature")
+    );
+    assert!(
+        restore
+            < helper
+                .find("self.dock_states.entry(group)")
+                .expect("persist dump")
+    );
     for path in ["panels/orders/persist.rs", "panels/alerts/mod.rs"] {
         let source = code_only(&read_src(path));
         assert!(source.contains("b.store_classic_dock_state(group, state);"));
@@ -1006,8 +1021,11 @@ fn auto_header_core_is_a_passive_overview_aware_indicator() {
         selector.contains("let auto = b.workspace_mode(group) == WorkspaceMode::AutoTrading")
             && selector.contains("b.valid_auto_workspace_core(group)")
             && selector.contains("t!(\"workspace.overview\").to_string()")
-            && selector.contains(".disabled(auto)")
-            && selector.contains(".caret(!auto)")
+            && selector.contains(
+                "header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx)"
+            )
+            && braced_body(&chrome, "fn header_core_pill(").contains(".disabled(auto)")
+            && braced_body(&chrome, "fn header_core_pill(").contains(".caret(!auto)")
             && selector.contains("if auto {\n        return pill.into_any_element();"),
         "Auto must render a passive scope pill from its own selected core or Overview"
     );
