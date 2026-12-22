@@ -57,7 +57,7 @@ export const levelsMethods = {
     // reach, or null.
     lineNear: function (y) {
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var v = this.view;
         if (!(plotH > 6) || !(v.hi > v.lo)) return null;
         var best = null;
@@ -93,7 +93,7 @@ export const levelsMethods = {
     // the plot and it is the kind levelRow pins.
     levelPinned: function (level) {
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var v = this.view;
         if (!(plotH > 6) || !(v.hi > v.lo)) return false;
         var raw = 6 + (v.hi - level.price) / (v.hi - v.lo) * (plotH - 6);

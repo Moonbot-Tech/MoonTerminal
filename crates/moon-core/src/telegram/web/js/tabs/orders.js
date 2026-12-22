@@ -94,7 +94,7 @@ function orderIsProblem() {
     return false;
 }
 
-/** Show status and figures here. Only the order sheet offers owner commands. */
+/** Keep both sides of the price comparison even when the host lacks a quote. */
 function orderRow(order, data) {
     var row = el("div", "row order-row");
     var main = el("div", "order-main");
@@ -112,19 +112,14 @@ function orderRow(order, data) {
     // Entry -> current price, then entry volume. Each figure is one unbreakable unit and the
     // line wraps between them, so no price is ever cut to an ellipsis.
     var flow = el("div", "sub order-flow");
-    if (order.entry_text || order.mark_text) {
-        var prices = el("span", "order-bit");
-        prices.appendChild(el("span", "k", tr("mini_orders_entry")));
-        prices.appendChild(el("span", "num", order.entry_text || "?"));
-        if (order.mark_text) {
-            prices.appendChild(el("span", "order-arrow", " → "));
-            prices.appendChild(el("span", "num order-mark", order.mark_text));
-        }
-        flow.appendChild(prices);
-    }
+    var prices = flow.appendChild(el("span", "order-bit"));
+    prices.appendChild(el("span", "k", tr("mini_orders_entry")));
+    prices.appendChild(el("span", "num", order.entry_text || "—"));
+    prices.appendChild(el("span", "order-arrow", " → "));
+    prices.appendChild(el("span", "num order-mark", order.mark_text || "—"));
     if (order.volume_text) {
         var volume = el("span", "order-bit");
-        if (flow.firstChild) volume.appendChild(document.createTextNode("· "));
+        volume.appendChild(document.createTextNode("· "));
         volume.appendChild(el("span", "k", tr("mini_orders_volume")));
         volume.appendChild(el("span", "num", order.volume_text));
         flow.appendChild(volume);
@@ -175,8 +170,18 @@ function whereLabel(order) {
     return [order.core_name, order.exchange].filter(Boolean).join(" · ");
 }
 
-/** A poll replaces only the list, retaining the selected detail and divider. */
+// A wrapped name must scroll away when pinning it would cover the first tap target.
+const headerSizes = new ResizeObserver(function () {
+    var list = sections.orders.querySelector(".split-list");
+    if (!list?.clientHeight) return;
+    for (var head of list.querySelectorAll(".group-head")) {
+        head.classList.toggle("scroll-head", list.clientHeight - head.offsetHeight < 44);
+    }
+});
+
+/** Rebind the height check after a poll replaces the list and its group headers. */
 function paintOrders() {
+    headerSizes.disconnect();
     var host = sections.orders;
     var y = window.pageYOffset || 0;
     if (!host.querySelector(".list-split")) clear(host);
@@ -222,6 +227,8 @@ function paintOrders() {
             orderGroupSummary
         );
     }
+    headerSizes.observe(list);
+    for (var head of list.querySelectorAll(".group-head")) headerSizes.observe(head);
     list.scrollTop = previous;
     restoreScroll(y);
 }

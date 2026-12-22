@@ -1,5 +1,5 @@
 // List command outcomes. Translate host facts and follow subsequent reads, never send a command.
-// Exports commandTarget, commandResult and orderNotice for the tabs that own the actions.
+// Exports compactCore, commandTarget, commandResult and orderNotice for the tabs that own the actions.
 
 import { commandUnresolved } from "../core/api.js";
 import { clockAt, sideLabel } from "../core/format.js";
@@ -9,16 +9,26 @@ import { payloads } from "../core/store.js";
 import { showCmdLine } from "../ui/cmd-line.js";
 import { sheetToken } from "../ui/sheet.js";
 
-/** Freeze identity before confirmation. The visible sheet can change while Telegram is asking. */
+/** Keep the same short name in the idle scope and the two-line receipt. */
+export function compactCore(name) {
+    var letters = Array.from(name);
+    return letters.length > 16 ? letters.slice(0, 12).join("") + "…" : name;
+}
+
+/** Freeze both identities before confirmation. Late receipts need the full core name. */
 export function commandTarget(path, body, order) {
     if (order) {
         var panic = body.on ? "mini_panic_sell" : "mini_panic_off";
+        var coreName = order.core_name || String(order.core);
+        var coin = order.coin || order.market;
+        var label = path === "/api/panic" ? coin : [coin, sideLabel(order.side)].filter(Boolean).join(" ");
         return {
             token: sheetToken,
             kind: path === "/api/panic" ? "market" : "order",
             identity: JSON.stringify([body.core, path === "/api/panic" ? body.market : body.uid]),
             action: tr(path === "/api/panic" ? panic : "mini_cmd_cancel_order"),
-            target: [path === "/api/panic" ? order.coin : [order.coin, sideLabel(order.side)].join(" "), order.core_name].filter(Boolean).join(" · ")
+            target: [label, coreName].filter(Boolean).join(" · "),
+            shortTarget: [label, compactCore(coreName)].filter(Boolean).join(" · ")
         };
     }
     var core = payloads.cores?.cores?.find(c => c.id === body.core);
@@ -141,13 +151,15 @@ function strategyRead(body) {
             folder.strategies?.some(strategy => strategy.id === body.id)));
 }
 
-/** Render a reply once and return whether the caller can apply its existing success callback. */
+/** Keep inline order receipts compact without abbreviating a late reply in the shell. */
 export function commandResult(path, body, res, context) {
     var core = path.startsWith("/api/core") || path === "/api/strategy/toggle";
     var toggle = path === "/api/strategy/toggle";
     var cancelAll = path === "/api/core/cancel_all";
     if (context.kind === "market" || context.kind === "order") {
-        context = { ...context, receipt: context.action + " · " + context.target };
+        var target = context.shortTarget || context.target;
+        var named = path === "/api/panic" && res.ok && res.data?.ok && typeof res.data.armed === "boolean";
+        context = { ...context, receipt: named ? target : context.action + " · " + target };
     }
     // A switch timeout still awaits observation. Reconnect has its own terminal timeout text.
     var switchCore = path === "/api/core/switch" || path === "/api/cores/switch";

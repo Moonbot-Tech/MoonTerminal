@@ -181,7 +181,7 @@ export const viewMethods = {
     // the time axis below it). The same mapping `draw` uses for Y.
     priceAt: function (y) {
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var v = this.view;
         if (!(plotH > 6) || !(v.hi > v.lo) || y < 0 || y > plotH) return null;
         return v.hi - (y - 6) / (plotH - 6) * (v.hi - v.lo);
@@ -190,7 +190,7 @@ export const viewMethods = {
     // Price per CSS pixel of the price plot at the current window, or null while it has no size.
     pricePerPx: function () {
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var v = this.view;
         if (!(plotH > 6) || !(v.hi > v.lo)) return null;
         return (v.hi - v.lo) / (plotH - 6);
@@ -252,7 +252,7 @@ export const viewMethods = {
         if (Math.abs(off) <= room) return this.yMid;
         var target = price - (off > 0 ? room : -room);
         var h = this.canvas.getBoundingClientRect().height;
-        var plotH = h - this.volBand(h) - 18;
+        var plotH = this.plotHeight(h);
         var perPrice = (plotH - 6) / range;
         if (!(perPrice > 0) || Math.abs(target - this.yMid) * perPrice > LIVE_CENTER_SNAP_PX) this.yMid = target;
         return this.yMid;

@@ -140,8 +140,16 @@ section[data-tab="orders"] .order-row {
 }
 :is(section[data-tab="orders"], .sheet:has(.order-toolbar)) .pos { color: var(--pill-on); }
 :is(.order-row, .sheet:has(.order-toolbar)) .order-side.neg { color: var(--shell-danger); }
+.order-row.selected-row .order-side { background-color: color-mix(in srgb, currentColor 7%, var(--shell-panel)); }
 section[data-tab="orders"] .group-head .group-meta { display: flex; max-width: 53%; flex-wrap: wrap; justify-content: flex-end; text-align: right; gap: var(--sp-1); }
 section[data-tab="orders"] .group-head .num { white-space: normal; max-width: 100%; }
+section[data-tab="orders"] .split .group-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--sp-1);
+}
+section[data-tab="orders"] .split .group-head .group-meta { grid-column: 1 / -1; max-width: 100%; padding-left: 0; }
+.side-nav section[data-tab="orders"] .group-head.scroll-head { position: static; }
 .side-nav .pane-summary.order-summary {
     padding: var(--sp-1) var(--sp-3);
     font-size: var(--fs-small);
@@ -180,7 +188,21 @@ section[data-tab="orders"] .group-head .num { white-space: normal; max-width: 10
 #sheet:has(.order-toolbar) .order-actions .cmd:disabled { opacity: 1; }
 /* The sheet presents the denial until dismissed. A second copy would sit half under it. */
 body:has(#sheet .order-toolbar[hidden]) section[data-tab="orders"] .error { visibility: hidden; }
-#sheet:has(.order-toolbar) .chart-retry { min-height: var(--tap); min-width: var(--tap); }
+#sheet:has(.order-toolbar) .chart-retry {
+    min-height: var(--tap);
+    min-width: var(--tap);
+    background: var(--shell-button);
+    border-color: var(--shell-button);
+    color: var(--shell-inverse);
+}
+#sheet:has(.order-toolbar) .fill-mark {
+    display: inline-block;
+    width: var(--sp-2-5);
+    height: var(--sp-2-5);
+    margin-right: var(--sp-1);
+    clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+#sheet:has(.order-toolbar) .fill-mark.down { transform: rotate(180deg); }
 section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-selected); }
 .side-nav #sheet:has(.order-toolbar) .sheet-scroll:not(.show-details) .chart-hero:has(.live-tag:not(.stale)) { display: none; }
 .side-nav #sheet:has(.order-toolbar) .sheet-scroll:not(.show-details) .chart-provenance:not(.failed) { display: none; }
@@ -230,6 +252,7 @@ section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-
     border-radius: 0;
     box-shadow: none;
     font-size: var(--fs-small);
+    line-height: 1.2;
 }
 #sheet:has(.order-toolbar) .order-actions { padding: var(--sp-0-5) var(--sp-3) 0; align-items: stretch; }
 #sheet:has(.order-toolbar) .order-actions .cmd {
@@ -283,6 +306,17 @@ section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-
     .side-nav #sheet:has(.order-toolbar) .sheet-head .order-top { display: contents; }
     .side-nav #sheet:has(.order-toolbar) .sheet-head .order-side { justify-self: start; }
     .side-nav #sheet:has(.order-toolbar) .chart-hero:has(.live-tag.stale) { padding-block: 0; }
+    .side-nav #sheet:has(.order-toolbar) .chart-area { margin-bottom: 0; }
+    .side-nav #sheet:has(.order-toolbar) .chart-state {
+        padding: var(--sp-1);
+        gap: var(--sp-1);
+        line-height: 1.2;
+        font-size: var(--fs-small);
+    }
+    .side-nav #sheet:has(.order-toolbar) .chart-state-title { font-size: var(--fs-caption); }
+    .side-nav #sheet:has(.order-toolbar) .chart-provenance.failed { line-height: 1.15; padding-block: 0; }
+    .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-tf { padding-block: 0; }
+    .side-nav #sheet:has(.order-toolbar) .sheet-scroll:has(.failed) .chart-chip { min-height: 44px; }
 }
 .side-nav #sheet:has(.order-toolbar) .chart-state { height: auto; margin: 0; }
 .side-nav #sheet:has(.order-toolbar) .chart-chip { font-size: var(--fs-mini); padding-inline: var(--sp-1); }
