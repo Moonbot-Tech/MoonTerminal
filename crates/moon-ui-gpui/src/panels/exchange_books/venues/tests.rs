@@ -62,7 +62,7 @@ fn unavailable_ticks_and_missing_positions_survive_coin_changes() {
 /// occupies its old slot when computing the insertion index.
 #[test]
 fn arrow_midpoint_and_self_drop_preserve_ticks_until_reset() {
-    let live = [1, 2, 3].map(|code| row(code, Availability::Available));
+    let live = [3, 2, 8].map(|code| row(code, Availability::Available));
     let [a, b, c] = live.clone().map(|r| r.key);
     let mut list = Chooser::project(&live, None);
     let p = &mut list.prefs;
@@ -87,4 +87,36 @@ fn arrow_midpoint_and_self_drop_preserve_ticks_until_reset() {
     edit(p, Edit::Reset, &live);
     assert_eq!(p.order, [a, b, c]);
     assert!(p.off.is_empty());
+}
+
+/// A reset on a partial fleet ranks a missing Gate between Binance and OKX even on reconnect.
+#[test]
+fn reset_restores_missing_directory_positions() {
+    let live = [3, 8, 14].map(|code| row(code, Availability::Available));
+    let mut prefs = Chooser::project(&live, None).prefs;
+    prefs.order.reverse();
+    let partial = [live[0].clone(), live[2].clone()];
+    edit(&mut prefs, Edit::Reset, &partial);
+    let restored = Chooser::project(&live, Some(&prefs));
+    assert_eq!(restored.rows, live);
+}
+
+/// A DEX hash and unknown ordinal alone cannot recover which row the operator ticked.
+#[test]
+fn absent_dex_and_unknown_venues_keep_their_own_captions() {
+    let live = [(13, "EX-A", ""), (13, "EX-B", ""), (240, "", "EX-C")].map(|(code, dex, name)| {
+        let venue = CoreVenue::identify(code, dex, Some(name));
+        VenueRow {
+            key: venue_key(&venue),
+            venue,
+            ..row(code, Availability::Available)
+        }
+    });
+    let list = Chooser::project(&live, None);
+    let missing = Chooser::project(&[], Some(&list.prefs));
+    assert_eq!(missing.rows.len(), 3);
+    for (gone, original) in missing.rows.iter().zip(&live) {
+        assert_eq!(gone.venue, original.venue);
+        assert_eq!(gone.availability, Availability::Gone);
+    }
 }

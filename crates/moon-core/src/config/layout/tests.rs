@@ -25,10 +25,17 @@ fn exchange_books_keep_global_order_and_explicit_empty_selection() {
     layout.book_venues = Some(BookVenues {
         order: vec![b.clone(), a.clone()],
         off: vec![a.clone(), b.clone()],
+        captions: vec![BookVenueCaption {
+            key: b.clone(),
+            dex: "EX-XX".into(),
+            reported: String::new(),
+        }],
     });
     let text = toml::to_string(&layout).expect("save");
     let restored: WindowLayout = toml::from_str(&text).expect("restart");
     let mut prefs = restored.book_venues.expect("explicit choice");
+    assert_eq!(prefs.captions[0].key, b);
+    assert_eq!(prefs.captions[0].dex, "EX-XX");
     assert!(prefs.order.iter().all(|key| prefs.off.contains(key)));
     assert!(prefs.discover([c.clone(), a.clone()]));
     assert!(!prefs.discover([b.clone(), c.clone()]));
