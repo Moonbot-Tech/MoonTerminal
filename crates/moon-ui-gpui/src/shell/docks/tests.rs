@@ -12,8 +12,8 @@ use super::{
 };
 
 /// A detached book must repin at its preferred width even after the host widens.
-#[test]
-fn exchange_books_detach_captures_the_preferred_split_basis() {
+#[gpui::test]
+fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestAppContext) {
     use moon_ui::{
         DockAreaState, DockTopologyByName, DockTopologyNode as Node, PanelInfo, PanelState,
     };
@@ -52,6 +52,28 @@ fn exchange_books_detach_captures_the_preferred_split_basis() {
         panic!("split slot")
     };
     assert_eq!(size, 398.);
+    let split = super::DockSplitSlot {
+        siblings: vec!["ChartTabs".into()],
+        slot_panels: vec!["ChartTabs".into()],
+        placement: 1,
+        index: 1,
+        size,
+        sibling_size: 0.,
+    };
+    cx.update(moon_ui::init);
+    let handle = cx.add_window(|window, cx| DockArea::new("repin", None, window, cx));
+    let dock = handle.root(cx).expect("live test dock");
+    cx.update_window(handle.into(), |_, window, cx| {
+        dock.update(cx, |area, cx| {
+            area.set_center(DockItem::Panel(panel("ChartTabs")), window, cx)
+        });
+        insert_beside_charts(&dock, Some(&split), panel("ExchangeBooks"), window, cx);
+        let Node::Split { sizes, .. } = dock.read(cx).topology_by_name(cx).center else {
+            panic!("repinned split")
+        };
+        assert_eq!(sizes, [None, Some(398.)]);
+    })
+    .expect("repin");
 }
 
 /// Home tabs must still re-home on close, and an unknown name must never create a panel.
@@ -103,6 +125,10 @@ fn on_demand_close_precedes_rehome_and_repin_uses_the_chart_split() {
         .expect("repin must handle on-demand panels separately")
         .0;
     assert!(repin.contains("insert_beside_charts("));
+    assert!(
+        repin.contains("split.as_ref()"),
+        "repin must supply the remembered sizes"
+    );
 }
 
 /// A pending open must neither survive Auto entry nor duplicate a detached window.
@@ -186,12 +212,12 @@ fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppCont
         dock.update(cx, |area, cx| {
             assert!(area.remove_panel_by_name("Books", window, cx));
         });
-        insert_beside_charts(&dock, panel("Books"), window, cx);
+        insert_beside_charts(&dock, None, panel("Books"), window, cx);
         assert_eq!(tree_outline(&dock.read(cx).dump(cx).center), expected);
 
         let tabs = DockItem::tabs(vec![panel("Log"), panel("ChartTabs")], &weak, window, cx);
         dock.update(cx, |area, cx| area.set_center(tabs, window, cx));
-        insert_beside_charts(&dock, panel("Books"), window, cx);
+        insert_beside_charts(&dock, None, panel("Books"), window, cx);
         assert_eq!(
             tree_outline(&dock.read(cx).dump(cx).center),
             "Split(H)[Tabs@1[Log,ChartTabs], Panel(Books)]"
@@ -199,7 +225,7 @@ fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppCont
 
         let tabs = DockItem::tabs(vec![panel("Orders"), panel("Log")], &weak, window, cx);
         dock.update(cx, |area, cx| area.set_center(tabs, window, cx));
-        insert_beside_charts(&dock, panel("Books"), window, cx);
+        insert_beside_charts(&dock, None, panel("Books"), window, cx);
         assert_eq!(
             tree_outline(&dock.read(cx).dump(cx).center),
             "Tabs@2[Orders,Log,Books]"

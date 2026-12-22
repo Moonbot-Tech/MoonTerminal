@@ -56,6 +56,7 @@ fn open_action(mode: WorkspaceMode, docked: bool, detached: bool) -> OpenAction 
 /// Empty split anchors force MoonUI to wrap the slot even inside a horizontal row.
 fn insert_beside_charts(
     dock: &Entity<DockArea>,
+    split: Option<&DockSplitSlot>,
     panel: Rc<dyn PanelView>,
     window: &mut Window,
     cx: &mut App,
@@ -68,8 +69,16 @@ fn insert_beside_charts(
             &[CHART_SIBLING],
             1,
             DockSplitPlacement::Right,
-            None,
-            None,
+            split
+                .filter(|s| s.placement <= 1 && s.size > 0.)
+                .map(|s| s.size),
+            split
+                .filter(|s| {
+                    s.placement <= 1
+                        && s.sibling_size > 0.
+                        && s.slot_panels.iter().any(|name| name == CHART_SIBLING)
+                })
+                .map(|s| s.sibling_size),
             window,
             cx,
         ) {
@@ -190,7 +199,7 @@ pub(super) fn open_dock_panel(
         }),
         OpenAction::Insert => {
             let panel = build(window, cx);
-            insert_beside_charts(dock, panel, window, cx);
+            insert_beside_charts(dock, None, panel, window, cx);
         }
     }
 }
@@ -802,11 +811,14 @@ fn restore_panel_to_home_tabs(
         dock_log(&format!("[dock] restore {key}: build_panel returned none"));
         return false;
     };
+    let split = prefer_split
+        .then(|| backend.read(app).layout.dock_split_slot.get(&key).cloned())
+        .flatten();
     if on_demand_panel(panel_name).is_some() {
         dock.update(app, |area, cx| {
             area.remove_panel_by_name(panel_name, window, cx);
         });
-        insert_beside_charts(dock, panel, window, app);
+        insert_beside_charts(dock, split.as_ref(), panel, window, app);
         return true;
     }
     // Restoration priority:
@@ -817,9 +829,6 @@ fn restore_panel_to_home_tabs(
     // Closing a docked panel passes `prefer_split = false` and therefore resets it to the tab strip.
     // Insert helpers clamp indices or locate siblings. A failed split insertion falls through with
     // the same panel; cloned handles go into attempts while the original remains for fallback.
-    let split = prefer_split
-        .then(|| backend.read(app).layout.dock_split_slot.get(&key).cloned())
-        .flatten();
     let tab_ix = backend.read(app).layout.dock_tab_index.get(&key).copied();
     // Left neighbor at detach time: empty means leftmost, while `None` means it was not recorded.
     let tab_left = backend.read(app).layout.dock_tab_left.get(&key).cloned();
