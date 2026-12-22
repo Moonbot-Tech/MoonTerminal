@@ -45,6 +45,10 @@ pub enum PresetNode {
 /// options may occur both on the layout and on individual nodes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PresetTopology {
+    /// Auto's shared cores rail sits outside the dock. An absent preference
+    /// uses the same width as a fresh workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_width: Option<f32>,
     /// One ExchangeBooks per dock, including when it lives in a named tab strip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exchange_books: Option<crate::config::BookKind>,
@@ -75,6 +79,12 @@ pub fn px_from_frac(frac: f32, extent: f32, min_px: f32) -> f32 {
 }
 
 impl PresetTopology {
+    /// The rail stores logical pixels, independent of temporary window fitting.
+    pub fn auto_rail_width(&self) -> f32 {
+        self.rail_width
+            .unwrap_or(crate::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT)
+    }
+
     /// Visit occupied side docks in the same order used to enumerate names.
     fn sides(&self) -> impl Iterator<Item = &(PresetNode, f32)> {
         [&self.left, &self.right, &self.bottom]

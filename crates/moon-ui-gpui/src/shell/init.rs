@@ -242,6 +242,8 @@ impl Shell {
         // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();
         cx.observe(&auto_layout_revision, |this, _, cx| {
+            // The shared rail and edits made by another group have no local drag event.
+            this.picker.invalidate();
             this.defer_workspace_window_sync(cx);
             cx.notify();
         })

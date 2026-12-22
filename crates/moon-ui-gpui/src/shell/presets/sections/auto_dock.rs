@@ -25,6 +25,13 @@ fn selected_tab(node: &PresetNode) -> Option<&str> {
 /// The existing backend publisher fans changes out to every open Auto dock.
 pub(crate) struct AutoDock;
 
+/// Read the shared preference rather than a window's temporarily fitted rail.
+pub(in crate::shell) fn capture_rail(value: &mut Value, preferred: f32) {
+    if preferred != moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT {
+        value["rail_width"] = serde_json::json!(preferred);
+    }
+}
+
 impl SectionGlue for AutoDock {
     /// Match the Auto layout codec.
     fn key(&self) -> &'static str {
@@ -33,7 +40,12 @@ impl SectionGlue for AutoDock {
 
     /// Include the live tab choices that the shared name-only authority omits.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        cx.capture_live_dock(PresetMode::Auto)
+        let mut value = cx.capture_live_dock(PresetMode::Auto)?;
+        capture_rail(
+            &mut value,
+            cx.shell.backend.read(cx.app).auto_workspace_rail_width(),
+        );
+        Some(value)
     }
 
     /// Install through the user-driven authority and reconcile the initiating window.
@@ -57,6 +69,7 @@ impl SectionGlue for AutoDock {
                         b.set_auto_workspace_tab(&group, name);
                     }
                 }
+                b.set_auto_workspace_rail_width(tree.auto_rail_width(), app);
                 b.set_auto_dock_topology(dock, app);
                 app.emit(AutoApplied(tree));
             });
