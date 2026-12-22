@@ -1577,18 +1577,28 @@ const openChartTab = async (p, ready = true) => {
  * before the chart opens. Each socket answers the page's first message with `ready` and then
  * pushes one print every 100 ms from the page's cursor on, like a busy market. `host.mode`
  * "refuse" closes every new socket with 1013 (busy) instead; `host.drop()` closes the open ones
- * as a tunnel reconnect would.
+ * as a tunnel reconnect would. Closing the page also stops all synthetic ticks.
  */
 async function liveHost(page) {
     const host = { sockets: [], hellos: [], mode: "live" };
     let price = COIN_PRICE;
-    host.drop = () => host.sockets.filter((s) => s.open).forEach((s) => { s.open = false; clearInterval(s.timer); s.ws.close({ code: 1001, reason: "away" }); });
+    /** A context can tear down a page without delivering the socket's close callback. */
+    const stop = socket => {
+        socket.open = false;
+        clearInterval(socket.timer);
+    };
+    page.on("close", () => host.sockets.forEach(stop));
+    host.drop = () => host.sockets.filter(s => s.open).forEach(s => {
+        stop(s);
+        s.ws.close({ code: 1001, reason: "away" });
+    });
     host.open = () => host.sockets.filter((s) => s.open).length;
     await page.routeWebSocket(/\/api\/live$/, (ws) => {
         const socket = { ws, open: true, timer: null, sent: [] };
         host.sockets.push(socket);
-        ws.onClose(() => { socket.open = false; clearInterval(socket.timer); });
+        ws.onClose(() => stop(socket));
         ws.onMessage((message) => {
+            if (!socket.open) return;
             let hello = {};
             try { hello = JSON.parse(String(message)); } catch { hello = {}; }
             host.hellos.push(hello);
@@ -1599,6 +1609,7 @@ async function liveHost(page) {
                 return;
             }
             ws.send(JSON.stringify({ t: "ready", now_ms: Date.now() }));
+            if (socket.timer) return;
             socket.timer = setInterval(() => {
                 if (!socket.open) return;
                 const now = Date.now();
