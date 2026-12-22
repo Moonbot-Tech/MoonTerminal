@@ -140,7 +140,10 @@ fn group_keeps_shared_settings_and_marks_mixed_values() {
     let three = build_params(store.core(1).unwrap(), 1, "CORE_A", &[10, 12, 11], true).unwrap();
     assert_eq!(three.sections[0].fields[0].value, None);
     assert_eq!(three.sections[0].fields[0].values, ["1.5", "1.5", "2"]);
-    assert_eq!(three.sections[1].fields[0].values, ["D_Flag", "Yes", "D_Flag"]);
+    assert_eq!(
+        three.sections[1].fields[0].values,
+        ["D_Flag", "Yes", "D_Flag"]
+    );
 }
 
 /// Even two rows of the same kind cannot share the name control or clear both names.
