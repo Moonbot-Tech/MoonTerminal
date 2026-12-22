@@ -5383,9 +5383,34 @@ const SCREENS = [
     }, run: async p => {
         await openStrategyEditor(p);
         await screenContrast(p, [".strategy-editor-search::placeholder", ".strategy-editor-footer .sub"]);
-        if (await p.locator(".strategy-field-value :is(input,textarea,select)").count() ||
+        if (await p.locator(".strategy-field-value :is(input:enabled,textarea,select)").count() ||
+            !await p.locator(".strategy-field-check:disabled:checked").count() ||
             !await p.locator(".strategy-field-value").filter({ hasText: "25" }).count())
             throw new Error("Viewer needs plain readable values");
+    } },
+    { name: "strategy-viewer-denied", api: {
+        "/api/strategy/params": raw => {
+            const body = strategyParamsReply(raw);
+            body.can_edit = false;
+            const fields = body.sections.flatMap(s => s.fields);
+            fields.find(f => f.name === "AutoBuy").value = "";
+            fields.find(f => f.name === "StrategyName").value = "UNIT_".repeat(18);
+            fields.find(f => f.name === "CoinsWhiteList").value = "";
+            return { body };
+        },
+    }, run: async p => {
+        await openStrategyEditor(p);
+        const row = name => p.locator(".strategy-field").filter({ hasText: name });
+        const long = await row("StrategyName").locator(".strategy-field-value").boundingBox();
+        const short = await row("OrderSize").locator(".strategy-field-value").boundingBox();
+        const empty = await row("CoinsWhiteList").locator(".strategy-field-value").innerText();
+        const off = await row("AutoBuy").locator("input:disabled:not(:checked)").count();
+        await p.route("**/api/strategies", route => route.fulfill({ status: 403, json: {} }));
+        await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).refreshCurrent(), ASSET_BASE);
+        await p.waitForSelector(".strategy-editor-msg.neg");
+        const controls = await p.locator(".strategy-field-value :is(input:enabled,textarea,select)").count();
+        if (long.width <= short.width || empty !== "—" || off !== 1 || controls)
+            throw new Error("Viewer state " + JSON.stringify({ long, short, empty, off, controls }));
     } },
     // Cores carries the account total. Figures stay masked until the eye toggle.
     { name: "cores-total-masked", run: async (p) => { await nav(p, "cores"); await openFirstGroup(p, "cores"); } },
@@ -5499,6 +5524,31 @@ const SCREENS = [
                 y === detail.scrollTop && left === menu?.scrollTop;
         });
         if (!kept) throw new Error("Cloud reply lost chart focus or scroll");
+    } },
+    { name: "notify-cloud-adopt", before: p => p.addInitScript(() => {
+        window.Telegram.WebApp.CloudStorage = {
+            getItem(key, done) { if (key === "mt_detects_add_to_chart") window.finishDetects = done; },
+            setItem() {},
+            getItems(_, done) { window.finishCloud = done; },
+        };
+    }), run: async (p, t) => {
+        await nav(p, "settings");
+        await p.click('[data-settings-category="chart"]');
+        const compact = p.locator('[data-settings="chart-detects:true"]');
+        await compact.focus();
+        const focused = await compact.evaluate(b => {
+            window.finishCloud(null, { mt_chart_layers: JSON.stringify({ v: 2, compact: true, mark: false }) });
+            window.finishDetects(null, "1");
+            return b === document.activeElement;
+        });
+        if (!focused || await compact.getAttribute("aria-pressed") !== "true" ||
+            await p.getAttribute('[data-settings="chart-mark"]', "aria-checked") !== "false" ||
+            !await p.getByText(t.mini_settings_chart_compact_note, { exact: true }).count())
+            throw new Error("Adopted chart choices or note lost");
+        if (!await p.isVisible(".settings-menu")) await p.evaluate(() => window.previewBack());
+        const summary = id => p.innerText('[data-settings-category="' + id + '"] .settings-category-summary');
+        if (await summary("chart") !== t.mini_settings_chart_detects_compact_short ||
+            await summary("detects") !== t.mini_settings_detects_shown) throw new Error("Cloud summaries not adopted");
     } },
     { name: "notify-rule", api: () => {
         const data = fixture("notify");
