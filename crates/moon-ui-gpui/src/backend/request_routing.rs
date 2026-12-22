@@ -7,6 +7,7 @@ use super::{ChartHistoryScope, CompareWith};
 use crate::Backend;
 use gpui::App;
 use moon_core::config::WorkspaceMode;
+use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
@@ -82,6 +83,7 @@ impl Backend {
         self.queue_open_on_main(
             target,
             ChartHistoryScope::Default,
+            None,
             group.map(str::to_string),
             activate,
         );
@@ -108,7 +110,7 @@ impl Backend {
         if !self.workspace_action_allows_core(group, target.0) {
             return false;
         }
-        self.queue_open_on_main(target, history, group.map(str::to_string), activate);
+        self.queue_open_on_main(target, history, None, group.map(str::to_string), activate);
         true
     }
 
@@ -167,12 +169,14 @@ impl Backend {
     /// Args:
     ///     target: Clicked core and its canonical market.
     ///     exchanges: The exchanges to gather the coin from beside the clicked one.
+    ///     tf: The clicked chart's timeframe, for a coin that ends up alone on Main.
     pub(crate) fn open_on_exchanges(
         &mut self,
         target: (CoreId, String),
         exchanges: HashSet<ExchangeId>,
+        tf: Option<TfId>,
     ) {
-        self.open_compare_request = Some(OpenCompareRequest::on_exchanges(target, exchanges));
+        self.open_compare_request = Some(OpenCompareRequest::on_exchanges(target, exchanges, tf));
         self.open_compare_request_rev = self.open_compare_request_rev.wrapping_add(1);
     }
 

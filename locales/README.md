@@ -25,7 +25,7 @@ key space — splitting into files is purely organisational, by UI area:
 | `crowd.<lang>.yml`           | crowd stats on empty Main and its toggle                      |
 | `lite.<lang>.yml`            | Control visibility and previews in the window preset picker |
 | `presets.<lang>.yml`         | the window preset picker: built-in names, save, import, notices |
-| `tour.<lang>.yml`            | the newcomer tour: its step popups and the Tour button in the eye popup |
+| `tour.<lang>.yml`            | the newcomer tour: its step popups and the Tour button in the eye popup; the Screener window's tour |
 | `strategies.<lang>.yml`      | the Strategies window (tree, filter, parameters, context menu)|
 | `screener.<lang>.yml`        | the Screener window: the coin table and the Levels tab        |
 | `orders.<lang>.yml`          | the right-hand order panel + the orders table in the bottom dock |
@@ -133,6 +133,7 @@ Industry standard / tech metrics we leave as they are in every language:
     RTT · MTU (network abbreviations in core-start telemetry)
     POC · VAH · VAL (volume-profile abbreviations on auto-figure lines and in their editor)
     ATH · ATL (the all-time high and low on auto-figure lines)
+    Max/Min (the high and the low of a period, in the name of an auto-figure row)
     UTC (the time standard the auto-figure calendar periods are cut in)
     the status-bar metrics line (ticks / book / fps / present / CPU / RAM)
     technical Report columns: ID · TaskID · ExOrderID · Strat · BaseCur · Sell set

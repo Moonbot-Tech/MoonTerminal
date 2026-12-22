@@ -94,12 +94,25 @@ screener.level.figures: "Figuras automáticas: as linhas pelas quais as moedas s
 screener.level.change_tip: "Variação do preço em 24 horas"
 screener.level.distance_tip: "Até o nível mais próximo: em porcentagem do preço e em ATR, a amplitude média de uma barra"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
-screener.level.alert_tip: "Colocar um alerta no nível, %{price}"
-screener.level.alert_set: "Já há um alerta em %{price}. Arraste a linha para movê-la, remova com um clique direito nela"
+screener.level.alert_tip: "Colocar um alerta: clique aqui e depois no preço desejado no gráfico de qualquer moeda"
+screener.level.alert_armed: "Clique no preço desejado no gráfico de qualquer moeda. Para cancelar, Esc ou o sino de novo"
 screener.level.alert_place: "Alerta em %{price}"
+screener.level.alert_level: "Alerta no nível, %{price}"
 screener.level.alert_remove: "Excluir o alerta em %{price}"
 screener.level.arrival_flash: "%{tab}: piscar a moldura da moeda nova"
 screener.level.arrival_flash_tip: "Quando a busca coloca outra moeda na grade, o gráfico dela pisca por um momento, como um recém-aberto"
+# The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
+# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+screener.preview.switch: "Prévia"
+screener.preview.switch_tip: "O gráfico da moeda escolhida na tabela"
+screener.preview.narrow: "Não há espaço para o gráfico ao lado da tabela: alargue a janela"
+screener.preview.back: "Moeda anterior da tabela"
+screener.preview.next: "Próxima moeda da tabela"
+screener.preview.count: "Um gráfico ou quatro timeframes de uma vez"
+screener.preview.choose: "Aqui fica o gráfico da moeda escolhida na tabela"
+screener.news.title: "Notícias"
+screener.news.switch_tip: "As notícias da moeda escolhida na tabela, abaixo dela"
+screener.news.none: "Sem notícias desta moeda"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Configurações do Screener"

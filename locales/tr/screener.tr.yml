@@ -94,12 +94,25 @@ screener.level.figures: "Otomatik şekiller: coinlerin seçildiği çizgiler"
 screener.level.change_tip: "24 saatlik fiyat değişimi"
 screener.level.distance_tip: "En yakın seviyeye: fiyatın yüzdesi ve ATR, yani ortalama bar aralığı olarak"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
-screener.level.alert_tip: "Seviyeye uyarı koy, %{price}"
-screener.level.alert_set: "%{price} üzerinde zaten uyarı var. Taşımak için çizgiyi sürükle, kaldırmak için sağ tıkla"
+screener.level.alert_tip: "Uyarı koy: buraya bas, sonra herhangi bir coinin grafiğinde istediğin fiyata tıkla"
+screener.level.alert_armed: "Herhangi bir coinin grafiğinde istediğin fiyata tıkla. İptal için Esc veya yeniden zil"
 screener.level.alert_place: "%{price} için uyarı"
+screener.level.alert_level: "Seviyede uyarı, %{price}"
 screener.level.alert_remove: "%{price} uyarısını sil"
 screener.level.arrival_flash: "%{tab}: yeni coinin çerçevesi yanıp sönsün"
 screener.level.arrival_flash_tip: "Arama ızgaraya başka bir coin koyduğunda grafiği, yeni açılmış bir grafik gibi kısa süre yanıp söner"
+# The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
+# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+screener.preview.switch: "Önizleme"
+screener.preview.switch_tip: "Tabloda seçilen coinin grafiği"
+screener.preview.narrow: "Tablonun yanında grafiğe yer yok: pencereyi genişletin"
+screener.preview.back: "Tablodaki önceki coin"
+screener.preview.next: "Tablodaki sonraki coin"
+screener.preview.count: "Tek grafik ya da aynı anda dört zaman dilimi"
+screener.preview.choose: "Tabloda seçilen coinin grafiği burada gösterilir"
+screener.news.title: "Haberler"
+screener.news.switch_tip: "Tabloda seçilen coinin haberleri, tablonun altında"
+screener.news.none: "Bu coin için haber yok"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Tarayıcı ayarları"

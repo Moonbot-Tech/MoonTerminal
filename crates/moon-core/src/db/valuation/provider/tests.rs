@@ -346,3 +346,54 @@ fn body_timeout_keeps_transport_classification() {
         Err(FetchFailure::Transient(_))
     ));
 }
+
+/// A host any other part of the terminal was told to leave alone is not asked for a rate either, and
+/// the resolver hears of an outage: it may take the rate from another provider and must not record
+/// the minute as having none.
+#[test]
+fn a_host_closed_for_the_terminal_is_not_asked_for_rates() {
+    let gate: &'static ReplayGate = Box::leak(Box::default());
+    let source = HttpSpotRateSource::with_gate(gate);
+    for (provider, route) in [
+        ("binance_spot", KlineRoute::BinanceSpot),
+        ("bybit_spot", KlineRoute::Bybit),
+        ("hyperliquid_spot", KlineRoute::Hyperliquid),
+    ] {
+        gate.honour_retry_after(route.host(), Instant::now(), 600);
+        let minute = 1_700_000_040;
+        assert_eq!(
+            source.candles(provider, "BTCUSDT", minute, minute),
+            Err(FetchFailure::Unavailable(format!(
+                "{} is on hold",
+                route.host()
+            )))
+        );
+    }
+}
+
+/// A search for the next traded minute may span weeks; booked as one page it would let the rates
+/// spend the budget the charts of the same address count on. Weights from the venue's documentation:
+/// 20, and one more per 60 candles, of which it keeps 5000.
+#[test]
+fn a_long_hyperliquid_search_books_what_it_can_cost() {
+    let minute = 1_700_000_040;
+    for (minutes, weight) in [(1, 21), (1_440, 44), (100_000, 104)] {
+        let end = minute + (minutes - 1) * 60;
+        assert_eq!(hyperliquid_candles_weight(minute, end), weight, "{minutes}");
+    }
+}
+
+/// Bybit reports its limits and outages inside an HTTP 200. Read as bad data they would neither
+/// stop the other callers of the host nor let another provider answer.
+#[test]
+fn bybit_limits_inside_an_answer_are_outages() {
+    for code in [10000, 10006, 10016, 10018] {
+        let value = serde_json::json!({"retCode": code, "retMsg": "busy"});
+        assert_eq!(
+            parse_bybit(&value, 1_700_000_040, 1_700_000_040),
+            Err(FetchFailure::Unavailable(format!(
+                "bybit retCode {code}: busy"
+            )))
+        );
+    }
+}

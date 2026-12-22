@@ -737,6 +737,29 @@ fn page_floors_keep_gate_futures_off_the_binance_pace() {
     }
 }
 
+/// OKX lets an address send 20 candle requests in 2 seconds; at the gate's own floor two workers
+/// send exactly 20, and one more from anywhere else is refused.
+#[test]
+fn okx_candle_pages_stay_under_the_documented_count() {
+    for route in [KlineRoute::OkxSpot, KlineRoute::OkxSwap] {
+        let in_two_seconds = 2_000 / route.page_interval().as_millis() + 1;
+        assert!(in_two_seconds <= 15, "{route:?}: {in_two_seconds}");
+    }
+}
+
+/// A daily page of 200 bars was refused by Bitget futures every time, so its daily history never
+/// came at all.
+#[test]
+fn a_bitget_futures_page_spans_at_most_90_days() {
+    let days = |kind: u32| KlineRoute::BitgetFutures.page_bars(kind) * kind as usize / 1_440;
+    assert_eq!(days(1_440), 90);
+    for kind in [1, 5, 30, 60, 240] {
+        assert!(days(kind) <= 90, "{kind}");
+        assert_eq!(KlineRoute::BitgetFutures.page_bars(kind), 200, "{kind}");
+    }
+    assert_eq!(KlineRoute::BitgetSpot.page_bars(1_440), 200);
+}
+
 /// Dropping the base charge or rounding down the last group of 20 candles would admit
 /// more full 500-row snapshots than the shared spot and perpetual budget allows.
 #[test]
@@ -774,4 +797,26 @@ fn binance_weights_do_not_apply_to_request_count_limits() {
     ] {
         assert_eq!(route.request_weight(), 0, "{route:?}");
     }
+}
+
+/// A page asks for the candles its span can hold and pays for those.
+///
+/// Breakage: one candle too few cuts the newest off the answer; the full page's `limit` pays 10 for
+/// a day that costs 2.
+#[test]
+fn a_short_page_asks_for_what_it_needs() {
+    use crate::fetch::kline_walk::span_rows;
+    let (route, bar) = (KlineRoute::BinanceUsdM, 300_000);
+    let rows = |bars: i64| span_rows(route, 5, bar * 7, bar * 7 + bars * bar - 1);
+    assert_eq!(rows(1), 1);
+    assert_eq!(rows(288), 288);
+    assert_eq!(rows(1_500), 1_500);
+    // The span may end on the opening of its last bar.
+    assert_eq!(span_rows(route, 5, bar, 3 * bar), 3);
+    let asked = |route: KlineRoute, rows| (route.limit_for(rows), route.weight_of(rows));
+    assert_eq!(asked(route, 288), (288, 2));
+    assert_eq!(asked(KlineRoute::BinanceCoinM, 288), (288, 2));
+    assert_eq!(asked(route, 9_000), (1_500, 10));
+    assert_eq!(asked(KlineRoute::BinanceSpot, 288), (1_000, 2));
+    assert_eq!(asked(KlineRoute::Hyperliquid, 288), (500, 25));
 }

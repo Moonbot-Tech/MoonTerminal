@@ -503,6 +503,7 @@ pub(super) fn serve(
     let walk = walk_klines(
         agent,
         gate,
+        request.intent.priority(),
         route,
         1,
         &request.market,

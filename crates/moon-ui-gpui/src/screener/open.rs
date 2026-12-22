@@ -2,7 +2,8 @@
 //! the window opens a coin through.
 //!
 //! The clicked chart is always opened. The setting names the exchanges to show the same coin on
-//! beside it; with none, the coin opens on Main as it did before the setting existed. The choice
+//! beside it; with none, the coin opens on Main as it did before the setting existed, on the
+//! timeframe of the chart that was clicked — a row of the table has none and leaves Main's. The choice
 //! travels inside the request to the chart tabs (`backend::CompareWith::Exchanges`), so a
 //! comparison asked for elsewhere — a detect, a coin menu — never sees it.
 
@@ -10,6 +11,7 @@ use std::collections::HashSet;
 
 use gpui::{App, Entity};
 use moon_core::config::WindowLayout;
+use moon_core::config::auto_figures::TfId;
 use moon_core::config::trade_sounds::exchange_key;
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
@@ -104,8 +106,14 @@ impl OpenMode {
 /// Args:
 ///     backend: The setting, the connected exchanges and the chart request live here.
 ///     target: Clicked core and its canonical market.
+///     tf: The clicked chart's timeframe, `None` for a click that was not on a chart.
 ///     cx: Application context.
-pub(super) fn open_coin(backend: &Entity<Backend>, target: (CoreId, String), cx: &mut App) {
+pub(super) fn open_coin(
+    backend: &Entity<Backend>,
+    target: (CoreId, String),
+    tf: Option<TfId>,
+    cx: &mut App,
+) {
     backend.update(cx, |b, bcx| {
         let venues = b.session.core_venues();
         let exchanges = OpenMode::saved(&b.layout).exchanges_beside(
@@ -114,9 +122,9 @@ pub(super) fn open_coin(backend: &Entity<Backend>, target: (CoreId, String), cx:
             b.layout.screener_open_exchanges.as_deref().unwrap_or(&[]),
         );
         if exchanges.is_empty() {
-            b.open_on_main(target, false);
+            b.open_on_main_at(target, tf);
         } else {
-            b.open_on_exchanges(target, exchanges);
+            b.open_on_exchanges(target, exchanges, tf);
         }
         bcx.notify();
     });

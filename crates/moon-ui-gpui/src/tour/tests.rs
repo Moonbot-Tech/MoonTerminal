@@ -1,6 +1,7 @@
 use moon_core::config::tour::TourCfg;
 
-use super::{Dir, STEPS, skip, starts_after_wizard};
+use super::steps::STEPS;
+use super::{Dir, Tour, skip, starts_after_wizard};
 use crate::connect_wizard::WizardOrigin;
 
 /// The startup wizard of a profile that never had a core starts the tour on close, until «Don't
@@ -8,7 +9,10 @@ use crate::connect_wizard::WizardOrigin;
 /// does the wizard an established trader opens from Settings, a move or a login.
 #[test]
 fn only_a_newcomers_startup_wizard_starts_the_tour() {
-    let off = TourCfg { disabled: true };
+    let off = TourCfg {
+        disabled: true,
+        ..TourCfg::default()
+    };
     let newcomer = WizardOrigin::at_startup(true);
     assert!(starts_after_wizard(newcomer, None));
     assert!(!starts_after_wizard(newcomer, Some(&off)));
@@ -48,7 +52,10 @@ fn every_step_key_is_in_every_language() {
             .lines()
             .filter_map(|line| line.split_once(':').map(|(key, _)| key.trim()))
             .collect();
-        for step in STEPS {
+        for step in [Tour::Newcomer, Tour::Screener]
+            .iter()
+            .flat_map(|t| t.steps())
+        {
             for key in [step.title, step.text] {
                 assert!(keys.contains(&key), "{lang}: missing {key}");
             }
@@ -69,15 +76,16 @@ fn preset_skips_hidden_controls_in_both_directions() {
         ..Default::default()
     };
     assert_eq!(
-        super::visible_step(mode, Dir::Back, Some(&cfg)),
+        super::visible_step(&STEPS, mode, Dir::Back, Some(&cfg)),
         Some((0, Dir::Back))
     );
     assert!(
-        super::visible_step(mode, Dir::Forward, Some(&cfg)).is_some_and(|(next, _)| next > mode)
+        super::visible_step(&STEPS, mode, Dir::Forward, Some(&cfg))
+            .is_some_and(|(next, _)| next > mode)
     );
     cfg.set_shown(LiteControl::WorkspaceMode.key(), false, true);
     assert_eq!(
-        super::visible_step(mode, Dir::Forward, Some(&cfg)),
+        super::visible_step(&STEPS, mode, Dir::Forward, Some(&cfg)),
         Some((mode, Dir::Forward))
     );
 }
@@ -100,13 +108,13 @@ fn p3_fix_progress_uses_visible_steps() {
         LiteControl::Screener.lite_default(),
         true,
     );
-    let (n, total) = super::progress(STEPS.len() - 2, Some(&cfg));
+    let (n, total) = super::progress(&STEPS, STEPS.len() - 2, Some(&cfg));
     assert_eq!(n, total);
     assert!(total < STEPS.len());
-    let first = super::visible_step(1, Dir::Forward, Some(&cfg))
+    let first = super::visible_step(&STEPS, 1, Dir::Forward, Some(&cfg))
         .expect("second visible")
         .0;
-    assert_eq!(super::progress(first, Some(&cfg)).0, 2);
+    assert_eq!(super::progress(&STEPS, first, Some(&cfg)).0, 2);
     let view = include_str!("view.rs");
     assert!(!view.contains("step + 1 == STEPS.len()"));
     assert!(!view.contains("m = STEPS.len()"));

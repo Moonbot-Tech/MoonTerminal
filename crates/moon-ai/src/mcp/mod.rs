@@ -270,8 +270,9 @@ struct Shared {
     /// Site requests in flight at once: each holds a blocking worker for up to two timeouts.
     site_slots: Arc<Semaphore>,
     /// `market_candles` calls in flight at once: each holds a blocking worker while it waits for
-    /// the exchange. Two, like the report readers: the venue pages go through one fill worker
-    /// anyway, so more callers would only wait longer, not fetch faster.
+    /// the exchange. Two, like the report readers: the venue pages go through the
+    /// exchange's own few fill workers anyway, so more callers would only wait longer, not fetch
+    /// faster.
     candle_slots: Arc<Semaphore>,
 }
 

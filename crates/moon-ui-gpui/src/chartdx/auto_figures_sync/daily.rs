@@ -24,7 +24,7 @@ use moon_chart::auto_figures::scan::LAG_CAP_MS;
 use moon_core::automation::candles::venue_of_key;
 use moon_core::market::ChartCandle;
 use moon_core::market::kline_cache::KlineCache;
-use moon_core::market::kline_fill::{FillWindow, holes_in};
+use moon_core::market::kline_fill::{FillWindow, Priority, holes_in};
 use moon_core::market::mini_bars::{is_answered, request_missing};
 use moon_core::market::trade_replay::venue_caps::{KlineRoute, kline_route};
 
@@ -89,7 +89,7 @@ pub(crate) fn ask_missing(
     now_ms: i64,
 ) -> usize {
     let windows: Vec<FillWindow> = missing_window(days, from_ms, now_ms).into_iter().collect();
-    request_missing(cache, exchange, market, &windows).queued
+    request_missing(cache, exchange, market, &windows, Priority::Now).queued
 }
 
 /// The open of the market's first bar on its venue, Unix ms, when the venue is known to hold nothing

@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use crate::session::CoreId;
 
+use super::day_move::{DAY_BARS, DayMove, DayScan};
 use super::source::{MarketDataSource, max_order_notional, session_base_rate, session_to_usdt};
 
 /// One market on one core: the provider's market data with that core's account fields.
@@ -77,6 +78,9 @@ pub struct ScreenerRow {
     pub coin_delta_1h: Option<f64>,
     /// Signed 24-hour deviation from the retained average (Coin24hDelta). `None` as above.
     pub coin_delta_24h: Option<f64>,
+    /// Where the last 24 hours took the price and by what way; `None` when the retained candles do
+    /// not reach a day back, as on a market listed today.
+    pub day_move: Option<DayMove>,
     /// Whether [`Self::d_5m`] is a measurement: retained history covers the 5-minute window
     /// ([`RangeEvidence::measures`]). False means the field is the neutral zero fallback, which a
     /// table shows as a dash rather than a real 0.
@@ -555,7 +559,7 @@ impl MarketDataSource {
                 rows.push(row);
                 continue;
             };
-            let delta_state = handle.with(|m| {
+            let (delta_state, last_price) = handle.with(|m| {
                 row.vol_24h = m.volume;
                 row.ask = m.price.ask;
                 row.max_order = max_order_notional(
@@ -572,7 +576,7 @@ impl MarketDataSource {
                         .then(|| (m.price.mark_price / m.price.p_last - 1.0) * 100.0);
                 row.price_step = m.price.chart_price_step;
                 row.max_leverage = m.max_leverage;
-                m.delta_state
+                (m.delta_state, m.price.p_last)
             });
             let derived = data.market_history_derived_snapshot_now(name);
             let readers = data.market_history_readers(name);
@@ -616,13 +620,21 @@ impl MarketDataSource {
                 }
             }
             if let Some(candles) = readers.and_then(|r| r.candles_5m) {
-                candles.with_last(12, |view| {
+                let mut day = DayScan::new(now_ms);
+                candles.with_last(DAY_BARS, |view| {
                     view.for_each(|c| {
-                        if c.time().unix_millis() >= hour_cutoff_ms {
+                        let closed_ms = c.time().unix_millis();
+                        if closed_ms >= hour_cutoff_ms {
                             row.high_1h = row.high_1h.max(f64::from(c.high()));
                         }
+                        day.bar(closed_ms, f64::from(c.low()), f64::from(c.high()));
                     })
                 });
+                // The five minutes still running are not in the ring yet.
+                if let Some(c) = derived.and_then(|d| d.current_candle) {
+                    day.bar(now_ms, f64::from(c.low()), f64::from(c.high()));
+                }
+                row.day_move = day.finish(last_price);
             }
             rows.push(row);
         }

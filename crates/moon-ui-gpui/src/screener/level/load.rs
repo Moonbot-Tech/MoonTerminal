@@ -8,7 +8,7 @@ use std::sync::Arc;
 use moon_chart::auto_figures::scan::{MarketLine, ScanResult};
 use moon_core::config::auto_figures::LEVEL_TAB_LOOKBACK;
 use moon_core::market::kline_cache::{KIND_5M_MS, KlineCache};
-use moon_core::market::kline_fill::{self, FillWindow};
+use moon_core::market::kline_fill::{self, FillWindow, Priority};
 use moon_core::market::mini_bars::{
     MiniBars, Need, is_answered, pause_after, price_at, price_of, request_missing,
 };
@@ -37,6 +37,8 @@ pub(super) struct Job {
     pub(super) rows: Arc<TfRows>,
     /// Ask for the history the bars lack: until the service has answered for all of it.
     pub(super) ask: bool,
+    /// How soon that history is asked for.
+    pub(super) priority: Priority,
     /// The bars the cell shows of the same market and timeframe, empty before its first read.
     pub(super) held: Arc<[ChartCandle]>,
     pub(super) now_ms: i64,
@@ -120,7 +122,7 @@ pub(super) fn load(job: &Job) -> Option<Loaded> {
                 .into_iter()
                 .map(|lack| lack.window),
         );
-        let topup = request_missing(&cache, &exchange, &job.market, &windows);
+        let topup = request_missing(&cache, &exchange, &job.market, &windows, job.priority);
         crate::diag::bump_by(&crate::diag::LEVEL_TOPUP, topup.queued as u64);
         topup.settled
     };
@@ -182,7 +184,7 @@ struct Sent {
 
 /// Brings the history the ranked coins lack, one request at a time.
 ///
-/// The service has one worker and one queue for every chart of the terminal, and neither a chart nor
+/// A host has one queue for every chart of the terminal, and neither a chart nor
 /// a cell may wait behind a list of coins nobody looks at. So a request goes out only when the one
 /// before it is done or waits for another attempt, and only after the pause its host's budget asks for
 /// ([`pause_after`]): whatever a chart asks meanwhile has one request of these before it, and never
@@ -284,7 +286,15 @@ impl Service for KlineCache {
     }
 
     fn ask(&self, lack: &Lack) -> bool {
-        let queued = request_missing(self, &lack.exchange, &lack.market, &[lack.window]).queued;
+        let window = [lack.window];
+        let topup = request_missing(
+            self,
+            &lack.exchange,
+            &lack.market,
+            &window,
+            Priority::Background,
+        );
+        let queued = topup.queued;
         crate::diag::bump_by(&crate::diag::LEVEL_POOL_TOPUP, queued as u64);
         queued > 0
     }

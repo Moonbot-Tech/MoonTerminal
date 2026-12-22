@@ -965,8 +965,8 @@ pub struct WindowLayout {
     /// [`Self::screener_remember_selection`] is on, and removed when that is switched off.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_selection: Option<ScreenerSelection>,
-    /// Screener: the tab its window was last left on, as the tab's own stable key (`coin`,
-    /// `level`), never its position in the strip.
+    /// Screener: the tab the trader last picked, as the tab's own stable key (`coin`, `level`),
+    /// never its position in the strip. The window's tour, which shows the coin tab, leaves it alone.
     ///
     /// The value is an OPAQUE code owned by the window in `moon-ui-gpui`, like
     /// [`Self::core_status_mode`]'s: no entry, or a key this build does not have, opens the coin
@@ -990,6 +990,10 @@ pub struct WindowLayout {
     /// by are in [`Self::auto_figures`]. Read leniently, like its neighbours.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_levels: Option<Box<ScreenerLevels>>,
+    /// Screener: what stands beside the coin table; `None` is as shipped. Read leniently, like its
+    /// neighbours.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub screener_coins: Option<Box<ScreenerCoins>>,
     /// Panel-tab index in its "home" tab strip at DETACH time, so returning it to the dock restores
     /// THE SAME position rather than the canonical priority position. Key: `group:panel`
     /// (for example, `default:Orders`). No entry → return by priority.
@@ -1039,8 +1043,9 @@ pub struct WindowLayout {
     /// Presets may allow shortcuts to controls hidden in this group.
     #[serde(default, deserialize_with = "de_lenient_map")]
     pub lite_silence_by_group: HashMap<String, bool>,
-    /// The newcomer tour's «Don't show again» (`tour::TourCfg`). `None` is a profile that never
-    /// ticked it, and the tour keeps starting by itself there. Read leniently, like `lite`.
+    /// What is remembered of the tours (`tour::TourCfg`): the newcomer's «Don't show again» and
+    /// whether the Screener's was shown. `None` is a profile with neither, where both still start by
+    /// themselves. Read leniently, like `lite`.
     #[serde(default, deserialize_with = "de_lenient")]
     pub tour: Option<crate::config::tour::TourCfg>,
     /// Immediate Settings preferences for actual trade edges, keyed by platform and DEX.

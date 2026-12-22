@@ -36,7 +36,7 @@ const EXCHANGES_MAX_H: f32 = 200.0;
 
 impl ScreenerWindow {
     /// Put the popup up or take it down.
-    fn show_settings(&mut self, show: bool, cx: &mut Context<Self>) {
+    pub(super) fn show_settings(&mut self, show: bool, cx: &mut Context<Self>) {
         if self.settings_open != show {
             self.settings_open = show;
             if show {

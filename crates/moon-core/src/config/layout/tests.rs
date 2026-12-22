@@ -1809,6 +1809,47 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
     assert_eq!(decoded.screener_levels, None);
 }
 
+/// `layout.rs:WindowLayout::screener_coins` survives a restart whole and loses only the field a hand
+/// edit broke.
+///
+/// Breakage this pins: dropping `de_lenient` from the table or from one of its fields, after which a
+/// broken coin costs the trader the split he set, or every window position.
+#[test]
+fn screener_coins_round_trip_and_lose_only_a_broken_field() {
+    let saved = WindowLayout {
+        screener_coins: Some(Box::new(ScreenerCoins {
+            preview: Some(false),
+            preview_width: Some(512.5),
+            four: Some(true),
+            timeframe: Some("5".into()),
+            news: Some(false),
+            news_height: Some(140.0),
+            coin: Some(ScreenerCoin {
+                exchange: "13:77".into(),
+                market: "USDT-ACE".into(),
+            }),
+        })),
+        ..WindowLayout::default()
+    };
+    let encoded = toml::to_string(&saved).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load");
+    assert_eq!(decoded.screener_coins, saved.screener_coins);
+
+    let broken = encoded
+        .replace("four = true", "four = \"yes\"")
+        .replace("market = \"USDT-ACE\"", "market = 7");
+    let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
+    let mut expected = saved.screener_coins.clone().expect("saved above");
+    expected.four = None;
+    expected.coin = None;
+    assert_eq!(decoded.screener_coins, Some(expected));
+
+    let doc = "screener_tab = \"level\"\nscreener_coins = 7\n";
+    let decoded: WindowLayout = toml::from_str(doc).expect("nor is a table that is not one");
+    assert_eq!(decoded.screener_tab.as_deref(), Some("level"));
+    assert_eq!(decoded.screener_coins, None);
+}
+
 /// The header clock's compatibility offset must survive as the seed city migration reads.
 ///
 /// Breakage this pins: deleting `layout.rs:header_clock_offset_min` as dead code once

@@ -94,12 +94,25 @@ screener.level.figures: "Автофигуры: линии, по которым �
 screener.level.change_tip: "Изменение цены за 24 часа"
 screener.level.distance_tip: "До ближайшего уровня: в процентах цены и в ATR, средних размахах бара"
 # An alert set from a cell of the grid, and the frame that blinks when a coin comes into it.
-screener.level.alert_tip: "Поставить алерт на уровень, %{price}"
-screener.level.alert_set: "На %{price} уже стоит алерт. Перетащите линию, чтобы передвинуть, снять — правым кликом по ней"
+screener.level.alert_tip: "Поставить алерт: нажмите, потом кликните по нужной цене на графике любой монеты"
+screener.level.alert_armed: "Кликните по нужной цене на графике любой монеты. Отменить — Esc или ещё раз колокольчик"
 screener.level.alert_place: "Алерт на %{price}"
+screener.level.alert_level: "Алерт на уровень, %{price}"
 screener.level.alert_remove: "Удалить алерт на %{price}"
 screener.level.arrival_flash: "%{tab}: мигать рамкой у новой монеты"
 screener.level.arrival_flash_tip: "Когда подбор ставит в сетку другую монету, её график недолго мигает, как только что открытый"
+# The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
+# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+screener.preview.switch: "Превью"
+screener.preview.switch_tip: "График монеты, выбранной в таблице"
+screener.preview.narrow: "Рядом с таблицей нет места для графика: сделайте окно шире"
+screener.preview.back: "Предыдущая монета таблицы"
+screener.preview.next: "Следующая монета таблицы"
+screener.preview.count: "Один график или четыре таймфрейма сразу"
+screener.preview.choose: "Здесь будет график монеты, выбранной в таблице"
+screener.news.title: "Новости"
+screener.news.switch_tip: "Новости монеты, выбранной в таблице, под таблицей"
+screener.news.none: "По монете нет новостей"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Настройки скринера"

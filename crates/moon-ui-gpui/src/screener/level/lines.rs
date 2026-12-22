@@ -7,6 +7,7 @@ use moon_chart::auto_figures::events::EventSet;
 use moon_chart::auto_figures::first_wick::{self, PriceSpan};
 use moon_chart::auto_figures::scan::{MarketLine, ScanRow, Sought};
 use moon_chart::figures::FigureBand;
+use moon_chart::mini_chart::Scale;
 use moon_core::config::ChartTheme;
 use moon_core::config::auto_figures::{
     AutoFigureRow, AutoFiguresCfg, CaptionPart, CaptionShow, DetectorParams,
@@ -16,6 +17,8 @@ use rust_i18n::t;
 use crate::chartdx::auto_figures_sync::caption::{CaptionValues, caption_text, event_key};
 use crate::chartdx::auto_figures_sync::{RowTitle, resolve_rgb};
 use crate::mini_chart::FigureLine;
+use crate::panels::chart::FIGURE_HIT_PX;
+use crate::panels::chart::line_card::CardLine;
 
 /// How much heavier the line a coin stands on the grid for is stroked than its row says, in pixels.
 const MAIN_EXTRA_PX: f32 = 1.0;
@@ -92,12 +95,13 @@ pub(super) struct Dressed {
 ///
 /// The one the coin stands on the grid for ([`main_line`]) is drawn at full strength, heavier, and
 /// always with its caption, `event` named in it while the line shows it; the others at the set's own
-/// opacity, captioned only where the row says "always" — a cell has no hover. It goes first, because
-/// of two captions that would overlap the mini chart keeps the first.
+/// opacity, captioned where the row says "always", or while the line is the one `pointed` at. Those two
+/// go first, because of two captions that would overlap the mini chart keeps the first.
 pub(super) fn dress(
     lines: &[MarketLine],
     cfg: &AutoFiguresCfg,
     event: Option<Sought>,
+    pointed: Option<usize>,
     theme: &ChartTheme,
     now_ms: f64,
     tick: Option<f64>,
@@ -110,8 +114,9 @@ pub(super) fn dress(
         }),
         ..Dressed::default()
     };
-    let others = (0..lines.len()).filter(|ix| Some(*ix) != main);
-    for ix in main.into_iter().chain(others) {
+    let pointed = pointed.filter(|ix| Some(*ix) != main);
+    let others = (0..lines.len()).filter(|ix| Some(*ix) != main && Some(*ix) != pointed);
+    for ix in main.into_iter().chain(pointed).chain(others) {
         let line = &lines[ix];
         let Some(row) = cfg.rows.get(line.line.row_ix) else {
             continue;
@@ -127,7 +132,8 @@ pub(super) fn dress(
         let mut figures = Vec::new();
         append_shapes(&line.found, &style, now_ms, &mut figures, &mut out.bands);
         let named = event.filter(|_| is_main);
-        let mut caption = (is_main || row.caption.show == CaptionShow::Always)
+        let captioned = is_main || Some(ix) == pointed || row.caption.show == CaptionShow::Always;
+        let mut caption = captioned
             .then(|| caption(line, row, named, now_ms, tick))
             .flatten();
         out.figures
@@ -135,9 +141,68 @@ pub(super) fn dress(
                 figure,
                 // One caption per formation, on the first of its lines.
                 caption: caption.take(),
+                cross: None,
             }));
     }
     out
+}
+
+/// The index of the line drawn under the pixel `at`, the nearest of several, by the figures it is
+/// drawn as. An alert line over it does not hide it, as a figure of the user's does on the main chart:
+/// here an alert is set at the level itself, and would keep the level's card from ever showing.
+///
+/// Of lines at one price, which are common (a level at the day's low), it is the [`main_line`]: the
+/// heavy one with the caption is the one the trader points at.
+pub(super) fn line_at(
+    lines: &[MarketLine],
+    cfg: &AutoFiguresCfg,
+    event: Option<Sought>,
+    at: (f32, f32),
+    scale: &Scale,
+    now_ms: f64,
+) -> Option<usize> {
+    let mut figures = Vec::new();
+    let mut bands = Vec::new();
+    let away = |ix: usize| {
+        let line = &lines[ix];
+        let row = cfg.rows.get(line.line.row_ix)?;
+        figures.clear();
+        // No colour: where the line runs does not depend on it.
+        let style = ResolvedStyle::new(&row.style, [0; 3]);
+        append_shapes(&line.found, &style, now_ms, &mut figures, &mut bands);
+        let hits = figures.iter().map(|f| f.kind.shape().hit(at, scale));
+        Some((ix, hits.min_by(f32::total_cmp)?))
+    };
+    // `min_by` keeps the first of equals.
+    main_line(lines, cfg, event)
+        .into_iter()
+        .chain(0..lines.len())
+        .filter_map(away)
+        .filter(|(_, away)| *away <= FIGURE_HIT_PX)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(ix, _)| ix)
+}
+
+/// What the line `line` is called: its row's name, or its detector's.
+pub(super) fn title(line: &MarketLine, cfg: &AutoFiguresCfg) -> Option<RowTitle> {
+    row_title(cfg.rows.get(line.line.row_ix)?)
+}
+
+fn row_title(row: &AutoFigureRow) -> Option<RowTitle> {
+    let kind = row.detector.known().map(DetectorParams::kind)?;
+    Some(RowTitle::of(row, kind))
+}
+
+/// What the main chart's card says of the line, `title` being its [`title`].
+pub(super) fn card_line<'a>(line: &MarketLine, title: &'a RowTitle) -> CardLine<'a> {
+    CardLine {
+        title,
+        tag: line.found.tag,
+        tf: line.line.tf,
+        touches: line.found.touches.len(),
+        born_ms: line.found.born_ms(),
+        events: line.events,
+    }
 }
 
 /// The caption the line's row asks for, in the chart's own words, with `event` before it when the line
@@ -149,7 +214,7 @@ fn caption(
     now_ms: f64,
     tick: Option<f64>,
 ) -> Option<SharedString> {
-    let title = RowTitle::of(row, row.detector.known().map(DetectorParams::kind)?);
+    let title = row_title(row)?;
     let mut parts = row.caption.parts.clone();
     let mut events = line.events;
     if let Some(event) = event.map(Sought::event)

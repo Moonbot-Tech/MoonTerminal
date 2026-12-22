@@ -1,46 +1,16 @@
 //! The ruler and the alerts of a cell, over a chart that has been painted.
 
-use std::rc::Rc;
-
 use gpui::{
-    Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use moon_core::config::auto_figures::TfId;
 
 use super::super::LevelCell;
-use super::super::tests::{Desk, T0, cell, near_levels, shown};
+use super::super::tests::{cell, draw, on_screen, shown};
 use super::AlertAct;
+use crate::screener::level::alerts::Hot;
 use crate::test_locale;
-
-struct Frame(Entity<LevelCell>);
-
-impl Render for Frame {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(400.0)).h(px(300.0)).child(self.0.clone())
-    }
-}
-
-/// A cell on screen with bars and levels in it, and the window it is in.
-fn on_screen(cx: &mut TestAppContext) -> (Entity<LevelCell>, Rc<Desk>, VisualTestContext) {
-    cx.update(moon_ui::init);
-    let empty = cx.add_empty_window();
-    let (cell, _, desk) = cell(empty);
-    empty.update(|_, cx| {
-        cell.update(cx, |cell, cx| cell.take(Some(near_levels(400)), T0, cx));
-    });
-    let shown = cell.clone();
-    let window = empty.open_window(size(px(900.0), px(600.0)), |_, _| Frame(shown));
-    let mut cx = VisualTestContext::from_window(window.into(), empty);
-    draw(&mut cx);
-    (cell, desk, cx)
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        let _ = window.draw(cx);
-    });
-}
 
 fn press(x: f32, y: f32, shift: bool) -> MouseDownEvent {
     MouseDownEvent {
@@ -70,8 +40,10 @@ fn drag(x: f32, y: f32) -> MouseMoveEvent {
 fn alert_at_the_level(cell: &Entity<LevelCell>, cx: &mut VisualTestContext) -> (f64, f32) {
     let price = cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
-            cell.alert_at_level(cx);
-            cell.level_price().expect("a level")
+            let price = cell.level_price().expect("a level");
+            let on = cell.shown.clone().expect("a coin");
+            cell.act(&on, &AlertAct::AtLevel(price), cx);
+            price
         })
     });
     draw(cx);
@@ -134,31 +106,117 @@ fn a_ruler_does_not_outlive_its_drag(cx: &mut TestAppContext) {
     });
 }
 
-/// The bell sets one alert at the level the coin stands here for and rests on it; the menu offers
-/// one at the pointer's price, and to delete a line only under that line, by name.
+/// The bell takes the price of the next click on the chart, there and not at the level, once: the
+/// click opens no coin, and the next one is a click like any other. Beside the plot it goes on waiting.
 ///
-/// Breakage: a bell that knows nothing of what stands there already — each press another line at
-/// one price; a menu that deletes without the pointer on a line.
+/// Breakage: the terminal choosing the price; a bell that stays lit and sets an alert with every
+/// click on a coin.
 #[gpui::test]
-fn alerts_are_set_at_the_level_and_at_the_pointer(cx: &mut TestAppContext) {
+fn an_armed_bell_sets_one_alert_where_the_trader_clicks(cx: &mut TestAppContext) {
     let _locale = test_locale::force("en");
     let (cell, desk, mut cx) = on_screen(cx);
-    let level = cx.update(|_, cx| {
+    cx.update(|window, cx| {
         cell.update(cx, |cell, cx| {
-            let level = cell.level_price().expect("a level");
-            cell.alert_at_level(cx);
-            assert_eq!(desk.prices("SOL"), [level]);
-            assert!(
-                cell.alerts.stand_at(level, None).is_some(),
-                "seen at once, not with the next pulse"
-            );
-            level
-        })
+            let click = |cell: &mut LevelCell, x, y, cx: &mut Context<LevelCell>| {
+                cell.press_down(&press(x, y, false), cx);
+                cell.press_up(cx);
+            };
+            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            click(cell, 399.0, 100.0, cx);
+            assert!(cell.bell.read(cx).armed() && desk.prices("SOL").is_empty());
+            let there = cell.chart.scale().expect("painted").price_at(100.0);
+            assert_ne!(Some(there), cell.level_price());
+            click(cell, 120.0, 100.0, cx);
+            assert_eq!(desk.prices("SOL"), [there]);
+            assert_eq!(cell.alerts.lines.len(), 1, "seen at once");
+            assert!(!cell.bell.read(cx).armed() && desk.opened.borrow().is_empty());
+            click(cell, 120.0, 60.0, cx);
+            assert_eq!(desk.prices("SOL"), [there]);
+            assert_eq!(desk.opened.take(), ["SOL"]);
+            // Pressed twice it is off, and a click opens the coin.
+            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            click(cell, 120.0, 60.0, cx);
+            assert_eq!(desk.opened.take(), ["SOL"]);
+        });
     });
-    draw(&mut cx);
+}
+
+/// A coin whose chart is not drawn yet has no price under the pointer: the click sets nothing on it,
+/// and the bell goes on waiting.
+///
+/// Breakage: the scale of the coin before it — DOGE's alert at a price of SOL.
+#[gpui::test]
+fn a_coin_without_a_chart_takes_no_alert(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    cx.update(|window, cx| {
+        cell.update(cx, |cell, cx| {
+            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
+            cell.press_down(&press(100.0, 100.0, false), cx);
+            cell.press_up(cx);
+            assert!(desk.alerts.borrow().is_empty() && cell.bell.read(cx).armed());
+            assert!(cell.alert_acts((100.0, 100.0), cx).is_empty());
+        });
+    });
+}
+
+/// The cross deletes its alert and nothing else happens; a click on the line itself deletes nothing.
+/// With the core away the cross does nothing, and says so by the pointer.
+///
+/// Breakage: a press on the cross that also opens the coin; a line gone from the terminal while its
+/// core still holds the alert.
+#[gpui::test]
+fn the_cross_deletes_the_alert(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    let (was, y) = alert_at_the_level(&cell, &mut cx);
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
-            let y = cell.chart.scale().expect("painted").y(level);
+            let x = cell.chart.scale().expect("painted").plot().right - 8.0;
+            cell.press_down(&press(100.0, y, false), cx);
+            cell.press_up(cx);
+            assert_eq!(
+                (desk.prices("SOL"), desk.opened.take().len()),
+                (vec![was], 1)
+            );
+            desk.core_ready.set(false);
+            assert_eq!(cell.under(point(px(x), px(y)), cx), Hot::Locked);
+            cell.press_down(&press(x, y, false), cx);
+            cell.press_up(cx);
+            assert_eq!(desk.prices("SOL"), [was]);
+            desk.core_ready.set(true);
+            assert!(matches!(
+                cell.under(point(px(x), px(y)), cx),
+                Hot::Cross(1, _)
+            ));
+            cell.press_down(&press(x, y, false), cx);
+            cell.press_up(cx);
+            assert!(desk.prices("SOL").is_empty() && cell.alerts.lines.is_empty());
+            assert!(desk.opened.borrow().is_empty());
+        });
+    });
+}
+
+/// The menu offers an alert at the pointer's price and one at the coin's level while it has none, and
+/// to delete a line only under that line, by name.
+///
+/// Breakage: a second alert offered at one level; a menu that deletes without the pointer on a line.
+#[gpui::test]
+fn the_menu_sets_and_deletes_alerts(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    cx.update(|_, cx| {
+        let offered = cell.read(cx).alert_acts((100.0, 100.0), cx);
+        let [(AlertAct::Place(_), true), (AlertAct::AtLevel(at), true)] = &offered[..] else {
+            panic!("not the price and the level: {offered:?}");
+        };
+        assert_eq!(Some(*at), cell.read(cx).level_price());
+    });
+    let (_, y) = alert_at_the_level(&cell, &mut cx);
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
             let on_it = cell.alert_acts((100.0, y + 3.0), cx);
             let AlertAct::Remove(line) = &on_it[0].0 else {
                 panic!("no way to take the line off: {on_it:?}");
@@ -206,7 +264,7 @@ fn an_alert_line_is_dragged_to_another_price(cx: &mut TestAppContext) {
             let landed = cell.chart.scale().expect("painted").price_at(y + 30.0);
             let now = desk.prices("SOL")[0];
             assert!(now < was && (now - landed).abs() < 1e-3, "{now} {landed}");
-            assert!(cell.alerts.stand_at(now, None).is_some(), "seen at once");
+            assert!(cell.alerts.stands_at(now, None), "seen at once");
             // Pulled off the plot it stays where it is drawn, though it was taken above its stroke.
             let scale = cell.chart.scale().expect("painted");
             cell.press_down(&press(100.0, scale.y(now) - 4.0, false), cx);
@@ -266,11 +324,13 @@ fn a_core_that_is_away_takes_no_alert(cx: &mut TestAppContext) {
     let (cell, desk, mut cx) = on_screen(cx);
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {
-            cell.alert_at_level(cx);
+            let on = cell.shown.clone().expect("a coin");
+            let level = cell.level_price().expect("a level");
+            cell.act(&on, &AlertAct::AtLevel(level), cx);
             desk.core_ready.set(false);
             cell.pulse(cx);
             assert!(!cell.alerts.ready);
-            let y = cell.chart.scale().expect("painted").y(106.2);
+            let y = cell.chart.scale().expect("painted").y(level);
             let offered = cell.alert_acts((100.0, y), cx);
             assert_eq!(offered.len(), 2);
             assert!(offered.iter().all(|(_, ready)| !ready), "{offered:?}");

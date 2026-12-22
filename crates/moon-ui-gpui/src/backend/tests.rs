@@ -1,6 +1,7 @@
 //! Backend transition regressions for atomic Main requests and Auto workspace routing.
 
 use moon_core::config::WorkspaceMode;
+use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 
 use std::collections::HashSet;
@@ -97,6 +98,7 @@ fn auto_chart_open_preserves_classic_trade_core() {
     request.request(
         (22, "BTCUSDT".to_string()),
         ChartHistoryScope::Default,
+        None,
         "desk".to_string(),
         Some("desk".to_string()),
         true,
@@ -105,7 +107,7 @@ fn auto_chart_open_preserves_classic_trade_core() {
         .pending_for_group("desk")
         .cloned()
         .expect("the owning group must see its atomic chart-open request");
-    let (opened_core, opened_market, history, activate) = request
+    let (opened_core, opened_market, history, _, activate) = request
         .take_if_matches("desk", &pending)
         .expect("the unchanged request must drain exactly once");
 
@@ -130,8 +132,8 @@ fn auto_chart_open_preserves_classic_trade_core() {
     );
 }
 
-/// Dropping history from `OpenMainRequest`, or draining it from a parallel field, must fail the
-/// independently constructed Report scope after one atomic request round trip.
+/// Dropping history or the timeframe from `OpenMainRequest`, or draining either from a parallel
+/// field, must fail the independently constructed Report scope after one atomic request round trip.
 #[test]
 fn main_request_round_trips_exact_target_and_published_report_scope_atomically() {
     let history = ChartHistoryScope::Report {
@@ -149,6 +151,7 @@ fn main_request_round_trips_exact_target_and_published_report_scope_atomically()
     request.request(
         (91, "BTCUSDT".to_string()),
         history.clone(),
+        Some(TfId::M15),
         "alpha".to_string(),
         Some("alpha".to_string()),
         false,
@@ -160,7 +163,7 @@ fn main_request_round_trips_exact_target_and_published_report_scope_atomically()
 
     assert_eq!(
         request.take_if_matches("alpha", &pending),
-        Some((91, "BTCUSDT".to_string(), history, false))
+        Some((91, "BTCUSDT".to_string(), history, Some(TfId::M15), false))
     );
 }
 
@@ -174,6 +177,7 @@ fn pending_main_request_retargets_when_its_core_moves_groups() {
     request.request(
         (22, "BTCUSDT".to_string()),
         ChartHistoryScope::Default,
+        None,
         "alpha".to_string(),
         None,
         true,
@@ -190,7 +194,13 @@ fn pending_main_request_retargets_when_its_core_moves_groups() {
     assert!(request.take_if_matches("alpha", &pending).is_none());
     assert_eq!(
         request.take_if_matches("beta", &pending),
-        Some((22, "BTCUSDT".to_string(), ChartHistoryScope::Default, true,))
+        Some((
+            22,
+            "BTCUSDT".to_string(),
+            ChartHistoryScope::Default,
+            None,
+            true
+        ))
     );
 }
 
@@ -204,6 +214,7 @@ fn scoped_main_request_cancels_instead_of_following_a_moved_core() {
     request.request(
         (22, "BTCUSDT".to_string()),
         ChartHistoryScope::Default,
+        None,
         "alpha".to_string(),
         Some("alpha".to_string()),
         true,
@@ -249,8 +260,15 @@ fn a_paired_compare_request_keeps_the_chart_it_started_from() {
 
     // A Screener click carries its exchanges in the request itself and names no second chart.
     let wanted = HashSet::from([ExchangeId::new(4)]);
-    let narrowed = OpenCompareRequest::on_exchanges((22, "ENAUSDT".to_string()), wanted.clone());
-    assert_eq!(narrowed.with, CompareWith::Exchanges(wanted));
+    let narrowed = OpenCompareRequest::on_exchanges(
+        (22, "ENAUSDT".to_string()),
+        wanted.clone(),
+        Some(TfId::H1),
+    );
+    assert_eq!(
+        narrowed.with,
+        CompareWith::Exchanges(wanted, Some(TfId::H1))
+    );
     assert_eq!(narrowed.anchor_for_test(), None);
     assert!(narrowed.allows_group("beta", Some("beta"), false));
 
@@ -270,6 +288,7 @@ fn pending_main_request_cancels_when_its_core_is_removed() {
     request.request(
         (22, "BTCUSDT".to_string()),
         ChartHistoryScope::Default,
+        None,
         "alpha".to_string(),
         Some("alpha".to_string()),
         true,

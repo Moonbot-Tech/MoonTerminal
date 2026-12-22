@@ -3,6 +3,7 @@
 use super::ChartHistoryScope;
 use crate::Backend;
 use gpui::Context;
+use moon_core::config::auto_figures::TfId;
 use moon_core::session::CoreId;
 use std::time::Duration;
 use std::time::Instant;
@@ -90,7 +91,13 @@ impl Backend {
     /// Returns:
     ///     Nothing; a target without a live session is ignored.
     pub(crate) fn open_on_main(&mut self, target: (CoreId, String), activate: bool) {
-        self.queue_open_on_main(target, ChartHistoryScope::Default, None, activate);
+        self.queue_open_on_main(target, ChartHistoryScope::Default, None, None, activate);
+    }
+
+    /// [`Self::open_on_main`] without raising a window, with Main switched to `tf` when one is named:
+    /// a click on a chart opens the coin on the candles the trader was looking at.
+    pub(crate) fn open_on_main_at(&mut self, target: (CoreId, String), tf: Option<TfId>) {
+        self.queue_open_on_main(target, ChartHistoryScope::Default, tf, None, false);
     }
 
     /// Resolve and queue one Main request with immutable optional producer authority.
@@ -98,6 +105,7 @@ impl Backend {
         &mut self,
         target: (CoreId, String),
         history: ChartHistoryScope,
+        tf: Option<TfId>,
         authority_group: Option<String>,
         activate: bool,
     ) {
@@ -111,7 +119,7 @@ impl Backend {
             return;
         };
         self.open_main_request
-            .request(target, history, group, authority_group, activate);
+            .request(target, history, tf, group, authority_group, activate);
     }
 
     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]

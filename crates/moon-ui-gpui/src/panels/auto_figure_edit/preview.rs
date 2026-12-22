@@ -368,6 +368,7 @@ pub(super) fn compute(row: &AutoFigureRow, now_ms: f64, theme: &ChartTheme) -> O
                 .map(|figure| FigureLine {
                     figure,
                     caption: None,
+                    cross: None,
                 })
                 .collect(),
             // A zone is what the row is being tuned by, so all of it stays on the plot.

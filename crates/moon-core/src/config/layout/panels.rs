@@ -205,6 +205,43 @@ pub struct ScreenerLevels {
     pub figures_opacity: Option<f32>,
 }
 
+/// What stands beside the Screener's coin table: the chosen coin's chart and its news.
+///
+/// `None` everywhere is the tab as shipped, and a field of the wrong type costs only itself. Sizes are
+/// in design units.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenerCoins {
+    /// Whether the chart is shown; `None` for the shipped "yes".
+    #[serde(deserialize_with = "de_lenient")]
+    pub preview: Option<bool>,
+    #[serde(deserialize_with = "de_lenient")]
+    pub preview_width: Option<f32>,
+    /// Four charts at once instead of one.
+    #[serde(deserialize_with = "de_lenient")]
+    pub four: Option<bool>,
+    /// The one chart's timeframe, spelled as in [`ScreenerLevels::timeframe`].
+    #[serde(deserialize_with = "de_lenient")]
+    pub timeframe: Option<String>,
+    /// Whether the news under the table are shown; `None` for the shipped "yes".
+    #[serde(deserialize_with = "de_lenient")]
+    pub news: Option<bool>,
+    #[serde(deserialize_with = "de_lenient")]
+    pub news_height: Option<f32>,
+    /// The coin the trader chose last.
+    #[serde(deserialize_with = "de_lenient")]
+    pub coin: Option<ScreenerCoin>,
+}
+
+/// A market of an exchange, whichever core carries it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenerCoin {
+    /// As `trade_sounds::exchange_key` spells it.
+    pub exchange: String,
+    /// The core's canonical name.
+    pub market: String,
+}
+
 /// Header price-ticker source selection. The core is stored by stable server `uid`
 /// (survives configuration reordering), and the market by the core's canonical name.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
