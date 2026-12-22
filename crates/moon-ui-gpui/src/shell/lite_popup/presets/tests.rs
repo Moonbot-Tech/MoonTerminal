@@ -111,7 +111,7 @@ fn arbitrage_refits_on_window_resize(cx: &mut gpui::TestAppContext) {
 
 /// Exercise the same installation and dump that supply the picker and Save As.
 fn arbitrage_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
-    installed_dock(cx, &PresetId::builtin("arbitrage"), 1280.)
+    installed_dock(cx, &PresetId::builtin("arbitrage"), 1280.).0
 }
 
 /// Measure real content bounds including the dock's own border.
@@ -119,7 +119,7 @@ fn installed_dock(
     cx: &mut gpui::TestAppContext,
     id: &PresetId,
     width: f32,
-) -> moon_ui::DockAreaState {
+) -> (moon_ui::DockAreaState, crate::shell::presets::DockFit) {
     use crate::persistence::dock_persist::DOCK_VERSION;
     use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
     use moon_ui::{DockArea, MoonDockPanel, PanelView};
@@ -178,9 +178,7 @@ fn installed_dock(
                     |_| panic!("missing stand-in"),
                 )
                 .expect("installed");
-                let mut dump = dock.dump(app);
-                fit.restore(&mut dump);
-                (dump, fit)
+                (dock.dump(app), fit)
             })
         })
         .expect("window");
@@ -204,7 +202,7 @@ fn installed_dock(
         );
     }
     if id == &PresetId::builtin("scalping") {
-        return dump;
+        return (dump, fit);
     }
     if width == 1440. {
         let mut resize = |visual: &mut gpui::VisualTestContext, width: f32| {
@@ -244,7 +242,38 @@ fn installed_dock(
     assert_eq!(strip.right(), books.right());
     assert!(strip.bottom() <= chart.origin.y && strip.bottom() <= books.origin.y);
     assert!((px(165.)..=px(177.)).contains(&btc.size.height), "{btc:?}");
-    dump
+    if width == 1440. {
+        // A drag changes the right basis while the outer measurement remains constant.
+        visual.update(|window, app| {
+            area.update(app, |dock, cx| {
+                let mut layout = dock.topology_by_name(cx);
+                let moon_ui::DockTopologyNode::Split { sizes, .. } = &mut layout.center else {
+                    panic!("root")
+                };
+                sizes[1] = Some(300.);
+                dock.apply_topology_by_name(&layout, Vec::new(), window, cx);
+                super::manual_dock::refit(&mut fit, dock, [width, 720.], window, cx);
+            });
+            let _ = window.draw(app);
+        });
+        assert!(
+            visual
+                .debug_bounds("ChartTabs")
+                .expect("dragged chart")
+                .size
+                .width
+                >= px(140.)
+        );
+        assert!(
+            visual
+                .debug_bounds("ExchangeBooks")
+                .expect("dragged book")
+                .size
+                .width
+                >= px(132.)
+        );
+    }
+    (dump, fit)
 }
 
 /// A temporary fit must survive a switch without replacing the user's preferred sizes.
@@ -254,16 +283,17 @@ fn narrow_arbitrage_capture_preserves_preferred_sizes(cx: &mut gpui::TestAppCont
     let id = PresetId::builtin("arbitrage");
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = id.clone();
-    let dump = installed_dock(cx, &id, 520.);
-    let tree = crate::shell::presets::topology::snapshot(
-        &dump,
+    let (dump, fit) = installed_dock(cx, &id, 520.);
+    let captured = crate::shell::presets::PresetCx::capture_dock(
+        dump,
+        Some(&fit),
         [520., 720.],
         &state,
         "GROUP_A",
         PresetMode::Manual,
         &[],
-    );
-    let captured = serde_json::json!(tree);
+    )
+    .expect("capture");
     assert_eq!(captured["center"]["children"][0][0]["fixed_px"], 340.0);
     state.remember(
         "GROUP_A",
@@ -276,6 +306,39 @@ fn narrow_arbitrage_capture_preserves_preferred_sizes(cx: &mut gpui::TestAppCont
     }
 }
 
+/// A change of host height cannot change the remembered fraction of Orders.
+#[gpui::test]
+fn short_arbitrage_capture_preserves_orders_fraction(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    let mut state = PresetState::default();
+    let id = PresetId::builtin("arbitrage");
+    state.group_mut("GROUP_A").active_manual = id.clone();
+    let (mut dump, fit) = installed_dock(cx, &id, 1280.);
+    let capture = |dump| {
+        crate::shell::presets::PresetCx::capture_dock(
+            dump,
+            Some(&fit),
+            [1280., 240.],
+            &state,
+            "GROUP_A",
+            PresetMode::Manual,
+            &[],
+        )
+        .expect("capture")
+    };
+    let sections = Sections::from([("manual_dock".into(), capture(dump.clone()))]);
+    let moon_ui::PanelInfo::Stack { sizes, .. } = &mut dump.center.children[1].info else {
+        panic!("right column")
+    };
+    sizes[2] = 120.;
+    let edited = Sections::from([("manual_dock".into(), capture(dump))]);
+    assert_eq!(chart_slots(&edited)[2][1], 0.5);
+    assert_eq!(
+        chart_slots(&sections)[2][1].as_f64().expect("fraction") as f32,
+        0.2
+    );
+}
+
 /// Capture against the selected definition, including a previously saved user copy.
 fn capture_dock(dump: &moon_ui::DockAreaState, state: &PresetState) -> Sections {
     let tree = crate::shell::presets::topology::snapshot(
@@ -285,6 +348,7 @@ fn capture_dock(dump: &moon_ui::DockAreaState, state: &PresetState) -> Sections 
         "GROUP_A",
         PresetMode::Manual,
         &[],
+        None,
     );
     Sections::from([("manual_dock".into(), serde_json::json!(tree))])
 }

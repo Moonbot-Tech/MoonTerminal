@@ -1,5 +1,6 @@
 //! Workspace preset transitions and the boundary between restore and user gestures.
 
+mod fit;
 mod migration;
 pub(crate) mod sections;
 pub(super) mod topology;
@@ -15,9 +16,10 @@ use moon_core::config::presets::{
     CODECS, Preset, PresetId, PresetMode, PresetState, Sections, codec,
 };
 
+pub(crate) use fit::DockFit;
 pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_policies};
-pub(crate) use topology::{DockFit, auto_fingerprint, fingerprint};
+pub(crate) use topology::{auto_fingerprint, fingerprint};
 
 use super::Shell;
 use crate::presets::GLUES;
@@ -110,25 +112,38 @@ impl PresetCx<'_, '_> {
     }
 
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
-    fn capture_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
-        let mut dump = self.shell.dock.read(self.app).dump(self.app);
-        if mode == PresetMode::Manual
-            && let Some(fit) = self
-                .shell
-                .backend
-                .read(self.app)
-                .manual_fits
-                .get(&self.group)
-        {
-            fit.restore(&mut dump);
-        }
-        serde_json::to_value(topology::snapshot(
-            &dump,
+    fn capture_live_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
+        let backend = self.shell.backend.read(self.app);
+        let fit = match mode {
+            PresetMode::Manual => backend.manual_fits.get(&self.group),
+            PresetMode::Auto => Some(&self.shell.auto_fit),
+        };
+        Self::capture_dock(
+            self.shell.dock.read(self.app).dump(self.app),
+            fit,
             self.extent(),
-            &self.shell.backend.read(self.app).presets,
+            &backend.presets,
             &self.group,
             mode,
             &self.detached(),
+        )
+    }
+
+    /// Restore the preferred bases before converting the live dump to portable sizes.
+    pub(in crate::shell) fn capture_dock(
+        mut dump: moon_ui::DockAreaState,
+        fit: Option<&DockFit>,
+        extent: topology::Extent,
+        state: &PresetState,
+        group: &str,
+        mode: PresetMode,
+        detached: &[String],
+    ) -> Option<serde_json::Value> {
+        if let Some(fit) = fit {
+            fit.restore(&mut dump);
+        }
+        serde_json::to_value(topology::snapshot(
+            &dump, extent, state, group, mode, detached, fit,
         ))
         .ok()
     }

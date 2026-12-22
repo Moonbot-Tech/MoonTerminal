@@ -33,7 +33,7 @@ impl SectionGlue for AutoDock {
 
     /// Include the live tab choices that the shared name-only authority omits.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        cx.capture_dock(PresetMode::Auto)
+        cx.capture_live_dock(PresetMode::Auto)
     }
 
     /// Install through the user-driven authority and reconcile the initiating window.
@@ -44,6 +44,7 @@ impl SectionGlue for AutoDock {
         let report = manual_dock::available(&mut tree, &cx.detached(), true);
         if !tree.panel_names().is_empty() {
             cx.auto_applied = true;
+            // Share preferred bases. Each receiver fits them to its own host before installation.
             let dock = topology::pixels(tree.clone(), cx.extent());
             cx.shell.backend.update(cx.app, |b, app| {
                 if let Some(name) = selected_tab(&tree.center) {

@@ -1,0 +1,324 @@
+//! Fit nested dock splits to one host without changing the saved layout.
+
+use moon_core::config::presets::{Axis, PresetNode as Node, frac_from_px};
+use moon_ui::{DockAreaState, DockTopologyByName, DockTopologyNode as Live, PanelInfo, PanelState};
+use std::collections::HashMap;
+
+use super::topology::{Extent, MIN_SLOT_PX, node, raw_node};
+use crate::persistence::panel_meta;
+
+/// The flexible side of a nested split needs both a chart and one complete venue.
+fn flexible_width(node: &Live) -> f32 {
+    match node {
+        Live::Split {
+            horizontal: true,
+            items,
+            ..
+        } => items.iter().map(flexible_width).sum::<f32>() + dividers(items.len()),
+        Live::Split { items, .. } => items.iter().map(flexible_width).fold(0., f32::max),
+        Live::Panel { name } if name == "ExchangeBooks" => {
+            crate::panels::ExchangeBooksPanel::MIN_WIDTH
+        }
+        Live::Panel { name } => panel_meta::min_extent(name),
+        Live::Tabs { names } | Live::Tiles { names, .. } => names
+            .iter()
+            .map(|name| panel_meta::min_extent(name))
+            .fold(MIN_SLOT_PX, f32::max),
+        Live::Empty => MIN_SLOT_PX,
+    }
+}
+
+/// Split orientation and the panels within that slot.
+type Slot = (bool, Vec<String>);
+
+/// A temporary fitted basis belongs to this window only. Match on the contents of the
+/// slot and its axis so that a tab activation is harmless and a divider drag wins.
+#[derive(Clone, Default)]
+pub(crate) struct DockFit {
+    sizes: HashMap<Slot, (f32, f32)>,
+    /// Preferred pixel basis and its portable fraction before the host was resized.
+    fractions: HashMap<Slot, (f32, f32)>,
+}
+
+/// Collect the panel identities of a slot independently of its active tab or dimensions.
+fn slot_names(node: &Live) -> Vec<String> {
+    match node {
+        Live::Empty => Vec::new(),
+        Live::Panel { name } => vec![name.clone()],
+        Live::Tabs { names } | Live::Tiles { names, .. } => names.clone(),
+        Live::Split { items, .. } => items.iter().flat_map(slot_names).collect(),
+    }
+}
+
+impl DockFit {
+    /// Undo only sizes still equal to what the last fit actually installed.
+    fn preferred(&self, horizontal: bool, slot: &Live, size: f32) -> f32 {
+        if self.sizes.is_empty() {
+            return size;
+        }
+        let names = slot_names(slot);
+        if let Some(&(preferred, fitted)) = self.sizes.get(&(horizontal, names.clone())) {
+            return if size == fitted { preferred } else { size };
+        }
+        // Closing or moving a panel can change the subtree without moving its divider.
+        // Require an unchanged basis and an unambiguous surviving panel on this axis.
+        let mut matches = self
+            .sizes
+            .iter()
+            .filter_map(|((axis, old), &(preferred, fitted))| {
+                (*axis == horizontal
+                    && fitted == size
+                    && old.iter().any(|name| names.contains(name)))
+                .then_some(preferred)
+            });
+        let Some(preferred) = matches.next() else {
+            return size;
+        };
+        if matches.all(|other| other == preferred) {
+            preferred
+        } else {
+            size
+        }
+    }
+
+    /// Keep window geometry out of both docks.json and the preset capture.
+    pub(crate) fn restore(&self, dump: &mut DockAreaState) {
+        if !self.sizes.is_empty() {
+            self.restore_node(&mut dump.center);
+        }
+    }
+
+    /// A dump carries panel payloads. Change only the affected split bases.
+    fn restore_node(&self, state: &mut PanelState) {
+        if let PanelInfo::Stack { sizes, axis } = &mut state.info {
+            for (item, size) in state.children.iter_mut().zip(sizes) {
+                if *size > 0. {
+                    *size = self.preferred(*axis == 0, &node(raw_node(item)), *size);
+                }
+                self.restore_node(item);
+            }
+        }
+    }
+
+    /// A shared Auto authority must never publish another window's fitted bases.
+    pub(in crate::shell) fn preferred_topology(
+        &self,
+        mut tree: DockTopologyByName,
+    ) -> DockTopologyByName {
+        self.restore_live(&mut tree.center);
+        tree
+    }
+
+    /// Undo temporary sizing without altering panel identities or active tabs.
+    fn restore_live(&self, node: &mut Live) {
+        if let Live::Split {
+            horizontal,
+            items,
+            sizes,
+        } = node
+        {
+            for (item, size) in items.iter_mut().zip(sizes) {
+                if let Some(px) = size {
+                    *px = self.preferred(*horizontal, item, *px);
+                }
+                self.restore_live(item);
+            }
+        }
+    }
+
+    /// An installed minimum may exceed the requested fraction, especially in short windows.
+    pub(in crate::shell) fn remember_preset(&mut self, tree: &Node) {
+        if let Node::Split { axis, children, .. } = tree {
+            for (child, fraction) in children {
+                if let Some(fraction) = fraction
+                    && !matches!(
+                        child,
+                        Node::Panel {
+                            fixed_px: Some(_),
+                            ..
+                        } | Node::Split {
+                            fixed_px: Some(_),
+                            ..
+                        }
+                    )
+                    && let Some((_, value)) = self
+                        .fractions
+                        .get_mut(&(*axis == Axis::Horizontal, slot_names(&node(child.clone()))))
+                {
+                    *value = *fraction;
+                }
+                self.remember_preset(child);
+            }
+        }
+    }
+
+    /// Keep a fraction until a user actually moves that divider. The restored dump
+    /// still carries pixels, whereas the portable tree already uses the new host size.
+    pub(super) fn restore_fractions(&self, portable: &mut Node, dump: &PanelState) {
+        let Node::Split { axis, children, .. } = portable else {
+            return;
+        };
+        let PanelInfo::Stack { sizes, .. } = &dump.info else {
+            return;
+        };
+        for (((child, size), raw), basis) in children.iter_mut().zip(&dump.children).zip(sizes) {
+            if let Some(value) = size
+                && !matches!(
+                    child,
+                    Node::Panel {
+                        fixed_px: Some(_),
+                        ..
+                    } | Node::Split {
+                        fixed_px: Some(_),
+                        ..
+                    }
+                )
+                && let Some((expected, fraction)) = self
+                    .fractions
+                    .get(&(*axis == Axis::Horizontal, slot_names(&node(raw_node(raw)))))
+                && basis == expected
+            {
+                *value = *fraction;
+            }
+            self.restore_fractions(child, raw);
+        }
+    }
+
+    /// Shared inputs are already preferred pixels, even if a sibling's drag
+    /// happens to coincide with this window's last fitted size.
+    pub(in crate::shell) fn fit_shared(&mut self, tree: &mut DockTopologyByName, extent: Extent) {
+        self.sizes.clear();
+        self.fit(tree, extent);
+    }
+
+    /// Fit a dock on installation and every time its host changes size.
+    pub(in crate::shell) fn fit(&mut self, tree: &mut DockTopologyByName, mut extent: Extent) {
+        for side in [&tree.left, &tree.right]
+            .into_iter()
+            .flatten()
+            .filter(|s| s.open)
+        {
+            extent[0] -= side.size;
+        }
+        if let Some(side) = &tree.bottom
+            && side.open
+        {
+            extent[1] -= side.size;
+        }
+        let previous = std::mem::take(self);
+        self.fit_node(&previous, &mut tree.center, extent);
+    }
+
+    /// Budget each split independently so an inner venue never steals the entire chart.
+    fn fit_node(&mut self, previous: &Self, node: &mut Live, extent: Extent) {
+        let Live::Split {
+            horizontal,
+            items,
+            sizes,
+        } = node
+        else {
+            return;
+        };
+        let axis = usize::from(!*horizontal);
+        let available = (extent[axis] - dividers(items.len())).max(0.);
+        for (item, size) in items.iter().zip(sizes.iter_mut()) {
+            if let Some(px) = size {
+                *px = previous.preferred(*horizontal, item, *px);
+                let key = (*horizontal, slot_names(item));
+                let fraction = previous
+                    .fractions
+                    .get(&key)
+                    .filter(|(basis, _)| basis == px)
+                    .map_or_else(|| frac_from_px(*px, extent[axis]), |(_, f)| *f);
+                self.fractions.insert(key, (*px, fraction));
+            }
+        }
+        // MoonUI flexes the first pane once a drag has assigned every basis.
+        // Leave that saved number intact but recurse with the pane's actual width.
+        let first = if items.len() > 1 && sizes.iter().all(Option::is_some) {
+            sizes.first_mut().and_then(Option::take)
+        } else {
+            None
+        };
+        // A dragged outer split can give the chart/book pair MoonUI's single-panel
+        // minimum. Preserve the drag for capture but leave room for both live panes.
+        if *horizontal && items.len() == 2 {
+            for (item, size) in items.iter().zip(sizes.iter_mut()) {
+                let Some(basis) = size else { continue };
+                let names = slot_names(item);
+                if names.iter().any(|name| name == "ExchangeBooks") {
+                    let chart = names.iter().any(|name| name == "ChartTabs");
+                    let minimum = crate::panels::ExchangeBooksPanel::MIN_WIDTH
+                        + if chart { dividers(2) + 62. } else { 0. };
+                    let minimum = minimum.min(available * if chart { 0.82 } else { 0.75 });
+                    if *basis < minimum {
+                        self.sizes.insert((true, names), (*basis, minimum));
+                        *basis = minimum;
+                    }
+                }
+            }
+        }
+        let flexible = sizes.iter().filter(|s| s.is_none()).count();
+        let fixed = sizes.iter().flatten().sum::<f32>();
+        if flexible > 0 && fixed > 0. {
+            let reserve = if *horizontal {
+                items
+                    .iter()
+                    .zip(sizes.iter())
+                    .filter(|(_, s)| s.is_none())
+                    .map(|(item, _)| flexible_width(item))
+                    .fold(0., f32::max)
+            } else if items.iter().zip(sizes.iter()).any(|(item, size)| {
+                size.is_none() && slot_names(item).iter().any(|name| name == "ExchangeBooks")
+            }) {
+                // Dock header, narrow switch, venue identity, scrollbar and three rows.
+                156.
+            } else {
+                MIN_SLOT_PX
+            };
+            // At maximum zoom even the normal minima cannot coexist. Let the outer
+            // column yield first, then protect one fully actionable venue beside the chart.
+            let venue = *horizontal
+                && items.iter().zip(sizes.iter()).any(|(item, size)| {
+                    size.is_some()
+                        && matches!(item, Live::Panel { name } if name == "ExchangeBooks")
+                });
+            let floor = if venue {
+                crate::panels::ExchangeBooksPanel::MIN_WIDTH.min(available * 0.75)
+            } else if *horizontal && first.is_some() {
+                // A user dragging the outer divider can make the chart/book subtree
+                // the fixed side. It still needs space for both panes.
+                let required = items.iter().skip(1).map(flexible_width).sum::<f32>();
+                required.min(available * 0.82)
+            } else {
+                available * 0.18
+            };
+            let budget = (available - reserve * flexible as f32).max(floor);
+            if fixed > budget {
+                for (item, size) in items.iter().zip(sizes.iter_mut()) {
+                    if let Some(px) = size {
+                        let fitted = budget * (*px / fixed);
+                        self.sizes
+                            .insert((*horizontal, slot_names(item)), (*px, fitted));
+                        *px = fitted;
+                    }
+                }
+            }
+        }
+        let free =
+            (available - sizes.iter().flatten().sum::<f32>()).max(0.) / flexible.max(1) as f32;
+        for (item, size) in items.iter_mut().zip(sizes.iter()) {
+            let mut slot = extent;
+            slot[axis] = size.unwrap_or(free);
+            self.fit_node(previous, item, slot);
+        }
+        if first.is_some() {
+            sizes[0] = first;
+        }
+    }
+}
+
+/// MoonUI reserves a six-pixel drag handle between adjacent panes.
+pub(super) fn dividers(count: usize) -> f32 {
+    6. * count.saturating_sub(1) as f32
+}

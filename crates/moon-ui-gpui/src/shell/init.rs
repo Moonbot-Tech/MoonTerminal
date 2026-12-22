@@ -274,6 +274,7 @@ impl Shell {
             |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
                     this.sync_auto_dock_topology(None, window, cx);
+                    this.auto_fit.remember_preset(&event.0.center);
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
                             &event.0, dock, window, app,
@@ -302,6 +303,7 @@ impl Shell {
                             return;
                         }
                         this.defer_detach_panel(panel_name.to_string(), true, cx);
+                        return;
                     }
                     DockEvent::PanelCloseRequested { panel_name } => {
                         if auto {
@@ -309,6 +311,7 @@ impl Shell {
                             return;
                         }
                         this.defer_restore_closed_panel(panel_name.to_string(), cx);
+                        return;
                     }
                     DockEvent::PanelActivated { panel_name } => {
                         if let Some(panel_name) = super::workspace::auto_workspace_tab_to_persist(
@@ -340,6 +343,9 @@ impl Shell {
                         return;
                     }
                     DockEvent::LayoutChanged => {
+                        if this.applying_auto_topology {
+                            return;
+                        }
                         if this.picker.invalidate() {
                             cx.notify();
                         }
@@ -353,9 +359,11 @@ impl Shell {
                         return;
                     }
                     let topology = dock.read(cx).topology_by_name(cx);
+                    let topology = this.auto_fit.preferred_topology(topology);
                     this.backend.update(cx, |backend, backend_cx| {
                         backend.set_auto_dock_topology(topology, backend_cx);
                     });
+                    this.refit_dock(window, cx);
                     return;
                 }
                 crate::diag::bump(&crate::diag::DOCK_DUMP);
@@ -365,6 +373,7 @@ impl Shell {
                 this.backend.update(cx, |b, _| {
                     b.store_manual_edit(group, state);
                 });
+                this.refit_dock(window, cx);
             },
         )
         .detach();
@@ -599,6 +608,8 @@ impl Shell {
             exchange_logos_ready: false,
             rail_model: Default::default(),
             status_model: Default::default(),
+            workspace_scroll: Default::default(),
+            auto_fit: Default::default(),
             applying_auto_topology: false,
             auto_topology_guard_generation: 0,
             workspace_resize_state,

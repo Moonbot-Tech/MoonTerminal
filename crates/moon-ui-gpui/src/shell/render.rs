@@ -425,36 +425,41 @@ impl Render for Shell {
                     cx,
                 )
             }))
-            // Trading toolbar: fixed-height size, leverage, risk, exit, Live, and window-launch
-            // sections. It is one chrome row rather than a dock panel.
-            .children(chrome_stubbed().then(|| div().w_full().h(px(design::toolbar_height(cx)))))
-            .children((!chrome_stubbed()).then(|| {
-                let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
-                controls::toolbar(
-                    &self.backend,
-                    &self.group,
-                    self.size_edit.clone(),
-                    &self.size_input,
-                    self.sell_edit.clone(),
-                    &self.sell_input,
-                    &cx.entity(),
-                    metric_popup,
-                    toolbar_max_order,
-                    &toolbar_quote,
-                    chrome_width,
-                    &lite,
-                    cx,
-                )
-            }))
-            // One DockArea: Classic keeps its local tree; Auto adds the rail around shared topology.
             .child({
-                let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
-                self.workspace_body(chrome_width, p, cx)
-            })
-            // ── Status bar, fully ported from egui's lower `shell::ui` panel ──
-            .child({
-                let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);
-                self.status_bar(&status, snap, book_levels, fps, chrome_width, cx)
+                let toolbar = if chrome_stubbed() {
+                    div()
+                        .w_full()
+                        .h(px(design::toolbar_height(cx)))
+                        .into_any_element()
+                } else {
+                    let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
+                    controls::toolbar(
+                        &self.backend,
+                        &self.group,
+                        self.size_edit.clone(),
+                        &self.size_input,
+                        self.sell_edit.clone(),
+                        &self.sell_input,
+                        &cx.entity(),
+                        metric_popup,
+                        toolbar_max_order,
+                        &toolbar_quote,
+                        chrome_width,
+                        &lite,
+                        cx,
+                    )
+                    .into_any_element()
+                };
+                let dock = {
+                    let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
+                    self.workspace_body(chrome_width, p, cx)
+                };
+                let status = {
+                    let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);
+                    self.status_bar(&status, snap, book_levels, fps, chrome_width, cx)
+                        .into_any_element()
+                };
+                super::workspace_stack(toolbar, dock, status, &self.workspace_scroll, window, cx)
             })
             // The header's in-flow logo and spacer own dragging. A fixed overlay here would
             // cover MANUAL/AUTO when the responsive header hides its logo (#712).
@@ -466,4 +471,45 @@ impl Render for Shell {
             .child(activity_hook)
             .child(modifier_hook)
     }
+}
+
+/// Keep the frame buttons pinned. When stacked chrome leaves less than a chart and
+/// its controls, the toolbar, full dock and footer scroll together below the title.
+pub(crate) fn workspace_stack(
+    toolbar: impl IntoElement,
+    dock: impl IntoElement,
+    status: impl IntoElement,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let minimum = design::ui_px(cx, 300.);
+    let body = v_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .child(toolbar)
+        .child(v_flex().w_full().flex_1().min_h(minimum).child(dock))
+        .child(status);
+    let bar = moon_ui::moon_scrollbar_overlay_with_palette(
+        "workspace-overflow-bar",
+        scroll,
+        moon_ui::MoonScrollAxis::Vertical,
+        moon_ui::MoonScrollbarVisibility::Always,
+        MoonPalette::active(cx),
+        window,
+        cx,
+    );
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            body.id("workspace-overflow")
+                .h_full()
+                .overflow_y_scroll()
+                .track_scroll(scroll),
+        )
+        .children(bar)
 }
