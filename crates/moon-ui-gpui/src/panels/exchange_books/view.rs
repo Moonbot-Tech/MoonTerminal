@@ -79,8 +79,7 @@ pub(super) fn half_rows(scroll: &ScrollHandle, cx: &App) -> i64 {
     half_rows_for_height(scroll.bounds().size.height, cx)
 }
 
-/// Fit an odd number of rows around the anchor. Round up so partial edge rows reach
-/// both ends of the viewport, including after a dock resize or a UI scale change.
+/// Center an odd number of whole rows. A partial cell must never take an order.
 pub(super) fn half_rows_for_height(height: Pixels, cx: &App) -> i64 {
     let height = f32::from(height);
     if height <= 0.0 {
@@ -89,7 +88,7 @@ pub(super) fn half_rows_for_height(height: Pixels, cx: &App) -> i64 {
     }
     let body = height - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
     let rows = body / row_height(cx);
-    ((rows - 1.0) * 0.5).ceil().max(1.0) as i64
+    ((rows - 1.0) * 0.5).floor().max(0.0) as i64
 }
 
 /// All venues share the same two-line header and row geometry.
@@ -133,7 +132,7 @@ fn detail(cx: &App) -> Div {
         .text_color(rgb(design::chrome_label_color(MoonPalette::active(cx))))
 }
 
-/// The outside ticks may be clipped in a short dock. The central prices stay aligned.
+/// Center the complete rows around the shared anchor.
 fn rows() -> Div {
     v_flex()
         .flex_1()
@@ -149,7 +148,9 @@ fn plot(grid: Option<Grid>) -> Div {
         .when_some(grid.and_then(|grid| grid.band), |body, band| {
             body.flex_none()
                 .mt(px(band.top.max(0.)))
-                .h(px((band.axis.bottom - band.axis.top) / band.scale))
+                .h(px(
+                    (band.axis.bottom - band.axis.top) / band.scale + band.bottom.min(0.)
+                ))
         })
 }
 
@@ -537,6 +538,7 @@ fn book(
     width: f32,
     detached: bool,
     model: &BooksViewModel,
+    viewport_height: Pixels,
     press: impl Fn(&RowBinding, &MouseDownEvent, &mut Window, &mut App) + Clone + 'static,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -590,9 +592,20 @@ fn book(
                 }))
             }
         } else {
+            // A retained model can still carry the previous window's row count after a resize.
+            let rows = &column.rows;
+            let visible = if grid.band.is_some() || viewport_height <= px(0.) {
+                rows.as_slice()
+            } else {
+                let body = f32::from(viewport_height)
+                    - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
+                let count = (body / row_height(cx)).floor() as usize;
+                let trim = rows.len().saturating_sub(count).div_ceil(2);
+                rows.get(trim..rows.len().saturating_sub(trim))
+                    .unwrap_or_default()
+            };
             body.children(
-                column
-                    .rows
+                visible
                     .iter()
                     .filter(|row| grid.full_row(row.price_ticks))
                     .map(|row| {
@@ -734,6 +747,7 @@ pub(super) fn books(
                     layout.widths[index],
                     detached,
                     model,
+                    scroll.bounds().size.height,
                     move |binding, event, window, cx| {
                         if visible_book(&scroll, index, event.position.x, window.scale_factor()) {
                             press(binding, event, window, cx);

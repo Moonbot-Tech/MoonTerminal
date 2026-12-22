@@ -309,7 +309,7 @@ impl ExchangeBooksPanel {
         let target = &binding.target;
         // A retained chart can pan between repaints. Read before borrowing the backend
         // for dispatch, and compare the resulting axis with the actual rendered target.
-        let current_band = target.band.and_then(|_| self.current_band(cx));
+        let current_band = self.current_band(cx);
         let Some(backend) = self.backend.upgrade() else {
             return;
         };
@@ -336,16 +336,21 @@ impl ExchangeBooksPanel {
             )?;
             let cfg = b.preview.as_ref().unwrap_or(&b.config);
             let intent = book_placement(&cfg.hotkeys, button, event.modifiers, clicks)?;
+            if target.band != current_band {
+                self.click.reset();
+                self.last_press = None;
+                return Some(BookOrderSent {
+                    placed: false,
+                    quote_refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
+                });
+            }
             let source = b.session.market_source();
             // Dispatch reads current facts even before their observer fires. Reconcile this
             // uncached result on the next poll even if the previous binding is now invalid.
             self.catalog_dirty = true;
             let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
-            let band = match intent {
-                Placement::AtPrice { .. } => current_band,
-                Placement::Market { .. } => target.band,
-            };
-            let current = live.current_target(b, &source, self.last_grid.as_ref(), binding, band);
+            let current =
+                live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
             let core = target.core;
             let market = &target.market;
             let known = known_uids(b.session.store().core(core)?, market);

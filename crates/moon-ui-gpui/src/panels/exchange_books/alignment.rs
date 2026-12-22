@@ -5,6 +5,9 @@ use moon_chart::price_level::PriceRows;
 
 use super::{ExchangeBooksPanel, view};
 
+/// Release the exact strip that granted the inset, even if the group has since replaced it.
+pub(super) type ReleaseInset = Box<dyn FnOnce(&mut App)>;
+
 /// Device coordinates from the chart, plus the offset of the sibling GPUI content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Band {
@@ -114,21 +117,37 @@ impl ExchangeBooksPanel {
         if self.band == band {
             return false;
         }
-        self.band = band;
-        if let Some(charts) = self.charts(cx) {
-            charts.update(cx, |chart, cx| {
-                chart.align_book(band.map(|b| [-b.top, -b.bottom]), cx)
-            });
+        if let (Some(band), Some(charts)) = (band, self.charts(cx)) {
+            self.reserve_inset(band, &charts, crate::chart_tabs::ChartTabs::align_book, cx);
+        } else {
+            self.stop_tracking(cx);
         }
         true
     }
 
+    /// Keep a weak owner so the book never extends the chart's lifetime.
+    pub(super) fn reserve_inset<T: 'static>(
+        &mut self,
+        band: Band,
+        charts: &gpui::Entity<T>,
+        align: fn(&mut T, Option<[f32; 2]>, &mut Context<T>),
+        cx: &mut App,
+    ) {
+        self.band = Some(band);
+        charts.update(cx, |chart, cx| {
+            align(chart, Some([-band.top, -band.bottom]), cx)
+        });
+        let owner = charts.downgrade();
+        self.release_inset = Some(Box::new(move |app| {
+            let _ = owner.update(app, |chart, cx| align(chart, None, cx));
+        }));
+    }
+
     /// A closed, parked or released book cannot reserve space in another panel.
     pub(super) fn stop_tracking(&mut self, cx: &mut App) {
-        if self.band.take().is_some()
-            && let Some(charts) = self.charts(cx)
-        {
-            charts.update(cx, |chart, cx| chart.align_book(None, cx));
+        self.band = None;
+        if let Some(release) = self.release_inset.take() {
+            release(cx);
         }
     }
 }

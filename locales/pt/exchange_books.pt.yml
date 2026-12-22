@@ -1,6 +1,7 @@
 _version: 1
 
 exchange_books.ladder: "Escada"
+exchange_books.price_moved: "O preço mudou — clique novamente"
 exchange_books.depth: "Profundidade"
 
 exchange_books.spot: "à vista"
