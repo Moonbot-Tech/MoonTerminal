@@ -696,6 +696,12 @@ impl RowBinding {
         })
     }
 
+    /// An adjacent chart may be too zoomed out to align. Compare the effective grid
+    /// on both sides, falling back to the raw axis only when the target disappeared.
+    pub(super) fn axis_changed(&self, current: Option<&OrderTarget>, raw: Option<Band>) -> bool {
+        self.target.band != current.map_or(raw, |target| target.band)
+    }
+
     /// A changed destination or tick must never reinterpret a press on a previous render.
     fn checked_target(&self, current: Option<&OrderTarget>, short: bool) -> Option<&OrderTarget> {
         let allowed = if short { self.sell } else { self.buy };

@@ -207,6 +207,8 @@ fn aligned_press_is_invalid_after_a_pan() {
     let mut unchanged = (*after).clone();
     unchanged.band = before.band;
     assert_eq!(&unchanged, before.as_ref());
+    assert!(press.axis_changed(Some(&after), Some(band)));
+    assert!(press.axis_changed(None, Some(band)));
     assert!(press.price(Some(&after), false).is_none());
     assert!(press.price(Some(&after), true).is_none());
     for short in [false, true] {
@@ -382,6 +384,22 @@ fn panned_plot_does_not_move_the_fallback_anchor() {
     assert_eq!(depth.price(Some(&depth.target), true), Some(667.));
     books.sample_fixture(&source, 14, now);
     assert_eq!(books.grid.expect("local").rows(), 616..=644);
+
+    // Zoom beyond the coarsest ladder step. A live adjacent chart still exists,
+    // but the local grid is the authority on both paint and press.
+    let mut tiny = band;
+    tiny.axis.price_to_px = 0.00000001;
+    books.sample_band(&source, 14, now, Some(tiny));
+    let local = books.columns[0].depth_binding().expect("fallback target");
+    assert!(local.band.is_none());
+    let row = books.columns[0]
+        .rows
+        .iter()
+        .find(|r| r.price_ticks == 629)
+        .expect("bid");
+    let press = books.columns[0].bind(row).expect("local press");
+    assert!(!press.axis_changed(Some(&local), Some(tiny)));
+    assert!(press.axis_changed(Some(&click.target), Some(band)));
 }
 
 /// An expired snapshot must keep its two sides for context but lose its order bindings.

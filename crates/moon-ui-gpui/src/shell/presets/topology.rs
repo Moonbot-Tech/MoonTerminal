@@ -388,8 +388,8 @@ fn flexible_width(node: &Live) -> f32 {
 
 /// A temporary fitted basis belongs to this window only. Match on the contents of the
 /// slot and its axis so that a tab activation is harmless and a divider drag wins.
-#[derive(Default)]
-pub(in crate::shell) struct DockFit {
+#[derive(Clone, Default)]
+pub(crate) struct DockFit {
     sizes: std::collections::HashMap<(bool, Vec<String>), (f32, f32)>,
 }
 
@@ -406,17 +406,36 @@ fn slot_names(node: &Live) -> Vec<String> {
 impl DockFit {
     /// Undo only sizes still equal to what the last fit actually installed.
     fn preferred(&self, horizontal: bool, slot: &Live, size: f32) -> f32 {
-        if !self.sizes.is_empty()
-            && let Some(&(preferred, fitted)) = self.sizes.get(&(horizontal, slot_names(slot)))
-            && size == fitted
-        {
-            return preferred;
+        if self.sizes.is_empty() {
+            return size;
         }
-        size
+        let names = slot_names(slot);
+        if let Some(&(preferred, fitted)) = self.sizes.get(&(horizontal, names.clone())) {
+            return if size == fitted { preferred } else { size };
+        }
+        // Closing or moving a panel can change the subtree without moving its divider.
+        // Require an unchanged basis and an unambiguous surviving panel on this axis.
+        let mut matches = self
+            .sizes
+            .iter()
+            .filter_map(|((axis, old), &(preferred, fitted))| {
+                (*axis == horizontal
+                    && fitted == size
+                    && old.iter().any(|name| names.contains(name)))
+                .then_some(preferred)
+            });
+        let Some(preferred) = matches.next() else {
+            return size;
+        };
+        if matches.all(|other| other == preferred) {
+            preferred
+        } else {
+            size
+        }
     }
 
     /// Keep window geometry out of both docks.json and the preset capture.
-    pub(in crate::shell) fn restore(&self, dump: &mut DockAreaState) {
+    pub(crate) fn restore(&self, dump: &mut DockAreaState) {
         if !self.sizes.is_empty() {
             self.restore_node(&mut dump.center);
         }

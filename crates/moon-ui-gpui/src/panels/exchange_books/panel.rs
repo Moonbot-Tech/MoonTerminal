@@ -336,14 +336,6 @@ impl ExchangeBooksPanel {
             )?;
             let cfg = b.preview.as_ref().unwrap_or(&b.config);
             let intent = book_placement(&cfg.hotkeys, button, event.modifiers, clicks)?;
-            if target.band != current_band {
-                self.click.reset();
-                self.last_press = None;
-                return Some(BookOrderSent {
-                    placed: false,
-                    quote_refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
-                });
-            }
             let source = b.session.market_source();
             // Dispatch reads current facts even before their observer fires. Reconcile this
             // uncached result on the next poll even if the previous binding is now invalid.
@@ -351,6 +343,14 @@ impl ExchangeBooksPanel {
             let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
             let current =
                 live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
+            if binding.axis_changed(current.as_ref(), current_band) {
+                self.click.reset();
+                self.last_press = None;
+                return Some(BookOrderSent {
+                    placed: false,
+                    quote_refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
+                });
+            }
             let core = target.core;
             let market = &target.market;
             let known = known_uids(b.session.store().core(core)?, market);

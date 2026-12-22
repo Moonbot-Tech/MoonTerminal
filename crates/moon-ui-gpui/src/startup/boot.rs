@@ -302,6 +302,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         header_ticker_default: None,
         last_header_ticker_refresh: None,
         dock_states,
+        manual_fits: Default::default(),
         dock_dirty: false,
         dock_layout_reset_generation: 0,
         dock_open_requests: Vec::new(),

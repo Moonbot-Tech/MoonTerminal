@@ -506,14 +506,25 @@ impl Shell {
                                 {
                                     return;
                                 }
+                                // Panel callbacks may read Backend while the dock updates.
+                                let mut fit = this
+                                    .backend
+                                    .read(cx)
+                                    .manual_fits
+                                    .get(&this.group)
+                                    .cloned()
+                                    .unwrap_or_default();
                                 this.dock.update(cx, |dock, cx| {
                                     super::presets::sections::manual_dock::refit(
-                                        &mut this.manual_fit,
+                                        &mut fit,
                                         dock,
                                         [size.width.into(), size.height.into()],
                                         window,
                                         cx,
                                     );
+                                });
+                                this.backend.update(cx, |b, _| {
+                                    b.manual_fits.insert(this.group.clone(), fit);
                                 });
                             });
                         });

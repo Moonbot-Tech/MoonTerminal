@@ -382,7 +382,12 @@ impl Shell {
                     let outline = dock.update(app, |area, cx| tree_outline(&area.dump(cx).center));
                     dock_log(&format!("[dock] detach {key}: tree={outline}"));
                 }
-                match captured_slot(&dock, &panel_name, app) {
+                let state = dock.read(app).dump(app);
+                match captured_slot(
+                    state,
+                    &panel_name,
+                    backend.read(app).manual_fits.get(&group),
+                ) {
                     Some(DockSlot::Split {
                         siblings,
                         slot_panels,
@@ -958,7 +963,11 @@ enum DockSlot {
 ///
 /// A standalone leaf directly in a split becomes [`DockSlot::Split`]; a tab becomes
 /// [`DockSlot::Tab`]. All dock zones are searched in order and the first match wins.
-fn captured_slot(dock: &Entity<DockArea>, panel_name: &str, app: &mut App) -> Option<DockSlot> {
+fn captured_slot(
+    mut state: DockAreaState,
+    panel_name: &str,
+    fit: Option<&super::presets::DockFit>,
+) -> Option<DockSlot> {
     /// Return the first leaf-panel name in a subtree for use as a sibling anchor.
     fn first_panel_name(node: &PanelState) -> Option<String> {
         if matches!(node.info, PanelInfo::Panel(_)) && !node.panel_name.is_empty() {
@@ -1039,7 +1048,9 @@ fn captured_slot(dock: &Entity<DockArea>, panel_name: &str, app: &mut App) -> Op
         }
         node.children.iter().find_map(|c| walk(c, target))
     }
-    let state = dock.update(app, |area, cx| area.dump(cx));
+    if let Some(fit) = fit {
+        fit.restore(&mut state);
+    }
     walk(&state.center, panel_name)
         .or_else(|| {
             state

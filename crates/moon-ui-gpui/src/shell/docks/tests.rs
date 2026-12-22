@@ -11,6 +11,49 @@ use super::{
     open_action, open_dock_panel, tree_outline,
 };
 
+/// A detached book must repin at its preferred width even after the host widens.
+#[test]
+fn exchange_books_detach_captures_the_preferred_split_basis() {
+    use moon_ui::{
+        DockAreaState, DockTopologyByName, DockTopologyNode as Node, PanelInfo, PanelState,
+    };
+    let mut layout = DockTopologyByName {
+        center: Node::Split {
+            horizontal: true,
+            items: vec![
+                Node::Panel {
+                    name: "ChartTabs".into(),
+                },
+                Node::Panel {
+                    name: "ExchangeBooks".into(),
+                },
+            ],
+            sizes: vec![None, Some(398.)],
+        },
+        ..Default::default()
+    };
+    let mut fit = crate::shell::presets::DockFit::default();
+    fit.fit(&mut layout, [360., 500.]);
+    let Node::Split { sizes, .. } = layout.center else {
+        panic!("chart and books")
+    };
+    let fitted = sizes[1].expect("books");
+    assert!(fitted < 398.);
+    let state = DockAreaState {
+        center: PanelState::new("")
+            .child(PanelState::new("ChartTabs"))
+            .child(PanelState::new("ExchangeBooks"))
+            .info(PanelInfo::stack(vec![0., fitted], true)),
+        ..Default::default()
+    };
+    let Some(super::DockSlot::Split { size, .. }) =
+        super::captured_slot(state, "ExchangeBooks", Some(&fit))
+    else {
+        panic!("split slot")
+    };
+    assert_eq!(size, 398.);
+}
+
 /// Home tabs must still re-home on close, and an unknown name must never create a panel.
 #[test]
 fn only_registered_panels_without_a_home_open_beside_charts_and_close_for_good() {

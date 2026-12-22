@@ -360,8 +360,7 @@ impl Shell {
                 }
                 crate::diag::bump(&crate::diag::DOCK_DUMP);
                 let _dump_us = crate::diag::scope(&crate::diag::DOCK_DUMP_US);
-                let mut state = dock.read(cx).dump(cx);
-                this.manual_fit.restore(&mut state);
+                let state = dock.read(cx).dump(cx);
                 let group = this.group.clone();
                 this.backend.update(cx, |b, _| {
                     b.store_manual_edit(group, state);
@@ -595,7 +594,6 @@ impl Shell {
             preset_hidden: Vec::new(),
             first_preset_scheduled: false,
             dock_extent: Default::default(),
-            manual_fit: Default::default(),
             auto_only_panels: Vec::new(),
             exchange_logo_prewarm_started: false,
             exchange_logos_ready: false,

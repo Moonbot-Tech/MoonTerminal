@@ -196,7 +196,9 @@ impl SectionGlue for ManualDock {
         });
         cx.manual_applied = fit.is_some();
         if let Some(fit) = fit {
-            cx.shell.manual_fit = fit;
+            cx.shell.backend.update(cx.app, |b, _| {
+                b.manual_fits.insert(cx.group.clone(), fit);
+            });
         }
         if cx.manual_applied
             && let Some(style) = cx
