@@ -189,6 +189,7 @@ pub fn toolbar(
     };
     let max_order_value = max_order.format_compact(|v| fmt::short(v, fmt::Form::Label), quote);
     let max_order_tip = max_order.tooltip(quote);
+    let screener_label = t!("toolbar.screener").to_string();
     let analytics_label = t!("toolbar.analytics").to_string();
     let strategies_label = t!("toolbar.strategies").to_string();
     let settings_label = t!("shell.settings_btn").to_string();
@@ -198,6 +199,7 @@ pub fn toolbar(
         &size_cells,
         &sell_cells,
         LauncherLabels {
+            screener: &screener_label,
             analytics: &analytics_label,
             strategies: &strategies_label,
             settings: &settings_label,
@@ -459,10 +461,11 @@ pub fn toolbar(
     let folds = fit.launchers;
     let launch = |launcher: Launcher| {
         let labeled_width = match launcher {
+            Launcher::Screener => fit.screener_width,
             Launcher::Strategies => fit.strategies_width,
             Launcher::Analytics => fit.analytics_width,
             Launcher::Settings => fit.settings_width,
-            Launcher::ProfitMonitor | Launcher::Screener => None,
+            Launcher::ProfitMonitor => None,
         };
         launch_target(launcher, group, labeled_width)
     };
@@ -496,6 +499,12 @@ pub fn toolbar(
             |row| {
                 row.child(design::chrome_divider(cx, p)).child(
                     section()
+                        // Launcher captions are control captions, so they read in the UI face. It
+                        // is set on the section rather than per button because `MoonButton` can
+                        // only force MONO on its own segments -- it has no proportional prop, and
+                        // inherits otherwise. Paired with `launcher_label_width`, which measures
+                        // the same family.
+                        .font_family(design::ui_font())
                         .children(button(Launcher::ProfitMonitor))
                         .children(button(Launcher::Screener)),
                 )
@@ -506,11 +515,7 @@ pub fn toolbar(
             |row| {
                 row.child(design::chrome_divider(cx, p)).child(
                     section()
-                        // Launcher captions are control captions, so they read in the UI face. It
-                        // is set on the section rather than per button because `MoonButton` can
-                        // only force MONO on its own segments -- it has no proportional prop, and
-                        // inherits otherwise. Paired with `launcher_label_width`, which measures
-                        // the same family.
+                        // The UI face, as for the Screener's section above.
                         .font_family(design::ui_font())
                         .children(button(Launcher::Strategies))
                         .children(button(Launcher::Analytics)),
@@ -662,7 +667,7 @@ pub(super) fn launch_target(
             id: "toolbar-screener",
             label: t!("toolbar.screener").to_string(),
             icon: "icons/chart-pie.svg",
-            labeled_width: None,
+            labeled_width,
             workspace_owner: None,
             open: crate::screener::open,
         },

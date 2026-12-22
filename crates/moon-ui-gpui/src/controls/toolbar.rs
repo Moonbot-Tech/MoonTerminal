@@ -76,12 +76,14 @@ const SELL_CAPTION: &str = "Sell";
 /// Stable unit for group-local manual order-size equivalents.
 const SIZE_UNIT: &str = "USDT eq.";
 
-/// The localized labels of the three singleton-window launchers at the row's trailing edge.
+/// The localized labels of the four labeled singleton-window launchers at the row's trailing edge
+/// (Profit Monitor has none: it is icon-only at every width).
 ///
 /// Grouped because they are ONE fact — the trailing cluster's text — and the budget reads all
-/// three or none of them. Passing them separately also pushed [`row_fit`] past the argument count
+/// four or none of them. Passing them separately also pushed [`row_fit`] past the argument count
 /// where a reader stops tracking which string is which.
 struct LauncherLabels<'a> {
+    screener: &'a str,
     analytics: &'a str,
     strategies: &'a str,
     settings: &'a str,
@@ -109,6 +111,8 @@ struct LabelWidths {
     /// The VALUE itself is not on this ladder: it is permanently visible and therefore part of the
     /// unsheddable `controls` budget instead — only the word naming it may go.
     max_order_caption: f32,
+    /// Extra width of the Screener launcher label, the first of all to go.
+    screener: f32,
 }
 
 /// Visibility of every optional label at one available row width.
@@ -121,6 +125,7 @@ struct LabelLadder {
     analytics: bool,
     sell: bool,
     max_order_caption: bool,
+    screener: bool,
 }
 
 /// One of the trailing window launchers, named in the order they FOLD into the overflow menu.
@@ -308,6 +313,8 @@ struct RowFit {
     launchers: LauncherFold,
     size_caption: Option<SharedString>,
     sell_caption: Option<SharedString>,
+    /// Complete Screener-button width when its label fits; `None` renders it icon-only.
+    screener_width: Option<f32>,
     /// Complete Analytics-button width when its label fits; `None` renders it icon-only.
     analytics_width: Option<f32>,
     /// Complete Strategies-button width when its label fits; `None` renders it icon-only.
