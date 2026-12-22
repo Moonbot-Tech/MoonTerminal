@@ -5284,6 +5284,106 @@ const SCREENS = [
         await settle(p);
         await assertCoinQtyClips(p);
     } },
+    { name: "notify-unconfirmed", api: { "/api/notify/save": () => ({ status: 504 }) }, run: async (p, t) => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        const save = p.locator("[data-settings-save]");
+        const before = await save.boundingBox();
+        await save.click();
+        await p.waitForSelector(".settings-status button");
+        const check = await p.locator(".settings-status button").boundingBox();
+        const after = await save.boundingBox();
+        if (Math.abs(after.y - before.y) > 1 || check.y + check.height > after.y + 1 ||
+            await p.locator(".settings-status.error").count() || !(await p.innerText(".settings-status")).includes(t.mini_settings_unconfirmed))
+            throw new Error("Unconfirmed save displaced the footer " + JSON.stringify({ before, after, check }));
+    } },
+    { name: "notify-late", api: { "/api/notify/save": () => ({ status: 504 }) }, run: async (p, t) => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        await p.click("[data-settings-save]");
+        await p.waitForSelector(".settings-status button");
+        const save = p.locator("[data-settings-save]");
+        const before = await save.boundingBox();
+        await p.evaluate(async ([base, text]) => {
+            (await import(base + "/js/ui/cmd-line.js")).showCmdLine(text, "warn");
+        }, [ASSET_BASE, t.mini_strategy_unknown]);
+        await settle(p);
+        const after = await save.boundingBox();
+        const footer = await p.locator(".settings-save-wrap").boundingBox();
+        const receipt = await p.locator("#cmd-status .cmd-status").boundingBox();
+        if (Math.abs(after.y - before.y) > 1 || (receipt.x + receipt.width > footer.x && receipt.y + receipt.height > footer.y + 1))
+            throw new Error("Late result overlaps or moves footer " + JSON.stringify({ before, after, receipt, footer }));
+    } },
+    { name: "notify-wrap", viewports: [{ width: 844, height: 390 }], scales: ["large"], run: async p => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        const grip = p.locator(".settings-divider:visible");
+        const amount = p.locator('[data-settings="profit"]');
+        const text = "0." + "0".repeat(33) + "1";
+        if (await grip.count()) await grip.press("Home");
+        await amount.fill(text);
+        if (await grip.count()) await grip.press("End");
+        await settle(p);
+        await amount.scrollIntoViewIfNeeded();
+        const size = await amount.evaluate(n => [n.scrollHeight, n.clientHeight]);
+        if (size[0] > size[1] + 1 || await amount.inputValue() !== text) throw new Error("Amount clipped " + size);
+    } },
+    ...["all", "only"].map(kind => ({
+        name: "notify-empty-" + kind, api: () => {
+            const data = fixture("notify");
+            data.cores = [];
+            data.settings.trades.cores = { kind, ids: [] };
+            return { "/api/notify": data };
+        }, run: async (p, t) => {
+            await openNotifications(p);
+            if (kind === "all") await p.click('[data-settings="scope-only"]');
+            const reason = await p.innerText(".settings-core-error");
+            if (await p.isVisible("[data-settings-search]") || reason.includes(t.mini_settings_no_access) !== (kind === "only") ||
+                !await p.isDisabled("[data-settings-save]") || await p.getAttribute('[data-settings="scope-only"]', "aria-pressed") !== "true")
+                throw new Error("Unexpected zero-core picker " + reason);
+        },
+    })),
+    { name: "notify-skeleton", run: async p => {
+        let resume;
+        const held = new Promise(resolve => { resume = resolve; });
+        await p.route("**/api/notify", async route => {
+            await held;
+            await route.fulfill({ json: fixture("notify") });
+        });
+        await nav(p, "settings");
+        const large = p.locator('[data-settings="ui-scale:large"]');
+        const box = await large.boundingBox();
+        const before = await p.evaluate(() => localStorage.getItem("mt_ui_scale"));
+        await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        const active = await large.evaluate(b => { b.focus(); return document.activeElement === b; });
+        const chevron = await p.isVisible(".settings-loading .chev");
+        resume();
+        await p.waitForSelector(".settings-loading", { state: "detached" });
+        if (active || chevron || before !== await p.evaluate(() => localStorage.getItem("mt_ui_scale")))
+            throw new Error("Loading controls are active or show navigation");
+        await large.press("Space");
+        if (await large.getAttribute("aria-pressed") !== "true") throw new Error("Scale remained inert");
+    } },
+    { name: "notify-cloud", before: p => p.addInitScript(() => {
+        window.Telegram.WebApp.CloudStorage = {
+            getItem() {}, setItem() {}, getItems: (_, done) => { window.finishCloud = done; },
+        };
+    }), run: async p => {
+        await nav(p, "settings");
+        await p.click('[data-settings-category="chart"]');
+        const compact = p.locator('[data-settings="chart-detects:true"]');
+        await compact.press("Space");
+        const kept = await compact.evaluate(b => {
+            const menu = document.querySelector(".settings-menu");
+            const detail = b.closest(".settings-content");
+            const y = detail.scrollTop;
+            const left = menu?.scrollTop;
+            window.finishCloud(null, {});
+            return b === document.activeElement && b.isConnected && b.getAttribute("aria-pressed") === "true" &&
+                y === detail.scrollTop && left === menu?.scrollTop;
+        });
+        if (!kept) throw new Error("Cloud reply lost chart focus or scroll");
+    } },
     // Bot-only filters override the dollar rule even when the dollar fields are blank.
     { name: "settings-currency", api: () => {
         const data = fixture("notify");
@@ -5294,7 +5394,8 @@ const SCREENS = [
         await openNotifications(p);
         const hint = p.locator("[data-settings-hint]");
         const text = await hint.innerText();
-        if (!text.includes(t.mini_settings_currency_rules) || text.includes(t.mini_settings_filter_all)) {
+        if (!text.endsWith("\n" + t.mini_settings_currency_rules) || text.includes(t.mini_settings_filter_all) ||
+            !text.includes(t.mini_settings_no_usd)) {
             throw new Error("currency rules missing: " + text);
         }
         await p.fill('[data-settings="loss"]', "10");
@@ -5479,6 +5580,8 @@ const SCREENS = [
             await p.click(".settings-status button");
             const message = { failed: t.mini_settings_check_failed, other: t.mini_settings_other, old: t.mini_settings_not_saved }[outcome];
             await p.waitForFunction(text => document.querySelector(".settings-status").textContent.startsWith(text), message);
+            if (!await p.isVisible(outcome === "failed" ? ".settings-status.failed" : ".settings-status.warning"))
+                throw new Error("Wrong verification tone " + outcome);
             if (await p.isVisible(".settings-status button") !== (outcome === "failed")) throw new Error("incorrect check action");
             const request = p.waitForRequest("**/api/notify/save");
             await p.click("[data-settings-save]");

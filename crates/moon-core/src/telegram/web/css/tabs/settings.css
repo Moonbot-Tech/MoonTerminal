@@ -18,6 +18,17 @@ section.two-columns {
     grid-template-columns: var(--split-width) var(--chart-target) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
 }
+/* The rail owns landscape feedback. Above bottom navigation, keep Save anchored
+   and reserve the result's height inside the scrollable part of the detail. */
+body:not(.side-nav) section[data-tab="settings"]:has(.settings-save-wrap) {
+    --bottom-space: var(--nav-h);
+}
+body:not(.side-nav):has(section[data-tab="settings"]:not([hidden]) .settings-save-wrap) .cstack {
+    bottom: calc(var(--nav-h) + var(--settings-footer-h, 0px));
+}
+body:not(.side-nav) .settings-content:has(+ .settings-save-wrap) {
+    margin-bottom: var(--feedback-h, 0px);
+}
 .settings-divider {
     touch-action: none;
     cursor: col-resize;
@@ -135,7 +146,8 @@ section[data-tab="settings"] .card {
     margin: var(--sp-0-5) 0 0;
 }
 .settings-category-error .settings-category-summary, .settings-core-error, .settings-field-error,
-.settings-status.error, .settings-input.invalid { color: var(--shell-danger); }
+.settings-status.failed, .settings-input.invalid { color: var(--shell-danger); }
+.settings-status.warning { color: var(--shell-warn); }
 .settings-category .chev {
     width: var(--tap);
     display: grid;
@@ -250,7 +262,7 @@ textarea.settings-input {
 .settings-unit { width: calc(28 * var(--px)); color: var(--shell-muted); }
 .settings-options:not(.settings-head + *) { border-top: 1px solid var(--shell-line); }
 .settings-options .settings-label:has(+ :disabled), section[data-tab="settings"] :disabled:not(.settings-save) { opacity: .6; }
-.settings-hint { margin: 0; line-height: 1.45; border-top: 1px solid var(--shell-line); }
+.settings-hint { margin: 0; line-height: 1.45; border-top: 1px solid var(--shell-line); white-space: pre-line; }
 .settings-hint:empty { display: none; }
 .settings-save-wrap {
     max-height: max(48%, calc(2 * var(--tap) + var(--sp-3)));
@@ -289,4 +301,5 @@ textarea.settings-input {
     border-radius: var(--sp-1-5);
     color: transparent;
 }
-.settings-loading .settings-menu :is(.settings-category-text, .settings-choices) * { visibility: hidden; }
+.settings-loading .settings-menu :is(.settings-category-text, .settings-choices) *,
+.settings-loading .settings-menu .chev { visibility: hidden; }

@@ -72,6 +72,24 @@ function settingsChartSummary() {
     return tr(chartLayers.compact ? "mini_settings_chart_detects_compact_short" : "mini_settings_chart_detects_full_short");
 }
 
+/** Reflect late cloud reads without replacing the focused choice or either scroll container. */
+function syncChartSettings() {
+    var host = sections.settings;
+    var summary = host.querySelector('[data-settings-category="chart"] .settings-category-summary');
+    if (summary) summary.textContent = settingsChartSummary();
+    for (var control of host.querySelectorAll("[data-chart-layer]")) {
+        var value = chartLayers[control.dataset.chartLayer];
+        if (control.getAttribute("role") === "switch") control.setAttribute("aria-checked", String(value));
+        else {
+            var on = control.value === String(value);
+            control.classList.toggle("on", on);
+            control.setAttribute("aria-pressed", String(on));
+        }
+    }
+    var note = host.querySelector(".settings-compact-note");
+    if (note) note.textContent = tr(chartLayers.compact ? "mini_settings_chart_compact_note" : "mini_settings_chart_detects_note");
+}
+
 /**
  * Settings → Chart (moon-mobile's «График»): the mark price line, liquidations, the detect
  * cards beside the chart, the session «Сес:» counts from, Join and Split, the grid, its
@@ -85,72 +103,71 @@ function settingsChart(host) {
         setChartLayers(patch);
         paintSideButtons();
         hapticSelection();
-        settingsRender();
+        syncChartSettings();
     }
-    function toggle(attr, on, labelKey, noteKey, patch) {
+    /** Read the live layer when pressed, including any cloud update since rendering. */
+    function toggle(attr, field, labelKey, noteKey) {
         var row = el("div", "row spread settings-row");
         var text = el("div", "grow");
         text.appendChild(el("div", "settings-label", tr(labelKey)));
         if (noteKey) text.appendChild(el("div", "settings-caption", tr(noteKey)));
         row.appendChild(text);
-        row.appendChild(settingsSwitch(on, tr(labelKey), attr, function () { change(patch); }));
+        var control = settingsSwitch(chartLayers[field], tr(labelKey), attr, () => change({ [field]: !chartLayers[field] }));
+        control.dataset.chartLayer = field;
+        row.appendChild(control);
         card.appendChild(row);
     }
-    function choices(attr, titleKey, items, current, field, short) {
+    /** Keep a typed value for the write and a string value for matching subsequent reads. */
+    function choices(attr, titleKey, items, field, short) {
         var block = card.appendChild(el("div", "settings-block"));
         block.appendChild(el("div", "settings-label settings-sub", tr(titleKey)));
         var group = el("div", "settings-choices" + (short ? " short" : ""));
         group.setAttribute("role", "group");
         group.setAttribute("aria-label", tr(titleKey));
         items.forEach(function (item) {
-            var on = item.value === current;
-            var b = button("settings-choice" + (on ? " on" : ""), "", function () {
-                var patch = {};
-                patch[field] = item.value;
-                change(patch);
-                sections.settings.querySelector('[data-settings="' + b.dataset.settings + '"]')?.focus({ preventScroll: true });
-            });
-            b.setAttribute("aria-pressed", on ? "true" : "false");
+            var b = button("settings-choice", "", () => change({ [field]: item.value }));
+            b.dataset.chartLayer = field;
+            b.value = item.value;
             b.setAttribute("data-settings", attr + ":" + item.value);
             b.appendChild(el("span", "settings-label", tr(item.key)));
             if (item.note) b.appendChild(el("span", "settings-caption", tr(item.note)));
             group.appendChild(b);
         });
         block.appendChild(group);
-        if (field === "compact") block.appendChild(el("div", "settings-caption",
-            tr(current ? "mini_settings_chart_compact_note" : "mini_settings_chart_detects_note")));
+        if (field === "compact") block.appendChild(el("div", "settings-caption settings-compact-note"));
     }
-    toggle("chart-mark", chartLayers.mark, "mini_settings_chart_mark_title", "mini_settings_chart_mark_note", { mark: !chartLayers.mark });
-    toggle("chart-liq", chartLayers.liq, "mini_settings_chart_liq_title", "mini_settings_chart_liq_note", { liq: !chartLayers.liq });
+    toggle("chart-mark", "mark", "mini_settings_chart_mark_title", "mini_settings_chart_mark_note");
+    toggle("chart-liq", "liq", "mini_settings_chart_liq_title", "mini_settings_chart_liq_note");
     choices("chart-detects", "mini_settings_chart_detects", [
         { value: false, key: "mini_settings_chart_detects_full" },
         { value: true, key: "mini_settings_chart_detects_compact" }
-    ], chartLayers.compact, "compact");
+    ], "compact");
     choices("chart-session", "mini_settings_chart_session", [
         { value: "day", key: "mini_settings_chart_session_day" },
         { value: "month", key: "mini_settings_chart_session_month" },
         { value: "never", key: "mini_settings_chart_session_never" }
-    ], chartLayers.session, "session");
-    toggle("chart-join-split", chartLayers.joinSplit, "mini_settings_chart_join_split", "", { joinSplit: !chartLayers.joinSplit });
+    ], "session");
+    toggle("chart-join-split", "joinSplit", "mini_settings_chart_join_split", "");
     choices("chart-grid", "mini_settings_chart_grid", [
         { value: false, key: "mini_settings_chart_grid_dynamic" },
         { value: true, key: "mini_settings_chart_grid_static" }
-    ], chartLayers.gridStatic, "gridStatic");
+    ], "gridStatic");
     choices("chart-grid-level", "mini_settings_chart_grid_level", [
         { value: 0, key: "mini_settings_chart_grid_dim" },
         { value: 1, key: "mini_settings_chart_grid_normal" },
         { value: 2, key: "mini_settings_chart_grid_bright" },
         { value: 3, key: "mini_settings_chart_grid_contrast" }
-    ], chartLayers.gridLevel, "gridLevel", true);
+    ], "gridLevel", true);
     choices("chart-background", "mini_settings_chart_background", [
         { value: "theme", key: "mini_settings_chart_bg_theme" },
         { value: "dark_gray", key: "mini_settings_chart_bg_dark" },
         { value: "light_gray", key: "mini_settings_chart_bg_light" }
-    ], chartLayers.background, "background");
+    ], "background");
     choices("chart-span", "mini_settings_chart_span", SPAN_CHOICES.map(function (ms) {
         return { value: ms, key: "mini_settings_chart_span_" + ms / 60000 };
-    }), chartLayers.span, "span", true);
+    }), "span", true);
     host.appendChild(card);
+    syncChartSettings();
 }
 
 /** Say whether AddToChart detects are shown; the choice is this device's, not the bot's. */
@@ -405,8 +422,25 @@ function settingsMenu() {
         list.appendChild(row);
     }
     settingsScale(menu);
+    if (!settingsForm && !readError) {
+        list.inert = true;
+        menu.querySelector("[data-settings-scale]").inert = true;
+    }
     return menu;
 }
+
+/** Reflow amounts after divider, font or viewport changes. Ignore our own height writes. */
+const formSizes = new ResizeObserver(entries => {
+    for (var { target, contentRect } of entries) {
+        if (!target.isConnected || !target.offsetWidth) continue;
+        if (target.matches(".settings-save-wrap")) {
+            document.documentElement.style.setProperty("--settings-footer-h", target.offsetHeight + "px");
+        } else if (target.dataset.measuredWidth !== String(contentRect.width)) {
+            target.dataset.measuredWidth = contentRect.width;
+            fitAmount(target);
+        }
+    }
+});
 
 /** Preserve both scroll positions across switches, validation and the save lifecycle. */
 function settingsRender() {
@@ -424,6 +458,7 @@ function settingsRender() {
     var y = prev?.dataset.id === settingsCategoryId ? prev.scrollTop : 0;
     if (split && !settingsCategoryId) settingsCategoryId = readError ? "chart" : "notifications";
     var category = SETTINGS_CATEGORIES.find(entry => entry.id === settingsCategoryId);
+    formSizes.disconnect();
     clear(host);
     host.classList.toggle("settings-loading", !settingsForm && !readError);
     if (!category || split) {
@@ -444,7 +479,8 @@ function settingsRender() {
         heading.tabIndex = -1;
         if (category.id !== "notifications" || settingsForm) category.render(content);
         if (category.id === "notifications" && settingsForm) {
-            detail.appendChild(settingsSaveBlock());
+            formSizes.observe(detail.appendChild(settingsSaveBlock()), { box: "border-box" });
+            for (var amount of detail.querySelectorAll("textarea.settings-input")) formSizes.observe(amount);
             settingsSyncChrome();
             settingsShown();
         }
@@ -542,6 +578,12 @@ function settingsTextInput(attr, value, disabled, invalid, label, mode, assign) 
     return input;
 }
 
+/** Measure the wrapped text at its current width, allowing the field to shrink again. */
+function fitAmount(node) {
+    node.style.height = "auto";
+    node.style.height = node.scrollHeight + 2 + "px";
+}
+
 /** Update `node`'s visual and accessible invalid state, ignoring an absent node. */
 function settingsMarkField(node, invalid) {
     if (!node) return;
@@ -551,10 +593,7 @@ function settingsMarkField(node, invalid) {
     warning.hidden = !invalid;
     var long = node.value.length > 11;
     node.closest("label").classList.toggle("long", long);
-    if (node.tagName === "TEXTAREA") {
-        node.style.height = "auto";
-        node.style.height = node.scrollHeight + 2 + "px";
-    }
+    if (node.tagName === "TEXTAREA") fitAmount(node);
 }
 
 /** Only the write locks the draft. A verification read holds Save alone. */
@@ -678,6 +717,11 @@ function settingsCoreRows(list, disabled) {
 /** Return search, the retained selection count, and a dense scrollable multi-select list. */
 function settingsCorePicker(disabled) {
     var picker = el("div", "settings-core-picker");
+    if (!settingsCores.length) {
+        picker.appendChild(el("div", "settings-core-error",
+            tr(savedForm.scopeKind === "only" ? "mini_settings_no_access" : "mini_empty_cores")));
+        return picker;
+    }
     var search = el("input", "settings-input settings-core-search");
     search.type = "search";
     search.placeholder = tr("mini_settings_search_cores");
@@ -694,8 +738,7 @@ function settingsCorePicker(disabled) {
     var count = picker.appendChild(el("div", "settings-count"));
     picker.appendChild(list);
     if (!settingsForm.scopeIds.length) {
-        count.after(el("div", "settings-core-error", settingsCores.length
-            ? unavailable || tr("mini_settings_err_cores") : tr("mini_settings_no_access")));
+        count.after(el("div", "settings-core-error", unavailable || tr("mini_settings_err_cores")));
     }
     settingsCoreRows(list, disabled);
     return picker;
@@ -733,9 +776,8 @@ function settingsFilterSummary(form) {
             ? trf("mini_settings_filter_combined", { trades: trades, volume: volume })
             : trf("mini_settings_filter_volume", { volume: volume });
     }
-    if (!trades && form.currencyRules) return trf(preview, { trades: tr("mini_settings_currency_rules") });
-    return trf(preview, { trades: trades || tr("mini_settings_filter_all") })
-        + (form.currencyRules ? " · " + tr("mini_settings_currency_rules") : "");
+    if (!trades) trades = tr(form.currencyRules ? "mini_settings_no_usd" : "mini_settings_filter_all");
+    return trf(preview, { trades }) + (form.currencyRules ? "\n" + tr("mini_settings_currency_rules") : "");
 }
 
 /** Bind one optional dollar amount directly to the draft, with no separate enabled state. */
@@ -863,21 +905,23 @@ async function settingsSave() {
     if (res.status === 401 || res.status === 403) return dropSettings(res);
     if (!settingsForm) return;
     var data = res.data;
-    settingsPhase = "error";
+    settingsPhase = "failed";
     if (res.cancelled) {
         settingsPhase = "idle";
     } else if (commandUnresolved(res) || res.kind === "unreadable") {
         unconfirmed = sent;
+        settingsPhase = "warning";
         settingsError = tr("mini_settings_unconfirmed");
     } else if (res.ok && data?.fault === "cores" && Array.isArray(data.cores)) {
         reconcileCores(data.cores);
         settingsPhase = "idle";
     } else if (res.ok && validNotify(data) && data.fault === "stale") {
-        accepted(res, tr("mini_settings_changed"), "error");
+        accepted(res, tr("mini_settings_changed"), "warning");
     } else if (!res.ok || data?.error != null || data?.fault) {
         settingsError = res.error || tr(data?.fault === "invalid" ? "mini_settings_err_invalid" : "mini_settings_err_save");
     } else if (!validNotify(data)) {
         unconfirmed = sent;
+        settingsPhase = "warning";
         settingsError = tr("mini_settings_unconfirmed");
     } else {
         var gone = reconcileCores(data.cores);
@@ -898,7 +942,7 @@ async function verifySave() {
     if (unconfirmed !== sent) return;
     if (res.status === 401 || res.status === 403) return dropSettings(res);
     if (!settingsForm) return;
-    settingsPhase = "error";
+    settingsPhase = "failed";
     if (!res.ok || !validNotify(res.data) || res.data.error || res.data.fault) {
         settingsError = tr("mini_settings_check_failed");
     } else if (settingsSnap(fromNotify(res.data)) === sent) {
@@ -910,6 +954,7 @@ async function verifySave() {
         settingsForm.currencyRules = savedForm.currencyRules;
         reconcileCores(res.data.cores);
     } else {
+        settingsPhase = "warning";
         settingsError = tr(settingsRevisionOf(res.data) === settingsRevision ? "mini_settings_not_saved" : "mini_settings_other");
         unconfirmed = null;
     }
@@ -976,7 +1021,7 @@ export function leaveSettingsCategory() {
 export function loadChartPrefs() {
     loadChartPrefsFromCloud(function () {
         if (current === "chart") paintChart();
-        if (current === "settings" && settingsCategoryId === "chart") settingsRender();
+        if (current === "settings") syncChartSettings();
     });
 }
 
@@ -992,7 +1037,11 @@ export function loadDetectsPrefFromCloud() {
             if (on === detectsAddToChart) return;
             setDetectsAddToChart(on, true);
             if (current === "detects") reloadPane("detects", false);
-            else if (current === "settings" && !settingsBusy()) settingsRender();
+            else if (current === "settings") {
+                var summary = sections.settings.querySelector('[data-settings-category="detects"] .settings-category-summary');
+                if (summary) summary.textContent = settingsDetectsSummary();
+                sections.settings.querySelector('[data-settings="detects-atc"]')?.setAttribute("aria-checked", String(on));
+            }
         });
     } catch (err) {
         /* a client that refuses the call keeps the local copy */
