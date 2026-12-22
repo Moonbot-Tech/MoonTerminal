@@ -17,6 +17,7 @@ exchange_books.same_market_help: "Їхній стакан уже на графі
 exchange_books.none_fit: "Інших ринків цієї монети немає"
 exchange_books.none_fit_help: "Ядра є, але їхні ринки не підходять"
 exchange_books.hidden_by_mode: "Інші ядра приховано активним режимом робочого простору"
+exchange_books.short_title: "Стакани бірж"
 exchange_books.workspace: "поза цим робочим простором"
 exchange_books.quote: "інша валюта котирування"
 exchange_books.scale: "інший масштаб ціни"

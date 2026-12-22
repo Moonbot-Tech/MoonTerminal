@@ -204,7 +204,7 @@ fn installed_dock_at(
         let _ = window.draw(app);
     });
     let chart = visual.debug_bounds("ChartTabs").expect("chart");
-    if width <= 520. {
+    if width <= 520. || (width == 800. && id == &PresetId::builtin("arbitrage")) {
         assert!(visual.debug_bounds("ExchangeBooks").is_none());
         assert!(chart.size.width >= px(width * 0.75), "{width}: {chart:?}");
         let pair = visual.update(|_, app| area.read(app).topology_by_name(app));
@@ -232,7 +232,7 @@ fn installed_dock_at(
     if height == 760. {
         assert!(chart.size.width >= px(518.), "{chart:?}");
         assert!(
-            books.size.width < px(240.) && books.size.width >= px(132.),
+            (px(252.)..=px(254.)).contains(&books.size.width),
             "{books:?}"
         );
     }

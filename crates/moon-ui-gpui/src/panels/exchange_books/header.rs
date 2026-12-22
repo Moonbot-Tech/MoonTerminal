@@ -133,18 +133,14 @@ impl Header {
         let known = !model.pair.is_empty();
         let pair_w = measure(&model.pair, -3., 600., true);
         let separator = measure("·", -4., 400., true) + 2. * GAP;
-        // Match the uppercase MoonText and both tab insets. MoonUI clips the
-        // flexible tab cluster before shrinking any toolbar item.
-        let tab = measure(
-            &t!("dock.tab.exchange_books").to_uppercase(),
-            -3.,
-            600.,
-            true,
-        ) + design::ui_value(cx, 16.);
+        // The dock renders a 10px MoonText on the font-delta channel. Its host
+        // never shrinks, but the viewport before the overflow trigger clips it.
+        let tab = tab_width(width, cx);
         let budget = if detached {
             width - 40.
         } else {
-            width - design::ui_value(cx, if zoom_fits(width) { 144. } else { 116. }) - tab
+            // Header insets, the dropdown, Xs controls and gaps around both optional items.
+            width - design::ui_value(cx, if zoom_fits(width, cx) { 164. } else { 136. }) - tab
         };
         let fit = |room: f32| {
             [full.as_str(), short.as_str()]
@@ -280,7 +276,25 @@ impl Header {
     }
 }
 
-/// Keep the dock's required overflow, gear, detach and close controls reachable at minimum width.
-pub fn zoom_fits(width: f32) -> bool {
-    width >= 240.
+/// Use the shorter local term only where the full one would displace a required action.
+pub(super) fn tab_name(width: f32, cx: &App) -> SharedString {
+    let title = t!("dock.tab.exchange_books");
+    let required = design::ui_text_width(cx, &title.to_uppercase(), 10., 600., true).ceil()
+        + design::ui_value(cx, 168.);
+    if width >= required {
+        title.into_owned().into()
+    } else {
+        t!("exchange_books.short_title").into_owned().into()
+    }
+}
+
+/// Reserve the actual tab label and both eight-pixel insets before allocating toolbar space.
+fn tab_width(width: f32, cx: &App) -> f32 {
+    design::ui_text_width(cx, &tab_name(width, cx).to_uppercase(), 10., 600., true).ceil()
+        + design::ui_value(cx, 16.)
+}
+
+/// Prefer the entire title and the required controls to the optional zoom button.
+pub fn zoom_fits(width: f32, cx: &App) -> bool {
+    width >= tab_width(width, cx) + design::ui_value(cx, 152.)
 }

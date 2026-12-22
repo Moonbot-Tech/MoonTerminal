@@ -504,9 +504,9 @@ impl Panel for ExchangeBooksPanel {
         Self::NAME
     }
 
-    /// Use the same localized label on the tab and detached window.
-    fn tab_name(&self, _: &App) -> Option<SharedString> {
-        panel_meta::tab_label(self.panel_name())
+    /// Leave room for dock controls before the tab viewport clips the label.
+    fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        Some(header::tab_name(self.width, cx))
     }
 
     /// Closing a books panel frees both subscriptions.
@@ -535,8 +535,8 @@ impl Panel for ExchangeBooksPanel {
     }
 
     /// Keep close and detach available when the dock cannot also fit zoom.
-    fn zoomable(&self, _: &App) -> bool {
-        header::zoom_fits(self.width)
+    fn zoomable(&self, cx: &App) -> bool {
+        header::zoom_fits(self.width, cx)
     }
 
     /// The toolbar owner must repaint when its measured content changes.

@@ -428,8 +428,8 @@ impl moon_ui::Panel for Probe {
     }
 
     /// The overflow list and tab take the actual translated name.
-    fn tab_name(&self, _: &App) -> Option<gpui::SharedString> {
-        crate::persistence::panel_meta::tab_label("ExchangeBooks")
+    fn tab_name(&self, cx: &App) -> Option<gpui::SharedString> {
+        Some(header::tab_name(self.selector.as_ref()?.2, cx))
     }
 
     /// Exercise the native detach and close buttons even at minimum width.
@@ -438,10 +438,10 @@ impl moon_ui::Panel for Probe {
     }
 
     /// Apply the same dock chrome budget as the live panel.
-    fn zoomable(&self, _: &App) -> bool {
+    fn zoomable(&self, cx: &App) -> bool {
         self.selector
             .as_ref()
-            .is_some_and(|(_, _, w)| header::zoom_fits(*w))
+            .is_some_and(|(_, _, w)| header::zoom_fits(*w, cx))
     }
 
     /// Use the same toolbar assembly and style entity as the standalone fixture.
@@ -1876,6 +1876,57 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
         assert!(visual.debug_bounds("books-depth-2").is_none());
     }
     visual.update(|window, _| window.remove_window());
+}
+
+/// The tab host is unshrinkable, but its parent clips it before the overflow trigger.
+#[gpui::test]
+fn live5_books_tab_has_room_for_its_text(cx: &mut TestAppContext) {
+    use gpui::AppContext;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for width in [super::ExchangeBooksPanel::MIN_WIDTH, 256., 284., 360., 398., 420., 580.] {
+            let win = cx.open_window(size(px(width), px(420.)), |_, cx| {
+                Host(cx.new(|cx| {
+                    let mut probe = Probe::with_controls(width - 2., false, UiThemeMode::Light, cx);
+                    probe.books.pair = "XALPHA-USDT".into();
+                    probe.books.size = Some(2500.);
+                    probe
+                }))
+            });
+            let visual = &mut VisualTestContext::from_window(win.into(), cx);
+            draw(visual);
+            let host = bounds(visual, "book-dock:tab-host:0");
+            let first = visual.debug_bounds("books-pair").unwrap_or_else(|| bounds(visual, "book-gear"));
+            let label = visual.update(|_, app| header::tab_name(width - 2., app));
+            if language.code() == "ru" || width >= 398. {
+                assert_eq!(label.as_ref(), t!("dock.tab.exchange_books").as_ref());
+            }
+            let label = label.to_uppercase();
+            let advance = visual.update(|window, _| {
+                let run = gpui::TextRun {
+                    len: label.len(),
+                    font: gpui::Font {
+                        weight: gpui::FontWeight::SEMIBOLD,
+                        ..gpui::font(design::mono())
+                    },
+                    ..Default::default()
+                };
+                f32::from(window.text_system().shape_line(label.clone().into(), px(13.), &[run], None).width)
+            });
+            // Eight pixels of inset at each end, a 20px trigger and two 4px gaps.
+            let visible = host.right().min(first.left() - px(28.)) - host.left();
+            assert!(visible + px(1.) >= px(advance + 16.), "{label} @ {width}: {advance} {host:?} {first:?}");
+            visual.update(|window, _| window.remove_window());
+        }
+    }
 }
 
 /// The active tab must not disappear behind the overflow trigger at the factory width.
