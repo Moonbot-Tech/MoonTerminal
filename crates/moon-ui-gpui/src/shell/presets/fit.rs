@@ -7,6 +7,9 @@ use std::collections::HashMap;
 use super::topology::{Extent, MIN_SLOT_PX, node, raw_node};
 use crate::persistence::panel_meta;
 
+/// Keep the plot legible beside the chart's own depth, axis and action overlays.
+const CHART_WIDTH: f32 = 520.;
+
 /// The flexible side of a nested split needs both a chart and one complete venue.
 fn flexible_width(node: &Live) -> f32 {
     match node {
@@ -19,10 +22,21 @@ fn flexible_width(node: &Live) -> f32 {
         Live::Panel { name } if name == "ExchangeBooks" => {
             crate::panels::ExchangeBooksPanel::MIN_WIDTH
         }
+        Live::Panel { name } if name == "ChartTabs" => CHART_WIDTH,
         Live::Panel { name } => panel_meta::min_extent(name),
         Live::Tabs { names } | Live::Tiles { names, .. } => names
             .iter()
-            .map(|name| panel_meta::min_extent(name))
+            .map(|name| {
+                if name == "ChartTabs" {
+                    if names.iter().any(|name| name == "ExchangeBooks") {
+                        CHART_WIDTH + dividers(2) + crate::panels::ExchangeBooksPanel::MIN_WIDTH
+                    } else {
+                        CHART_WIDTH
+                    }
+                } else {
+                    panel_meta::min_extent(name)
+                }
+            })
             .fold(MIN_SLOT_PX, f32::max),
         Live::Empty => MIN_SLOT_PX,
     }
@@ -51,6 +65,9 @@ type Slot = (bool, Vec<String>);
 /// slot and its axis so that a tab activation is harmless and a divider drag wins.
 #[derive(Clone, Default)]
 pub(crate) struct DockFit {
+    /// Only one chart/book pair exists. A narrow tab strip is a projection
+    /// of its original split and must never leak into a saved layout.
+    tabbed_pair: Option<Vec<Option<f32>>>,
     sizes: HashMap<Slot, (f32, f32)>,
     /// Preferred pixel basis and its portable fraction before the host was resized.
     fractions: HashMap<Slot, (f32, f32)>,
@@ -99,7 +116,7 @@ impl DockFit {
 
     /// Keep window geometry out of both docks.json and the preset capture.
     pub(crate) fn restore(&self, dump: &mut DockAreaState) {
-        if !self.sizes.is_empty() {
+        if !self.sizes.is_empty() || self.tabbed_pair.is_some() {
             self.restore_node(&mut dump.center);
             for (horizontal, side) in [
                 (true, &mut dump.left_dock),
@@ -116,6 +133,19 @@ impl DockFit {
 
     /// A dump carries panel payloads. Change only the affected split bases.
     fn restore_node(&self, state: &mut PanelState) {
+        if let Some(sizes) = &self.tabbed_pair
+            && matches!(state.info, PanelInfo::Tabs { .. })
+            && state
+                .children
+                .iter()
+                .map(|p| p.panel_name.as_str())
+                .eq(["ChartTabs", "ExchangeBooks"])
+        {
+            state.panel_name = "stack".into();
+            state.info =
+                PanelInfo::stack(sizes.iter().map(|s| s.unwrap_or_default()).collect(), true);
+            return;
+        }
         if let PanelInfo::Stack { sizes, axis } = &mut state.info {
             for (item, size) in state.children.iter_mut().zip(sizes) {
                 if *size > 0. {
@@ -147,6 +177,9 @@ impl DockFit {
 
     /// Undo temporary sizing without altering panel identities or active tabs.
     fn restore_live(&self, node: &mut Live) {
+        if self.expand_pair(node) {
+            return;
+        }
         if let Live::Split {
             horizontal,
             items,
@@ -160,6 +193,25 @@ impl DockFit {
                 self.restore_live(item);
             }
         }
+    }
+
+    /// Expand only a temporary strip that still has its original membership and order.
+    fn expand_pair(&self, node: &mut Live) -> bool {
+        if let Some(sizes) = &self.tabbed_pair
+            && let Live::Tabs { names } = node
+            && names == &["ChartTabs", "ExchangeBooks"]
+        {
+            *node = Live::Split {
+                horizontal: true,
+                items: names
+                    .iter()
+                    .map(|name| Live::Panel { name: name.clone() })
+                    .collect(),
+                sizes: sizes.clone(),
+            };
+            return true;
+        }
+        false
     }
 
     /// An installed minimum may exceed the requested fraction, especially in short windows.
@@ -272,6 +324,7 @@ impl DockFit {
     /// happens to coincide with this window's last fitted size.
     pub(in crate::shell) fn fit_shared(&mut self, tree: &mut DockTopologyByName, extent: Extent) {
         self.sizes.clear();
+        self.tabbed_pair = None;
         self.fit(tree, extent);
     }
 
@@ -386,6 +439,7 @@ impl DockFit {
 
     /// Budget each split independently so an inner venue never steals the entire chart.
     fn fit_node(&mut self, previous: &Self, node: &mut Live, extent: Extent, portable: Extent) {
+        previous.expand_pair(node);
         let Live::Split {
             horizontal,
             items,
@@ -400,6 +454,16 @@ impl DockFit {
             if let Some(px) = size {
                 *px = self.basis(previous, *horizontal, item, *px, portable[axis]);
             }
+        }
+        if *horizontal
+            && matches!(items.as_slice(), [Live::Panel {name: chart}, Live::Panel {name: books}] if chart == "ChartTabs" && books == "ExchangeBooks")
+            && available < CHART_WIDTH + crate::panels::ExchangeBooksPanel::MIN_WIDTH
+        {
+            self.tabbed_pair = Some(sizes.clone());
+            *node = Live::Tabs {
+                names: vec!["ChartTabs".into(), "ExchangeBooks".into()],
+            };
+            return;
         }
         let preferred = sizes.clone();
         let portable_free =
@@ -422,7 +486,7 @@ impl DockFit {
                 if names.iter().any(|name| name == "ExchangeBooks") {
                     let chart = names.iter().any(|name| name == "ChartTabs");
                     let minimum = crate::panels::ExchangeBooksPanel::MIN_WIDTH
-                        + if chart { dividers(2) + 62. } else { 0. };
+                        + if chart { dividers(2) + CHART_WIDTH } else { 0. };
                     let minimum = minimum.min(available * if chart { 0.82 } else { 0.75 });
                     if *basis < minimum {
                         self.sizes.insert((true, names), (*basis, minimum));
@@ -473,6 +537,8 @@ impl DockFit {
                     .map(|(item, _)| flexible_width(item))
                     .sum::<f32>();
                 required.min(available * 0.82)
+            } else if *horizontal {
+                (available * 0.18).min(MIN_SLOT_PX)
             } else {
                 available * 0.18
             };

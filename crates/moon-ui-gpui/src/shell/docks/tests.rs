@@ -11,7 +11,7 @@ use super::{
     open_action, open_dock_panel, tree_outline,
 };
 
-/// A detached book must repin at its preferred width even after the host widens.
+/// A fitted split and its narrow tab projection must both repin at the preferred width.
 #[gpui::test]
 fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestAppContext) {
     use moon_ui::{
@@ -33,8 +33,8 @@ fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestA
         ..Default::default()
     };
     let mut fit = crate::shell::presets::DockFit::default();
-    fit.fit(&mut layout, [360., 500.]);
-    let Node::Split { sizes, .. } = layout.center else {
+    fit.fit(&mut layout, [800., 500.]);
+    let Node::Split { sizes, .. } = &layout.center else {
         panic!("chart and books")
     };
     let fitted = sizes[1].expect("books");
@@ -52,6 +52,19 @@ fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestA
         panic!("split slot")
     };
     assert_eq!(size, 398.);
+    fit.fit(&mut layout, [360., 500.]);
+    assert!(matches!(layout.center, Node::Tabs { .. }));
+    let tabbed = DockAreaState {
+        center: PanelState::new("tabs")
+            .child(PanelState::new("ChartTabs"))
+            .child(PanelState::new("ExchangeBooks"))
+            .info(PanelInfo::tabs(1)),
+        ..Default::default()
+    };
+    assert!(matches!(
+        super::captured_slot(tabbed, "ExchangeBooks", Some(&fit)),
+        Some(super::DockSlot::Split { size: 398., .. })
+    ));
     let split = super::DockSplitSlot {
         siblings: vec!["ChartTabs".into()],
         slot_panels: vec!["ChartTabs".into()],
