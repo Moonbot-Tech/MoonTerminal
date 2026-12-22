@@ -3,6 +3,43 @@
 use super::{Availability, Chooser, Menu, Stop, VenueRow};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
+/// Long market names and status explanations cannot move neighboring reorder targets.
+#[gpui::test]
+fn live4_chooser_rows_share_a_height(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("ru");
+    cx.update(moon_ui::init);
+    let rows = [3, 8].map(|code| {
+        let venue = moon_core::venue::CoreVenue::from_id(moon_core::feed::ExchangeId::new(code));
+        VenueRow {
+            key: super::super::adapter::venue_key(&venue),
+            venue,
+            names: vec![
+                if code == 3 {
+                    "CORE_A"
+                } else {
+                    "LONG_SYNTHETIC_ACCOUNT_NAME_FOR_WRAP"
+                }
+                .into(),
+            ],
+            availability: Availability::Available,
+        }
+    });
+    let win = cx.open_window(size(px(420.), px(420.)), |_, cx| {
+        let mut menu = Menu::new(cx);
+        menu.list = Chooser::project(&rows, None);
+        menu
+    });
+    let visual = &mut VisualTestContext::from_window(win.into(), cx);
+    win.update(&mut *visual, |menu, window, cx| menu.open(true, window, cx))
+        .expect("menu");
+    visual.simulate_frame();
+    visual.simulate_frame();
+    let a = visual.debug_bounds("book-venue-0").expect("short");
+    let b = visual.debug_bounds("book-venue-1").expect("long");
+    assert_eq!(a.size.height, b.size.height);
+    assert!(a.bottom() <= b.top());
+}
+
 /// Repeating Enter after moving to the top reverses direction, never visibility.
 #[test]
 fn keyboard_arrows_and_grips_follow_their_venue() {
