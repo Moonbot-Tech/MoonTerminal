@@ -15,8 +15,7 @@ pub struct VenueKey {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BookVenueCaption {
     pub key: VenueKey,
-    pub dex: String,
-    pub reported: String,
+    pub caption: crate::venue::caption::WireCaption,
 }
 
 /// The order retains absent venues. An explicit all-off choice lists every known key in `off`.

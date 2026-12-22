@@ -12,8 +12,9 @@ fn exchange_books_keep_global_order_and_explicit_empty_selection() {
         exchange: "1:0".into(),
         spot: true,
     };
+    let venue = crate::venue::CoreVenue::identify(13, "EX-XX", None);
     let b = VenueKey {
-        exchange: "2:0".into(),
+        exchange: format!("{}:{}", venue.id.code, venue.id.dex),
         spot: false,
     };
     let c = VenueKey {
@@ -27,15 +28,14 @@ fn exchange_books_keep_global_order_and_explicit_empty_selection() {
         off: vec![a.clone(), b.clone()],
         captions: vec![BookVenueCaption {
             key: b.clone(),
-            dex: "EX-XX".into(),
-            reported: String::new(),
+            caption: crate::venue::caption::WireCaption::capture(&venue).expect("DEX name"),
         }],
     });
     let text = toml::to_string(&layout).expect("save");
     let restored: WindowLayout = toml::from_str(&text).expect("restart");
     let mut prefs = restored.book_venues.expect("explicit choice");
     assert_eq!(prefs.captions[0].key, b);
-    assert_eq!(prefs.captions[0].dex, "EX-XX");
+    assert_eq!(prefs.captions[0].caption.restore(venue.id), venue);
     assert!(prefs.order.iter().all(|key| prefs.off.contains(key)));
     assert!(prefs.discover([c.clone(), a.clone()]));
     assert!(!prefs.discover([b.clone(), c.clone()]));
