@@ -1409,7 +1409,7 @@ fn check_routed_book() {
     cx.quit();
 }
 
-/// A real MoonUI click switches the native render in both directions. The minimum
+/// Pointer and keyboard activation use the same style entity in both directions. The minimum
 /// split still leaves both actions reachable, with the full label in the tooltip.
 fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     use gpui::AppContext;
@@ -1428,6 +1428,16 @@ fn check_switch(cx: &mut TestAppContext, mode: UiThemeMode, width: f32) {
     );
     assert!(first.top() == second.top() && first.bottom() <= bounds(visual, "books-root").top());
     assert!(visual.debug_bounds("books-depth-2").is_none());
+    for (key, expected) in [("enter", BookKind::Ladder), ("space", BookKind::Bars)] {
+        visual.update(|window, app| window.focus_next(app));
+        draw(visual);
+        visual.simulate_keystrokes(key);
+        visual.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).expect("key"),
+        });
+        draw(visual);
+        assert_eq!(visual.update(|_, app| *style.read(app)), Some(expected));
+    }
     visual.simulate_click(first.center(), Modifiers::default());
     assert_eq!(
         visual.update(|_, app| *style.read(app)),
@@ -1481,6 +1491,12 @@ fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detach
     let left = bounds(visual, "moon-segment-cell:0");
     let right = bounds(visual, "moon-segment-cell:1");
     let gear = bounds(visual, "book-gear");
+    let switch = bounds(visual, "books-switch");
+    assert_eq!(switch.size.height, px(20.));
+    if switch.top() >= gear.bottom() {
+        assert!(switch.left() >= px(6.) && switch.right() <= px(width - 6.));
+        assert!(strip.top() - switch.bottom() >= px(3.));
+    }
     assert_eq!(left.top(), right.top());
     assert!(
         left.left() >= px(0.) && left.right() <= right.left() && right.right() <= px(width),
@@ -1507,6 +1523,10 @@ fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detach
         assert!(pair.left() >= px(0.) && pair.right() <= gear.left());
         if let Some(order) = visual.debug_bounds("books-order-size") {
             assert!(pair.right() <= order.left() || pair.bottom() <= order.top());
+            if pair.bottom() > order.top() {
+                let dot = bounds(visual, "books-separator");
+                assert!(pair.right() <= dot.left() && dot.right() <= order.left());
+            }
             assert!(order.right() <= left.left() || order.bottom() <= left.top());
         }
     }
