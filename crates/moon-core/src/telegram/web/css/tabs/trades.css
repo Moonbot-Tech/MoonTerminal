@@ -173,7 +173,8 @@ section[data-tab="trades"] .list-caption {
    before squeezing the ticker below the split pane's readable minimum. */
 .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) repeat(2, max-content) minmax(min-content, max-content); }
 .trade-grid:has(.dated) .trade-name { min-width: calc(96 * var(--px) / var(--ui-scale)); }
-.side-nav .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) max-content minmax(min-content, max-content); }
+/* The splitter measures all non-name columns. Keep their widths independent of its position. */
+.side-nav .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) max-content min-content; }
 .trade-row > .trade-time.dated {
     white-space: normal;
     line-height: 1.3;
