@@ -530,7 +530,7 @@ function paintStrategies() {
             paintStrategies,
             strategyCoreKey,
             strategyCoreLabel,
-            "name grow core-name",
+            "name grow core-name core-full",
             strategyGroupSummary
         );
     }

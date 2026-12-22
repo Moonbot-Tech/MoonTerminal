@@ -5,6 +5,7 @@
 // Pass its context to commandResult or orderNotice(partial/gone/denied/changed/old, context, age).
 // For custom lines pass {detail, action, target, token, identity, kind}, and optionally
 // {until(pane, data)} to keep a line until a matching fresh read. A true result removes it.
+// syncReadFeedback(pane) applies optional {refreshing: {pane, text}} only during that read.
 // An inline() predicate parks the same pending line while its original notice is visible.
 // reportRead is for successful snapshots only. showScreenStatus has its own four-second timer.
 
@@ -94,9 +95,21 @@ function syncReturn(line) {
     }
 }
 
+/** Keep the same labelled receipt through navigation, failed reads and missing targets. */
+export function syncReadFeedback(pane) {
+    for (var line of lines) {
+        var refresh = line.context.refreshing;
+        if (!refresh) continue;
+        var text = refresh.pane === pane ? refresh.text : line.text;
+        if (line.message === text) continue;
+        line.message = text;
+        renderMessage(line, null);
+    }
+}
+
 /** Never put a delayed answer into a replacement sheet, even for the same market. */
 function place(line) {
-    var { node, text, context } = line;
+    var { node, context } = line;
     if (!sheetOpen && context.inline?.()) {
         node.remove();
         return;
@@ -104,13 +117,18 @@ function place(line) {
     var slot = sheetOpen && context.token === sheetToken && sheet.querySelector(".sheet-outcomes");
     if (slot && slot.dataset[context.kind] !== context.identity) slot = null;
     if (!sheetOpen && context.slot) slot = context.slot();
+    renderMessage(line, slot);
+    (slot || stack).appendChild(node);
+    syncReturn(line);
+    reveal(slot || stack, true);
+}
+
+/** Updating a list receipt in place must not reorder or scroll other results. */
+function renderMessage({ node, message: text, context }, slot) {
     var late = !slot && context.action && context.target && (sheetOpen || context.token != null || context.inline || context.slot || context.kind === "trade");
     node.textContent = late || context.alwaysLabel ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
     else if (slot && context.receipt) node.appendChild(el("small", "", context.receipt));
-    (slot || stack).appendChild(node);
-    syncReturn(line);
-    reveal(slot || stack, true);
 }
 
 /** Only reparent on a visibility change, preserving scroll when a panel repaints. */
@@ -139,7 +157,7 @@ export function showCmdLine(text, tone, context) {
         }
     }
     var node = el("div", "cmd-status " + (tone || "pos"));
-    var line = { node, text, context, dismiss };
+    var line = { node, text, message: text, context, dismiss };
     place(line);
     lines.add(line);
     /** A timer and a matching read may race each other. */

@@ -329,6 +329,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_strategy_toggle",
     "mini_strategy_missing",
     "mini_strategy_unknown",
+    "mini_strategy_check",
     "mini_strategy_trading",
     "mini_strategy_start",
     "mini_strategy_stop",

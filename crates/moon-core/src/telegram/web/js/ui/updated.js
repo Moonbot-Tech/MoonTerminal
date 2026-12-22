@@ -6,6 +6,7 @@ import { clockAt } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { pageVisible } from "../core/telegram.js";
+import { syncReadFeedback } from "./cmd-line.js";
 
 const updated = document.getElementById("app-updated");
 const lastOk = new Map();
@@ -23,12 +24,14 @@ export function selectClock(key, name, hasSnapshot = true) {
     caption = name;
     reading = false;
     failed = false;
+    syncReadFeedback(null);
     paintUpdated();
 }
 
 /** A temporary refresh does not reset or recolour an overdue number. */
 export function readState(busy, error) {
     reading = busy;
+    syncReadFeedback(busy ? current : null);
     failed = !!error && error.retry;
     if (error && (error.status === 401 || error.status === 403)) lastOk.delete(pane);
     paintUpdated();
