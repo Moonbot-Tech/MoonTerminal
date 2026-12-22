@@ -532,11 +532,12 @@ function notifyTradesOn() {
     return Object.assign({}, base, { settings });
 }
 
-/** The menu needs 180px, the handle 44px and the notification form 300px after the shell rail. */
+/** Check the initial category and return whether the menu and form fit beside each other. */
 async function assertSettingsRoot(page) {
     await page.waitForSelector('[data-settings-category="notifications"]');
-    await page.evaluate(() => {
+    return page.evaluate(() => {
         const host = document.querySelector('section[data-tab="settings"]');
+        // Minimum menu width, divider and minimum form width after the shell rail.
         const split = host.clientWidth >= 180 + 44 + 300;
         const categories = [...host.querySelectorAll("[data-settings-category]")];
         const current = categories.filter(c => c.hasAttribute("aria-current"));
@@ -553,6 +554,7 @@ async function assertSettingsRoot(page) {
         } else if (current.length || detail || cards.length) {
             throw new Error("Narrow Settings must open the menu alone");
         }
+        return split;
     });
 }
 
@@ -5483,10 +5485,13 @@ const SCREENS = [
         await assertSettingsRoot(p);
         await assertSettingsFit(p);
     } },
+    /** Back must retain filtered selections in both layouts and long row names must wrap. */
     { name: "settings-many-cores", api: {
         "/api/notify": () => ({ body: fixture("notify_many") }),
     }, run: async (p) => {
-        await openNotifications(p);
+        await nav(p, "settings");
+        const split = await assertSettingsRoot(p);
+        if (!split) await p.click('[data-settings-category="notifications"]');
         if (await p.locator("[data-settings-core]").count() !== 40) {
             throw new Error("many-core picker must contain 40 synthetic cores");
         }
@@ -5504,24 +5509,29 @@ const SCREENS = [
         if (!(await p.evaluate(() => document.querySelector(".settings-core-list").scrollTop > 0))) {
             throw new Error("core selection must retain the list's scroll position");
         }
-        await p.evaluate(() => window.previewBack());
-        if (await p.locator("[data-settings-card]").count() !== 0) throw new Error("back must return to registry");
-        await p.click('[data-settings-category="notifications"]');
-        if (await p.getAttribute('[data-settings-core="40"]', "aria-pressed") !== "true") {
-            throw new Error("category back must retain the unsaved core draft");
+        for (const id of [40, 39]) {
+            await p.evaluate(() => window.previewBack());
+            if (split) {
+                if (!await p.isVisible('section[data-tab="report"]')) throw new Error("Wide Settings Back must return to Report");
+                await nav(p, "settings");
+            }
+            await assertSettingsRoot(p);
+            if (!split) await p.click('[data-settings-category="notifications"]');
+            if (await p.getAttribute(`[data-settings-core="${id}"]`, "aria-pressed") !== "true")
+                throw new Error("Back lost the unsaved selection of core " + id);
         }
-        await p.evaluate(() => window.previewBack());
-        if (await p.locator("[data-settings-category]").count() !== 3) throw new Error("Telegram back must return to list");
-        await p.click('[data-settings-category="notifications"]');
         await p.locator("[data-settings-search]").scrollIntoViewIfNeeded();
         await assertSettingsFit(p);
-        const bounded = await p.evaluate(() => {
+        const bounded = await p.evaluate(scale => {
             const list = document.querySelector(".settings-core-list");
-            const name = document.querySelector(".settings-core-name");
-            return list.clientHeight <= 224 && list.scrollHeight > list.clientHeight
-                && getComputedStyle(name).textOverflow === "ellipsis";
-        });
-        if (!bounded) throw new Error("core list must be bounded with ellipsized names");
+            const names = [...list.querySelectorAll(".settings-core-name, .settings-exchange")];
+            // Five tap targets plus the row dividers, with a 44px floor even at Small.
+            return list.clientHeight <= Math.ceil(5 * (44 * Math.max(1, scale) + scale))
+                && list.scrollHeight > list.clientHeight && list.scrollWidth <= list.clientWidth + 1
+                && names.length === 80 && names.every(n => n.clientWidth && n.scrollWidth <= n.clientWidth + 1
+                    && n.scrollHeight <= n.clientHeight + 1 && getComputedStyle(n).textOverflow !== "ellipsis");
+        }, scaleFor(p));
+        if (!bounded) throw new Error("Core list must scroll within five rows and show full names and exchanges");
     } },
     { name: "report-denial", api: () => ({
         "/api/report": () => ({ body: { ...fixture("report_today"), scope: "A", valid_until_ms: Date.now() + 60000 } }),
