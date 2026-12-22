@@ -79,6 +79,7 @@ export function restoreScroll(y) {
  * - `holdReads()` true keeps a read from replacing local edits;
  * - `pane()` is the node loading and errors replace, when not the whole section;
  * - `staleHost()` optionally keeps the shell warning in just the affected column;
+ * - `afterStale()` refreshes local guidance when the stale warning appears or is restored;
  * - `loading()` and `failed(res)` keep local settings accessible without remote data.
  *   `valid(data)` checks the payload before dating it. A truthy `denied(res)` retains a locked sheet;
  * - `revoke(path)` retires private snapshots on access loss, even when another tab was reading;
