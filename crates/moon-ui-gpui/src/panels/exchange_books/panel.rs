@@ -566,7 +566,7 @@ impl Panel for ExchangeBooksPanel {
         let plan = Header::measure(&self.model, self.width, false, cx);
         Some(plan.toolbar(
             &self.model.pair,
-            || header::switch(&self.kind, self.effective_kind(cx), plan.switch_width, cx),
+            header::switch(&self.kind, self.effective_kind(cx)),
             self.menu.clone(),
             cx,
         ))
@@ -586,19 +586,14 @@ impl Render for ExchangeBooksPanel {
             .min_h_0()
             .overflow_hidden();
         let detached = self.dock.is_none();
-        let header = Header::measure(&self.model, self.width, detached, cx);
-        let selector =
-            || header::switch(&self.kind, self.effective_kind(cx), header.switch_width, cx);
         if detached {
+            let header = Header::measure(&self.model, self.width, true, cx);
             root = root.child(header.line(
                 &self.model.pair,
-                selector(),
-                Some(self.menu.clone().into_any_element()),
+                header::switch(&self.kind, self.effective_kind(cx)),
+                self.menu.clone(),
                 cx,
             ));
-        }
-        if header.below {
-            root = root.child(header.line(&self.model.pair, selector(), None, cx));
         }
         let width = self.width;
         let content = view::books(

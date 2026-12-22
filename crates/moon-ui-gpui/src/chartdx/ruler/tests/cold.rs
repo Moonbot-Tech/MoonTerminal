@@ -51,6 +51,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::lite_popup::presets::tests::factory_books_share_chart_height_and_fit_three_venues",
     "panels::exchange_books::tests::live5_books_tab_has_room_for_its_text",
     "panels::exchange_books::tests::live5_hidden_books_offer_the_chooser",
+    "panels::exchange_books::tests::live5_books_style_is_in_the_header",
     "panels::exchange_books::tests::factory_exchange_books_have_no_price_rail",
     "chrome::lite::tests::preset_header_pills_fit_with_and_without_highlight",
     "shell::lite_popup::presets::tests::picker_orders_builtins_before_the_personal_snapshot",
