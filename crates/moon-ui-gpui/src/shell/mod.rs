@@ -46,6 +46,7 @@ pub(crate) mod presets;
 mod quiet;
 pub(crate) mod quiet_popup;
 mod render;
+pub(crate) use render::workspace_stack;
 mod status_bar;
 mod ticker;
 mod workspace;
@@ -78,6 +79,8 @@ pub(crate) struct Shell {
     preset_hidden: Vec<Rc<dyn PanelView>>,
     /// Multiple sync notifications may arrive before the first deferred apply.
     first_preset_scheduled: bool,
+    /// Vertical overflow below the title bar at maximum content zoom.
+    workspace_scroll: gpui::ScrollHandle,
     /// Last measured dock host, excluding the rail and chrome.
     dock_extent: Rc<std::cell::Cell<Size<Pixels>>>,
     /// Full local Classic layout retained while Auto applies the shared name-only topology.
@@ -94,7 +97,9 @@ pub(crate) struct Shell {
     rail_model: std::cell::RefCell<workspace::RailMemo>,
     /// Group connection and license model shared by stable frames.
     status_model: status_bar::StatusMemo,
-    /// Suppress DockEvent persistence while Auto topology is installed programmatically.
+    /// Window-local fit of the shared Auto topology.
+    auto_fit: presets::DockFit,
+    /// Suppress DockEvent persistence while either topology is installed programmatically.
     applying_auto_topology: bool,
     /// Monotonic token preventing an older deferred guard release from exposing newer effects.
     auto_topology_guard_generation: u64,

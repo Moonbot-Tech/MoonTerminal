@@ -8,7 +8,7 @@ use moon_ui::{DockArea, DockItem, PanelState, PanelView};
 
 use super::*;
 use crate::persistence::dock_persist;
-use crate::shell::presets::topology;
+use crate::shell::presets::{DockFit, topology};
 use crate::window::detached;
 
 /// Manual workspaces own their dock and selection per group.
@@ -64,7 +64,7 @@ pub(in crate::shell) fn install(
     extent: topology::Extent,
     hidden: &mut Vec<Rc<dyn PanelView>>,
     restore: impl Fn(&str) -> PanelState,
-) -> Option<topology::DockFit> {
+) -> Option<DockFit> {
     let mut requested = tree.panel_names();
     let mut seen = std::collections::HashSet::new();
     requested.retain(|name| seen.insert(name.clone()));
@@ -95,8 +95,9 @@ pub(in crate::shell) fn install(
         }
     }
     let mut layout = topology::pixels(tree.clone(), extent);
-    let mut fit = topology::DockFit::default();
+    let mut fit = DockFit::default();
     fit.fit(&mut layout, extent);
+    fit.remember_preset(&tree.center);
     dock.apply_topology_by_name(&layout, extra, window, cx);
     activate_layout(tree, dock, window, cx);
     Some(fit)
@@ -104,7 +105,7 @@ pub(in crate::shell) fn install(
 
 /// Rebudget only split bases. MoonUI retains the current panel instances, tabs and zoom.
 pub(in crate::shell) fn refit(
-    fit: &mut topology::DockFit,
+    fit: &mut DockFit,
     dock: &mut DockArea,
     extent: topology::Extent,
     window: &mut Window,
@@ -160,7 +161,7 @@ impl SectionGlue for ManualDock {
 
     /// The structural dump adds active tabs to the otherwise name-only topology.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        cx.capture_dock(PresetMode::Manual)
+        cx.capture_live_dock(PresetMode::Manual)
     }
 
     /// Hidden panels remain owned by this Shell until the user returns.
@@ -178,6 +179,7 @@ impl SectionGlue for ManualDock {
             .get(&cx.group)
             .map(|stored| stored.hidden.clone())
             .unwrap_or_default();
+        let generation = cx.shell.begin_auto_topology_application();
         let fit = cx.shell.dock.update(cx.app, |dock, app| {
             install(
                 dock,
@@ -194,6 +196,8 @@ impl SectionGlue for ManualDock {
                 },
             )
         });
+        cx.shell
+            .finish_auto_topology_application(generation, cx.app);
         cx.manual_applied = fit.is_some();
         if let Some(fit) = fit {
             cx.shell.backend.update(cx.app, |b, _| {

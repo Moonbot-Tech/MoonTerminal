@@ -247,7 +247,7 @@ fn picker_upgrade_preserves_unmoved_splits() {
             &mut state, group, mode, extent
         ));
         for h in [height, height + 5.] {
-            let live = topology::snapshot(&dump(h), extent, &state, group, mode, &[]);
+            let live = topology::snapshot(&dump(h), extent, &state, group, mode, &[], None);
             state.remember(group, &id, Sections::from([(key.into(), json!(live))]));
             let edited = state.edited_with(
                 group,
@@ -351,6 +351,135 @@ fn layout(fraction: f32) -> PresetTopology {
         },
         ..Default::default()
     }
+}
+
+/// A fixed split pruned to one tab strip is flattened by MoonUI during installation.
+#[test]
+fn normalized_tab_column_keeps_its_fixed_width() {
+    let mut tree = layout(0.);
+    let PresetNode::Split { children, .. } = &mut tree.center else {
+        panic!("split")
+    };
+    children[1].0 = PresetNode::Split {
+        axis: Axis::Vertical,
+        fixed_px: Some(340.),
+        children: vec![
+            (panel("Coins"), None),
+            (
+                PresetNode::Tabs {
+                    panels: vec!["Orders".into(), "Report".into()],
+                    active: Some("Orders".into()),
+                },
+                None,
+            ),
+        ],
+    };
+    let mode = PresetMode::Manual;
+    let mut state = PresetState::default();
+    let preset = moon_core::config::presets::user::snapshot(
+        "Fixed",
+        mode,
+        Sections::from([("manual_dock".into(), json!(tree))]),
+    )
+    .expect("preset");
+    state.group_mut("GROUP_A").active_manual = preset.id.clone();
+    state.users.push(preset);
+    tree.retain_panels(|n| n != "Coins");
+    let dock = topology::pixels(tree, [1000., 720.]);
+    let DockTopologyNode::Split { items, sizes, .. } = dock.center else {
+        panic!("root")
+    };
+    assert!(matches!(items[1], DockTopologyNode::Tabs { .. }));
+    let dump = DockAreaState {
+        center: PanelState::new("")
+            .child(PanelState::new("ChartTabs"))
+            .child(
+                PanelState::new("")
+                    .child(PanelState::new("Orders"))
+                    .child(PanelState::new("Report"))
+                    .info(PanelInfo::tabs(0)),
+            )
+            .info(PanelInfo::stack(vec![0., sizes[1].expect("column")], true)),
+        ..Default::default()
+    };
+    let captured = topology::snapshot(
+        &dump,
+        [1000., 720.],
+        &state,
+        "GROUP_A",
+        mode,
+        &["Coins".into()],
+        None,
+    );
+    let DockTopologyNode::Split { sizes, .. } = topology::pixels(captured, [1500., 720.]).center
+    else {
+        panic!("root")
+    };
+    assert_eq!(sizes[1], Some(340.));
+}
+
+/// A shared Auto column cannot take the entire height from a flexible chart.
+#[test]
+fn auto_budget_protects_the_chart() {
+    let mut tree = layout(1.);
+    let PresetNode::Split { axis, children, .. } = &mut tree.center else {
+        panic!("root")
+    };
+    *axis = Axis::Vertical;
+    children[1].0 = panel("Orders");
+    let original = topology::pixels(tree, [800., 500.]);
+    let mut dock = original.clone();
+    let mut fit = super::DockFit::default();
+    for height in [500., 300., 850.] {
+        fit.fit_shared(&mut dock, [800., height]);
+        let DockTopologyNode::Split { sizes, .. } = &dock.center else {
+            panic!("root")
+        };
+        assert!(sizes[1].expect("orders") <= height - 118.);
+        dock = fit.preferred_topology(dock);
+        assert_eq!(dock, original);
+    }
+    let source = include_str!("../workspace.rs");
+    assert_eq!(
+        source
+            .matches("self.fit_auto_topology(&mut topology, window)")
+            .count(),
+        2
+    );
+}
+
+/// A queued layout event from refitting cannot masquerade as a manual edit.
+#[test]
+fn programmatic_refits_are_guarded_and_user_drags_refit() {
+    let listener = include_str!("../init.rs")
+        .split_once("DockEvent::LayoutChanged =>")
+        .expect("layout")
+        .1
+        .split_once("cx.observe_window_bounds")
+        .expect("end")
+        .0;
+    let write = listener.find("store_manual_edit").expect("manual edit");
+    assert!(listener[..write].contains("if this.applying_auto_topology"));
+    assert!(listener.contains("refit_dock("));
+    let workspace = include_str!("../workspace.rs");
+    let body = workspace
+        .split_once("fn refit_dock(")
+        .expect("refit")
+        .1
+        .split_once("\n    }")
+        .expect("end")
+        .0;
+    assert!(
+        body.find("begin_auto_topology_application()")
+            .expect("guard")
+            < body.find("refit(").expect("fit")
+    );
+    assert!(
+        body.find("refit(").expect("fit")
+            < body
+                .find("finish_auto_topology_application(")
+                .expect("release")
+    );
 }
 
 /// A missing panel is reported once. A detached one disappears quietly with its whole slot.
@@ -1098,7 +1227,7 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     };
     sizes[1] = Some(900.);
     let preferred = dock.clone();
-    let mut fit = topology::DockFit::default();
+    let mut fit = super::DockFit::default();
     fit.fit(&mut dock, [260., 720.]);
     let DockTopologyNode::Split { sizes, items, .. } = &dock.center else {
         panic!("root")
@@ -1117,13 +1246,43 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     assert_eq!(dock, preferred);
 }
 
+/// The outer divider can reach the minimum for a single panel, even with two inside.
+#[test]
+fn arbitrage_short_host_and_outer_drag_keep_a_whole_venue() {
+    let sections = super::factory(PresetMode::Manual, &PresetId::builtin("arbitrage"));
+    let tree = serde_json::from_value(sections["manual_dock"].clone()).expect("dock");
+    let mut dock = topology::pixels(tree, [1280., 1300.]);
+    let DockTopologyNode::Split { sizes, .. } = &mut dock.center else {
+        panic!("root")
+    };
+    sizes[1] = Some(112.);
+    let original = dock.clone();
+    let mut fit = super::DockFit::default();
+    fit.fit(&mut dock, [1280., 300.]);
+    let DockTopologyNode::Split { items, sizes, .. } = &dock.center else {
+        panic!("root")
+    };
+    let width = sizes[1].expect("column");
+    let DockTopologyNode::Split { items, sizes, .. } = &items[1] else {
+        panic!("column")
+    };
+    assert!(300. - 12. - sizes.iter().flatten().sum::<f32>() >= 155.);
+    let DockTopologyNode::Split { sizes, .. } = &items[1] else {
+        panic!("pair")
+    };
+    let books = sizes[1].expect("books");
+    assert!(books >= 134. && width - books - 6. >= 62.);
+    dock = fit.preferred_topology(dock);
+    assert_eq!(dock, original);
+}
+
 /// Removing a leaf changes a column's identity but must not convert its fitted width into an edit.
 #[test]
 fn arbitrage_refit_survives_closing_a_panel_but_respects_a_drag() {
     let sections = super::factory(PresetMode::Manual, &PresetId::builtin("arbitrage"));
     let tree = serde_json::from_value(sections["manual_dock"].clone()).expect("dock");
     let mut dock = topology::pixels(tree, [1280., 720.]);
-    let mut fit = topology::DockFit::default();
+    let mut fit = super::DockFit::default();
     fit.fit(&mut dock, [520., 720.]);
     let DockTopologyNode::Split { sizes, items, .. } = &mut dock.center else {
         panic!("root")

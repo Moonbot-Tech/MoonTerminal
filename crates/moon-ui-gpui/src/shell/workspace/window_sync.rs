@@ -29,11 +29,11 @@ impl Shell {
         .detach();
     }
 
-    /// Begin one programmatic Auto topology transition and return its guard generation.
+    /// Begin one programmatic dock transition and return its guard generation.
     ///
     /// Returns:
     ///     A generation token that only its deferred completion may release.
-    pub(super) fn begin_auto_topology_application(&mut self) -> u64 {
+    pub(in crate::shell) fn begin_auto_topology_application(&mut self) -> u64 {
         self.auto_topology_guard_generation = self.auto_topology_guard_generation.wrapping_add(1);
         self.applying_auto_topology = true;
         self.auto_topology_guard_generation
@@ -47,7 +47,7 @@ impl Shell {
     ///
     /// Returns:
     ///     Nothing; a newer generation or closed Shell makes the callback a no-op.
-    pub(super) fn finish_auto_topology_application(
+    pub(in crate::shell) fn finish_auto_topology_application(
         &mut self,
         generation: u64,
         cx: &mut Context<Self>,
