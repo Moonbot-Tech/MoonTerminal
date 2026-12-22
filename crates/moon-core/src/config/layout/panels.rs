@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// Mini chart asset, independent of the selected core and its market spelling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum MiniCoin {
+    #[default]
+    Btc,
+    Eth,
+}
+
+impl MiniCoin {
+    /// The catalog symbol is also the short label shown in the dock.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Btc => "BTC",
+            Self::Eth => "ETH",
+        }
+    }
+}
+
 /// Stable venue identity across core replacements, renames and localization.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct VenueKey {

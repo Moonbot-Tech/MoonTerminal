@@ -4,6 +4,20 @@ use crate::config::ProfileAge;
 
 use super::*;
 
+/// A saved mini chart must reopen on the same asset without changing other groups.
+#[test]
+fn btc_mini_choice_survives_a_layout_restart() {
+    let layout: WindowLayout =
+        toml::from_str("[mini_coin_by_group]\nA = 'ETH'\nB = 'BTC'").expect("saved layout");
+    let saved = toml::to_string(&layout).expect("save");
+    let restored: toml::Value = toml::from_str(&saved).expect("restart");
+    assert_eq!(restored["mini_coin_by_group"]["A"].as_str(), Some("ETH"));
+    assert_eq!(restored["mini_coin_by_group"]["B"].as_str(), Some("BTC"));
+    let bad: WindowLayout = toml::from_str("mini_coin_by_group = 7\nscreener_columns = ['test']")
+        .expect("isolate a bad mini chart preference");
+    assert_eq!(bad.screener_columns.expect("sibling"), ["test"]);
+}
+
 /// An upgrade shows all venues. Turning every known one off survives a restart and does
 /// not suppress a new venue, even when an old one is absent during discovery.
 #[test]

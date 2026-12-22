@@ -1,34 +1,52 @@
-//! GPUI-free facts of the BTC mini panel: which core and market it shows, what it holds
+//! GPUI-free facts of the mini panel: which core and market it shows, what it holds
 //! retained, and its caption.
 
+use moon_core::config::layout::MiniCoin;
 use moon_core::session::CoreId;
 use moon_core::util::fmt::{self, DeltaSign};
 
-/// One core the panel could read BTC from.
+/// One core the panel could read the selected asset from.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Candidate {
     pub core: CoreId,
     /// Whether the core's own feed is ready.
     pub connected: bool,
-    /// The core's BTC market as its own catalog spells it, `None` when it lists none.
-    pub btc_market: Option<String>,
+    /// The selected market as the core's catalog spells it.
+    pub market: Option<String>,
+}
+
+impl Candidate {
+    /// Resolve only on connected cores. BTC keeps its configured quote, ETH requires USDT.
+    pub(super) fn resolve(
+        core: CoreId,
+        connected: bool,
+        coin: MiniCoin,
+        lookup: impl FnOnce(&str, Option<&str>) -> Option<String>,
+    ) -> Self {
+        let quote = (coin == MiniCoin::Eth).then_some("USDT");
+        Self {
+            core,
+            connected,
+            market: connected.then(|| lookup(coin.symbol(), quote)).flatten(),
+        }
+    }
 }
 
 /// The core and market the panel shows.
 ///
-/// The chart core wins when it is connected and lists BTC; otherwise the first such core in the
+/// The chart core wins when it is connected and lists the asset; otherwise the first such core in the
 /// window's workspace order; otherwise nothing.
 ///
 /// Args:
 ///     chart_core: The window's chart core, when it has one.
 ///     ordered: The workspace's cores in display order.
-pub(super) fn pick_btc(
+pub(super) fn pick_market(
     chart_core: Option<CoreId>,
     ordered: &[Candidate],
 ) -> Option<(CoreId, String)> {
     let usable = |c: &Candidate| {
         c.connected
-            .then(|| c.btc_market.clone())
+            .then(|| c.market.clone())
             .flatten()
             .map(|m| (c.core, m))
     };
