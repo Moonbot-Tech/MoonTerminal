@@ -144,7 +144,7 @@ fn update_button_and_divider_share_the_pre_ticker_header_cluster() {
     let slot = code_only(&read_src("chrome/terminal_chrome/update_button.rs"));
     let spacer = chrome.find("terminal-header-spacer-drag").unwrap();
     let button = chrome
-        .find("update_button::update_cluster(&updater, p, cx)")
+        .find("update_button::update_cluster(&updater, p, cx, chrome_width)")
         .unwrap();
     let ticker = chrome
         .find("design::ticker_visible(cx, chrome_width)")
@@ -170,7 +170,7 @@ fn manual_strategy_fit_uses_the_measured_header_room() {
     let manual = code_only(&read_src("controls/manual_strat.rs"));
     let room = chrome.find(".child(strat_room_row(").unwrap();
     let button = chrome
-        .find("update_button::update_cluster(&updater, p, cx)")
+        .find("update_button::update_cluster(&updater, p, cx, chrome_width)")
         .unwrap();
     assert!(
         room < button
