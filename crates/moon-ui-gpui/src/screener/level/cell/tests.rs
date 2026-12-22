@@ -22,7 +22,7 @@ use moon_core::market::mini_bars::MarketRows;
 use moon_core::market::{MarketDataSource, MarketStore};
 use moon_core::session::CoreId;
 
-use super::super::bell::Bell;
+use super::super::armed::Armed;
 use super::super::host::{AlertLine, CellHost};
 use super::super::load::Loaded;
 use super::super::scan::TfRows;
@@ -117,10 +117,6 @@ impl CellHost for Rc<Desk> {
         self.opened_on.set(Some(tf));
     }
 
-    fn ruler_drag(&self, _: &App) -> RulerDrag {
-        RulerDrag::Shift
-    }
-
     fn figures_rev(&self, _: &App) -> u64 {
         self.rev.get()
     }
@@ -184,15 +180,16 @@ pub(super) fn cell_on(
         theme: ChartTheme::default(),
         figures: WindowLayout::default().picking_figures(),
         volume_bars: true,
+        ruler_drag: RulerDrag::Shift,
         logos_ready: false,
         locale: "en".into(),
     });
     let source = MarketDataSource::new(MarketStore::shared(0.0));
     let cell = cx.update(|_, cx| {
         let page = cx.focus_handle();
-        let bell = cx.new(|_| Bell::new(page));
+        let armed = cx.new(|_| Armed::new(page));
         let rows = rows(TfId::M5);
-        cx.new(|cx| LevelCell::new(place, host, bell, source, style, rows, cx))
+        cx.new(|cx| LevelCell::new(place, host, armed, source, style, rows, cx))
     });
     cx.update(|_, cx| {
         cell.update(cx, |cell, cx| {

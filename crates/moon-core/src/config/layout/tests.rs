@@ -1669,7 +1669,7 @@ fn screener_remember_selection_round_trips_and_defaults_off() {
     assert_eq!(malformed.screener_remember_selection, None);
 }
 
-/// The stored bottom bar must survive a restart with every field, an emptied Vol. box told from an
+/// The stored control bar must survive a restart with every field, an emptied Vol. box told from an
 /// absent one, and must not appear in the file of a trader who never asked for it.
 #[test]
 fn screener_selection_round_trips_and_tells_an_empty_vol_from_an_absent_one() {
@@ -1820,6 +1820,68 @@ fn screener_tab_and_open_settings_round_trip_without_endangering_layout() {
     }
 }
 
+/// Volume floors of two exchanges that differ, `13:77` touched last, over a common million.
+fn volumes_of_two() -> ScreenerVolumes {
+    let mut volumes = ScreenerVolumes::starting(1e6);
+    volumes.set_unlocked(true);
+    volumes.set_floor("2:0", 5e6);
+    volumes.set_floor("13:77", 2.5e4);
+    volumes
+}
+
+/// Under the closed lock one number is everybody's, under the open one an exchange's own.
+///
+/// Breakage this pins: `set_floor` keeping the exchanges' own numbers under a closed lock, after
+/// which one that differs comes back, or writing the common number under an open one, which moves
+/// every exchange at once.
+#[test]
+fn a_volume_floor_is_set_for_all_or_for_one_by_the_lock() {
+    let mut volumes = ScreenerVolumes::starting(1e6);
+    volumes.set_floor("2:0", 5e6);
+    assert_eq!(volumes.floor("2:0"), 5e6);
+    assert_eq!(volumes.floor("13:77"), 5e6);
+
+    volumes.set_unlocked(true);
+    assert_eq!(volumes.floor("2:0"), 5e6, "opening moves no number");
+    volumes.set_floor("2:0", 0.0);
+    assert_eq!(volumes.floor("2:0"), 0.0, "zero is a number too");
+    assert_eq!(volumes.floor("13:77"), 5e6);
+    assert_eq!(volumes.common(), 5e6);
+}
+
+/// Closing the lock gives everybody the number set last, and an exchange that is away or new one
+/// that is its own or the common one.
+///
+/// Breakage this pins: closing over the common number, which is on no row the trader has set; and a
+/// lookup that answers an exchange it does not hold with "no floor".
+#[test]
+fn closing_the_volume_lock_takes_the_number_set_last() {
+    let mut volumes = volumes_of_two();
+    assert_eq!(volumes.floor("2:0"), 5e6, "away, it keeps its own");
+    assert_eq!(volumes.floor("99:0"), 1e6, "never seen, it gets the common");
+    volumes.set_unlocked(false);
+    for exchange in ["2:0", "13:77", "99:0"] {
+        assert_eq!(volumes.floor(exchange), 2.5e4, "{exchange}");
+    }
+    volumes.set_unlocked(true);
+    assert_eq!(volumes.floor("2:0"), 2.5e4, "the old one is gone");
+}
+
+/// A number no market can have, from a hand edit or a division, is no floor.
+///
+/// Breakage this pins: the floor handed on as stored, where `nan` hides every coin of a tab and
+/// `inf` of both.
+#[test]
+fn an_impossible_volume_floor_is_none() {
+    for text in ["nan", "inf", "-5.0"] {
+        let doc = format!("common = 1.0\n[own]\n\"2:0\" = {text}\n");
+        let volumes: ScreenerVolumes = toml::from_str(&doc).expect("a float");
+        assert_eq!(volumes.floor("2:0"), 0.0, "{text}");
+        assert_eq!(volumes.common(), 1.0);
+    }
+    assert_eq!(ScreenerVolumes::starting(f64::NAN).common(), 0.0);
+}
+
 /// `layout.rs:WindowLayout::screener_levels` survives a restart whole, is absent from an older
 /// file, and loses only the field a hand edit broke.
 ///
@@ -1839,6 +1901,7 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
             volume_bars: Some(false),
             arrival_flash: Some(false),
             figures_opacity: Some(0.8),
+            volumes: Some(volumes_of_two()),
         })),
         ..WindowLayout::default()
     };
@@ -1852,12 +1915,18 @@ fn screener_levels_round_trip_and_lose_only_a_broken_field() {
     let broken = encoded
         .replace("grid = \"4x3\"", "grid = 3")
         .replace("event = \"breakout\"", "event = [1]")
+        .replace("common = 1000000.0", "common = \"1m\"")
         .replace("most_volatile = 50", "most_volatile = -5");
     let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
     let mut expected = saved.screener_levels.clone().expect("saved above");
     expected.grid = None;
     expected.event = None;
     expected.most_volatile = None;
+    let mut volumes = ScreenerVolumes::starting(0.0);
+    volumes.set_unlocked(true);
+    volumes.set_floor("2:0", 5e6);
+    volumes.set_floor("13:77", 2.5e4);
+    expected.volumes = Some(volumes);
     assert_eq!(decoded.screener_levels, Some(expected));
 
     let doc = "screener_tab = \"level\"\nscreener_levels = 7\n";
@@ -1879,6 +1948,9 @@ fn screener_coins_round_trip_and_lose_only_a_broken_field() {
             preview_width: Some(512.5),
             four: Some(true),
             timeframe: Some("5".into()),
+            four_timeframes: Some(vec!["240".into(), "5".into(), "1".into(), "15".into()]),
+            stats: Some(false),
+            name_by_double: Some(true),
             news: Some(false),
             news_height: Some(140.0),
             coin: Some(ScreenerCoin {
@@ -1894,10 +1966,16 @@ fn screener_coins_round_trip_and_lose_only_a_broken_field() {
 
     let broken = encoded
         .replace("four = true", "four = \"yes\"")
+        .replace("stats = false", "stats = 0")
+        .replace("name_by_double = true", "name_by_double = \"yes\"")
+        .replace("[\"240\", \"5\", \"1\", \"15\"]", "\"240\"")
         .replace("market = \"USDT-ACE\"", "market = 7");
     let decoded: WindowLayout = toml::from_str(&broken).expect("one bad field is not the file");
     let mut expected = saved.screener_coins.clone().expect("saved above");
     expected.four = None;
+    expected.four_timeframes = None;
+    expected.stats = None;
+    expected.name_by_double = None;
     expected.coin = None;
     assert_eq!(decoded.screener_coins, Some(expected));
 

@@ -49,16 +49,16 @@ pub(super) fn strip_icon_button(
         .into_any_element()
 }
 
-/// The strip controls a detached chart window's header draws: the docked strip's set without the
-/// drawing tools and Gather Windows, which only the docked strip carries. The window keys its Lite
-/// repaint on these, so a flip of either of those two does not redraw it.
+/// The strip controls a detached chart window's header draws: the docked strip's set without
+/// Gather Windows, which only the docked strip carries. The window keys its Lite repaint on these,
+/// so a flip of that one does not redraw it.
 ///
 /// Derived from `CHART_STRIP` rather than kept as a second list, so a strip control added later
 /// reaches the detached window's repaint by default.
 pub(super) fn detached_strip() -> Vec<LiteControl> {
     LiteControl::CHART_STRIP
         .into_iter()
-        .filter(|c| !matches!(c, LiteControl::ChartFigTools | LiteControl::ChartGather))
+        .filter(|c| *c != LiteControl::ChartGather)
         .collect()
 }
 
@@ -95,7 +95,8 @@ pub(super) fn strip_button_face(control: LiteControl) -> Option<(&'static str, &
 ///
 /// Returns:
 ///     The control as the strip draws it, or `None` when the strip draws nothing for it now: the
-///     all-cores switch outside the Auto Overview, Gather Windows with no detached chart window.
+///     all-cores switch outside the Auto Overview, Gather Windows with no detached chart window,
+///     the drawing tools on a strip too narrow for even their mark.
 ///     «Show» reads the same answer.
 pub(crate) fn lite_preview(
     control: LiteControl,
@@ -103,8 +104,26 @@ pub(crate) fn lite_preview(
     cx: &App,
 ) -> Option<AnyElement> {
     let b = ctx.backend.read(cx);
+    // Buttons or what they fold into, whichever the strip has room for now.
+    let fold = super::strip_fit::drawn(ctx.group, cx);
     match control {
-        LiteControl::ChartFigTools => Some(super::fig_tools::fig_tools_preview(ctx.backend, cx)),
+        LiteControl::ChartFigTools => fold
+            .tools()
+            .map(|form| super::fig_tools::fig_tools_preview(ctx.backend, form, cx)),
+        LiteControl::ChartCandles if fold.shows_timeframes() => {
+            let (icon, tip) = strip_button_face(control)?;
+            Some(
+                design::chrome_section(cx)
+                    .child(strip_icon_button(
+                        "lite-strip-preview",
+                        icon,
+                        t!(tip).to_string(),
+                        false,
+                    ))
+                    .child(super::candle_popup::timeframes_preview(ctx.backend, cx))
+                    .into_any_element(),
+            )
+        }
         LiteControl::ChartCoinSearch => Some(
             div()
                 .w(design::font_w_px(cx, 80.0))

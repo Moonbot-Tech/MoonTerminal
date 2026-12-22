@@ -276,6 +276,7 @@ impl Render for TableProbe {
             &visible,
             [],
             |_, _, _| {},
+            None,
             cx,
         );
         moon_ui::v_flex()

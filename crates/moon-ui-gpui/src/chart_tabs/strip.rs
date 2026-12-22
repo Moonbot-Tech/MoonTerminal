@@ -16,15 +16,22 @@ use super::auto_figures_popup;
 use super::candle_popup;
 use super::common;
 use super::common::LayoutPopupHost as _;
+use super::fig_tools;
 use super::graphics_popup::{self, GraphicsPopupHost as _};
 use super::history_popup;
 use super::labels_popup;
 use super::popup_slot::ChartPopup;
+use super::strip_fit::{self, StripNeeds};
 use super::volumes_popup;
 use super::{ChartTabs, Tab, chart_tab_strip_h, coin_search};
 use crate::chrome::lite::LiteControl;
 use crate::design;
 use moon_core::config::ChartBucket;
+
+/// Left padding of the tab strip and the gap between its tabs. Rendered pixels: `MoonTabStrip`
+/// takes both unscaled.
+const TABS_PAD: f32 = 8.0;
+const TABS_GAP: f32 = 4.0;
 
 /// A single press belongs to the window that received it. Emitting an event keeps separate
 /// presses ordered and gives a newly restored dock no saved request to replay.
@@ -179,6 +186,8 @@ impl Render for ChartTabs {
             window.window_handle(),
         );
         // Keep one snapshot for the click and close callbacks, including the non-navigable shortcut.
+        // How much room the tabs want, which the foldable buttons must leave them.
+        let mut tab_widths = Vec::new();
         let (mut tab_keys, mut items): (Vec<_>, Vec<_>) = strip_tabs(&self.add, &self.custom)
             .map(|(tab, panel)| {
                 let label = match &tab {
@@ -186,28 +195,35 @@ impl Render for ChartTabs {
                     Tab::Add(n, bucket) => self.add_label(*n, bucket, cx),
                     Tab::Custom(n, _) => self.custom_label(*n),
                 };
+                let badge = match (&tab, panel) {
+                    (Tab::Add(n, bucket), Some(panel)) => {
+                        let count = panel.read(cx).pane_count(cx);
+                        let seen = self.seen.get(&(*n, bucket.clone())).copied().unwrap_or(0);
+                        (count > seen).then(|| (count - seen).to_string())
+                    }
+                    _ => None,
+                };
+                let closable = tab != Tab::Main;
+                tab_widths.push(strip_fit::tab_width(cx, &label, badge.as_deref(), closable));
                 let mut item = MoonTabItem::new(label)
                     .selected(self.active == tab)
-                    .closable(tab != Tab::Main);
-                if let (Tab::Add(n, bucket), Some(panel)) = (&tab, panel) {
-                    let count = panel.read(cx).pane_count(cx);
-                    let seen = self.seen.get(&(*n, bucket.clone())).copied().unwrap_or(0);
-                    if count > seen {
-                        item = item.badge((count - seen).to_string());
-                    }
+                    .closable(closable);
+                if let Some(badge) = badge {
+                    item = item.badge(badge);
                 }
                 (Some(tab), item)
             })
             .unzip();
         tab_keys.insert(1, None);
         items.insert(1, MoonTabItem::new("+").closable(false));
+        tab_widths.insert(1, strip_fit::tab_width(cx, "+", None, false));
         let tab_keys = Rc::new(tab_keys);
         let view = cx.entity();
         // Match the strip height to `fit_height` so UI or font scaling keeps its underline aligned.
         let strip_h = chart_tab_strip_h(cx);
         let strip = MoonTabStrip::new("chart-tabs-strip")
-            .padding_left(8.0)
-            .gap(4.0)
+            .padding_left(TABS_PAD)
+            .gap(TABS_GAP)
             .overflow_menu(true)
             // Facet skin: the row below rules its whole width with one fading rule, so the
             // strip's own, which would lie over it across the tabs, is turned off.
@@ -299,6 +315,15 @@ impl Render for ChartTabs {
         // the latter substitutes default tokens and would silently drop the user's font delta and
         // UI scale, shrinking the labels and pulling the strip off `chart_tab_strip_h`.
         let strip = design::chrome_tab_strip(strip, p_strip, window, cx);
+        // Timeframes and drawing tools: buttons where the row has room beside its tabs, folded
+        // where it has not.
+        let strip = self.strip_room.lead(strip);
+        let tabs_width = |tabs: &[f32]| strip_fit::tabs_width(cx, tabs, TABS_PAD, TABS_GAP);
+        let first_tab = tab_widths.get(..1).unwrap_or_default();
+        let tabs = [&tab_widths, first_tab, &[]].map(tabs_width);
+        let needs = StripNeeds::beside_tabs(tabs, &lite, cx);
+        let fold = self.strip_room.fold(needs);
+        strip_fit::note_drawn(&self.group, fold, cx);
 
         // Every button in this cluster is icon-only, and that is load-bearing rather than a style
         // preference: MoonUI's `Button` takes its SQUARE path (`size_5`, one value for width and
@@ -543,15 +568,7 @@ impl Render for ChartTabs {
                 );
             lite.mark(LiteControl::ChartCoinSearch, field, cx)
         });
-        let fig_style_panel = self.render_fig_style_panel(cx).map(|panel| {
-            div()
-                .absolute()
-                .top(px(strip_h))
-                .right(design::ui_px(cx, 6.0))
-                .w(design::font_w_px(cx, 232.0))
-                .h(px(0.0))
-                .child(panel)
-        });
+        let fig_style_panel = fig_tools::render_fig_style_panel(self, px(strip_h), cx);
         // The tool-settings panel closes the same way the market list does: a layer below the
         // cluster catches every click that missed it. Without one the panel stays parked over the
         // chart until its own button is pressed again.
@@ -574,21 +591,16 @@ impl Render for ChartTabs {
                 .on_mouse_down(MouseButton::Left, common::coin_dismiss_handler(cx))
         });
 
-        let fig_tools = lite.shows(LiteControl::ChartFigTools).then(|| {
-            // Erased to `AnyElement` immediately: `render_fig_tools` returns `impl IntoElement`,
-            // which captures the `&mut cx` borrow for as long as the element lives, and every
-            // scaled metric below reads `cx` again.
-            let tools = self.render_fig_tools(cx).into_any_element();
-            lite.mark(LiteControl::ChartFigTools, tools, cx)
-        });
-        // Right cluster, read left to right: what you DRAW on the chart, what you PUT on it,
-        // the all-cores history mode when Auto Overview shows it, and how you VIEW it. The
+        let folding = strip_fit::sections(self, &lite, fold, "", "chart-timeframes", cx);
+        // Right of the tabs, read left to right: the timeframe, what you DRAW on the chart, what
+        // you PUT on it, the all-cores history mode when Auto Overview shows it, and how you VIEW
+        // it. The first two yield to the tabs and stand apart from the cluster for it. The
         // groups are `chrome_section`s with a `chrome_divider` standing between them, so the
         // boundary comes from the rule rather than from wider spacing — the same block idiom
         // the terminal header and the trading toolbar use. A group Lite leaves empty is dropped
         // together with its rule (`lite::join_sections`).
         //
-        // The draw group and the view group end an open search on press; see
+        // The yielding groups and the view group end an open search on press; see
         // `common::coin_toolbar_press_handler`. The all-cores section is left out of that pair:
         // both toolbars stay at exactly two such listeners. Built only while there IS a search
         // to end, because the listener is not free: it makes each `chrome_section` carry a
@@ -598,19 +610,14 @@ impl Render for ChartTabs {
         let coin_search_live = self.popup_shows(ChartPopup::Coin)
             || self.coin_input.read(cx).focus_handle(cx).is_focused(window);
         let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
-        let draw_group = super::lite::section(fig_tools.into_iter().collect(), cx).map(|s| {
+        let view_group = super::lite::section(view_items, cx).map(|s| {
             s.when_some(ends_search.clone(), |this, end| {
                 this.capture_any_mouse_down(end)
             })
             .into_any_element()
         });
-        let view_group = super::lite::section(view_items, cx).map(|s| {
-            s.when_some(ends_search, |this, end| this.capture_any_mouse_down(end))
-                .into_any_element()
-        });
         let sections = super::lite::join_sections(
             [
-                draw_group,
                 super::lite::section(coin_search_el.into_iter().collect(), cx)
                     .map(IntoElement::into_any_element),
                 super::lite::section(all_cores_btn.into_iter().collect(), cx)
@@ -620,6 +627,16 @@ impl Render for ChartTabs {
             p_strip,
             cx,
         );
+        let mut folding = super::lite::join_sections(folding, p_strip, cx);
+        let parted = !folding.is_empty() && !sections.is_empty();
+        if parted {
+            folding.push(design::chrome_divider(cx, p_strip).into_any_element());
+        }
+        let folding = self
+            .strip_room
+            .foldable(folding, fold, needs, cx.entity(), cx)
+            .when(parted, |s| s.pr(design::ui_px(cx, design::CHROME_GAP)))
+            .when_some(ends_search, |this, end| this.capture_any_mouse_down(end));
         let right_cluster = h_flex()
             .flex_none()
             .items_center()
@@ -698,6 +715,7 @@ impl Render for ChartTabs {
                             }),
                     )
                     .child(div().flex_1().min_w_0().h_full().child(strip))
+                    .child(folding)
                     .child(right_cluster),
             )
             .child(

@@ -497,7 +497,7 @@ impl MarketDataSource {
     }
 
     /// The retained rings of `market`, through the provider of its data.
-    fn live_readers(
+    pub(super) fn live_readers(
         &self,
         core: CoreId,
         market: &str,

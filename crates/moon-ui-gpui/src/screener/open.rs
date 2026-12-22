@@ -99,6 +99,20 @@ impl OpenMode {
     }
 }
 
+/// Whether the setting leaves one click on a coin's name in the table to choosing the coin, and opens
+/// it with a double one.
+pub(super) fn name_by_double(layout: &WindowLayout) -> bool {
+    let coins = layout.screener_coins.as_deref();
+    coins
+        .and_then(|coins| coins.name_by_double)
+        .unwrap_or(false)
+}
+
+/// Store the answer of [`name_by_double`].
+pub(super) fn set_name_by_double(layout: &mut WindowLayout, on: bool) {
+    layout.screener_coins.get_or_insert_default().name_by_double = Some(on);
+}
+
 /// Open the coin of a clicked Screener row or cell as the setting says.
 ///
 /// No window is raised either way: the trader stays in the Screener where he was.

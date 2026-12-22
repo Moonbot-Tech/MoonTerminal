@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} 个内核"
 screener.core_group_more_one: "另有 %{n} 个"
 screener.core_group_more_few: "另有 %{n} 个"
 screener.core_group_more_many: "另有 %{n} 个"
-screener.footer_cores_one: "%{n} 个内核"
-screener.footer_cores_few: "%{n} 个内核"
-screener.footer_cores_many: "%{n} 个内核"
+screener.count_cores_one: "%{n} 个内核"
+screener.count_cores_few: "%{n} 个内核"
+screener.count_cores_many: "%{n} 个内核"
 screener.empty_query_and_vol: "没有币种匹配“%{query}”（Vol. 至少为 %{vol}）"
 screener.empty_vol_filter: "没有 Vol. 达到 %{vol} 的币种，请清除筛选条件"
+screener.empty_query_and_vol_differs: "没有币种匹配“%{query}”（每个交易所的最低 Vol. 不同）"
+screener.empty_vol_differs: "没有币种达到其交易所的最低 Vol.，请调低该数值"
 
 screener.window_title: "MoonTerminal — 筛选器"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — 筛选器"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "没有市场数据——请连接内核"
 screener.empty_no_data: "尚未收到市场数据"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "没有符合当前筛选条件的行"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "勾选的内核目前未连接或被隐藏。请在下方勾选其他内核或“%{all}”"
+screener.empty_cores_away: "勾选的内核目前未连接或被隐藏。请在上方勾选其他内核或“%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "合约"
 screener.default_view: "默认视图"
 screener.rows_per_core: "每个内核一行"
 screener.remember_selection: "记住所选"
-screener.remember_selection_tip: "再次打开筛选器或重启终端后，“%{tab}”标签页的筛选条件会恢复：内核、Type、Listed、币种和成交量"
+screener.remember_selection_tip: "再次打开筛选器或重启终端后，“%{tab}”标签页的筛选条件会恢复：内核、Type、Listed 和币种"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -61,6 +63,11 @@ screener.copy_coins_on_screen: "复制屏幕上的币种"
 screener.copy_coins_through_row: "复制到此行为止的币种"
 screener.coins_copied: "已复制 %{n} 个币种"
 screener.d72h_compact_tip: "数据来自 Compact 内核：它只保留约 25 小时的K线，因此这里是约 25 小时而非 72 小时的波动"
+screener.move.up: "价格上涨"
+screener.move.down: "价格下跌"
+screener.move.up_and_back: "价格冲高后回落"
+screener.move.down_and_back: "价格下探后回升"
+screener.move.flat: "价格几乎没动"
 # The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
 screener.tab.coin: "币种"
 screener.tab.level: "水平位"
@@ -80,11 +87,12 @@ screener.level.event_no_history: "暂时没有可供查找“%{event}”的数�
 screener.level.event_no_rows: "“%{event}”没有可依据的线：没有任何自动图形行带有 %{mark} 标记"
 screener.level.event_no_kind: "挤压没有可依据的线：自动图形中没有带 %{mark} 标记的“%{row}”行。可用上方的自动图形按钮添加"
 screener.level.min_volume: "24h 最低成交量"
-screener.level.any_volume: "不限"
 screener.level.most_volatile: "波动最大"
 screener.level.most_volatile_tip: "从 24 小时波动最大的多少个币种中挑选。0 为全部"
 screener.level.scanning: "正在查找靠近水平位的币种…"
 screener.level.nothing: "没有币种符合上方选择的交易所和成交量"
+screener.level.nothing_vol: "没有币种符合所选交易所且成交量达到 %{vol}"
+screener.level.nothing_vol_differs: "没有币种达到其交易所的最低成交量"
 screener.level.no_rows: "“靠近水平位”没有可依据的线：没有任何自动图形行带有 %{mark} 标记。币种按成交量排列"
 screener.level.no_exchanges: "尚未连接交易所"
 screener.level.no_candles: "暂无K线"
@@ -99,10 +107,13 @@ screener.level.alert_armed: "在任意币种的图表上点击所需价格。按
 screener.level.alert_place: "在 %{price} 设置预警"
 screener.level.alert_level: "在水平位 %{price} 设置预警"
 screener.level.alert_remove: "删除 %{price} 的预警"
+screener.level.ruler_tip: "按百分比测量价格变动：点击此处，然后在任意币种的图表上按住左键拖动"
+screener.level.ruler_tip_drag: "按百分比测量价格变动：点击此处，然后在任意币种的图表上按住左键拖动。不用按钮：%{drag}，但松开后测量结果即消失"
+screener.level.ruler_armed: "在任意币种的图表上按住左键拖动：测量结果保留到下一次点击。按 Esc 或再次点击 % 取消"
 screener.level.arrival_flash: "%{tab}：新币种的边框闪烁"
 screener.level.arrival_flash_tip: "筛选把另一个币种放入网格时，它的图表会短暂闪烁，就像刚打开的图表"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "预览"
 screener.preview.switch_tip: "表格中所选币种的图表"
 screener.preview.narrow: "表格旁边放不下图表：请加宽窗口"
@@ -110,15 +121,31 @@ screener.preview.back: "表格中的上一个币种"
 screener.preview.next: "表格中的下一个币种"
 screener.preview.count: "单个图表，或同时显示四个时间周期"
 screener.preview.choose: "这里显示表格中所选币种的图表"
+screener.preview.btc: "BTC 相关性"
+screener.preview.btc_tip: "24 小时内与同一交易所 BTC 的相关性，按五分钟价格变动计算：100% — 同步，0% — 各走各的，−100% — 总是相反。“—” — 数据还不够"
+screener.preview.volume: "1分钟量"
+screener.preview.volume_tip: "该币种最近一分钟的成交量，与表格中相同"
 screener.news.title: "新闻"
 screener.news.switch_tip: "表格中所选币种的新闻，显示在表格下方"
 screener.news.none: "该币种暂无新闻"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "筛选器设置"
+screener.settings.preview: "表格旁的预览"
+screener.settings.four: "四个时间周期"
+screener.settings.four_tip: "预览的四张图表显示的时间周期，从左到右、从上到下。若选择另一张图表的时间周期，两者互换位置"
+screener.settings.stats: "与 BTC 的相关性和一分钟成交量"
+screener.settings.stats_tip: "预览图表下方的一行"
 screener.open.title: "点击币种时打开"
 screener.open.coin: "仅该币种"
 screener.open.pair: "该币种在同一交易所的合约和现货"
 screener.open.all: "该币种在所有已连接的交易所"
 screener.open.ticked: "该币种在已勾选的交易所"
 screener.open.no_exchanges: "尚未连接交易所"
+screener.open.by_double: "双击名称打开币种"
+screener.open.by_double_tip: "“%{tab}”标签页。此时单击名称只会选中该币种，与单击所在行相同。屏幕上既没有预览也没有新闻时，单击仍会打开币种"
+screener.open.by_double_hint: "双击打开图表"
+
+screener.volumes.title: "24 小时最低成交量"
+screener.volumes.locked_tip: "所有交易所共用一个数值。打开锁可为每个交易所单独设置"
+screener.volumes.unlocked_tip: "每个交易所使用各自的数值。关上锁后，全部变为最后设置的 %{vol}"

@@ -1,4 +1,4 @@
-//! Tests for `remember.rs`: what the layout keeps of the bottom bar. The file itself — a restart,
+//! Tests for `remember.rs`: what the layout keeps of the control bar. The file itself — a restart,
 //! wrong types, an old layout — is tested beside the type, in `moon_core::config::layout`.
 
 use std::collections::HashSet;
@@ -9,11 +9,11 @@ use moon_core::venue::MarketKind;
 
 use super::super::super::table::DEFAULT_MIN_VOL;
 use super::super::{LISTED_CHOICES, TYPE_CHOICES};
-use super::{BottomBar, listed_key, opening, set_remembers, store, type_key};
+use super::{ControlBar, listed_key, opening, set_remembers, store, type_key};
 
 /// The bar a trader set up: every control moved off its default.
-fn bar() -> BottomBar {
-    BottomBar {
+fn bar() -> ControlBar {
+    ControlBar {
         sel_cores: [9, 2].into(),
         type_sel: [Some(MarketKind::Futures), None].into(),
         listed_sel: [Listing::SpotOnly].into(),
@@ -31,13 +31,13 @@ fn the_next_window_opens_on_the_stored_bar() {
     // The switch alone, as a build that kept the bar in memory left it: the clean bar.
     assert_eq!(
         opening(&layout),
-        BottomBar::read(ScreenerSelection::default())
+        ControlBar::read(ScreenerSelection::default())
     );
     assert!(store(&mut layout, bar()));
     assert_eq!(opening(&layout), bar());
 
     // The shipped floor is stored as "none of the trader's own".
-    let shipped = BottomBar {
+    let shipped = ControlBar {
         dvol: DEFAULT_MIN_VOL.into(),
         ..bar()
     };
@@ -60,7 +60,7 @@ fn nothing_is_stored_or_read_while_the_switch_is_off() {
     // A bar left in the file by hand is not read either.
     layout.screener_selection = Some(bar().stored());
     let opened = opening(&layout);
-    assert_eq!(opened, BottomBar::read(ScreenerSelection::default()));
+    assert_eq!(opened, ControlBar::read(ScreenerSelection::default()));
     assert_eq!(opened.dvol, DEFAULT_MIN_VOL);
     assert!(opened.sel_cores.is_empty() && opened.coin.is_empty());
 }
@@ -89,7 +89,7 @@ fn choices_keep_keys_of_their_own_and_unknown_keys_are_dropped() {
     let listed: HashSet<_> = LISTED_CHOICES.map(listed_key).into();
     assert_eq!(listed.len(), LISTED_CHOICES.len());
 
-    let read = BottomBar::read(ScreenerSelection {
+    let read = ControlBar::read(ScreenerSelection {
         types: vec!["options".into(), "spot".into()],
         listed: vec!["Both".into()],
         ..Default::default()

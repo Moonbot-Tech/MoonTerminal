@@ -1,7 +1,8 @@
-//! `Render` implementation for `DetachedChartHost`: a window header with market search, scale, the
-//! candlestick and ⚙ layout popups, and "close all charts" above the chart-stack panel. The ⚙ popup
-//! overlay and market-search plumbing are shared with the tab strip through
-//! [`super::super::common`], and the header's group/divider structure mirrors that strip's.
+//! `Render` implementation for `DetachedChartHost`: a window header with the timeframes and the
+//! drawing tools, market search, scale, the candlestick and ⚙ layout popups, and "close all charts"
+//! above the chart-stack panel. The ⚙ popup overlay and market-search plumbing are shared with the
+//! tab strip through [`super::super::common`], and the header's group/divider structure mirrors
+//! that strip's.
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -15,10 +16,12 @@ use super::super::auto_figures_popup;
 use super::super::candle_popup;
 use super::super::common;
 use super::super::common::LayoutPopupHost as _;
+use super::super::fig_tools;
 use super::super::graphics_popup::{self, GraphicsPopupHost as _};
 use super::super::history_popup;
 use super::super::labels_popup;
 use super::super::popup_slot::ChartPopup;
+use super::super::strip_fit::{self, StripNeeds};
 use super::super::volumes_popup;
 use super::super::{chart_pane_label, coin_search};
 use super::DetachedChartHost;
@@ -88,6 +91,15 @@ impl Render for DetachedChartHost {
             cx,
         );
         super::super::lite::close_hidden_popup(self, &lite, window, cx);
+        // Timeframes and drawing tools: buttons where the header has room beside the title, folded
+        // where it has not. The title is drawn at the size and weight `title_cluster` gives it; the
+        // extra pixel is the rule after it.
+        let needs = StripNeeds::beside_title(
+            design::ui_text_width(cx, &title, 11.0, 400.0, true).ceil() + 1.0,
+            &lite,
+            cx,
+        );
+        let fold = self.strip_room.fold(needs);
         // Header market-search input and matches. Render the list at the `v_flex` level after the
         // body; otherwise the later-painted window body covers the header dropdown.
         // Built only when Lite draws it.
@@ -199,6 +211,21 @@ impl Render for DetachedChartHost {
                 .bottom(px(0.0))
                 .on_mouse_down(MouseButton::Left, common::coin_dismiss_handler(cx))
         });
+        // The tool-settings panel and the layer that closes it, as in the docked strip.
+        let fig_style_panel = fig_tools::render_fig_style_panel(self, header_h, cx);
+        let fig_dismiss = self.popup_shows(ChartPopup::FigStyle).then(|| {
+            div()
+                .id("detached-fig-dismiss")
+                .absolute()
+                .top(header_h)
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _w, cx| this.close_chart_popup(ChartPopup::FigStyle, cx)),
+                )
+        });
         // A modifier held for a MOUSE gesture is a prefix too, and releasing it must not fire a
         // lone-modifier binding. Window-level and in the capture phase: the chart consumes its own
         // presses, so a bubble listener on this root would never see them.
@@ -308,25 +335,50 @@ impl Render for DetachedChartHost {
             );
             view_items.push(lite.mark(LiteControl::ChartLayout, layout, cx));
         }
-        let view_group = super::super::lite::section(view_items, cx).map(|s| {
-            s.when_some(ends_search.clone(), |this, end| {
-                this.capture_any_mouse_down(end)
-            })
-            .into_any_element()
-        });
+        let view_group =
+            super::super::lite::section(view_items, cx).map(IntoElement::into_any_element);
         let close_group = super::super::lite::section(vec![close_all_btn.into_any_element()], cx)
-            .map(|s| {
-                s.when_some(ends_search, |this, end| this.capture_any_mouse_down(end))
-                    .into_any_element()
+            .map(IntoElement::into_any_element);
+        // One box for the two groups right of the field, so one listener covers both.
+        let right_groups = design::chrome_section(cx)
+            .children(super::super::lite::join_sections(
+                [view_group, close_group],
+                p,
+                cx,
+            ))
+            .when_some(ends_search.clone(), |this, end| {
+                this.capture_any_mouse_down(end)
             });
+        // The rule after the title opens the part, so it is never empty and the row's gaps are the
+        // same in every form; see `StripRoom::foldable`.
+        let mut folding = vec![design::chrome_divider(cx, p).into_any_element()];
+        let groups = super::super::lite::join_sections(
+            strip_fit::sections(
+                self,
+                &lite,
+                fold,
+                "detached-",
+                "detached-chart-timeframes",
+                cx,
+            ),
+            p,
+            cx,
+        );
+        if !groups.is_empty() {
+            folding.extend(groups);
+            folding.push(design::chrome_divider(cx, p).into_any_element());
+        }
+        let folding = self
+            .strip_room
+            .foldable(folding, fold, needs, cx.entity(), cx)
+            .when_some(ends_search, |this, end| this.capture_any_mouse_down(end));
         let sections = super::super::lite::join_sections(
             [
                 super::super::lite::section(coin_search_el.into_iter().collect(), cx)
                     .map(IntoElement::into_any_element),
                 super::super::lite::section(all_cores_btn.into_iter().collect(), cx)
                     .map(IntoElement::into_any_element),
-                view_group,
-                close_group,
+                Some(right_groups.into_any_element()),
             ],
             p,
             cx,
@@ -378,14 +430,19 @@ impl Render for DetachedChartHost {
                         )
                     })
                     .child(
-                        frame
-                            .title_cluster(title, cx)
-                            .h_full()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center(),
+                        div().flex_1().min_w_0().h_full().child(
+                            self.strip_room.lead(
+                                self.strip_room.title(
+                                    frame
+                                        .title_cluster(title, cx)
+                                        .size_full()
+                                        .min_w_0()
+                                        .items_center(),
+                                ),
+                            ),
+                        ),
                     )
-                    .child(design::chrome_divider(cx, p))
+                    .child(folding)
                     .children(sections)
                     .when(design::show_custom_window_controls(), |this| {
                         this.child(frame.visual_controls(cx))
@@ -403,6 +460,8 @@ impl Render for DetachedChartHost {
             )
             .children(coin_dismiss)
             .children(coin_popup)
+            .children(fig_dismiss)
+            .children(fig_style_panel)
             // The window-level modifier watch, installed when this is painted.
             .child(modifier_hook)
     }

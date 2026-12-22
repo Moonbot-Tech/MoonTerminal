@@ -64,7 +64,7 @@ fn own_trade_toggle_width(cx: &App) -> f32 {
 ///     widths: Icon-only base and incremental optional-label widths.
 ///
 /// Returns:
-///     Visibility flags for the seven ordered ladder rungs.
+///     Visibility flags for the eight ordered ladder rungs.
 pub(super) fn label_ladder(available: f32, widths: LabelWidths) -> LabelLadder {
     let size_unit = widths.icon_only + widths.size_unit;
     let size_noun = size_unit + widths.size_noun;
@@ -73,6 +73,7 @@ pub(super) fn label_ladder(available: f32, widths: LabelWidths) -> LabelLadder {
     let analytics = strategies + widths.analytics;
     let sell = analytics + widths.sell;
     let max_order_caption = sell + widths.max_order_caption;
+    let screener = max_order_caption + widths.screener;
 
     LabelLadder {
         size_unit: available >= size_unit,
@@ -82,6 +83,7 @@ pub(super) fn label_ladder(available: f32, widths: LabelWidths) -> LabelLadder {
         analytics: available >= analytics,
         sell: available >= sell,
         max_order_caption: available >= max_order_caption,
+        screener: available >= screener,
     }
 }
 
@@ -162,23 +164,26 @@ pub(super) fn launcher_fold_among(
 /// so nothing downstream can reach a different conclusion.
 ///
 /// The thresholds nest by construction: each rung adds one optional label to the unsheddable row
-/// budget. Seven direct comparisons therefore decide the seven-rung ladder without enumerating
+/// budget. Eight direct comparisons therefore decide the eight-rung ladder without enumerating
 /// combinations of visible labels.
 ///
 /// Yield order, most expendable first. Every rung sheds a LABEL; no control ever leaves the row.
 /// The exchange max-order VALUE is deliberately absent from this ladder: it is a permanent readout,
 /// so it sits in the unsheddable budget and never leaves the row. Only the word naming it yields —
-/// and it yields FIRST, because the value it labels keeps a tooltip that says what the figure is.
+/// and it yields before anything that names a TRADING control, because the value it labels keeps a
+/// tooltip that says what the figure is.
 ///
-/// 1. **the max-order caption** — the value stays, and its tooltip already names it;
-/// 2. **the `Sell` caption** — its strip stands against the `TP` button, which names the same
+/// 1. **the Screener button's label** — the first of all: its pie glyph keeps the full tooltip, and
+///    being the top rung it leaves every threshold below it where it was;
+/// 2. **the max-order caption** — the value stays, and its tooltip already names it;
+/// 3. **the `Sell` caption** — its strip stands against the `TP` button, which names the same
 ///    concept one control away;
-/// 3. **the Analytics button's label** — its dashboard glyph keeps the full tooltip;
-/// 4. **the Strategies button's label** — its bot glyph keeps the full tooltip;
-/// 5. **the Settings button's label** — the gear glyph keeps the full tooltip;
-/// 6. **the `Size, ` noun** — six numeric presets at the head of a trading toolbar are recognisable
+/// 4. **the Analytics button's label** — its dashboard glyph keeps the full tooltip;
+/// 5. **the Strategies button's label** — its bot glyph keeps the full tooltip;
+/// 6. **the Settings button's label** — the gear glyph keeps the full tooltip;
+/// 7. **the `Size, ` noun** — six numeric presets at the head of a trading toolbar are recognisable
 ///    without being named;
-/// 7. **the unit** — last, because it is the one fact the digits cannot carry themselves. Even
+/// 8. **the unit** — last, because it is the one fact the digits cannot carry themselves. Even
 ///    then the cell tooltip still spells it out.
 ///
 /// Measured from the REAL cell widths, which depend on the preset values and the font size, rather
@@ -191,7 +196,7 @@ pub(super) fn launcher_fold_among(
 ///     chrome_width: Available toolbar width in logical pixels.
 ///     size: Pre-fitted manual-size cells.
 ///     sell: Pre-fitted sell-percentage cells.
-///     launchers: Localized labels of the three trailing singleton-window launchers.
+///     launchers: Localized labels of the four labeled trailing singleton-window launchers.
 ///     max_order_caption: Localized caption naming the exchange max-order readout.
 ///     max_order_value: The max-order figure as it will actually be rendered, measured verbatim.
 ///     shape: Which controls the row draws this frame; a control Lite hides is not budgeted.
@@ -267,6 +272,7 @@ pub(super) fn row_fit(
     let full_caption = size_caption_text();
     let unit_caption_width = caption_w(SIZE_UNIT);
     let full_caption_width = caption_w(&full_caption);
+    let screener_width = launcher_label_width(cx, launchers.screener);
     let analytics_width = launcher_label_width(cx, launchers.analytics);
     let strategies_width = launcher_label_width(cx, launchers.strategies);
     let settings_width = launcher_label_width(cx, launchers.settings);
@@ -294,6 +300,10 @@ pub(super) fn row_fit(
             // Measured from the REAL rendered strings, not a constant: the digit count of a max
             // order differs by orders of magnitude between coins, and the caption is localized.
             max_order_caption: when(shape.leverage, caption_w(max_order_caption)),
+            screener: when(
+                shape.shows(Launcher::Screener),
+                screener_width - design::glyph_btn_w(cx),
+            ),
         },
     );
 
@@ -319,6 +329,7 @@ pub(super) fn row_fit(
         launchers,
         size_caption,
         sell_caption: (ladder.sell && shape.sells).then(|| SharedString::from(SELL_CAPTION)),
+        screener_width: ladder.screener.then_some(screener_width),
         analytics_width: ladder.analytics.then_some(analytics_width),
         strategies_width: ladder.strategies.then_some(strategies_width),
         settings_width: ladder.settings.then_some(settings_width),

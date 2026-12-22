@@ -16,6 +16,7 @@ use moon_core::util::fmt::{self, DeltaSign};
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
 use crate::design;
 use crate::display_text::{flatten_lines, plural_key};
+use crate::panels::common::text_tooltip_with_detail;
 use crate::panels::num;
 
 use super::grouped::{LevSummary, Mode, aggregate};
@@ -23,6 +24,10 @@ use super::prepared::{Prepared, SelectedRow, account};
 use super::view::ScreenerView;
 
 pub(super) use crate::design::{moon, moon_alpha};
+
+mod widths;
+
+pub(super) use widths::{declared_width, window_columns};
 
 /// Column definition: key, title, width, and whether the contents are right-aligned.
 pub(crate) type ColDef = (&'static str, &'static str, f32, bool);
@@ -76,7 +81,8 @@ pub(crate) const COLS: &[ColDef] = &[
 /// The table column one `COLS` entry declares, headed by `title`.
 ///
 /// One builder for the window and its layout test, so the test draws the columns the window does.
-/// Columns stretch to fill a wide window and scale down in a narrow one (the table's Fit policy).
+/// Columns stretch to fill a wide window and scale down in a narrow one (the table's Fit policy). The
+/// header of the 24h Move says what each of its arrows means.
 ///
 /// Args:
 ///     def: The column's schema entry.
@@ -88,10 +94,10 @@ pub(crate) fn table_column(def: &ColDef, title: SharedString) -> moon_ui::MoonDa
     let &(key, _, width, right) = def;
     let col = moon_ui::MoonDataTableColumn::new(key, title, width).sortable(true);
     let col = if right { col.right() } else { col };
-    if key == "market" {
-        col.fixed_left()
-    } else {
-        col
+    match key {
+        "market" => col.fixed_left(),
+        DAY_MOVE_KEY => col.tooltip(day_move_tip()),
+        _ => col,
     }
 }
 
@@ -132,12 +138,12 @@ const FORMER_COLS: &[&str] = &[
 /// Default sort as (key, descending).
 pub(super) const DEFAULT_SORT: (&str, bool) = ("vol24", true);
 
-/// Initial text in the session-only volume filter.
+/// The least volume the table ships with, as [`parse_vol`] reads it.
 pub(super) const DEFAULT_MIN_VOL: &str = "1m";
 
 /// Return the displayed title for a Screener column key.
 ///
-/// Footer filters resolve their labels through the same schema as the header so the two surfaces
+/// The control bar's filters resolve their labels through the same schema as the header so the two surfaces
 /// cannot drift back to different Moonbot terminology.
 pub(super) fn column_title(key: &str) -> &'static str {
     COLS.iter()
@@ -425,7 +431,8 @@ fn kind_rank(kind: Option<moon_core::venue::MarketKind>) -> u8 {
     }
 }
 
-/// Parse the minimum volume from the DVol filter, such as `500`, `500k`, or `2m`.
+/// Read the coin table's own least volume, as it was typed into a box before the exchanges had each
+/// its number (`super::volumes`): `500`, `500k` or `2m`.
 pub(super) fn parse_vol(s: &str) -> f64 {
     if s.is_empty() {
         return 0.0;
@@ -572,22 +579,55 @@ fn pct_parts(formatted: Option<(String, DeltaSign)>) -> (String, MoonTone) {
     }
 }
 
-/// The day's signed change and the way the price went, the number first: a narrow column cuts the
-/// arrows off before it.
-fn day_move_cell(day: Option<DayMove>) -> MoonDataCell {
-    let change = day.and_then(|day| Some((fmt::signed_pct(day.change_pct, 1)?, day.shape)));
-    let Some(((change, sign), shape)) = change else {
-        return pct_cell(None);
-    };
-    // Two places each in the table's fixed-width face, so the numbers stay in line.
-    let way = match shape {
-        DayShape::Flat => "↔\u{a0}",
-        DayShape::Up => "↑\u{a0}",
-        DayShape::Down => "↓\u{a0}",
+/// The arrows of a day's shape.
+fn day_arrows(shape: DayShape) -> &'static str {
+    match shape {
+        DayShape::Flat => "↔",
+        DayShape::Up => "↑",
+        DayShape::Down => "↓",
         DayShape::UpAndBack => "↑↓",
         DayShape::DownAndBack => "↓↑",
-    };
-    pct_cell(Some((format!("{change} {way}"), sign)))
+    }
+}
+
+/// Characters of a 24h Move cell: two for the arrows, a space, and `+123.4%`.
+const DAY_MOVE_CHARS: usize = 10;
+
+/// The way the price went over the day and its signed change: a column too narrow for both cuts the end
+/// of the number, never the arrows.
+///
+/// Args:
+///     in_line: Whether the arrows of different rows stand under one another. That takes places a narrow
+///         dock has no room for: there the number would be cut for them.
+fn day_move_cell(day: Option<DayMove>, in_line: bool) -> MoonDataCell {
+    let change = day.and_then(|day| Some((day.shape, fmt::signed_pct(day.change_pct, 1)?)));
+    pct_cell(change.map(|(shape, (change, sign))| {
+        let text = match in_line {
+            true => day_move_text(shape, &change),
+            false => format!("{}\u{a0}{change}", day_arrows(shape)),
+        };
+        (text, sign)
+    }))
+}
+
+/// The arrows and the number, each in its own places of the table's fixed-width face, so that both stay
+/// in line from row to row.
+fn day_move_text(shape: DayShape, change: &str) -> String {
+    let places = DAY_MOVE_CHARS - 3;
+    format!("{:<2} {change:>places$}", day_arrows(shape)).replace(' ', "\u{a0}")
+}
+
+/// What the 24h Move shows, and what each of its arrows means.
+fn day_move_tip() -> String {
+    let ways = [
+        (DayShape::Up, t!("screener.move.up")),
+        (DayShape::Down, t!("screener.move.down")),
+        (DayShape::UpAndBack, t!("screener.move.up_and_back")),
+        (DayShape::DownAndBack, t!("screener.move.down_and_back")),
+        (DayShape::Flat, t!("screener.move.flat")),
+    ];
+    let ways = ways.map(|(shape, words)| format!("{} {words}", day_arrows(shape)));
+    format!("{}\n{}", t!("screener.level.change_tip"), ways.join("\n"))
 }
 
 /// Signed dollar cell for a profit counter, at the two fixed places a money column lines up on.
@@ -606,6 +646,11 @@ fn money_cell(v: f64) -> MoonDataCell {
     }
 }
 
+/// Edge of the bell after a coin's name and the gap before it, in design units.
+const ALERT_BELL: (f32, f32) = (10.0, 4.0);
+/// Edge of an exchange logo and the gap after it, in design units.
+const EXCHANGE_LOGO: (f32, f32) = (13.0, 5.0);
+
 /// What every row of one frame shares: the translated captions and the logo geometry.
 ///
 /// Resolved once per table build on the UI thread — the row closure runs per visible row per
@@ -618,6 +663,12 @@ pub(crate) struct RowStyle {
     /// Edge of a logo and the gap after it, already in theme pixels.
     pub(super) logo_px: Pixels,
     pub(super) logo_gap: Pixels,
+    /// Edge of the bell after the name of a coin with an alert and the gap before it, in theme pixels.
+    pub(super) bell_px: Pixels,
+    pub(super) bell_gap: Pixels,
+    /// What the tooltip of a coin's name says when it takes a double click to open the coin; `None` when
+    /// one click does.
+    pub(super) double_click_hint: Option<SharedString>,
     /// Base font size passed to MoonDataCell to render the exchange caption.
     pub(super) exchange_font_base: f32,
     /// Rendered ellipsis width at the exchange caption's font size.
@@ -636,8 +687,11 @@ impl RowStyle {
         let (exchange_font_base, exchange_ellipsis) = exchange_caption_metrics(cx);
         Self {
             logos_ready,
-            logo_px: design::ui_px(cx, 13.0),
-            logo_gap: design::ui_px(cx, 5.0),
+            logo_px: design::ui_px(cx, EXCHANGE_LOGO.0),
+            logo_gap: design::ui_px(cx, EXCHANGE_LOGO.1),
+            bell_px: design::ui_px(cx, ALERT_BELL.0),
+            bell_gap: design::ui_px(cx, ALERT_BELL.1),
+            double_click_hint: None,
             exchange_font_base,
             exchange_ellipsis,
             kinds: short_kind_captions(),
@@ -822,6 +876,9 @@ fn core_cell(
 }
 
 /// Render market columns from the lead and account columns from its visible group.
+///
+/// Args:
+///     belled: Whether an alert stands on the coin.
 pub(super) fn screener_row(
     row: &SelectedRow,
     prepared: &Arc<Prepared>,
@@ -829,6 +886,7 @@ pub(super) fn screener_row(
     p: MoonPalette,
     cols: &[&ColDef],
     style: &RowStyle,
+    belled: bool,
 ) -> MoonDataRow {
     let e = &prepared.entries[row.lead];
     let r = &e.row;
@@ -836,7 +894,7 @@ pub(super) fn screener_row(
         .group
         .as_ref()
         .map_or_else(|| aggregate([account(r)]), |group| group.agg);
-    market_row(e, acct, cols, style, Some((row, prepared, view, p)))
+    market_row(e, acct, cols, style, Some((row, prepared, view, p, belled)))
 }
 
 /// Render a single-core row without the Screener window's grouped tooltips and market menu.
@@ -844,12 +902,13 @@ pub(crate) fn coins_row(e: &Entry, cols: &[&ColDef], style: &RowStyle) -> MoonDa
     market_row(e, aggregate([account(&e.row)]), cols, style, None)
 }
 
-/// Only the Screener host has grouped rows and a market context menu.
+/// Only the Screener host has grouped rows, a market context menu and a bell on a coin with an alert.
 type ScreenerCells<'a> = (
     &'a SelectedRow,
     &'a Arc<Prepared>,
     &'a WeakEntity<ScreenerView>,
     MoonPalette,
+    bool,
 );
 
 /// Share all numeric cells and venue labels while leaving window-specific actions to the host.
@@ -881,7 +940,9 @@ fn market_row(
                 MoonDataCell::text("—").tone(MoonTone::Muted)
             }
             "market" => match screener {
-                Some((row, prepared, view, p)) => market_cell(row, prepared, view, p),
+                Some((row, prepared, view, p, belled)) => {
+                    market_cell(row, prepared, view, p, style, belled)
+                }
                 None => MoonDataCell::text(r.market.clone()),
             },
             COIN_KEY => match r.identity.is_empty() {
@@ -889,7 +950,7 @@ fn market_row(
                 false => MoonDataCell::text(r.identity.clone()),
             },
             "core" => match screener {
-                Some((row, prepared, _, p)) => core_cell(e, row, prepared, p),
+                Some((row, prepared, _, p, _)) => core_cell(e, row, prepared, p),
                 None => MoonDataCell::text(e.core_name.clone()).tone(MoonTone::Muted),
             },
             EXCHANGE_KEY => match e.venue.label.is_empty() {
@@ -931,7 +992,7 @@ fn market_row(
             }
             "maxord" => vol_cell(r.max_order),
             "d24h" => delta_cell(r.d_24h),
-            DAY_MOVE_KEY => day_move_cell(r.day_move),
+            DAY_MOVE_KEY => day_move_cell(r.day_move, screener.is_some()),
             "d3h" => delta_cell(r.d_3h),
             "d1h" => delta_cell(r.d_1h),
             "d15m" => delta_cell(r.d_15m),
@@ -1094,12 +1155,20 @@ fn open_screener_coin_menu(
     crate::controls::open_coin_menu(ctx, backend, pos, window, app);
 }
 
-/// Open the preferred member's chart on click and the group's menu on right click.
+/// Open the preferred member's chart on a click on the name and the group's menu on a right click
+/// anywhere in the cell. The room right of the name is the row's, and so is every click on a name that
+/// opens with a double one: the row chooses with one click and opens with two already.
+///
+/// Args:
+///     belled: Whether an alert stands on the coin. The bell is a part of the name: a press on it is a
+///         press on the name, and a name too long gives way to it.
 fn market_cell(
     row: &SelectedRow,
     prepared: &Arc<Prepared>,
     view: &WeakEntity<ScreenerView>,
     p: MoonPalette,
+    style: &RowStyle,
+    belled: bool,
 ) -> MoonDataCell {
     let lead = &prepared.entries[row.lead].row;
     let id = SharedString::from(format!("scr-mkt-{}-{}", lead.core, lead.market));
@@ -1110,23 +1179,47 @@ fn market_cell(
     let row_menu = row.clone();
     let prepared_menu = prepared.clone();
     let view_menu = view.clone();
+    let name = div()
+        .id(id)
+        .debug_selector({
+            let label = label.clone();
+            move || format!("screener-name:{label}")
+        })
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .text_color(rgb(MoonTone::Accent.color(p)))
+        .child(div().min_w_0().truncate().child(label.clone()))
+        .when(belled, |name| {
+            name.child(
+                svg()
+                    .debug_selector(|| "screener-alert-bell".into())
+                    .path("icons/bell.svg")
+                    .flex_none()
+                    .size(style.bell_px)
+                    .ml(style.bell_gap)
+                    .text_color(moon(p.yellow)),
+            )
+        });
+    let name = match style.double_click_hint.clone() {
+        // The table's tooltip of a name cut short stands under this one, so the name is in both.
+        Some(hint) => name.tooltip(text_tooltip_with_detail(label.clone(), hint)),
+        None => name.on_click(move |_, _window, app| {
+            let chart = &row.chart_entry(&prepared.entries).row;
+            let _ = view.update(app, |this, cx| {
+                this.open_coin(chart.core, chart.market.clone(), cx);
+            });
+        }),
+    };
     MoonDataCell::element(
         div()
-            .id(id)
             .min_w_0()
             .w_full()
             .h_full()
             .flex()
-            .items_center()
-            .cursor_pointer()
-            .text_color(rgb(MoonTone::Accent.color(p)))
-            .child(div().min_w_0().truncate().child(label.clone()))
-            .on_click(move |_, _window, app| {
-                let chart = &row.chart_entry(&prepared.entries).row;
-                let _ = view.update(app, |this, cx| {
-                    this.open_coin(chart.core, chart.market.clone(), cx);
-                });
-            })
+            .child(name)
             .on_mouse_down(
                 MouseButton::Right,
                 move |event: &MouseDownEvent, window, app| {
@@ -1138,7 +1231,14 @@ fn market_cell(
             ),
     )
     .weight(500.0)
-    .overflow_tooltip(label)
+    .overflow_tooltip_with_inset(
+        label,
+        match belled {
+            true => style.bell_px + style.bell_gap,
+            false => px(0.0),
+        },
+        px(0.0),
+    )
 }
 
 #[cfg(test)]

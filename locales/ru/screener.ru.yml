@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} ядер"
 screener.core_group_more_one: "ещё %{n}"
 screener.core_group_more_few: "ещё %{n}"
 screener.core_group_more_many: "ещё %{n}"
-screener.footer_cores_one: "%{n} ядро"
-screener.footer_cores_few: "%{n} ядра"
-screener.footer_cores_many: "%{n} ядер"
+screener.count_cores_one: "%{n} ядро"
+screener.count_cores_few: "%{n} ядра"
+screener.count_cores_many: "%{n} ядер"
 screener.empty_query_and_vol: "Нет монет по запросу «%{query}» (Vol. от %{vol})"
 screener.empty_vol_filter: "Нет монет с Vol. от %{vol} — очистите фильтр"
+screener.empty_query_and_vol_differs: "Нет монет по запросу «%{query}» (минимум Vol. у каждой биржи свой)"
+screener.empty_vol_differs: "Нет монет с Vol. от минимума своей биржи — уменьшите его"
 
 screener.window_title: "MoonTerminal — Скринер"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Скринер"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Нет рыночных данных — подключите ядро"
 screener.empty_no_data: "Рыночные данные ещё не получены"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Под выбранные фильтры нет строк"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Отмеченные ядра сейчас не подключены или скрыты. Отметьте внизу другие или «%{all}»"
+screener.empty_cores_away: "Отмеченные ядра сейчас не подключены или скрыты. Отметьте вверху другие или «%{all}»"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "Фьюч"
 screener.default_view: "Вид по умолчанию"
 screener.rows_per_core: "Строка на каждое ядро"
 screener.remember_selection: "Запоминать выбор"
-screener.remember_selection_tip: "Фильтры вкладки «%{tab}» вернутся, когда Скринер откроется снова, и после перезапуска терминала: ядра, Type, Listed, монета и объём"
+screener.remember_selection_tip: "Фильтры вкладки «%{tab}» вернутся, когда Скринер откроется снова, и после перезапуска терминала: ядра, Type, Listed и монета"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -61,6 +63,11 @@ screener.copy_coins_on_screen: "Копировать монеты на экра�
 screener.copy_coins_through_row: "Копировать монеты до этой строки"
 screener.coins_copied: "Скопировано монет: %{n}"
 screener.d72h_compact_tip: "Данные с Compact-ядра: оно хранит около 25 ч свечей, поэтому здесь движение примерно за 25 ч, а не за 72"
+screener.move.up: "цена выросла"
+screener.move.down: "цена упала"
+screener.move.up_and_back: "цена сходила вверх и вернулась"
+screener.move.down_and_back: "цена сходила вниз и вернулась"
+screener.move.flat: "цена почти не сдвинулась"
 # The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
 screener.tab.coin: "Монеты"
 screener.tab.level: "Уровни"
@@ -80,11 +87,12 @@ screener.level.event_no_history: "Искать «%{event}» пока не в ч�
 screener.level.event_no_rows: "«%{event}» искать не по чему: ни у одной строки автофигур нет отметки %{mark}"
 screener.level.event_no_kind: "Поджим искать не по чему: среди автофигур нет строки «%{row}» с отметкой %{mark}. Её можно добавить кнопкой автофигур выше"
 screener.level.min_volume: "Мин. объём 24ч"
-screener.level.any_volume: "любой"
 screener.level.most_volatile: "Самые волатильные"
 screener.level.most_volatile_tip: "Сколько самых волатильных за 24 часа монет брать в отбор. 0 — все"
 screener.level.scanning: "Ищем монеты у уровней…"
 screener.level.nothing: "Под выбранные биржу и объём не подходит ни одна монета"
+screener.level.nothing_vol: "Под выбранную биржу и объём от %{vol} не подходит ни одна монета"
+screener.level.nothing_vol_differs: "Ни одна монета не набирает минимальный объём своей биржи"
 screener.level.no_rows: "«У уровня» подбирать не по чему: ни у одной строки автофигур нет отметки %{mark}. Монеты идут по объёму"
 screener.level.no_exchanges: "Биржи ещё не подключены"
 screener.level.no_candles: "Свечей пока нет"
@@ -99,10 +107,13 @@ screener.level.alert_armed: "Кликните по нужной цене на г
 screener.level.alert_place: "Алерт на %{price}"
 screener.level.alert_level: "Алерт на уровень, %{price}"
 screener.level.alert_remove: "Удалить алерт на %{price}"
+screener.level.ruler_tip: "Измерить ход цены в процентах: нажмите, потом протяните левой кнопкой по графику любой монеты"
+screener.level.ruler_tip_drag: "Измерить ход цены в процентах: нажмите, потом протяните левой кнопкой по графику любой монеты. Без кнопки — %{drag}, но тогда замер исчезнет, как только отпустите"
+screener.level.ruler_armed: "Протяните левой кнопкой по графику любой монеты: замер останется до следующего нажатия. Отменить — Esc или ещё раз %"
 screener.level.arrival_flash: "%{tab}: мигать рамкой у новой монеты"
 screener.level.arrival_flash_tip: "Когда подбор ставит в сетку другую монету, её график недолго мигает, как только что открытый"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Превью"
 screener.preview.switch_tip: "График монеты, выбранной в таблице"
 screener.preview.narrow: "Рядом с таблицей нет места для графика: сделайте окно шире"
@@ -110,15 +121,31 @@ screener.preview.back: "Предыдущая монета таблицы"
 screener.preview.next: "Следующая монета таблицы"
 screener.preview.count: "Один график или четыре таймфрейма сразу"
 screener.preview.choose: "Здесь будет график монеты, выбранной в таблице"
+screener.preview.btc: "Корр. с BTC"
+screener.preview.btc_tip: "Корреляция с BTC на этой же бирже за 24 часа, по пятиминутным движениям цены: 100% — ходит вместе с ним, 0% — сама по себе, −100% — всегда в обратную сторону. «—» — данных пока мало"
+screener.preview.volume: "Объём 1м"
+screener.preview.volume_tip: "Объём сделок монеты за последнюю минуту, как в таблице"
 screener.news.title: "Новости"
 screener.news.switch_tip: "Новости монеты, выбранной в таблице, под таблицей"
 screener.news.none: "По монете нет новостей"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Настройки скринера"
+screener.settings.preview: "Превью рядом с таблицей"
+screener.settings.four: "Четыре таймфрейма"
+screener.settings.four_tip: "Что показывают четыре графика превью, слева направо и сверху вниз. Если выбрать таймфрейм другого графика, они поменяются местами"
+screener.settings.stats: "Корреляция с BTC и объём за минуту"
+screener.settings.stats_tip: "Строка под графиком превью"
 screener.open.title: "Клик по монете открывает"
 screener.open.coin: "Только эту монету"
 screener.open.pair: "Её фьючерс и спот на этой же бирже"
 screener.open.all: "Монету на всех подключённых биржах"
 screener.open.ticked: "Монету на отмеченных биржах"
 screener.open.no_exchanges: "Биржи ещё не подключены"
+screener.open.by_double: "Название открывает монету двойным кликом"
+screener.open.by_double_tip: "Вкладка «%{tab}». Один клик по названию тогда только выбирает монету, как клик по строке. Когда на экране нет ни превью, ни новостей, монету по-прежнему открывает один клик"
+screener.open.by_double_hint: "Двойной клик откроет график"
+
+screener.volumes.title: "Минимальный объём за 24 часа"
+screener.volumes.locked_tip: "Одно число на все биржи. Откройте замок, чтобы задать каждой бирже своё"
+screener.volumes.unlocked_tip: "У каждой биржи своё число. Закройте замок, и у всех станет %{vol}: число, заданное последним"

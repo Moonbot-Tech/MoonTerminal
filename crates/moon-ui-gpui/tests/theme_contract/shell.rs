@@ -1269,7 +1269,7 @@ fn toolbar_orders_launchers_around_one_semantic_divider() {
     );
 }
 
-/// `controls/toolbar.rs:row_fit` must derive all three optional launcher widths from their live
+/// `controls/toolbar.rs:row_fit` must derive all four optional launcher widths from their live
 /// localized labels, while `open_window_button` must emit either the whole label or only a tooltip.
 /// Reintroducing a fixed width or an always-present text segment clips translations at font scale.
 #[test]
@@ -1305,6 +1305,7 @@ fn toolbar_launcher_labels_are_measured_and_all_or_none() {
         ("launchers.analytics", "fit.analytics_width"),
         ("launchers.strategies", "fit.strategies_width"),
         ("launchers.settings", "fit.settings_width"),
+        ("launchers.screener", "fit.screener_width"),
     ] {
         assert!(
             fit.contains(&format!("launcher_label_width(cx, {label})")),
