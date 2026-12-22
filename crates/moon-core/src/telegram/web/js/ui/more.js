@@ -24,7 +24,7 @@ onSheetReset(function () {
 });
 
 /** The chart can insert market controls before Settings and mode controls before the clock. */
-export function openMore(settings, chart) {
+export function openMore(settings, chart, destination) {
     chartSheet(tr("mini_chart_more"), function (body) {
         body.classList.add("chart-more-grid");
         if (!chart) {
@@ -39,7 +39,11 @@ export function openMore(settings, chart) {
                 run();
             });
             row.dataset.shortcut = kind;
-            row.append(el("span", "num", value), chartIcon("next"));
+            if (kind === "settings" && destination) {
+                var name = el("span", "", label);
+                name.appendChild(el("small", "", destination));
+                row.replaceChildren(name, chartIcon("next"));
+            } else row.append(el("span", "num", value), chartIcon("next"));
             body.appendChild(row);
         }
         if (chart) chart.before(body, item);
