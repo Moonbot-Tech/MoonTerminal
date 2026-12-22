@@ -272,7 +272,14 @@ impl PresetCx<'_, '_> {
                 state.skip_auto_capture = false;
             }
             state.invalidate_rows();
+            let switched = state.active_auto != b.presets.active_auto;
+            let reset_filter =
+                crate::panels::ReportPanel::apply_preset_filters(&mut b.layout, &b.presets, &state);
+            b.layout_dirty |= reset_filter;
             b.presets = state;
+            if switched || reset_filter {
+                b.report_revision.update(app, |_, cx| cx.notify());
+            }
             b.presets_dirty = b.presets_writable;
             b.preset_switch_pending = b.presets_writable;
             // Wake sibling windows even when no market tick or Lite change follows a deletion.
