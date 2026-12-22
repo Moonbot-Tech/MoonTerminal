@@ -5901,6 +5901,55 @@ const SCREENS = [
         if (!msg.includes(t.mini_strategy_start) || !msg.includes(t.mini_cmd_sent) || await p.textContent("#cmd-status"))
             throw new Error("Start acknowledgement duration or label " + msg);
     } },
+    { name: "strategy-read-error", api: { "/api/strategies": () => ({ status: 500 }) }, run: async (p, t) => {
+        await nav(p, "strategies");
+        const panel = p.locator('section[data-tab="strategies"] .error');
+        const title = await panel.locator("h3").textContent();
+        const icon = await panel.locator("path").first().getAttribute("d");
+        await shellShot(p, "strategy-500");
+        await screenContrast(p, [".error h3", ".error .retry"]);
+        await p.route("**/api/strategies", route => route.abort(), { times: 1 });
+        await panel.locator(".retry").click();
+        await settle(p);
+        const offline = await panel.locator("h3").textContent();
+        if (title !== t.mini_error_read || offline !== t.mini_error_noreply ||
+            icon === await panel.locator("path").first().getAttribute("d"))
+            throw new Error("Strategies 500 and offline states " + JSON.stringify({ title, offline }));
+    } },
+    ...["search", "schema", "common"].map(kind => ({
+        name: "strategy-empty-" + kind,
+        api: { "/api/strategy/params": raw => {
+            const body = strategyParamsReply(raw);
+            if (kind === "schema") body.schema = false;
+            if (kind === "common") body.sections = [];
+            return { body };
+        } },
+        run: async p => {
+            await phoneInsets(p);
+            if (kind === "common") {
+                await selectFirstFolder(p);
+                await p.click(".strategy-edit-picked");
+            } else {
+                await nav(p, "strategies");
+                await openFirstGroup(p, "strategies");
+                await p.click(".strategy-open");
+                if (kind === "search") await p.fill(".strategy-editor-search", "xyz");
+            }
+            const empty = p.locator(".strategy-editor-empty");
+            await empty.waitFor();
+            await settle(p);
+            await screenContrast(p, [".strategy-editor-empty"]);
+            const missingReason = await p.locator(".strategy-editor-footer button:disabled").evaluateAll(buttons =>
+                buttons.some(b => b.getAttribute("aria-disabled") !== "true" || !b.title));
+            if (missingReason) throw new Error("Unexplained disabled editor action");
+            const box = await empty.evaluate(node => ({
+                height: node.clientHeight, needed: node.scrollHeight, overflow: node.scrollWidth - node.clientWidth,
+                pageOverflow: document.documentElement.scrollWidth - innerWidth,
+            }));
+            if (box.height < box.needed || box.overflow || box.pageOverflow)
+                throw new Error("Clipped editor message " + JSON.stringify(box));
+        },
+    })),
     { name: "strategy-lost-away", run: async (p, t) => {
         await nav(p, "strategies");
         await openFirstGroup(p, "strategies");
@@ -6726,7 +6775,7 @@ async function shoot(browser, html, opts, texts) {
                 const busy = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of 503"));
                 if (busy !== -1) log.errors.splice(busy, 1);
             }
-            if (["shell-stack", "shell-writes", "list-cores", "list-orders"].includes(screen.name)) {
+            if (["shell-stack", "shell-writes", "list-cores", "list-orders", "strategy-read-error"].includes(screen.name)) {
                 const actual = log.errors.splice(errorsFrom);
                 if (screen.name === "list-orders" && theme === "dark") {
                     const expired = actual.findIndex(e => e.includes("status of 401"));

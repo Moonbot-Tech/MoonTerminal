@@ -363,6 +363,9 @@ select.strategy-field-input:active + .strategy-selected { background-color: var(
     flex: none;
     color: var(--shell-muted);
     padding: var(--sp-2) var(--sp-3-5);
+}
+/* Empty messages scroll with the form. Only the separate status needs a limit. */
+.strategy-editor-msg {
     max-height: 22%;
     overflow-y: auto;
 }
