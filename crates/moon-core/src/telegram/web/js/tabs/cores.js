@@ -92,9 +92,14 @@ function exchangeBalance(name) {
     return null;
 }
 
+/** A pending connection needs attention without the red used for an actual failure. */
+function failedCore(core) {
+    return !!core.fault || core.conn === "failed" || core.conn === "disconnected";
+}
+
 /** Match connection dots to the current fault or lifecycle state. */
 function dotClass(core) {
-    if (core.fault || core.conn === "failed" || core.conn === "disconnected") return "dot dot-bad";
+    if (failedCore(core)) return "dot dot-bad";
     if (core.conn === "ready") return "dot dot-ok";
     return "dot dot-wait";
 }
@@ -104,16 +109,21 @@ function faultLabel(kind) {
     return specific || tr("mini_fault");
 }
 
+/** Give the fault precedence over the transport state in every summary. */
+function stateText(core) {
+    return core.fault ? faultLabel(core.fault) : tr("mini_core_" + (core.conn || ""));
+}
+
 /** List available readings in order, mentioning trading only when off or unknown. */
 function coreStatus(core) {
-    var state = core.fault ? faultLabel(core.fault) : tr("mini_core_" + (core.conn || ""));
-    var parts = state ? [state] : [];
+    var state = stateText(core);
+    var sub = el("span", "sub core-sub");
+    if (state) sub.appendChild(el("span", failedCore(core) ? "neg" : "", state));
     if (typeof core.ping_ms === "number") {
-        parts.push(tr("mini_ping").toLowerCase() + " " + unitText(core.ping_ms, "mini_unit_ms"));
+        sub.append((state ? " · " : "") + tr("mini_ping").toLowerCase() + " " + unitText(core.ping_ms, "mini_unit_ms"));
     }
-    var sub = el("span", "sub core-sub", parts.join(" · "));
     if (core.trading !== true) {
-        if (parts.length) sub.appendChild(document.createTextNode(" · "));
+        if (sub.textContent) sub.append(" · ");
         var off = core.trading === false;
         sub.appendChild(el("span", off ? "trading-off" : "",
             tr("mini_trading").toLowerCase() + " " + (off ? tr("mini_settings_off") : "—")));
@@ -280,7 +290,7 @@ function attention(problems) {
         first.focus({ preventScroll: true });
     });
     var caption = link.appendChild(el("span", "", trf("mini_attention", { n: problems.length })));
-    caption.appendChild(el("span", "", problems.map(c => c.name).join(" · ")));
+    caption.appendChild(el("span", "", problems.map(c => [c.name, stateText(c).toLowerCase()].filter(Boolean).join(" — ")).join(" · ")));
     link.appendChild(el("span", "", "›"));
     return link;
 }
@@ -572,11 +582,12 @@ function paintCoreDetail(host, core, data) {
     top.appendChild(el("span", dotClass(core)));
     var body = el("div", "grow");
     body.appendChild(el("div", "name core-name", core.name || ""));
-    var state = core.fault ? faultLabel(core.fault) : tr("mini_core_" + (core.conn || ""));
-    var sub = [];
-    if (core.exchange) sub.push(core.exchange);
-    if (state) sub.push(state);
-    if (sub.length) body.appendChild(el("div", core.fault ? "sub neg" : "sub", sub.join(" · ")));
+    var state = stateText(core);
+    if (core.exchange || state) {
+        var sub = body.appendChild(el("div", "sub", core.exchange || ""));
+        if (core.exchange && state) sub.append(" · ");
+        if (state) sub.appendChild(el("span", failedCore(core) ? "neg" : "", state));
+    }
     top.appendChild(body);
     head.appendChild(top);
     var balance = core.balance || {};
