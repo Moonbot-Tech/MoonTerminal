@@ -492,13 +492,14 @@ impl ScreenerView {
             return v_flex()
                 .size_full()
                 .child(div().flex_1().min_h_0().w_full().child(table))
+                // The height is the wrapper's: a cached view loses its own while the inspector picks,
+                // and the news would take the whole column.
                 .child(
-                    news.cached(
-                        StyleRefinement::default()
-                            .flex_none()
-                            .w_full()
-                            .h(header_h(cx)),
-                    ),
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(header_h(cx))
+                        .child(news.cached(StyleRefinement::default().size_full())),
                 )
                 .into_any_element();
         }
