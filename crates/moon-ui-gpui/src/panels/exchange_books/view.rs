@@ -697,18 +697,23 @@ fn book(
         .on_children_prepainted(move |children, window, _| {
             let clip = window.content_mask().bounds;
             visible_plot.set(match children.as_slice() {
-                [head, body]
-                    if !head.is_empty()
-                        && head.top() >= clip.top()
-                        && head.bottom() <= clip.bottom()
-                        && head.left() >= clip.left()
-                        && head.right() <= clip.right() =>
-                {
+                [head, body] if whole_header(head, &clip, window.scale_factor()) => {
                     Some(body.intersect(&clip))
                 }
                 _ => None,
             });
         })
+}
+
+/// Compare painted edges after pixel snapping. Fractional horizontal scroll can
+/// make two coordinates of the same physical edge differ in content space.
+pub(super) fn whole_header(head: &Bounds<Pixels>, clip: &Bounds<Pixels>, scale: f32) -> bool {
+    let device = |x: Pixels| (f32::from(x) * scale).round();
+    !head.is_empty()
+        && device(head.top()) >= device(clip.top())
+        && device(head.bottom()) <= device(clip.bottom())
+        && device(head.left()) >= device(clip.left())
+        && device(head.right()) <= device(clip.right())
 }
 
 /// The tracked child bounds precede scrolling. Check the current offset at press time so
