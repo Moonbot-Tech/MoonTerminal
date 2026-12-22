@@ -107,6 +107,60 @@ impl Panel for OrdersPanel {
     }
 }
 
+/// Count the rows intersecting MoonUI's measured list viewport, including partial edge rows.
+/// Before the first layout there is no viewport, so show the filtered total alone.
+pub(super) fn shown_orders(
+    scroll: &moon_ui::MoonVirtualListScrollHandle,
+    row_height: f32,
+    total: usize,
+) -> Option<usize> {
+    let scroll = scroll.0.borrow();
+    let height = f32::from(scroll.last_item_size?.item.height);
+    if height <= 0.0 || row_height <= 0.0 {
+        return None;
+    }
+    let top = (-f32::from(scroll.base_handle.offset().y)).max(0.0);
+    let first = (top / row_height).floor() as usize;
+    let end = ((top + height) / row_height).ceil() as usize;
+    Some(end.min(total).saturating_sub(first))
+}
+
+/// Give the viewport count priority when the filtered list scrolls. A single-kind filter
+/// names only that kind so a hidden category never appears to have zero orders.
+pub(super) fn footer_counts(
+    kind: OrderKind,
+    real: usize,
+    emu: usize,
+    shown: Option<usize>,
+) -> (String, String) {
+    let total = real + emu;
+    let summary = match kind {
+        OrderKind::All => {
+            t!("orders.footer_total", total = total, real = real, emu = emu).to_string()
+        }
+        OrderKind::Real => format!("{}: {real}", t!("orders.kind.real")),
+        OrderKind::Emu => format!("{}: {emu}", t!("orders.kind.emu")),
+    };
+    let tip = if kind == OrderKind::All {
+        t!(
+            "orders.footer_total_tip",
+            total = total,
+            real = real,
+            emu = emu
+        )
+        .to_string()
+    } else {
+        summary.clone()
+    };
+    let head = match shown {
+        Some(shown) if shown < total => {
+            t!("orders.footer_shown", shown = shown, total = total).to_string()
+        }
+        _ => summary,
+    };
+    (head, tip)
+}
+
 impl Render for OrdersPanel {
     /// Render the Orders panel: the control bar, the order table and the footer.
     ///
@@ -145,7 +199,6 @@ impl Render for OrdersPanel {
             let backend = self.backend.clone();
             self.rebuild_cache(backend.read(cx));
         }
-        let entries = self.cached_entries.clone();
 
         // Control bar.
         let mut controls = h_flex()
@@ -229,42 +282,13 @@ impl Render for OrdersPanel {
                 .map(|(k, (v, _))| (*k, *v))
                 .collect(),
         );
-        let table = table::orders_table(
-            entries,
-            view.columns,
-            &self.table_state,
-            self.highlight.clone(),
-            stop_overlay,
-            marker,
-            cx,
-        );
-
-        // Footer with total, real, and emulated open-order counts (after the origin filter, before
-        // the kind filter), plus the marker's own facts when the workspace preset hides a core.
-        // The head — the existing localized total string — is `flex_none` so the figures never
-        // yield; the marker's facts clip from the right.
-        let total = self.count_real + self.count_emu;
-        let head = t!(
-            "orders.footer_total",
-            total = total,
-            real = self.count_real,
-            emu = self.count_emu
-        )
-        .to_string();
-        // The same three numbers, spelled out with what each one counts. Built from the counts the
-        // row is about to render rather than from the rendered string, so the two cannot drift —
-        // the idiom `panels/report/totals.rs` uses for its own footer. It is unconditional: the
-        // head states the figures on every render, so there is never a state in which it has
-        // nothing to explain.
-        let mut head_tip = t!(
-            "orders.footer_total_tip",
-            total = total,
-            real = self.count_real,
-            emu = self.count_emu
-        )
-        .to_string();
-        // Unlike the kind filter, the origin filter DOES narrow these counts (they are its rows,
-        // split by kind), so the explanation says so whenever it is on.
+        let table = table::orders_table(self, stop_overlay, marker, cx);
+        let scroll = self.row_scroll.clone();
+        let row_height = design::table_row_h(cx);
+        let total = self.cached_entries.len();
+        let shown = shown_orders(&scroll, row_height, total);
+        let (head, mut head_tip) = footer_counts(view.kind, self.count_real, self.count_emu, shown);
+        // Name the active origin filter alongside the filtered counts.
         let origin_label = match view.origin {
             OrderOrigin::All => None,
             OrderOrigin::Auto => Some(t!("orders.origin.auto")),
@@ -314,6 +338,13 @@ impl Render for OrdersPanel {
             ));
 
         v_flex()
+            // Layout publishes the list bounds after render. Redraw only when the count
+            // changes, including the first frame and a resize on a quiet account.
+            .on_children_prepainted(move |_, window, _| {
+                if shown_orders(&scroll, row_height, total) != shown {
+                    window.request_animation_frame();
+                }
+            })
             .id("orders-panel")
             .size_full()
             .min_h(px(0.0))

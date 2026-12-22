@@ -158,7 +158,7 @@ pub(crate) enum LiteControl {
     Analytics,
     /// Toolbar launcher: Settings.
     Settings,
-    /// Chart strip: the drawing-tool picker and its ⚙.
+    /// Chart strip: the drawing tools, as buttons or as the picker, and the ⚙ of the one in hand.
     ChartFigTools,
     /// Chart strip: the market search field.
     ChartCoinSearch,
@@ -168,7 +168,9 @@ pub(crate) enum LiteControl {
     ChartScale,
     /// Chart strip: Gather Windows, drawn only while the group has detached chart windows.
     ChartGather,
-    /// Chart strip: candles and trades display.
+    /// Chart strip: candles and trades display — its button, and the timeframe buttons, which are
+    /// one row of that button's popup set out on the strip and fold back into it. One control, not
+    /// two: whoever hid candles in Lite must not get half of them back.
     ChartCandles,
     /// Chart strip: chart graphics.
     ChartGraphics,

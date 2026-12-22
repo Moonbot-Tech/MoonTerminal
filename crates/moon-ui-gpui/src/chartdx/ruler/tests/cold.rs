@@ -31,6 +31,14 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "panels::assets::table::tests::dock_assets_coin_holds_icon_sale_and_order_count",
+    "panels::assets::table::tests::dock_assets_wallet_header_and_missing_action_are_quiet",
+    "panels::detects::tests::dock_detects_empty_is_one_short_line",
+    "panels::orders::table::tests::dock_orders_core_fits_a_full_name",
+    "panels::orders::tests::dock_orders_origin_shows_both_sources",
+    "panels::orders::tests::dock_orders_shows_viewport_and_filtered_total",
+    "panels::report::totals::tests::dock_report_open_quotes_have_one_sign_each",
+    "panels::report::widths::tests::dock_report_unvalued_profit_keeps_its_quote_and_pairs_missing_values",
     "chrome::terminal_chrome::tests::preview_balance_keeps_the_total_and_status",
     "chrome::terminal_chrome::tests::workspace_mode_picker_layout_and_switch",
     "panels::btc_mini::tests::btc_mini_two_hour_tape_is_centered",
@@ -78,7 +86,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "screener::table::tests::core_tooltip_caps_at_eight_plus_more",
     "screener::table::tests::default_view_cells_stay_inside_columns_at_min_width_ru_en",
     "screener::table::tests::type_and_listed_cells_use_short_captions_ru_en",
-    "screener::view::tests::footer_counter_names_cores_on_multi_scope",
+    "screener::view::tests::market_counter_names_cores_on_multi_scope",
     "screener::view::tests::all_core_scope_groups_before_the_second_core_publishes",
     "screener::view::tests::empty_text_names_active_vol_filter",
     "controls::coin_menu::blacklist::tests::temp_toast_names_ticker_not_symbol",

@@ -47,7 +47,6 @@ use moon_core::session::CoreId;
 use moon_ui::{
     MoonPalette, MoonSliderEvent, MoonSliderState, Panel, PanelEvent, PanelState, h_flex, v_flex,
 };
-use rust_i18n::t;
 
 use crate::workspace::scope_marker::ScopeMarker;
 
@@ -925,22 +924,8 @@ impl Render for DetectsPanel {
                 0
             };
 
-        // An empty feed states WHY it is empty instead of painting a blank pane under the gear. It
-        // replaces the scroll box rather than sitting inside it — an empty scroll container would
-        // still own the `flex_1` slot and leave the sentence pinned to the top-left corner.
-        //
-        // A COLUMN, not the Log panel's centred row, and the text carries its own definite width.
-        // These sentences are whole clauses where `log.empty_filtered` is two words, so at a ~290px
-        // side dock they have to WRAP — and a centred flex ROW cannot wrap them. GPUI measures text
-        // with `wrap_width = known_dimensions.width.or(Definite(available))` (moon-gpui
-        // `elements/text.rs:650`), so the min-content probe taffy runs to fix a row item's automatic
-        // minimum width comes back with the whole one-line sentence: the item refuses to shrink,
-        // overflows a narrow panel symmetrically under `justify_center`, and is clipped on BOTH
-        // sides. `.text_center()` cannot save it — it centres lines inside a box already wider than
-        // the panel. Giving the text `w_full` makes its width DEFINITE, which is the one input the
-        // measure above needs; `max_w` then keeps a wide, undocked panel from stretching one clause
-        // across the whole pane. Same shape as `analytics/render.rs`'s `quote_split_note`, and the
-        // row-axis mirror of the rule pinned in `tests/theme_contract/shell.rs`.
+        // Replace the scroll box so the sentence centres in the remaining panel height.
+        // A definite text width also lets the filtered and no-core variants wrap in a side dock.
         let body: AnyElement = if shown == 0 {
             v_flex()
                 .flex_1()
@@ -953,35 +938,12 @@ impl Render for DetectsPanel {
                 .font_family(crate::design::ui_font())
                 .text_size(crate::design::t_body(cx))
                 .text_color(rgb(p.text_soft))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .max_w(crate::design::font_w_px(cx, 560.0))
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_size(crate::design::t_title(cx))
-                                .text_color(rgb(p.text_muted))
-                                .child("⚙"),
-                        )
-                        .child(div().w_full().text_center().child(empty_feed_text(
-                            mode,
-                            &marker,
-                            retained_reachable,
-                            available_cores,
-                        )))
-                        .when(available_cores > 0 && retained_reachable == 0, |block| {
-                            block.child(
-                                div()
-                                    .w_full()
-                                    .text_center()
-                                    .text_size(crate::design::t_caption(cx))
-                                    .text_color(rgb(p.text_muted))
-                                    .child(t!("detects.empty_settings_hint").to_string()),
-                            )
-                        }),
-                )
+                .child(div().w_full().text_center().child(empty_feed_text(
+                    mode,
+                    &marker,
+                    retained_reachable,
+                    available_cores,
+                )))
                 .into_any_element()
         } else {
             div()

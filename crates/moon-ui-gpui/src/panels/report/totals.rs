@@ -321,7 +321,7 @@ fn open_positions_fact(open: &db::OpenPositions) -> Option<FooterFact> {
         .iter()
         .map(|total| total.signed_display().0)
         .collect::<Vec<_>>()
-        .join(" + ");
+        .join(" · ");
     // With every open row's currency unknown there is no amount to show, so the count stands
     // alone rather than the fact disappearing — positions ARE running and the row must say so.
     let text = if amount.is_empty() {

@@ -269,6 +269,60 @@ fn measure<T>(name: &str, iterations: u32, mut work: impl FnMut() -> T) {
     );
 }
 
+/// Four rows fit in this Auto dock. The denominator follows the active filter, and a
+/// single-kind tooltip must not say there are no orders of the other kind.
+#[gpui::test]
+fn dock_orders_shows_viewport_and_filtered_total(cx: &mut gpui::TestAppContext) {
+    use super::{
+        OrderKind,
+        render::{footer_counts, shown_orders},
+    };
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px};
+    use moon_ui::{MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn};
+    let scroll = moon_ui::MoonVirtualListScrollHandle::new();
+    let list = scroll.clone();
+    crate::controls::trigger_fit::probe::at_width(
+        cx,
+        2131.0,
+        move |_, app| {
+            let height = crate::design::table_head_h(app) + 4.0 * crate::design::table_row_h(app);
+            gpui::div()
+                .w_full()
+                .h(px(height))
+                .child(
+                    MoonDataTable::new("order-count-probe", 684, |_, _, _| {
+                        MoonDataRow::new(vec![MoonDataCell::text("XALPHA")])
+                    })
+                    .columns(vec![MoonDataTableColumn::new("coin", "X", 120.0)])
+                    .track_scroll(&list)
+                    .style(crate::design::table_style(
+                        moon_ui::MoonPalette::active(app),
+                    )),
+                )
+                .into_any_element()
+        },
+        |frame| {
+            let row_h = frame.measure(crate::design::table_row_h);
+            let shown = shown_orders(&scroll, row_h, 684);
+            assert_eq!(shown, Some(4), "{}", frame.at);
+            assert_eq!(shown_orders(&scroll, row_h, 2), Some(2));
+            if frame.at.starts_with("ru ") {
+                let (head, tip) = footer_counts(OrderKind::Real, 684, 0, shown);
+                assert_eq!(head, "показано 4 из 684");
+                assert_eq!(tip, "Реальные: 684");
+                assert_eq!(
+                    footer_counts(OrderKind::All, 684, 89, shown).0,
+                    "показано 4 из 773"
+                );
+                assert_eq!(
+                    footer_counts(OrderKind::Emu, 0, 2, Some(2)).0,
+                    "Эмуляторные: 2"
+                );
+            }
+        },
+    );
+}
+
 /// Borrow an owned key as the observer's inputs, field for field.
 fn inputs_of(key: &OrdersCacheKey) -> OrdersInputs<'_> {
     OrdersInputs {
@@ -885,4 +939,57 @@ fn unchanged_sort_keys_reuse_the_previous_permutation() {
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(&second), ids(&first.0));
+}
+
+/// Counting before the last filter would include emulator rows in a real-only list and vice versa.
+#[test]
+fn dock_orders_footer_counts_only_filtered_rows() {
+    use super::OrderKind;
+    let cores = fixture();
+    for (kind, expected) in [
+        (OrderKind::Real, (4, 0)),
+        (OrderKind::Emu, (0, 3)),
+        (OrderKind::All, (4, 3)),
+    ] {
+        let view = OrdersViewState {
+            kind,
+            ..Default::default()
+        };
+        let mut entries = reference_collect(&cores[..1]);
+        entries.truncate(7);
+        let (shown, real, emu, _) = prepare_entries(entries, &view, &HashMap::new(), &[], None);
+        assert_eq!((real, emu), expected);
+        assert_eq!(real + emu, shown.len());
+    }
+}
+
+/// A kind-sized cap cuts Auto/Manual even when the Auto dock has spare room.
+#[gpui::test]
+fn dock_orders_origin_shows_both_sources(cx: &mut gpui::TestAppContext) {
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px};
+    use rust_i18n::t;
+    crate::controls::trigger_fit::probe::at_width(
+        cx,
+        2131.0,
+        |_, app| {
+            gpui::div()
+                .flex()
+                .w(px(2131.0))
+                .debug_selector(|| "filters".into())
+                .child(
+                    gpui::div()
+                        .flex_none()
+                        .debug_selector(|| "origin".into())
+                        .child(super::controls::origin_trigger(
+                            t!("orders.origin.both"),
+                            app,
+                        )),
+                )
+                .into_any_element()
+        },
+        |frame| {
+            frame.assert_holds("origin", &t!("orders.origin.both"));
+            frame.assert_inside("origin", "filters");
+        },
+    );
 }

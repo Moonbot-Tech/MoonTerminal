@@ -471,3 +471,49 @@ fn width_row_identity_resolves_hash_collisions_exactly() {
     assert!(!first.contains(&cache.row_tokens[0]));
     assert_eq!(cache.identities.len(), 1);
 }
+
+/// The amount measured for the grid must include its native ticker when conversion is absent.
+/// A missing amount must not leave a percentage claiming a known profit.
+#[test]
+fn dock_report_unvalued_profit_keeps_its_quote_and_pairs_missing_values() {
+    let _locale = crate::test_locale::force("en");
+    let cols = [
+        "basecurrency",
+        "profitbtc",
+        "valuation_profit_usdt",
+        "profitpct",
+    ]
+    .map(str::to_string);
+    let mut row = vec![
+        Value::Integer(8),
+        Value::Real(12.34),
+        Value::Null,
+        Value::Real(4.5),
+    ];
+    for (native, converted, expected) in [
+        (Value::Real(12.34), Value::Null, ["+12.34 USDC", "+4.50%"]),
+        (Value::Real(12.34), Value::Real(12.32), ["+12.32", "+4.50%"]),
+        (Value::Null, Value::Null, ["—", "—"]),
+    ] {
+        row[1] = native;
+        row[2] = converted;
+        let mut measured = Vec::new();
+        super::natural_widths(
+            &cols,
+            std::slice::from_ref(&row),
+            &[1],
+            &[2, 3],
+            &[0],
+            &Default::default(),
+            MoonPalette::default(),
+            &ReportAxis::identity_core_local(),
+            &TimeZone::UTC,
+            Some(0),
+            |text, _| {
+                measured.push(text.to_string());
+                20.0
+            },
+        );
+        assert_eq!([measured[1].as_str(), measured[3].as_str()], expected);
+    }
+}

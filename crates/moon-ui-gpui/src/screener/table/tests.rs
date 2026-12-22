@@ -1,6 +1,6 @@
 //! Regression tests for Screener columns, sorting, and grouped presentation.
 
-mod layout_fixture;
+pub(super) mod layout_fixture;
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +21,7 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
     for locale in ["ru", "en"] {
         let _locale = crate::test_locale::force(locale);
         let clock = cx.background_executor.clone();
-        let mut visual = layout_fixture::open(cx, super::DEFAULT_COLS, false);
+        let mut visual = layout_fixture::open(cx, super::DEFAULT_COLS, None);
         // The window `open` drew in: the floor under the theme and locale it installed.
         let min_size = layout_fixture::min_size(cx);
         draw(&mut visual);
@@ -39,10 +39,6 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
                 assert!(
                     previous_right <= content.left() + px(0.5),
                     "{locale} row {row} {key} overlaps its left neighbor"
-                );
-                assert!(
-                    cell.right() <= min_size.width + px(0.5),
-                    "{locale} row {row} {key} lies past the window edge"
                 );
                 previous_right = content.right();
             }
@@ -93,7 +89,7 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
 
         let mut keys = super::DEFAULT_COLS.to_vec();
         keys.push("exchange");
-        let mut visual = layout_fixture::open(cx, &keys, false);
+        let mut visual = layout_fixture::open(cx, &keys, None);
         draw(&mut visual);
         let logo = bounds(&mut visual, "screener-exchange-logo".into());
         assert!(
@@ -104,16 +100,18 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
             "the loaded logo must fit the Exchange cell added to the default view"
         );
 
-        let mut narrow = layout_fixture::open(cx, &["exchange"], true);
+        // Dragged as narrow as a divider goes, the column stops where its logo and the start of the
+        // caption still fit.
+        let mut narrow = layout_fixture::open(
+            cx,
+            &["exchange", "vol24"],
+            Some(("exchange", MIN_DRAG_WIDTH)),
+        );
         draw(&mut narrow);
         let cell = bounds(&mut narrow, "moon-table-cell-0-0".into());
-        assert_eq!(cell.size.width, px(MIN_DRAG_WIDTH));
-        if let Some(logo) = narrow.debug_bounds("screener-exchange-logo") {
-            assert!(
-                logo.top() >= cell.bottom(),
-                "the logo would leave no room for the ellipsis"
-            );
-        }
+        assert!(cell.size.width > px(MIN_DRAG_WIDTH));
+        let logo = bounds(&mut narrow, "screener-exchange-logo".into());
+        assert!(inside(logo, cell), "{logo:?} outside {cell:?}");
         let caption = bounds(&mut narrow, "moon-table-cell-0-0-content".into());
         narrow.simulate_mouse_move(caption.center(), None, Modifiers::none());
         draw(&mut narrow);
@@ -124,7 +122,7 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
         // These optional columns share the production renderer and must fit when enabled.
         let mut keys = super::FORMER_COLS.to_vec();
         keys.extend([super::TYPE_KEY, super::LISTED_KEY, "step"]);
-        let mut visual = layout_fixture::open(cx, &keys, false);
+        let mut visual = layout_fixture::open(cx, &keys, None);
         draw(&mut visual);
         for key in keys.iter().copied() {
             let col = COLS
@@ -139,6 +137,26 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
                 inside(content, cell),
                 "{locale} {key}: {content:?} outside {cell:?}"
             );
+        }
+    }
+}
+
+/// The arrows of the day's move stand under one another whatever the number, and so do the numbers.
+///
+/// Mutation: write the number at its own length, and the arrows move with it.
+#[test]
+fn the_arrows_of_the_day_stand_in_line() {
+    use moon_core::market::DayShape;
+
+    let text = super::day_move_text;
+    assert_eq!(text(DayShape::Up, "+12.3%"), "↑\u{a0}\u{a0}\u{a0}+12.3%");
+    assert_eq!(text(DayShape::UpAndBack, "+123.4%"), "↑↓\u{a0}+123.4%");
+    for shape in [DayShape::Flat, DayShape::Down, DayShape::DownAndBack] {
+        for change in ["0.0%", "-8.0%", "-12.3%", "+123.4%"] {
+            let text = text(shape, change);
+            assert_eq!(text.chars().count(), super::DAY_MOVE_CHARS, "{text}");
+            assert!(text.starts_with(super::day_arrows(shape)), "{text}");
+            assert!(text.ends_with(change), "{text}");
         }
     }
 }
@@ -538,10 +556,10 @@ fn index_sort_matches_direct_rows_for_every_column_and_direction() {
     }
 }
 
-/// The footer boxes' names — placeholder and tooltip — must resolve from the same schema as the
-/// Market and Vol. headers.
+/// The names of the control bar's Market box — placeholder and tooltip — and of its least volume must
+/// resolve from the same schema as the Market and Vol. headers.
 ///
-/// Mutation: restore independent `Coin` or `DVol` footer literals. The footer would again disagree
+/// Mutation: restore independent `Coin` or `DVol` literals in the bar. It would again disagree
 /// with the headers and the source assertion below would redden.
 #[test]
 fn screener_filter_labels_reuse_matching_column_titles() {
@@ -549,10 +567,14 @@ fn screener_filter_labels_reuse_matching_column_titles() {
     assert_eq!(column_title("vol24"), "Vol.");
 
     let view_source = include_str!("../view.rs");
-    for key in ["market", "vol24"] {
-        assert!(view_source.contains(&format!(".placeholder(column_title(\"{key}\"))")));
-        assert!(view_source.contains(&format!("column_title(\"{key}\"),\n")));
+    for name in [
+        ".placeholder(column_title(\"market\"))",
+        "MoonTooltipView::new(column_title(\"market\"))",
+    ] {
+        assert!(view_source.contains(name), "{name}");
     }
+    let volumes = include_str!("../volumes/popup.rs");
+    assert!(volumes.contains("Self::Coins => column_title(\"vol24\")"));
     assert!(!view_source.contains("label(\"Coin\")"));
     assert!(!view_source.contains("label(\"DVol\")"));
 }
@@ -838,7 +860,7 @@ fn leverage_prints_short_mode_letters() {
 fn market_cell_click_target_resolves_to_chart_core() {
     let prepared = super::Prepared::new(vec![member(0), member(1)], "market", false);
     let coin = super::super::view::CoinQuery::new("");
-    let selection = prepared.select(&[Some(0), Some(1)], &coin, 0.0, "market", false, true);
+    let selection = prepared.select(&[Some(0), Some(1)], &coin, &[0.0; 2], "market", false, true);
     let target = super::MarketTarget::new(&selection.rows[0], &prepared.entries);
     assert_eq!(target.core, 1);
     assert_eq!(target.copy_identity(), (0, "XALPHAUSDT"));

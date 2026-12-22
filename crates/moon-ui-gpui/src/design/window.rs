@@ -43,6 +43,9 @@ const HEADER_BALANCE_MIN_W: f32 = 760.;
 const HEADER_BADGES_MIN_W: f32 = 640.;
 const HEADER_SINGLE_ROW_MIN_W: f32 = 500.;
 
+/// Content width used to budget short header names at high zoom or on small displays.
+pub(crate) const COMPACT_HEADER_W: f32 = 520.;
+
 /// Keep both account identity and the two selectors reachable at maximum content zoom.
 pub fn header_stacked(cx: &App, width: f32) -> bool {
     width < font_w(cx, HEADER_SINGLE_ROW_MIN_W)

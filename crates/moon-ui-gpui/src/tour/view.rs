@@ -51,7 +51,7 @@ pub(super) fn overlay(window: &mut Window, cx: &mut App) -> AnyElement {
         return layer.into_any_element();
     };
     // The popup opens toward the middle of the window, so neither a control at the right end of the
-    // header nor one of a bottom bar pushes it off the edge.
+    // header nor one low in the window pushes it off the edge.
     let (at, middle) = (bounds.center(), window.viewport_size() / 2.0);
     let placement = match (at.x > middle.width, at.y > middle.height) {
         (false, false) => MoonPopoverPlacement::BottomStart,

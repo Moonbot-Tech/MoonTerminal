@@ -6,7 +6,7 @@ use moon_core::config::WindowLayout;
 use moon_core::config::trade_sounds::exchange_key;
 use moon_core::feed::ExchangeId;
 
-use super::OpenMode;
+use super::{OpenMode, name_by_double, set_name_by_double};
 
 const BYBIT_F: ExchangeId = ExchangeId::new(2);
 const BINANCE_S: ExchangeId = ExchangeId::new(3);
@@ -48,6 +48,21 @@ fn an_unset_or_unknown_answer_opens_the_coin_alone() {
     }
 
     assert!(beside(OpenMode::Coin, BINANCE_F).is_empty());
+}
+
+/// A name opens its coin with one click until the trader asks for two, and again once he takes it back.
+///
+/// Mutation: ship the setting on, and one click on a name stops opening the coin for everybody.
+#[test]
+fn a_name_waits_for_two_clicks_only_when_asked() {
+    let mut layout = WindowLayout::default();
+    assert!(!name_by_double(&layout));
+    layout.screener_coins = Some(Default::default());
+    assert!(!name_by_double(&layout));
+    for on in [true, false] {
+        set_name_by_double(&mut layout, on);
+        assert_eq!(name_by_double(&layout), on);
+    }
 }
 
 /// "Futures and spot" adds the exchange's other market from either side, and never its delivery

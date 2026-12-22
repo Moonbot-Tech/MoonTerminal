@@ -832,19 +832,21 @@ impl RenderState {
             let axis_hidden = matches!(pr.price_axis_pos, PriceAxisPos::Hide);
             let axis_on_right = matches!(pr.price_axis_pos, PriceAxisPos::Right);
 
-            // Translucent corner-label backing plate with alpha 0.2, or 80% transparency.
-            //
             // The rectangle is NOT recomputed here: `text/prepare.rs::prepare_text` owns the
             // caption's geometry and publishes the finished plate, so the plate can no longer drift
             // away from the text. Pushed BEFORE the `plot_w<60` gate so order-book-only broom
             // followers keep a plate under their label while the chart is collapsed.
-            for dst in pr.caption_plates {
+            for (dst, opaque) in pr.caption_plates.into_iter().zip(pr.opaque_plates) {
                 if dst[3] > 0.0 {
+                    let mut fill = self.readout_soft_bg;
+                    if opaque {
+                        fill[3] = 1.0;
+                    }
                     pr.readout_rects.push(ReadoutRect {
                         dst,
-                        bg: self.readout_soft_bg,
-                        border,
-                        m,
+                        bg: fill,
+                        border: if opaque { fill } else { border },
+                        m: if opaque { [0.0, 1.0, 1.0, 0.0] } else { m },
                     });
                 }
             }

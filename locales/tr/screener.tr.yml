@@ -8,11 +8,13 @@ screener.core_group_many: "%{n} çekirdek"
 screener.core_group_more_one: "%{n} tane daha"
 screener.core_group_more_few: "%{n} tane daha"
 screener.core_group_more_many: "%{n} tane daha"
-screener.footer_cores_one: "%{n} çekirdek"
-screener.footer_cores_few: "%{n} çekirdek"
-screener.footer_cores_many: "%{n} çekirdek"
+screener.count_cores_one: "%{n} çekirdek"
+screener.count_cores_few: "%{n} çekirdek"
+screener.count_cores_many: "%{n} çekirdek"
 screener.empty_query_and_vol: "“%{query}” sorgusuyla eşleşen coin yok (Vol. alt sınırı %{vol})"
 screener.empty_vol_filter: "Vol. değeri %{vol} ve üzeri olan coin yok — filtreyi temizle"
+screener.empty_query_and_vol_differs: "“%{query}” sorgusuyla eşleşen coin yok (her borsanın en düşük Vol. değeri ayrı)"
+screener.empty_vol_differs: "Hiçbir coin kendi borsasının en düşük Vol. değerine ulaşmıyor — değeri düşür"
 
 screener.window_title: "MoonTerminal — Tarayıcı"
 # Three different reasons the coin table can be empty, three different sentences. `screener.empty`
@@ -22,12 +24,12 @@ screener.window_title: "MoonTerminal — Tarayıcı"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Piyasa verisi yok — bir çekirdek bağlayın"
 screener.empty_no_data: "Henüz piyasa verisi gelmedi"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Geçerli filtrelere uyan satır yok"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "İşaretli çekirdekler şu anda bağlı değil veya gizli. Aşağıda başkalarını veya “%{all}” seçeneğini işaretleyin"
+screener.empty_cores_away: "İşaretli çekirdekler şu anda bağlı değil veya gizli. Yukarıda başkalarını veya “%{all}” seçeneğini işaretleyin"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -53,7 +55,7 @@ screener.listed_short_futures_only: "Vad."
 screener.default_view: "Varsayılan görünüm"
 screener.rows_per_core: "Her çekirdek için bir satır"
 screener.remember_selection: "Seçimi hatırla"
-screener.remember_selection_tip: "“%{tab}” sekmesinin filtreleri Tarayıcı yeniden açıldığında ve terminal yeniden başladığında geri gelir: çekirdekler, Type, Listed, coin ve hacim"
+screener.remember_selection_tip: "“%{tab}” sekmesinin filtreleri Tarayıcı yeniden açıldığında ve terminal yeniden başladığında geri gelir: çekirdekler, Type, Listed ve coin"
 # The row menu's copy entries (#1164): every listed coin, or those from the top of the current sort
 # through the clicked row, as one comma-separated line. The menu shows the count; %{n} in the toast
 # is that count.
@@ -61,6 +63,11 @@ screener.copy_coins_on_screen: "Ekrandaki coinleri kopyala"
 screener.copy_coins_through_row: "Bu satıra kadar coinleri kopyala"
 screener.coins_copied: "Kopyalanan coin: %{n}"
 screener.d72h_compact_tip: "Compact çekirdekten gelen veri: yaklaşık 25 saatlik mum tutar, bu yüzden bu değer 72 değil yaklaşık 25 saatlik harekettir"
+screener.move.up: "fiyat yükseldi"
+screener.move.down: "fiyat düştü"
+screener.move.up_and_back: "fiyat yükselip geri döndü"
+screener.move.down_and_back: "fiyat düşüp geri döndü"
+screener.move.flat: "fiyat neredeyse yerinde kaldı"
 # The window's tabs. The second is the word the auto-figure levels go by (`auto_figures.kind.swing`).
 screener.tab.coin: "Coinler"
 screener.tab.level: "Seviyeler"
@@ -80,11 +87,12 @@ screener.level.event_no_history: "“%{event}” aramak için henüz veri yok: c
 screener.level.event_no_rows: "“%{event}” için arayacak bir şey yok: hiçbir otomatik şekil satırında %{mark} işareti yok"
 screener.level.event_no_kind: "Sıkışma için arayacak bir şey yok: otomatik şekiller arasında %{mark} işaretli “%{row}” satırı yok. Yukarıdaki otomatik şekiller düğmesiyle eklenebilir"
 screener.level.min_volume: "Min. 24s hacim"
-screener.level.any_volume: "herhangi"
 screener.level.most_volatile: "En oynak"
 screener.level.most_volatile_tip: "24 saatte en oynak kaç coin arasından seçilsin. 0: hepsi"
 screener.level.scanning: "Seviyelerine yakın coinler aranıyor…"
 screener.level.nothing: "Yukarıda seçilen borsa ve hacme uyan coin yok"
+screener.level.nothing_vol: "Seçilen borsaya ve %{vol} üzeri hacme uyan coin yok"
+screener.level.nothing_vol_differs: "Hiçbir coin kendi borsasının en düşük hacmine ulaşmıyor"
 screener.level.no_rows: "“Seviyeye yakın” için arayacak bir şey yok: hiçbir otomatik şekil satırında %{mark} işareti yok. Coinler hacme göre sıralı"
 screener.level.no_exchanges: "Henüz bağlı borsa yok"
 screener.level.no_candles: "Henüz mum yok"
@@ -99,10 +107,13 @@ screener.level.alert_armed: "Herhangi bir coinin grafiğinde istediğin fiyata t
 screener.level.alert_place: "%{price} için uyarı"
 screener.level.alert_level: "Seviyede uyarı, %{price}"
 screener.level.alert_remove: "%{price} uyarısını sil"
+screener.level.ruler_tip: "Fiyat hareketini yüzde olarak ölç: buraya bas, sonra herhangi bir coinin grafiğinde sol tuşla sürükle"
+screener.level.ruler_tip_drag: "Fiyat hareketini yüzde olarak ölç: buraya bas, sonra herhangi bir coinin grafiğinde sol tuşla sürükle. Düğmesiz: %{drag}, ama o zaman ölçüm bıraktığın anda kaybolur"
+screener.level.ruler_armed: "Herhangi bir coinin grafiğinde sol tuşla sürükle: ölçüm bir sonraki basışa kadar kalır. İptal: Esc veya tekrar %"
 screener.level.arrival_flash: "%{tab}: yeni coinin çerçevesi yanıp sönsün"
 screener.level.arrival_flash_tip: "Arama ızgaraya başka bir coin koyduğunda grafiği, yeni açılmış bir grafik gibi kısa süre yanıp söner"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Önizleme"
 screener.preview.switch_tip: "Tabloda seçilen coinin grafiği"
 screener.preview.narrow: "Tablonun yanında grafiğe yer yok: pencereyi genişletin"
@@ -110,15 +121,31 @@ screener.preview.back: "Tablodaki önceki coin"
 screener.preview.next: "Tablodaki sonraki coin"
 screener.preview.count: "Tek grafik ya da aynı anda dört zaman dilimi"
 screener.preview.choose: "Tabloda seçilen coinin grafiği burada gösterilir"
+screener.preview.btc: "BTC korel."
+screener.preview.btc_tip: "Aynı borsadaki BTC ile 24 saatlik korelasyon, beş dakikalık fiyat hareketlerine göre: %100 — onunla birlikte gider, %0 — kendi başına, −%100 — hep ters yönde. “—” — henüz yeterli veri yok"
+screener.preview.volume: "1dk hacim"
+screener.preview.volume_tip: "Coinin son dakikadaki işlem hacmi, tablodaki gibi"
 screener.news.title: "Haberler"
 screener.news.switch_tip: "Tabloda seçilen coinin haberleri, tablonun altında"
 screener.news.none: "Bu coin için haber yok"
 # The gear's popup. Its first section is what a click on a coin opens; the four answers finish the
 # title's sentence.
 screener.settings.title: "Tarayıcı ayarları"
+screener.settings.preview: "Tablonun yanındaki önizleme"
+screener.settings.four: "Dört zaman dilimi"
+screener.settings.four_tip: "Önizlemenin dört grafiğinin gösterdiği, soldan sağa ve yukarıdan aşağıya. Başka bir grafiğin zaman dilimini seçersen ikisi yer değiştirir"
+screener.settings.stats: "BTC ile korelasyon ve bir dakikalık hacim"
+screener.settings.stats_tip: "Önizleme grafiğinin altındaki satır"
 screener.open.title: "Bir coine tıklamak şunu açar"
 screener.open.coin: "Yalnızca bu coini"
 screener.open.pair: "Aynı borsadaki vadelisini ve spotunu"
 screener.open.all: "Coini bağlı tüm borsalarda"
 screener.open.ticked: "Coini işaretli borsalarda"
 screener.open.no_exchanges: "Henüz bağlı borsa yok"
+screener.open.by_double: "Ad, coini çift tıklamayla açar"
+screener.open.by_double_tip: "“%{tab}” sekmesi. O zaman ada tek tıklama, satıra tıklamak gibi yalnızca coini seçer. Ekranda ne önizleme ne haberler varken coini yine tek tıklama açar"
+screener.open.by_double_hint: "Çift tıklama grafiği açar"
+
+screener.volumes.title: "24 saatlik en düşük hacim"
+screener.volumes.locked_tip: "Tüm borsalar için tek sayı. Her borsaya kendi sayısını vermek için kilidi aç"
+screener.volumes.unlocked_tip: "Her borsanın kendi sayısı var. Kilidi kapatırsan hepsi son girilen sayı olan %{vol} olur"

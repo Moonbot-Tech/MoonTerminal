@@ -468,25 +468,34 @@ impl CoreStatusView {
         }
         let b = self.backend.read(cx);
         let now = moon_core::util::now_unix_ms_i64();
-        let has_warn = self.effective_scope(b).ids().iter().copied().any(|id| {
+        let api_axis_on = b.warn_axes().api;
+        let mut has_warn = false;
+        let mut attention = 0;
+        for &id in self.effective_scope(b).ids() {
             let core = b.session.store().core(id);
             let server_warn = core.and_then(|core| core.endpoint).is_some_and(|endpoint| {
                 b.warn.server_cpu_warn(endpoint.address)
                     || b.warn.server_conn_warn(endpoint.address)
             });
-            server_warn
+            let ping_warn = b.warn.core_ping_warn(id);
+            let key = model::ApiKeyState::of(core.and_then(|core| core.api_expiry), now);
+            let api_warn = b.warn.core_api_warn(id) && key.days().is_some();
+            has_warn |= server_warn
                 || b.warn.core_mem_warn(id)
-                || b.warn.core_ping_warn(id)
+                || ping_warn
                 || b.warn.core_exch_warn(id)
-                || (b.warn.core_api_warn(id)
-                    && model::ApiKeyState::of(core.and_then(|core| core.api_expiry), now)
-                        .days()
-                        .is_some())
-        });
-        let unseen = self.count_unseen_problems(b);
-        if (self.has_warn, self.unseen_problems) != (has_warn, unseen) {
+                || api_warn;
+            // Keep the hidden path free of full table rows, names and warning history.
+            attention += usize::from(health::needs_attention(
+                core.is_some_and(|core| core.status == ConnStatus::Ready),
+                ping_warn,
+                b.session.core_release_offer(id).is_some(),
+                api_warn || (api_axis_on && key.within_notice()),
+            ));
+        }
+        if (self.has_warn, self.attention) != (has_warn, attention) {
             self.has_warn = has_warn;
-            self.unseen_problems = unseen;
+            self.attention = attention;
             cx.notify();
         }
     }
@@ -650,9 +659,6 @@ impl CoreStatusView {
     ///     Nothing; live caches are replaced atomically and a current warning completion repaints.
     pub(super) fn rebuild_cache(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        // Recounted with the rest of the cache, not inside `title_suffix`: the dock asks that on a
-        // per-frame path, and it must read a field rather than walk the fleet's findings.
-        self.unseen_problems = self.count_unseen_problems(backend.read(cx));
         let (groups, rows, alarm_starts, alarms, core_ids, server_addresses) = {
             let b = backend.read(cx);
             let api_axis_on = b.warn_axes().api;
@@ -717,6 +723,7 @@ impl CoreStatusView {
         };
         self.sync_warn_read(cx, &core_ids, &server_addresses);
         self.alarms = alarms;
+        self.attention = health::attention_count(&rows);
         self.has_warn = groups.iter().any(|group| group.has_warn());
         replace_snapshots(
             &mut self.cached_rows,

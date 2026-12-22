@@ -1,7 +1,7 @@
 //! The Screener's "copy the coins" entries in the row's coin menu (#1164, copy half).
 //!
 //! Two lists of the rows the table currently lists, in its current sort and after every control
-//! of the bottom bar and the core picker: all of them, and the ones from the top through the
+//! of the control bar and the core picker: all of them, and the ones from the top through the
 //! clicked row — MoonBot's "copy markets above selected", where the sort is the selection. The
 //! clipboard gets the coin as the Market cell prints it (the coin, not the pair), comma-separated
 //! with no spaces, which is the form a strategy coin list takes.

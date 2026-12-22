@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "%{n} varlığın tümü %{thr}$ değer filtr
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "%{t} itibarıyla"
 assets.wallet.idle_scope: "Yalnızca bu terminaldeki çekirdekler hesaba katılır."
-assets.wallets_hint: "Cüzdanlar · bir coin'i kaplar arasında sürükleyin"
+assets.wallets: "Cüzdanlar"
+assets.wallets_hint: "bir coin'i kaplar arasında sürükleyin"
 assets.refresh_hint: "Çekirdek bakiyelerini yenile"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "Cüzdan ayarları"

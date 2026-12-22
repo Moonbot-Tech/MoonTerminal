@@ -36,6 +36,7 @@ mod settings;
 mod sig;
 mod stack;
 mod strip;
+mod strip_fit;
 pub(crate) use strip::TabStep;
 #[cfg(test)]
 mod tests;
@@ -71,6 +72,12 @@ use crate::persistence::chart_persist;
 use moon_core::config::{ChartBucket, ChartTheme, WorkspaceMode};
 use moon_core::market::MarketLabel;
 use moon_core::session::CoreId;
+
+/// One full chart with its price axis and order book, at the standard scroll slot height.
+pub(crate) const CHART_SLOT_SIZE: (f32, f32) = (
+    stack::COMPARE_ANCHOR_MIN_W,
+    stack::DEFAULT_SCROLL_HEIGHT as f32,
+);
 
 /// Maximum candidates inspected while preserving a Main chart's market across Auto cores.
 const AUTO_MARKET_SEARCH_LIMIT: usize = 256;
@@ -402,6 +409,10 @@ pub struct ChartTabs {
     coin_tab: crate::controls::coin_search::CoinTab,
     /// Lite repaint bookkeeping for the strip's right cluster (`chrome::lite::LiteHost`).
     lite: crate::chrome::lite::LiteHost,
+    /// The drawing state the strip was last asked to show (`fig_tools::follow_fig_state`).
+    fig_seen: fig_tools::FigState,
+    /// What the last frame measured for the strip's foldable buttons.
+    strip_room: strip_fit::StripRoom,
 }
 
 impl ChartTabs {
@@ -438,6 +449,7 @@ impl ChartTabs {
             )
         });
         let initial_sig = chart_tabs_sig(backend.read(cx), &group);
+        let fig_seen = fig_tools::FigState::read(backend.read(cx));
         let initial_auto_workspace_core = auto_workspace_chart_core(backend.read(cx), &group);
         let initial_main_target = main.read(cx).active_target(cx);
         let initial_x_sync_rev = backend.read(cx).chart_x_sync_rev;
@@ -660,13 +672,9 @@ impl ChartTabs {
             // A core that changed market: a sequence compare, so it runs before the signature
             // early return rather than widening the signature.
             this.sync_market_switch_closes(cx);
-            // The tool-settings panel belongs to an ARMED tool. Disarming — through the picker's
-            // Cursor entry or a per-tool hotkey — closes it HERE, before the signature early return
-            // below, so the slot cannot survive to re-open a panel nobody asked for the next time a
-            // tool is armed.
-            if !backend.read(cx).fig_draw_mode {
-                this.close_chart_popup(ChartPopup::FigStyle, cx);
-            }
+            // Before the signature early return below: the drawing state is not part of the
+            // signature, whose change re-runs everything that follows it.
+            fig_tools::follow_fig_state(this, |this| &mut this.fig_seen, cx);
             let sig = chart_tabs_sig(backend.read(cx), &this.group);
             if sig == this.last_sig {
                 return;
@@ -828,6 +836,8 @@ impl ChartTabs {
             coin_query: String::new(),
             coin_tab: crate::controls::coin_search::CoinTab::default(),
             lite: crate::chrome::lite::LiteHost::default(),
+            fig_seen,
+            strip_room: strip_fit::StripRoom::default(),
         };
         // Read from the window being built rather than looked up later: `group_windows` is filled
         // only after `open_window` returns, so the deferred restore below has no addressable group

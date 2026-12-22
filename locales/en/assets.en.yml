@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "All %{n} assets are hidden by the %{thr}$ va
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "As of %{t}"
 assets.wallet.idle_scope: "Only cores in this terminal are considered."
-assets.wallets_hint: "Wallets · drag a coin between containers"
+assets.wallets: "Wallets"
+assets.wallets_hint: "drag a coin between containers"
 assets.refresh_hint: "Refresh core balances"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "Wallets settings"

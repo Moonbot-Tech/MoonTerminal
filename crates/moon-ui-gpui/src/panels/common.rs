@@ -1047,6 +1047,11 @@ impl Default for RenderGate {
 }
 
 impl RenderGate {
+    /// Only the front dock panel has its toolbar controls alongside its tab.
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
     /// Separates data work from clock repainting, retaining one catch-up while hidden.
     pub(crate) fn step(&mut self, sig: u64, now_ms: f64) -> GateStep {
         let sec = (now_ms as u64) / 1000;
@@ -1102,7 +1107,7 @@ impl RenderGate {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::panels) mod tests;
 
 /// Builds the toolbar action that opens a fresh detached window for a panel. After a successful
 /// spawn it removes the source panel when its dock handle is available and records a unique

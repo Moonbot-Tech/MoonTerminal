@@ -6,6 +6,29 @@ use gpui::{Bounds, WindowBounds, point, px, size};
 
 use super::{TaskbarHideTask, bounds_for_persistence, window_bounds_for};
 
+/// A pre-upgrade restore rectangle must not permanently cap the new native resize hint.
+#[gpui::test]
+fn group_window_restores_at_least_the_chart_minimum(cx: &mut gpui::TestAppContext) {
+    use crate::window::group_window::{
+        GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, group_window_bounds,
+    };
+    cx.update(|app| {
+        let display = app.primary_display().expect("display");
+        let work = display.visible_bounds();
+        let small = Bounds {
+            origin: work.origin,
+            size: size(px(520.), px(340.)),
+        };
+        let restored = group_window_bounds(small, Some(display.id()), app);
+        assert_eq!(restored.origin, work.origin);
+        assert_eq!(
+            restored.size,
+            size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H))
+        );
+        assert_eq!(group_window_bounds(work, Some(display.id()), app), work);
+    });
+}
+
 /// The same owner work area drives every kind, including its nonzero taskbar inset and
 /// negative monitor origin. A saved rectangle on the other display bypasses all size limits.
 #[test]

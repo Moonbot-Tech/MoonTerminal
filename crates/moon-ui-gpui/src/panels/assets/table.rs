@@ -852,8 +852,11 @@ impl AssetsView {
                         div()
                             .text_size(design::t_body(cx))
                             .text_color(rgb(p.text_soft))
-                            .child(t!("assets.wallets_hint").to_string()),
-                    ),
+                            .child(t!("assets.wallets").to_string()),
+                    )
+                    .tooltip(crate::panels::common::text_tooltip(
+                        t!("assets.wallets_hint").to_string(),
+                    )),
             )
             // Whose containers are open: the highlighted roster row can be scrolled out of
             // sight, and a transfer must never land on a core the user did not mean.
@@ -1322,13 +1325,11 @@ fn assets_row(
             // with the footer saying so.
             AssetCol::Value => MoonDataCell::text(super::balances::money_or_dash(e.display_value)),
             AssetCol::Pnl => pnl_cell(e, p),
-            AssetCol::Actions => actions_cell(e, view, p, is_position),
+            AssetCol::Actions => actions_cell(e, view, is_position),
         })
         .collect();
+    // SELL belongs to the ticker. MoonDataTable owns the single clicked-row selection.
     MoonDataRow::new(cells)
-        // Highlight a coin or position being sold by an active sell order or a SellSet/
-        // SellAlmostDone phase on this core; the ticker also receives a blue `SELL` badge.
-        .selected(on_sale)
 }
 
 /// Build the unrealized-PnL cell as a signed green or red amount.
@@ -1517,18 +1518,13 @@ fn coin_cell(
 /// Render the Market Sell and Order actions for a sellable asset row.
 ///
 /// The cell is populated for an open position or positive spot balance only when its resolved
-/// market exists on the core. Every unavailable case remains a muted dash with a cause-specific
+/// market exists on the core. An unavailable action leaves a blank cell with a cause-specific
 /// tooltip. `Order` follows Moonbot's own row button, which forks on the engine: on a POSITION
 /// row the core cancels its own sells on the market and places a limit close for the whole
 /// position (one command, no window); on a SPOT holding it opens the order window in SELL mode —
 /// the Active Order editor when the market has a live order, the sell dialog otherwise
 /// (`spot_order.rs`).
-fn actions_cell(
-    e: &AssetEntry,
-    view: &Entity<AssetsView>,
-    p: MoonPalette,
-    is_position: bool,
-) -> MoonDataCell {
+fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) -> MoonDataCell {
     // An open position or positive spot balance is sellable only when its `<coin><quote>` market
     // actually exists on the core. For example, a USDC account may have no USDTUSDC market.
     let qty = if e.row.qty.abs() > 0.0 {
@@ -1561,11 +1557,6 @@ fn actions_cell(
                 )))
                 .w_full()
                 .h_full()
-                .flex()
-                .items_center()
-                .justify_end()
-                .text_color(rgb(MoonTone::Muted.color(p)))
-                .child("–")
                 .tooltip(crate::panels::common::text_tooltip(tooltip)),
         );
     }

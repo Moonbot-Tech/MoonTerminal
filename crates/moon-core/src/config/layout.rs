@@ -959,7 +959,7 @@ pub struct WindowLayout {
     /// leniently so a malformed hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_rows_per_core: Option<bool>,
-    /// Screener: whether the bottom-bar selection (sources, Type, Listed, Market, Vol.) comes back
+    /// Screener: whether the selection of the coin tab (sources, Type, Listed, Market, Vol.) comes back
     /// when the window opens again, after a restart included.
     ///
     /// `None` is off, the default the trader asked for: every window opens with clean filters and
@@ -967,7 +967,7 @@ pub struct WindowLayout {
     /// hand edit cannot discard the complete window layout.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_remember_selection: Option<bool>,
-    /// Screener: the bottom bar as it stands, written on every change of it while
+    /// Screener: the coin tab's control bar as it stands, written on every change of it while
     /// [`Self::screener_remember_selection`] is on, and removed when that is switched off.
     #[serde(default, deserialize_with = "de_lenient")]
     pub screener_selection: Option<ScreenerSelection>,

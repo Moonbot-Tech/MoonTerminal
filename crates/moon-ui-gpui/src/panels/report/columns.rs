@@ -18,6 +18,7 @@ const CORE_NAME_COLUMN: &str = "core_name";
 /// `#[allow]` to paper over it.
 struct RowCellCtx<'a> {
     quote: Option<QuoteCurrency>,
+    profit: RowProfit,
     p: MoonPalette,
     axis: &'a ReportAxis,
     core_uid: u64,
@@ -317,6 +318,7 @@ pub(super) fn report_data_row(
         let quote = row_quote(cols, r);
         let ctx = RowCellCtx {
             quote,
+            profit: ProfitColumns::new(cols).read(r, quote, Some(vis)),
             p,
             axis,
             core_uid,
@@ -741,15 +743,17 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
     // `widths.rs::natural_widths` measures. The one exception is a date in `ctx.minute_dates`,
     // which formats a second, shorter text for the cell: two formats per visible row of a column
     // the user froze too narrow, paid only by the rows the virtual list actually draws.
-    let (text, color) = cell(
-        col,
-        val,
-        ctx.quote,
-        ctx.p,
-        ctx.axis,
-        ctx.core_uid,
-        ctx.display_zone,
-    );
+    let (text, color) = ctx.profit.display(col, ctx.p).unwrap_or_else(|| {
+        cell(
+            col,
+            val,
+            ctx.quote,
+            ctx.p,
+            ctx.axis,
+            ctx.core_uid,
+            ctx.display_zone,
+        )
+    });
     let color = color.unwrap_or_else(|| cell_color(col, ctx.p));
     let full: SharedString = text.into();
     // A shortened turnover (`188.8 m`) hovers with the stored figure, the one export and the row
@@ -896,6 +900,93 @@ pub(crate) fn is_numeric_report_column(col: &str) -> bool {
         || col.ends_with("ratio")
 }
 
+/// Locate the two profit amounts in the complete schema, independent of hidden columns.
+pub(super) struct ProfitColumns {
+    native: Option<usize>,
+    converted: Option<usize>,
+}
+
+impl ProfitColumns {
+    /// Resolve indices once before measuring a batch of rows.
+    pub(super) fn new(cols: &[String]) -> Self {
+        Self {
+            native: cols.iter().position(|name| name == "profitbtc"),
+            converted: cols
+                .iter()
+                .position(|name| name == db::VALUATION_PROFIT_COLUMN),
+        }
+    }
+
+    /// A native amount with an unknown unit can support a percentage in its own column,
+    /// but must never appear under USDT. Width measurement passes no visibility mask so it
+    /// reserves room for the percentage even if the native column becomes visible later.
+    pub(super) fn read(
+        &self,
+        row: &[Value],
+        quote: Option<QuoteCurrency>,
+        visible: Option<&[usize]>,
+    ) -> RowProfit {
+        let amount = |index: Option<usize>| {
+            index
+                .and_then(|i| row.get(i))
+                .and_then(as_f64)
+                .filter(|n| n.is_finite())
+        };
+        if amount(self.converted).is_some() {
+            RowProfit::Converted
+        } else if let (Some(index), Some(value)) = (self.native, amount(self.native)) {
+            match quote {
+                Some(currency) => RowProfit::Native(value, currency),
+                None if visible.is_none_or(|columns| columns.contains(&index)) => {
+                    RowProfit::Separate
+                }
+                None => RowProfit::Missing,
+            }
+        } else {
+            RowProfit::Missing
+        }
+    }
+}
+
+/// Display fallback shared by the grid and its natural widths. Exports keep the raw values.
+pub(super) enum RowProfit {
+    Converted,
+    Native(f64, QuoteCurrency),
+    Separate,
+    Missing,
+}
+
+impl RowProfit {
+    /// Override only missing valuations and percentages that have no corresponding money.
+    pub(super) fn display(&self, col: &str, p: MoonPalette) -> Option<(String, Option<u32>)> {
+        match (self, col) {
+            (Self::Native(value, currency), db::VALUATION_PROFIT_COLUMN) => {
+                let decimals = currency.display_decimals();
+                Some((
+                    format!("{value:+.decimals$} {}", currency.ticker()),
+                    profit_color(*value, p),
+                ))
+            }
+            (Self::Separate, db::VALUATION_PROFIT_COLUMN)
+            | (Self::Missing, db::VALUATION_PROFIT_COLUMN | "profitpct" | db::PROFIT_ABS_COLUMN) => {
+                Some(("—".to_string(), Some(p.text_soft)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Use the same signed colour for native and converted money and percentage returns.
+fn profit_color(value: f64, p: MoonPalette) -> Option<u32> {
+    if value > 0.0 {
+        Some(p.green)
+    } else if value < 0.0 {
+        Some(p.red)
+    } else {
+        None
+    }
+}
+
 /// Decimals one money cell prints, resolved from the ROW's own quote currency.
 ///
 /// Stated once because two money arms read it: a second copy would let `spent` and `profit` drift
@@ -1005,11 +1096,7 @@ pub(crate) fn cell(
         }
         "profitbtc" | "profitpct" | db::PROFIT_ABS_COLUMN | "valuation_profit_usdt" => {
             let n = as_f64(v);
-            let color = match n {
-                Some(x) if x > 0.0 => Some(p.green),
-                Some(x) if x < 0.0 => Some(p.red),
-                _ => None,
-            };
+            let color = n.and_then(|value| profit_color(value, p));
             // Profit cells carry no currency marker — the totals row owns it for the aggregate —
             // so precision comes from the ROW's quote, exactly as the totals resolve theirs. Two
             // decimals on every column would print a whole BTC-denominated core as `-0.00`: those

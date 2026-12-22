@@ -192,8 +192,6 @@ pub(super) struct ProblemsModel {
     pub(super) scope: problems::ProblemsScope,
     pub(super) picked: Option<CoreId>,
     pub(super) zone: jiff::tz::TimeZone,
-    /// [`problems::mark_signature`] of `rows`, so the read-mark's early-out costs nothing.
-    pub(super) mark_sig: u64,
 }
 
 /// One visible core a footer bulk update could enqueue.
@@ -568,9 +566,7 @@ impl CoreStatusView {
         let zone = moon_core::util::display_time::zone_or_utc(b.header_clock_zone());
         // The VPS Ubuntu faults, built here in the reader's language and borrowed beside the
         // cores' own findings. Independent of a core's problem-list support: a host can fail an
-        // update on a core too old to report anything else. `scope::count_unseen_problems` counts
-        // the same rows, except one attributed to a core with no list: no seen mark can be kept
-        // for that core, so the table shows it and the badge does not.
+        // update on a core too old to report anything else.
         let scope_vec: Vec<CoreId> = scope_ids.to_vec();
         let linux_rows = super::linux::problem_rows(&scope_vec, |id| b.session.store().core(id));
         let mut refs: Vec<problems::ProblemRef<'_>> = Vec::new();
@@ -669,14 +665,12 @@ impl CoreStatusView {
             picked: picked.is_some(),
             targets,
         };
-        let mark_sig = problems::mark_signature(&rows);
         ProblemsModel {
             rows: Rc::new(rows),
             core_names: Rc::new(core_names),
             scope,
             picked,
             zone,
-            mark_sig,
         }
     }
 

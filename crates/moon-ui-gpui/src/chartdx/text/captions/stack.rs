@@ -35,7 +35,20 @@ impl RenderState {
             // a band that fills downward, above it in one that fills upward. On the FIRST line it
             // is the indent from the band's own edge, which is the case an "after this module"
             // reading cannot express at all.
-            let gap = row.gap;
+            // A stacked icon (the eye above the venue list) extends past its line box.
+            // Clear the previous plate as well as the text, even with zero configured gap.
+            let gap = if any_drawn
+                && row.cells.iter().flat_map(|cell| &cell.items).any(|item| {
+                    texts[item.pos]
+                        .action
+                        .and_then(LabelAction::market)
+                        .is_some_and(|mark| mark.action.square())
+                }) {
+                row.gap
+                    .max(super::super::caption::ACTION_PAD_Y + super::super::caption::PLATE_PAD_Y)
+            } else {
+                row.gap
+            };
             let mut travelled = if downward {
                 (y - start_y).abs() + gap
             } else {
@@ -276,6 +289,8 @@ impl RenderState {
                 let Some(entry) = texts.get(item.pos) else {
                     continue;
                 };
+                let over_ladder = self.panes[idx].ladder_grid.is_some()
+                    && self.chart_labels.rows[item.row].zone.is_control_zone();
                 let budget = cell_line_width(offset, item);
                 if budget < MIN_LEGIBLE_W {
                     continue;
@@ -371,6 +386,9 @@ impl RenderState {
                         drawn_w = drawn_w.max(w);
                         let box_left = if rightwards { line_x } else { line_x - w };
                         let line_rect = [box_left, y, w, metrics.line_height.as_f32()];
+                        if over_ladder {
+                            self.panes[idx].ladder_captions.push(line_rect);
+                        }
                         grow_column_band(&mut self.panes[idx].column_bands, item, line_rect);
                         // Every wrapped line of a filter caption is a target of its own: the
                         // strategy-filter lines are prose, so they draw through this branch and
@@ -552,11 +570,11 @@ impl RenderState {
                     (false, false) => item_x - w,
                 };
                 self.push_filter_hits(idx, item.row, entry, [box_left, y, w, item.line_h()]);
-                grow_column_band(
-                    &mut self.panes[idx].column_bands,
-                    item,
-                    [box_left, y, w, line_h],
-                );
+                let line_rect = [box_left, y, w, line_h];
+                if over_ladder && entry.action.and_then(LabelAction::market).is_none() {
+                    self.panes[idx].ladder_captions.push(line_rect);
+                }
+                grow_column_band(&mut self.panes[idx].column_bands, item, line_rect);
                 // The module's right-click target grows with every line of it — the heading, the
                 // figures and the bars beside them — so the menu opens from anywhere on the block.
                 // Independent of the plate: a module with its backing switched off is still a

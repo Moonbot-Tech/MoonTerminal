@@ -192,7 +192,7 @@ fn btc_mini_switch_releases_old_pair_and_restores_the_choice() {
 }
 
 /// Exercise MoonUI's real dock controls with the same selector as the mini chart.
-struct HeaderProbe(MiniCoin);
+struct HeaderProbe(MiniCoin, super::RenderGate);
 
 impl gpui::EventEmitter<moon_ui::PanelEvent> for HeaderProbe {}
 
@@ -202,9 +202,14 @@ impl Panel for HeaderProbe {
         super::PANEL_NAME
     }
 
-    /// Leave room for the same short label as the live dock.
+    /// Use the same tab caption and activation state as the live panel.
     fn tab_name(&self, _: &gpui::App) -> Option<gpui::SharedString> {
-        Some(self.0.symbol().into())
+        Some(super::dock_label(self.0, &self.1))
+    }
+
+    /// Let MoonUI own the activation transition, as in the real dock.
+    fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<Self>) {
+        self.1.set_active(active);
     }
 
     /// Reserve the detach button too.
@@ -245,6 +250,52 @@ impl Render for DockProbe {
     }
 }
 
+/// The live panel needs a session. Pin its delegation to the rule exercised by the dock
+/// fixture so that putting a raw ticker back on the live tab also fails the layout test.
+#[test]
+fn btc_mini_header_uses_the_tested_dock_label() {
+    let (_, panel) = include_str!("mod.rs")
+        .split_once("impl Panel for BtcMiniPanel")
+        .expect("live panel");
+    let (_, label) = panel.split_once("fn tab_name(").expect("tab label");
+    let (_, body) = label.split_once('{').expect("tab label body");
+    let (body, _) = body.split_once('}').expect("end of tab label");
+    assert_eq!(body.trim(), "Some(dock_label(self.held.coin, &self.gate))");
+}
+
+/// A separate tab caption would repeat the selected ticker beside the two switch cells.
+/// Check both picks with the narrow and wide dock controls present.
+#[gpui::test]
+fn btc_mini_header_names_each_coin_once(cx: &mut TestAppContext) {
+    cx.update(moon_ui::init);
+    for width in [178., 340.] {
+        for selected in [MiniCoin::Btc, MiniCoin::Eth] {
+            let panel = cx.new(|_| HeaderProbe(selected, Default::default()));
+            let win = cx.open_window(size(px(width), px(205.)), |_, _| DockProbe(panel.clone()));
+            let mut view = VisualTestContext::from_window(win.into(), cx);
+            view.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let btc = view.debug_bounds("moon-segment-cell:0").expect("BTC");
+            let eth = view.debug_bounds("moon-segment-cell:1").expect("ETH");
+            let handle = view.debug_bounds("mini-dock:tab-host:0").expect("drag tab");
+            // The empty drag tab retains only MoonUI's two 8 px insets.
+            assert_eq!(handle.size.width, px(16.), "{width}: {handle:?}");
+            assert!(view.debug_bounds("moon-segment-cell:2").is_none());
+            assert!(btc.left() >= px(0.) && btc.right() <= eth.left() && eth.right() <= px(width));
+            view.update(|window, app| {
+                let tab = panel.read(app).tab_name(app).expect("no panel ID fallback");
+                assert!(tab.is_empty(), "{width}: {tab} repeats a switch label");
+                panel.update(app, |p, cx| {
+                    p.set_active(false, window, cx);
+                    assert_eq!(p.tab_name(cx).as_deref(), Some(selected.symbol()));
+                });
+                window.remove_window();
+            });
+        }
+    }
+}
+
 /// Tickers are locale-independent. Check both choices at the requested width, dock floor
 /// and preset column width, with the full header present.
 #[gpui::test]
@@ -265,7 +316,7 @@ fn btc_mini_header_fits_and_switches_at_205px(cx: &mut TestAppContext) {
             )
         });
         for width in [205., 220., 340.] {
-            let panel = cx.new(|_| HeaderProbe(MiniCoin::Btc));
+            let panel = cx.new(|_| HeaderProbe(MiniCoin::Btc, Default::default()));
             let win = cx.open_window(size(px(width), px(205.)), |_, _| DockProbe(panel.clone()));
             let mut view = VisualTestContext::from_window(win.into(), cx);
             for coin in [MiniCoin::Eth, MiniCoin::Btc] {

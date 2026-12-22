@@ -273,9 +273,9 @@ impl Panel for BtcMiniPanel {
     fn panel_name(&self) -> &'static str {
         PANEL_NAME
     }
-    /// The dock and its overflow menu follow the pick even while the market is unavailable.
+    /// Only a background tab needs a ticker. The active toolbar already names both choices.
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        Some(self.held.coin.symbol().into())
+        Some(dock_label(self.held.coin, &self.gate))
     }
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         if self.gate.set_active(active) {
@@ -317,6 +317,15 @@ impl Panel for BtcMiniPanel {
     }
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group(PANEL_NAME, &self.group)
+    }
+}
+
+/// An explicit empty label keeps the drag handle without MoonUI falling back to the panel ID.
+fn dock_label(coin: MiniCoin, gate: &RenderGate) -> SharedString {
+    if gate.is_active() {
+        SharedString::default()
+    } else {
+        coin.symbol().into()
     }
 }
 

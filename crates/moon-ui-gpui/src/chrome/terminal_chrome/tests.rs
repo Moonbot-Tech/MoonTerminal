@@ -148,7 +148,7 @@ fn expected_mode_size(visual: &mut gpui::VisualTestContext) -> gpui::Pixels {
 
 /// Check the actual radio dot, text columns and hit targets in an anchored popover.
 fn check_mode_layout(visual: &mut gpui::VisualTestContext, width: f32, mode: WorkspaceMode) {
-    use crate::window::group_window::GROUP_WINDOW_MIN_W;
+    use crate::design::COMPACT_HEADER_W;
     use gpui::{FontWeight, px};
     let text_size = expected_mode_size(visual);
     let popup = visual
@@ -164,7 +164,7 @@ fn check_mode_layout(visual: &mut gpui::VisualTestContext, width: f32, mode: Wor
         &*rust_i18n::locale()
     );
     assert!(title.right() <= close.left() && close.right() <= popup.right());
-    let wide = width > GROUP_WINDOW_MIN_W;
+    let wide = width > COMPACT_HEADER_W;
     if wide {
         let preset = visual.update(|_, app| crate::shell::lite_popup::popup_width(width, app));
         assert!(
@@ -213,7 +213,7 @@ fn check_mode_layout(visual: &mut gpui::VisualTestContext, width: f32, mode: Wor
                 >= mode_text_width(visual, label, FontWeight::SEMIBOLD, text_size) - px(0.5),
             "{name:?}"
         );
-        if width < GROUP_WINDOW_MIN_W {
+        if width < COMPACT_HEADER_W {
             assert!(name.bottom() <= desc.top());
         } else {
             assert!(name.top() == desc.top() && name.right() <= desc.left());
@@ -277,10 +277,10 @@ fn exercise_mode_picker(cx: &mut gpui::TestAppContext, width: f32) {
     visual.update(|window, _| window.remove_window());
 }
 
-/// Exercise the group resize floor at normal and double zoom alongside an unconstrained window.
+/// Exercise compact content widths and a wide window.
 #[gpui::test]
 fn workspace_mode_picker_layout_and_switch(cx: &mut gpui::TestAppContext) {
-    use crate::window::group_window::GROUP_WINDOW_MIN_W;
+    use crate::design::COMPACT_HEADER_W;
     use moon_core::config::{Language, UiThemeMode};
     crate::test_locale::warm();
     cx.update(moon_ui::init);
@@ -300,7 +300,7 @@ fn workspace_mode_picker_layout_and_switch(cx: &mut gpui::TestAppContext) {
         });
         for language in Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            for width in [GROUP_WINDOW_MIN_W / 2., GROUP_WINDOW_MIN_W, 1280.] {
+            for width in [COMPACT_HEADER_W / 2., COMPACT_HEADER_W, 1280.] {
                 exercise_mode_picker(cx, width);
             }
         }

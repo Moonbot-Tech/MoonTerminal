@@ -26,13 +26,26 @@ pub(super) enum HealthFilter {
     ApiExpiry,
 }
 
-/// Chip filters, in strip order. [`verdict`] counts a core once however many of these it hits.
-const FILTERS: [HealthFilter; 4] = [
-    HealthFilter::Offline,
-    HealthFilter::Ping,
-    HealthFilter::Version,
-    HealthFilter::ApiExpiry,
-];
+/// The tab badge and Problems segment count distinct cores needing attention now.
+/// A non-ready core already includes every offline case. Past alarm starts and the number
+/// of findings a core reports do not change this count.
+pub(super) fn needs_attention(ready: bool, high_ping: bool, behind: bool, expiry: bool) -> bool {
+    !ready || high_ping || behind || expiry
+}
+
+/// Count once per scoped row even if several health chips point to the same core.
+pub(super) fn attention_count(rows: &[CoreStatusRow]) -> usize {
+    rows.iter()
+        .filter(|row| {
+            needs_attention(
+                matches!(row.status, ConnStatus::Ready),
+                row_matches(row, HealthFilter::Ping),
+                row_matches(row, HealthFilter::Version),
+                row_matches(row, HealthFilter::ApiExpiry),
+            )
+        })
+        .count()
+}
 
 /// Whether one core belongs to a health chip.
 ///
@@ -165,13 +178,7 @@ pub(super) fn verdict(rows: &[CoreStatusRow], counts: &HealthCounts, servers: us
     // A connecting core matches no chip, so a core counts when it is not Ready OR hits a chip.
     // One walk over the union: a max of the two tallies would undercount a fleet holding one
     // connecting core and one slow Ready core.
-    let attention = rows
-        .iter()
-        .filter(|row| {
-            !matches!(row.status, ConnStatus::Ready)
-                || FILTERS.iter().any(|filter| row_matches(row, *filter))
-        })
-        .count();
+    let attention = attention_count(rows);
     let tone = if counts.offline_failed > 0 {
         Tone::Bad
     } else if online == total && attention == 0 {

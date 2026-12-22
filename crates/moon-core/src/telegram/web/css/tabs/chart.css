@@ -60,8 +60,16 @@ body:has(.chart-screen.no-market:not(.rows-aside, [hidden])):not(:has(#sheet:not
     bottom: calc(var(--chart-nav) + var(--inset-bottom) + var(--sp-1));
     /* Leave four tap heights for the centered prompt and picker, plus the toolbar.
        Only the feedback scrollport changes size when a message arrives or expires. */
-    max-height: min(30dvh, calc((100dvh - var(--inset-top) - var(--inset-bottom)
+    --feedback-room: min(30dvh, calc((100dvh - var(--inset-top) - var(--inset-bottom)
         - var(--chart-nav) - 5 * var(--chart-tap)) / 2));
+    max-height: var(--feedback-room);
+}
+
+/* Scroll the command history first. Keep a command reachable even with a long window notice. */
+body:has(.chart-screen.no-market:not(.rows-aside, [hidden])):not(:has(#sheet:not([hidden]))) .cstack #fullscreen-status {
+    flex-shrink: 0;
+    max-height: max(var(--tap), calc(var(--feedback-room) - var(--tap) - var(--sp-1-5)));
+    justify-content: safe center;
 }
 
 body:has(.chart-screen:not(.no-market, [hidden])):not(:has(#sheet:not([hidden]))) .cstack .cmd-status:not(:empty) {

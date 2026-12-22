@@ -532,6 +532,32 @@ function notifyTradesOn() {
     return Object.assign({}, base, { settings });
 }
 
+/** Check the initial category and return whether the menu and form fit beside each other. */
+async function assertSettingsRoot(page) {
+    await page.waitForSelector('[data-settings-category="notifications"]:enabled');
+    return page.evaluate(() => {
+        const host = document.querySelector('section[data-tab="settings"]');
+        // Minimum menu width, divider and minimum form width after the shell rail.
+        const split = host.clientWidth >= 180 + 44 + 300;
+        const categories = [...host.querySelectorAll("[data-settings-category]")];
+        const current = categories.filter(c => c.hasAttribute("aria-current"));
+        const cards = [...host.querySelectorAll("[data-settings-card]")];
+        const menu = host.querySelector(".settings-menu").getBoundingClientRect();
+        const detail = host.querySelector(".settings-detail")?.getBoundingClientRect();
+        if (categories.map(c => c.dataset.settingsCategory).join() !== "notifications,detects,chart"
+            || categories.some(c => !c.offsetWidth)) throw new Error("Missing Settings categories");
+        if (split) {
+            if (current.length !== 1 || current[0].dataset.settingsCategory !== "notifications"
+                || !detail || detail.left < menu.right || !detail.width
+                || cards.map(c => c.dataset.settingsCard).join() !== "trades,down" || cards.some(c => !c.offsetWidth))
+                throw new Error("Wide Settings must open Notifications beside the menu");
+        } else if (current.length || detail || cards.length) {
+            throw new Error("Narrow Settings must open the menu alone");
+        }
+        return split;
+    });
+}
+
 // Horizontal overflow or a label that ellipsizes. Vertical scroll is allowed.
 async function assertSettingsFit(page) {
     const clip = await page.evaluate(() => {
@@ -550,11 +576,11 @@ async function assertSettingsFit(page) {
     if (clip) throw new Error(`settings must not clip: ${clip}`);
 }
 
-// A long coin quantity ellipsizes, and the value stays inside the row and the viewport.
-async function assertCoinQtyClips(page) {
+/** Long quantities must remain complete below the coin name and clear of the value column. */
+async function assertCoinQtyFits(page) {
     const fault = await page.evaluate(() => {
         const qty = [...document.querySelectorAll(".coin-qty")].find((node) =>
-            (node.textContent || "").includes("123456789")
+            node.textContent === "123456789.12345678"
         );
         if (!qty) return "missing TEST quantity";
         const row = qty.closest(".coin-row");
@@ -565,9 +591,15 @@ async function assertCoinQtyClips(page) {
         const valueBox = value.getBoundingClientRect();
         if (valueBox.right > rowBox.right + 1) return "value past the row";
         if (rowBox.right > window.innerWidth + 1) return "row past the viewport";
-        if (window.innerWidth <= 340 && qty.scrollWidth <= qty.clientWidth + 1) {
-            return "quantity did not clip";
-        }
+        // Inline quantities have no clientWidth. Measure the actual text, including any clipped tail.
+        const range = document.createRange();
+        range.selectNodeContents(qty);
+        const text = range.getBoundingClientRect();
+        const name = row.querySelector(".coin-id .name").getBoundingClientRect();
+        if (!text.width || text.top < name.bottom - 1 || text.bottom > rowBox.bottom + 1
+            || text.left < rowBox.left - 1 || text.right > valueBox.left + 1
+            || qty.scrollWidth > qty.clientWidth + 1 || qty.scrollHeight > qty.clientHeight + 1)
+            return "quantity clipped or outside its column";
         return "";
     });
     if (fault) throw new Error(`coin quantity must stay in the row: ${fault}`);
@@ -1496,15 +1528,28 @@ async function assertTopBar(page) {
     return bar;
 }
 
-/** A drag on the chart pans it: the live edge lets go and LIVE comes up. Real touches (the page
- * never scrolls, no tab swipe, no pull-to-refresh) are driven in tradeInteractions. */
+/** A fast flick must leave the live edge and reveal LIVE on the time axis. Real touches
+ * (no tab swipe or pull-to-refresh) are driven in tradeInteractions. */
 async function assertChartPans(page) {
-    const box = await page.locator("#coin-view .chart-wrap").boundingBox();
-    const y = box.y + box.height * 0.45;
-    await pointerAt(page, "#coin-view canvas", "pointerdown", 11, box.x + box.width * 0.5, y);
-    for (const dx of [20, 60, 120]) await pointerAt(page, "#coin-view canvas", "pointermove", 11, box.x + box.width * 0.5 + dx, y + 8);
-    await pointerAt(page, "#coin-view canvas", "pointerup", 11, box.x + box.width * 0.5 + 120, y + 8);
-    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+        const canvas = document.querySelector("#coin-view canvas");
+        const box = canvas.getBoundingClientRect();
+        const now = Date.now;
+        const start = now();
+        // The live edge measures flick speed. Browser round trips must not turn it into a slow drag.
+        try {
+            for (const [type, dx, ms] of [["down", 0, 0], ["move", 20, 8], ["move", 60, 24], ["move", 120, 40], ["up", 120, 48]]) {
+                Date.now = () => start + ms;
+                canvas.dispatchEvent(new PointerEvent("pointer" + type, {
+                    pointerId: 11, pointerType: "touch", bubbles: true, cancelable: true,
+                    clientX: box.left + box.width / 2 + dx, clientY: box.top + box.height * 0.45 + (dx ? 8 : 0),
+                }));
+            }
+        } finally {
+            Date.now = now;
+        }
+    });
+    await page.waitForSelector(".plot-live");
     const state = await page.evaluate(() => ({
         follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
         live: (() => {
@@ -1532,18 +1577,28 @@ const openChartTab = async (p, ready = true) => {
  * before the chart opens. Each socket answers the page's first message with `ready` and then
  * pushes one print every 100 ms from the page's cursor on, like a busy market. `host.mode`
  * "refuse" closes every new socket with 1013 (busy) instead; `host.drop()` closes the open ones
- * as a tunnel reconnect would.
+ * as a tunnel reconnect would. Closing the page also stops all synthetic ticks.
  */
 async function liveHost(page) {
     const host = { sockets: [], hellos: [], mode: "live" };
     let price = COIN_PRICE;
-    host.drop = () => host.sockets.filter((s) => s.open).forEach((s) => { s.open = false; clearInterval(s.timer); s.ws.close({ code: 1001, reason: "away" }); });
+    /** A context can tear down a page without delivering the socket's close callback. */
+    const stop = socket => {
+        socket.open = false;
+        clearInterval(socket.timer);
+    };
+    page.on("close", () => host.sockets.forEach(stop));
+    host.drop = () => host.sockets.filter(s => s.open).forEach(s => {
+        stop(s);
+        s.ws.close({ code: 1001, reason: "away" });
+    });
     host.open = () => host.sockets.filter((s) => s.open).length;
     await page.routeWebSocket(/\/api\/live$/, (ws) => {
         const socket = { ws, open: true, timer: null, sent: [] };
         host.sockets.push(socket);
-        ws.onClose(() => { socket.open = false; clearInterval(socket.timer); });
+        ws.onClose(() => stop(socket));
         ws.onMessage((message) => {
+            if (!socket.open) return;
             let hello = {};
             try { hello = JSON.parse(String(message)); } catch { hello = {}; }
             host.hellos.push(hello);
@@ -1554,6 +1609,7 @@ async function liveHost(page) {
                 return;
             }
             ws.send(JSON.stringify({ t: "ready", now_ms: Date.now() }));
+            if (socket.timer) return;
             socket.timer = setInterval(() => {
                 if (!socket.open) return;
                 const now = Date.now();
@@ -3565,7 +3621,7 @@ async function shellTrade(p, t) {
         throw new Error("Denied Chart kept its last clock");
 }
 
-/** Two uncertain writes must remain readable across an order sheet, a short rail and both More sheets. */
+/** Keep two uncertain writes and the full window notice readable without covering the empty Chart picker. */
 async function shellStack(p) {
     const issues = [];
     if (await p.evaluate(() => document.body.classList.contains("side-nav"))) {
@@ -3682,7 +3738,8 @@ async function shellStack(p) {
         const box = document.querySelector(".cstack").getBoundingClientRect();
         const prompt = document.querySelector(".chart-screen.no-market .empty");
         const native = document.getElementById("fullscreen-status");
-        if (native.scrollHeight > native.clientHeight + 1) return true;
+        if (!native.clientHeight || native.scrollHeight > native.clientHeight + 1)
+            throw new Error(`Empty Chart fullscreen notice needs ${native.scrollHeight}px, has ${native.clientHeight}px`);
         const parts = [...prompt.children].filter(c => c.offsetWidth);
         return !parts.length || parts.some(c => {
             const r = c.getBoundingClientRect();
@@ -5433,23 +5490,25 @@ const SCREENS = [
             throw new Error("Medium must drop the attribute and restore the sizes");
         }
     } },
+    /** Reload must reset the category, including when the menu stays beside the detail. */
     { name: "settings-root", run: async (p) => {
         await nav(p, "settings");
-        if (await p.locator("[data-settings-category]").count() !== 3
-            || await p.locator("[data-settings-card]").count() !== 0) {
-            throw new Error("Settings must open its category list (notifications, detects, chart) without notification cards");
-        }
-        await p.click('[data-settings-category="notifications"]');
+        await assertSettingsRoot(p);
+        await p.click('[data-settings-category="detects"]');
+        await p.waitForSelector('[data-settings="detects-atc"]');
         await p.reload();
         await p.waitForSelector("#app-nav:not([hidden])");
         await nav(p, "settings");
-        if (await p.locator("[data-settings-category]").count() !== 3) throw new Error("refresh must reset category navigation");
+        await assertSettingsRoot(p);
         await assertSettingsFit(p);
     } },
+    /** Back must retain filtered selections in both layouts and long row names must wrap. */
     { name: "settings-many-cores", api: {
         "/api/notify": () => ({ body: fixture("notify_many") }),
     }, run: async (p) => {
-        await openNotifications(p);
+        await nav(p, "settings");
+        const split = await assertSettingsRoot(p);
+        if (!split) await p.click('[data-settings-category="notifications"]');
         if (await p.locator("[data-settings-core]").count() !== 40) {
             throw new Error("many-core picker must contain 40 synthetic cores");
         }
@@ -5467,25 +5526,31 @@ const SCREENS = [
         if (!(await p.evaluate(() => document.querySelector(".settings-core-list").scrollTop > 0))) {
             throw new Error("core selection must retain the list's scroll position");
         }
-        await p.evaluate(() => window.previewBack());
-        if (await p.locator("[data-settings-card]").count() !== 0) throw new Error("back must return to registry");
-        await p.click('[data-settings-category="notifications"]');
-        if (await p.getAttribute('[data-settings-core="40"]', "aria-pressed") !== "true") {
-            throw new Error("category back must retain the unsaved core draft");
+        for (const id of [40, 39]) {
+            await p.evaluate(() => window.previewBack());
+            if (split) {
+                if (!await p.isVisible('section[data-tab="report"]')) throw new Error("Wide Settings Back must return to Report");
+                await nav(p, "settings");
+            }
+            await assertSettingsRoot(p);
+            if (!split) await p.click('[data-settings-category="notifications"]');
+            if (await p.getAttribute(`[data-settings-core="${id}"]`, "aria-pressed") !== "true")
+                throw new Error("Back lost the unsaved selection of core " + id);
         }
-        await p.evaluate(() => window.previewBack());
-        if (await p.locator("[data-settings-category]").count() !== 3) throw new Error("Telegram back must return to list");
-        await p.click('[data-settings-category="notifications"]');
         await p.locator("[data-settings-search]").scrollIntoViewIfNeeded();
         await assertSettingsFit(p);
-        const bounded = await p.evaluate(() => {
+        const bounded = await p.evaluate(scale => {
             const list = document.querySelector(".settings-core-list");
-            const name = document.querySelector(".settings-core-name");
-            return list.clientHeight <= 224 && list.scrollHeight > list.clientHeight
-                && getComputedStyle(name).textOverflow === "ellipsis";
-        });
-        if (!bounded) throw new Error("core list must be bounded with ellipsized names");
+            const names = [...list.querySelectorAll(".settings-core-name, .settings-exchange")];
+            // Five tap targets plus the row dividers, with a 44px floor even at Small.
+            return list.clientHeight <= Math.ceil(5 * (44 * Math.max(1, scale) + scale))
+                && list.scrollHeight > list.clientHeight && list.scrollWidth <= list.clientWidth + 1
+                && names.length === 80 && names.every(n => n.clientWidth && n.scrollWidth <= n.clientWidth + 1
+                    && n.scrollHeight <= n.clientHeight + 1 && getComputedStyle(n).textOverflow !== "ellipsis");
+        }, scaleFor(p));
+        if (!bounded) throw new Error("Core list must scroll within five rows and show full names and exchanges");
     } },
+    /** A denial must clear Report and trade data even when a direct Chart read fails from Orders. */
     { name: "report-denial", api: () => ({
         "/api/report": () => ({ body: { ...fixture("report_today"), scope: "A", valid_until_ms: Date.now() + 60000 } }),
         "/api/cores": () => ({ status: 403 }),
@@ -5519,7 +5584,7 @@ const SCREENS = [
         await nav(p, "deals");
         await p.waitForSelector(".trade-row");
         await p.click('[data-seg="orders"]');
-        await p.waitForSelector("section[data-tab=orders] .summary");
+        await p.waitForSelector("section[data-tab=orders] .order-summary");
         // The Chart reader uses the API directly, outside the shell's tab-read lifecycle.
         await p.route("**/api/coin/ticks", route => route.fulfill({ status: 403, json: {} }));
         const denied = await p.evaluate(async base => {
@@ -6552,7 +6617,7 @@ const SCREENS = [
         await openFirstGroup(p, "cores");
         await p.click('section[data-tab="cores"] .coin-chev');
         await settle(p);
-        await assertCoinQtyClips(p);
+        await assertCoinQtyFits(p);
     } },
     { name: "notify-late-toggle", run: async p => {
         await openNotifications(p);
@@ -8016,7 +8081,7 @@ async function checkMarketSwitch(open, log, sent, expect) {
     }
 }
 
-// Trading from the chart: what each gesture sends, exactly once, and what it never sends.
+/** Check what each chart gesture sends exactly once and what it must never send. */
 async function tradeInteractions(browser, html, texts) {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
@@ -8408,22 +8473,23 @@ async function tradeInteractions(browser, html, texts) {
 
     // A real one-finger touch drag on the chart (CDP touches, which the browser could scroll
     // with): the chart pans, the page and the section never scroll, no tab swipe, no refresh.
-    ({ page, context } = await open());
+    ({ page, context } = await open({}, true, { clock: true }));
     {
         const cdp = await context.newCDPSession(page);
+        // Keep real touch delivery and hit testing, but exclude CDP latency from the flick speed.
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
         const b = await page.locator("#coin-view .chart-wrap").boundingBox();
         const tx = Math.round(b.x + b.width * 0.3);
         const ty = Math.round(b.y + b.height * 0.5);
         log.sent.length = 0;
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: tx, y: ty }] });
-        // A sideways flick (180 px within a few tens of ms): on the live edge time lets go only
-        // for one, as the terminal's chart; a slower drag would keep time live.
         for (const [dx, dy] of [[30, 2], [90, 4], [180, 6]]) {
+            await page.clock.runFor(10);
             await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: tx + dx, y: ty + dy }] });
-            await page.waitForTimeout(10);
         }
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        await page.waitForTimeout(500);
+        await page.clock.runFor(500);
+        await page.clock.resume();
         const after = await page.evaluate(() => ({
             follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
             page: document.scrollingElement.scrollTop,
@@ -9815,7 +9881,7 @@ async function checkFullscreen(browser, html, texts) {
     return log.errors;
 }
 
-/** Exercise height-only changes too. They can resize a preset while the bar stays just as wide. */
+/** Exercise Auto on height-only changes and retain manual choices when Settings collapses to one column. */
 async function checkAutoScale(browser, html, texts) {
     const log = { errors: [], sent: [], assets: new Set() };
     const api = Object.assign(defaultApi(), coinApi(coinFeed({ book: true, marks: true, session: 3.27 })),
@@ -9932,6 +9998,11 @@ async function checkAutoScale(browser, html, texts) {
         await page.evaluate(() => window.scaleReply("small"));
         await chosen("large", 1.15);
         await page.setViewportSize(phone);
+        // The open detail survives rotation. Scale lives in the menu one Back away.
+        await page.waitForSelector(".settings-menu", { state: "detached" });
+        await page.waitForSelector('[data-settings-card="trades"]');
+        await page.evaluate(() => window.previewBack());
+        await assertSettingsRoot(page);
         await chosen("large", 1.15);
         await auto.click();
         await chosen("auto", 1);

@@ -129,7 +129,8 @@ assets.wallet.filtered_empty_many: "Cả %{n} tài sản bị ẩn bởi bộ l�
 # coin lines (built in code), the age of those figures.
 assets.wallet.idle_as_of: "Dữ liệu lúc %{t}"
 assets.wallet.idle_scope: "Chỉ tính các core trong terminal này."
-assets.wallets_hint: "Ví · kéo coin giữa các ngăn"
+assets.wallets: "Ví"
+assets.wallets_hint: "kéo coin giữa các ngăn"
 assets.refresh_hint: "Làm mới số dư core"
 # --- Wallet-section display settings (the gear beside the refresh button) ---
 assets.settings.title: "Cài đặt ví"

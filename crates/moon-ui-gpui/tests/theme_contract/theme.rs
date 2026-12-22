@@ -468,6 +468,12 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "screener/settings.rs",
             r#".id("screener-settings-popup")"#,
         ),
+        // The Screener's least 24-hour volumes, on both of its tabs.
+        (
+            "screener/volumes/popup.rs",
+            "screener/volumes/popup.rs",
+            r#".id(SharedString::from(format!("{id}-popup")))"#,
+        ),
         // The Cores page's group icon picker: declared on the page, its grid built in the shared
         // tree helpers.
         (

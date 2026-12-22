@@ -33,7 +33,7 @@ pub(in crate::chartdx) fn format_ladder_labels(
 }
 
 impl RenderState {
-    /// Print each visible ladder row's volume at the zone's left edge and its price at the right.
+    /// Print each volume and price that fits clear of the book's captions and controls.
     ///
     /// Rows too thin for a line print nothing — the bars still show the grid. A row whose notional
     /// reaches the tab's highlight threshold of the biggest visible row prints its volume in the
@@ -75,7 +75,8 @@ impl RenderState {
         let row_px = (row_h * f64::from(view.price_to_px)) as f32 / sf;
         // A tenth of slack: the step sized the row from the sync's pixel ratio, which can differ from
         // this pass's by the window's content zoom.
-        if row_px < label_line_px(self.label_font_delta) * 0.9 {
+        let line_h = label_line_px(self.label_font_delta);
+        if row_px < line_h * 0.9 {
             return Ok(());
         }
         let left = view.bounds[0] / sf + LADDER_TEXT_PAD_X;
@@ -91,46 +92,76 @@ impl RenderState {
         }));
         let delta = self.label_font_delta;
         let pr = &mut self.panes[idx];
-        let mut result = Ok(());
+        let [pane_x, pane_y, pane_w, _] = pr.pane_bounds;
+        let close = crate::design::chart_close_bounds(
+            (pane_x + pane_w) / sf,
+            pane_y / sf,
+            ctx.content_zoom(),
+        );
         // The widest volume printed this frame: the crosshair's "past the volumes" home clears it.
         let mut volumes_w: Option<f32> = None;
         for (row, (volume, price)) in pr.ladder_rows.iter().zip(&pr.ladder_labels) {
             let y = (view.bounds[1] + view.bounds[3]
                 - (row.price as f32 - view.view_price0) * view.price_to_px)
                 / sf;
-            // A row prints while its centre is inside the zone; the emitted margin's rows do not.
-            if y < top || y > bottom {
+            let first = y - line_h * 0.5;
+            let last = y + line_h * 0.5;
+            if first < top || last > bottom {
                 continue;
             }
+            // Keep each label on its own level. A control on the price side need not
+            // hide the opposite volume (and a left-aligned caption need not hide a price).
+            let mut volume_end = right;
+            let mut price_start = left;
+            for [x, y, w, h] in std::iter::once(close)
+                .chain(pr.action_rects.iter().map(|b| [b.x, b.y, b.w, b.h]))
+                .chain(pr.ladder_captions.iter().copied())
+            {
+                if x < right && x + w > left && y < last && y + h > first {
+                    volume_end = volume_end.min(x);
+                    price_start = price_start.max(x + w);
+                }
+            }
+            // Only a label near a boundary needs shaping before the retained draw.
+            let fits = |text: &str, room: f32| {
+                room > 0.
+                    && (rough_label_width(text, delta) <= room
+                        || measure_run_width(ctx, text, label_font_px(delta)) <= room)
+            };
+            let show_volume = fits(volume, volume_end - left);
+            let show_price = fits(price, right - price_start);
             let row_ink = if big_at.is_some_and(|at| row.notional >= at) {
                 big_ink
             } else {
                 ink
             };
             let grid_index = (row.price / row_h).round() as i64;
-            let mut slot = grid_index.rem_euclid(LADDER_RUN_SLOTS) as usize * 2;
-            if pr.ladder_runs.len() < slot + 2 {
+            let mut volume_slot = grid_index.rem_euclid(LADDER_RUN_SLOTS) as usize * 2;
+            let mut price_slot = volume_slot + 1;
+            if pr.ladder_runs.len() <= price_slot {
                 pr.ladder_runs
-                    .resize_with(slot + 2, GpuCanvasTextRun::default);
+                    .resize_with(price_slot + 1, GpuCanvasTextRun::default);
             }
-            let drawn = draw_label_text_run(
-                &mut pr.ladder_runs,
-                &mut slot,
-                ctx,
-                delta,
-                volume,
-                left,
-                y,
-                0.0,
-                0.5,
-                row_ink,
-            )
-            .and_then(|m| {
+            if show_volume {
+                let m = draw_label_text_run(
+                    &mut pr.ladder_runs,
+                    &mut volume_slot,
+                    ctx,
+                    delta,
+                    volume,
+                    left,
+                    y,
+                    0.0,
+                    0.5,
+                    row_ink,
+                )?;
                 let w = m.width.as_f32();
                 volumes_w = Some(volumes_w.map_or(w, |widest| widest.max(w)));
+            }
+            if show_price {
                 draw_label_text_run(
                     &mut pr.ladder_runs,
-                    &mut slot,
+                    &mut price_slot,
                     ctx,
                     delta,
                     price,
@@ -139,14 +170,10 @@ impl RenderState {
                     1.0,
                     0.5,
                     ink,
-                )
-            });
-            if let Err(err) = drawn {
-                result = Err(err);
-                break;
+                )?;
             }
         }
         pr.ladder_volumes_right = volumes_w.map(|w| left + w);
-        result
+        Ok(())
     }
 }

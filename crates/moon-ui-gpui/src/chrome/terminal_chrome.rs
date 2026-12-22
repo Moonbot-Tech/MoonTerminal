@@ -990,10 +990,10 @@ pub(super) fn fit_header_core_trigger(
     (label, (label_w + chrome_w).ceil())
 }
 
-/// Share space between the two unbounded names. At the group minimum, reserve the
+/// Share space between the two unbounded names. At the compact header width, reserve the
 /// brand, mode, trading status, dividers and frame controls before fitting either label.
 pub(super) fn header_label_cap(width: f32, max: f32, cx: &App) -> f32 {
-    let extra = width - crate::window::group_window::GROUP_WINDOW_MIN_W;
+    let extra = width - design::COMPACT_HEADER_W;
     (design::ui_value(cx, 36.) + extra * 0.22)
         .max(design::ui_value(cx, 16.))
         .min(design::font_w(cx, max))

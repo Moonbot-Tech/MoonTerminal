@@ -222,7 +222,7 @@ pub(super) fn sort_by_value(out: &mut [AssetEntry]) {
 #[derive(Default)]
 pub(super) struct OrderMarks {
     /// `(core, uppercase coin)` pairs with an active `SellSet` or `SellAlmostDone` order; their
-    /// rows are highlighted and carry the `SELL` badge.
+    /// tickers carry the `SELL` badge independently of table selection.
     selling: std::collections::HashSet<(CoreId, String)>,
     /// Open orders per `(core, uppercase coin)`, for balance rows: a spot coin's orders can sit on
     /// any market of that coin, and every one of them may lock part of the balance.

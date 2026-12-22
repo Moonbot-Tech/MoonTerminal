@@ -8,18 +8,28 @@ use moon_ui::{MoonBackgroundPolicy, Root};
 use moon_core::config::{AppConfig, WindowLayout, layout};
 use moon_core::session::CoreId;
 
-use crate::Backend;
+use crate::chart_tabs::CHART_SLOT_SIZE;
+use crate::persistence::panel_meta::min_extent;
 use crate::shell::Shell;
 use crate::window::windowing;
+use crate::{Backend, design};
 
-/// Narrowest a group window may be created or resized to, in logical pixels.
-///
-/// Shared by the native min-size hint and first-run placement. The window options factory caps
-/// the hint to the fitted restore rectangle when the display is smaller than this preferred
-/// minimum, so native size validation cannot undo the work-area clamp during creation.
-pub(crate) const GROUP_WINDOW_MIN_W: f32 = 520.0;
-/// Shortest a group window may be created or resized to. See [`GROUP_WINDOW_MIN_W`].
-pub(crate) const GROUP_WINDOW_MIN_H: f32 = 340.0;
+/// MoonUI's private DOCK_RESIZE_HIT_SIZE occupies space between adjacent dock panes.
+const DOCK_SPLITTER_W: f32 = 6.;
+
+/// Reserve both splitters and the chart's one-pixel borders between the coin column and books.
+pub(crate) const GROUP_WINDOW_MIN_W: f32 = min_extent("Coins")
+    + DOCK_SPLITTER_W
+    + CHART_SLOT_SIZE.0
+    + 2.
+    + DOCK_SPLITTER_W
+    + crate::panels::ExchangeBooksPanel::MIN_WIDTH;
+/// Keep one chart slot and the bottom dock below the header and trading toolbar.
+pub(crate) const GROUP_WINDOW_MIN_H: f32 = design::HEADER_TOP_H
+    + design::TOOLBAR_H
+    + CHART_SLOT_SIZE.1
+    + min_extent("Orders")
+    + design::STATUS_H;
 
 /// Whether the one deliberate first-run placement has already been spent this process.
 ///
@@ -101,7 +111,40 @@ pub(crate) fn spawn_group_window_deferred(
     spawn_group_window_inner(cx, backend, cfg, group, epoch, layout, offset, false);
 }
 
-/// Implement immediate and settings-batched group-window creation with reachable, fitted geometry.
+/// Use the same work-area fraction and minimum for a first launch and a lost monitor.
+fn first_group_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    let placed = layout::first_run_window_rect(
+        layout::ScreenRect {
+            x: f32::from(visible.origin.x),
+            y: f32::from(visible.origin.y),
+            w: f32::from(visible.size.width),
+            h: f32::from(visible.size.height),
+        },
+        GROUP_WINDOW_MIN_W,
+        GROUP_WINDOW_MIN_H,
+    );
+    Bounds {
+        origin: point(px(placed.x), px(placed.y)),
+        size: size(px(placed.w), px(placed.h)),
+    }
+}
+
+/// Raise old restore sizes before fitting to the display. The native hint is capped to that
+/// fitted size, so a small display still wins and a small saved window cannot lower the hint.
+pub(super) fn group_window_bounds(
+    mut bounds: Bounds<Pixels>,
+    display_id: Option<DisplayId>,
+    cx: &App,
+) -> Bounds<Pixels> {
+    bounds.size.width = bounds.size.width.max(px(GROUP_WINDOW_MIN_W));
+    bounds.size.height = bounds.size.height.max(px(GROUP_WINDOW_MIN_H));
+    let fallback = display_id
+        .and_then(|id| cx.find_display(id))
+        .map(|display| first_group_bounds(display.visible_bounds()));
+    windowing::reachable_window_bounds(bounds, display_id, fallback, cx)
+}
+
+/// Open an immediate or settings-batched group window with the same floor on restore and resize.
 ///
 /// Args:
 ///     cx: Application context used to create or focus the native window.
@@ -171,25 +214,7 @@ fn spawn_group_window_inner(
             origin: point(px(g.x as f32), px(g.y as f32)),
             size: size(px(g.w as f32), px(g.h as f32)),
         },
-        (None, Some(display)) => {
-            // `visible_bounds` is the work area — the monitor minus its taskbar or dock — on the
-            // platforms that can report one, and degrades to the full bounds on those that cannot.
-            let visible = display.visible_bounds();
-            let placed = layout::first_run_window_rect(
-                layout::ScreenRect {
-                    x: f32::from(visible.origin.x),
-                    y: f32::from(visible.origin.y),
-                    w: f32::from(visible.size.width),
-                    h: f32::from(visible.size.height),
-                },
-                GROUP_WINDOW_MIN_W,
-                GROUP_WINDOW_MIN_H,
-            );
-            Bounds {
-                origin: point(px(placed.x), px(placed.y)),
-                size: size(px(placed.w), px(placed.h)),
-            }
-        }
+        (None, Some(display)) => first_group_bounds(display.visible_bounds()),
         (None, None) => Bounds {
             origin: point(px(80.0 + offset), px(80.0 + offset)),
             size: size(px(1280.0), px(720.0)),
@@ -224,7 +249,7 @@ fn spawn_group_window_inner(
             .map(|d| d.id())
     });
     let display_id = display_id.or_else(|| cx.primary_display().map(|display| display.id()));
-    let win_bounds = windowing::reachable_window_bounds(win_bounds, display_id, None, cx);
+    let win_bounds = group_window_bounds(win_bounds, display_id, cx);
     let window_bounds = windowing::window_bounds_for(
         saved.map(|g| g.maximized).unwrap_or(false)
             || (backend.read(cx).firetest.is_some() && crate::firetest::dense::selected()),

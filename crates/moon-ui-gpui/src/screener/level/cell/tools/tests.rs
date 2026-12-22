@@ -2,14 +2,15 @@
 
 use gpui::{
     Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, TestAppContext,
-    VisualTestContext, point, px,
+    VisualTestContext, Window, point, px,
 };
 use moon_core::config::auto_figures::TfId;
 
 use super::super::LevelCell;
 use super::super::tests::{cell, draw, on_screen, shown};
-use super::AlertAct;
+use super::{AlertAct, Measure};
 use crate::screener::level::alerts::Hot;
+use crate::screener::level::armed::Tool;
 use crate::test_locale;
 
 fn press(x: f32, y: f32, shift: bool) -> MouseDownEvent {
@@ -31,6 +32,16 @@ fn drag(x: f32, y: f32) -> MouseMoveEvent {
         pressed_button: Some(MouseButton::Left),
         ..MouseMoveEvent::default()
     }
+}
+
+/// Press the button of `tool` in the cell's header.
+fn take_up(cell: &mut LevelCell, tool: Tool, window: &mut Window, cx: &mut Context<LevelCell>) {
+    cell.armed
+        .update(cx, |armed, cx| armed.press(tool, window, cx));
+}
+
+fn in_hand(cell: &LevelCell, cx: &mut Context<LevelCell>) -> Option<Tool> {
+    cell.armed.read(cx).tool()
 }
 
 /// Set an alert at the level the cell stands here for.
@@ -106,6 +117,104 @@ fn a_ruler_does_not_outlive_its_drag(cx: &mut TestAppContext) {
     });
 }
 
+/// The header's ruler measures once: the next drag, without a modifier. What it measured stays on the
+/// chart, whatever the pointer does over it, until the next press, which does nothing but take it off;
+/// the one after it opens the coin again. A click that went nowhere leaves the ruler waiting.
+///
+/// Breakage: a measurement that goes with the button, or that no press takes off; a button still lit
+/// after its drag, so that the next pan measures instead.
+#[gpui::test]
+fn a_measurement_of_the_button_stays_until_the_next_press(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    let hover = MouseMoveEvent {
+        pressed_button: None,
+        ..drag(200.0, 90.0)
+    };
+    cx.update(|window, cx| {
+        cell.update(cx, |cell, cx| take_up(cell, Tool::Ruler, window, cx));
+    });
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            let view = cell.view;
+            cell.press_down(&press(100.0, 100.0, false), cx);
+            cell.press_move(&drag(102.0, 100.0), cx);
+            cell.press_up(cx);
+            assert!(cell.ruler.is_none() && in_hand(cell, cx) == Some(Tool::Ruler));
+            cell.press_down(&press(100.0, 100.0, false), cx);
+            cell.press_move(&drag(180.0, 60.0), cx);
+            cell.press_up(cx);
+            assert_eq!(cell.view, view);
+        });
+    });
+    // The button going off is heard by every cell, this one too.
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            assert_eq!(cell.ruler, Some(Measure::Done));
+            assert_eq!(in_hand(cell, cx), None);
+            cell.press_move(&hover, cx);
+            cell.leave_ruler(cx);
+            assert_eq!(cell.ruler, Some(Measure::Done));
+            cell.press_down(&press(100.0, 100.0, false), cx);
+            cell.press_up(cx);
+            assert!(cell.ruler.is_none() && desk.opened.borrow().is_empty());
+            cell.press_down(&press(100.0, 100.0, false), cx);
+            cell.press_up(cx);
+            assert_eq!(desk.opened.take(), ["SOL"]);
+        });
+    });
+}
+
+/// The bell and the ruler are never in the hand together. A ruler put down in the middle of its drag
+/// measures nothing, what it measured is gone with a press anywhere in the window, and an alert set
+/// from the menu does not put it down.
+#[gpui::test]
+fn one_tool_at_a_time(cx: &mut TestAppContext) {
+    let _locale = test_locale::force("en");
+    let (cell, desk, mut cx) = on_screen(cx);
+    let take = |tool: Tool, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| cell.update(cx, |cell, cx| take_up(cell, tool, window, cx)));
+        cx.run_until_parked();
+        cx.update(|_, cx| cell.update(cx, |cell, cx| in_hand(cell, cx)))
+    };
+    let measure = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            cell.update(cx, |cell, cx| {
+                cell.press_down(&press(100.0, 100.0, false), cx);
+                cell.press_move(&drag(180.0, 60.0), cx);
+            });
+        });
+    };
+    assert_eq!(take(Tool::Bell, &mut cx), Some(Tool::Bell));
+    assert_eq!(take(Tool::Ruler, &mut cx), Some(Tool::Ruler));
+    measure(&mut cx);
+    assert!(desk.prices("SOL").is_empty(), "the press was the ruler's");
+    assert_eq!(take(Tool::Ruler, &mut cx), None, "put down again");
+    let ruler = |cx: &mut VisualTestContext| cx.update(|_, cx| cell.read(cx).ruler);
+    assert_eq!(ruler(&mut cx), None);
+    take(Tool::Ruler, &mut cx);
+    measure(&mut cx);
+    cx.update(|_, cx| cell.update(cx, |cell, cx| cell.press_up(cx)));
+    cx.run_until_parked();
+    assert_eq!(ruler(&mut cx), Some(Measure::Done));
+    draw(&mut cx);
+    // Far from this cell, on another part of the window.
+    cx.simulate_mouse_down(
+        point(px(700.0), px(500.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(ruler(&mut cx), None, "a press elsewhere takes it off");
+    assert_eq!(take(Tool::Ruler, &mut cx), Some(Tool::Ruler));
+    alert_at_the_level(&cell, &mut cx);
+    cx.update(|_, cx| {
+        cell.update(cx, |cell, cx| {
+            assert_eq!(in_hand(cell, cx), Some(Tool::Ruler));
+        });
+    });
+}
+
 /// The bell takes the price of the next click on the chart, there and not at the level, once: the
 /// click opens no coin, and the next one is a click like any other. Beside the plot it goes on waiting.
 ///
@@ -121,21 +230,21 @@ fn an_armed_bell_sets_one_alert_where_the_trader_clicks(cx: &mut TestAppContext)
                 cell.press_down(&press(x, y, false), cx);
                 cell.press_up(cx);
             };
-            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            take_up(cell, Tool::Bell, window, cx);
             click(cell, 399.0, 100.0, cx);
-            assert!(cell.bell.read(cx).armed() && desk.prices("SOL").is_empty());
+            assert!(in_hand(cell, cx) == Some(Tool::Bell) && desk.prices("SOL").is_empty());
             let there = cell.chart.scale().expect("painted").price_at(100.0);
             assert_ne!(Some(there), cell.level_price());
             click(cell, 120.0, 100.0, cx);
             assert_eq!(desk.prices("SOL"), [there]);
             assert_eq!(cell.alerts.lines.len(), 1, "seen at once");
-            assert!(!cell.bell.read(cx).armed() && desk.opened.borrow().is_empty());
+            assert!(in_hand(cell, cx).is_none() && desk.opened.borrow().is_empty());
             click(cell, 120.0, 60.0, cx);
             assert_eq!(desk.prices("SOL"), [there]);
             assert_eq!(desk.opened.take(), ["SOL"]);
             // Pressed twice it is off, and a click opens the coin.
-            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
-            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            take_up(cell, Tool::Bell, window, cx);
+            take_up(cell, Tool::Bell, window, cx);
             click(cell, 120.0, 60.0, cx);
             assert_eq!(desk.opened.take(), ["SOL"]);
         });
@@ -152,11 +261,11 @@ fn a_coin_without_a_chart_takes_no_alert(cx: &mut TestAppContext) {
     let (cell, desk, mut cx) = on_screen(cx);
     cx.update(|window, cx| {
         cell.update(cx, |cell, cx| {
-            cell.bell.update(cx, |bell, cx| bell.press(window, cx));
+            take_up(cell, Tool::Bell, window, cx);
             cell.show(Some(shown("DOGE", TfId::M5)), cell.rows.clone(), cx);
             cell.press_down(&press(100.0, 100.0, false), cx);
             cell.press_up(cx);
-            assert!(desk.alerts.borrow().is_empty() && cell.bell.read(cx).armed());
+            assert!(desk.alerts.borrow().is_empty() && in_hand(cell, cx).is_some());
             assert!(cell.alert_acts((100.0, 100.0), cx).is_empty());
         });
     });

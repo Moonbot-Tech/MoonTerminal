@@ -30,10 +30,7 @@ use crate::backend::core_cmds::{MenuForm, core_host_port, menu_form};
 use crate::backend::local_core::LocalAct;
 use crate::design;
 use crate::settings::Tab;
-use crate::settings::common::column_row;
 
-/// Label column of the market-source and core-order card, unscaled.
-const SELECT_LABEL_W: f32 = 250.0;
 /// Widest the two selects beside it get, unscaled.
 const SELECT_W: f32 = 320.0;
 use crate::settings::frame::PageParts;
@@ -1117,42 +1114,13 @@ impl SettingsView {
                     .menu_width(menu_w),
             )
             .into_any_element();
-        let toggle = |key: &'static str| -> crate::settings::common::Action {
-            let act = act.clone();
-            Rc::new(move |window, cx| act(CoreAction::Disclose(key), window, cx))
-        };
-        let p = moon_ui::MoonPalette::active(cx);
-        // The mockup's form card: a bordered box, a label column and each select beside it.
-        v_flex()
-            .w_full()
-            .flex_none()
-            .px(design::ui_px(cx, 14.0))
-            .border_1()
-            .border_color(moon_ui::rgba_from(p.border, 1.0))
-            .rounded(design::r_container(cx))
-            .child(column_row(
-                "conn-market-src",
-                t!("conn.market_src").to_string(),
-                Some(t!("conn.market_src.hint").to_string()),
-                Some(t!("conn.market_src.more").to_string()),
-                market,
-                self.more_open.contains("conn-market-src"),
-                toggle("conn-market-src"),
-                SELECT_LABEL_W,
-                cx,
-            ))
-            .child(column_row(
-                "conn-core-sort",
-                t!("conn.core_sort").to_string(),
-                Some(t!("conn.core_sort.hint").to_string()),
-                None,
-                sort,
-                false,
-                toggle("conn-core-sort"),
-                SELECT_LABEL_W,
-                cx,
-            ))
-            .into_any_element()
+        super::cores::select_rows(
+            market,
+            sort,
+            self.more_open.contains("conn-market-src"),
+            act,
+            cx,
+        )
     }
 }
 

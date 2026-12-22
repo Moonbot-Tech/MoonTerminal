@@ -120,6 +120,7 @@ fn assert_selector_spacing(visual: &mut gpui::VisualTestContext) {
 /// A long preset keeps a readable label budget while the ring leaves both hitboxes unchanged.
 #[gpui::test]
 fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppContext) {
+    use crate::design::COMPACT_HEADER_W;
     use crate::window::group_window::GROUP_WINDOW_MIN_W;
     use gpui::px;
     use moon_core::config::UiThemeMode;
@@ -141,9 +142,10 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
         for code in ["en", "ru", "es", "uk", "tr", "pt", "vi", "zh"] {
             let _locale = crate::test_locale::force(code);
             for (width, stacked) in [
-                (GROUP_WINDOW_MIN_W / 2., true),
-                (GROUP_WINDOW_MIN_W / 1.25, true),
-                (GROUP_WINDOW_MIN_W, true),
+                (COMPACT_HEADER_W / 2., true),
+                (COMPACT_HEADER_W / 1.25, true),
+                (COMPACT_HEADER_W, true),
+                (GROUP_WINDOW_MIN_W, false),
                 (2090., false),
             ] {
                 let mut plain = None;
@@ -196,9 +198,9 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
                         );
                     }
                     assert_eq!(preset.size.height, mode.size.height);
-                    let minimum = if width < GROUP_WINDOW_MIN_W {
+                    let minimum = if width < COMPACT_HEADER_W {
                         30.
-                    } else if width == GROUP_WINDOW_MIN_W {
+                    } else if width == COMPACT_HEADER_W {
                         55.
                     } else {
                         120.

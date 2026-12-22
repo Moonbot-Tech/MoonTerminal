@@ -152,6 +152,50 @@ fn toggle(act: &CoreAct, key: &'static str) -> Action {
     Rc::new(move |window, cx| act(CoreAction::Disclose(key), window, cx))
 }
 
+/// Lay out the page-wide market and ordering controls above the list. Only the market
+/// selector has optional help, so neither field needs a permanent caption.
+pub(super) fn select_rows(
+    market: AnyElement,
+    sort: AnyElement,
+    market_open: bool,
+    act: &CoreAct,
+    cx: &App,
+) -> AnyElement {
+    const SELECT_LABEL_W: f32 = 250.0;
+    let p = moon_ui::MoonPalette::active(cx);
+    // The mockup's form card: a bordered box, a label column and each select beside it.
+    v_flex()
+        .w_full()
+        .flex_none()
+        .px(design::ui_px(cx, 14.0))
+        .border_1()
+        .border_color(moon_ui::rgba_from(p.border, 1.0))
+        .rounded(design::r_container(cx))
+        .child(column_row(
+            "conn-market-src",
+            t!("conn.market_src").to_string(),
+            None,
+            Some(t!("conn.market_src.more").to_string()),
+            market,
+            market_open,
+            toggle(act, "conn-market-src"),
+            SELECT_LABEL_W,
+            cx,
+        ))
+        .child(column_row(
+            "conn-core-sort",
+            t!("conn.core_sort").to_string(),
+            None,
+            None,
+            sort,
+            false,
+            toggle(act, "conn-core-sort"),
+            SELECT_LABEL_W,
+            cx,
+        ))
+        .into_any_element()
+}
+
 /// Elements the page hands in where the live app draws more than the model knows: the status dot
 /// with its verdict tooltip, and a group's icon with its picker.
 pub(crate) struct ListParts<'a> {
@@ -557,7 +601,7 @@ pub(crate) struct CoreCard {
     pub(crate) uid: u64,
     pub(crate) name: String,
     pub(crate) active: bool,
-    /// The key cannot be read: the Key row's caption says so in place of its hint.
+    /// An unreadable key needs a validation message under the field.
     pub(crate) key_bad: bool,
     /// Why this core's connection key cannot be changed now.
     pub(crate) key_blocked: Option<String>,
@@ -805,6 +849,8 @@ pub(crate) fn core_card(
                hint: Option<String>,
                more: Option<String>,
                control: AnyElement| {
+        // A validation message takes priority over optional help in the same slot.
+        let more = more.filter(|_| hint.is_none());
         column_row(
             id,
             label,
@@ -1002,7 +1048,7 @@ pub(crate) fn core_card(
             .child(row(
                 "core-card-proto",
                 t!("conn.card.proto").to_string(),
-                Some(t!("conn.card.proto_hint").to_string()),
+                None,
                 Some(t!("conn.tip.proto").to_string()),
                 dropdown(
                     "core-card-proto-pick",
@@ -1023,14 +1069,14 @@ pub(crate) fn core_card(
             .child(row(
                 "core-card-preset-row",
                 t!("conn.card.preset").to_string(),
-                Some(t!("conn.card.preset_hint").to_string()),
+                None,
                 Some(t!("conn.tip.preset").to_string()),
                 preset,
             ))
             .child(row(
                 "core-card-total",
                 t!("conn.card.total").to_string(),
-                Some(t!("conn.card.total_hint").to_string()),
+                None,
                 Some(t!("conn.tip.total").to_string()),
                 dropdown(
                     "core-card-total-pick",
@@ -1146,43 +1192,32 @@ pub(crate) fn core_card(
                 )
                 .into_any_element(),
         ))
-        // An unreadable key is said in the Key row's own caption, under the field, in place of
-        // the usual hint — the way the address row states its problem (issue #1342). A banner
-        // above the fields came and went while the key was being typed and moved the field
-        // from under the caret. The field's danger tone carries the colour.
+        // Keep validation under the input so typing cannot move the field from the caret.
         .child(row(
             "core-card-key-row",
             t!("conn.card.key").to_string(),
-            Some(if card.key_bad {
-                t!("conn.card.bad_key").to_string()
-            } else {
-                t!("conn.card.key_hint").to_string()
-            }),
+            card.key_bad.then(|| t!("conn.card.bad_key").to_string()),
             Some(t!("conn.tip.key").to_string()),
             key,
         ))
         .child(row(
             "core-card-addr-row",
             t!("conn.card.addr").to_string(),
-            Some(
-                card.addr_note
-                    .clone()
-                    .unwrap_or_else(|| t!("conn.card.addr_hint").to_string()),
-            ),
+            card.addr_note.clone(),
             Some(t!("conn.card.addr_more").to_string()),
             address,
         ))
         .child(row(
             "core-card-group",
             t!("conn.card.group").to_string(),
-            Some(t!("conn.card.group_hint").to_string()),
+            None,
             Some(t!("conn.tip.group").to_string()),
             dropdown("core-card-group-pick", card.group.clone(), group_items, cx),
         ))
         .child(row(
             "core-card-bundle",
             t!("conn.card.bundle").to_string(),
-            Some(t!("conn.card.bundle_hint").to_string()),
+            None,
             Some(t!("conn.tip.bundle").to_string()),
             div()
                 .w_full()
@@ -1191,9 +1226,6 @@ pub(crate) fn core_card(
                     MoonInput::new("core-card-bundle-input")
                         .state(inputs.bundle)
                         .mono(true)
-                        // An empty bundle field is the DEFAULT, not an omission: the core then
-                        // follows the global chart setting. The hint is what says so, and without
-                        // it the field reads as a blank box nobody can interpret.
                         .placeholder(t!("conn.bundle_ph").to_string())
                         .small(),
                 )
@@ -1202,7 +1234,7 @@ pub(crate) fn core_card(
         .child(row(
             "core-card-color",
             t!("conn.card.color").to_string(),
-            Some(t!("conn.card.color_hint").to_string()),
+            None,
             None,
             super::super::common::swatch_picker(inputs.color).into_any_element(),
         ))
