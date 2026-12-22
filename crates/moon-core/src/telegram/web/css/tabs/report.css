@@ -31,9 +31,11 @@ section[data-tab="report"], section[data-tab="trades"] {
 #report-period .segments { margin-block: 0; background-color: var(--shell-panel); }
 #report-period .segments button { white-space: normal; overflow-wrap: anywhere; }
 #report-period .segments button.active { font-weight: 600; }
-:root[data-ui-scale="large"] #report-period .segments {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (max-width: 480px) {
+    :root[data-ui-scale="large"] #report-period .segments {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 #report-body {
@@ -50,6 +52,17 @@ section[data-tab="report"], section[data-tab="trades"] {
     min-height: 100%;
     padding: var(--sp-4);
     margin: 0;
+}
+
+:is(#report-body, section[data-tab="trades"]) > .empty .empty-icon {
+    width: calc(40 * var(--px));
+    height: calc(40 * var(--px));
+    margin-bottom: var(--sp-2-5);
+}
+:is(#report-body, section[data-tab="trades"]) > .empty p {
+    margin: 0;
+    color: var(--shell-text);
+    font: 600 var(--fs-lead) var(--font-ui);
 }
 
 #report-body .hero {
@@ -97,6 +110,8 @@ section[data-tab="report"], section[data-tab="trades"] {
     text-align: right;
 }
 .report-section .report-name { overflow-wrap: anywhere; }
+/* Collapsed rows participate in table sizing, keeping the visible names at their final width. */
+.report-section .report-rest { visibility: collapse; }
 /* Keep the outside inset on the edge cells, with one smaller gap between figures. */
 .report-section:has(.day-table) { padding-inline: 0; }
 .report-section:has(.day-table) h2 { padding-inline: var(--sp-4); }
@@ -194,12 +209,23 @@ section[data-tab="report"], section[data-tab="trades"] {
     background-color: var(--tint);
     box-shadow: inset 0 0 0 1px var(--accent);
 }
+/* Fit both rows between the safe areas on short phones without going below 44px. */
+@media (max-height: 350px) {
+    .side-nav #report-period { padding-block: var(--sp-0-5); }
+    .side-nav #report-period .segments button { min-height: calc(var(--tap) / max(1, var(--ui-scale))); }
+}
 .side-nav #report-body .hero {
     top: calc(var(--inset-top) + var(--rail-head-h, var(--tap)) + var(--period-h, 100px));
     padding: var(--sp-1) var(--sp-2-5);
     border-bottom: 0;
 }
 .side-nav #report-body .hero-value { font-size: var(--fs-chevron); }
+.side-nav #report-body.inline-total .hero {
+    position: static;
+    width: auto;
+    background: transparent;
+    border-bottom: 1px solid var(--shell-line);
+}
 .side-nav #report-body .hero-value.hint { font-size: var(--fs-lead); }
 .side-nav .report-facts { font-size: var(--fs-small); }
 .side-nav .report-lists:not(.folded), .side-nav .report-lists:not(.folded) .report-list {
