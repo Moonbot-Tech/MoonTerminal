@@ -231,7 +231,8 @@ impl Shell {
                     let backend = self.backend.read(cx);
                     resolved_auto_workspace_tab(backend.auto_workspace_tab(&self.group)).to_string()
                 };
-                self.auto_fit = Default::default();
+                // fit_shared discards local clamps but keeps the original fractions
+                // of unchanged bases while this window was in Classic.
                 self.fit_auto_topology(&mut topology, window);
                 let guard_generation = self.begin_auto_topology_application();
                 let classic_only_panels = self.dock.update(cx, |dock, dock_cx| {

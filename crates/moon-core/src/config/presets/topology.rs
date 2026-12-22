@@ -121,6 +121,9 @@ impl PresetTopology {
 }
 
 impl PresetNode {
+    /// Larger live divider positions must use a portable fraction instead.
+    pub const MAX_FIXED_PX: f32 = 4000.;
+
     /// Select only an existing member. A changed layout never gains a missing panel.
     pub(super) fn select_tab(&mut self, name: &str) {
         match self {
@@ -140,14 +143,16 @@ impl PresetNode {
     fn valid_fractions(&self) -> bool {
         match self {
             Self::Empty => true,
-            Self::Panel { fixed_px, .. } => fixed_px.is_none_or(|px| px > 0.0 && px <= 4000.0),
+            Self::Panel { fixed_px, .. } => {
+                fixed_px.is_none_or(|px| px > 0.0 && px <= Self::MAX_FIXED_PX)
+            }
             Self::Tabs { panels, active } => {
                 active.as_ref().is_none_or(|name| panels.contains(name))
             }
             Self::Split {
                 children, fixed_px, ..
             } => {
-                fixed_px.is_none_or(|px| px > 0.0 && px <= 4000.0)
+                fixed_px.is_none_or(|px| px > 0.0 && px <= Self::MAX_FIXED_PX)
                     && children.iter().all(|(node, size)| {
                         size.is_none_or(|f| (0.0..=1.0).contains(&f)) && node.valid_fractions()
                     })

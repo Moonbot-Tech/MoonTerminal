@@ -97,7 +97,7 @@ pub(in crate::shell) fn install(
     let mut layout = topology::pixels(tree.clone(), extent);
     let mut fit = DockFit::default();
     fit.fit(&mut layout, extent);
-    fit.remember_preset(&tree.center);
+    fit.remember_preset(tree);
     dock.apply_topology_by_name(&layout, extra, window, cx);
     activate_layout(tree, dock, window, cx);
     Some(fit)
