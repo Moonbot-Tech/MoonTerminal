@@ -26,51 +26,51 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
-/// A work area the default fits in leaves the size alone and centres the window in it, on a
-/// second monitor as well as on the first; an unknown display leaves the size alone too.
+/// A normal work area gets a proportional window, including on a monitor left of Main.
 #[test]
-fn a_roomy_or_unknown_display_keeps_the_default_size() {
-    let default = size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1));
-    // A second monitor to the right of the first: its work area does not start at the origin.
-    let second = work_area(2560.0, 0.0, 2560.0, 1392.0);
-    let opened = opening_bounds(Some(second), 1.0);
-    assert_eq!(opened.size, default);
-    assert_eq!(opened.center(), second.center());
-
-    assert_eq!(opening_bounds(None, 1.0).size, default);
+fn wizard_window_scales_with_the_visible_desktop() {
+    let work = work_area(-1440.0, 40.0, 1440.0, 960.0);
+    let opened = opening_bounds(Some(work), 1.0);
+    assert_eq!(opened.size, size(px(1080.0), px(720.0)));
+    assert_eq!(opened.center(), work.center());
 }
 
-/// On a 1366×768 laptop the taskbar leaves 720 px: the default height centred on the whole
-/// screen would open the footer's buttons under it, and a zoomed interface would not fit the
-/// width either. The window is held to the work area and stays inside it.
+/// A large desktop caps the form, while an unknown display keeps the design fallback.
 #[test]
-fn a_small_display_holds_the_window_inside_its_work_area() {
-    let laptop = work_area(0.0, 0.0, 1366.0, 720.0);
+fn wizard_window_caps_a_large_display_and_keeps_the_unknown_display_fallback() {
+    let second = work_area(2560.0, 0.0, 2560.0, 1392.0);
+    let opened = opening_bounds(Some(second), 1.0);
+    assert_eq!(opened.size, size(px(1200.0), px(960.0)));
+    assert_eq!(opened.center(), second.center());
+    assert_eq!(
+        opening_bounds(None, 1.0).size,
+        size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1))
+    );
+}
 
+/// Content zoom raises the minimum without scaling the desktop or covering the taskbar.
+#[test]
+fn wizard_window_respects_zoom_and_taskbar_insets() {
+    let laptop = work_area(0.0, 0.0, 1366.0, 720.0);
     let opened = opening_bounds(Some(laptop), 1.0);
-    assert_eq!(opened.size.width, px(DEFAULT_SIZE.0));
-    assert_eq!(opened.size.height, laptop.size.height);
+    assert_eq!(opened.size, size(px(1025.0), px(540.0)));
     assert!(inside(opened, laptop), "{opened:?}");
 
     let zoomed = opening_bounds(Some(laptop), 1.5);
-    assert_eq!(zoomed.size.width, px(DEFAULT_SIZE.0 * 1.5));
-    assert_eq!(zoomed.size.height, laptop.size.height);
+    assert_eq!(zoomed.size, size(px(1025.0), px(MIN_SIZE.1 * 1.5)));
     assert!(inside(zoomed, laptop), "{zoomed:?}");
 
-    // A taskbar on the left edge moves the work area, and the window with it.
     let side_taskbar = work_area(62.0, 0.0, 1304.0, 768.0);
-    assert!(inside(
-        opening_bounds(Some(side_taskbar), 1.5),
-        side_taskbar
-    ));
+    let opened = opening_bounds(Some(side_taskbar), 1.5);
+    assert!(inside(opened, side_taskbar));
+    assert_eq!(opened.center(), side_taskbar.center());
 }
 
-/// A work area smaller than the minimum cannot push the window under the size its layout is made
-/// for: the minimum wins and the window overhangs instead.
+/// A tiny desktop still needs the wizard's title bar and footer to remain reachable.
 #[test]
-fn the_minimum_size_outranks_a_tiny_display() {
-    let opened = opening_bounds(Some(work_area(0.0, 0.0, 320.0, 240.0)), 1.0);
-    assert_eq!(opened.size, size(px(MIN_SIZE.0), px(MIN_SIZE.1)));
+fn wizard_window_fits_even_when_the_minimum_exceeds_the_display() {
+    let tiny = work_area(0.0, 0.0, 320.0, 240.0);
+    assert_eq!(opening_bounds(Some(tiny), 1.0), tiny);
 }
 
 const LINK: &str = "Paste the key";

@@ -224,36 +224,15 @@ pub fn open(
     {
         return;
     }
-    let saved = backend.read(cx).layout.screener_window;
-    let bounds = saved.map_or(
-        Bounds {
-            origin: point(px(100.0), px(80.0)),
-            size: size(px(1500.0), px(760.0)),
-        },
-        |g| Bounds {
-            origin: point(px(g.x as f32), px(g.y as f32)),
-            size: size(px(g.w as f32), px(g.h as f32)),
-        },
-    );
-    // Choose a display from saved geometry when supported, otherwise fall back to the owner display.
-    let display_id = crate::window::windowing::saved_or_owner_display_id(
-        saved.and_then(|g| g.display_uuid),
-        saved.is_some().then_some(bounds),
+    let title = |_: &App| t!("screener.window_title").to_string();
+    let opts = crate::window::windowing::ToolWindow::Screener.tool_window_options(
+        title(cx),
+        backend.read(cx).layout.screener_window,
+        min_window_size(cx),
         owner,
         owner_display,
         cx,
     );
-    let title = |_: &App| t!("screener.window_title").to_string();
-    let mut opts = crate::window::windowing::tool_window_options(
-        title(cx),
-        crate::window::windowing::restored_window_bounds(
-            saved,
-            crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
-        ),
-        Some(min_window_size(cx)),
-        owner,
-    );
-    opts.display_id = display_id;
     let b = backend.clone();
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "screener");
     let opened = cx.open_window(opts, move |window, cx| {

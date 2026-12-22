@@ -18,7 +18,8 @@ use rust_i18n::t;
 use crate::Backend;
 use view::CoreCmdsView;
 
-/// Initial command-window geometry in design pixels.
+/// Keep testing the compact size used by earlier versions alongside the native minimum.
+#[cfg(test)]
 pub(crate) const DEFAULT_SIZE: (f32, f32) = (760.0, 520.0);
 /// Smallest supported command-window geometry in design pixels.
 pub(crate) const MIN_SIZE: (f32, f32) = (520.0, 400.0);
@@ -52,12 +53,6 @@ pub(crate) fn open_on(
         return;
     }
     let zoom = moon_ui::MoonTheme::content_zoom(cx);
-    let display = owner_display.or_else(|| crate::window::windowing::owner_display_id(owner, cx));
-    let bounds = Bounds::centered(
-        display,
-        size(px(DEFAULT_SIZE.0 * zoom), px(DEFAULT_SIZE.1 * zoom)),
-        cx,
-    );
     let title_backend = backend.clone();
     let title = move |cx: &App| {
         let core = view::core_name(title_backend.read(cx), uid);
@@ -65,13 +60,14 @@ pub(crate) fn open_on(
     };
     // The title tracker needs its own backend reference after the opening closure takes one.
     let backend = backend.clone();
-    let mut opts = crate::window::windowing::tool_window_options(
+    let opts = crate::window::windowing::ToolWindow::CoreCommands.tool_window_options(
         title(cx),
-        WindowBounds::Windowed(bounds),
-        Some(size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom))),
+        None,
+        size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom)),
         owner,
+        owner_display,
+        cx,
     );
-    opts.display_id = display;
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "core-cmds");
     let created = cx.open_window(opts, move |window, cx| {
         crate::window::windowing::configure_shell_clear_color(window, cx);

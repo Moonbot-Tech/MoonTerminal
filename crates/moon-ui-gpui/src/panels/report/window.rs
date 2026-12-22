@@ -379,25 +379,32 @@ pub fn open_scoped(
         .and_then(|display_id| cx.find_display(display_id))
         .or_else(|| cx.primary_display());
     let visible = display.as_ref().map(|display| display.visible_bounds());
-    let mut bounds = restored_report_bounds(saved, visible, saved_rect_is_visible);
+    let zoom = moon_ui::MoonTheme::content_zoom(cx);
+    let minimum = size(
+        px(REPORT_WINDOW_MIN_W * zoom),
+        px(REPORT_WINDOW_MIN_H * zoom),
+    );
+    // Saved Reports retain their own recovery rules, including the fallback for a lost display.
+    let mut bounds = if saved.is_some() {
+        restored_report_bounds(saved, visible, saved_rect_is_visible)
+    } else {
+        crate::window::windowing::ToolWindow::Report.bounds(None, visible, || None, minimum)
+    };
     if !singleton {
         let live = cx.windows();
         let windows = cx.default_global::<MultiCoinWindows>();
         windows.0.retain(|handle| live.contains(handle));
-        bounds = cascade_report_bounds(bounds, visible, windows.0.len());
+        // Leave the first unsaved Report centred. Other Reports need distinct title bars.
+        if saved.is_some() || !windows.0.is_empty() {
+            bounds = cascade_report_bounds(bounds, visible, windows.0.len());
+        }
     }
-    // The minimum is design pixels; the window API takes the platform's.
-    let zoom = moon_ui::MoonTheme::content_zoom(cx);
-    let min_size = size(
-        px((REPORT_WINDOW_MIN_W * zoom).min(f32::from(bounds.size.width))),
-        px((REPORT_WINDOW_MIN_H * zoom).min(f32::from(bounds.size.height))),
-    );
     let title_scope = scope.clone();
     let title = move |_: &App| scoped_report_title(&title_scope.title_subject());
     let mut options = crate::window::windowing::tool_window_options(
         title(cx),
         crate::window::windowing::restored_window_bounds(saved.filter(|_| singleton), bounds),
-        Some(min_size),
+        Some(minimum),
         owner,
     );
     options.display_id = display.map(|display| display.id());

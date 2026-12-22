@@ -439,37 +439,15 @@ pub fn open(
     }
     // The tool window behaves as part of the terminal rather than a separate taskbar application.
     // Restore geometry persisted by `StrategiesView`.
-    let saved = backend.read(cx).layout.strategies_window;
-    let bounds = saved.map_or(
-        Bounds {
-            origin: point(px(120.0), px(90.0)),
-            size: size(px(1180.0), px(680.0)),
-        },
-        |g| Bounds {
-            origin: point(px(g.x as f32), px(g.y as f32)),
-            size: size(px(g.w as f32), px(g.h as f32)),
-        },
-    );
-    // Choose a display from the saved position where supported, otherwise from the owner. Without a
-    // display id, GPUI creates the window on the primary display and may discard off-screen bounds.
-    let display_id = crate::window::windowing::saved_or_owner_display_id(
-        saved.and_then(|g| g.display_uuid),
-        saved.is_some().then_some(bounds),
+    let title = |_: &App| t!("strat.window_title").to_string();
+    let opts = crate::window::windowing::ToolWindow::Strategies.tool_window_options(
+        title(cx),
+        backend.read(cx).layout.strategies_window,
+        size(px(920.0), px(560.0)),
         owner,
         owner_display,
         cx,
     );
-    let title = |_: &App| t!("strat.window_title").to_string();
-    let mut opts = crate::window::windowing::tool_window_options(
-        title(cx),
-        crate::window::windowing::restored_window_bounds(
-            saved,
-            crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
-        ),
-        Some(size(px(920.0), px(560.0))),
-        owner,
-    );
-    opts.display_id = display_id;
     let b = backend.clone();
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "strategies");
     let opened = cx.open_window(opts, move |window, cx| {
