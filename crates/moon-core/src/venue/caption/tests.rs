@@ -33,6 +33,23 @@ fn core_venue(code: u8, dex: &str, reported: &str) -> CoreVenue {
     }
 }
 
+/// Reopening a saved venue must preserve the directory sort key and the localized caption.
+#[test]
+fn disconnection_retains_wire_labels_without_rebuilding_identity() {
+    let known = core_venue(3, "", "EX-A");
+    assert!(super::WireCaption::capture(&known).is_none());
+    for venue in [
+        core_venue(13, "EX-ABCDEFGHIJKLMNOPQRSTUVWXYZ", ""),
+        core_venue(250, "", "EX-B"),
+    ] {
+        let saved = super::WireCaption::capture(&venue).expect("extra caption");
+        let restored = saved.restore(venue.id);
+        assert_eq!(restored.id, venue.id);
+        assert_eq!(restored.dex, venue.dex);
+        assert_eq!(venue_label(&restored), venue_label(&venue));
+    }
+}
+
 /// A known platform code captions from the directory, never from what the core called itself.
 ///
 /// Breakage: falling back to `reported` for a known code brings back the core's own spelling, so

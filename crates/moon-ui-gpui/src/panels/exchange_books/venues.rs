@@ -4,6 +4,7 @@ use moon_core::config::layout::{BookVenueCaption, BookVenues};
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
+use moon_core::venue::caption::WireCaption;
 use std::collections::HashMap;
 
 use super::adapter::venue_key;
@@ -44,11 +45,11 @@ impl VenueRow {
                 })
             })
             .unwrap_or_else(|| ExchangeId::new(0));
-        let mut venue = CoreVenue::from_id(id);
-        if let Some(caption) = prefs.captions.iter().find(|c| &c.key == key) {
-            venue.dex.clone_from(&caption.dex);
-            venue.reported.clone_from(&caption.reported);
-        }
+        let venue = prefs
+            .captions
+            .iter()
+            .find(|c| &c.key == key)
+            .map_or_else(|| CoreVenue::from_id(id), |entry| entry.caption.restore(id));
         Self {
             key: key.clone(),
             venue,
@@ -131,22 +132,15 @@ impl Chooser {
         let mut prefs = saved.cloned().unwrap_or_default();
         prefs.discover(live.iter().map(|r| r.key.clone()));
         for row in live {
-            let venue = &row.venue;
-            if venue.dex.is_empty() && venue.reported.is_empty() {
+            let Some(caption) = WireCaption::capture(&row.venue) else {
                 continue;
-            }
-            if let Some(caption) = prefs.captions.iter_mut().find(|c| c.key == row.key) {
-                if !venue.dex.is_empty() {
-                    caption.dex.clone_from(&venue.dex);
-                }
-                if !venue.reported.is_empty() {
-                    caption.reported.clone_from(&venue.reported);
-                }
+            };
+            if let Some(entry) = prefs.captions.iter_mut().find(|c| c.key == row.key) {
+                entry.caption = caption;
             } else {
                 prefs.captions.push(BookVenueCaption {
                     key: row.key.clone(),
-                    dex: venue.dex.clone(),
-                    reported: venue.reported.clone(),
+                    caption,
                 });
             }
         }
