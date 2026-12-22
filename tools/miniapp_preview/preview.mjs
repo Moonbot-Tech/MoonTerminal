@@ -984,9 +984,9 @@ const CHART_SCREENS = [
     { name: "chart-live-waiting", api: () => chartOrders(liveFeed({ mode: "quiet" })), run: async (p, t) => {
         await openChartOrder(p); await chartBox(p, t.mini_chart_live_no_tape);
         // Before the first print: the price axis at the default window and the order's lines,
-        // the waiting note over them, never an empty box.
+        // the waiting note clear of them, never an empty box.
         if (!await p.$("#sheet .chart-wrap canvas")) throw new Error("a feed with no print yet must still draw the axis and the order's lines");
-        if (!await p.$("#sheet .chart-wrap .chart-waiting")) throw new Error("the waiting note must sit over the chart");
+        if (!await p.$("#sheet .chart-wrap + .chart-waiting")) throw new Error("the waiting note must sit below the chart");
         if (await p.isVisible("#sheet .chart-tf")) throw new Error("No time controls before the first print");
         await liveScaleProblems(p, 2.4185, [2.439, 2.4185, 2.392]);
         await axisOverlaps(p);
@@ -4213,6 +4213,7 @@ async function listScreens(p, t) {
     }
     if (await p.isVisible(".order-details-toggle")) {
         await p.click(".order-details-toggle");
+        if (await p.isVisible("#sheet .chart-area")) throw new Error("Order plot covered the detail rows");
         await shot("details");
         await p.click(".order-details-toggle");
     }
@@ -4457,7 +4458,104 @@ async function listDetects(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Exercise independent order snapshots, including a tape that differs from the list. */
+async function listOrders(p, t) {
+    const issues = [];
+    let mode = "live";
+    let failed = false;
+    const orders = { orders: [{ ...CHART_ORDER, coin: "ALPHA" }], can_control: true };
+    const denial = await p.evaluate(() => document.documentElement.dataset.scheme === "dark" ? 401 : 403);
+    const feed = liveFeed({ trail: 2.427 });
+    await p.route("**/api/orders", route => route.fulfill(failed ? { status: 500, json: {} } : { json: orders }));
+    await p.route("**/api/order/ticks", route => {
+        if (mode === "denied") return route.fulfill({ status: denial, json: {} });
+        const { body } = feed(route.request().postData());
+        if (mode === "manual") return route.fulfill({ json: { state: "closed", trade: { ...CHART_TRADE, manual: true } } });
+        if (mode === "quiet" || mode === "pending") return route.fulfill({ json: liveFeed({ mode, pending: mode === "pending" })().body });
+        return route.fulfill({ json: { ...body, state: mode, pnl_text: "-7.77$", change_text: "-2.22%", pnl_sign: -1 } });
+    });
+    await openChartOrder(p);
+    await chartDrawn(p);
+    await settle(p);
+    const hold = () => p.evaluate(async base => (await import(base + "/js/tabs/sheets/chart-slot.js")).sheetChart.opts.hold, ASSET_BASE);
+    const span = await hold();
+    if (!span || Math.abs(span[1] - span[0] - 130000) > 4000) issues.push("missing entry-to-now span");
+    /** The plot and its axis must be visible without scrolling the detail. */
+    async function fit(name) {
+        await settle(p);
+        await shellShot(p, "orders-" + name);
+        const bounds = await p.evaluate(() => {
+            const box = s => document.querySelector("#sheet " + s).getBoundingClientRect();
+            const plot = box("canvas"), note = document.querySelector("#sheet .chart-waiting")?.getBoundingClientRect();
+            return [plot.top, plot.bottom, box(".sheet-scroll").top, box(".chart-actions").top, note?.top, note?.bottom];
+        });
+        const [top, bottom, start, end, noteTop, noteBottom] = bounds;
+        if (await p.isVisible(".order-details-toggle") && (top < start - 1 || (noteBottom || bottom) > end + 1))
+            issues.push(name + " clipped " + bounds);
+        if (noteTop != null && noteTop < bottom - 1) issues.push("note covers levels");
+        await axisOverlaps(p, noteTop ? 3 : 5).catch(e => issues.push(e.message));
+    }
+    await fit("live");
+    mode = "closed";
+    await p.waitForSelector("#sheet .order-closed");
+    const frozen = await hold();
+    if (await p.isVisible('section[data-tab="orders"] .list-grip')) {
+        await p.click("#app-more");
+        await p.keyboard.press("Escape");
+        await p.waitForSelector("#sheet .order-closed");
+        await shellShot(p, "orders-resumed");
+        const result = await p.locator("#sheet .chart-hero .num.neg").allTextContents();
+        if (result.join() !== "-7.77$,-2.22%" || await p.textContent("#sheet .compact-result") !== "-7.77$" ||
+            !frozen || JSON.stringify(await hold()) !== JSON.stringify(frozen)) issues.push("lost frozen estimate or interval " + result);
+    }
+    /** Each selection must start with an independent tape. */
+    async function reopen(next) {
+        await p.keyboard.press("Escape");
+        mode = next;
+        await p.click(".order-row .chev");
+    }
+    await reopen("pending");
+    await chartDrawn(p);
+    if (await hold()) issues.push("unfilled entry shaded");
+    await reopen("quiet");
+    await p.waitForSelector("#sheet .chart-waiting");
+    await fit("quiet");
+    if (await p.locator("#sheet .chart-legend i").count() !== 3) issues.push("quiet print legend");
+    await reopen("manual");
+    await p.waitForSelector("#sheet .order-closed");
+    await settle(p);
+    await shellShot(p, "orders-manual");
+    const labels = await p.locator("#sheet .chart-details .k").allTextContents();
+    if (await p.textContent("#sheet .chart-provenance") || labels[2] !== t.mini_trade_closed) issues.push("manual close caption or row");
+    await reopen("live");
+    await chartDrawn(p);
+    failed = true;
+    await p.route("**/api/panic", route => route.abort());
+    await p.click(".order-actions .cmd-danger");
+    await p.waitForSelector(".sheet-outcomes .neg");
+    await p.keyboard.press("Escape");
+    await p.waitForSelector(".stale-bar, section[data-tab=orders] .error");
+    await shellShot(p, "orders-lost");
+    if (!await p.isVisible(".order-row") || !await p.isVisible(".stale-bar button") ||
+        !await p.isVisible("#cmd-status .neg") || !await p.getAttribute("#app-updated", "title")) issues.push("lost snapshot after Panic");
+    failed = false;
+    await p.click(".stale-bar button, section[data-tab=orders] .retry");
+    await p.waitForSelector(".order-row");
+    await p.waitForSelector("#cmd-status .neg", { state: "detached" });
+    mode = "denied";
+    await p.click(".order-row .chev");
+    await p.waitForSelector("#sheet .chart-state-title");
+    await settle(p);
+    await shellShot(p, "orders-denied");
+    if (await p.textContent("#sheet .chart-state-title") !== (denial === 401 ? t.mini_error_expired : t.mini_error_denied) ||
+        await p.$(".order-row, .order-summary, #sheet .order-actions, #sheet .chart-retry") ||
+        !await p.isVisible("#app-updated.none") || (await p.textContent("#sheet")).includes(CHART_ORDER.core_name))
+        issues.push("denied list, clock or private title");
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-orders", run: listOrders },
     { name: "list-detects", run: listDetects },
     { name: "list-cores", run: listCores },
     { name: "list-empty", run: listEmpty },
@@ -6365,8 +6463,12 @@ async function shoot(browser, html, opts, texts) {
                 const busy = log.errors.findIndex((e, i) => i >= errorsFrom && e.includes("status of 503"));
                 if (busy !== -1) log.errors.splice(busy, 1);
             }
-            if (["shell-stack", "shell-writes", "list-cores"].includes(screen.name)) {
+            if (["shell-stack", "shell-writes", "list-cores", "list-orders"].includes(screen.name)) {
                 const actual = log.errors.splice(errorsFrom);
+                if (screen.name === "list-orders" && theme === "dark") {
+                    const expired = actual.findIndex(e => e.includes("status of 401"));
+                    if (expired !== -1) actual.splice(expired, 1);
+                }
                 for (let n = 0; n < (["shell-stack", "list-cores"].includes(screen.name) ? 2 : 1); n++) {
                     const lost = actual.findIndex(e => e.includes("net::ERR_FAILED"));
                     if (lost !== -1) actual.splice(lost, 1);

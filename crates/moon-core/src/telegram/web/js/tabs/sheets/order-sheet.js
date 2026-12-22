@@ -1,6 +1,6 @@
 // The open order sheet: its live chart, its levels and its actions.
 //
-// Owns the selected identity and its poll. Export openOrderSheet, selectedOrder and syncOrderSheet.
+// Owns the selected identity and its poll. Export openOrderSheet, selectedOrder and the list hooks.
 // Must not: outlive its sheet: the sheet token and the teardown stop it.
 
 import { CHART_CLOSING_TRIES, CHART_LOAD_WAIT_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, LIVE_MAX_SPAN_MS, LIVE_SPANS } from "../../chart/constants.js";
@@ -32,6 +32,11 @@ let listTime = null;
 /** Keep the highlight tied to the exact order, including a wide uid sent as text. */
 export function selectedOrder() {
     return selection?.key;
+}
+
+/** Forget the list's price timestamp along with the shell's revoked snapshot. */
+export function revokeOrderList() {
+    listTime = null;
 }
 
 /** Refresh authority even on byte-identical reads. No new read is made before a command. */
@@ -70,6 +75,8 @@ export function openOrderSheet(order, data, frozen) {
         ring: frozen?.ring || [],
         last: frozen?.last ?? null,
         lastPriceTime: frozen?.lastPriceTime,
+        hold: frozen?.hold || null,
+        estimate: frozen?.estimate || order,
         transient: 0,
         offset: 0,
         okAt: 0,
@@ -103,17 +110,27 @@ export function openOrderSheet(order, data, frozen) {
     sheet.appendChild(banner);
     var hero = el("div", "row spread sheet-result chart-hero");
     var pnl = el("span", "");
-    applyMoney(pnl, "hero-value num", order.pnl_text || "—", order.pnl_sign);
     hero.appendChild(pnl);
     var change = hero.appendChild(el("span", "num"));
-    /** A resting entry has a distance, never an invented return. */
-    function paintChange(d) {
-        var move = d.change_text || order.change_text;
-        change.textContent = move || (order.to_entry_text ? tr("mini_orders_to_entry") + " " + order.to_entry_text : "");
-        change.className = "num " + (move ? signClass(d.pnl_sign ?? order.change_pct) : "hint");
-    }
-    paintChange(order);
     var compact = sheet.querySelector(".order-top").appendChild(el("span", "compact-result"));
+    /** Keep the last actual estimate when closing replies omit the live fields. */
+    function paintEstimate(d) {
+        var estimate = live.estimate;
+        if (d.pnl_text || d.change_text) {
+            estimate = live.estimate = {
+                pnl_text: d.pnl_text || estimate.pnl_text,
+                pnl_sign: d.pnl_text ? d.pnl_sign : estimate.pnl_sign,
+                change_text: d.change_text || estimate.change_text,
+                change_pct: d.change_text ? d.change_pct ?? d.pnl_sign : estimate.change_pct
+            };
+        }
+        applyMoney(pnl, "hero-value num", estimate.pnl_text || "—", estimate.pnl_sign);
+        change.textContent = estimate.change_text || (order.to_entry_text ? tr("mini_orders_to_entry") + " " + order.to_entry_text : "");
+        change.className = "num " + (estimate.change_text ? signClass(estimate.change_pct) : "hint");
+        compact.textContent = pnl.textContent;
+        compact.className = "compact-result " + signClass(estimate.pnl_sign);
+    }
+    paintEstimate(live.estimate);
     var tag = el("span", "live-tag");
     hero.appendChild(tag);
     sheet.appendChild(hero);
@@ -163,7 +180,7 @@ export function openOrderSheet(order, data, frozen) {
             if (row) order = row;
             updateActions(row, snapshot.can_control);
             if (row && !live.okAt) {
-                paintChange(row);
+                paintEstimate(row);
                 openDetails({});
             }
         }
@@ -179,8 +196,8 @@ export function openOrderSheet(order, data, frozen) {
         if (live.denied) return;
         // A closed order usually has no list row. Restore its last answer, never a new live subscription.
         if (live.frozen) {
-            var { ring, last, lastPriceTime, closingTries, span, data } = live;
-            openOrderSheet(order, snapshot, { ring, last, lastPriceTime, closingTries, span, data });
+            var { ring, last, lastPriceTime, closingTries, span, data, estimate, hold } = live;
+            openOrderSheet(order, snapshot, { ring, last, lastPriceTime, closingTries, span, data, estimate, hold });
         } else if (row) openOrderSheet(row, snapshot);
     }
 
@@ -246,6 +263,11 @@ export function openOrderSheet(order, data, frozen) {
                 clear(details);
                 clear(hero);
                 clear(compact);
+                clear(legend);
+                sheet.querySelector(".trade-meta")?.remove();
+                var title = el("span", "", tr("mini_deals_open"));
+                title.id = "sheet-title";
+                sheet.querySelector(".sheet-head .grow").replaceChildren(title);
                 banner.hidden = true;
                 toolbar.hidden = true;
                 sheet.querySelector(".sheet-scroll").classList.remove("show-details");
@@ -294,7 +316,7 @@ export function openOrderSheet(order, data, frozen) {
             ticks: function () { return live.ring; },
             dp: priceDecimals(d.price_decimals),
             maxSpan: LIVE_MAX_SPAN_MS,
-            hold: null,
+            hold: live.hold,
             volume: null,
             orderSheet: true,
             live: true,
@@ -320,7 +342,7 @@ export function openOrderSheet(order, data, frozen) {
         }
         return null;
     }
-    // Over a chart with no print yet: the axis and the order's lines stay visible under it.
+    /** The waiting note owns its own row so it cannot hide prices or level names. */
     function waitNote(on) {
         var wrap = area.querySelector(".chart-wrap");
         var note = area.querySelector(".chart-waiting");
@@ -332,10 +354,12 @@ export function openOrderSheet(order, data, frozen) {
         note = el("div", "chart-waiting");
         note.appendChild(el("div", "chart-state-title", tr("mini_chart_live_no_tape")));
         note.appendChild(el("div", "", tr("mini_chart_live_no_tape_note")));
-        wrap.appendChild(note);
+        wrap.after(note);
     }
+    /** A resting order can have a limit price without a fill. */
     function entryMark(d) {
         var long = order.side !== "sell";
+        if (Array.isArray(d.levels) && d.levels.some(level => level?.kind === "buy" || level?.kind === "buy_placed")) return [];
         if (!finiteNumber(d.entry_ms) || d.entry_ms <= 0 || !finiteNumber(d.entry_price)) return [];
         return dealMarks(long, { t: d.entry_ms, price: d.entry_price }, null, { deal: "position" });
     }
@@ -359,17 +383,17 @@ export function openOrderSheet(order, data, frozen) {
     }
     /** Use the pen of each actual price line, including the trailing trigger. */
     function openLegend(levels) {
-        var items = [
+        var items = live.ring.length ? [
             { dot: true, color: "--tick-buy", key: "mini_chart_buy" },
             { dot: true, color: "--tick-sell", key: "mini_chart_sell" }
-        ];
+        ] : [];
         // An order still waiting for its fill draws its entry as the pending buy line.
         if (hasLevel(levels, "buy")) items.push({ color: levelColor(levels, "buy"), key: "mini_chart_buy_order" });
         if (hasLevel(levels, "entry")) items.push({ color: levelColor(levels, "entry"), key: "mini_chart_entry" });
         if (hasLevel(levels, "take")) items.push({ color: levelColor(levels, "take"), key: "mini_chart_sell_order" });
         if (hasLevel(levels, "trail_take")) items.push({ color: "--trail-take", key: "mini_chart_trail_take" });
         if (hasLevel(levels, "stop")) items.push({ color: "--stop", key: "mini_chart_stop" });
-        if (!live.frozen) items.push({ dot: true, color: "--ink", key: "mini_chart_price_now" });
+        if (live.ring.length && !live.frozen) items.push({ dot: true, color: "--ink", key: "mini_chart_price_now" });
         chartLegend(legend, items);
         for (var swatch of legend.querySelectorAll("i")) {
             var level = levels.find(l => swatch.style.borderColor === "var(" + l.color + ")");
@@ -387,22 +411,24 @@ export function openOrderSheet(order, data, frozen) {
             return;
         }
         live.data = d;
+        // A repeated closing reply must not advance the last observed holding period.
+        var entry = entryMark(d);
+        if (!live.frozen && !frozen) {
+            if (entry.length) live.hold = [d.entry_ms, now()];
+            else if (d.state !== "closing" && d.state !== "closed") live.hold = null;
+            if (sheetChart) sheetChart.opts.hold = live.hold;
+        }
         if (d.state !== "closing" && d.state !== "closed") live.lastPriceTime = finiteNumber(d.mark_price) ? clockAt(live.okAt) : listTime;
         if (d.state === "closed") {
             if (!live.frozen && !live.ring.length && Array.isArray(d.ticks)) merge(d.ticks, d.truncated);
-            closed(d);
+            closed(d, entry);
             return;
         }
         // A closing position's chart is frozen: later prints are not its own.
         if (!live.frozen) merge(d.ticks, d.truncated);
-        if (d.pnl_text) applyMoney(pnl, "hero-value num", d.pnl_text, d.pnl_sign);
-        paintChange(d);
-        compact.textContent = pnl.textContent;
-        compact.className = "compact-result " + signClass(d.pnl_sign);
+        paintEstimate(d);
         openDetails(d);
-        // No print yet, whatever the state: the price axis at the default window and the
-        // order's lines, with a waiting note over them that the first print removes. With no
-        // price known at all, a waiting box instead of an empty frame.
+        // Without any known price, show just the note instead of an empty frame.
         chips.hidden = !live.ring.length;
         if (!live.ring.length) {
             setTag(tr("mini_no_ticks"), true);
@@ -417,8 +443,8 @@ export function openOrderSheet(order, data, frozen) {
             } else if (!live.frozen) {
                 ensureChart(d);
                 sheetChart.levels = orderLevels(d);
-                sheetChart.marks = entryMark(d);
-                sheetChart.mark = refPrice(d);
+                sheetChart.marks = entry;
+                sheetChart.mark = null;
                 if (sheetChart.follow) sheetChart.anchor(sheetChart.view.to - sheetChart.view.from);
                 sheetChart.fitY();
                 sheetChart.draw();
@@ -433,7 +459,7 @@ export function openOrderSheet(order, data, frozen) {
         waitNote(false);
         if (!live.frozen) {
             sheetChart.levels = orderLevels(d);
-            sheetChart.marks = entryMark(d);
+            sheetChart.marks = entry;
             sheetChart.mark = finiteNumber(d.mark_price) ? d.mark_price : null;
             if (sheetChart.follow) sheetChart.anchor(sheetChart.view.to - sheetChart.view.from);
             sheetChart.fitY();
@@ -489,12 +515,12 @@ export function openOrderSheet(order, data, frozen) {
         next(CHART_SLOW_POLL_MS);
     }
     /** Replace the last estimate only when the host supplies the final trade. */
-    function closed(d) {
+    function closed(d, entry) {
         var trade = d.trade;
         // More can restore a terminal reply after the original canvas has been destroyed.
         if (!sheetChart && live.ring.length) {
             ensureChart(d);
-            sheetChart.marks = entryMark(d);
+            sheetChart.marks = entry;
             sheetChart.levels = orderLevels(d);
             sheetChart.fitY();
         }
@@ -517,7 +543,7 @@ export function openOrderSheet(order, data, frozen) {
         compact.className = "compact-result " + signClass(trade.profit);
         // The live reply knows when the position opened; the trade knows when it closed.
         var times = finiteNumber(d.entry_ms) && d.entry_ms > 0 && closeMs != null ? { open_ms: d.entry_ms, close_ms: closeMs } : null;
-        tradeDetails(details, trade, times);
+        tradeDetails(details, trade, times, true);
         if (closeMs != null && live.ring.length) {
             // Prints after the close are not this position's; the closing second stays.
             while (live.ring.length && live.ring[live.ring.length - 1][0] > closeMs + 1000) live.ring.pop();
@@ -542,7 +568,7 @@ export function openOrderSheet(order, data, frozen) {
             if (closeMs != null && finiteNumber(exitPrice)) {
                 sheetChart.marks = sheetChart.marks.concat(dealMarks(long, null, { t: closeMs, price: exitPrice }, { deal: "position" }));
             }
-            var start = sheetChart.marks.length && sheetChart.marks[0].t;
+            var start = live.hold?.[0];
             if (closeMs != null && start) sheetChart.opts.hold = [start, closeMs];
             sheetChart.follow = false;
             sheetChart.opts.live = false;
@@ -550,10 +576,9 @@ export function openOrderSheet(order, data, frozen) {
             if (closeMs != null) sheetChart.setView(closeMs - live.span * 0.85, closeMs + live.span * 0.15);
             else sheetChart.draw();
             openLegend(keep);
+            source.textContent = tr("mini_chart_frozen");
         }
-        source.textContent = tr("mini_chart_frozen");
     }
-    compact.textContent = pnl.textContent;
     openDetails({});
     chartSkeleton(area);
     source.textContent = tr("mini_chart_loading");

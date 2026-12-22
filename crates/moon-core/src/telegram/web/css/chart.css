@@ -135,12 +135,7 @@
 }
 
 .chart-waiting {
-    position: absolute;
-    z-index: 1;
-    left: var(--sp-4);
-    right: calc(74 * var(--px));
-    top: 50%;
-    transform: translateY(-50%);
+    margin-top: var(--sp-1);
     padding: var(--sp-2-5) var(--sp-3);
     border: 1px dashed var(--line);
     border-radius: var(--r-card);
@@ -148,7 +143,6 @@
     color: var(--sub);
     font-size: var(--fs-small);
     text-align: center;
-    pointer-events: none;
 }
 
 .chart-state {

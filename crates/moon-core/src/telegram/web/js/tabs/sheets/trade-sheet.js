@@ -21,9 +21,8 @@ import { applyMoney, tradePct } from "../../ui/money.js";
 import { chartCloseButton, resetSheet, sheet, sheetHead, sheetToken, showSheet, whereOf } from "../../ui/sheet.js";
 import { setSheetChart, setSheetTimer } from "./chart-slot.js";
 
-// Closed-trade rows: entry and exit with their times once the tape answered, the hold, entry
-// volume when the DTO has it, quantity, strategy, and the exit reason when the report has one.
-export function tradeDetails(host, trade, data) {
+/** A closing order keeps a standalone close time beside the exit. Trades retain their row order. */
+export function tradeDetails(host, trade, data, closeByExit = false) {
     clear(host);
     var timed = !!(data && finiteNumber(data.open_ms) && finiteNumber(data.close_ms) && data.close_ms > 0);
     var entry = trade.entry_text || "—";
@@ -34,12 +33,13 @@ export function tradeDetails(host, trade, data) {
     }
     detailLine(host, tr("mini_trade_entry"), entry);
     detailLine(host, tr("mini_trade_exit"), exit);
+    if (!timed && closeByExit) detailLine(host, tr("mini_trade_closed"), trade.closed_text);
     detailLine(host, tr("mini_trade_duration"), fmtDuration(trade.duration_secs));
     if (trade.volume_text) detailLine(host, tr("mini_trade_volume"), trade.volume_text);
     detailLine(host, tr("mini_trade_qty"), trade.qty_text);
     detailLine(host, tr("mini_trade_strategy"), trade.strategy || (trade.manual ? tr("mini_trade_manual") : "—"));
     if (data && data.exit_reason) detailLine(host, tr("mini_chart_exit_reason"), data.exit_reason);
-    if (!timed) detailLine(host, tr("mini_trade_closed"), trade.closed_text);
+    if (!timed && !closeByExit) detailLine(host, tr("mini_trade_closed"), trade.closed_text);
 }
 
 // The initial window of a closed trade for a range chip.
