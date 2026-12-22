@@ -12,6 +12,10 @@ export function chartIcon(kind) {
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("aria-hidden", "true");
     svg.appendChild(svgEl("path")).setAttribute("d", {
+        inbox: "M3 13l3-8h12l3 8v6H3zM3 13h5l1 2h6l1-2h5",
+        plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+        warn: "M12 3l10 18H2zM12 10v5M12 18h.1",
+        detects: "M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M8.3 8.3a5.2 5.2 0 0 0 0 7.4M15.7 8.3a5.2 5.2 0 0 1 0 7.4M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4",
         clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
         lock: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
         gauge: "M3 18a10 10 0 1 1 18 0H3zM12 15l6-6",

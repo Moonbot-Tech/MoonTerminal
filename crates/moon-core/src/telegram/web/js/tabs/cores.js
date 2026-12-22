@@ -15,7 +15,7 @@ import { button } from "../ui/button.js";
 import { detailLine } from "../ui/detail-line.js";
 import { appendGroups, coreProblem, ensureCollapse, revealGroups } from "../ui/group.js";
 import { balanceRevealed, eyeIcon, paintFigure, setBalanceRevealed } from "../ui/money.js";
-import { emptyState } from "../ui/state.js";
+import { emptyList } from "../ui/state.js";
 import { syncInlineFeedback } from "../ui/cmd-line.js";
 import { listSplit } from "./list-split.js";
 import { commandBusy, runCommand } from "./commands.js";
@@ -309,7 +309,8 @@ function paintCores() {
     }
     if (!cores.length) {
         clear(host);
-        host.appendChild(emptyState(tr(data.can_control ? "mini_empty_cores" : "mini_no_grants")));
+        host.appendChild(data.can_control ? emptyList("plug", "mini_empty_cores", "mini_empty_cores_note")
+            : emptyList("plug", "mini_no_grants"));
         syncInlineFeedback();
         restoreScroll(y);
         return;

@@ -15,7 +15,7 @@ import { prefRead, prefWrite } from "../core/storage.js";
 import { forgetRead, payloads } from "../core/store.js";
 import { pageVisible } from "../core/telegram.js";
 import { button } from "../ui/button.js";
-import { emptyState } from "../ui/state.js";
+import { emptyList } from "../ui/state.js";
 import { openMarketTab } from "./market-link.js";
 import { sections } from "./shell.js";
 
@@ -286,10 +286,12 @@ function paintDetectsEmpty() {
         return;
     }
     var failed = document.querySelector("#pane-status .stale-bar");
-    var message = tr(failed && payloads.detects?.detects?.length ? "mini_detect_expired" : "mini_empty_detects");
-    if (note?.textContent === message) return;
+    var expired = failed && payloads.detects?.detects?.length;
+    var title = expired ? "mini_detect_expired" : "mini_empty_detects";
+    if (note?.dataset.title === title) return;
     note?.remove();
-    note = emptyState(message);
+    note = emptyList(expired ? "noLink" : "detects", title, title + "_note");
+    note.dataset.title = title;
     note.classList.add("detect-empty");
     host.appendChild(note);
 }
@@ -301,7 +303,7 @@ function paintDetectsMissing() {
     detectsCards = {};
     syncDetectsTicker();
     clear(host);
-    host.appendChild(emptyState(tr("mini_detects_missing")));
+    host.appendChild(emptyList("warn", "mini_detects_unavailable", "mini_detects_missing"));
 }
 
 /** One second of lifetime: age labels and bars move, and run-out cards leave. */

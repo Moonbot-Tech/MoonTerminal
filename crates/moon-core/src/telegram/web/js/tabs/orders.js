@@ -10,7 +10,7 @@ import { pluralForm, tr, trf } from "../core/i18n.js";
 import { payloads } from "../core/store.js";
 import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { applyMoney } from "../ui/money.js";
-import { emptyState } from "../ui/state.js";
+import { emptyList } from "../ui/state.js";
 import { coinTarget } from "./market-link.js";
 import { listSplit } from "./list-split.js";
 import { syncSheetDock } from "../ui/sheet.js";
@@ -185,7 +185,7 @@ function paintOrders() {
     if (!orders.length) {
         clear(host);
         syncSheetDock();
-        host.appendChild(emptyState(tr("mini_empty_orders")));
+        host.appendChild(emptyList("inbox", "mini_empty_orders", "mini_empty_orders_note"));
         restoreScroll(y);
         return;
     }

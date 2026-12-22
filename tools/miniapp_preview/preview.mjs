@@ -4322,7 +4322,37 @@ async function listStates(p, t) {
     await settle(p);
 }
 
+/** Each empty list explains the next step without a second refresh control. */
+async function listEmpty(p, t) {
+    const issues = [];
+    /** Save the actual owner/viewer state before inspecting its accessible content. */
+    async function check(tab, title, note) {
+        const pane = p.locator("section[data-tab=" + tab + "] .empty");
+        await pane.waitFor();
+        await shellShot(p, "empty-" + tab + (note ? "-owner" : "-viewer"));
+        if (!await pane.locator("svg path").count() || !await pane.locator("h3").count() ||
+            await pane.locator("h3").textContent() !== title || await pane.locator("button").count() ||
+            (note && !await pane.locator("p").count()) || (!note && await pane.locator("p").count())) issues.push(tab + " " + title);
+    }
+    await p.route("**/api/orders", route => route.fulfill({ json: { orders: [] } }));
+    await nav(p, "deals");
+    await p.click('[data-seg="orders"]');
+    await check("orders", t.mini_empty_orders, true);
+    let owner = true;
+    await p.route("**/api/cores", route => route.fulfill({ json: { cores: [], can_control: owner } }));
+    await nav(p, "cores");
+    await check("cores", t.mini_empty_cores, true);
+    owner = false;
+    await p.waitForFunction(text => document.querySelector("section[data-tab=cores]").textContent.includes(text), t.mini_no_grants);
+    await check("cores", t.mini_no_grants, false);
+    await p.route("**/api/detects", route => route.fulfill({ json: { detects: [], now_ms: Date.now() } }));
+    await nav(p, "detects");
+    await check("detects", t.mini_empty_detects, true);
+    if (issues.length) throw new Error("Missing headings or guidance " + issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-empty", run: listEmpty },
     { name: "phone-minimum", api: () => ({ ...receiptApi(), "/api/chart/order": () => ({ status: 504, body: {} }),
         "/api/chart/intent": { state: "done", result: { ok: false, error: "refused", refusal: "below_minimum" } } }),
     run: async (p, t) => {
