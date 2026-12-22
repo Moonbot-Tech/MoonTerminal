@@ -18,12 +18,11 @@ use super::super::entries::{
 use super::super::local::LocalCard;
 use super::super::page::set_core_group;
 use super::super::table::{FEED_TOTAL, feed_count, feed_set, set_core_active, set_for_station};
-use super::{
-    ADVANCED_KEY, CardInputs, CoreAct, CoreAction, CoreCard, FEEDS_KEY, ListParts, card_min_w,
-    core_card, cores_empty, cores_layout, cores_list, cores_split, deletes, feeds_partial,
-    plain_dot,
-};
 use super::{CARD_LABEL_W, LIST_SHARE};
+use super::{
+    CardInputs, CoreAct, CoreAction, CoreCard, ListParts, card_min_w, core_card, cores_empty,
+    cores_layout, cores_list, cores_split, deletes, feeds_partial, plain_dot,
+};
 use crate::backend::key_change::{KeyNotice, KeyTone};
 use crate::settings::layout_probe::{ProbeSpec, Probed, sweep};
 use moon_core::local_core::State;
@@ -402,7 +401,7 @@ fn body_with_card(
     };
     let model = model();
     let list = cores_list(&model, &parts, &act, cx);
-    let open = |key: &'static str| key == FEEDS_KEY || key == ADVANCED_KEY;
+    let open = |_: &'static str| true;
     let card = core_card(
         shown,
         &CardInputs {
@@ -633,6 +632,13 @@ fn ready_core_has_no_login_error_banner(cx: &mut gpui::TestAppContext) {
     });
     assert!(visual.debug_bounds("core-card").is_some());
     assert!(visual.debug_bounds("core-card-login-error").is_none());
+    // An open disclosure must yield to a key or address error, never stack two notes.
+    for id in ["core-card-key-row", "core-card-addr-row"] {
+        let hint = crate::settings::layout_probe::leak(format!("{id}-hint"));
+        let help = crate::settings::layout_probe::leak(format!("{id}-more-text"));
+        assert!(visual.debug_bounds(hint).is_some());
+        assert!(visual.debug_bounds(help).is_none());
+    }
     assert!(visual.debug_bounds("core-card-login-retry").is_none());
 }
 
@@ -699,17 +705,11 @@ fn a_wide_cores_page_follows_the_mockup_split(cx: &mut gpui::TestAppContext) {
     assert!(offset <= lead, "key field starts {offset} px into the card");
 }
 
-/// The card's captions sit under their field, not under the narrow label column, and a caption
-/// that fits the field column is one line, in every language at every swept size and a wide
-/// window.
-///
-/// The one-line oracle is the caption's own measured width against its box: when the text is no
-/// wider than the box, the box must be shorter than two caption lines.
-///
-/// Breaks on: the hint moving back under the label, where "Каждая группа открывается в своём
-/// главном окне." wrapped to three or four lines in a ~120 px column.
+/// Opening field help must not stack it with a permanent caption or show a navigation
+/// path. A short group explanation still belongs under the field and fits on one line
+/// whenever the measured text fits the control column.
 #[gpui::test]
-fn card_captions_sit_under_their_field_on_one_line(cx: &mut gpui::TestAppContext) {
+fn core_fields_show_one_short_note_only_on_demand(cx: &mut gpui::TestAppContext) {
     use crate::settings::layout_probe::{SIZES, body_box, leak};
     cx.update(moon_ui::init);
     for language in moon_core::config::Language::ALL {
@@ -721,7 +721,26 @@ fn card_captions_sit_under_their_field_on_one_line(cx: &mut gpui::TestAppContext
                 Host {
                     scroll: ScrollHandle::new(),
                     width,
-                    build: Rc::new(move |window, cx| body(window, cx, &fields)),
+                    build: Rc::new(move |window, cx| {
+                        let shown = CoreCard {
+                            key_bad: false,
+                            addr_note: None,
+                            ..card()
+                        };
+                        let act: CoreAct = Rc::new(|_, _, _| {});
+                        let field = || div().w_full().h(px(24.0)).into_any_element();
+                        moon_ui::v_flex()
+                            .w_full()
+                            .child(super::select_rows(field(), field(), true, &act, cx))
+                            .child(body_with_card(
+                                window,
+                                cx,
+                                &fields,
+                                &shown,
+                                moon_remote::core_new::CoreState::Ready,
+                            ))
+                            .into_any_element()
+                    }),
                 }
             });
             let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -731,17 +750,51 @@ fn card_captions_sit_under_their_field_on_one_line(cx: &mut gpui::TestAppContext
                 });
             }
             let at = format!("{} at {}x{}", language.code(), size.0, size.1);
+            for (id, key) in [
+                ("conn-market-src", "conn.market_src.more"),
+                ("core-card-key-row", "conn.tip.key"),
+                ("core-card-addr-row", "conn.card.addr_more"),
+                ("core-card-group", "conn.tip.group"),
+                ("core-card-bundle", "conn.tip.bundle"),
+                ("core-card-proto", "conn.tip.proto"),
+                ("core-card-preset-row", "conn.tip.preset"),
+                ("core-card-total", "conn.tip.total"),
+            ] {
+                assert!(
+                    visual
+                        .debug_bounds(leak(format!("{id}-more-text")))
+                        .is_some(),
+                    "{id} ({at})"
+                );
+                assert!(
+                    visual.debug_bounds(leak(format!("{id}-hint"))).is_none(),
+                    "{id} ({at})"
+                );
+                assert!(!rust_i18n::t!(key).contains('→'), "{key} ({at})");
+            }
+            for id in ["conn-core-sort", "core-card-color"] {
+                assert!(
+                    visual.debug_bounds(leak(format!("{id}-label"))).is_some(),
+                    "{at}"
+                );
+                assert!(
+                    visual.debug_bounds(leak(format!("{id}-hint"))).is_none(),
+                    "{at}"
+                );
+            }
+            assert!(!rust_i18n::t!("conn.tip.reports").contains('→'), "{at}");
+            assert!(!crate::settings::Tab::Cores.desc().contains('→'), "{at}");
             let label = visual
                 .debug_bounds(leak("core-card-group-label".into()))
                 .unwrap_or_else(|| panic!("group label was not laid out ({at})"));
             let hint = visual
-                .debug_bounds(leak("core-card-group-hint".into()))
+                .debug_bounds(leak("core-card-group-more-text".into()))
                 .unwrap_or_else(|| panic!("group hint was not laid out ({at})"));
             assert!(
                 hint.origin.x >= label.right(),
                 "the group hint starts under the label column ({at})"
             );
-            let text = rust_i18n::t!("conn.card.group_hint").to_string();
+            let text = rust_i18n::t!("conn.tip.group").to_string();
             let (text_w, line) = visual.update(|_, cx| {
                 (
                     crate::design::ui_caption_text_width(cx, &text, 400.0),
