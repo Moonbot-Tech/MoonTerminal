@@ -148,7 +148,9 @@ and Lite hides the header, trading-bar, chart-strip and Detects-gear controls le
 — up to ten steps beside the main controls, a control not on screen skipped — which starts by
 itself after the first-run connect wizard unless "Don't show again" is ticked.
 
-**Chart**: tick trail + candles with TF, history is pulled from the core's
+**Chart**: tick trail + candles with TF (the timeframes and the drawing tools are buttons in the
+chart header, in detached windows too; short of room the tools fold into one picker, then the
+timeframes into the candles button, then the picker shows the mark alone), history is pulled from the core's
 archives, a “trades only” zone, the order book on the sides (walls + level lines,
 or a price ladder per tab, its large levels in a colour of their own; shown or hidden and sized
 per tab), trades as crosses or bubbles per tab,

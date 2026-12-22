@@ -1,9 +1,55 @@
-//! Figure-tool menu width: the open list has to show every localized name in full.
+//! The drawing cluster: which entries it offers and which one is lit, and the menu width, which has
+//! to show every localized name in full.
+
+use std::collections::HashSet;
 
 use moon_core::config::UiThemeMode;
+use moon_core::figures::FigureTool;
+use moon_core::figures::tools::REGISTRY;
 use moon_ui::{MoonButtonSize, MoonMenuSize, MoonSize, MoonTheme};
 
-use super::{PICKER_W, fig_tool_menu_design_width, fig_tool_menu_labels, fig_tool_menu_width};
+use super::{
+    FigPick, FigState, PICKER_W, fig_tool_menu_design_width, fig_tool_menu_labels,
+    fig_tool_menu_width, pick_groups,
+};
+
+/// Every tool of the registry is one press away, once, and leaving drawing always is. A tool added
+/// to the registry and lost by the grouping would be reachable by no button and no menu row; two
+/// entries under one key would share an element id.
+#[test]
+fn every_tool_is_offered_once() {
+    let picks: Vec<_> = pick_groups().into_iter().flatten().collect();
+    for def in REGISTRY {
+        let offered = picks.iter().filter(|p| **p == FigPick::Tool(def.tool));
+        assert_eq!(offered.count(), 1, "{}", def.key);
+    }
+    assert_eq!(picks.first(), Some(&FigPick::Cursor));
+    let keys: HashSet<_> = picks.iter().map(|p| p.key()).collect();
+    assert_eq!(keys.len(), picks.len());
+}
+
+/// Exactly one entry answers "what does a click do". The Sells-to-zone mode borrows the Zone tool
+/// and turns drawing on: lighting the tool as well, or aiming the ⚙ at it, would offer to style a
+/// figure the mode never leaves behind. With drawing off the tool kept for later is not lit.
+#[test]
+fn the_lit_entry_is_what_a_click_does() {
+    let state = |draw_mode, sells_zone| FigState {
+        draw_mode,
+        tool: FigureTool::Channel,
+        sells_zone,
+    };
+    for (state, lit, armed) in [
+        (state(false, false), FigPick::Cursor, None),
+        (
+            state(true, false),
+            FigPick::Tool(FigureTool::Channel),
+            Some(FigureTool::Channel),
+        ),
+        (state(true, true), FigPick::SellsZone, None),
+    ] {
+        assert_eq!((state.current(), state.armed_tool()), (lit, armed));
+    }
+}
 
 /// `fig_tool_menu_design_width` returning the unscaled pixel budget, or dropping the trigger
 /// floor, hands `menu_width_scaled` a width it then scales again or a menu narrower than the
