@@ -47,6 +47,7 @@ pub(crate) fn boot_state(
         }
         LoadResult::Absent => None,
     };
+    let fresh = existing.is_none() && age == ProfileAge::FirstRun;
     let extent = |group: &str| window_size(layout, group).map(|px| px as f32);
     let shared = std::cell::OnceCell::new();
     let mut personal_tabs = Vec::new();
@@ -98,6 +99,11 @@ pub(crate) fn boot_state(
         }
         sections
     });
+    // A surviving shared dock must not bypass the first Auto selection when
+    // the first opened group starts in Manual.
+    if fresh {
+        state.pending_auto_apply = true;
+    }
     for (group, name) in personal_tabs {
         state.group_mut(&group).personal_auto_tab = Some(name);
     }
