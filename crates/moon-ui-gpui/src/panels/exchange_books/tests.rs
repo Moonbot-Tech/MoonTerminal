@@ -1400,9 +1400,9 @@ fn exchange_books_short_band_has_a_whole_last_row() {
     assert!((364. ..=384.).contains(&(band.y(last as f64) + 10.)));
 }
 
-/// A detached book with a 100px body fits five complete rows at the default pitch.
+/// A centered book without a neighboring chart fits five whole rows in a 100px body.
 #[gpui::test]
-fn exchange_books_detached_ladder_fits_whole_rows(cx: &mut TestAppContext) {
+fn exchange_books_unaligned_ladder_fits_whole_rows(cx: &mut TestAppContext) {
     crate::test_locale::warm();
     cx.update(moon_ui::init);
     cx.update(|app| {
@@ -1420,6 +1420,63 @@ fn exchange_books_detached_ladder_fits_whole_rows(cx: &mut TestAppContext) {
     let last = bounds(visual, "books-row-2-628");
     assert!(last.bottom() <= plot.bottom() && plot.bottom() - last.bottom() < px(17.));
     assert!(visual.debug_bounds("books-row-2-627").is_none());
+}
+
+/// Until the next sample, a detached grid keeps its first price against the header.
+/// A 100px body fits five 17px rows and must not expose the sixth as a hit target.
+#[gpui::test]
+fn exchange_books_detached_resize_keeps_whole_top_anchored_rows(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    for (kind, first, last, clipped) in [
+        (
+            moon_core::config::BookKind::Ladder,
+            "books-row-2-644",
+            "books-row-2-640",
+            "books-row-2-639",
+        ),
+        (
+            moon_core::config::BookKind::Bars,
+            "books-depth-row-2-644",
+            "books-depth-row-2-640",
+            "books-depth-row-2-639",
+        ),
+    ] {
+        let pressed = Rc::new(Cell::new(None));
+        let window = cx.open_window(size(px(680.), px(600.)), |_, cx| {
+            use gpui::AppContext;
+            let mut probe = Probe::with_controls(680., true, UiThemeMode::Light, cx);
+            probe.books = BooksViewModel::routed_fixture(14);
+            probe.pressed = pressed.clone();
+            probe.selector = Some((cx.new(|_| Some(kind)), UiThemeMode::Light, 680.));
+            probe
+        });
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        draw(visual);
+        let top = bounds(visual, "books-head-2").bottom();
+        visual.simulate_resize(size(px(680.), top + px(108.)));
+        draw(visual);
+        let bottom = bounds(visual, "books-col-2").bottom();
+        assert_eq!(bottom - top, px(100.));
+        assert_eq!(bounds(visual, first).top(), top);
+        let last = bounds(visual, last);
+        assert_eq!(bottom - last.bottom(), px(15.));
+        assert!(visual.debug_bounds(clipped).is_none());
+        visual.simulate_click(last.center(), Modifiers::default());
+        assert_eq!(pressed.take(), Some((2, 640)));
+        visual.simulate_click(
+            point(last.center().x, bottom - px(3.)),
+            Modifiers::default(),
+        );
+        assert_eq!(pressed.take(), None);
+        visual.update(|window, _| window.remove_window());
+    }
 }
 
 /// A tall dock should show depth on both sides all the way from header to scrollbar.

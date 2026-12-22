@@ -553,11 +553,29 @@ fn book(
             .iter()
             .fold(0.0_f64, |peak, r| peak.max(r.bid_value).max(r.ask_value));
         let mid = below_mid(&column.rows);
+        // A resize can precede the next sample. Crop the retained grid from the same
+        // origin as the plot so each hit cell stays on its painted price.
+        let rows = &column.rows;
+        let visible = if grid.band.is_some() || viewport_height <= px(0.) {
+            rows.as_slice()
+        } else {
+            let body =
+                f32::from(viewport_height) - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
+            let count = (body / row_height(cx)).floor() as usize;
+            if detached {
+                &rows[..count.min(rows.len())]
+            } else {
+                let trim = rows.len().saturating_sub(count).div_ceil(2);
+                rows.get(trim..rows.len().saturating_sub(trim))
+                    .unwrap_or_default()
+            }
+        };
         let body = plot(Some(grid))
             .when(detached && grid.band.is_none(), |body| {
-                // Give canvas and hit cells the same whole-row extent. The column clips
-                // any excess at the bottom instead of cutting the first row in half.
-                body.flex_none()
+                // The canvas projects from the full sampled grid. Keep its origin at
+                // the header even when only a prefix of the rows can take clicks.
+                body.justify_start()
+                    .flex_none()
                     .h(px(column.rows.len() as f32 * row_height(cx)))
             })
             .debug_selector(|| format!("books-plot-{core}"))
@@ -578,7 +596,7 @@ fn book(
                         })
                 })
             } else {
-                body.children(column.rows.iter().map(|row| {
+                body.children(visible.iter().map(|row| {
                     let press = press.clone();
                     let line = cell(cx)
                         .debug_selector(|| format!("books-depth-row-{core}-{}", row.price_ticks))
@@ -592,18 +610,6 @@ fn book(
                 }))
             }
         } else {
-            // A retained model can still carry the previous window's row count after a resize.
-            let rows = &column.rows;
-            let visible = if grid.band.is_some() || viewport_height <= px(0.) {
-                rows.as_slice()
-            } else {
-                let body = f32::from(viewport_height)
-                    - design::ui_value(cx, HEADER_H + MOON_SCROLLBAR_TRACK);
-                let count = (body / row_height(cx)).floor() as usize;
-                let trim = rows.len().saturating_sub(count).div_ceil(2);
-                rows.get(trim..rows.len().saturating_sub(trim))
-                    .unwrap_or_default()
-            };
             body.children(
                 visible
                     .iter()
