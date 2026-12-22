@@ -11,10 +11,10 @@ import { payloads } from "../core/store.js";
 // first read failed transiently, "rejected" for a failed read without a retry.
 export let chartMarket = null;
 
-/** A numeric core id is a routing key, never a display name. */
-export function displayCoreName(name) {
+/** Suppress the routing id fallback, but keep a trader's numeric display name. */
+export function displayCoreName(name, core) {
     var text = String(name || "").trim();
-    return /^\d+$/.test(text) ? "" : text;
+    return text === String(core) ? "" : text;
 }
 
 /** Replace what is known of the active tab's market. */
