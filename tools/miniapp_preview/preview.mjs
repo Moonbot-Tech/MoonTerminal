@@ -3445,14 +3445,14 @@ async function shellOutcomes(page) {
         if (!last().includes(t.mini_error_timeout)) throw new Error("Reconnect timeout is not a rejection");
         const toggle = { action: t.mini_strategy_toggle, target: "UNIT_01 · CORE_A", alwaysLabel: true };
         const expected = t.mini_cmd_late.replace("{action}", toggle.action).replace("{target}", toggle.target)
-            .replace("{result}", t.mini_strategy_unknown);
+            .replace("{result}", t.mini_strategy_check);
         commandResult("/api/strategy/toggle", { core: 8, id: "77", on: true }, failure(0), toggle);
         reportRead("cores", { cores: [{ id: 8 }] });
         const strategy = (core, id) => ({ core, folders: [{ strategies: [{ id }] }] });
         reportRead("strategies", { cores: [strategy(8, "76"), strategy(9, "77")] });
         if (last() !== expected) throw new Error("unrelated read cleared a strategy result");
         reportRead("strategies", { cores: [strategy(8, "77")] });
-        if (stack.textContent.includes(t.mini_strategy_unknown)) throw new Error("matching strategy did not settle unknown");
+        if (stack.textContent.includes(t.mini_strategy_check)) throw new Error("matching strategy did not settle unknown");
         commandResult("/api/core/switch", body, success, target);
     }, ASSET_BASE);
     await page.clock.fastForward(11000);
@@ -5503,6 +5503,41 @@ const SCREENS = [
     // Row 2 names its strategy, row 6 carries none and is not marked manual (row 1 is manual).
     { name: "trade-sheet-strategy", run: async (p) => { await openTrade(p, 1); } },
     { name: "trade-sheet-unknown", run: async (p) => { await openTrade(p, 5); } },
+    { name: "strategy-markets", api: () => {
+        const api = coinStrategies();
+        const cores = api["/api/strategies"].cores;
+        cores.forEach((core, i) => { core.core_name = "CORE_A / " + "X".repeat(26) + "_" + i; });
+        cores[0].folders[0].strategies[0].coins = ["XALPHA", "XBETA", "XGAMMA", "XDELTA", "XEPSILON"]
+            .map(coin => ({ coin, market: coin + "USD" }));
+        return api;
+    }, run: async p => {
+        await phoneInsets(p);
+        await nav(p, "strategies");
+        await openFirstGroup(p, "strategies");
+        const buttons = p.locator(".strategy-coins").first().locator("button");
+        const height = await buttons.evaluateAll((nodes, gap) => {
+            let bottom = nodes[0].closest(".strategy-details").querySelector(".strategy-open").getBoundingClientRect().bottom;
+            let top = -Infinity;
+            for (const node of nodes) {
+                const box = node.getBoundingClientRect();
+                if (box.height < 44 || (box.top !== top && box.top < bottom + gap - 0.1))
+                    throw new Error("strategy coin targets overlap or lack their gap: " + (box.top - bottom));
+                top = box.top;
+                bottom = box.bottom;
+            }
+            return nodes[0].offsetHeight;
+        }, sz(p, 6));
+        await checkGroupLayout(p, "strategies");
+        const clipped = await p.locator(".strategy-sticky").evaluateAll(heads => heads.slice(0, 2).some(head =>
+            head.scrollHeight > head.clientHeight + 1 || head.scrollWidth > head.clientWidth + 1));
+        if (clipped) throw new Error("adjacent core names must fit their headings");
+        await screenContrast(p, [".strategy-coins button", ".strategy-sum", ".strategy-list .core-name"]);
+        await buttons.first().evaluate(node => node.scrollIntoView({ block: "end" }));
+        await shellShot(p, "strategy-coins");
+        const sent = p.waitForRequest("**/api/coin/ticks");
+        await buttons.first().click({ position: { x: 12, y: height - 4 } });
+        if ((await sent).postDataJSON().market !== "XALPHAUSD") throw new Error("wrong market at button edge");
+    } },
     { name: "strategies-open", run: async (p) => {
         await nav(p, "strategies"); await openFirstGroup(p, "strategies");
         await checkGroupLayout(p, "strategies");
@@ -5741,6 +5776,27 @@ const SCREENS = [
         if (!msg.includes(t.mini_strategy_start) || !msg.includes(t.mini_cmd_sent) || await p.textContent("#cmd-status"))
             throw new Error("Start acknowledgement duration or label " + msg);
     } },
+    { name: "strategy-lost-away", run: async (p, t) => {
+        await nav(p, "strategies");
+        await openFirstGroup(p, "strategies");
+        let pending;
+        await p.route("**/api/strategy/toggle", route => { pending = route; });
+        await p.locator(".strategy-check").first().click();
+        await nav(p, "settings");
+        await pending.fulfill({ status: 504, json: {} });
+        const line = p.locator("#cmd-status .neg");
+        await line.waitFor();
+        await settle(p);
+        await shellShot(p, "strategy-away");
+        const core = fixture("strategies").cores[0];
+        const expected = t.mini_cmd_late.replace("{action}", t.mini_strategy_toggle)
+            .replace("{target}", core.folders[0].strategies[0].name + " · " + core.core_name)
+            .replace("{result}", t.mini_strategy_check);
+        if (!t.mini_strategy_check || await line.textContent() !== expected)
+            throw new Error("incorrect late receipt " + await line.textContent());
+        await nav(p, "strategies");
+        await line.waitFor({ state: "detached" });
+    } },
     { name: "strategy-stop-lost", clock: true, api: { "/api/core/switch": () => ({ status: 504 }) }, run: async (p, t) => {
         await nav(p, "strategies");
         await openFirstGroup(p, "strategies");
@@ -5752,7 +5808,7 @@ const SCREENS = [
             throw new Error("Missing unresolved stop receipt " + msg);
     } },
     ...[false, true].map(lost => ({
-        name: lost ? "strategy-lost" : "strategy-loading", run: async p => {
+        name: lost ? "strategy-lost" : "strategy-loading", run: async (p, t) => {
             if (lost) {
                 await nav(p, "strategies");
                 await openFirstGroup(p, "strategies");
@@ -5762,6 +5818,8 @@ const SCREENS = [
             if (lost) await p.locator(".strategy-check").first().click();
             else await nav(p, "strategies");
             await p.waitForSelector(".strategy-list .skel");
+            if (lost && !(await p.innerText(".cmd-status.neg")).includes(t.mini_strategy_unknown))
+                throw new Error("missing live strategy refresh receipt");
             const rows = await p.locator(".strategy-list .skel-row").evaluateAll(rows => rows.map(n => [n.offsetHeight, n.childElementCount]));
             if (rows.length !== 8 || rows.some(([h, count]) => h < 44 || count !== 3) || lost && !await p.isVisible(".cmd-status.neg"))
                 throw new Error("Wrong list skeleton or lost receipt " + JSON.stringify(rows));
@@ -6182,6 +6240,33 @@ const SCREENS = [
             await p.isVisible(".settings-category-error .retry") || await p.isVisible("[data-settings-save]") ||
             !await p.isVisible('[data-settings-category="chart"]')) throw new Error("denied notifications exposed stale data or hid local settings");
     } },
+    // The verified write and a newer draft can have different sets of cores.
+    { name: "notify-check-access", run: async (p, t) => {
+        await openNotifications(p);
+        await p.click('[data-settings-card="trades"] [role=switch]');
+        await p.click('[data-settings="scope-only"]');
+        await p.click('[data-settings-core="1"]');
+        let saved, check;
+        await p.route("**/api/notify/save", route => {
+            saved = route.request().postDataJSON().settings;
+            return route.fulfill({ status: 504, json: {} });
+        });
+        await p.click("[data-settings-save]");
+        await p.route("**/api/notify", route => { check = route; });
+        await p.click(".settings-status button");
+        await p.click('[data-settings-core="2"]');
+        const search = p.locator("[data-settings-search]");
+        await search.fill("a");
+        const data = fixture("notify");
+        await check.fulfill({ json: { ...data, revision: 1, settings: saved, cores: data.cores.filter(c => c.id !== 2) } });
+        await p.waitForSelector(".settings-status.saved");
+        const count = t.mini_settings_selected.replace("{n}", 1).replace("{m}", 2);
+        const actual = await p.innerText(".settings-core-picker");
+        if (await search.inputValue() !== "a" || !await search.evaluate(node => node === document.activeElement)
+            || await p.locator('[data-settings-core="2"]').count() || !actual.includes(count) || !actual.includes("Beta")
+            || !await p.isDisabled("[data-settings-save]") || !await p.isVisible('[data-settings-core="1"][aria-pressed=true]'))
+            throw new Error("stale or unlabelled selection after verification " + actual);
+    } },
     { name: "notify-gone", api: () => {
         const saved = notifyTradesOn();
         return {
@@ -6230,7 +6315,7 @@ const SCREENS = [
         }, ASSET_BASE);
         await checkManualClock(p);
     } },
-    { name: "notify-empty-selection", api: { "/api/notify": () => ({ body: notifyTradesOn() }) }, run: async p => {
+    { name: "notify-empty-selection", api: { "/api/notify": () => ({ body: notifyTradesOn() }) }, run: async (p, t) => {
         await openNotifications(p);
         await p.click('[data-settings-core="1"]');
         await p.click('[data-settings-core="2"]');
@@ -6238,6 +6323,11 @@ const SCREENS = [
         if (await p.getAttribute('[data-settings="scope-all"]', "aria-pressed") !== "false" ||
             !await p.isVisible(".settings-core-error") || !await p.isDisabled("[data-settings-save]") ||
             await p.isDisabled('[data-settings-core="1"]')) throw new Error("empty selection must remain explicit and repairable");
+        const hint = p.locator("[data-settings-hint]");
+        if (await hint.textContent() !== t.mini_settings_after.replace("{trades}", t.mini_settings_summary_off))
+            throw new Error("missing off preview beside an empty selection");
+        await hint.scrollIntoViewIfNeeded();
+        await screenContrast(p, ["[data-settings-hint]", ".settings-core-error"]);
     } },
     { name: "settings-default", run: async (p) => {
         await openNotifications(p);

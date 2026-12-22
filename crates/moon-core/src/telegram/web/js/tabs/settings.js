@@ -342,14 +342,15 @@ function fromNotify(data) {
     };
 }
 
-/** A save intersects the selection with visible cores even for a muted rule. */
-function reconcileCores(cores) {
+/** Compare against the draft's original list, even after accepting a different baseline. */
+function reconcileCores(cores, previous = settingsCores) {
     var ids = new Set(cores.map(core => core.id));
-    var gone = settingsCores.filter(core => settingsForm.scopeIds.includes(core.id) && !ids.has(core.id));
+    var selected = settingsForm.scopeIds;
+    var gone = previous.filter(core => selected.includes(core.id) && !ids.has(core.id));
     settingsCores = cores;
-    settingsForm.scopeIds = settingsForm.scopeIds.filter(id => ids.has(id));
+    settingsForm.scopeIds = selected.filter(id => ids.has(id));
     unavailable = gone.length ? trf("mini_settings_gone", { names: gone.map(c => c.name).join(", ") })
-        : tr("mini_settings_missing");
+        : selected.length && !settingsForm.scopeIds.length ? tr("mini_settings_missing") : "";
     return gone.map(c => c.name).join(", ");
 }
 
@@ -359,8 +360,7 @@ function settingsAdopt(data) {
     unconfirmed = null;
     reverted = {};
     settingsForm = fromNotify(data);
-    settingsCores = [];
-    reconcileCores(data.cores);
+    reconcileCores(data.cores, []);
     settingsRevision = settingsRevisionOf(data);
     savedForm = { ...settingsForm };
 }
@@ -708,10 +708,33 @@ function settingsCoreRows(list, disabled) {
             list.appendChild(settingsCoreRow(core, disabled));
         } else if (settingsForm.scopeIds.includes(core.id)) hidden++;
     });
-    list.parentElement.querySelector(".settings-count").textContent = trf("mini_settings_selected", { n: settingsForm.scopeIds.length, m: settingsCores.length }) +
+    var count = list.parentElement.querySelector(".settings-count");
+    count.textContent = trf("mini_settings_selected", { n: settingsForm.scopeIds.length, m: settingsCores.length }) +
         (hidden ? " · " + trf("mini_settings_hidden", { n: hidden }) : "");
+    list.parentElement.querySelector(".settings-core-error")?.remove();
+    if (unavailable || !settingsForm.scopeIds.length) {
+        count.after(el("div", "settings-core-error", unavailable || tr("mini_settings_err_cores")));
+    }
     if (!list.firstChild && settingsCores.length) list.appendChild(el("p", "settings-caption", tr("mini_settings_no_cores")));
     list.scrollTop = settingsCoreScroll;
+}
+
+/** Keep typing and the current scroll position through a change in access during Check. */
+function refreshCorePicker() {
+    var picker = sections.settings.querySelector(".settings-core-picker");
+    if (!picker) return;
+    var list = picker.querySelector(".settings-core-list");
+    if (!list || !settingsCores.length) {
+        picker.replaceWith(settingsCorePicker(false));
+        return;
+    }
+    settingsCoreScroll = list.scrollTop;
+    var focused = document.activeElement.dataset.settingsCore;
+    settingsCoreRows(list, false);
+    if (focused) {
+        var row = list.querySelector('[data-settings-core="' + focused + '"]');
+        (row || picker.querySelector("[data-settings-search]")).focus({ preventScroll: true });
+    }
 }
 
 /** Return search, the retained selection count, and a dense scrollable multi-select list. */
@@ -735,11 +758,8 @@ function settingsCorePicker(disabled) {
         settingsCoreScroll = 0;
         settingsCoreRows(list, disabled);
     }));
-    var count = picker.appendChild(el("div", "settings-count"));
+    picker.appendChild(el("div", "settings-count"));
     picker.appendChild(list);
-    if (!settingsForm.scopeIds.length) {
-        count.after(el("div", "settings-core-error", unavailable || tr("mini_settings_err_cores")));
-    }
     settingsCoreRows(list, disabled);
     return picker;
 }
@@ -757,8 +777,8 @@ function settingsToggleCore(id) {
 function settingsFilterSummary(form) {
     var preview = settingsIsDirty() || unconfirmed ? "mini_settings_after" : "mini_settings_preview";
     if (!settingsCores.length) return tr("mini_settings_none");
-    if (form.scopeKind === "only" && !form.scopeIds.length) return "";
     if (!form.tradesOn) return trf(preview, { trades: tr("mini_settings_summary_off") });
+    if (form.scopeKind === "only" && !form.scopeIds.length) return "";
     if (![form.volumeText, form.profitText, form.lossText].every(settingsAmountOk)) return tr("mini_settings_err_invalid");
     var volume = settingsAmountCanon(form.volumeText);
     var profit = settingsAmountCanon(form.profitText);
@@ -948,18 +968,20 @@ async function verifySave() {
         settingsError = tr("mini_settings_check_failed");
     } else if (settingsSnap(fromNotify(res.data)) === sent) {
         var draft = settingsForm;
+        var previous = settingsCores;
         var notices = reverted;
         accepted(res, tr("mini_settings_verified"));
         settingsForm = draft;
         reverted = notices;
         settingsForm.currencyRules = savedForm.currencyRules;
-        reconcileCores(res.data.cores);
+        reconcileCores(res.data.cores, previous);
     } else {
         settingsPhase = "warning";
         settingsError = tr(settingsRevisionOf(res.data) === settingsRevision ? "mini_settings_not_saved" : "mini_settings_other");
         unconfirmed = null;
     }
     if (sections.settings.querySelector(".settings-content")?.contains(document.activeElement)) {
+        if (settingsPhase === "saved") refreshCorePicker();
         settingsSyncChrome();
         settingsShown();
     } else settingsRender();
