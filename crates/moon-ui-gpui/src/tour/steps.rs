@@ -94,7 +94,7 @@ pub(crate) const STEPS: [TourStep; 10] = [
     },
 ];
 
-/// Every step of the Screener's tour: its tabs, then the coin tab's bottom bar left to right, then
+/// Every step of the Screener's tour: its tabs, then the coin tab's control bar left to right, then
 /// the window's settings with the button that starts the tour.
 const SCREENER_STEPS: [TourStep; 5] = [
     TourStep {

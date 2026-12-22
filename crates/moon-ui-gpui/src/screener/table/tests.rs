@@ -556,10 +556,10 @@ fn index_sort_matches_direct_rows_for_every_column_and_direction() {
     }
 }
 
-/// The names of the footer's Market box — placeholder and tooltip — and of its least volume must
+/// The names of the control bar's Market box — placeholder and tooltip — and of its least volume must
 /// resolve from the same schema as the Market and Vol. headers.
 ///
-/// Mutation: restore independent `Coin` or `DVol` footer literals. The footer would again disagree
+/// Mutation: restore independent `Coin` or `DVol` literals in the bar. It would again disagree
 /// with the headers and the source assertion below would redden.
 #[test]
 fn screener_filter_labels_reuse_matching_column_titles() {

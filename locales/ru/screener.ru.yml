@@ -8,9 +8,9 @@ screener.core_group_many: "%{n} ядер"
 screener.core_group_more_one: "ещё %{n}"
 screener.core_group_more_few: "ещё %{n}"
 screener.core_group_more_many: "ещё %{n}"
-screener.footer_cores_one: "%{n} ядро"
-screener.footer_cores_few: "%{n} ядра"
-screener.footer_cores_many: "%{n} ядер"
+screener.count_cores_one: "%{n} ядро"
+screener.count_cores_few: "%{n} ядра"
+screener.count_cores_many: "%{n} ядер"
 screener.empty_query_and_vol: "Нет монет по запросу «%{query}» (Vol. от %{vol})"
 screener.empty_vol_filter: "Нет монет с Vol. от %{vol} — очистите фильтр"
 screener.empty_query_and_vol_differs: "Нет монет по запросу «%{query}» (минимум Vol. у каждой биржи свой)"
@@ -24,12 +24,12 @@ screener.window_title: "MoonTerminal — Скринер"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Нет рыночных данных — подключите ядро"
 screener.empty_no_data: "Рыночные данные ещё не получены"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Под выбранные фильтры нет строк"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Отмеченные ядра сейчас не подключены или скрыты. Отметьте внизу другие или «%{all}»"
+screener.empty_cores_away: "Отмеченные ядра сейчас не подключены или скрыты. Отметьте вверху другие или «%{all}»"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -113,7 +113,7 @@ screener.level.ruler_armed: "Протяните левой кнопкой по �
 screener.level.arrival_flash: "%{tab}: мигать рамкой у новой монеты"
 screener.level.arrival_flash_tip: "Когда подбор ставит в сетку другую монету, её график недолго мигает, как только что открытый"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Превью"
 screener.preview.switch_tip: "График монеты, выбранной в таблице"
 screener.preview.narrow: "Рядом с таблицей нет места для графика: сделайте окно шире"

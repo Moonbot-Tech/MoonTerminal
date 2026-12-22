@@ -138,7 +138,7 @@ pub struct DockSplitSlot {
     pub sibling_size: f32,
 }
 
-/// The Screener's bottom bar as its "Remember selection" switch keeps it.
+/// The coin tab's control bar in the Screener, as its "Remember selection" switch keeps it.
 ///
 /// The words are OPAQUE stable keys owned by the Screener in `moon-ui-gpui`, which drops the ones
 /// it does not have. A field of the wrong type costs only itself, and one an earlier build stored

@@ -143,7 +143,7 @@ fn apply(handle: &MoonVirtualListScrollHandle, target: ScrollTarget) {
 
 /// Scroll the table for one key press that bubbled up from it, selecting nothing.
 ///
-/// Called from a key listener that covers the table and what stands beside it, never the bottom bar, so
+/// Called from a key listener that covers the table and what stands beside it, never the control bar, so
 /// a key typed into a filter box is not heard. A handled key stops there, as the table's own handler
 /// stopped it in uncontrolled mode.
 ///

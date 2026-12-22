@@ -8,9 +8,9 @@ screener.core_group_many: "%{n} çekirdek"
 screener.core_group_more_one: "%{n} tane daha"
 screener.core_group_more_few: "%{n} tane daha"
 screener.core_group_more_many: "%{n} tane daha"
-screener.footer_cores_one: "%{n} çekirdek"
-screener.footer_cores_few: "%{n} çekirdek"
-screener.footer_cores_many: "%{n} çekirdek"
+screener.count_cores_one: "%{n} çekirdek"
+screener.count_cores_few: "%{n} çekirdek"
+screener.count_cores_many: "%{n} çekirdek"
 screener.empty_query_and_vol: "“%{query}” sorgusuyla eşleşen coin yok (Vol. alt sınırı %{vol})"
 screener.empty_vol_filter: "Vol. değeri %{vol} ve üzeri olan coin yok — filtreyi temizle"
 screener.empty_query_and_vol_differs: "“%{query}” sorgusuyla eşleşen coin yok (her borsanın en düşük Vol. değeri ayrı)"
@@ -24,12 +24,12 @@ screener.window_title: "MoonTerminal — Tarayıcı"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Piyasa verisi yok — bir çekirdek bağlayın"
 screener.empty_no_data: "Henüz piyasa verisi gelmedi"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Geçerli filtrelere uyan satır yok"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "İşaretli çekirdekler şu anda bağlı değil veya gizli. Aşağıda başkalarını veya “%{all}” seçeneğini işaretleyin"
+screener.empty_cores_away: "İşaretli çekirdekler şu anda bağlı değil veya gizli. Yukarıda başkalarını veya “%{all}” seçeneğini işaretleyin"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -113,7 +113,7 @@ screener.level.ruler_armed: "Herhangi bir coinin grafiğinde sol tuşla sürükl
 screener.level.arrival_flash: "%{tab}: yeni coinin çerçevesi yanıp sönsün"
 screener.level.arrival_flash_tip: "Arama ızgaraya başka bir coin koyduğunda grafiği, yeni açılmış bir grafik gibi kısa süre yanıp söner"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Önizleme"
 screener.preview.switch_tip: "Tabloda seçilen coinin grafiği"
 screener.preview.narrow: "Tablonun yanında grafiğe yer yok: pencereyi genişletin"

@@ -9,7 +9,7 @@ use moon_core::session::CoreId;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// A coherent source publication, including dense identities for cheap footer counts.
+/// A coherent source publication, including dense identities for cheap counts in the control bar.
 #[derive(Default)]
 pub(super) struct Prepared {
     pub entries: Vec<Entry>,
@@ -126,7 +126,7 @@ impl SelectedRow {
     }
 }
 
-/// The selected display rows and market and core counts for the footer.
+/// The selected display rows and market and core counts for the control bar.
 pub(super) struct Selection {
     pub rows: Vec<SelectedRow>,
     pub total: usize,

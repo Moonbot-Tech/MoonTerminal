@@ -291,7 +291,7 @@ fn the_listed_list_keeps_only_the_ticked_answers() {
     };
     let one_sided = ticked(&[Listing::SpotOnly, Listing::FuturesOnly]);
     assert_eq!(one_sided.0, ["Xalpha1Usdt", "Xalpha3Usdt"]);
-    // The footer's total stays the universe; only "shown" follows the list.
+    // The bar's total stays the universe; only "shown" follows the list.
     assert_eq!((one_sided.1, one_sided.2), (4, 2));
     assert_eq!(ticked(&[Listing::Unknown]).0, ["Xalpha2Usdt"]);
     assert_eq!(ticked(&[Listing::Both]).0, ["Xalpha0Usdt"]);
@@ -299,7 +299,7 @@ fn the_listed_list_keeps_only_the_ticked_answers() {
     assert_eq!(ticked(&[]).0.len(), 4);
 }
 
-/// The UI pass excludes background market preparation and includes footer counts and sorting.
+/// The UI pass excludes background market preparation and includes the bar's counts and sorting.
 #[test]
 #[ignore = "scale probe: run by hand with --ignored --nocapture"]
 fn scale_probe_prepared_selection() {

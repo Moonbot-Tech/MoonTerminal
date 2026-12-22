@@ -1612,7 +1612,7 @@ fn screener_remember_selection_round_trips_and_defaults_off() {
     assert_eq!(malformed.screener_remember_selection, None);
 }
 
-/// The stored bottom bar must survive a restart with every field, an emptied Vol. box told from an
+/// The stored control bar must survive a restart with every field, an emptied Vol. box told from an
 /// absent one, and must not appear in the file of a trader who never asked for it.
 #[test]
 fn screener_selection_round_trips_and_tells_an_empty_vol_from_an_absent_one() {

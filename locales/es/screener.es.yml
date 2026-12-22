@@ -8,9 +8,9 @@ screener.core_group_many: "%{n} núcleos"
 screener.core_group_more_one: "%{n} más"
 screener.core_group_more_few: "%{n} más"
 screener.core_group_more_many: "%{n} más"
-screener.footer_cores_one: "%{n} núcleo"
-screener.footer_cores_few: "%{n} núcleos"
-screener.footer_cores_many: "%{n} núcleos"
+screener.count_cores_one: "%{n} núcleo"
+screener.count_cores_few: "%{n} núcleos"
+screener.count_cores_many: "%{n} núcleos"
 screener.empty_query_and_vol: "No hay monedas que coincidan con «%{query}» (Vol. desde %{vol})"
 screener.empty_vol_filter: "No hay monedas con Vol. desde %{vol} — borra el filtro"
 screener.empty_query_and_vol_differs: "No hay monedas que coincidan con «%{query}» (cada exchange tiene su Vol. mínimo)"
@@ -24,12 +24,12 @@ screener.window_title: "MoonTerminal — Screener"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "Sin datos de mercado — conecta un núcleo"
 screener.empty_no_data: "Aún no se han recibido datos de mercado"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "Ninguna fila coincide con los filtros actuales"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "Los núcleos marcados no están conectados o están ocultos. Marca otros abajo o «%{all}»"
+screener.empty_cores_away: "Los núcleos marcados no están conectados o están ocultos. Marca otros arriba o «%{all}»"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -113,7 +113,7 @@ screener.level.ruler_armed: "Arrastra con el botón izquierdo sobre el gráfico 
 screener.level.arrival_flash: "%{tab}: marco parpadeante en la moneda nueva"
 screener.level.arrival_flash_tip: "Cuando la búsqueda pone otra moneda en la cuadrícula, su gráfico parpadea un momento, como uno recién abierto"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Vista"
 screener.preview.switch_tip: "El gráfico de la moneda elegida en la tabla"
 screener.preview.narrow: "No hay sitio para el gráfico junto a la tabla: ensancha la ventana"

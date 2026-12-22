@@ -8,9 +8,9 @@ screener.core_group_many: "%{n} cores"
 screener.core_group_more_one: "+%{n} more"
 screener.core_group_more_few: "+%{n} more"
 screener.core_group_more_many: "+%{n} more"
-screener.footer_cores_one: "%{n} core"
-screener.footer_cores_few: "%{n} cores"
-screener.footer_cores_many: "%{n} cores"
+screener.count_cores_one: "%{n} core"
+screener.count_cores_few: "%{n} cores"
+screener.count_cores_many: "%{n} cores"
 screener.empty_query_and_vol: "No coins match “%{query}” (Vol. from %{vol})"
 screener.empty_vol_filter: "No coins with Vol. from %{vol} — clear the filter"
 screener.empty_query_and_vol_differs: "No coins match “%{query}” (each exchange has its own minimum Vol.)"
@@ -24,12 +24,12 @@ screener.window_title: "MoonTerminal — Screener"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "No market data — connect a core"
 screener.empty_no_data: "No market data received yet"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "No rows match the current filters"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "The ticked cores are not connected or are hidden now. Tick others below, or “%{all}”"
+screener.empty_cores_away: "The ticked cores are not connected or are hidden now. Tick others above, or “%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -113,7 +113,7 @@ screener.level.ruler_armed: "Drag with the left button over any coin's chart: wh
 screener.level.arrival_flash: "%{tab}: blink the frame of a new coin"
 screener.level.arrival_flash_tip: "When the search puts another coin into the grid, its chart blinks for a moment, like a chart that has just opened"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "Preview"
 screener.preview.switch_tip: "The chart of the coin chosen in the table"
 screener.preview.narrow: "There is no room for the chart beside the table: make the window wider"

@@ -23,6 +23,7 @@ use crate::chartdx::auto_figures_sync::caption::event_key;
 use crate::design;
 use crate::panels::common::text_tooltip;
 use crate::panels::tf_source_label;
+use crate::screener::view::control_row;
 use crate::screener::volumes::{Spread, floor_text};
 
 /// Design-unit gap between the cells, and around the grid.
@@ -184,14 +185,8 @@ impl LevelView {
             ),
             cx,
         );
-        h_flex()
-            .flex_none()
-            .w_full()
+        control_row(cx)
             .flex_wrap()
-            .items_center()
-            .gap(design::ui_px(cx, 8.0))
-            .px(design::ui_px(cx, 8.0))
-            .py(design::ui_px(cx, 5.0))
             .text_color(design::moon(p.text))
             .child(self.choice(
                 "screener-level-exchange",

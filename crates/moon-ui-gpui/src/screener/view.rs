@@ -12,7 +12,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
     MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDataTable, MoonDataTableState,
-    MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette,
+    MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, MoonTheme,
     MoonVirtualListScrollHandle, h_flex, v_flex,
 };
 use rust_i18n::t;
@@ -100,14 +100,19 @@ const LISTED_CHOICES: [Listing; 4] = [
 ];
 
 /// Smallest window height accepted by the Screener's native host. The smallest width is worked out
-/// from the bottom bar instead ([`min_window_size`]).
+/// from the control bar instead ([`min_window_size`]).
 const MIN_WINDOW_HEIGHT: Pixels = px(480.0);
 
-/// Design-unit horizontal inset of the bottom bar, on each side.
+/// Design-unit horizontal inset of a tab's control row, on each side.
 const BAR_PAD_X: f32 = 8.0;
-/// Design-unit gap between two neighbouring controls of the bottom bar.
+/// Design-unit inset of that row over and under its controls.
+const BAR_PAD_Y: f32 = 5.0;
+/// Design-unit gap between two neighbouring controls of the row.
 const BAR_GAP: f32 = 8.0;
-/// Width of the Market box of the bottom bar, in pixels.
+/// Design-unit height a menu of the row leaves to what is over it, and to its distance from the window's
+/// edge: a longer one would lie over the row, up to the window's own buttons.
+const AROUND_MENU_H: f32 = 116.0;
+/// Width of the Market box of the control bar, in pixels.
 const FILTER_BOX_W: f32 = 90.0;
 
 /// Owned counts reused across publications until the corresponding core receives new orders.
@@ -192,9 +197,9 @@ pub struct ScreenerView {
     /// Which filters had candidates in the last selection, before applying the volume limit.
     filter_matches: FilterMatches,
     order_counts: OrderCountMemo,
-    /// Distinct markets before the coin and volume filters, the footer's "total".
+    /// Distinct markets before the coin and volume filters, the bar's "total".
     total: usize,
-    /// Distinct markets among [`Self::rows`], the footer's "shown" — counted the same way.
+    /// Distinct markets among [`Self::rows`], the bar's "shown" — counted the same way.
     shown: usize,
     /// Distinct cores represented by the rows after filtering.
     cores_shown: usize,
@@ -215,7 +220,7 @@ pub struct ScreenerView {
     sessions_total: usize,
     /// Whether the current publication holds rows of at least one core the preset SHOWS.
     ///
-    /// What tells "the bottom bar's controls left no row" from "nothing has arrived for what is
+    /// What tells "the control bar's controls left no row" from "nothing has arrived for what is
     /// on screen": rows of a core the preset hides are in the publication too, and counting them
     /// would blame the filters for a visible core that simply has no data yet.
     has_displayed_rows: bool,
@@ -243,7 +248,7 @@ pub struct ScreenerView {
     ///
     /// What the trader ticked, not what is there: a core that is away keeps its tick, and the rows
     /// are filtered by the ticked cores that are present ([`Self::filter_cached`]). This and the
-    /// other bottom-bar controls below come back in the next window while "Remember selection" is
+    /// other controls of the bar below come back in the next window while "Remember selection" is
     /// on (`remember`).
     sel_cores: HashSet<CoreId>,
     /// The market kinds ticked in the Type list. Empty means every kind; `None`
@@ -293,7 +298,7 @@ impl ScreenerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The bottom bar as it was left, when "Remember selection" asks for it; the clean one otherwise.
+        // The control bar as it was left, when "Remember selection" asks for it; the clean one otherwise.
         let bar = remember::opening(&backend.read(cx).layout);
         let coin_input = cx.new(|cx| {
             let state = MoonInputState::new(window, cx).placeholder(column_title("market"));
@@ -990,7 +995,7 @@ impl ScreenerView {
             // the genuine reasons, only "no session at all" asks for an action — a core hidden by
             // the preset, or connected with no book yet, must not tell the user to go connect
             // something that is already connected. And when rows WERE published and the controls
-            // of the bottom bar left none of them — the Type and Listed lists, a text or volume
+            // of the control bar left none of them — the Type and Listed lists, a text or volume
             // filter — the table says exactly that instead of claiming no data arrived. Unless
             // the Listed list is what emptied it and its answers are still on their way: then
             // "no rows match" would be false in a minute, and the table says how long instead.
@@ -1102,7 +1107,7 @@ impl ScreenerView {
     /// Build the Filters menu: the Type list and the Listed list, as two sections of one dropdown
     /// that stays open between clicks.
     ///
-    /// One button instead of two keeps the bottom bar narrow enough for a window beside a chart
+    /// One button instead of two keeps the control bar narrow enough for a window beside a chart
     /// (#1423). The button counts the filters that are narrowing the table, and its tooltip names
     /// every filter's value, so a filter left on is never hidden behind the closed menu.
     ///
@@ -1176,8 +1181,9 @@ impl ScreenerView {
     }
 
     /// Add the Screener's own row model to the shared column chooser.
-    fn columns_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn columns_menu(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let view = cx.entity();
+        let room = window.viewport_size().height - design::ui_px(cx, AROUND_MENU_H);
         // The row model sits with the view controls rather than the column list. The click reads
         // the current state, as the column toggles below do: the menu stays open between clicks.
         let rows_view = view.clone();
@@ -1201,52 +1207,38 @@ impl ScreenerView {
                     super::ColumnChoice::Toggle(key) => this.toggle_col(key, cx),
                 });
             },
+            Some(room),
             cx,
         )
     }
 
-    /// Build the bottom bar: the core selector, the Filters menu, the Market box and the least
+    /// Build the control bar over the table: the core selector, the Filters menu, the Market box and the least
     /// volumes on the left, the filtered/total count, the Preview and News switches and the column menu on the right.
     /// Exact ticker mode shows `=` after the Market box.
-    fn bottom_bar(&self, window: &Window, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
+    fn control_bar(&self, window: &Window, p: MoonPalette, cx: &Context<Self>) -> impl IntoElement {
         let toured = |stop, el: AnyElement| tour::mark(TourTarget::Screener(stop), el, window, cx);
         // Frozen render idiom (`workspace::scope_marker`): head is the formatted count, the
         // marker's facts trail it. When the window narrows, the tail yields first, then the head
         // — and the head before any control: it is the one child that only informs, so it
         // ellipsizes and keeps its whole text in a tooltip while every control stays whole.
-        let count_head = footer_counter(
+        let count_head = market_counter(
             self.shown,
             self.total,
             self.grouped_scope.then_some(self.cores_shown),
         );
-        let footer = scope_marker::scope_footer(count_head, self.scope_marker.as_ref());
-        let footer_tip = scope_marker::scope_footer_tooltip(&footer, self.scope_marker.as_ref());
-        let count_text = footer.head.clone();
+        let count = scope_marker::scope_footer(count_head, self.scope_marker.as_ref());
+        let count_tip = scope_marker::scope_footer_tooltip(&count, self.scope_marker.as_ref());
+        let count_text = count.head.clone();
         // The shared helper draws nothing when nothing is hidden, which is what keeps this row's
         // child count, gaps and shrink behaviour identical to its pre-feature form.
-        let footer_tail = scope_marker::scope_footer_tail(
-            "screener-footer-tail",
-            footer.tail,
-            footer_tip,
+        let count_tail = scope_marker::scope_footer_tail(
+            "screener-count-tail",
+            count.tail,
+            count_tip,
             design::t_body(cx),
             p.text_muted,
         );
-        // Facet skin: the bar paints no fill, so the window backdrop runs under it, and its top
-        // edge is a rule that fades toward the window edges.
-        let facet = design::is_facet(cx);
-        h_flex()
-            .flex_none()
-            .w_full()
-            .h(design::fit_h_px(cx, 30.0, 14.0, 9.0))
-            .px(design::ui_px(cx, BAR_PAD_X))
-            .gap(design::ui_px(cx, BAR_GAP))
-            .items_center()
-            .when(!facet, |this| this.bg(moon(p.shell_high)))
-            .border_t(px(1.0))
-            .border_color(moon_alpha(p.border, 1.0))
-            .when(facet, |this| {
-                design::facet_top_rule(this, design::facet_ink(p, design::FACET_CHROME_RULE))
-            })
+        control_row(cx)
             .child(div().flex_none().child(toured(
                 ScreenerStop::Cores,
                 self.source_combo(cx).into_any_element(),
@@ -1291,7 +1283,7 @@ impl ScreenerView {
             // painting at full width, straight over the tail.
             .child(
                 div()
-                    .id("screener-footer-count")
+                    .id("screener-count")
                     .min_w_0()
                     .truncate()
                     .text_size(design::t_body(cx))
@@ -1300,16 +1292,16 @@ impl ScreenerView {
                         cx.new(|_| moon_ui::MoonTooltipView::new(count_text.clone()))
                             .into()
                     })
-                    .child(footer.head),
+                    .child(count.head),
             )
-            .children(footer_tail)
+            .children(count_tail)
             .child(div().flex_none().child(toured(
                 ScreenerStop::Preview,
                 self.switches(window, cx).into_any_element(),
             )))
             .child(div().flex_none().child(toured(
                 ScreenerStop::Columns,
-                self.columns_menu(cx).into_any_element(),
+                self.columns_menu(window, cx).into_any_element(),
             )))
     }
 
@@ -1400,7 +1392,8 @@ impl Focusable for ScreenerView {
 }
 
 impl Render for ScreenerView {
-    /// Draw the table with what stands beside it, and its bottom bar; the window around them draws the ground.
+    /// Draw the control bar, and under it the table with what stands beside it; the window around them
+    /// draws the ground.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         v_flex()
@@ -1410,8 +1403,17 @@ impl Render for ScreenerView {
             .text_size(design::t_body(cx))
             .line_height(design::line_px(cx, 14.0))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .child(self.control_bar(window, p, cx))
+            .child(design::panel_rule(
+                cx,
+                p,
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(1.0))
+                    .bg(moon_alpha(p.border, 1.0)),
+            ))
             .child(self.content(window, p, cx))
-            .child(self.bottom_bar(window, p, cx))
     }
 }
 
@@ -1464,11 +1466,27 @@ pub(super) fn is_chosen(
     })
 }
 
+/// The row a tab keeps its controls in, under the tab strip. Both tabs draw theirs from this one, so the
+/// controls stay in place when the trader goes from one to the other: a row is as high as the timeframes
+/// of the Levels tab, the tallest control either has (the height of `MoonSegmentedControl`).
+pub(in crate::screener) fn control_row(cx: &App) -> Div {
+    let tokens = MoonTheme::active_tokens(cx);
+    let tallest = tokens.fit_band(tokens.tier_band_base(26.0, |m| m.line_height), 14.0);
+    h_flex()
+        .flex_none()
+        .w_full()
+        .items_center()
+        .gap(design::ui_px(cx, BAR_GAP))
+        .px(design::ui_px(cx, BAR_PAD_X))
+        .py(design::ui_px(cx, BAR_PAD_Y))
+        .min_h(px(tallest) + design::ui_px(cx, 2.0 * BAR_PAD_Y))
+}
+
 /// Format the market count, adding the number of represented cores in a multi-core scope.
-fn footer_counter(shown: usize, total: usize, cores: Option<usize>) -> String {
+fn market_counter(shown: usize, total: usize, cores: Option<usize>) -> String {
     let count = format!("{shown} / {total} {}", t!("screener.coins"));
     if let Some(n) = cores {
-        let key = plural_key("screener.footer_cores", n as u64);
+        let key = plural_key("screener.count_cores", n as u64);
         let cores = t!(key.as_str(), n = n);
         format!("{count} · {cores}")
     } else {
@@ -1628,10 +1646,10 @@ pub(super) fn filters_dropdown(caption: &str, cx: &App) -> MoonDropdown {
         .fit_menu_width(FILTERS_MENU_W.0, FILTERS_MENU_W.1)
 }
 
-/// What a switch of the bottom bar turns on or off.
+/// What a switch of the control bar turns on or off.
 type SetSwitch = fn(&mut ScreenerView, bool, &mut Context<ScreenerView>);
 
-/// The captions of the bottom bar's switches, in the order they stand.
+/// The captions of the control bar's switches, in the order they stand.
 fn switch_captions() -> [String; 2] {
     [
         t!("screener.preview.switch").to_string(),
@@ -1639,7 +1657,7 @@ fn switch_captions() -> [String; 2] {
     ]
 }
 
-/// A switch of the bottom bar with nothing wired to it yet, its tick alone without a `caption`.
+/// A switch of the control bar with nothing wired to it yet, its tick alone without a `caption`.
 fn bar_switch(id: &'static str, caption: Option<String>) -> MoonCheckbox {
     caption
         .into_iter()
@@ -1800,7 +1818,7 @@ fn entries_for(
 /// real name is Cyrillic (`ОФЗ 26254` on a T-Invest core) is only reachable by the text as typed.
 /// Folding alone made every Cyrillic name unfindable (#1303).
 ///
-/// It also carries the other per-ROW test of the bottom bar, the Listed list, so the selection pass
+/// It also carries the other per-ROW test of the control bar, the Listed list, so the selection pass
 /// takes the row-level controls as one value. The Type list is not here: it is decided per core,
 /// with the source selector.
 pub(super) struct CoinQuery {

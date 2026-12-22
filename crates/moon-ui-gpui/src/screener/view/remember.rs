@@ -1,6 +1,6 @@
-//! "Remember selection": the bottom bar kept in `layout.toml` for the next Screener window.
+//! "Remember selection": the control bar kept in `layout.toml` for the next Screener window.
 //!
-//! While the switch (`layout.screener_remember_selection`) is on, every change of a bottom-bar
+//! While the switch (`layout.screener_remember_selection`) is on, every change of a
 //! control writes the bar into `layout.screener_selection` ([`ScreenerView::remember`]), through the
 //! layout's usual dirty flag: a crash loses at most the half second before that flush, and typing in
 //! a box rewrites the file no more often than it. A window reads the bar once, as it is built
@@ -76,9 +76,9 @@ fn keys_of<T: Copy + Eq + std::hash::Hash>(
         .collect()
 }
 
-/// The controls of the bottom bar, as a window opens with them.
+/// The controls of the bar, as a window opens with them.
 #[derive(Debug, PartialEq)]
-pub(super) struct BottomBar {
+pub(super) struct ControlBar {
     /// The selector's ticked cores; empty is every core.
     pub(super) sel_cores: HashSet<CoreId>,
     /// The Type list's ticked kinds; empty is every kind.
@@ -92,7 +92,7 @@ pub(super) struct BottomBar {
     pub(super) dvol: String,
 }
 
-impl BottomBar {
+impl ControlBar {
     /// The bar a stored selection describes. An empty selection is the clean bar.
     fn read(stored: ScreenerSelection) -> Self {
         Self {
@@ -123,8 +123,8 @@ impl BottomBar {
 
 /// The bar a new window opens with: the stored one while the switch is on, the clean one while it is
 /// off.
-pub(super) fn opening(layout: &WindowLayout) -> BottomBar {
-    BottomBar::read(match &layout.screener_selection {
+pub(super) fn opening(layout: &WindowLayout) -> ControlBar {
+    ControlBar::read(match &layout.screener_selection {
         Some(stored) if remembers(layout) => stored.clone(),
         _ => ScreenerSelection::default(),
     })
@@ -134,7 +134,7 @@ pub(super) fn opening(layout: &WindowLayout) -> BottomBar {
 ///
 /// Returns:
 ///     Whether the layout changed and has to be saved.
-fn store(layout: &mut WindowLayout, bar: BottomBar) -> bool {
+fn store(layout: &mut WindowLayout, bar: ControlBar) -> bool {
     if !remembers(layout) {
         return false;
     }
@@ -147,9 +147,9 @@ fn store(layout: &mut WindowLayout, bar: BottomBar) -> bool {
 }
 
 impl ScreenerView {
-    /// The bottom bar as it stands.
-    fn bottom_bar_state(&self, cx: &App) -> BottomBar {
-        BottomBar {
+    /// The control bar as it stands.
+    fn control_bar_state(&self, cx: &App) -> ControlBar {
+        ControlBar {
             sel_cores: self.sel_cores.clone(),
             type_sel: self.type_sel.clone(),
             listed_sel: self.listed_sel.clone(),
@@ -158,13 +158,13 @@ impl ScreenerView {
         }
     }
 
-    /// Keep the bottom bar for the next window, if the switch asks for it. Called by every control
+    /// Keep the control bar for the next window, if the switch asks for it. Called by every control
     /// of the bar after it changed; nobody is woken, since nothing on screen reads the copy.
     pub(super) fn remember(&self, cx: &mut Context<Self>) {
         if !remembers(&self.backend.read(cx).layout) {
             return;
         }
-        let bar = self.bottom_bar_state(cx);
+        let bar = self.control_bar_state(cx);
         self.backend.update(cx, |b, _| {
             if store(&mut b.layout, bar) {
                 b.layout_dirty = true;

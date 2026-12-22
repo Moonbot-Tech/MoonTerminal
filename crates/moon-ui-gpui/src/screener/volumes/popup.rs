@@ -20,8 +20,8 @@ use moon_core::config::layout::ScreenerVolumes;
 use moon_core::venue::{Brand, CoreVenue};
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonInput,
-    MoonInputEvent, MoonInputState, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonSize,
-    MoonSlider, MoonSliderEvent, MoonSliderState, h_flex, v_flex,
+    MoonInputEvent, MoonInputState, MoonPalette, MoonPopover, MoonSize, MoonSlider,
+    MoonSliderEvent, MoonSliderState, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -89,14 +89,6 @@ impl Home {
         match self {
             Self::Coins => column_title("vol24").to_string(),
             Self::Levels => format!("{}:", t!("screener.level.min_volume")),
-        }
-    }
-
-    /// The bar of the coin table is at the bottom of the window, the row of the Levels tab at its top.
-    fn placement(self) -> MoonPopoverPlacement {
-        match self {
-            Self::Coins => MoonPopoverPlacement::TopStart,
-            Self::Levels => MoonPopoverPlacement::BottomStart,
         }
     }
 }
@@ -562,7 +554,6 @@ impl Render for VolumePopup {
         let width =
             design::font_w(cx, NAME_W + SLIDER_W + FIELD_W) + 2.0 * design::ui_value(cx, ROW_GAP);
         let popover = MoonPopover::new(SharedString::from(format!("{}-popover", self.home.id())))
-            .placement(self.home.placement())
             .content_width(width.min(room))
             .close_on_content_click(false)
             .open(self.open)

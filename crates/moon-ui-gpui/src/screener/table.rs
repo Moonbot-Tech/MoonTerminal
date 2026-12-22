@@ -142,7 +142,7 @@ pub(super) const DEFAULT_MIN_VOL: &str = "1m";
 
 /// Return the displayed title for a Screener column key.
 ///
-/// Footer filters resolve their labels through the same schema as the header so the two surfaces
+/// The control bar's filters resolve their labels through the same schema as the header so the two surfaces
 /// cannot drift back to different Moonbot terminology.
 pub(super) fn column_title(key: &str) -> &'static str {
     COLS.iter()

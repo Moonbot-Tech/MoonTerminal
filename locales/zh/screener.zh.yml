@@ -8,9 +8,9 @@ screener.core_group_many: "%{n} 个内核"
 screener.core_group_more_one: "另有 %{n} 个"
 screener.core_group_more_few: "另有 %{n} 个"
 screener.core_group_more_many: "另有 %{n} 个"
-screener.footer_cores_one: "%{n} 个内核"
-screener.footer_cores_few: "%{n} 个内核"
-screener.footer_cores_many: "%{n} 个内核"
+screener.count_cores_one: "%{n} 个内核"
+screener.count_cores_few: "%{n} 个内核"
+screener.count_cores_many: "%{n} 个内核"
 screener.empty_query_and_vol: "没有币种匹配“%{query}”（Vol. 至少为 %{vol}）"
 screener.empty_vol_filter: "没有 Vol. 达到 %{vol} 的币种，请清除筛选条件"
 screener.empty_query_and_vol_differs: "没有币种匹配“%{query}”（每个交易所的最低 Vol. 不同）"
@@ -24,12 +24,12 @@ screener.window_title: "MoonTerminal — 筛选器"
 # `workspace.scope.all_hidden` instead of either.
 screener.empty: "没有市场数据——请连接内核"
 screener.empty_no_data: "尚未收到市场数据"
-# A fourth: rows WERE published and the bottom bar's controls — the Type and Listed lists, a text
+# A fourth: rows WERE published and the control bar's controls — the Type and Listed lists, a text
 # or volume filter — left none of them.
 screener.empty_filtered: "没有符合当前筛选条件的行"
 # The cores ticked in the selector are all away: switched off, hidden, or still connecting. `%{all}`
 # is `screener.all_cores`, the selector's first row.
-screener.empty_cores_away: "勾选的内核目前未连接或被隐藏。请在下方勾选其他内核或“%{all}”"
+screener.empty_cores_away: "勾选的内核目前未连接或被隐藏。请在上方勾选其他内核或“%{all}”"
 # A fifth: the Listed list emptied the table while its answers are still on their way — the
 # cores connected under a minute ago. `%{n}` is the whole seconds left; `Listed` is the column's
 # title and stays as it is.
@@ -113,7 +113,7 @@ screener.level.ruler_armed: "在任意币种的图表上按住左键拖动：测
 screener.level.arrival_flash: "%{tab}：新币种的边框闪烁"
 screener.level.arrival_flash_tip: "筛选把另一个币种放入网格时，它的图表会短暂闪烁，就像刚打开的图表"
 # The chart beside the coin table and the news under it. `preview.switch` and `news.title` are captions
-# of the bottom bar's switches, hidden where the window is narrow: one short word each.
+# of the control bar's switches, hidden where the window is narrow: one short word each.
 screener.preview.switch: "预览"
 screener.preview.switch_tip: "表格中所选币种的图表"
 screener.preview.narrow: "表格旁边放不下图表：请加宽窗口"
