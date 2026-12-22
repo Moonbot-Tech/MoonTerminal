@@ -123,12 +123,12 @@ function place(line) {
     reveal(slot || stack, true);
 }
 
-/** Updating a list receipt in place must not reorder or scroll other results. */
+/** Keep inline order receipts compact without reordering or scrolling other results. */
 function renderMessage({ node, message: text, context }, slot) {
     var late = !slot && context.action && context.target && (sheetOpen || context.token != null || context.inline || context.slot || context.kind === "trade");
     node.textContent = late || context.alwaysLabel ? trf("mini_cmd_late", { action: context.action, target: context.target, result: text }) : text;
     if (context.detail) node.appendChild(el("small", "", context.detail));
-    else if (slot && context.receipt) node.appendChild(el("small", "", context.receipt));
+    else if (slot && context.receipt) node.textContent += " · " + context.receipt;
 }
 
 /** Only reparent on a visibility change, preserving scroll when a panel repaints. */
