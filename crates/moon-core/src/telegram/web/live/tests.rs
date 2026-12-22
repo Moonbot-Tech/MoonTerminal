@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,7 +18,6 @@ use tungstenite::{Message, WebSocket};
 
 use super::{
     CLIENT_SILENCE, Cursor, HELLO_TIMEOUT, LiveFeed, MAX_LIVE_SOCKETS, MAX_UNADMITTED, READ_EVERY,
-    RENEW_EVERY,
 };
 use crate::config::Secret;
 use crate::config::telegram_access::TelegramReportAccess;
@@ -446,6 +446,22 @@ fn viewers_leave_a_slot_for_the_owner() {
     server.stop();
 }
 
+/// Keep one page answering pings even while the test waits for another socket's renewal.
+/// The server releases the slot before it sends the close, so its code also signals safe reuse.
+fn watch_close(mut ws: WebSocket<TcpStream>) -> mpsc::Receiver<u16> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        loop {
+            if let Err(code) = next(&mut ws) {
+                let _ = ws.flush();
+                let _ = tx.send(code);
+                break;
+            }
+        }
+    });
+    rx
+}
+
 /// A socket counts under the grant its renewal comes back with: the owner's socket demoted to a
 /// viewer while the viewers' share is full is closed `1013` on its next renewal, which hands the
 /// slot back for the owner; and a viewer whose grant is revoked mid-stream is closed `4403` and
@@ -459,61 +475,32 @@ fn slots_follow_the_grant_on_renewal() {
     let script = Script::default();
     let mut server = serve(&script);
     let port = server.port();
-    let fresh = signed_at(stable_unix_now());
-    let mut sockets: Vec<_> = (0..MAX_LIVE_SOCKETS - 1)
-        .map(|_| open_ready(port, &fresh, VIEWER_MARKET))
+    let fresh = signed_at(super::now_unix_secs());
+    let open = |market| open_ready(port, &fresh, market);
+    let viewers: Vec<_> = (0..MAX_LIVE_SOCKETS - 1)
+        .map(|_| watch_close(open(VIEWER_MARKET)))
         .collect();
-    sockets.push(open_ready(port, &fresh, "BTCUSDT"));
+    let demoted = watch_close(open("BTCUSDT"));
+    // Bound a missing close, but advance each phase only on the server's actual reply.
+    let timeout = Duration::from_secs(5);
     script.demoted.store(true, Ordering::SeqCst);
-    let closed = pump(&mut sockets, RENEW_EVERY * 3);
-    assert_eq!(
-        closed,
-        vec![None, None, None, Some(1013)],
-        "only the demoted socket, past the viewers' share, is closed"
-    );
-    script.demoted.store(false, Ordering::SeqCst);
-    sockets.pop();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let owner = loop {
-        if let Ok(mut ws) = connect(port) {
-            hello(&mut ws, &fresh, "BTCUSDT", None);
-            if let Ok(frame) = next(&mut ws) {
-                assert_eq!(frame["t"], "ready");
-                break ws;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the demoted socket's slot never came back"
-        );
-        thread::sleep(Duration::from_millis(20));
-    };
-    sockets.push(owner);
-    script.revoked.store(true, Ordering::SeqCst);
-    let closed = pump(&mut sockets, RENEW_EVERY * 3);
-    assert_eq!(
-        closed,
-        vec![Some(4403); MAX_LIVE_SOCKETS],
-        "a revoked grant drops every socket"
-    );
-    drop(sockets);
-    script.revoked.store(false, Ordering::SeqCst);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut reopened = Vec::new();
-    while reopened.len() < MAX_LIVE_SOCKETS - 1 {
-        assert!(
-            Instant::now() < deadline,
-            "the revoked sockets' slots never came back"
-        );
-        if let Ok(mut ws) = connect(port) {
-            hello(&mut ws, &fresh, VIEWER_MARKET, None);
-            if next(&mut ws).is_ok_and(|frame| frame["t"] == "ready") {
-                reopened.push(ws);
-                continue;
-            }
-        }
-        thread::sleep(Duration::from_millis(20));
+    assert_eq!(demoted.recv_timeout(timeout), Ok(1013));
+    for viewer in &viewers {
+        assert_eq!(viewer.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
+
+    script.demoted.store(false, Ordering::SeqCst);
+    let owner = watch_close(open("BTCUSDT"));
+    script.revoked.store(true, Ordering::SeqCst);
+    for socket in viewers.iter().chain([&owner]) {
+        assert_eq!(socket.recv_timeout(timeout), Ok(4403));
+    }
+
+    script.revoked.store(false, Ordering::SeqCst);
+    let mut reopened: Vec<_> = (0..MAX_LIVE_SOCKETS - 1)
+        .map(|_| open(VIEWER_MARKET))
+        .collect();
+    reopened.push(open("BTCUSDT"));
     server.stop();
 }
 
