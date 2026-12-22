@@ -1,9 +1,14 @@
 //! GPUI-free facts of the mini panel: which core and market it shows, what it holds
 //! retained, and its caption.
 
-use moon_core::config::layout::MiniCoin;
+use moon_core::config::layout::{MiniCoin, WindowLayout};
 use moon_core::session::CoreId;
 use moon_core::util::fmt::{self, DeltaSign};
+
+/// BTC follows the account quote. ETH names a specific pair, including in the empty state.
+pub(super) fn exact_quote(coin: MiniCoin) -> Option<&'static str> {
+    (coin == MiniCoin::Eth).then_some("USDT")
+}
 
 /// One core the panel could read the selected asset from.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,7 +28,7 @@ impl Candidate {
         coin: MiniCoin,
         lookup: impl FnOnce(&str, Option<&str>) -> Option<String>,
     ) -> Self {
-        let quote = (coin == MiniCoin::Eth).then_some("USDT");
+        let quote = exact_quote(coin);
         Self {
             core,
             connected,
@@ -59,6 +64,7 @@ pub(super) fn pick_market(
 /// The one market interest the panel holds: retained exactly once for the current pick.
 #[derive(Debug, Default)]
 pub(super) struct Held {
+    pub coin: MiniCoin,
     current: Option<(CoreId, String)>,
 }
 
@@ -70,6 +76,32 @@ pub(super) struct RefChange {
 }
 
 impl Held {
+    /// Restore the choice without retaining any market until the catalog confirms it.
+    pub(super) fn restore(layout: &WindowLayout, group: &str) -> Self {
+        Self {
+            coin: layout.mini_coin(group),
+            current: None,
+        }
+    }
+
+    /// Save a new choice even if the catalog is empty. A provider change alone only moves
+    /// the subscription and must not schedule a layout write.
+    pub(super) fn select(
+        &mut self,
+        coin: MiniCoin,
+        next: Option<(CoreId, String)>,
+        group: &str,
+        layout: &mut WindowLayout,
+        layout_dirty: &mut bool,
+    ) -> RefChange {
+        if self.coin != coin {
+            self.coin = coin;
+            layout.mini_coin_by_group.insert(group.to_owned(), coin);
+            *layout_dirty = true;
+        }
+        self.switch(next)
+    }
+
     /// Move the held interest to `next`; nothing changes when it is already held.
     pub(super) fn switch(&mut self, next: Option<(CoreId, String)>) -> RefChange {
         if self.current == next {
