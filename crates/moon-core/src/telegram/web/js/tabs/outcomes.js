@@ -107,7 +107,7 @@ function followSwitch(body, context) {
     if (context.waiting) timer = setTimeout(expire, 10000);
 }
 
-/** The host drops unknown ids before counting requested cores, and counts already separately. */
+/** Unknown ids are outside the host count. Offline targets are distinct from refusals. */
 function scopeResult(body, data, context) {
     var { sent, already, requested: n, offline = 0 } = data;
     var selected = new Set(body.cores).size;
@@ -118,18 +118,20 @@ function scopeResult(body, data, context) {
         return false;
     }
     var done = sent + (already || 0);
-    var failed = n - done;
-    if (offline) {
+    var failed = n - done - offline;
+    if (offline && failed > 0) {
+        showCmdLine(trf("mini_cmd_mixed", { sent, already: already || 0, offline, failed, n }), "warn", context);
+    } else if (offline) {
         showCmdLine(trf("mini_cmd_partial_offline", { sent: done, n, offline }), "warn", context);
-    } else if (data.ok && !failed && !already && !k) {
-        showCmdLine(tr("mini_cmd_sent"), "pos", context);
+    } else if (data.ok && !failed && !already) {
+        showCmdLine(trf("mini_cmd_sent_count", { sent }), "pos", context);
     } else if (already == null && failed) {
         showCmdLine(trf("mini_cmd_partial", { sent, n }), "warn", context);
     } else {
         var key = failed ? "mini_cmd_partial_split" : "mini_cmd_split";
         showCmdLine(trf(key, { sent, already: already || 0, failed, n }), failed ? "warn" : "pos", context);
     }
-    return data.ok && !failed && !k;
+    return data.ok && !failed && !offline && !k;
 }
 
 /** A core status alone cannot tell the owner whether a particular strategy changed. */
@@ -177,7 +179,11 @@ export function commandResult(path, body, res, context) {
     if (body.cores && typeof data.sent === "number" && typeof data.requested === "number") return scopeResult(body, data, context);
     if (!data.ok) {
         var key = "mini_cmd_failed";
-        if (cancelAll && data.error === "unavailable") key = "mini_cancel_partial";
+        if (cancelAll && data.error === "unavailable") {
+            var check = trf("mini_check_buys", { core: context.target || body.core });
+            showCmdLine(tr("mini_cancel_partial") + " " + check, "neg", context);
+            return false;
+        }
         if (data.error === "offline") key = "mini_cmd_offline";
         if (data.error === "not_found") key = toggle ? "mini_strategy_missing" : core ? "mini_cmd_core_not_found" : "mini_cmd_not_found";
         showCmdLine(tr(key), "neg", context);
