@@ -3425,7 +3425,7 @@ async function shellOutcomes(page) {
         }
         const scope = data => commandResult("/api/cores/switch", { cores: [1, 2, 3, 4, 5] }, { ok: true, data }, {});
         scope({ ok: true, sent: 5, already: 0, requested: 5 });
-        if (last() !== t.mini_cmd_sent) throw new Error("All sent: " + last());
+        if (last() !== t.mini_cmd_sent_count.replace("{sent}", 5)) throw new Error("All sent: " + last());
         scope({ ok: true, sent: 2, already: 3, requested: 5 });
         if (last() !== t.mini_cmd_split.replace("{sent}", 2).replace("{already}", 3)) throw new Error(last());
         scope({ ok: false, sent: 1, already: 2, requested: 5 });
@@ -4638,7 +4638,46 @@ async function detectEnvelope(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** Capture simultaneous refusals and offline targets, then the originating core of a partial cancel. */
+async function coreCounts(p, t) {
+    const data = fixture("cores");
+    data.cores = data.cores.slice(0, 5);
+    data.cores[0].name = "CORE_A";
+    let reply = { ok: false, requested: 5, sent: 2, already: 1, offline: 1 };
+    let cancels = 0;
+    await p.route("**/api/cores", r => r.fulfill({ json: data }));
+    await p.route("**/api/cores/switch", r => r.fulfill({ json: reply }));
+    await p.route("**/api/core/cancel_all", r => {
+        cancels++;
+        return r.fulfill({ json: { ok: false, error: "unavailable" } });
+    });
+    await nav(p, "cores");
+    const issues = [];
+    for (const [name, tone, expected] of [
+        ["mixed", "warn", t.mini_cmd_mixed?.replace("{sent}", 2).replace("{already}", 1)
+            .replace("{offline}", 1).replace("{failed}", 1).replace("{n}", 5)],
+        ["sent", "pos", t.mini_cmd_sent_count?.replace("{sent}", 5)]
+    ]) {
+        await p.click(".mass-pair .cmd-danger");
+        const line = p.locator(".mass-actions .core-outcomes ." + tone);
+        await line.waitFor();
+        await shellShot(p, "cores-" + name);
+        if (await line.textContent() !== expected) issues.push(name + ": " + await line.textContent());
+        reply = { ok: true, requested: 5, sent: 5, already: 0, offline: 0 };
+    }
+    await openFirstGroup(p, "cores");
+    await p.click(".core-row[data-core='1001']");
+    await p.click(".detail-actions .cmd-danger");
+    const result = await p.textContent(".detail-controls .core-outcomes .neg");
+    await shellShot(p, "cores-partial");
+    if (!result.includes("CORE_A") || !result.includes(t.mini_cancel_partial) ||
+        !result.includes(t.mini_check_buys?.replace("{core}", "CORE_A")) || cancels !== 1)
+        issues.push("partial: " + result);
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-counts", run: coreCounts },
     { name: "list-envelope", run: detectEnvelope },
     { name: "list-orders", run: listOrders },
     { name: "list-detects", run: listDetects, clock: true },
