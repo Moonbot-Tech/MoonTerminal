@@ -376,9 +376,11 @@ export function openOrderSheet(order, data, frozen) {
         var pending = pendingLevel(d);
         var price = finiteNumber(pending?.price) ? pending.price : d.entry_price;
         var entry = finiteNumber(price) ? price.toFixed(dp) : order.entry_text || "—";
-        if (pending?.kind === "buy_placed") entry += " · " + tr("mini_limit_placed");
-        if (!pending && finiteNumber(d.entry_ms) && d.entry_ms > 0) entry += " · " + clockAt(d.entry_ms);
-        liveDetail(details, tr(pending ? "mini_chart_buy_order" : "mini_trade_entry"), entry);
+        // The list can prove an unfilled order before the first tape, but never a posted limit.
+        var unfilled = pending || (!live.okAt && order.to_entry_text);
+        if (!live.frozen && pending?.kind === "buy_placed") entry += " · " + tr("mini_limit_placed");
+        if (!unfilled && finiteNumber(d.entry_ms) && d.entry_ms > 0) entry += " · " + clockAt(d.entry_ms);
+        liveDetail(details, tr(unfilled ? "mini_chart_buy_order" : "mini_trade_entry"), entry);
         var mark = finiteNumber(d.mark_price) ? d.mark_price.toFixed(dp) : order.mark_text;
         var label = live.frozen ? tr("mini_last_price") : tr("mini_chart_now");
         if (!finiteNumber(d.mark_price) && !live.frozen) label += " · " + tr("mini_from_list");

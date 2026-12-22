@@ -4844,7 +4844,44 @@ async function orderTape(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** The list identifies pending orders before tape success. Only a live tape proves placement. */
+async function pendingFacts(p, t) {
+    const order = { ...CHART_ORDER, to_entry_text: "0.91%", to_entry_pct: 0.91, change_text: null,
+        change_pct: null, pnl: null, pnl_usd: null, pnl_text: null, pnl_sign: 0 };
+    let mode = "error";
+    await p.route("**/api/orders", r => r.fulfill({ json: { orders: [order], can_control: true } }));
+    await p.route("**/api/order/ticks", r => {
+        if (mode === "error") return r.fulfill({ status: 500, json: {} });
+        const { body } = liveFeed({ pending: true })();
+        body.levels[0].kind = "buy_placed";
+        return r.fulfill({ json: { ...body, state: mode, entry_ms: 0 } });
+    });
+    const issues = [];
+    /** Check the word and cue in each phase, including the hidden landscape details. */
+    async function check(placed) {
+        const fact = await p.locator("#sheet .chart-details .row").first().textContent();
+        if (!fact.includes(t.mini_chart_buy_order) || !fact.includes(order.entry_text) ||
+            fact.includes(t.mini_limit_placed) !== placed) issues.push(mode + " " + fact);
+        await shellShot(p, "pending-" + mode);
+    }
+    await openChartOrder(p);
+    await p.waitForSelector("#sheet .chart-retry");
+    await check(false);
+    mode = "live";
+    await p.click("#sheet .chart-retry");
+    await chartDrawn(p);
+    await check(true);
+    mode = "closing";
+    await p.waitForSelector("#sheet .chart-banner");
+    await check(false);
+    mode = "closed";
+    await p.waitForSelector("#sheet .order-closed");
+    await check(false);
+    if (issues.length) throw new Error(issues.join(", "));
+}
+
 const SCREENS = [
+    { name: "list-pending", run: pendingFacts },
     { name: "list-narrow", run: narrowOrders },
     { name: "list-tape", run: orderTape },
     { name: "list-counts", run: coreCounts },
