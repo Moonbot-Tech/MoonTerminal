@@ -476,6 +476,24 @@ section.chart-screen:not([hidden]) {
     top: var(--sp-1-5);
 }
 
+/* Bound the receipt by the plot without covering the axis or moving trading controls. */
+.chart-notes:has(.trade-toast:not([hidden])) {
+    max-height: calc(100% - 2 * var(--sp-1-5));
+    grid-template-rows: minmax(0, 1fr);
+}
+
+.chart-notes .trade-toast.compact {
+    font-size: var(--fs-micro);
+    line-height: 1.15;
+    padding: var(--sp-1);
+}
+
+.chart-notes .trade-toast.scrollable {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+}
+
 .chart-notes-list, .chart-notes {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

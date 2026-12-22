@@ -31,6 +31,25 @@ function hideReceipt() {
     display = null;
 }
 
+/** Fit a long target before starting expiry. A scrollable receipt leads with its result. */
+function revealToast(node, message) {
+    if (!node.clientHeight) return false;
+    if (node.scrollHeight > node.clientHeight) {
+        if (!node.classList.contains("compact")) {
+            node.classList.add("compact");
+            return false;
+        }
+        if (!node.classList.contains("scrollable")) {
+            if (message.context) node.textContent = message.text + " · " + message.context.label;
+            node.classList.add("scrollable");
+            node.tabIndex = 0;
+            node.scrollTop = 0;
+            return false;
+        }
+    }
+    return true;
+}
+
 /** Present the same queue head over the chart or in the shared command stack. */
 export function syncReceipts() {
     var chart = chartReceiptsActive();
@@ -47,6 +66,7 @@ export function syncReceipts() {
     if (chart) {
         node.textContent = context ? context.label + " · " + text : text;
         node.className = "trade-toast " + tone;
+        node.removeAttribute("tabindex");
         node.setAttribute("data-tone", tone);
         node.hidden = false;
     } else {
@@ -69,7 +89,7 @@ export function syncReceipts() {
             syncReceipts();
             return;
         }
-        var visible = chart ? node.getClientRects().length > 0 : revealReceipt(node);
+        var visible = chart ? revealToast(node, message) : revealReceipt(node);
         if (!visible || !ready) {
             ready = visible;
             requestAnimationFrame(checkFrame);

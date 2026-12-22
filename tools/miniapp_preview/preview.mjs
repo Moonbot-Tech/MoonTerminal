@@ -4338,6 +4338,47 @@ const SCREENS = [
         if (!["XALPHA/USDT", "BinF1", "Long", t.mini_cmd_below_minimum].every(s => line.includes(s)) || line.includes("$"))
             throw new Error("unnamed or stale minimum: " + line);
     } },
+    { name: "phone-long-receipt", scales: ["large"], api: () => {
+        const feed = coinFeed({ book: true });
+        return coinApi(raw => {
+            const reply = feed(raw);
+            reply.body.chart_core.name = "CORE_A_" + "X".repeat(150);
+            return reply;
+        });
+    }, run: async (p, t) => {
+        await openChartTab(p);
+        const name = "CORE_A_" + "X".repeat(150);
+        await p.evaluate(() => {
+            document.documentElement.style.setProperty("--tg-safe-area-inset-top", "64px");
+            document.documentElement.style.setProperty("--tg-safe-area-inset-bottom", "20px");
+        });
+        await p.click('[data-trade="join"]');
+        await p.waitForSelector(".trade-toast.pos");
+        await settle(p);
+        await p.evaluate(({ name, result }) => {
+            const toast = document.querySelector(".trade-toast");
+            const stage = toast.closest(".trade-stage").getBoundingClientRect();
+            const r = toast.getBoundingClientRect();
+            if (!toast.textContent.includes(name) || !toast.textContent.includes(result) ||
+                r.bottom > stage.bottom + 1 || r.top < stage.top - 1 || toast.scrollHeight > toast.clientHeight + 1)
+                throw new Error("clipped result " + JSON.stringify({ stage, r, text: toast.textContent }));
+        }, { name, result: t.mini_cmd_sent });
+    } },
+    { name: "phone-numeric-receipt", api: () => {
+        const feed = coinFeed();
+        return coinApi(raw => {
+            const reply = feed(raw);
+            reply.body.chart_core.name = "12345";
+            reply.body.positions = reply.body.positions.map(row => Number(row.core) === COIN.core ? { ...row, core_name: "12345" } : row);
+            return reply;
+        });
+    }, run: async p => {
+        await openChartTab(p);
+        await p.click('[data-trade="join"]');
+        await p.waitForSelector(".trade-toast.pos");
+        const result = await toastText(p);
+        if (!result.includes("XALPHA/USDT · 12345")) throw new Error("missing numeric name " + result);
+    } },
     { name: "phone-minimized", api: receiptApi, clock: true, run: async p => {
         await openChartTab(p);
         const pending = interceptIntent(p);

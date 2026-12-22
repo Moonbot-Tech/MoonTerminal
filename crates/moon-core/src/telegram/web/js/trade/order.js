@@ -81,8 +81,8 @@ function writeContext(path, body, lineCore) {
     var d = viewLive && viewLive.data;
     var own = key === chartActive;
     var position = d && Array.isArray(d.positions) && d.positions.find(p => Number(p.core) === body.core);
-    var name = displayCoreName(lineCore) || displayCoreName(own && d?.chart_core?.name)
-        || displayCoreName(position?.core_name) || displayCoreName(own && chartMarket?.core);
+    var name = displayCoreName(lineCore, body.core) || displayCoreName(own && d?.chart_core?.name, body.core)
+        || displayCoreName(position?.core_name, body.core) || displayCoreName(own && chartMarket?.core, body.core);
     var suffix = name ? " · " + name : "";
     return { action, key, target: body.market + suffix, label: (d?.market_display || body.market) + suffix };
 }

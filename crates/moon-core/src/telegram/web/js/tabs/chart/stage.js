@@ -100,7 +100,8 @@ export function paintChartCore() {
     var core = d && d.chart_core && typeof d.chart_core === "object" ? d.chart_core : null;
     var m = chartMarket && typeof chartMarket === "object" ? chartMarket : null;
     // Never the bare id: until a read names the core the chip stays hidden.
-    var name = displayCoreName(core && core.name) || displayCoreName(m && m.core);
+    var id = activeTab()?.c;
+    var name = displayCoreName(core && core.name, id) || displayCoreName(m && m.core, id);
     var bal = core && core.balance && typeof core.balance === "object" ? core.balance : null;
     var free = bal && bal.free_text ? bal.free_text : "";
     var total = bal && bal.total_text ? bal.total_text : "";

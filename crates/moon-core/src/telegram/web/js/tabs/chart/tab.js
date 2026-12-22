@@ -292,7 +292,7 @@ export function paintChart() {
                 if (document.querySelector(".chart-more-grid")) closeSheet();
             },
             onData: function (d) {
-                var name = displayCoreName(d.chart_core && d.chart_core.name);
+                var name = displayCoreName(d.chart_core && d.chart_core.name, t.c);
                 if (d.chart_core && marketCoreNames.get(t.c) !== name) {
                     marketCoreNames.set(t.c, name);
                     marketTabsBox.querySelectorAll(".market-tab-core").forEach(function (label) {
@@ -514,7 +514,7 @@ function paintMarketTabs() {
         var kind = open.appendChild(el("span", "market-tab-kind", t.f === null ? "" : t.f ? "F" : "S"));
         var listCores = payloads.cores && payloads.cores.cores;
         var core = Array.isArray(listCores) && listCores.find(function (item) { return item.id === t.c; });
-        var name = marketCoreNames.has(t.c) ? marketCoreNames.get(t.c) : displayCoreName(core && core.name);
+        var name = marketCoreNames.has(t.c) ? marketCoreNames.get(t.c) : displayCoreName(core && core.name, t.c);
         var label = kind.appendChild(el("span", "market-tab-core", name ? " · " + name : ""));
         label.dataset.coreId = String(t.c);
         tab.appendChild(open);
