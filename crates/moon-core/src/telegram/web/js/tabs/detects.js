@@ -238,6 +238,7 @@ function paintDetects() {
 export const DETECTS_TAB = {
     paint: paintDetects,
     path: "/api/detects",
+    valid: data => Array.isArray(data?.detects),
     body: function () { return { show_add_to_chart: detectsAddToChart }; },
     liveFeed: true,
     missing: paintDetectsMissing,
