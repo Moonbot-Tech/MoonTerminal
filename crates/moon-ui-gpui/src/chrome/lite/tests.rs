@@ -140,11 +140,11 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
         });
         for code in ["en", "ru", "es", "uk", "tr", "pt", "vi", "zh"] {
             let _locale = crate::test_locale::force(code);
-            for width in [
-                GROUP_WINDOW_MIN_W / 2.,
-                GROUP_WINDOW_MIN_W / 1.25,
-                GROUP_WINDOW_MIN_W,
-                2090.,
+            for (width, stacked) in [
+                (GROUP_WINDOW_MIN_W / 2., true),
+                (GROUP_WINDOW_MIN_W / 1.25, true),
+                (GROUP_WINDOW_MIN_W, true),
+                (2090., false),
             ] {
                 let mut plain = None;
                 for highlighted in [false, true] {
@@ -179,7 +179,12 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
                             && update.left() >= core.right(),
                         "{width} {code} {update:?} {core:?}"
                     );
-                    if core.top() >= preset.bottom() {
+                    assert_eq!(
+                        core.top() >= preset.bottom(),
+                        stacked,
+                        "{width} {code} {theme:?}"
+                    );
+                    if stacked {
                         assert!(
                             controls.left() >= preset.right() && update.top() >= preset.bottom(),
                             "{width} {code} {controls:?} {preset:?} {update:?}"

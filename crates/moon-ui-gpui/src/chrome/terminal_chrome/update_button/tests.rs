@@ -13,6 +13,24 @@ use crate::chrome::terminal_chrome::strat_room_row;
 use crate::design;
 use crate::update::UpdateState;
 
+/// Compact buttons have no text fallback when an embedded icon is missing.
+#[test]
+fn compact_update_icons_are_bundled() {
+    use gpui::AssetSource;
+    let source = include_str!("../update_button.rs");
+    let paths = source
+        .split('"')
+        .filter(|s| s.starts_with("icons/") && s.ends_with(".svg"))
+        .collect::<Vec<_>>();
+    assert!(!paths.is_empty());
+    for path in paths {
+        assert!(
+            matches!(moon_ui::MoonAssets.load(path), Ok(Some(_))),
+            "{path}"
+        );
+    }
+}
+
 /// Synthetic offered version; any stable triple works.
 const VERSION: ReleaseVersion = ReleaseVersion {
     major: 0,
