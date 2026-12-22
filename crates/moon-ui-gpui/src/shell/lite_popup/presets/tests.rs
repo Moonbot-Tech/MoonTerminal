@@ -81,7 +81,7 @@ fn picker_refusal_precedes_any_action() {
     assert!(picker.problem(true, false).is_none());
 }
 
-/// Both shipped books must share the chart's vertical span, including under the strip.
+/// Both shipped books must share the chart's vertical span or occupy a temporary narrow tab.
 #[gpui::test]
 fn factory_books_share_chart_height_and_fit_three_venues(cx: &mut gpui::TestAppContext) {
     crate::test_locale::warm();
@@ -102,6 +102,13 @@ fn factory_books_share_chart_height_and_fit_three_venues(cx: &mut gpui::TestAppC
     }
 }
 
+/// The real 1100 by 760 layout must yield book width before crushing the chart.
+#[gpui::test]
+fn live4_arbitrage_at_1100_by_760(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    installed_dock_at(cx, &PresetId::builtin("arbitrage"), 1100., 760.);
+}
+
 /// Resize one live dock, keeping its panel instances and user geometry.
 #[gpui::test]
 fn arbitrage_refits_on_window_resize(cx: &mut gpui::TestAppContext) {
@@ -120,6 +127,16 @@ fn installed_dock(
     id: &PresetId,
     width: f32,
 ) -> (moon_ui::DockAreaState, crate::shell::presets::DockFit) {
+    installed_dock_at(cx, id, width, 720.)
+}
+
+/// Use actual window bounds for both prepaint and the preset installer.
+fn installed_dock_at(
+    cx: &mut gpui::TestAppContext,
+    id: &PresetId,
+    width: f32,
+    height: f32,
+) -> (moon_ui::DockAreaState, crate::shell::presets::DockFit) {
     use crate::persistence::dock_persist::DOCK_VERSION;
     use gpui::{AppContext, InteractiveElement, IntoElement, Styled, div, px, size};
     use moon_ui::{DockArea, MoonDockPanel, PanelView};
@@ -135,7 +152,7 @@ fn installed_dock(
         )
     });
     let mut area = None;
-    let window = cx.open_window(size(px(width), px(720.)), |window, cx| {
+    let window = cx.open_window(size(px(width), px(height)), |window, cx| {
         let dock = cx.new(|cx| DockArea::new("presets", Some(DOCK_VERSION), window, cx));
         area = Some(dock.clone());
         moon_ui::Root::new(dock, window, cx)
@@ -173,7 +190,7 @@ fn installed_dock(
                     app,
                     window,
                     &tree,
-                    [width, 720.],
+                    [width, height],
                     &mut hidden,
                     |_| panic!("missing stand-in"),
                 )
@@ -187,7 +204,38 @@ fn installed_dock(
         let _ = window.draw(app);
     });
     let chart = visual.debug_bounds("ChartTabs").expect("chart");
+    if width <= 520. {
+        assert!(visual.debug_bounds("ExchangeBooks").is_none());
+        assert!(chart.size.width >= px(width * 0.75), "{width}: {chart:?}");
+        let pair = visual.update(|_, app| area.read(app).topology_by_name(app));
+        let preferred = fit.preferred_topology(pair.clone());
+        assert_ne!(preferred, pair);
+        assert!(
+            preferred
+                .panel_names()
+                .iter()
+                .any(|name| name == "ExchangeBooks")
+        );
+        visual.update(|window, app| {
+            area.update(app, |dock, cx| {
+                assert!(dock.activate_panel_by_name("ExchangeBooks", window, cx));
+            });
+            let _ = window.draw(app);
+        });
+        let books = visual
+            .debug_bounds("ExchangeBooks")
+            .expect("reachable book tab");
+        assert!(books.size.width >= px(132.) && books.size.width == chart.size.width);
+        return (dump, fit);
+    }
     let books = visual.debug_bounds("ExchangeBooks").expect("books");
+    if height == 760. {
+        assert!(chart.size.width >= px(518.), "{chart:?}");
+        assert!(
+            books.size.width < px(240.) && books.size.width >= px(132.),
+            "{books:?}"
+        );
+    }
     assert_eq!(books.top(), chart.top());
     assert_eq!(books.bottom(), chart.bottom());
     assert!(
@@ -218,15 +266,8 @@ fn installed_dock(
         let narrow_chart = visual.debug_bounds("ChartTabs").expect("resized chart");
         assert!(narrow_chart.size.width >= px(180.), "{narrow_chart:?}");
         resize(&mut visual, 260.);
-        assert!(
-            visual
-                .debug_bounds("ExchangeBooks")
-                .expect("venue")
-                .size
-                .width
-                >= px(132.)
-        );
-        assert!(visual.debug_bounds("ChartTabs").expect("chart").size.width >= px(60.));
+        assert!(visual.debug_bounds("ExchangeBooks").is_none());
+        assert!(visual.debug_bounds("ChartTabs").expect("chart").size.width >= px(190.));
         resize(&mut visual, width);
         assert_eq!(visual.debug_bounds("ExchangeBooks"), Some(books));
         assert_eq!(visual.debug_bounds("ChartTabs"), Some(chart));

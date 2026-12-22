@@ -842,6 +842,26 @@ fn live4_drag_with_bottom_dock_keeps_basis() {
     assert!((sizes[1].expect("orders") - 144.).abs() < 0.01);
 }
 
+/// A flank must yield before it can crowd the chart and its book out of the center.
+#[test]
+fn live4_side_width_protects_the_chart_pair() {
+    let mut tree = layout(0.3);
+    let PresetNode::Split { children, .. } = &mut tree.center else {
+        panic!("split")
+    };
+    children[1].0 = panel("ExchangeBooks");
+    tree.left = Some((panel("Report"), 0.4));
+    tree.right = Some((panel("Orders"), 0.4));
+    let mut live = topology::pixels(tree, [1000., 720.]);
+    let preferred = live.clone();
+    let mut fit = super::DockFit::default();
+    fit.fit(&mut live, [1000., 720.]);
+    let free =
+        988. - live.left.as_ref().expect("left").size - live.right.as_ref().expect("right").size;
+    assert!(free >= 660., "{free}");
+    assert_eq!(fit.preferred_topology(live), preferred);
+}
+
 /// A shared Auto column cannot take the entire height from a flexible chart.
 #[test]
 fn auto_budget_protects_the_chart() {
@@ -1684,13 +1704,25 @@ fn arbitrage_refit_keeps_a_dragged_chart_column_and_restores_it() {
     let DockTopologyNode::Split { items, .. } = &items[1] else {
         panic!("column")
     };
-    let DockTopologyNode::Split { sizes, .. } = &items[1] else {
-        panic!("books")
-    };
-    let book = sizes[1].expect("venue");
-    assert!(book >= 134. && column - book - 6. >= 60.);
+    assert!(
+        matches!(&items[1], DockTopologyNode::Tabs { names } if names == &["ChartTabs","ExchangeBooks"])
+    );
+    assert!(column >= 200.);
     fit.fit(&mut dock, [1280., 720.]);
-    assert_eq!(dock, preferred);
+    // At 900 px the preferred book and a full plot still need 24 px more.
+    // The pair is back in a split and the drag must survive the local clamp.
+    let DockTopologyNode::Split { items, sizes, .. } = &dock.center else {
+        panic!("root")
+    };
+    assert_eq!(sizes[1], Some(900.));
+    let DockTopologyNode::Split { items, .. } = &items[1] else {
+        panic!("column")
+    };
+    let DockTopologyNode::Split { sizes, .. } = &items[1] else {
+        panic!("expanded pair")
+    };
+    assert_eq!(sizes[1], Some(374.));
+    assert_eq!(fit.preferred_topology(dock), preferred);
 }
 
 /// The outer divider can reach the minimum for a single panel, even with two inside.
@@ -1718,7 +1750,7 @@ fn arbitrage_short_host_and_outer_drag_keep_a_whole_venue() {
         panic!("pair")
     };
     let books = sizes[1].expect("books");
-    assert!(books >= 134. && width - books - 6. >= 62.);
+    assert!(books >= 134. && width - books - 6. >= 520.);
     dock = fit.preferred_topology(dock);
     assert_eq!(dock, original);
 }
