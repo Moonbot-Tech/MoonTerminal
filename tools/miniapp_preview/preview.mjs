@@ -3169,6 +3169,25 @@ const HISTORY_SCREENS = [
 ].map((screen) => ({ ...screen, viewports: CHART_VIEWPORTS }));
 
 // Each screen starts from a fresh page; `api` overrides replace fixture routes.
+/** Lose a toggle reply only after the user has left its list for another tab. */
+async function lateToggle(p, tab) {
+    await nav(p, "strategies");
+    await openFirstGroup(p, "strategies");
+    let pending;
+    await p.route("**/api/strategy/toggle", route => { pending = route; });
+    await p.locator(".strategy-check").first().click();
+    await nav(p, tab);
+    if (tab === "settings" && !await p.isVisible('[data-settings="profit"]'))
+        await p.click('[data-settings-category="notifications"]');
+    await pending.fulfill({ status: 504, json: {} });
+    await p.waitForSelector("#cmd-status .neg");
+    await settle(p);
+    await shellShot(p, "late-" + tab);
+    await screenContrast(p, ["#cmd-status .neg"]);
+    if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth))
+        throw new Error("Horizontal overflow after late toggle on " + tab);
+}
+
 /** Exercise the shared shell against the served module graph, including late replies and reads. */
 async function shellFrames(p, t) {
     const { width, height } = p.viewportSize();
@@ -5204,6 +5223,29 @@ const SCREENS = [
         const close = fixture("trades").trades[0];
         if (await p.$(".trade-day") || !(await p.locator(".trade-row").first().textContent()).includes(close.closed_short_text || close.closed_text))
             throw new Error("Old hosts need their original dates without synthetic groups");
+    } },
+    { name: "deals-late-toggle", clock: true, api: () => ({
+        "/api/trades": { trades: fixture("trades").trades.slice(0, 50), limit: 50 },
+    }), run: async p => {
+        await nav(p, "deals");
+        const rows = p.locator(".trade-row");
+        await rows.nth(49).waitFor({ state: "attached" });
+        const list = await p.locator(".trade-list").elementHandle();
+        await lateToggle(p, "deals");
+        const poll = p.waitForResponse(r => r.url().endsWith("/api/trades") && r.ok());
+        await p.clock.fastForward(16000);
+        await poll;
+        await settle(p);
+        const afterPoll = await rows.count();
+        const retained = await list.evaluate(node => node.isConnected);
+        await nav(p, "report");
+        await nav(p, "deals");
+        const afterReturn = await rows.count();
+        await p.evaluate(async base => (await import(base + "/js/tabs/shell.js")).reloadPane("trades", false), ASSET_BASE);
+        await p.waitForSelector("#app-updated.fresh");
+        const afterCold = await rows.count();
+        if (!retained || [afterPoll, afterReturn, afterCold].some(n => n !== 50))
+            throw new Error("Missing Deals list " + JSON.stringify({ retained, afterPoll, afterReturn, afterCold }));
     } },
     { name: "deals-layout", run: async p => {
         const issues = [];
