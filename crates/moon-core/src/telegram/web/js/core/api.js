@@ -202,6 +202,8 @@ export function failure(status, data, path) {
     } else if (status === 504 || status === 503) {
         kind = "timeout";
         error = tr("mini_error_timeout") + ". " + tr("mini_error_later") + ".";
+    } else if (status === 500 && path === "/api/strategies") {
+        kind = "readFailed";
     } else if ((status >= 200 && status < 300) || (status === 500 && (slowRead(path) || path === "/api/detects"))) {
         kind = "unreadable";
         error = tr("mini_error_unreadable");

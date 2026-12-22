@@ -84,6 +84,7 @@ function problem(res, startup) {
     case "denied": return ["lock", "mini_error_denied", "mini_error_pair"];
     case "busy": return ["gauge", "mini_error_busy_title", "mini_error_later"];
     case "timeout": return ["hourglass", "mini_error_timeout", "mini_error_later"];
+    case "readFailed": return ["readError", "mini_error_read", "mini_error_later"];
     default:
         if (startup) return ["noLink", "mini_shell_check_failed", "mini_shell_check_failed_note"];
         if (res.kind === "unreadable") return ["readError", "mini_error_unreadable", "mini_error_unreadable_note"];
