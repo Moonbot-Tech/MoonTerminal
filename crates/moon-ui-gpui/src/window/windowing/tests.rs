@@ -6,6 +6,119 @@ use gpui::{Bounds, WindowBounds, point, px, size};
 
 use super::{TaskbarHideTask, bounds_for_persistence, window_bounds_for};
 
+/// The same owner work area drives every kind, including its nonzero taskbar inset and
+/// negative monitor origin. A saved rectangle on the other display bypasses all size limits.
+#[test]
+fn tool_windows_follow_the_owner_work_area_only_on_first_open() {
+    use super::ToolWindow::*;
+    use moon_core::config::layout::ScreenRect;
+
+    let primary = ScreenRect {
+        x: 0.0,
+        y: 0.0,
+        w: 3840.0,
+        h: 2080.0,
+    };
+    let owner = ScreenRect {
+        x: -1600.0,
+        y: 40.0,
+        w: 1600.0,
+        h: 1000.0,
+    };
+    let saved = ScreenRect {
+        x: 30.0,
+        y: 54.0,
+        w: 2700.0,
+        h: 300.0,
+    };
+    for (tool, minimum, maximum) in [
+        (Settings, (620.0, 420.0), (1680.0, 1120.0)),
+        (Analytics, (860.0, 520.0), (2200.0, 1400.0)),
+        (Strategies, (920.0, 560.0), (2200.0, 1400.0)),
+        (ProfitMonitor, (310.0, 320.0), (1440.0, 1080.0)),
+        (Screener, (990.0, 480.0), (2200.0, 1400.0)),
+        (Assets, (900.0, 560.0), (1920.0, 1200.0)),
+        (CoreExpert, (860.0, 480.0), (1920.0, 1200.0)),
+        (Report, (900.0, 520.0), (2200.0, 1400.0)),
+        (CoreCommands, (520.0, 400.0), (1200.0, 960.0)),
+        (ConnectWizard, (460.0, 420.0), (1200.0, 960.0)),
+    ] {
+        assert_eq!(
+            tool.opening_rect(None, Some(owner), || Some(primary), minimum),
+            ScreenRect {
+                x: -1400.0,
+                y: 165.0,
+                w: 1200.0,
+                h: 750.0,
+            },
+            "{tool:?}"
+        );
+        let capped = tool.opening_rect(None, None, || Some(primary), minimum);
+        assert_eq!((capped.w, capped.h), maximum, "{tool:?}");
+        assert_eq!(2.0 * capped.x + capped.w, primary.w, "{tool:?}");
+        assert_eq!(2.0 * capped.y + capped.h, primary.h, "{tool:?}");
+
+        let small = ScreenRect {
+            w: minimum.0 + 80.0,
+            h: minimum.1 + 60.0,
+            ..owner
+        };
+        let fitted = tool.opening_rect(None, Some(small), || Some(primary), minimum);
+        assert_eq!((fitted.w, fitted.h), minimum, "{tool:?}");
+        assert_eq!((fitted.x, fitted.y), (-1560.0, 70.0), "{tool:?}");
+        assert_eq!(
+            tool.opening_rect(Some(saved), Some(owner), || Some(primary), minimum),
+            saved
+        );
+    }
+}
+
+/// The native options must use the selected monitor and keep the restore rectangle and
+/// maximized state even when the size is outside the first-open limits.
+#[gpui::test]
+fn settings_window_options_keep_saved_geometry_and_selected_display(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::layout::GeomRect;
+
+    cx.update(|app| {
+        let display = app.primary_display().expect("test display");
+        let minimum = size(px(620.0), px(420.0));
+        let options = |saved, app: &mut gpui::App| {
+            super::ToolWindow::Settings.tool_window_options(
+                "Settings",
+                saved,
+                minimum,
+                None,
+                Some(display.id()),
+                app,
+            )
+        };
+        let initial = options(None, app);
+        assert_eq!(initial.display_id, Some(display.id()));
+        let Some(WindowBounds::Windowed(bounds)) = initial.window_bounds else {
+            panic!("first open must be windowed");
+        };
+        assert_eq!(bounds.center(), display.visible_bounds().center());
+        assert_eq!(bounds.size, size(px(1440.0), px(810.0)));
+
+        let saved = GeomRect {
+            x: 20,
+            y: 75,
+            w: 1810,
+            h: 396,
+            maximized: true,
+            fullscreen: false,
+            display_uuid: None,
+        };
+        let restored = options(Some(saved), app);
+        let Some(WindowBounds::Maximized(bounds)) = restored.window_bounds else {
+            panic!("saved maximized state was lost");
+        };
+        assert_eq!(bounds.origin, point(px(20.0), px(75.0)));
+        assert_eq!(bounds.size, size(px(1810.0), px(396.0)));
+        assert_eq!(restored.window_min_size, Some(size(px(620.0), px(396.0))));
+    });
+}
+
 /// Persisting the normal placement for an arranged window loses the snap zone on restart.
 #[test]
 fn snapped_window_saves_its_current_rectangle() {

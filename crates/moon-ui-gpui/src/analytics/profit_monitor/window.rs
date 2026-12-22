@@ -160,38 +160,24 @@ fn open_window(
                 }
             }
 
-            // Saved geometry is checked by overlap, so valid negative-x monitors remain usable;
-            // the shared clamp also keeps the title bar inside the selected work area.
-            let saved = backend.read(cx).layout.profit_monitor_window;
-            let bounds = saved.map_or(
-                Bounds {
-                    origin: point(px(160.0), px(120.0)),
-                    size: size(px(720.0), px(520.0)),
-                },
-                |geometry| Bounds {
-                    origin: point(px(geometry.x as f32), px(geometry.y as f32)),
-                    size: size(px(geometry.w as f32), px(geometry.h as f32)),
-                },
-            );
-            let display_id = crate::window::windowing::saved_or_owner_display_id(
-                saved.and_then(|geometry| geometry.display_uuid),
-                saved.is_some().then_some(bounds),
-                owner,
-                owner_display,
-                cx,
-            );
+            let minimum = Some(size(
+                design::ui_px(cx, MIN_WINDOW_WIDTH),
+                design::ui_px(cx, 320.0),
+            ));
+            let (bounds, display_id) = crate::window::windowing::ToolWindow::ProfitMonitor
+                .placement(
+                    backend.read(cx).layout.profit_monitor_window,
+                    minimum,
+                    owner,
+                    owner_display,
+                    cx,
+                );
             let title = |_: &App| t!("profit_monitor.window_title").to_string();
             let options = crate::window::windowing::profit_monitor_window_options(
                 title(cx),
-                crate::window::windowing::restored_window_bounds(
-                    saved,
-                    crate::window::windowing::reachable_window_bounds(bounds, display_id, None, cx),
-                ),
+                bounds,
                 display_id,
-                Some(size(
-                    design::ui_px(cx, MIN_WINDOW_WIDTH),
-                    design::ui_px(cx, 320.0),
-                )),
+                minimum,
             );
             let view_backend = backend.clone();
             let open_span =

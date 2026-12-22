@@ -13,6 +13,7 @@ use std::sync::{
 use std::time::Duration;
 
 use gpui::*;
+use moon_core::config::layout::{GeomRect, ScreenRect, first_run_window_rect};
 
 use crate::design;
 
@@ -257,6 +258,147 @@ pub(crate) fn trading_window_options(
     )
 }
 
+/// First-open limits follow the content. Tables can use more width than a form or a monitor.
+/// Calendar is part of Analytics and shares its native window.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ToolWindow {
+    Settings,
+    Analytics,
+    Strategies,
+    ProfitMonitor,
+    Screener,
+    Assets,
+    CoreExpert,
+    Report,
+    CoreCommands,
+    ConnectWizard,
+}
+
+impl ToolWindow {
+    /// Cap only the opening size. Users may resize past this and keep that size on restore.
+    fn maximum(self) -> (f32, f32) {
+        match self {
+            Self::Analytics | Self::Strategies | Self::Screener | Self::Report => (2200.0, 1400.0),
+            Self::Assets | Self::CoreExpert => (1920.0, 1200.0),
+            Self::Settings => (1680.0, 1120.0),
+            Self::ProfitMonitor => (1440.0, 1080.0),
+            Self::CoreCommands | Self::ConnectWizard => (1200.0, 960.0),
+        }
+    }
+
+    /// Keep a saved rectangle for the existing reachability check. Otherwise size against
+    /// the selected monitor's work area and centre again on any axis that hit its cap.
+    fn opening_rect(
+        self,
+        saved: Option<ScreenRect>,
+        owner_work: Option<ScreenRect>,
+        primary_work: impl FnOnce() -> Option<ScreenRect>,
+        minimum: (f32, f32),
+    ) -> ScreenRect {
+        if let Some(saved) = saved {
+            return saved;
+        }
+        let Some(work) = owner_work
+            .or_else(primary_work)
+            .filter(|w| w.w > 0.0 && w.h > 0.0 && w.w.is_finite() && w.h.is_finite())
+        else {
+            // No monitor metrics are available. Leave the origin to the platform.
+            return ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                w: minimum.0.max(1024.0),
+                h: minimum.1.max(720.0),
+            };
+        };
+        let mut rect = first_run_window_rect(work, minimum.0, minimum.1);
+        let (max_w, max_h) = self.maximum();
+        let w = rect.w.min(max_w.max(minimum.0));
+        let h = rect.h.min(max_h.max(minimum.1));
+        rect.x += (rect.w - w) * 0.5;
+        rect.y += (rect.h - h) * 0.5;
+        ScreenRect { w, h, ..rect }
+    }
+
+    /// Translate the selected work area and the native minimum into platform pixels.
+    pub(crate) fn bounds(
+        self,
+        saved: Option<Bounds<Pixels>>,
+        work: Option<Bounds<Pixels>>,
+        primary: impl FnOnce() -> Option<Bounds<Pixels>>,
+        minimum: Size<Pixels>,
+    ) -> Bounds<Pixels> {
+        let rect = self.opening_rect(
+            saved.map(screen_rect),
+            work.map(screen_rect),
+            || primary().map(screen_rect),
+            (minimum.width.into(), minimum.height.into()),
+        );
+        Bounds {
+            origin: point(px(rect.x), px(rect.y)),
+            size: size(px(rect.w), px(rect.h)),
+        }
+    }
+
+    /// Only persisted coordinates may influence display selection. A first open follows the
+    /// captured owner display even while the owner's handle is borrowed by its click handler.
+    pub(crate) fn placement(
+        self,
+        saved: Option<GeomRect>,
+        minimum: Option<Size<Pixels>>,
+        owner: Option<AnyWindowHandle>,
+        owner_display: Option<DisplayId>,
+        cx: &mut App,
+    ) -> (WindowBounds, Option<DisplayId>) {
+        let remembered = saved.map(|g| Bounds {
+            origin: point(px(g.x as f32), px(g.y as f32)),
+            size: size(px(g.w as f32), px(g.h as f32)),
+        });
+        let display_id = saved_or_owner_display_id(
+            saved.and_then(|g| g.display_uuid),
+            remembered,
+            owner,
+            owner_display,
+            cx,
+        );
+        let work = if saved.is_none() {
+            display_id
+                .and_then(|id| cx.find_display(id))
+                .map(|display| display.visible_bounds())
+        } else {
+            None
+        };
+        let bounds = self.bounds(
+            remembered,
+            work,
+            || cx.primary_display().map(|d| d.visible_bounds()),
+            minimum.unwrap_or_default(),
+        );
+        let bounds = if saved.is_some() {
+            reachable_window_bounds(bounds, display_id, None, cx)
+        } else {
+            bounds
+        };
+        (restored_window_bounds(saved, bounds), display_id)
+    }
+
+    /// Pair placement with the same minimum passed to the owned-window factory.
+    pub(crate) fn tool_window_options(
+        self,
+        title: impl Into<SharedString>,
+        saved: Option<GeomRect>,
+        minimum: Size<Pixels>,
+        owner: Option<AnyWindowHandle>,
+        owner_display: Option<DisplayId>,
+        cx: &mut App,
+    ) -> WindowOptions {
+        let (bounds, display_id) = self.placement(saved, Some(minimum), owner, owner_display, cx);
+        let mut options = tool_window_options(title, bounds, Some(minimum), owner);
+        options.display_id = display_id;
+        options
+    }
+}
+
+/// Keep the owned native frame for tools with a caller-provided rectangle.
 pub(crate) fn tool_window_options(
     title: impl Into<SharedString>,
     window_bounds: WindowBounds,
@@ -636,8 +778,6 @@ pub(crate) fn reachable_window_bounds(
     fallback: Option<Bounds<Pixels>>,
     cx: &App,
 ) -> Bounds<Pixels> {
-    use moon_core::config::layout::{GeomRect, first_run_window_rect};
-
     let Some(display) = display_id
         .and_then(|id| cx.find_display(id))
         .or_else(|| cx.primary_display())
