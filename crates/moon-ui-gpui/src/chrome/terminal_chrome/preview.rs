@@ -37,7 +37,7 @@ pub(crate) fn lite_preview(
     };
     match control {
         LiteControl::WorkspaceMode => {
-            Some(workspace_mode_selector(group, backend, shell, false, p, cx))
+            Some(workspace_mode_selector(group, backend, shell, None, cx))
         }
         LiteControl::MarketBadge => {
             crate::chrome::market_badge::market_badge(scoped, backend, shell, false, p, cx)

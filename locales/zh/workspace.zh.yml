@@ -4,14 +4,14 @@ _version: 1
 # The two workspace modes. AUTO and MANUAL are NAMES, not words: they stay Latin capitals in every
 # locale, like BUY/SELL/ON/OFF above in README's "намеренно НЕ переводим" list, so the mode a user
 # names in a screenshot or a chat is the same string everywhere.
-#
-# Two key shapes per mode, deliberately. The SHORT name is what an aggregate's scope marker
-# interpolates ("режим: MANUAL"), where the word "режим" is already the sentence. The `_item` label
-# is what the header dropdown lists, where the row must say what KIND of thing it selects.
 workspace.mode.auto: "AUTO"
 workspace.mode.classic: "MANUAL"
+# The tour schematics still use the expanded labels for their workspace chips.
 workspace.mode.auto_item: "AUTO 模式"
 workspace.mode.classic_item: "MANUAL 模式"
+workspace.mode.title: "窗口模式"
+workspace.mode.auto_description: "所有内核的成交、订单和自动交易状态概览。"
+workspace.mode.classic_description: "在所选内核上查看单张图表并手动交易。"
 workspace.mode.classic_tip: "手动模式：每台服务器有各自的布局，可以编辑，窗口可以分离"
 workspace.mode.auto_tip: "自动交易工作区；所有服务器共用同一布局，窗口分离已停用"
 workspace.summary: "内核：%{configured} · 就绪：%{ready} · 问题：%{problem}"

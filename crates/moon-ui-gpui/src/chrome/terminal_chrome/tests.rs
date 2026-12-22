@@ -1,6 +1,7 @@
 //! Regression coverage for terminal-header geometry helpers.
 
 use super::fit_header_core_trigger;
+use moon_core::config::WorkspaceMode;
 
 /// `terminal_chrome.rs:fit_header_core_trigger` must add chrome to the fitted label width, not the
 /// maximum label budget. Replacing `label_w` with `max_label_w` recreates the large empty tail for
@@ -48,4 +49,242 @@ fn header_callbacks_cannot_bypass_auto_rail_authority() {
     assert!(!selector.contains("select_auto_workspace_core"));
     assert!(selector.contains("if b.workspace_mode(&group) == WorkspaceMode::AutoTrading"));
     assert!(source.contains("b.open_on_main_if_authorized(Some(&group), (core, market), false)"));
+}
+
+/// Exercise the controlled header picker without opening a session or writing layout.toml.
+struct ModeProbe {
+    mode: WorkspaceMode,
+    open: bool,
+    root: gpui::FocusHandle,
+}
+
+impl gpui::Render for ModeProbe {
+    /// Use the same focus recovery and mode callbacks as the shell, with in-memory state.
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement, Styled};
+        crate::hotkeys::restore_root_focus(&self.root, window, cx);
+        let host = cx.entity();
+        let target = host.clone();
+        moon_ui::h_flex()
+            .track_focus(&self.root)
+            .h(crate::design::header_height_px(cx))
+            .child(super::workspace_mode_picker(
+                self.mode,
+                self.open.then_some(window.viewport_size().width.into()),
+                move |open, app| {
+                    host.update(app, |probe, cx| {
+                        probe.open = open;
+                        cx.notify();
+                    })
+                },
+                move |mode, app| {
+                    target.update(app, |probe, cx| {
+                        probe.mode = mode;
+                        cx.notify();
+                    })
+                },
+                cx,
+            ))
+    }
+}
+
+/// Measure complete labels independently of wrapping, ellipsis or clipping on the row.
+fn mode_text_width(
+    visual: &mut gpui::VisualTestContext,
+    key: &str,
+    weight: gpui::FontWeight,
+    text_size: gpui::Pixels,
+) -> gpui::Pixels {
+    let text = rust_i18n::t!(key).to_string();
+    visual.update(|window, _| {
+        let runs = [gpui::TextRun {
+            len: text.len(),
+            font: gpui::Font {
+                weight,
+                ..gpui::font(crate::design::ui_font())
+            },
+            ..gpui::TextRun::default()
+        }];
+        window
+            .text_system()
+            .shape_line(text.into(), text_size, &runs, None)
+            .width
+    })
+}
+
+/// Check the actual radio dot, text columns and hit targets in an anchored popover.
+fn check_mode_layout(visual: &mut gpui::VisualTestContext, width: f32, mode: WorkspaceMode) {
+    use crate::window::group_window::GROUP_WINDOW_MIN_W;
+    use gpui::{FontWeight, px};
+    let text_size = visual.update(|_, app| {
+        let (_, _, size) = super::mode_columns(
+            [
+                ("AUTO", &rust_i18n::t!("workspace.mode.auto_description")),
+                (
+                    "MANUAL",
+                    &rust_i18n::t!("workspace.mode.classic_description"),
+                ),
+            ],
+            app,
+        );
+        size
+    });
+    let popup = visual
+        .debug_bounds("header-workspace-mode:popup")
+        .expect("popup");
+    let title = visual.debug_bounds("picker-title").expect("title");
+    let close = visual
+        .debug_bounds("header-workspace-mode-close")
+        .expect("dismiss");
+    assert!(
+        popup.left() >= px(0.) && popup.right() <= px(width),
+        "{}: {popup:?}",
+        &*rust_i18n::locale()
+    );
+    assert!(title.right() <= close.left() && close.right() <= popup.right());
+    let wide = width > GROUP_WINDOW_MIN_W;
+    if wide {
+        let preset = visual.update(|_, app| crate::shell::lite_popup::popup_width(width, app));
+        assert!(
+            popup.size.width < px(preset),
+            "{}: {popup:?}",
+            &*rust_i18n::locale()
+        );
+    }
+    let mut bottom = title.bottom().max(close.bottom());
+    for (row, name, description, label, key, dot, selected) in [
+        (
+            "preset-row-0",
+            "preset-name-0",
+            "preset-description-0",
+            "workspace.mode.auto",
+            "workspace.mode.auto_description",
+            "header-workspace-mode-auto:dot",
+            WorkspaceMode::AutoTrading,
+        ),
+        (
+            "preset-row-1",
+            "preset-name-1",
+            "preset-description-1",
+            "workspace.mode.classic",
+            "workspace.mode.classic_description",
+            "header-workspace-mode-manual:dot",
+            WorkspaceMode::Classic,
+        ),
+    ] {
+        let row = visual.debug_bounds(row).expect("mode row");
+        let name = visual.debug_bounds(name).expect("name");
+        let desc = visual.debug_bounds(description).expect("description");
+        assert_eq!(visual.debug_bounds(dot).is_some(), mode == selected);
+        assert!(
+            bottom <= row.top() && row.bottom() <= popup.bottom(),
+            "{key} at {width}: after {bottom:?}, row {row:?}, popup {popup:?}, name {name:?}, desc {desc:?}"
+        );
+        assert!(popup.left() <= row.left() && row.right() <= popup.right());
+        assert!(
+            row.left() <= name.left()
+                && desc.right() <= row.right()
+                && desc.bottom() <= row.bottom()
+        );
+        assert!(
+            name.size.width
+                >= mode_text_width(visual, label, FontWeight::SEMIBOLD, text_size) - px(0.5),
+            "{name:?}"
+        );
+        if width < GROUP_WINDOW_MIN_W {
+            assert!(name.bottom() <= desc.top());
+        } else {
+            assert!(name.top() == desc.top() && name.right() <= desc.left());
+        }
+        if wide {
+            let needed = mode_text_width(visual, key, FontWeight::NORMAL, text_size);
+            assert!(
+                desc.size.width >= needed - px(0.5) && desc.size.height == name.size.height,
+                "{} {key} needs {needed:?}, got {desc:?} beside {name:?}",
+                &*rust_i18n::locale()
+            );
+        }
+        bottom = row.bottom();
+    }
+    assert!(visual.debug_bounds("preset-row-2").is_none());
+}
+
+/// A mode change, dismiss and change back must all leave the shell receiving keyboard events.
+fn exercise_mode_picker(cx: &mut gpui::TestAppContext, width: f32) {
+    use gpui::{Modifiers, px, size};
+    let win = cx.open_window(size(px(width), px(480.)), |_, cx| ModeProbe {
+        mode: WorkspaceMode::Classic,
+        open: false,
+        root: cx.focus_handle(),
+    });
+    let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
+    visual.simulate_frame();
+    for (mode, click, expected) in [
+        (
+            WorkspaceMode::Classic,
+            "preset-description-0",
+            WorkspaceMode::AutoTrading,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            "header-workspace-mode-close",
+            WorkspaceMode::AutoTrading,
+        ),
+        (
+            WorkspaceMode::AutoTrading,
+            "preset-name-1",
+            WorkspaceMode::Classic,
+        ),
+    ] {
+        let pill = visual
+            .debug_bounds("header-workspace-mode-pill")
+            .expect("mode chip");
+        visual.simulate_click(pill.center(), Modifiers::none());
+        visual.simulate_frame();
+        check_mode_layout(&mut visual, width, mode);
+        let target = visual.debug_bounds(click).expect("selection or dismissal");
+        visual.simulate_click(target.center(), Modifiers::none());
+        visual.simulate_frame();
+        assert!(visual.debug_bounds("header-workspace-mode:popup").is_none());
+        win.update(cx, |probe, window, _| {
+            assert_eq!(probe.mode, expected);
+            assert!(probe.root.is_focused(window), "focus after {click}");
+        })
+        .expect("mode host");
+    }
+    visual.update(|window, _| window.remove_window());
+}
+
+/// Exercise the group resize floor at normal and double zoom alongside an unconstrained window.
+#[gpui::test]
+fn workspace_mode_picker_layout_and_switch(cx: &mut gpui::TestAppContext) {
+    use crate::window::group_window::GROUP_WINDOW_MIN_W;
+    use moon_core::config::{Language, UiThemeMode};
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for theme in [
+        UiThemeMode::Light,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+        UiThemeMode::Dark,
+    ] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(theme, 1.),
+                app,
+            )
+        });
+        for language in Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for width in [GROUP_WINDOW_MIN_W / 2., GROUP_WINDOW_MIN_W, 1280.] {
+                exercise_mode_picker(cx, width);
+            }
+        }
+    }
 }

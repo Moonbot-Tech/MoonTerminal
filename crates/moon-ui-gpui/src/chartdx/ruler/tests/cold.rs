@@ -32,6 +32,7 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
     "chrome::terminal_chrome::tests::preview_balance_keeps_the_total_and_status",
+    "chrome::terminal_chrome::tests::workspace_mode_picker_layout_and_switch",
     "panels::btc_mini::tests::btc_mini_two_hour_tape_is_centered",
     "panels::exchange_books::menu::tests::gear_enter_traps_tab_and_escape_returns_focus",
     "panels::exchange_books::menu::tests::keyboard_arrows_and_grips_follow_their_venue",

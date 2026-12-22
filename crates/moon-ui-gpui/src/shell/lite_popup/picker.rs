@@ -1,0 +1,173 @@
+//! Title, bordered group and selectable rows shared by the two workspace pickers.
+
+use crate::{design, panels::popup_close_button};
+use gpui::{prelude::FluentBuilder, *};
+use moon_ui::{MoonPalette, MoonRadio, h_flex, rgba_from, v_flex};
+
+/// One spacing unit on either edge of a row and between its three columns.
+const COLUMN_GAP: f32 = 10.;
+
+/// Reserve a line-height square for the radio and rounding, plus two group borders.
+/// Constrain the row before layout so wrapped descriptions count towards popup height.
+pub(crate) fn measured_width(names: f32, descriptions: f32, cx: &App) -> f32 {
+    let chrome = 4. * COLUMN_GAP + design::CONTROL_TIER.control_metrics().line_height;
+    names + descriptions + design::ui_value(cx, chrome) + 2.
+}
+
+/// Leave the picker surface's padding and border outside the rows.
+pub(crate) fn content_limit(viewport: f32, cx: &App) -> f32 {
+    (super::popup_width(viewport, cx) - 26.).max(1.)
+}
+
+/// Keep both headings the same distance from their first group.
+pub(crate) fn body(cx: &App) -> Div {
+    v_flex().gap(design::ui_px(cx, 8.))
+}
+
+/// At high zoom a narrow group needs the full line for its description.
+pub(crate) fn name_column(available: f32, width: Pixels, cx: &App) -> Option<Pixels> {
+    (available >= design::font_w(cx, 360.)).then_some(width)
+}
+
+/// Keep the dismiss button beside the title even when the heading wraps.
+pub(crate) fn heading(
+    title: String,
+    close_id: &'static str,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    p: MoonPalette,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .flex_none()
+        .w_full()
+        .items_center()
+        .child(
+            div()
+                .debug_selector(|| "picker-title".into())
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .text_color(rgb(p.text))
+                .child(title)
+                .text_size(design::t_body_step_px(cx, 2.))
+                .font_weight(FontWeight::BOLD),
+        )
+        .child(
+            div()
+                .debug_selector(move || close_id.into())
+                .flex_none()
+                .child(popup_close_button(close_id, close)),
+        )
+}
+
+/// Both catalogues clip the full-row selection fill at the group's rounded border.
+pub(crate) fn group(p: MoonPalette, cx: &App) -> Div {
+    v_flex()
+        .flex_none()
+        .w_full()
+        .border_1()
+        .border_color(rgb(p.border))
+        .rounded(design::ui_px(cx, 6.))
+        .overflow_hidden()
+}
+
+/// The name column is shared across a group. Omit its width to stack narrow rows.
+pub(crate) struct Choice {
+    pub index: usize,
+    pub radio_id: String,
+    pub name: String,
+    pub description: String,
+    pub active: bool,
+    pub blocked: bool,
+    pub first: bool,
+    pub name_width: Option<Pixels>,
+    pub text_size: Pixels,
+    pub actions_below: bool,
+}
+
+/// Only the selection target handles activation. Optional actions are appended as siblings.
+pub(crate) fn entry(
+    row: Choice,
+    activate: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Div {
+    let p = MoonPalette::active(cx);
+    let Choice {
+        index,
+        first,
+        blocked,
+        actions_below: below,
+        ..
+    } = row;
+    let stacked = row.name_width.is_none();
+    let select = h_flex()
+        .id(("preset-select", index))
+        .when(!blocked, |el| {
+            let key = activate.clone();
+            el.tab_index(0)
+                .cursor_pointer()
+                .focus_visible(|s| s.underline())
+                .on_click(move |_, window, cx| activate(window, cx))
+                .on_key_down(move |e, window, cx| {
+                    if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        key(window, cx)
+                    }
+                })
+        })
+        .when(below, |el| el.w_full())
+        .when(!below, |el| el.flex_1())
+        .min_w_0()
+        .items_start()
+        .gap(design::ui_px(cx, COLUMN_GAP))
+        .text_size(row.text_size)
+        .child(
+            div().flex_none().mt(design::ui_px(cx, 2.)).child(
+                MoonRadio::new(row.radio_id)
+                    .checked(row.active)
+                    .disabled(blocked),
+            ),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .whitespace_normal()
+                .when(stacked, |el| el.flex_col())
+                .when(!stacked, |el| el.gap(design::ui_px(cx, COLUMN_GAP)))
+                .child(
+                    div()
+                        .debug_selector(move || format!("preset-name-{index}"))
+                        .when(stacked, |el| el.w_full())
+                        .when_some(row.name_width, |el, width| el.flex_none().w(width))
+                        .when(row.active, |el| el.text_color(rgb(p.accent)))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(row.name),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("preset-description-{index}"))
+                        .when(stacked, |el| el.w_full())
+                        .when(!stacked, |el| el.flex_1())
+                        .min_w_0()
+                        .text_color(rgb(p.text_muted))
+                        .child(row.description),
+                ),
+        );
+    h_flex()
+        .w_full()
+        .flex_none()
+        .items_start()
+        .when(below, |el| el.flex_col())
+        .gap(design::ui_px(cx, COLUMN_GAP))
+        .debug_selector(move || format!("preset-row-{index}"))
+        .px(design::ui_px(cx, COLUMN_GAP))
+        .py(design::ui_px(cx, 8.))
+        .when(!first, |el| el.border_t_1().border_color(rgb(p.border)))
+        .when(row.active, |el| el.bg(rgba_from(p.accent, 0.12)))
+        .when(!blocked && !row.active, |el| {
+            el.hover(|s| s.bg(rgba_from(p.accent, 0.08)))
+        })
+        .child(select)
+}

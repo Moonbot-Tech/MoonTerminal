@@ -358,7 +358,7 @@ impl Shell {
                 self.picker
                     .problem(self.backend.read(cx).presets_writable, blocked),
                 send,
-                super::popup_width(window.viewport_size().width.into(), cx) - 26.,
+                super::picker::content_limit(window.viewport_size().width.into(), cx),
                 p,
                 cx,
             ),

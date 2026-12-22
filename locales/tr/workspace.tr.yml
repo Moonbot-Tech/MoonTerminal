@@ -4,14 +4,14 @@ _version: 1
 # The two workspace modes. AUTO and MANUAL are NAMES, not words: they stay Latin capitals in every
 # locale, like BUY/SELL/ON/OFF above in README's "намеренно НЕ переводим" list, so the mode a user
 # names in a screenshot or a chat is the same string everywhere.
-#
-# Two key shapes per mode, deliberately. The SHORT name is what an aggregate's scope marker
-# interpolates ("режим: MANUAL"), where the word "режим" is already the sentence. The `_item` label
-# is what the header dropdown lists, where the row must say what KIND of thing it selects.
 workspace.mode.auto: "AUTO"
 workspace.mode.classic: "MANUAL"
+# The tour schematics still use the expanded labels for their workspace chips.
 workspace.mode.auto_item: "AUTO modu"
 workspace.mode.classic_item: "MANUAL modu"
+workspace.mode.title: "Pencere modu"
+workspace.mode.auto_description: "Tüm çekirdekler: işlemler, emirler ve oto işlem durumu."
+workspace.mode.classic_description: "Seçili çekirdekte tek grafik ve manuel işlem."
 workspace.mode.classic_tip: "Manuel mod: yerleşim her sunucuya özeldir ve düzenlenebilir, pencereler ayrılabilir"
 workspace.mode.auto_tip: "Otomatik işlem çalışma alanı; yerleşim tüm sunucularda ortaktır, pencere ayırma kapalıdır"
 workspace.summary: "Çekirdek: %{configured} · hazır: %{ready} · sorun: %{problem}"
