@@ -628,6 +628,35 @@ fn switching_a_picker_moves_only_its_selected_pair() {
     );
 }
 
+/// A healthy sibling cannot mask the displayed core's failure or change the counter.
+#[test]
+fn menu_tracks_the_selected_consumer_and_stale_feed() {
+    use super::venues::{Availability, VenueRow};
+    let (mut books, source) = BooksViewModel::routed_source();
+    let column = &books.columns[0];
+    assert_eq!(column.cores.len(), 2);
+    books.venues.push(VenueRow {
+        key: column.selected.venue.clone(),
+        venue: column.venue.clone(),
+        names: vec!["CORE_A".into(), "CORE_B".into()],
+        availability: Availability::Available,
+    });
+    books.project(None);
+    let now = super::now_unix_ms_i64();
+    books.sample_fixture(&source, 14, now + 10_001);
+    assert!(books.sync_availability());
+    assert_eq!(books.chooser.rows[0].availability, Availability::Offline);
+    assert_eq!(books.chooser.count(), Some((1, 1)));
+    assert!(!books.sync_availability());
+    books.sample_fixture(&source, 14, now);
+    assert!(books.sync_availability());
+    assert_eq!(books.chooser.rows[0].availability, Availability::Available);
+    books.columns[0].selected.connected = false;
+    assert!(books.sync_availability());
+    assert_eq!(books.chooser.rows[0].availability, Availability::Offline);
+    assert_eq!(books.chooser.count(), Some((1, 1)));
+}
+
 /// A lost catalog can keep a dim book on its own venue but must not authorize the next choice.
 #[test]
 fn offline_book_keeps_its_pair_and_pending_order_only_on_the_original_core() {

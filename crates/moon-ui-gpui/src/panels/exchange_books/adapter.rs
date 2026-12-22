@@ -960,6 +960,31 @@ impl BooksViewModel {
         }
     }
 
+    /// Reflect the selected consumer and its sampled feed, even if a sibling is healthy.
+    pub(super) fn sync_availability(&mut self) -> bool {
+        let mut changed = false;
+        for column in &self.columns {
+            let Some(row) = self
+                .chooser
+                .rows
+                .iter_mut()
+                .find(|r| r.key == column.selected.venue)
+            else {
+                continue;
+            };
+            let state = if column.offline() {
+                venues::Availability::Offline
+            } else {
+                venues::Availability::Available
+            };
+            if row.available() && row.availability != state {
+                row.availability = state;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The view and subscriptions always see the same visible venues.
     pub fn visible(&self) -> impl Iterator<Item = &BookColumn> {
         self.columns

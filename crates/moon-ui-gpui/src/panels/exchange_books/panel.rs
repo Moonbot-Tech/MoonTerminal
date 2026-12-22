@@ -129,7 +129,7 @@ impl ExchangeBooksPanel {
         let kind = self.effective_kind(cx);
         let style_changed = visible && self.model.depth_theme.is_some() != (kind == BookKind::Bars);
         let mut header_changed = style_changed;
-        let mut rebuilt = false;
+        let mut chooser_changed = false;
         let notify = backend.update(cx, |b, _| {
             if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 self.ledger.sync(b, Default::default());
@@ -151,7 +151,7 @@ impl ExchangeBooksPanel {
             {
                 let source = b.session.market_source();
                 let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
-                rebuilt = true;
+                chooser_changed = true;
                 header_changed |= model.pair != self.model.pair || model.size != self.model.size;
                 if model.chooser.remember_new(&mut b.layout.book_venues) {
                     b.layout_dirty = true;
@@ -181,11 +181,12 @@ impl ExchangeBooksPanel {
                     if reset_axis { None } else { self.band },
                 );
             }
+            chooser_changed |= self.model.sync_availability();
             self.model.observe(b.session.store(), &mut self.status, now);
             visible && self.gate.should_notify(self.model.signature(b), now as f64)
         });
         let failed = backend.read(cx).layout_save_failed;
-        if rebuilt || self.menu.read(cx).failed != failed {
+        if chooser_changed || self.menu.read(cx).failed != failed {
             self.menu.update(cx, |menu, cx| {
                 if menu.list != self.model.chooser || menu.failed != failed {
                     menu.list = self.model.chooser.clone();
