@@ -294,8 +294,8 @@ fn core_line(
     let identity = if picker {
         let trigger =
             (measure(&name, !has_status).ceil() + chrome).max(design::ui_value(cx, PICKER_MIN_W));
-        identity.child(
-            MoonButton::new(("exchange-books-pick", core))
+        identity.child(super::picker::Trigger {
+            button: MoonButton::new("exchange-books-pick")
                 .xsmall()
                 .variant(MoonButtonVariant::Panel)
                 .width(trigger)
@@ -311,10 +311,9 @@ fn core_line(
                 .trailing_icon(
                     MoonButtonIconSlot::caret(MoonDisclosureDirection::DownUp, false).size(8.0),
                 )
-                .tooltip(full)
-                .on_click(move |event, window, cx| pick(core, event, window, cx))
-                .render(),
-        )
+                .tooltip(full),
+            pick: std::rc::Rc::new(move |event, window, cx| pick(core, event, window, cx)),
+        })
     } else {
         identity
             .when(!has_status, |name| name.font_family(design::mono()))
@@ -384,7 +383,10 @@ fn book_header(
     }
     header(cx)
         .debug_selector(|| format!("books-head-{core}"))
-        .id(("exchange-books-header", core))
+        .id(SharedString::from(format!(
+            "exchange-books-header-{:?}",
+            selected.venue
+        )))
         .tooltip(text_tooltip(tip))
         .child(heading)
         .child(core_line(column, size, width, pick, cx))
