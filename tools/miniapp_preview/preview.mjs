@@ -9862,7 +9862,7 @@ async function checkFullscreen(browser, html, texts) {
     return log.errors;
 }
 
-/** Exercise height-only changes too. They can resize a preset while the bar stays just as wide. */
+/** Exercise Auto on height-only changes and retain manual choices when Settings collapses to one column. */
 async function checkAutoScale(browser, html, texts) {
     const log = { errors: [], sent: [], assets: new Set() };
     const api = Object.assign(defaultApi(), coinApi(coinFeed({ book: true, marks: true, session: 3.27 })),
@@ -9979,6 +9979,11 @@ async function checkAutoScale(browser, html, texts) {
         await page.evaluate(() => window.scaleReply("small"));
         await chosen("large", 1.15);
         await page.setViewportSize(phone);
+        // The open detail survives rotation. Scale lives in the menu one Back away.
+        await page.waitForSelector(".settings-menu", { state: "detached" });
+        await page.waitForSelector('[data-settings-card="trades"]');
+        await page.evaluate(() => window.previewBack());
+        await assertSettingsRoot(page);
         await chosen("large", 1.15);
         await auto.click();
         await chosen("auto", 1);
