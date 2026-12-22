@@ -8070,7 +8070,7 @@ async function checkMarketSwitch(open, log, sent, expect) {
     }
 }
 
-// Trading from the chart: what each gesture sends, exactly once, and what it never sends.
+/** Check what each chart gesture sends exactly once and what it must never send. */
 async function tradeInteractions(browser, html, texts) {
     const failures = [];
     const expect = (cond, what) => { if (!cond) failures.push(what); };
@@ -8462,22 +8462,23 @@ async function tradeInteractions(browser, html, texts) {
 
     // A real one-finger touch drag on the chart (CDP touches, which the browser could scroll
     // with): the chart pans, the page and the section never scroll, no tab swipe, no refresh.
-    ({ page, context } = await open());
+    ({ page, context } = await open({}, true, { clock: true }));
     {
         const cdp = await context.newCDPSession(page);
+        // Keep real touch delivery and hit testing, but exclude CDP latency from the flick speed.
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
         const b = await page.locator("#coin-view .chart-wrap").boundingBox();
         const tx = Math.round(b.x + b.width * 0.3);
         const ty = Math.round(b.y + b.height * 0.5);
         log.sent.length = 0;
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: tx, y: ty }] });
-        // A sideways flick (180 px within a few tens of ms): on the live edge time lets go only
-        // for one, as the terminal's chart; a slower drag would keep time live.
         for (const [dx, dy] of [[30, 2], [90, 4], [180, 6]]) {
+            await page.clock.runFor(10);
             await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: tx + dx, y: ty + dy }] });
-            await page.waitForTimeout(10);
         }
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        await page.waitForTimeout(500);
+        await page.clock.runFor(500);
+        await page.clock.resume();
         const after = await page.evaluate(() => ({
             follow: document.querySelector("#coin-view .chart-wrap").getAttribute("data-follow"),
             page: document.scrollingElement.scrollTop,
