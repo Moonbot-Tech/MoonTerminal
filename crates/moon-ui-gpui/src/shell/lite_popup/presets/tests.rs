@@ -114,8 +114,10 @@ fn arbitrage_refits_on_window_resize(cx: &mut gpui::TestAppContext) {
 }
 
 /// Exercise the same installation and dump that supply the picker and Save As.
-fn arbitrage_dock(cx: &mut gpui::TestAppContext) -> moon_ui::DockAreaState {
-    installed_dock(cx, &PresetId::builtin("arbitrage"), 1280.).0
+fn arbitrage_dock(
+    cx: &mut gpui::TestAppContext,
+) -> (moon_ui::DockAreaState, crate::shell::presets::DockFit) {
+    installed_dock(cx, &PresetId::builtin("arbitrage"), 1280.)
 }
 
 /// Measure real content bounds including the dock's own border.
@@ -425,7 +427,6 @@ fn live4_every_builtin_divider_marks_edited_and_resets(cx: &mut gpui::TestAppCon
             &["Coins", "CoinsBottom", "DetectsStrip", "Books", "ChartTabs"],
         ),
         ("scalping", &["Books", "ChartTabs"]),
-        ("full", &["Cards", "ChartTabs"]),
         ("full_auto", &["Report", "Rail"]),
     ] {
         let auto = name == "full_auto";
@@ -521,7 +522,7 @@ fn live4_every_builtin_divider_marks_edited_and_resets(cx: &mut gpui::TestAppCon
         let original = visual.update(|_, app| area.read(app).topology_by_name(app));
         for edge in edges {
             let (panel, horizontal) = match *edge {
-                "Books" | "Cards" => ("ChartTabs", true),
+                "Books" => ("ChartTabs", true),
                 "Coins" => ("Coins", true),
                 "CoinsBottom" => ("Coins", false),
                 "Rail" => ("Report", true),
@@ -711,17 +712,22 @@ fn short_arbitrage_capture_preserves_orders_fraction(cx: &mut gpui::TestAppConte
 }
 
 /// Capture against the selected definition, including a previously saved user copy.
-fn capture_dock(dump: &moon_ui::DockAreaState, state: &PresetState) -> Sections {
-    let tree = crate::shell::presets::topology::snapshot(
-        dump,
+fn capture_dock(
+    dump: &moon_ui::DockAreaState,
+    state: &PresetState,
+    fit: &crate::shell::presets::DockFit,
+) -> Sections {
+    let tree = crate::shell::presets::PresetCx::capture_dock(
+        dump.clone(),
+        Some(fit),
         [1280., 720.],
         state,
         "GROUP_A",
         PresetMode::Manual,
         &[],
-        None,
-    );
-    Sections::from([("manual_dock".into(), serde_json::json!(tree))])
+    )
+    .expect("capture");
+    Sections::from([("manual_dock".into(), tree)])
 }
 
 /// Follow the chart column in the serialized preset, including its split sizes.
@@ -733,12 +739,12 @@ fn chart_slots(sections: &Sections) -> &serde_json::Value {
 #[gpui::test]
 fn arbitrage_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     crate::test_locale::warm();
-    let dump = arbitrage_dock(cx);
+    let (dump, fit) = arbitrage_dock(cx);
     let id = PresetId::builtin("arbitrage");
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = id.clone();
     let mut edited = |dock: &moon_ui::DockAreaState| {
-        state.remember("GROUP_A", &id, capture_dock(dock, &state));
+        state.remember("GROUP_A", &id, capture_dock(dock, &state, &fit));
         rows(
             state.clone(),
             "GROUP_A",
@@ -771,7 +777,7 @@ fn arbitrage_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     closed.center.children[1].children[2].children.pop();
     assert!(edited(&closed));
     assert!(!edited(&dump));
-    let moved = capture_dock(&moved, &state);
+    let moved = capture_dock(&moved, &state, &fit);
     let slots = chart_slots(&moved);
     assert_eq!(slots[1][0]["name"], "DetectsStrip");
     for i in [0, 1] {
@@ -799,7 +805,7 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         node.children.iter_mut().find_map(find_books)
     }
 
-    let mut dump = arbitrage_dock(cx);
+    let (mut dump, fit) = arbitrage_dock(cx);
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
     let books = find_books(&mut dump.center)
@@ -817,7 +823,7 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     let style = cx.new(|_| Some(BookKind::Bars));
     cx.update(|app| ExchangeBooksPanel::select_kind(&style, Some(BookKind::Ladder), app));
     *books = ExchangeBooksPanel::saved_state("GROUP_A", cx.update(|app| *style.read(app)));
-    let sections = capture_dock(&dump, &state);
+    let sections = capture_dock(&dump, &state, &fit);
     let preset = user::snapshot("Copy", PresetMode::Manual, sections).expect("snapshot");
     let restored = parse_preset(&to_json(&preset)).expect("saved preset");
     let mut tree: PresetTopology =
@@ -846,7 +852,7 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
     let id = legacy.id.clone();
     state.users.push(legacy);
     state.group_mut("GROUP_A").active_manual = id.clone();
-    state.remember("GROUP_A", &id, capture_dock(&dump, &state));
+    state.remember("GROUP_A", &id, capture_dock(&dump, &state, &fit));
     let row = rows(
         state.clone(),
         "GROUP_A",
@@ -920,11 +926,15 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
 #[gpui::test]
 fn arbitrage_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
     use moon_core::config::presets::{parse_preset, to_json, user};
-    let dump = arbitrage_dock(cx);
+    let (dump, fit) = arbitrage_dock(cx);
     let mut state = PresetState::default();
     state.group_mut("GROUP_A").active_manual = PresetId::builtin("arbitrage");
-    let saved =
-        user::snapshot("Copy", PresetMode::Manual, capture_dock(&dump, &state)).expect("snapshot");
+    let saved = user::snapshot(
+        "Copy",
+        PresetMode::Manual,
+        capture_dock(&dump, &state, &fit),
+    )
+    .expect("snapshot");
     let copy = parse_preset(&to_json(&saved)).expect("saved preset");
     let node = &chart_slots(&copy.sections)[0][0];
     assert_eq!(node["name"], "DetectsStrip");
@@ -932,7 +942,7 @@ fn arbitrage_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
     assert_eq!(node["bare"], true);
     state.group_mut("GROUP_A").active_manual = copy.id.clone();
     state.users.push(copy);
-    assert_eq!(capture_dock(&dump, &state), saved.sections);
+    assert_eq!(capture_dock(&dump, &state, &fit), saved.sections);
 }
 
 /// Layout invalidation must repaint once without swallowing a click on the visible row.

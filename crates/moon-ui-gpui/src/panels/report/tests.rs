@@ -38,25 +38,36 @@ fn live5_autopilot_shows_open_positions_on_apply_and_reset() {
     let before = state.clone();
     state.switch_plan("A", mode, &id, Sections::new(), factory);
     let apply = super::ReportPanel::apply_preset_filters;
-    assert!(apply(&mut layout, &before, &state));
+    assert!(apply(&mut layout, &before, &mut state, None));
     let key = super::AUTOPILOT_FILTERS;
     assert_eq!(layout.report_filters[key].show_open, Some(true));
     layout.report_filters.get_mut(key).expect("Auto").show_open = Some(false);
     let before = state.clone();
     state.reset("A", &PresetId::builtin("arbitrage"), |_| Sections::new());
-    assert!(!apply(&mut layout, &before, &state));
+    assert!(!apply(&mut layout, &before, &mut state, None));
     assert_eq!(layout.report_filters[key].show_open, Some(false));
     assert!(!state.is_edited("A", &id, factory));
     let before = state.clone();
     state.reset("A", &id, factory);
-    assert!(apply(&mut layout, &before, &state));
+    assert!(apply(&mut layout, &before, &mut state, None));
     assert_eq!(layout.report_filters[key].show_open, Some(true));
     assert_eq!(layout.report_filters[&dock].show_open, Some(false));
+    let before = state.clone();
+    let undo_open = state
+        .undo
+        .as_ref()
+        .expect("reset snapshot")
+        .autopilot_show_open;
+    state
+        .undo_reset(state.reset_generation)
+        .expect("undo reset");
+    assert!(apply(&mut layout, &before, &mut state, undo_open));
+    assert_eq!(layout.report_filters[key].show_open, Some(false));
     state.pending_auto_apply = true;
     let before = state.clone();
     state.pending_auto_apply = false;
     layout.report_filters.clear();
-    assert!(apply(&mut layout, &before, &state));
+    assert!(apply(&mut layout, &before, &mut state, None));
     assert_eq!(layout.report_filters[key].show_open, Some(true));
 }
 

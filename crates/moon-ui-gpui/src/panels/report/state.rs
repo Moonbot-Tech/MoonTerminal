@@ -386,11 +386,12 @@ fn metadata_apply_plan(
 }
 
 impl ReportPanel {
-    /// Reapply the built-in's default on selection and reset, outside the layout fingerprint.
+    /// Apply or undo the built-in's report default outside the layout fingerprint.
     pub(crate) fn apply_preset_filters(
         layout: &mut moon_core::config::WindowLayout,
         previous: &moon_core::config::presets::PresetState,
-        next: &moon_core::config::presets::PresetState,
+        next: &mut moon_core::config::presets::PresetState,
+        undo_open: Option<bool>,
     ) -> bool {
         let switched = previous.active_auto != next.active_auto;
         let first = previous.pending_auto_apply && !next.pending_auto_apply;
@@ -400,13 +401,16 @@ impl ReportPanel {
                 .as_ref()
                 .is_some_and(|undo| undo.preset == next.active_auto);
         if next.active_auto.0 == moon_core::config::presets::BUILTIN_FULL_AUTO
-            && (switched || first || reset)
+            && (switched || first || reset || undo_open.is_some())
         {
-            layout
+            let filters = layout
                 .report_filters
                 .entry(AUTOPILOT_FILTERS.into())
-                .or_default()
-                .show_open = Some(true);
+                .or_default();
+            if reset && let Some(undo) = next.undo.as_mut() {
+                undo.autopilot_show_open = Some(filters.show_open.unwrap_or(true));
+            }
+            filters.show_open = Some(undo_open.unwrap_or(true));
             return true;
         }
         false

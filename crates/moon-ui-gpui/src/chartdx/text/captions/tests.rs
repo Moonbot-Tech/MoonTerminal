@@ -43,6 +43,137 @@ fn row_plan_fixture() -> (ChartLabelsCfg, Vec<LabelText>) {
     (cfg, texts)
 }
 
+/// Prepare the chart through GPUI so the assertions see the same plates and control
+/// rectangles as the renderer and the mouse hit test.
+#[derive(Clone)]
+struct OverlayProbe(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl gpui::Render for OverlayProbe {
+    /// Use the chart content width measured by the 1100 by 760 dock test.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::Styled as _;
+        gpui::gpu_canvas(self.clone())
+            .w(gpui::px(638.))
+            .h(gpui::px(460.))
+    }
+}
+
+impl gpui::GpuCanvasDriver for OverlayProbe {
+    /// Request text preparation in the simulated frame.
+    fn frame(&mut self, _: gpui::GpuFrameInfo) -> gpui::GpuFrameDecision {
+        gpui::GpuFrameDecision::RequestPresent
+    }
+
+    /// Exercise the shipped rows with synthetic values and an extra long name in the book strip.
+    fn prepare_text(&mut self, ctx: &mut gpui::GpuCanvasTextContext<'_>) -> anyhow::Result<()> {
+        use super::super::labels::{ActionMark, LabelAction};
+        use crate::chartdx::{ChartEngine, PaneRender};
+        use moon_core::config::{ARB_PART_BASE, ChartLabelField as Field, ChartTheme};
+
+        let chart = ChartEngine::new(0., ChartTheme::default());
+        let mut state = chart.state.borrow_mut();
+        let mut cfg = ChartLabelsCfg::default();
+        let mut pane = PaneRender::new();
+        let mut add = |field, value: &str| {
+            let row = cfg
+                .rows
+                .iter()
+                .position(|r| r.parts[0].field == field)
+                .expect("shipped row");
+            let venue = field == Field::ArbColumn;
+            cfg.rows[row].plate = true;
+            pane.labels.texts.push(LabelText {
+                row,
+                part: if venue { ARB_PART_BASE } else { 0 },
+                text: value.into(),
+                prefix: if venue {
+                    "EX-XX ".into()
+                } else {
+                    String::new()
+                },
+                reachable: true,
+                venue: venue.then(|| (3, String::new())),
+                sign: None,
+                color: None,
+                bar: None,
+                volume_menu: false,
+                action: field
+                    .action()
+                    .map(|action| LabelAction::Market(ActionMark { action })),
+            });
+            row
+        };
+        let title = add(Field::Core, "CORE_A");
+        let badge = add(Field::ScaleBadge, "10%");
+        let venue = add(Field::ArbColumn, "1234.56789");
+        add(Field::ActPanicSell, "Panic Sell");
+        add(Field::ActCancelBuy, "Cancel Buy");
+        let strip = add(Field::Coin, &"CORE_B".repeat(12));
+        cfg.rows[strip].parts[0].field = Field::Core;
+        state.chart_labels = std::rc::Rc::new(cfg);
+        state.panes.push(pane);
+        for len in (5..=53).step_by(3) {
+            state.panes[0].labels.texts[0].text = "M".repeat(len);
+            let geom = CaptionGeomInput {
+                pane_right: 638.,
+                plot_left: 56.,
+                plot_right: 638. - 176.,
+                orderbook_enabled: true,
+                orderbook_left: 638. - 176.,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, geom, gpui::black())?;
+            let pane = &state.panes[0];
+            let plates = &pane.caption_plates;
+            assert!(plates[badge][2] > 0. && plates[strip][2] > 0., "{plates:?}");
+            if len == 5 || len == 53 {
+                assert_eq!(plates[title][2] > 0., len == 5);
+            }
+            assert_eq!(pane.action_rects.len(), 2);
+            assert!(plates[venue][2] > 0.);
+            let mut boxes: Vec<_> = plates.iter().copied().filter(|b| b[2] > 0.).collect();
+            for button in &pane.action_rects {
+                assert!(plates[venue][1] + plates[venue][3] <= button.y);
+                boxes.push([button.x, button.y, button.w, button.h]);
+            }
+            for (i, &[x, y, w, h]) in boxes.iter().enumerate() {
+                for &[a, b, c, d] in &boxes[..i] {
+                    assert!(
+                        x + w <= a || a + c <= x || y + h <= b || b + d <= y,
+                        "title length {len}: {boxes:?}"
+                    );
+                }
+            }
+        }
+        self.0.set(true);
+        Ok(())
+    }
+
+    /// The published rectangles are available before backend-specific drawing.
+    fn draw(&mut self, _: &mut gpui::GpuCanvasDrawContext<'_>) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+/// Catch collisions across the width where the centre title begins to crowd the scale.
+#[test]
+fn live5_chart_labels_clear_the_scale_badge_at_1100_by_760() {
+    crate::test_support::fixtures::on_visual_stack(|| {
+        let mut app = gpui::TestAppContext::single();
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let window = app.open_window(gpui::size(gpui::px(1100.), gpui::px(760.)), |_, _| {
+            OverlayProbe(ran.clone())
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
+        visual.simulate_frame();
+        assert!(ran.get(), "GPUI must prepare the chart overlays");
+    });
+}
+
 /// Measures grouping and row construction against cloning pristine rows in the test profile.
 #[test]
 #[ignore]

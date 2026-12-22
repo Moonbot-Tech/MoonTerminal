@@ -21,37 +21,6 @@ fn taken(pairs: &[(LabelAlign, f32)]) -> Taken {
     taken
 }
 
-/// Reproduce the plot in a 1100 by 760 window, including the price gutter and depth strip.
-#[test]
-fn live5_chart_labels_clear_the_scale_badge_at_1100_by_760() {
-    for chart in [518., 638.] {
-        let plot = chart - 56. - 176. - 12.;
-        let badge = (plot - 27., plot);
-        let mut occupied = taken(&[(LabelAlign::Right, 27.)]);
-        let title = 270_f32.min(band_max_w(plot, None, false, LabelAlign::Center, occupied));
-        let center = ((plot - title) * 0.5, (plot + title) * 0.5);
-        assert!(center.1 + CAPTION_GAP <= badge.0, "{center:?} {badge:?}");
-        occupied.set(LabelAlign::Center, title);
-        let left = band_max_w(plot, None, false, LabelAlign::Left, occupied);
-        assert!(left + CAPTION_GAP <= center.0);
-
-        // Cancel Buy and Panic Sell stay at the right edge of the volume band.
-        let panic = (plot - 106., plot);
-        let cancel = (panic.0 - CAPTION_GAP - 106., panic.0 - CAPTION_GAP);
-        let mut bottom = Taken::default();
-        bottom.set_extent(LabelAlign::Right, plot - cancel.0, 25.);
-        let eye = (
-            10.,
-            10. + line_budget(plot, LabelAlign::Left, bottom, 0., 10.),
-        );
-        assert!(eye.1 - eye.0 >= 35. && eye.1 + CAPTION_GAP <= cancel.0 && cancel.1 < panic.0);
-        let venue = (10., 255.);
-        let height = bottom.blocking_height(LabelAlign::Left) + CAPTION_GAP;
-        let space = line_budget(plot, LabelAlign::Left, bottom, height, venue.0);
-        assert!(venue.1 - venue.0 <= space && height >= 25. + CAPTION_GAP);
-    }
-}
-
 /// A long detect line: the figures beside it are held to their share so the sentence stays legible.
 #[test]
 fn long_prose_holds_the_figures_to_a_share() {

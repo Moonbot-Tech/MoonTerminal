@@ -72,7 +72,10 @@ impl RenderState {
                 plate: row_cfg.plate,
                 size: (base * style.size_mult).clamp(6.0, CAPTION_SIZE_MAX),
                 wraps: field.is_some_and(ChartLabelField::wraps),
-                whole: text.venue.is_some() || field == Some(ChartLabelField::Core),
+                whole: text.venue.is_some()
+                    || (field == Some(ChartLabelField::Core)
+                        && zone == LabelZone::ChartTop
+                        && align == LabelAlign::Center),
                 lines: 1,
                 wrap_ix: usize::MAX,
             })

@@ -1149,7 +1149,8 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
             app,
         );
     });
-    for (width, expected) in [(800., 220.), (1600., 400.)] {
+    // At 800 the divider and chart leave 154 px. At 880 the full quarter fits.
+    for (width, expected) in [(800., 154.), (880., 220.), (1600., 400.)] {
         let mut area = None;
         let window = cx.open_window(size(px(width), px(600.)), |window, cx| {
             let dock = cx.new(|cx| DockArea::new("workspace", Some(DOCK_VERSION), window, cx));
@@ -1875,7 +1876,9 @@ fn explicit_middle_chart_yields_only_above_the_book_minimum() {
     let preferred = dock.clone();
     let mut fit = super::DockFit::default();
     fit.fit(&mut dock, [1280., 720.]);
-    assert_eq!(dock, preferred);
+    // The width already compresses the books. Only height should change below.
+    let fitted = dock.clone();
+    assert_eq!(fit.preferred_topology(fitted.clone()), preferred);
     fit.fit(&mut dock, [1280., 300.]);
     let DockTopologyNode::Split { items, .. } = &dock.center else {
         panic!("root")
@@ -1886,7 +1889,8 @@ fn explicit_middle_chart_yields_only_above_the_book_minimum() {
     assert!(sizes[1].expect("chart") >= 156.);
     assert!((sizes.iter().flatten().sum::<f32>() - 288.).abs() < 0.01);
     fit.fit(&mut dock, [1280., 720.]);
-    assert_eq!(dock, preferred);
+    assert_eq!(dock, fitted);
+    assert_eq!(fit.preferred_topology(dock), preferred);
 }
 
 /// Removing a leaf changes a column's identity but must not convert its fitted width into an edit.

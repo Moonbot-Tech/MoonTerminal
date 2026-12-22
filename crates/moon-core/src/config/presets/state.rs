@@ -96,6 +96,8 @@ pub struct UndoEntry {
     pub memory: Option<Sections>,
     pub profile_memory: Option<Sections>,
     pub auto_memory: Option<Sections>,
+    /// Report preference temporarily overridden by an Autopilot reset.
+    pub autopilot_show_open: Option<bool>,
 }
 
 /// A protected file must never trigger the first-run preset path.
@@ -446,6 +448,7 @@ impl PresetState {
             memory: self.groups.get_mut(group).and_then(|g| g.memory.remove(id)),
             profile_memory: self.profile_memory.remove(id),
             auto_memory: self.auto_memory.remove(id),
+            autopilot_show_open: None,
         });
         self.defaults(group, id, factory)
     }

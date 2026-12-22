@@ -33,7 +33,8 @@ fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestA
         ..Default::default()
     };
     let mut fit = crate::shell::presets::DockFit::default();
-    fit.fit(&mut layout, [800., 500.]);
+    // Wide enough to keep both panes but too narrow for the preferred three books.
+    fit.fit(&mut layout, [960., 500.]);
     let Node::Split { sizes, .. } = &layout.center else {
         panic!("chart and books")
     };
