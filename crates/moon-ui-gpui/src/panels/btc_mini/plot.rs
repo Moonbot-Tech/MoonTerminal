@@ -11,6 +11,7 @@ use crate::design;
 
 /// Four equally spaced prices from the high to the low, fitted to the visible tape.
 struct Scale {
+    tape: (f64, f64),
     high: f64,
     step: f64,
 }
@@ -32,16 +33,17 @@ impl Scale {
         // Two ticks keep neighboring labels distinct when a midpoint lands on a rounding tie.
         let step = ((high - low) / 1.8 / quantum).ceil().max(2.) * quantum;
         Self {
+            tape: (low, high),
             high: f64::midpoint(high, low) + 1.5 * step,
             step,
         }
     }
 
-    /// Off-scale references keep their value at the nearest edge without changing the range.
+    /// Chart padding is not traded range. Pin even a close just beyond the tape.
     fn edge(&self, price: f32) -> Option<f32> {
-        if f64::from(price) > self.high {
+        if f64::from(price) > self.tape.1 {
             Some(0.)
-        } else if f64::from(price) < self.high - 3. * self.step {
+        } else if f64::from(price) < self.tape.0 {
             Some(1.)
         } else {
             None
@@ -162,7 +164,7 @@ pub(super) fn chart(line: Rc<Line>, tick: Option<f64>, color: u32, cx: &App) -> 
                         }
                         if let Some(day) = line.day {
                             let mut dash = PathBuilder::stroke(px(1.));
-                            let y = scale.y(day);
+                            let y = scale.edge(day).unwrap_or_else(|| scale.y(day));
                             let start = if scale.edge(day).is_some() {
                                 (w - 24.).max(0.)
                             } else {
