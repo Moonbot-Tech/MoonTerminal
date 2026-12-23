@@ -38,6 +38,7 @@ hotkeys.builtin.wheel_pan: "[Shift o Alt + Rueda] mueve el gráfico a izquierda/
 hotkeys.builtin.esc_close: "[Esc] cerrar el gráfico activo de Main sin salir del modo de dibujo. Si «Ventas a zona» está activo, la primera pulsación solo sale de ese modo."
 hotkeys.builtin.reset_windows: "[Ctrl+Shift+F10] restablecer las posiciones de todas las ventanas"
 hotkeys.builtin.x_sync: "[Shift+Clic central] en el gráfico — sincroniza la escala de tiempo en todos los gráficos de la ventana"
+hotkeys.builtin.tab_close: "[Clic central] en la pestaña de un gráfico — la cierra"
 hotkeys.builtin.cancel_hover: "[Tab o Del] sobre la línea de una orden de entrada — cancelar esa orden; mantener pulsado y barrer con el ratón cancela cada orden de entrada bajo el cursor (mientras Del sea la tecla de borrar figuras: primero se borra la figura bajo el cursor, si no se cancela la orden bajo el cursor y, sin orden, se borra la figura seleccionada)"
 hotkeys.builtin.draw_click: "[Ctrl+Clic izquierdo] iniciar o agarrar una figura en el gráfico con una herramienta seleccionada. En macOS usa Cmd+Clic izquierdo."
 hotkeys.builtin.fig_menu: "[Clic derecho] en una figura — el menú de la figura"

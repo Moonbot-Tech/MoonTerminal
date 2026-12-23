@@ -106,3 +106,5 @@ fn right_click_never_expands_a_single_chart_into_a_stack() {
     );
     assert_eq!(stack_toggle_target(true, 3), Some(false));
 }
+
+mod tab_close;

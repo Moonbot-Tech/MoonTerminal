@@ -532,11 +532,12 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
 /// Returns:
 ///     The block.
 pub(super) fn builtin(open: bool, on_toggle: Action, cx: &App) -> AnyElement {
-    const LINES: [&str; 11] = [
+    const LINES: [&str; 12] = [
         "hotkeys.builtin.wheel_zoom",
         "hotkeys.builtin.wheel_pan",
         "hotkeys.builtin.wheel_super_zoom",
         "hotkeys.builtin.x_sync",
+        "hotkeys.builtin.tab_close",
         "hotkeys.builtin.cancel_hover",
         "hotkeys.builtin.draw_click",
         "hotkeys.builtin.fig_menu",
