@@ -188,6 +188,8 @@ pub struct CoinPositionDto {
     pub core_name: String,
     pub is_short: bool,
     pub pending: bool,
+    /// Held quantity in the base coin of a filled order; `None` while the order holds no position.
+    pub qty: Option<f64>,
     pub entry: f64,
     pub take: Option<f64>,
     pub stop: Option<f64>,

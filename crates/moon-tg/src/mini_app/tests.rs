@@ -222,6 +222,7 @@ fn frozen_coin_overlays(
         core_name: name.to_string(),
         is_short: row.is_short,
         pending: row.pending,
+        qty: moon_core::feed::order_math::position_qty(row).filter(|_| row.filled),
         entry: row.buy_price,
         take: super::charts::drawn_take(row),
         stop: super::charts::drawn_stop(row),

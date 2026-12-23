@@ -1210,6 +1210,7 @@ pub(super) fn coin_overlays(
         core_name: name.to_string(),
         is_short: row.is_short,
         pending: row.pending,
+        qty: row.quantity.filter(|_| row.filled),
         entry: row.buy_price,
         // Already as the terminal draws them (`drawn_take`, `drawn_stop`).
         take: row.take,

@@ -1,6 +1,7 @@
 // The Chart tab: market tabs, the market read, the mounted view and the layout of its rows.
 //
-// Owns: the mounted view's key, the market read's generation and retry, and the tab's nodes.
+// Owns: the mounted view's key, the market read's generation and retry, the position that read
+//   answers for, and the tab's nodes.
 // Exports: CHART_TAB, paintChart, initChartTab (installs the opener, the order view and the bar
 //   host).
 // Must not: trade by itself: the stage and trade/ do.
@@ -42,6 +43,10 @@ let chartMarketGen = 0;
 let chartMounted = "";
 
 let marketRetryTimer = null;
+
+// What the chart's poll last said this core holds here (heldKey); null before its first reply,
+// "" when the read asked for since was dropped.
+let heldSeen = null;
 
 let marketRow = null;
 
@@ -97,6 +102,24 @@ function denyTrading() {
     paintPosition();
 }
 
+/** This core's filled orders on the chart, as the poll `d` reports them: side, size and entry. */
+function heldKey(d, core) {
+    var held = (Array.isArray(d.positions) ? d.positions : []).filter(function (p) { return Number(p.core) === core && p.qty > 0; });
+    return JSON.stringify(held.map(function (p) { return [p.is_short, p.qty, p.entry].join(); }).sort());
+}
+
+/** Read the market again, once, when the poll shows a position its last read did not know. */
+function followPosition(d) {
+    var t = activeTab();
+    if (!t) return;
+    var key = heldKey(d, t.c);
+    var known = chartMarket && typeof chartMarket === "object";
+    // The first reply has nothing to differ from but the read made on mount.
+    var changed = heldSeen === null ? known && !!chartMarket.position !== (key !== "[]") : key !== heldSeen;
+    heldSeen = key;
+    if (changed && !chartViewOnly() && chartMarket !== "missing") refreshChartMarket();
+}
+
 /** Read the active tab's market: futures or spot, leverage, the position, the minimum. */
 function refreshChartMarket() {
     var t = activeTab();
@@ -117,6 +140,7 @@ function refreshChartMarket() {
             }, MARKET_RETRY_MS);
         }
         if (res.cancelled) {
+            heldSeen = "";
             if (chartUnavailable) retry();
             return;
         }
@@ -215,6 +239,7 @@ export function paintChart() {
         revealSideMarket = true;
         feedback.style.removeProperty("--chart-plot-width");
         setChartMarket(null);
+        heldSeen = null;
         setChartUnavailable(false);
         releaseArm();
         resetChartDrawer();
@@ -300,6 +325,7 @@ export function paintChart() {
                 }
                 paintPosition();
                 paintChartCore();
+                followPosition(d);
             },
             onFollow: function (on) {
                 // LIVE only for a chart that exists and has left the live edge.
