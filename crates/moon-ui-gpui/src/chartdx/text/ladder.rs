@@ -14,9 +14,9 @@ const LADDER_TEXT_PAD_X: f32 = 4.0;
 const LADDER_RUN_SLOTS: i64 = 512;
 
 /// Only a cursor anchored beyond the volume column needs a measurement before drawing.
-pub(super) enum LadderPass {
+pub(super) enum LadderPass<'a> {
     MeasureVolumes,
-    Draw,
+    Draw(&'a [PlacedLabel]),
 }
 
 /// Format each row's volume and price for the text pass, once per rebuild.
@@ -93,7 +93,7 @@ impl RenderState {
         ctx: &mut GpuCanvasTextContext<'_>,
         idx: usize,
         sf: f32,
-        pass: LadderPass,
+        pass: LadderPass<'_>,
     ) -> anyhow::Result<Option<f32>> {
         let (grid, view, max_notional, big_pct, big_color) = {
             let pr = &self.panes[idx];
@@ -129,6 +129,16 @@ impl RenderState {
         let big_ink = color(self.ladder_volume_ink(big_color));
         let delta = self.label_font_delta;
         let pr = &mut self.panes[idx];
+        if let LadderPass::Draw(placed) = pass {
+            // Only keep plates that reach the book. Most order and figure labels end at
+            // its edge and need no further checks for each visible ladder row.
+            pr.ladder_captions.extend(placed.iter().filter_map(|p| {
+                let rect = crate::chartdx::render_state::readout_rect_dst(
+                    p.x, p.y, p.w, p.h, p.ax, p.ay, 1.,
+                );
+                (rect[0] < right && rect[0] + rect[2] > left).then_some(rect)
+            }));
+        }
         let [pane_x, pane_y, pane_w, _] = pr.pane_bounds;
         let close = crate::design::chart_close_bounds(
             (pane_x + pane_w) / sf,

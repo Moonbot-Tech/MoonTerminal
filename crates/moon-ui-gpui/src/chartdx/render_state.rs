@@ -251,7 +251,8 @@ fn readout_text_width(label: &str, measured: f32) -> f32 {
     measured.max(label.chars().count() as f32 * READOUT_FALLBACK_FONT_W)
 }
 
-fn readout_rect_dst(
+/// Padded readout bounds for the GPU at device scale, or for text exclusion at unit scale.
+pub(in crate::chartdx) fn readout_rect_dst(
     anchor_x: f32,
     anchor_y: f32,
     text_w: f32,

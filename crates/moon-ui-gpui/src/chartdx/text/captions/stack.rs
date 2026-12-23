@@ -30,9 +30,9 @@ impl RenderState {
         // Whether anything has actually been PUT on the pane. Not the loop index: the first line
         // of a band is exempt from the clamp below, and "first" means first DRAWN.
         let mut any_drawn = false;
-        let mut remaining = rows.iter_mut().peekable();
-        while let Some(row) = remaining.next() {
-            let previous_y = y;
+        let mut remaining = rows;
+        while let Some((row, tail)) = remaining.split_first_mut() {
+            remaining = tail;
             // The module's own spacing, in the direction the band runs: below the previous line in
             // a band that fills downward, above it in one that fills upward. On the FIRST line it
             // is the indent from the band's own edge, which is the case an "after this module"
@@ -49,8 +49,16 @@ impl RenderState {
                 // Squeezing the first sentence into the leftover next to a one-line caption wraps
                 // it in half and still reads as printing through the name.
                 // Venue prices also need an intact line above the market buttons.
-                if venues || row.cells.iter().any(Cell::has_wrap) {
-                    let clear_at = budget.taken.blocking_height(budget.align) + CAPTION_GAP;
+                let crowded_eye = row.cells.iter().flat_map(|cell| &cell.items).any(|item| {
+                    item.is_eye(texts) && column.max_w < item.line_h() + ACTION_PLATE_W
+                });
+                if venues || crowded_eye || row.cells.iter().any(Cell::has_wrap) {
+                    let blocking = budget.taken.blocking_height(budget.align);
+                    let clear_at = if venues && blocking == 0. {
+                        0.
+                    } else {
+                        blocking + CAPTION_GAP
+                    };
                     if clear_at > travelled {
                         let extra = clear_at - travelled;
                         y += if downward { extra } else { -extra };
@@ -64,20 +72,30 @@ impl RenderState {
             } else {
                 y - gap - limit_y
             };
-            if !downward && venues {
-                let eye = remaining.peek().filter(|next| {
+            let mut clearance = 0.;
+            if venues {
+                // Other rows can stand between the roster and the eye in a saved layout.
+                // Fit both fill directions before the per-line clipping rule drops any prices.
+                // Leave the adjoining plate clear of a button that follows the roster.
+                if remaining.first().is_some_and(|next| {
                     next.cells
                         .iter()
                         .flat_map(|cell| &cell.items)
-                        .any(|item| item.is_eye(texts))
-                });
-                let reserve = eye.map_or(0., |next| next.height() + next.stack_gap(texts, false));
+                        .any(|it| it.trading_button(texts))
+                }) {
+                    clearance =
+                        super::super::caption::ACTION_PAD_Y + super::super::caption::PLATE_PAD_Y;
+                }
+                let reserve: f32 = remaining
+                    .iter()
+                    .map(|next| next.height() + next.stack_gap(texts, false))
+                    .sum();
                 for cell in &mut row.cells {
-                    cell.fit_venues(texts, available_h - reserve);
+                    cell.fit_venues(texts, available_h - reserve - clearance);
                 }
                 row.cells.retain(|cell| !cell.items.is_empty());
                 if row.cells.is_empty() {
-                    y = previous_y;
+                    // Keep the clearance above trading controls even for the eye alone.
                     continue;
                 }
             }
@@ -143,7 +161,8 @@ impl RenderState {
             )?;
             used_w = used_w.max(row_w);
             any_drawn = true;
-            y += if downward { row_h } else { -row_h };
+            let advance = row_h + clearance;
+            y += if downward { advance } else { -advance };
         }
         let used_h = if downward {
             (y - start_y).max(0.0)

@@ -53,7 +53,7 @@ pub(super) struct CursorLabelFrame {
 }
 
 impl RenderState {
-    /// Draw the crosshair's figures and reserve their padded plates before ladder text.
+    /// Draw the crosshair's figures and publish their plates with the other readouts.
     ///
     /// Each figure gets the same opaque plate it always had (`placed`), and figures sharing a
     /// column and a side stack outward one plate-height apart, so their plates touch but never
@@ -149,11 +149,6 @@ impl RenderState {
                 (frame.cy - frame.gap - offset, 1.0)
             };
             let m = self.draw_label_text(ctx, text, x, y, ax, ay, frame.color)?;
-            if self.panes[idx].ladder_grid.is_some() {
-                self.panes[idx]
-                    .ladder_captions
-                    .push(readout_rect_dst(x, y, m, ax, ay, 1.));
-            }
             placed.push(PlacedLabel {
                 x,
                 y,

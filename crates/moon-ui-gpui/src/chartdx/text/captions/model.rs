@@ -316,6 +316,16 @@ impl Row {
     /// A stacked square button extends beyond its line box and must clear the previous plate.
     pub(super) fn stack_gap(&self, texts: &[LabelText], first: bool) -> f32 {
         if !first
+            && self
+                .cells
+                .iter()
+                .flat_map(|cell| &cell.items)
+                .any(|it| it.is_eye(texts))
+        {
+            // In a saved layout another button can sit immediately below the eye.
+            return self.gap.max(2. * super::super::caption::ACTION_PAD_Y);
+        }
+        if !first
             && self.cells.iter().flat_map(|cell| &cell.items).any(|item| {
                 texts[item.pos]
                     .action

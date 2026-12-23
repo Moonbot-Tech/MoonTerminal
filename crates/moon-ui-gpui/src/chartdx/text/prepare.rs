@@ -290,7 +290,7 @@ impl RenderState {
                 // derive volume/percentage from the book view, while the backend cursor layer
                 // draws the line.
                 self.draw_ghost_cursor_labels(ctx, idx, sf, &mut placed)?;
-                self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw)?;
+                self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw(&placed))?;
                 // Keep whichever layout is current and park the other as next frame's buffer.
                 // Without the `else` the collapsed pane was left with no layout at all, so the
                 // next frame compared against an empty one and flagged a change every frame.
@@ -980,8 +980,8 @@ impl RenderState {
                 self.draw_ghost_cursor_labels(ctx, idx, sf, &mut placed)?;
             }
 
-            // Both the real pointer and the comparison ghost have reserved their plates now.
-            self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw)?;
+            // All book readouts now have their final rectangles, even without a cursor.
+            self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw(&placed))?;
 
             // sync_readout_params builds backdrop badges from the frame's completed label layout.
             // Compare layouts because zoom changes Y even when text and width stay unchanged;

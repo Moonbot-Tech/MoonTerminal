@@ -376,55 +376,68 @@ fn book_frame(
     Ok(state.panes.pop().expect("prepared pane"))
 }
 
+/// A roster with both actionable venues at the end and, optionally, the two live controls.
+fn venue_fixture(cfg: &mut ChartLabelsCfg, trading: bool) -> crate::chartdx::PaneRender {
+    use super::super::labels::{ActionMark, LabelAction};
+    use crate::chartdx::PaneRender;
+    use moon_core::config::{ARB_PART_BASE, ChartLabelField as Field, FILTER_HEADER_PART};
+
+    let mut pane = PaneRender::new();
+    for (row, module) in cfg.rows.iter_mut().enumerate() {
+        let field = module.parts[0].field;
+        let count = match field {
+            Field::ArbColumn => 11,
+            Field::ActCancelBuy | Field::ActPanicSell if trading => 1,
+            Field::StrategyFilters | Field::SessionPnl | Field::ActAutoFigures => 1,
+            _ => continue,
+        };
+        module.plate = true;
+        for code in 0..count {
+            let venue = field == Field::ArbColumn;
+            pane.labels.texts.push(LabelText {
+                row,
+                part: match field {
+                    Field::ArbColumn => ARB_PART_BASE + usize::from(code),
+                    Field::StrategyFilters => FILTER_HEADER_PART,
+                    _ => 0,
+                },
+                text: match field {
+                    Field::ActCancelBuy => "Cancel Buy",
+                    Field::ActPanicSell => "Panic Sell",
+                    Field::ActAutoFigures => "x",
+                    _ => "100.25",
+                }
+                .into(),
+                prefix: if venue {
+                    format!("EX-{code} ")
+                } else {
+                    String::new()
+                },
+                venue: venue.then(|| (code, String::new())),
+                reachable: matches!(code, 8 | 10),
+                action: field
+                    .action()
+                    .map(|action| LabelAction::Market(ActionMark { action })),
+                sign: None,
+                color: None,
+                bar: None,
+                volume_menu: false,
+            });
+        }
+    }
+    pane
+}
+
 /// Bottom anchoring must leave the eye and the first actionable prices below the top captions.
 #[test]
 fn short_pane_fits_venues_below_captions_and_keeps_the_eye() {
     check_overlay(|ctx| {
-        use super::super::labels::{ActionMark, LabelAction};
-        use crate::chartdx::{ChartEngine, PaneRender};
-        use moon_core::config::{ARB_PART_BASE, ChartLabelField as Field, FILTER_HEADER_PART};
-
-        let chart = ChartEngine::new(0., Default::default());
+        use moon_core::config::ChartLabelField as Field;
+        let chart = crate::chartdx::ChartEngine::new(0., Default::default());
         let mut state = chart.state.borrow_mut();
-        let mut pane = PaneRender::new();
         let mut cfg = ChartLabelsCfg::default();
-        for (row, module) in cfg.rows.iter_mut().enumerate() {
-            let field = module.parts[0].field;
-            let count = match field {
-                Field::ArbColumn => 11,
-                Field::StrategyFilters | Field::SessionPnl | Field::ActAutoFigures => 1,
-                _ => continue,
-            };
-            module.plate = true;
-            for code in 0..count {
-                let venue = field == Field::ArbColumn;
-                pane.labels.texts.push(LabelText {
-                    row,
-                    part: match field {
-                        Field::ArbColumn => ARB_PART_BASE + usize::from(code),
-                        Field::StrategyFilters => FILTER_HEADER_PART,
-                        _ => 0,
-                    },
-                    text: "100.25".into(),
-                    prefix: if venue {
-                        format!("EX-{code} ")
-                    } else {
-                        String::new()
-                    },
-                    venue: venue.then(|| (code, String::new())),
-                    reachable: matches!(code, 8 | 10),
-                    action: field
-                        .action()
-                        .map(|action| LabelAction::Market(ActionMark { action })),
-                    sign: None,
-                    color: None,
-                    bar: None,
-                    volume_menu: false,
-                });
-            }
-        }
+        state.panes.push(venue_fixture(&mut cfg, false));
         state.chart_labels = std::rc::Rc::new(cfg);
-        state.panes.push(pane);
         for height in [206., 92., 470.] {
             let geom = CaptionGeomInput {
                 plot_bottom: plot_geom().plot_top + height,
@@ -461,6 +474,79 @@ fn short_pane_fits_venues_below_captions_and_keeps_the_eye() {
                 assert!(codes.is_empty());
             } else {
                 assert_eq!(codes, (0..11).collect::<Vec<_>>());
+            }
+        }
+        Ok(())
+    });
+}
+
+/// A short roster must leave the eye usable even with a trading pair in its own band or beside it.
+#[test]
+fn short_pane_fits_venues_around_controls_in_main_and_comparison() {
+    check_overlay(|ctx| {
+        use moon_core::config::{ChartAction, ChartLabelField as Field};
+        for (mut cfg, align, height) in [
+            (ChartLabelsCfg::default(), LabelAlign::Left, 200.),
+            (ChartLabelsCfg::default(), LabelAlign::Right, 130.),
+            (ChartLabelsCfg::compare_default(), LabelAlign::Right, 150.),
+        ] {
+            for row in &mut cfg.rows {
+                if matches!(
+                    row.parts[0].field,
+                    Field::ActCancelBuy | Field::ActPanicSell
+                ) {
+                    row.align = align;
+                }
+            }
+            let chart = crate::chartdx::ChartEngine::new(0., Default::default());
+            let mut state = chart.state.borrow_mut();
+            state.panes.push(venue_fixture(&mut cfg, true));
+            state.chart_labels = std::rc::Rc::new(cfg);
+            let geom = CaptionGeomInput {
+                plot_left: 56.,
+                plot_right: 268.,
+                pane_right: 444.,
+                orderbook_enabled: true,
+                orderbook_left: 268.,
+                plot_bottom: plot_geom().plot_top + height,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, geom, gpui::black())?;
+            let pane = &state.panes[0];
+            assert_eq!(pane.action_rects.len(), 3, "height {height}");
+            let eye = pane
+                .action_rects
+                .iter()
+                .find(|r| r.mark.action == ChartAction::AutoFigures)
+                .unwrap();
+            for button in pane
+                .action_rects
+                .iter()
+                .filter(|r| r.mark.action != ChartAction::AutoFigures)
+            {
+                assert!(
+                    eye.y + eye.h <= button.y
+                        || button.y + button.h <= eye.y
+                        || eye.x + eye.w <= button.x
+                );
+            }
+            let codes: Vec<_> = pane.arb_hits.iter().map(|hit| hit.code).collect();
+            if height == 130. {
+                assert!(codes.is_empty());
+            } else {
+                assert!(codes.starts_with(&[8, 10]), "{codes:?} at {height}");
+                for hit in &pane.arb_hits {
+                    assert!(hit.y + hit.h <= eye.y || hit.y >= eye.y + eye.h);
+                    for (row, module) in state.chart_labels.rows.iter().enumerate() {
+                        if matches!(
+                            module.parts[0].field,
+                            Field::StrategyFilters | Field::SessionPnl
+                        ) {
+                            let [_, y, w, h] = pane.caption_plates[row];
+                            assert!(w > 0. && y + h <= hit.y);
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -534,7 +620,7 @@ fn ladder_prices_clear_the_book_controls() {
     });
 }
 
-/// Every book-edge figure must hide the volume underneath for exactly its own frame.
+/// A readout at the book edge must hide just the ladder text it covers, for its own frame.
 #[test]
 fn cursor_plates_mask_ladder_text_only_where_they_land() {
     check_overlay(|ctx| {
@@ -615,8 +701,36 @@ fn cursor_plates_mask_ladder_text_only_where_they_land() {
                 .any(|p| p.solid && p.x > 420.)
         );
 
-        // A collapsed comparison pane has no plot, but the ghost uses the same book labels.
         state.cursor = None;
+        // Without a cursor, the same column can still hold an order or current-price readout.
+        let pane = &mut state.panes[0];
+        pane.orderbook_labels.push(crate::chartdx::OrderBookLabel {
+            uid: 1,
+            interacting: false,
+            price: 0.0001,
+            short: false,
+            notional: Some(125.),
+        });
+        pane.price_level = Some(moon_chart::layers::LineInstance {
+            price: 0.00014,
+            color: [1.; 4],
+            style: 1.,
+            thickness: 1.,
+        });
+        pane.price_level_caption =
+            Some((moon_core::config::PriceLevelLabel::Book, "0.00014".into()));
+        pane.ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        let pane = &mut state.panes[0];
+        for index in [11, 15] {
+            assert!(!pane.ladder_runs[2 * index].is_cached());
+            assert!(pane.ladder_runs[2 * index + 1].is_cached());
+        }
+        pane.orderbook_labels.clear();
+        pane.price_level = None;
+        pane.price_level_caption = None;
+
+        // A collapsed comparison pane has no plot, but the ghost uses the same book labels.
         state.ghost_price = Some(0.0001);
         state.panes[0].view.bounds[2] = 0.;
         state.panes[0].cursor_labels.percent = CursorLabelSpot::BookAbove;
