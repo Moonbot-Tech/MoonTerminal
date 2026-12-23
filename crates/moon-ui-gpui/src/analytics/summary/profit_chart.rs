@@ -487,10 +487,18 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
         let name = crate::display_text::flatten_lines(&core.name);
         let value = fmt_signed(core.total);
         let fixed = gap + swatch + 2.0 * inner + measure(&value);
-        let reserve = if k + 1 < ranked.len() {
-            gap + measure(&others)
-        } else {
-            0.0
+        // The folded entry is dots plus the summed result, not the word alone. Reserve that
+        // width so a name yields before the folded entry leaves the row.
+        let reserve = {
+            let rest = &ranked[k + 1..];
+            if rest.is_empty() {
+                0.0
+            } else {
+                let n = rest.len() as f32;
+                let sum: f64 = rest.iter().map(|core| core.total).sum();
+                let value = fmt_signed(sum);
+                gap + n * swatch + (n + 1.0) * inner + measure(&others) + measure(&value)
+            }
         };
         let available = (left - fixed - reserve).floor();
         let name_w = measure(&name);
@@ -528,11 +536,31 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
         named = i;
     }
     if named < ranked.len() {
+        let unnamed = &ranked[named..];
+        let sum: f64 = unnamed.iter().map(|core| core.total).sum();
+        let value = fmt_signed(sum);
+        let mut entry = h_flex()
+            .debug_selector(|| "sum-chart-others".into())
+            .flex_none()
+            .whitespace_nowrap()
+            .items_center()
+            .gap(px(inner));
+        for core in unnamed {
+            let ix = core.ix;
+            entry = entry.child(
+                dot(core.color).debug_selector(move || format!("sum-chart-others-dot-{ix}")),
+            );
+        }
         row = row.child(
-            div()
-                .debug_selector(|| "sum-chart-others".into())
-                .flex_none()
-                .child(others),
+            entry
+                .child(others)
+                .child(
+                    div()
+                        .debug_selector(|| "sum-chart-others-value".into())
+                        .flex_none()
+                        .text_color(moon(sign_color(p, sum)))
+                        .child(value),
+                ),
         );
     }
     row.child(
