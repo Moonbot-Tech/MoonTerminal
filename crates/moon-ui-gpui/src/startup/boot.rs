@@ -262,6 +262,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         last_open_sync: Instant::now() - Duration::from_secs(10),
         main_chart_targets: HashMap::new(),
         main_open_markets: HashMap::new(),
+        chart_books: crate::backend::ChartBooks::default(),
         config: cfg.clone(),
         preview: None,
         open_main_request: crate::backend::OpenMainRequest::default(),

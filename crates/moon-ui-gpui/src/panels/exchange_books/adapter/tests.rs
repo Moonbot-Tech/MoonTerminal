@@ -79,7 +79,11 @@ fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
         },
         market: format!("{coin}-{chart}"),
     };
-    let (specs, state) = build_columns(&instrument.chart, &facts);
+    let (specs, state) = build_columns(
+        &instrument.chart,
+        &facts,
+        &HashSet::from([instrument.chart.venue.clone()]),
+    );
     let picks = pick
         .map(|id| (venue_key(&venues[&2]), id))
         .into_iter()
@@ -566,6 +570,7 @@ fn hidden_book_requires_a_connected_other_venue_in_the_group() {
         let group = &fleet.sessions[0].group;
         super::has_hidden_book(
             &chart,
+            &HashSet::from([chart.venue.clone()]),
             &HashMap::from([(2, CoreVenue::from_id(ExchangeId::new(code)))]),
             &fleet.store,
             group,
@@ -594,6 +599,132 @@ fn hidden_book_requires_a_connected_other_venue_in_the_group() {
     fleet.sessions[1].group = fleet.sessions[0].group.clone();
     fleet.config.servers[1].workspace_membership = WorkspaceMembership::AutoOnly;
     assert!(!hidden(&fleet, 2, WorkspaceMode::Classic));
+}
+
+/// Cores 1 to 4 trade one coin on four venues of a window whose main chart is on the first.
+/// `open` is what the charts of that window published.
+fn beside_charts(
+    catalog: &mut Catalog,
+    open: &[(CoreId, String)],
+    saved: Option<&moon_core::config::layout::BookVenues>,
+) -> BooksViewModel {
+    let venues: HashMap<_, _> = (1..=4)
+        .map(|core| (core, CoreVenue::from_id(ExchangeId::new(core as u8))))
+        .collect();
+    let instrument = model(1, "XALPHA", None).instrument.expect("chart");
+    let facts: Vec<_> = (1..=4)
+        .map(|core| CoreFacts {
+            core,
+            name: format!("CORE_{core}"),
+            order: core as usize,
+            venue: venue_key(&venues[&core]),
+            connected: true,
+            access: CoreAccess::Trade,
+            listing: Listing::Listed {
+                market: format!("XALPHA-{core}"),
+                coin: "XALPHA".into(),
+                quote: "USDT".into(),
+            },
+            size_usdt: Some(50.0),
+        })
+        .collect();
+    catalog.read_books(
+        open,
+        |core| venues.get(&core).map(venue_key),
+        |_, market| market.split('-').next().map(str::to_owned),
+    );
+    let chart = &instrument.chart;
+    let at_charts = catalog.at_charts(&chart.coin);
+    let (specs, state) = build_columns(chart, &facts, &at_charts);
+    let mut books = BooksViewModel {
+        venues: super::venues::roster(Some(chart), &facts, &specs, &at_charts, &venues, |_| false),
+        columns: select_columns(&specs, &facts, &HashMap::new(), &venues),
+        instrument: Some(instrument),
+        state,
+        ..Default::default()
+    };
+    books.project(saved);
+    books
+}
+
+/// A venue leaves the panel only while a chart of this window's active tab draws its book of
+/// this coin. It returns by itself, in its saved place, and the saved choice never changes.
+#[test]
+fn a_book_drawn_beside_a_chart_has_no_column() {
+    use super::venues::Availability;
+    use crate::backend::ChartBooks;
+
+    let tab = |cores: &[CoreId]| -> Vec<_> {
+        cores.iter().map(|c| (*c, format!("XALPHA-{c}"))).collect()
+    };
+    let mut charts = ChartBooks::default();
+    let mut catalog = Catalog::default();
+    let shown = |books: &BooksViewModel| -> Vec<_> {
+        books.visible().map(|column| column.selected.core).collect()
+    };
+    charts.publish("GROUP_A", tab(&[1]));
+    let initial = beside_charts(&mut catalog, charts.of("GROUP_A"), None);
+    assert_eq!(shown(&initial), [2, 3, 4]);
+    // The user reversed the venues and switched the third one off.
+    let mut saved = initial.chooser.prefs.clone();
+    saved.order.reverse();
+    let third = initial.columns[1].selected.venue.clone();
+    saved.off.push(third);
+
+    let mut check = |open: &[(CoreId, String)], expected: &[CoreId]| {
+        assert!(catalog.books_changed(open));
+        let books = beside_charts(&mut catalog, open, Some(&saved));
+        assert!(
+            !catalog.books_changed(open),
+            "a quiet poll must not rebuild"
+        );
+        assert_eq!(shown(&books), expected, "open books: {open:?}");
+        assert!(books.chooser.prefs == saved, "the saved choice moved");
+        books
+    };
+    // Three charts of the coin in one tab leave only the fourth venue.
+    charts.publish("GROUP_A", tab(&[1, 2, 3]));
+    let books = check(charts.of("GROUP_A"), &[4]);
+    assert_eq!(books.state, PanelState::Columns);
+    let at_chart = |row: &&super::VenueRow| row.availability == Availability::Chart;
+    assert_eq!(books.venues.iter().filter(at_chart).count(), 3);
+    // One chart's book is switched off, on another venue and then on the main chart's own.
+    charts.publish("GROUP_A", tab(&[1, 3]));
+    check(charts.of("GROUP_A"), &[4, 2]);
+    charts.publish("GROUP_A", tab(&[2, 3]));
+    check(charts.of("GROUP_A"), &[4, 1]);
+    // A chart of another coin.
+    let mut other = tab(&[1]);
+    other.push((2, "XBETA-2".into()));
+    charts.publish("GROUP_A", other);
+    check(charts.of("GROUP_A"), &[4, 2]);
+    // Another tab replaces the whole set, and another window has a set of its own.
+    charts.publish("GROUP_A", tab(&[4]));
+    charts.publish("GROUP_B", tab(&[1, 2, 3, 4]));
+    check(charts.of("GROUP_A"), &[2, 1]);
+    // Every venue is open at a chart.
+    charts.publish("GROUP_A", tab(&[1, 2, 3, 4]));
+    let books = check(charts.of("GROUP_A"), &[]);
+    assert_eq!(books.state, PanelState::AllAtCharts);
+    assert!(books.desired().is_empty());
+    // The charts closed.
+    charts.publish("GROUP_A", Vec::new());
+    check(charts.of("GROUP_A"), &[4, 2, 1]);
+}
+
+/// A reconnecting provider has no labels for a moment. Its chart still draws the book.
+#[test]
+fn a_reconnect_keeps_the_venue_of_an_open_book() {
+    let venue = venue_key(&CoreVenue::from_id(ExchangeId::new(2)));
+    let open = [(2, "XALPHA-2".to_owned())];
+    let mut catalog = Catalog::default();
+    catalog.read_books(&open, |_| None, |_, _| None);
+    assert!(catalog.at_charts("XALPHA").is_empty());
+    catalog.read_books(&open, |_| Some(venue.clone()), |_, _| Some("XALPHA".into()));
+    catalog.read_books(&open, |_| None, |_, _| None);
+    assert_eq!(catalog.at_charts("XALPHA"), HashSet::from([venue]));
+    catalog.read_books(&[], |_| None, |_, _| None);
+    assert!(catalog.at_charts("XALPHA").is_empty());
 }
 
 /// Only the display membership separates a view-only core from a tradable one.
@@ -666,9 +797,10 @@ fn viewed(sibling: CoreAccess, picks: &HashMap<super::VenueKey, CoreId>) -> Book
     };
     let facts = [first, second];
     let chart = &base.instrument.as_ref().expect("chart").chart;
-    let (specs, state) = build_columns(chart, &facts);
+    let at_charts = HashSet::from([chart.venue.clone()]);
+    let (specs, state) = build_columns(chart, &facts, &at_charts);
     let mut books = BooksViewModel {
-        venues: super::venues::roster(Some(chart), &facts, &specs, &venues, |_| false),
+        venues: super::venues::roster(Some(chart), &facts, &specs, &at_charts, &venues, |_| false),
         columns: select_columns(&specs, &facts, picks, &venues),
         size: Some(50.0),
         instrument: base.instrument,
@@ -808,7 +940,7 @@ fn listed_core_wins_over_an_earlier_placeholder_unless_picked() {
             },
             other.clone(),
         ];
-        let (specs, _) = build_columns(chart, &facts);
+        let (specs, _) = build_columns(chart, &facts, &HashSet::from([chart.venue.clone()]));
         let mut selected = select_columns(&specs, &facts, &HashMap::new(), &venues);
         assert_eq!(selected[0].cores, [2, 3]);
         assert_eq!(selected[0].market(), Some("X-3"));

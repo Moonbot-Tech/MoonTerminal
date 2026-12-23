@@ -53,6 +53,16 @@ impl MainChartStack {
             .map(|entry| &entry.panel)
     }
 
+    /// Panels Main presents now. Full bleed leaves the others alive but off screen.
+    pub(in crate::chart_tabs) fn shown_panels(&self) -> impl Iterator<Item = &Entity<ChartPanel>> {
+        let count = self.charts.len();
+        self.charts
+            .iter()
+            .enumerate()
+            .filter(move |(ix, _)| chart_shown(self.show_stack, self.active, count, *ix))
+            .map(|(_, entry)| &entry.panel)
+    }
+
     pub(crate) fn active_target(&self, cx: &App) -> Option<(CoreId, String)> {
         self.active
             .and_then(|ix| self.charts.get(ix))

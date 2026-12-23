@@ -45,6 +45,7 @@ pub(crate) use open_request::{
 };
 pub(crate) use problem_sound::ProblemSoundState;
 
+mod chart_books;
 mod chart_consumers;
 pub(crate) mod chart_follow;
 mod chart_refs;
@@ -58,6 +59,7 @@ mod warn_slices;
 mod warnings;
 mod workspace_entities;
 mod workspace_scope;
+pub(crate) use chart_books::ChartBooks;
 pub(crate) use workspace_scope::WorkspaceLiveIndex;
 
 pub(crate) use strategy_watch::{PendingStrategyEditWatch, StrategyEditToast};

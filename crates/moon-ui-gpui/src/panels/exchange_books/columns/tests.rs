@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The usual window, in which only the main chart draws its book.
+fn build_columns(chart: &ChartMarket, cores: &[CoreFacts]) -> (Vec<ColumnSpec>, PanelState) {
+    super::build_columns(chart, cores, &HashSet::from([chart.venue.clone()]))
+}
+
 /// A synthetic spot or futures book, independent of any connected session.
 fn venue(exchange: &str, spot: bool) -> VenueKey {
     VenueKey {
@@ -181,7 +186,7 @@ fn single_core_prompt_depends_on_configuration() {
     cores[1].venue = venue("A", false);
     assert_eq!(
         build_columns(&chart("PEPE"), &cores),
-        (vec![], PanelState::AllOnChartMarket)
+        (vec![], PanelState::AllAtCharts)
     );
 }
 

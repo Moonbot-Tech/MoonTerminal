@@ -13,6 +13,7 @@ pub(crate) mod apply_all;
 pub(crate) mod apply_row;
 // `pub(crate)` because the Screener's Levels tab opens the same popup on Main's rows.
 pub(crate) mod auto_figures_popup;
+mod books;
 mod candle_popup;
 mod graphics_popup;
 mod history_popup;
@@ -1159,6 +1160,7 @@ impl ChartTabs {
         self.backend.update(cx, |b, _| {
             b.initialize_main_chart_target(&self.group, target)
         });
+        self.sync_chart_books(cx);
     }
 
     /// Publish a runtime target change after construction and update durable selection semantics.
@@ -1172,6 +1174,8 @@ impl ChartTabs {
         let target = self.main_chart_target(cx);
         self.backend
             .update(cx, |b, _| b.set_main_chart_target(&self.group, target));
+        // Everything that moves the visible target can also change which books are on screen.
+        self.sync_chart_books(cx);
     }
 
     /// Refresh the debug-only Main chart handle after Main itself changes.
@@ -1522,6 +1526,7 @@ impl Panel for ChartTabs {
         }
         self.host_visible = active;
         self.sync_inactive_chart_visibility(cx);
+        self.sync_chart_books(cx);
     }
 }
 

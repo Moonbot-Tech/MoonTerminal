@@ -149,6 +149,7 @@ impl ExchangeBooksPanel {
                 || self
                     .catalog
                     .target_changed(b.main_chart_target_ref(&self.group))
+                || self.catalog.books_changed(b.chart_books(&self.group))
             {
                 let source = b.session.market_source();
                 let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);

@@ -1,11 +1,13 @@
 //! Workspace and raw instrument eligibility for the exchange book columns.
 
+use std::collections::HashSet;
+
 use moon_core::session::CoreId;
 
 use super::access::CoreAccess;
 pub(crate) use moon_core::config::layout::VenueKey;
 
-/// The chart supplies the reference instrument and already shows its own venue.
+/// The chart supplies the reference instrument.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ChartMarket {
     pub(crate) core: CoreId,
@@ -75,7 +77,7 @@ pub(crate) enum PanelState {
     AllOff,
     Nowhere,
     OneCore,
-    AllOnChartMarket,
+    AllAtCharts,
     HiddenByMode,
     NoneFit {
         excluded: Vec<(String, Exclusion)>,
@@ -120,15 +122,17 @@ pub(super) fn eligible_market<'a>(
 }
 
 /// Tradable cores own their venues. View-only cores fill just the venues left without a column,
-/// so the two kinds never share a picker.
+/// so the two kinds never share a picker. `at_charts` are the venues whose book of this coin is
+/// already drawn beside a chart of the window.
 pub(crate) fn build_columns(
     chart: &ChartMarket,
     cores: &[CoreFacts],
+    at_charts: &HashSet<VenueKey>,
 ) -> (Vec<ColumnSpec>, PanelState) {
     let chart_only = matches!(cores, [only] if only.core == chart.core);
     let mut others: Vec<_> = cores
         .iter()
-        .filter(|c| c.core != chart.core && c.venue != chart.venue)
+        .filter(|c| !at_charts.contains(&c.venue))
         .collect();
     others.sort_by_key(|c| c.order);
 
@@ -146,18 +150,25 @@ pub(crate) fn build_columns(
         }
     }
 
-    let state = if chart_only {
-        PanelState::OneCore
-    } else if columns.iter().any(ColumnSpec::live) {
+    let state = if columns.iter().any(ColumnSpec::live) {
         PanelState::Columns
+    } else if chart_only {
+        PanelState::OneCore
+    } else if beside_other_charts(chart, at_charts) {
+        PanelState::AllAtCharts
     } else if !excluded.is_empty() {
         PanelState::NoneFit { excluded }
     } else if !columns.is_empty() {
         PanelState::Nowhere
     } else {
-        PanelState::AllOnChartMarket
+        PanelState::AllAtCharts
     };
     (columns, state)
+}
+
+/// A chart on another venue already shows this coin, so its absence here is not a missing market.
+pub(super) fn beside_other_charts(chart: &ChartMarket, at_charts: &HashSet<VenueKey>) -> bool {
+    at_charts.iter().any(|venue| *venue != chart.venue)
 }
 
 /// Group by first eligible rank, keeping disconnected cores in their original picker slots.

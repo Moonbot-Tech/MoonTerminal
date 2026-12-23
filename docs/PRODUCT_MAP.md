@@ -152,8 +152,9 @@ Import and Export carry one in a file. Presets are also how three small panels g
 (the coins of the chart core's exchange), BTC/ETH (a mini chart) and a one-line Detects strip.
 
 **Exchange books** (MANUAL only): order books of the coin on Main from other markets — one column
-per exchange and market type (spot, futures) other than the chart's own, where a core shown in this
-window trades that coin in the same quote currency; docked beside the chart, the rows line up with its
+per exchange and market type (spot, futures) where a core shown in this window trades that coin in
+the same quote currency; an exchange gets no column while the window's active chart tab already draws
+its book of that coin, Main's chart or any other; docked beside the chart, the rows line up with its
 prices; as a ladder or as depth; the gear picks the exchanges and their
 order. A click places an order on that exchange's core with the gestures of the chart's own book. A
 market that only this group's AUTO cores trade gets a column too, marked with an eye: it is for

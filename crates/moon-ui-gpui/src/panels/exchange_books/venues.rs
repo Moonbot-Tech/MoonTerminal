@@ -5,7 +5,7 @@ use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 use moon_core::venue::caption::WireCaption;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::access::CoreAccess;
 use super::adapter::venue_key;
@@ -73,6 +73,7 @@ pub(super) fn roster(
     chart: Option<&ChartMarket>,
     facts: &[CoreFacts],
     specs: &[ColumnSpec],
+    at_charts: &HashSet<VenueKey>,
     venues: &HashMap<CoreId, CoreVenue>,
     hidden: impl Fn(CoreId) -> bool,
 ) -> Vec<VenueRow> {
@@ -88,7 +89,7 @@ pub(super) fn roster(
         let spec = specs.iter().find(|c| c.venue == fact.venue);
         let availability = match (chart, spec) {
             (None, _) => Availability::Unknown,
-            (Some(chart), _) if fact.venue == chart.venue => Availability::Chart,
+            (Some(_), _) if at_charts.contains(&fact.venue) => Availability::Chart,
             (_, Some(column)) => {
                 if column.market.is_none() && !column.loading {
                     Availability::Unlisted

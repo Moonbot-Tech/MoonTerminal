@@ -810,10 +810,7 @@ pub(super) fn empty_message(model: &BooksViewModel) -> Option<EmptyMessage> {
             t!("exchange_books.hidden_by_mode"),
             Some(t!("exchange_books.hidden_by_mode_help")),
         ),
-        PanelState::AllOnChartMarket => (
-            t!("exchange_books.same_market"),
-            Some(t!("exchange_books.same_market_help")),
-        ),
+        PanelState::AllAtCharts => (t!("exchange_books.all_at_charts"), None),
         PanelState::NoneFit { .. } => (
             t!("exchange_books.none_fit"),
             Some(t!("exchange_books.none_fit_help")),

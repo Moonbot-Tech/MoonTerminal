@@ -5,6 +5,7 @@
 use gpui::*;
 use moon_core::figures::proj::PxPoint;
 use moon_core::figures::{FigNode, Proj};
+use moon_core::session::CoreId;
 
 use super::ChartPanel;
 
@@ -358,6 +359,13 @@ impl ChartPanel {
     /// toggle: broom mode draws one regardless, exactly as `ChartDataState` decides it.
     pub(super) fn orderbook_drawn(&self) -> bool {
         self.orderbook_enabled || self.orderbook_only
+    }
+
+    /// The market whose live book this panel draws, or `None` without a chart or a book.
+    pub(crate) fn drawn_book(&self) -> Option<(CoreId, String)> {
+        (!self.historical && self.orderbook_drawn())
+            .then(|| self.active_target())
+            .flatten()
     }
 
     /// Whether ANY order gesture may act on this panel: click placement, the bulk move clicks,
