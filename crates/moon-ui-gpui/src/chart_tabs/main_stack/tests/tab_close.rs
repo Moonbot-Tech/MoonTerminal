@@ -15,6 +15,8 @@ struct CoinRow {
     charts: Vec<(CoreId, String)>,
     active: Option<usize>,
     presses: ChartPresses,
+    /// Where the last closing click landed on the screen.
+    mark: Option<(f32, f32)>,
 }
 
 impl Render for CoinRow {
@@ -31,8 +33,9 @@ impl Render for CoinRow {
             .items(items)
             .on_close(on_coin_close(
                 Rc::new(self.charts.clone()),
-                move |key, app| {
+                move |key, (_, at), app| {
                     view.update(app, |this, cx| {
+                        this.mark = Some(at);
                         let keep = this.active.map(|ix| this.charts[ix].clone());
                         this.charts.retain(|chart| chart != key);
                         this.active = remap_active_index(
@@ -50,8 +53,10 @@ impl Render for CoinRow {
 }
 
 /// Losing the middle-button listener, or `on_coin_close` answering with another coin, must fail:
-/// the wrong chart would close. The active chart sits after the closed one, so following its old
-/// number instead of its identity fails too, and so does a press that reaches the chart.
+/// the wrong chart would close. So must a press that reaches the chart, and a click reported at
+/// another place: its repeat would then trade on the chart that moves up when the row goes away.
+/// The list and its selection stand in for `MainChartStack::close_at`, sharing only
+/// `remap_active_index` with it.
 #[test]
 fn a_middle_click_closes_the_second_of_three_coins_and_keeps_the_active_chart() {
     with_strip(
@@ -61,10 +66,12 @@ fn a_middle_click_closes_the_second_of_three_coins_and_keeps_the_active_chart() 
                 .into(),
             active: Some(2),
             presses: Default::default(),
+            mark: None,
         },
         |view, visual| {
+            let tab = visual.debug_bounds("moon-tab:1").expect("the tab").center();
             middle_click(visual, "moon-tab:1");
-            visual.update(|_, cx| {
+            visual.update(|window, cx| {
                 let row = view.read(cx);
                 let left: Vec<_> = row
                     .charts
@@ -74,6 +81,10 @@ fn a_middle_click_closes_the_second_of_three_coins_and_keeps_the_active_chart() 
                 assert_eq!(left, ["XALPHAUSDT", "XGAMMAUSDT"]);
                 assert_eq!(row.active, Some(1), "XGAMMAUSDT stays active");
                 assert_eq!(row.presses.get(), 0, "the click leaked to the chart");
+                assert_eq!(
+                    row.mark,
+                    Some(crate::panels::chart::screen_pos(window, tab))
+                );
             });
         },
     );

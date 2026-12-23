@@ -140,17 +140,20 @@ pub(super) fn coin_item(label: SharedString, selected: bool) -> MoonTabItem {
 ///
 /// Args:
 ///     keys: Identities of the drawn charts, in row order.
-///     close: Closes the chart with this identity.
+///     close: Closes the chart with this identity. Its second argument is the time and screen
+///         position of the click, for `Backend::last_chart_close`: the row goes away with the
+///         second-last chart, and a repeated click then lands on the chart that moved up.
 ///
 /// Returns:
 ///     The handler for `MoonTabStrip::on_close`.
 pub(super) fn on_coin_close(
     keys: Rc<Vec<(CoreId, String)>>,
-    close: impl Fn(&(CoreId, String), &mut App) + 'static,
+    close: impl Fn(&(CoreId, String), (f64, (f32, f32)), &mut App) + 'static,
 ) -> impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static {
-    move |ix, _event, _window, app| {
+    move |ix, event, window, app| {
         if let Some(key) = keys.get(ix) {
-            close(key, app);
+            let at = crate::panels::chart::screen_pos(window, event.position());
+            close(key, (moon_chart::paint::now_unix_ms(), at), app);
         }
     }
 }
@@ -237,10 +240,12 @@ impl MainChartStack {
                     });
                 }
             })
-            .on_close(on_coin_close(keys, move |key, app| {
+            .on_close(on_coin_close(keys, move |key, mark, app| {
                 view.update(app, |this, cx| {
                     if let Some(at) = this.index_of(key) {
                         this.close_at(at, cx);
+                        this.backend
+                            .update(cx, |b, _| b.last_chart_close = Some(mark));
                     }
                 });
             }));

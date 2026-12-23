@@ -15,7 +15,7 @@
 //! previous observation identifiable as the pair's first press — a panel clicked once minutes ago
 //! also sits at native 1, and the native count alone would let a stranger's press chain onto it.
 
-use gpui::MouseButton;
+use gpui::{MouseButton, Pixels, Point, Window};
 
 /// Cursor travel still counted as the same spot, in the screen-space logical pixels every position
 /// here is expressed in — see `render_input::press_count`, the only producer of them.
@@ -51,6 +51,20 @@ fn double_click_ms() -> f64 {
 /// Only presses that never moved off that spot are affected, so this is not a trading blackout —
 /// anywhere else on the chart, and this same spot after the interval, trade immediately.
 const CLOSE_RESIDUE_MS: f64 = 3_000.0;
+
+/// Screen position of a point in `window`, the space the close mark and every press share.
+///
+/// `bounds()`, not `window_bounds()`: the latter is the RESTORE rectangle, which for a maximized
+/// window names a position it is not at. The point is content space, so it takes the window's zoom
+/// before the screen origin is added.
+pub(crate) fn screen_pos(window: &Window, position: Point<Pixels>) -> (f32, f32) {
+    let origin = window.bounds().origin;
+    let zoom = window.content_zoom();
+    (
+        f32::from(origin.x) + f32::from(position.x) * zoom,
+        f32::from(origin.y) + f32::from(position.y) * zoom,
+    )
+}
 
 /// Whether this press is left over from closing a chart rather than aimed at the chart under it.
 ///

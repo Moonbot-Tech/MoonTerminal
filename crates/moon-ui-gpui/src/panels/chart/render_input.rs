@@ -48,17 +48,7 @@ fn press_count(
     cx: &mut Context<ChartPanel>,
 ) -> Option<usize> {
     let now = moon_chart::paint::now_unix_ms();
-    // `bounds()`, not `window_bounds()`: the latter is the RESTORE rectangle, which for a maximized
-    // window names a position it is not at — and this position is compared against a mark every
-    // window in the process shares.
-    // The mark is screen space, so the content-space press is multiplied by the zoom before the
-    // window's screen origin is added; the close button that records the mark converts the same way.
-    let origin = window.bounds().origin;
-    let zoom = window.content_zoom();
-    let pos = (
-        f32::from(origin.x) + f32::from(position.x) * zoom,
-        f32::from(origin.y) + f32::from(position.y) * zoom,
-    );
+    let pos = super::screen_pos(window, position);
     let count = this.click_series.observe(button, native, now, pos);
     // A press still parked where a × was clicked belongs to that closing, however many charts the
     // reflow has walked under it since, so no gesture may trade on it — not only the double ones,
