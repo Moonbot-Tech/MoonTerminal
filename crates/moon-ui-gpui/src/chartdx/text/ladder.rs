@@ -13,6 +13,12 @@ const LADDER_TEXT_PAD_X: f32 = 4.0;
 /// share one only when they are this many rows apart — farther than any zone shows at once.
 const LADDER_RUN_SLOTS: i64 = 512;
 
+/// Only a cursor anchored beyond the volume column needs a measurement before drawing.
+pub(super) enum LadderPass {
+    MeasureVolumes,
+    Draw,
+}
+
 /// Format each row's volume and price for the text pass, once per rebuild.
 ///
 /// Args:
@@ -62,7 +68,7 @@ impl RenderState {
         picked.map_or(self.ladder_highlight_ink, crate::design::rgb_to_u32)
     }
 
-    /// Print each volume and price that fits clear of the book's captions and controls.
+    /// Measure the volume column or print the rows clear of this frame's captions and cursor.
     ///
     /// Rows too thin for a line print nothing — the bars still show the grid. A row whose notional
     /// reaches the tab's highlight threshold of the biggest visible row prints its volume in the
@@ -75,22 +81,27 @@ impl RenderState {
     ///     ctx: Text context of the current pass.
     ///     idx: Pane index.
     ///     sf: Physical pixels per logical pixel of the text layer.
+    ///     pass: Measure before cursor placement or draw after it.
+    ///
+    /// Returns:
+    ///     The right edge of the widest visible volume during measurement, otherwise none.
     ///
     /// Errors:
     ///     Propagates a failed text draw.
-    pub(super) fn draw_ladder_text(
+    pub(super) fn layout_ladder_text(
         &mut self,
         ctx: &mut GpuCanvasTextContext<'_>,
         idx: usize,
         sf: f32,
-    ) -> anyhow::Result<()> {
+        pass: LadderPass,
+    ) -> anyhow::Result<Option<f32>> {
         let (grid, view, max_notional, big_pct, big_color) = {
             let pr = &self.panes[idx];
             let Some(grid) = pr.ladder_grid else {
-                return Ok(());
+                return Ok(None);
             };
-            if pr.ladder_rows.is_empty() {
-                return Ok(());
+            if !pr.orderbook_enabled || pr.ladder_rows.is_empty() {
+                return Ok(None);
             }
             (
                 grid,
@@ -106,7 +117,7 @@ impl RenderState {
         // this pass's by the window's content zoom.
         let line_h = label_line_px(self.label_font_delta);
         if row_px < line_h * 0.9 {
-            return Ok(());
+            return Ok(None);
         }
         let left = view.bounds[0] / sf + LADDER_TEXT_PAD_X;
         let right = (view.bounds[0] + view.bounds[2]) / sf - LADDER_TEXT_PAD_X;
@@ -155,21 +166,36 @@ impl RenderState {
                         || measure_run_width(ctx, text, label_font_px(delta)) <= room)
             };
             let show_volume = fits(volume, volume_end - left);
+            let grid_index = (row.price / row_h).round() as i64;
+            let mut volume_slot = grid_index.rem_euclid(LADDER_RUN_SLOTS) as usize * 2;
+            // Grid slots can be sparse even on the first measurement of a fresh pane.
+            let mut price_slot = volume_slot + 1;
+            if pr.ladder_runs.len() <= price_slot {
+                pr.ladder_runs
+                    .resize_with(price_slot + 1, GpuCanvasTextRun::default);
+            }
+            if matches!(pass, LadderPass::MeasureVolumes) {
+                if show_volume {
+                    let m = measure_label_text_run(
+                        &mut pr.ladder_runs,
+                        volume_slot,
+                        ctx,
+                        delta,
+                        volume,
+                    );
+                    let w = m.width.as_f32();
+                    volumes_w = Some(volumes_w.map_or(w, |widest| widest.max(w)));
+                }
+                continue;
+            }
             let show_price = fits(price, right - price_start);
             let row_ink = if big_at.is_some_and(|at| row.notional >= at) {
                 big_ink
             } else {
                 ink
             };
-            let grid_index = (row.price / row_h).round() as i64;
-            let mut volume_slot = grid_index.rem_euclid(LADDER_RUN_SLOTS) as usize * 2;
-            let mut price_slot = volume_slot + 1;
-            if pr.ladder_runs.len() <= price_slot {
-                pr.ladder_runs
-                    .resize_with(price_slot + 1, GpuCanvasTextRun::default);
-            }
             if show_volume {
-                let m = draw_label_text_run(
+                draw_label_text_run(
                     &mut pr.ladder_runs,
                     &mut volume_slot,
                     ctx,
@@ -181,8 +207,6 @@ impl RenderState {
                     0.5,
                     row_ink,
                 )?;
-                let w = m.width.as_f32();
-                volumes_w = Some(volumes_w.map_or(w, |widest| widest.max(w)));
             }
             if show_price {
                 draw_label_text_run(
@@ -199,7 +223,6 @@ impl RenderState {
                 )?;
             }
         }
-        pr.ladder_volumes_right = volumes_w.map(|w| left + w);
-        Ok(())
+        Ok(volumes_w.map(|w| left + w))
     }
 }

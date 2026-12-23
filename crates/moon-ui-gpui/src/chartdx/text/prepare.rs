@@ -273,12 +273,6 @@ impl RenderState {
             };
             readout_metrics_changed |=
                 self.draw_pane_captions(ctx, idx, caption_input, caption_fg)?;
-            // Use this frame's button positions, including on the first frame after a resize.
-            // Cursor labels below still need the edge of the volumes actually drawn.
-            self.panes[idx].ladder_volumes_right = None;
-            if orderbook_enabled {
-                self.draw_ladder_text(ctx, idx, sf)?;
-            }
             // This pane's captions were drawn from labels the substitution had already reached.
             // `refresh_pane_labels` runs on the SYNC paths and on the countdown tick, not on this
             // one, so a presented frame can still carry captions built before the swap; the flag
@@ -296,6 +290,7 @@ impl RenderState {
                 // derive volume/percentage from the book view, while the backend cursor layer
                 // draws the line.
                 self.draw_ghost_cursor_labels(ctx, idx, sf, &mut placed)?;
+                self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw)?;
                 // Keep whichever layout is current and park the other as next frame's buffer.
                 // Without the `else` the collapsed pane was left with no layout at all, so the
                 // next frame compared against an empty one and flagged a change every frame.
@@ -984,6 +979,9 @@ impl RenderState {
                 // at the neighboring price). The helper suppresses it when a real cursor exists.
                 self.draw_ghost_cursor_labels(ctx, idx, sf, &mut placed)?;
             }
+
+            // Both the real pointer and the comparison ghost have reserved their plates now.
+            self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw)?;
 
             // sync_readout_params builds backdrop badges from the frame's completed label layout.
             // Compare layouts because zoom changes Y even when text and width stay unchanged;

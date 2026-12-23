@@ -562,7 +562,7 @@ pub(in crate::chartdx) struct PaneRender {
     /// row scrolling into the zone neither shifts the chart's other labels off their cached
     /// shaping nor makes the rows re-shape each other's strings.
     pub(in crate::chartdx) ladder_runs: Vec<GpuCanvasTextRun>,
-    /// Book captions to clear in this text pass, in logical pixels even with plates off.
+    /// Book captions and padded cursor plates to clear in this pass, in logical pixels.
     pub(in crate::chartdx) ladder_captions: Vec<[f32; 4]>,
     /// Whether this pane draws its trades as bubbles this sync; the cross pass steps aside for them.
     pub(in crate::chartdx) cluster_on: bool,
@@ -603,9 +603,6 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) ladder_big_pct: u8,
     /// The tab's own highlight colour. An unset tab uses the ladder's theme accent.
     pub(in crate::chartdx) ladder_big_color: Option<[u8; 3]>,
-    /// Right end, in logical pixels, of the widest row volume the ladder printed THIS present;
-    /// `None` when it printed none. The crosshair's "past the volumes" home clears it.
-    pub(in crate::chartdx) ladder_volumes_right: Option<f32>,
     /// The tab's places for the crosshair's values. Copied from the tab's graphics like the
     /// ladder threshold.
     pub(in crate::chartdx) cursor_labels: moon_core::config::CursorLabelsCfg,
@@ -899,7 +896,6 @@ impl PaneRender {
             ladder_max_notional: 0.0,
             ladder_big_pct: 0,
             ladder_big_color: None,
-            ladder_volumes_right: None,
             cursor_labels: moon_core::config::CursorLabelsCfg::default(),
             epoch_ms: 0.0,
             right_margin_frac: 0.10,

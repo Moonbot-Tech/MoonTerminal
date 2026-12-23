@@ -534,6 +534,100 @@ fn ladder_prices_clear_the_book_controls() {
     });
 }
 
+/// Every book-edge figure must hide the volume underneath for exactly its own frame.
+#[test]
+fn cursor_plates_mask_ladder_text_only_where_they_land() {
+    check_overlay(|ctx| {
+        use crate::chartdx::{ChartEngine, CursorState};
+        use moon_core::config::{CursorLabel, CursorLabelSpot};
+
+        let mut pane = book_frame(ctx, ChartLabelsCfg::default())?;
+        let chart = ChartEngine::new(0., Default::default());
+        let mut state = chart.state.borrow_mut();
+        let sf = ctx.scale_factor() / ctx.content_zoom();
+        state.pixel_scale = sf;
+        state.label_font_delta = 0.;
+        pane.view.price_to_px = pane.orderbook_view.price_to_px;
+        pane.view.view_price0 = pane.orderbook_view.view_price0;
+        pane.view.time_to_px = 1.;
+        pane.cached_last_price = Some(0.00009);
+        pane.prospective_usd = Some(1234.);
+        pane.orderbook_levels.push(moon_core::data::BookDepthPoint {
+            price: 0.0001,
+            qty: 100.,
+            cum_qty: 100.,
+            notional: 0.01,
+            cum_notional: 0.01,
+            is_ask: true,
+        });
+        state.panes.push(pane);
+        for label in CursorLabel::DEFAULT_ORDER {
+            for other in CursorLabel::DEFAULT_ORDER {
+                state.panes[0]
+                    .cursor_labels
+                    .set_spot(other, CursorLabelSpot::Hidden);
+            }
+            state.panes[0]
+                .cursor_labels
+                .set_spot(label, CursorLabelSpot::BookAbove);
+            for (x, y) in [(200., 260.), (470., 260.), (470., 340.)] {
+                state.cursor = Some(CursorState {
+                    pane: 0,
+                    local: [x * sf, y * sf],
+                });
+                // A fresh cache records only the slots drawn in this pass.
+                state.panes[0].ladder_runs.clear();
+                state.prepare_text(ctx)?;
+                let pane = &state.panes[0];
+                let cached = |slot: usize| pane.ladder_runs[slot].is_cached();
+                // The line at y=260 puts the plate over row 11 (centre y=240).
+                if y == 260. {
+                    assert!(
+                        pane.label_placed
+                            .iter()
+                            .any(|p| p.solid && p.x >= 410. && p.y < y)
+                    );
+                }
+                assert_eq!(cached(22), y != 260., "{label:?} at {x},{y}");
+                assert!(cached(23), "uncovered price");
+                assert!(cached(18), "uncovered volume");
+            }
+        }
+        // A plate following the pointer can also cover the opposite column.
+        state.panes[0].cursor_labels.percent = CursorLabelSpot::CrossLeftAbove;
+        state.cursor = Some(CursorState {
+            pane: 0,
+            local: [625. * sf, 260. * sf],
+        });
+        state.panes[0].ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        assert!(state.panes[0].ladder_runs[22].is_cached());
+        assert!(!state.panes[0].ladder_runs[23].is_cached());
+
+        // The optional after-volumes anchor must already know the width on its first frame.
+        state.panes[0].cursor_labels.percent = CursorLabelSpot::AfterVolumesAbove;
+        state.panes[0].ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        assert!(
+            state.panes[0]
+                .label_placed
+                .iter()
+                .any(|p| p.solid && p.x > 420.)
+        );
+
+        // A collapsed comparison pane has no plot, but the ghost uses the same book labels.
+        state.cursor = None;
+        state.ghost_price = Some(0.0001);
+        state.panes[0].view.bounds[2] = 0.;
+        state.panes[0].cursor_labels.percent = CursorLabelSpot::BookAbove;
+        state.panes[0].ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        assert!(!state.panes[0].ladder_runs[22].is_cached());
+        assert!(state.panes[0].ladder_runs[23].is_cached());
+        Ok(())
+    });
+}
+
 /// Reducing the native minimum must not squeeze Cancel Buy into Panic Sell beside the coin rail.
 #[test]
 fn group_window_minimum_keeps_both_chart_actions_readable() {
