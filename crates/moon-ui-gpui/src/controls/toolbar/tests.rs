@@ -366,9 +366,20 @@ fn live9_row_widths() -> Vec<f32> {
     widths
 }
 
+/// Every control of the row, as Full mode draws it.
+const FULL_ROW: RowShape = RowShape {
+    own_trade: true,
+    leverage: true,
+    take_profit: true,
+    sells: true,
+    live: true,
+    launchers: [true; 5],
+};
+
 struct Live9RowProbe {
     width: f32,
     manual: bool,
+    shape: RowShape,
 }
 
 impl gpui::Render for Live9RowProbe {
@@ -377,12 +388,12 @@ impl gpui::Render for Live9RowProbe {
         _window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        live9_row_stand_in(self.width, self.manual, cx)
+        live9_row_stand_in(self.width, self.manual, self.shape, cx)
     }
 }
 
 /// Lay the resolved plan out with the real preset strips and the same button widths the row budgets.
-fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
+fn live9_row_stand_in(width: f32, manual: bool, shape: RowShape, cx: &App) -> impl IntoElement {
     use moon_ui::{MoonAccent, MoonPalette, MoonSegmentedControl};
 
     let (sizes, sells, max_value) = live9_row_values(manual);
@@ -391,14 +402,6 @@ fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
     let strategies = t!("toolbar.strategies").to_string();
     let settings = t!("shell.settings_btn").to_string();
     let max_caption = t!("toolbar.max_order_short").to_string();
-    let shape = RowShape {
-        own_trade: true,
-        leverage: true,
-        take_profit: true,
-        sells: true,
-        live: true,
-        launchers: [true; 5],
-    };
     let resolved = resolve_row(
         cx,
         width,
@@ -579,6 +582,7 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
         let window = cx.open_window(size(px(1_800.0), px(80.0)), |_, _| Live9RowProbe {
             width: min,
             manual: false,
+            shape: FULL_ROW,
         });
         let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
         for language in [Language::Ru, Language::En] {
@@ -622,14 +626,7 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                             },
                             &max_caption,
                             max_value,
-                            RowShape {
-                                own_trade: true,
-                                leverage: true,
-                                take_profit: true,
-                                sells: true,
-                                live: true,
-                                launchers: [true; 5],
-                            },
+                            FULL_ROW,
                         )
                     });
                     if scale == 1.0 && width == min {
@@ -695,6 +692,70 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Scalping starts from picking a coin, so its row draws the Screener even in the narrowest
+/// window, with every trading control beside it whole.
+#[gpui::test]
+fn scalping_row_draws_the_screener_at_the_minimum_window(cx: &mut gpui::TestAppContext) {
+    use crate::chrome::lite::LiteView;
+    use gpui::size;
+    use moon_core::config::presets::{PresetId, PresetMode, sections::lite::LiteSectionPayload};
+    use moon_core::config::{Language, UiThemeMode, WindowLayout};
+
+    crate::test_locale::warm();
+    let preset = crate::presets::builtin::find(PresetMode::Manual, &PresetId::builtin("scalping"))
+        .expect("Scalping");
+    let lite: LiteSectionPayload =
+        serde_json::from_value(preset.sections["lite"].clone()).expect("lite");
+    let mut layout = WindowLayout::default();
+    layout.lite_by_group.insert("GROUP_A".into(), lite.cfg);
+    let shape = RowShape::of(&LiteView::for_group(&layout, "GROUP_A"));
+    assert!(shape.shows(Launcher::Screener));
+
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    let width = crate::window::group_window::GROUP_WINDOW_MIN_W;
+    let window = cx.open_window(size(px(1_800.0), px(80.0)), |_, _| Live9RowProbe {
+        width,
+        manual: false,
+        shape,
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    for language in [Language::Ru, Language::En] {
+        let _locale = crate::test_locale::force(language.code());
+        for manual in [false, true] {
+            window
+                .update(cx, |probe, _, app| {
+                    probe.manual = manual;
+                    app.notify();
+                })
+                .unwrap();
+            visual.update(|window, app| {
+                let _ = window.draw(app);
+            });
+            let at = format!("{} manual {manual}", language.code());
+            let row = visual.debug_bounds("toolbar").expect("row");
+            let mut left = row.origin.x;
+            for sel in [
+                "toolbar-size-presets",
+                "trade-tp",
+                "toolbar-sell-presets",
+                "trade-launch-screener",
+            ] {
+                let bounds = visual
+                    .debug_bounds(sel)
+                    .unwrap_or_else(|| panic!("{sel} is missing, {at}"));
+                assert!(live9_inside(bounds, row), "{sel} {at} {bounds:?} {row:?}");
+                assert!(bounds.origin.x + px(0.5) >= left, "{sel} overlaps, {at}");
+                left = bounds.right();
             }
         }
     }

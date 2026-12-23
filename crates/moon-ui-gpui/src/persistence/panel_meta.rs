@@ -55,3 +55,11 @@ pub(crate) fn panel_title(name: &str) -> SharedString {
 pub(crate) const fn min_extent(_name: &str) -> f32 {
     220.0
 }
+
+/// Height of the one-line detects strip.
+pub(crate) const DETECTS_STRIP_HEIGHT: f32 = 26.0;
+
+/// The own height of a one-line panel, `None` for a panel that fills its slot.
+pub(crate) fn strip_height(name: &str) -> Option<f32> {
+    (name == "DetectsStrip").then_some(DETECTS_STRIP_HEIGHT)
+}

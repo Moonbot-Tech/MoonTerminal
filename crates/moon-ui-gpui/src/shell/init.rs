@@ -374,6 +374,8 @@ impl Shell {
                     this.refit_dock(window, cx);
                     return;
                 }
+                // Refit first: a strip dragged onto the divider floor is saved at its own height.
+                this.refit_dock(window, cx);
                 crate::diag::bump(&crate::diag::DOCK_DUMP);
                 let _dump_us = crate::diag::scope(&crate::diag::DOCK_DUMP_US);
                 let state = dock.read(cx).dump(cx);
@@ -381,7 +383,6 @@ impl Shell {
                 this.backend.update(cx, |b, _| {
                     b.store_manual_edit(group, state);
                 });
-                this.refit_dock(window, cx);
             },
         )
         .detach();

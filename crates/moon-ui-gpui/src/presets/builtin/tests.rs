@@ -167,6 +167,7 @@ fn scalping_keeps_the_full_chart_strip_and_trims_the_header_and_trade_row() {
                 LiteControl::SizeButtons
                     | LiteControl::TakeProfit
                     | LiteControl::SellButtons
+                    | LiteControl::Screener
                     | LiteControl::Settings
             ),
             LiteSection::ChartStrip => true,

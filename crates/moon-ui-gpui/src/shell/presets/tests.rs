@@ -19,6 +19,8 @@ use super::sections::{columns, manual_dock};
 use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
+mod strip;
+
 /// A retired built-in cannot leave the picker without an active row after restart.
 #[test]
 fn live5_missing_builtin_reopens_the_mode_default() {
@@ -1926,8 +1928,12 @@ fn explicit_middle_chart_yields_only_above_the_book_minimum() {
     let DockTopologyNode::Split { items, .. } = &mut dock.center else {
         panic!("root")
     };
-    let DockTopologyNode::Split { sizes, .. } = &mut items[1] else {
+    let DockTopologyNode::Split { items, sizes, .. } = &mut items[1] else {
         panic!("column")
+    };
+    // The detects strip never flexes, so an ordinary panel leads this column.
+    items[0] = DockTopologyNode::Panel {
+        name: "Alerts".into(),
     };
     *sizes = vec![Some(26.), Some(382.), Some(300.)];
     let preferred = dock.clone();
