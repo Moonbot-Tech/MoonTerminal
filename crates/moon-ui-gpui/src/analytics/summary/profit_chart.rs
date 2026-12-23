@@ -498,15 +498,11 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
         let value = fmt_signed(core.total);
         let fixed = gap + swatch + 2.0 * inner + measure(&value);
         let name_w = measure(&name);
-        // Reserve the folded chip only when it still fits beside this name. A long row of dots
-        // must not push every leader off the row and then paint past the card.
+        // Reserve the folded chip when it fits in the row, so a long name truncates before the
+        // chip leaves. A chip wider than the whole row is not reserved: it would drop every
+        // leader and still paint past the card.
         let full = folded_width(&ranked[k + 1..]);
-        let name_need = if k == 0 { measure("…") } else { name_w };
-        let reserve = if left - fixed - full >= name_need {
-            full
-        } else {
-            0.0
-        };
+        let reserve = if full <= left { full } else { 0.0 };
         let available = (left - fixed - reserve).floor();
         if available < name_w && (k > 0 || available < measure("…")) {
             break;
@@ -538,7 +534,9 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                         .child(value),
                 ),
         );
-        left -= fixed + name_w;
+        // Charge the width the row actually assigns. A truncated name is narrower than its
+        // text, and charging the full text drops a folded chip that still fits.
+        left -= fixed + name_w.min(available);
         named = i;
     }
     if named < ranked.len() {

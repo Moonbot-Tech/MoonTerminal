@@ -191,30 +191,12 @@ impl FittedCells {
         }
     }
 
-    /// Density the items were fitted at.
-    ///
-    /// Returns:
-    ///     The density the segmented control must use.
-    #[cfg(test)]
-    pub(super) fn density(&self) -> MoonSegmentDensity {
-        self.density
-    }
-
     /// How many leading cells are drawn.
     ///
     /// Returns:
     ///     The drawn prefix length, `0..=6`.
     pub(super) fn count(&self) -> usize {
         self.count
-    }
-
-    /// The drawn cells, in order.
-    ///
-    /// Returns:
-    ///     Cloned items for the drawn prefix.
-    #[cfg(test)]
-    pub(super) fn drawn_items(&self) -> impl Iterator<Item = MoonSegmentItem> + '_ {
-        self.items[..self.count].iter().cloned()
     }
 
     /// Return the exact total width consumed by the drawn cells.
@@ -454,6 +436,21 @@ pub(super) fn sell_strip(
         );
     }
     segment.render()
+}
+
+/// Test-only reads. They stay below the wheel handlers: a source test cuts the file at the
+/// first `#[cfg(test)]`, and that cut must still contain both production wheel gates.
+#[cfg(test)]
+impl FittedCells {
+    /// Density the items were fitted at.
+    pub(super) fn density(&self) -> MoonSegmentDensity {
+        self.density
+    }
+
+    /// The drawn cells, in order.
+    pub(super) fn drawn_items(&self) -> impl Iterator<Item = MoonSegmentItem> + '_ {
+        self.items[..self.count].iter().cloned()
+    }
 }
 
 #[cfg(test)]
