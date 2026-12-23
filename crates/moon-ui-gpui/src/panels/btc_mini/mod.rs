@@ -277,6 +277,10 @@ impl Panel for BtcMiniPanel {
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
         Some(dock_label(self.held.coin, &self.gate))
     }
+    /// The overflow menu has no coin selector, so even the active row needs its ticker.
+    fn overflow_label(&self, _cx: &App) -> Option<SharedString> {
+        Some(self.held.coin.symbol().into())
+    }
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         if self.gate.set_active(active) {
             self.repick(cx);
