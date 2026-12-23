@@ -9,13 +9,15 @@ body:has(.chart-screen:not([hidden])) {
 @media (orientation: portrait) and (max-height: 800px) {
     body:has(.chart-screen:not([hidden])) {
         --chart-tap: var(--chart-target);
+        --chart-cell: var(--chart-cell-min);
     }
 }
 
 @media (orientation: landscape) and (max-height: 400px) {
     body:has(.chart-screen.rows-aside:not([hidden])) {
         --chart-tap: var(--chart-target);
-        --chart-side: calc(4 * var(--chart-tap));
+        --chart-cell: var(--chart-cell-min);
+        --chart-side: calc(4 * var(--chart-cell));
     }
 }
 
@@ -181,7 +183,7 @@ section.chart-screen:not([hidden]) {
     grid-area: 1 / 2;
     z-index: 1;
     /* Leave a full target inside the viewport even when the last half pixel rounds out. */
-    min-width: max(var(--chart-tap), var(--chart-target) + var(--sp-0-5));
+    min-width: max(var(--chart-cell), var(--chart-cell-min) + var(--sp-0-5));
     padding-inline: var(--sp-3);
     font-size: var(--fs-small);
     color: var(--accent);
@@ -256,7 +258,7 @@ section.chart-screen:not([hidden]) {
 }
 
 .market-tab-open {
-    min-width: var(--chart-tap);
+    min-width: var(--chart-cell);
     height: var(--chart-tap);
     padding-left: var(--sp-2);
     gap: var(--sp-1);
@@ -274,7 +276,7 @@ section.chart-screen:not([hidden]) {
 
 .market-pick, .market-tab-close {
     flex: none;
-    min-width: var(--chart-tap);
+    min-width: var(--chart-cell);
     min-height: var(--chart-tap);
 }
 
@@ -362,7 +364,7 @@ section.chart-screen:not([hidden]) {
 }
 
 .chart-screen:not(.rows-aside) .chart-core-balance {
-    max-width: calc(100% - var(--chart-target));
+    max-width: calc(100% - var(--chart-cell-min));
 }
 
 .chart-core-balance {
@@ -381,7 +383,7 @@ section.chart-screen:not([hidden]) {
 .chart-screen .coin-modes {
     display: grid;
     flex: none;
-    grid-template-columns: repeat(4, var(--chart-tap));
+    grid-template-columns: repeat(4, var(--chart-cell));
     margin-left: auto;
     padding: 0;
     gap: 0;
@@ -390,7 +392,7 @@ section.chart-screen:not([hidden]) {
 
 .chart-screen .coin-modes .chart-chip {
     padding: 0;
-    min-width: var(--chart-tap);
+    min-width: var(--chart-cell);
     height: var(--chart-tap);
     border: none;
     background: transparent;
@@ -436,11 +438,11 @@ section.chart-screen:not([hidden]) {
 }
 
 .coin-view .coin-modes {
-    grid-template-columns: repeat(4, var(--chart-target));
+    grid-template-columns: repeat(4, var(--chart-cell-min));
 }
 
 .coin-view .coin-modes .chart-chip {
-    min-width: var(--chart-target);
+    min-width: var(--chart-cell-min);
 }
 
 .chart-quote:has(.stale.live-tag) .coin-price {
@@ -534,6 +536,7 @@ section.chart-screen:not([hidden]) {
     /* Large still needs five complete targets just above the paired layout. */
     .rows-aside .trade-actions {
         --chart-tap: var(--chart-target);
+        --chart-cell: var(--chart-cell-min);
     }
 }
 
@@ -594,7 +597,7 @@ section.chart-screen:not([hidden]) {
 
 .trade-btn {
     position: relative;
-    min-width: var(--chart-tap);
+    min-width: var(--chart-cell);
     height: var(--chart-tap);
     touch-action: none;
     -webkit-touch-callout: none;
@@ -965,7 +968,7 @@ section.chart-screen.rows-aside:not([hidden]) {
 .rows-aside .trade-actions {
     display: flex;
     flex-direction: column;
-    --rail-unit: calc(var(--chart-tap) / 44);
+    --rail-unit: calc(var(--chart-cell) / 44);
     width: calc(84 * var(--rail-unit));
     gap: calc(6 * var(--rail-unit));
     padding: calc(6 * var(--rail-unit)) 0 calc(6 * var(--rail-unit)) calc(6 * var(--rail-unit));
@@ -1005,7 +1008,7 @@ section.chart-screen.rows-aside:not([hidden]) {
     .rows-aside:not(.watch-only) .trade-actions {
         --paired-holds: 1;
         display: grid;
-        width: calc(2 * var(--chart-tap) + 32 * var(--rail-unit));
+        width: calc(2 * var(--chart-cell) + 32 * var(--rail-unit));
         padding-left: calc(14 * var(--rail-unit));
         grid-template-columns: 1fr 1fr;
         grid-template-rows: auto 1fr auto auto auto;

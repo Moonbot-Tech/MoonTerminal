@@ -23,8 +23,10 @@
     --ui-scale: 1;
     /* One scaled pixel, for a one-off size a component needs exactly: calc(58 * var(--px)). */
     --px: calc(1px * var(--ui-scale));
-    /* Text scales down on Small, but a finger still needs the full target. */
-    --tap: calc(44px * max(1, var(--ui-scale)));
+    /* Text scales down on Small, but a finger still needs the full target. A mouse gets a
+       lower one below. core/scale.js reads the minimum for the layouts scripts size. */
+    --tap-min: 44px;
+    --tap: calc(var(--tap-min) * max(1, var(--ui-scale)));
     --group-tap: var(--tap);
     --shell-panel: #ffffff;
     --shell-bg: #f6f7f9;
@@ -61,7 +63,10 @@
     /* A phone's rails need four full timeframe targets even at Small. */
     --chart-tap: var(--group-tap);
     --chart-target: calc(var(--group-tap) / max(1, var(--ui-scale)));
-    --chart-side: calc(4 * var(--chart-tap));
+    /* A mouse makes the chart's rails lower, never narrower: their labels need the width. */
+    --chart-cell: calc(44px * max(1, var(--ui-scale)));
+    --chart-cell-min: calc(var(--chart-cell) / max(1, var(--ui-scale)));
+    --chart-side: calc(4 * var(--chart-cell));
     /* Keep action labels on one row even at Large on a narrow phone. */
     --fs-trade-action: min(var(--fs-caption), 3.45vw);
     /* Spacing on a 4 px base: --sp-N is N x 4 px; the quarter steps are optical nudges. */
@@ -97,6 +102,10 @@
     --dense-row-h: calc(26px * var(--ui-scale));
     --dense-ctl-h: calc(22px * var(--ui-scale));
     --dense-check: calc(18px * var(--ui-scale));
+    /* A deal or order row: one line of figures, then the small line under it. */
+    --row-line-h: calc(26px * var(--ui-scale));
+    --row-sub-h: calc(16px * var(--ui-scale));
+    --row-h: calc(var(--row-line-h) + var(--row-sub-h) + 2 * var(--sp-1-25) + 1px);
     /* Canvas fonts are resolved px values for the drawing context. The plot measures its
        axis at this size and gives larger tags more room without moving the price lines. */
     --chart-scale: 1;
@@ -132,9 +141,11 @@
     --ui-scale: 1.15;
 }
 
-/* Auto leaves phones at Medium. The six tabs have enough width to grow on desktop.
+/* Auto takes a phone and a narrow window a step below Medium. The six tabs have enough width
+   to grow on desktop.
    Height limits keep a low, wide window from spending the whole chart on controls. */
 :root[data-ui-scale="auto"] {
+    --ui-scale: 0.92;
     --chart-scale: var(--ui-scale);
     --fs-nav: calc(11px * var(--ui-scale));
     --fs-nav-compact: calc(10px * var(--ui-scale));
@@ -143,25 +154,32 @@
 
 @media (min-width: 800px) and (min-height: 480px), (min-width: 1100px) {
     :root[data-ui-scale="auto"] {
-        --ui-scale: 1.1;
+        --ui-scale: 1;
     }
 }
 
 @media (min-width: 1100px) and (min-height: 600px) {
     :root[data-ui-scale="auto"] {
-        --ui-scale: 1.2;
+        --ui-scale: 1.1;
     }
 }
 
 @media (min-width: 1400px) and (min-height: 700px) {
     :root[data-ui-scale="auto"] {
-        --ui-scale: 1.3;
+        --ui-scale: 1.2;
     }
 }
 
 @media (min-width: 1680px) and (min-height: 800px) {
     :root[data-ui-scale="auto"] {
-        --ui-scale: 1.4;
+        --ui-scale: 1.3;
+    }
+}
+
+/* A mouse needs no finger-sized target. */
+@media (hover: hover) and (pointer: fine) {
+    :root {
+        --tap-min: 34px;
     }
 }
 

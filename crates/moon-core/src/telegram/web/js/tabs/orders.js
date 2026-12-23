@@ -7,6 +7,7 @@
 import { clear, el } from "../core/dom.js";
 import { finiteNumber, sideClass, sideLabel, signClass, signedDollars } from "../core/format.js";
 import { pluralForm, tr, trf } from "../core/i18n.js";
+import { tapMin } from "../core/scale.js";
 import { payloads } from "../core/store.js";
 import { appendGroups, ensureCollapse, groupBy } from "../ui/group.js";
 import { applyMoney } from "../ui/money.js";
@@ -174,8 +175,9 @@ function whereLabel(order) {
 const headerSizes = new ResizeObserver(function () {
     var list = sections.orders.querySelector(".split-list");
     if (!list?.clientHeight) return;
+    var tap = tapMin();
     for (var head of list.querySelectorAll(".group-head")) {
-        head.classList.toggle("scroll-head", list.clientHeight - head.offsetHeight < 44);
+        head.classList.toggle("scroll-head", list.clientHeight - head.offsetHeight < tap);
     }
 });
 

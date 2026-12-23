@@ -64,7 +64,7 @@
 .trade-panel .preset-chip,
 .bar-chip {
     flex: none;
-    min-width: var(--chart-target);
+    min-width: var(--chart-cell-min);
     height: var(--chart-tap);
     padding: 0 var(--sp-1-25);
     border: 1px solid var(--line);

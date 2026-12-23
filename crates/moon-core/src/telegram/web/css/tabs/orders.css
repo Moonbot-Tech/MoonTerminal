@@ -109,7 +109,7 @@
 section[data-tab="orders"] .order-row {
     min-height: var(--tap);
     gap: var(--sp-2);
-    padding: var(--sp-1-5) var(--sp-2) var(--sp-1-5) var(--sp-3-5);
+    padding: var(--sp-1-25) var(--sp-2) var(--sp-1-25) var(--sp-3-5);
     border-bottom: 1px solid var(--line);
 }
 .order-row .order-top .order-coin, .sheet:has(.order-toolbar) .order-top .order-coin {
@@ -120,14 +120,15 @@ section[data-tab="orders"] .order-row {
     white-space: normal;
     overflow: visible;
 }
+.order-row .order-top { min-height: var(--row-line-h); }
 .order-row .order-top .coin-btn {
-    min-height: var(--tap);
+    min-height: var(--row-line-h);
     min-width: var(--tap);
     margin: 0;
     padding: 0;
     color: var(--shell-selected);
 }
-.order-row .order-flow { font-family: var(--font-ui); }
+.order-row .order-flow { font-family: var(--font-ui); line-height: var(--row-sub-h); margin-top: 0; }
 .order-row .order-figures { width: calc(96 * var(--px)); flex: none; }
 .order-row .order-pnl { font-size: var(--fs-label); font-weight: 600; max-width: 100%; }
 .order-row .order-change { font-size: var(--fs-small); max-width: 100%; }
@@ -235,8 +236,9 @@ section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-
 #sheet:has(.order-toolbar) .chart-actions:has(.sheet-outcomes:empty):has(.order-scope:empty):not(:has(.order-actions, .order-closed)) { display: none; }
 #sheet .order-closed { width: 100%; min-height: var(--tap); color: var(--shell-selected); }
 #sheet .order-closed:active { background-color: var(--line); }
+/* Two lines of text, not a target: a mouse's lower one would hide the second line. */
 #sheet .order-scope, #sheet:has(.order-toolbar) .sheet-outcomes {
-    height: var(--tap);
+    height: max(var(--tap), calc(44 * var(--px)));
     overflow-y: auto;
     font-size: var(--fs-small);
     color: var(--shell-muted);

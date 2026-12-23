@@ -1,8 +1,8 @@
 // Headless preview of the Telegram Mini App: renders every screen from fixture payloads and
 // checks entry-volume rendering and the owner commands the page sends. No core, no bot, no network.
 //
-//   node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>]
-//       [--scale auto|small|medium|large]
+//   node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>,<screen>]
+//       [--scale auto|small|medium|large] [--touch] [--no-suites]
 //       [--viewports 360x780,820x1180]
 //
 // Exits non-zero when an interaction check fails or the page throws.
@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { denseScreens } from "./row_checks.mjs";
 import { CHART_ORDER, CHART_TRADE, COIN, COIN_PRICE, HISTORY_FAR_PRICE, TRADE_TICK_COUNT, coinBook, coinCoreLevelPrices, coinFeed, coinHistory, liveFeed, tradeTicks } from "./tick_fixtures.mjs";
 
 const require = createRequire(import.meta.url);
@@ -40,16 +41,26 @@ const MODULE_PRELOADS = [...SERVED].filter(([, type]) => type === "text/javascri
 
 // Settings → Scale for every page of the run (--scale), as the device would have stored it.
 let PREVIEW_SCALE = null;
+// A finger instead of a mouse for every page of the run (--touch). A check that swipes asks for
+// a finger by itself, whatever the run uses.
+let PREVIEW_TOUCH = false;
+const touchPages = new WeakSet();
+
+/** The smallest target for the page's pointer, stated here and not read from the page's CSS.
+ * Code inside the page reads the same number as `previewTap`. */
+function tapOf(page) {
+    return touchPages.has(page) ? 44 : 34;
+}
 
 /** Expected size from the fixture window and preference, independent of the page's CSS. */
 function scaleFor(page, mode = PREVIEW_SCALE) {
     if (mode && mode !== "auto") return { small: 0.875, medium: 1, large: 1.15 }[mode];
     const { width, height } = page.viewportSize();
-    if (width >= 1680 && height >= 800) return 1.4;
-    if (width >= 1400 && height >= 700) return 1.3;
-    if (width >= 1100 && height >= 600) return 1.2;
-    if (width >= 1100 || (width >= 800 && height >= 480)) return 1.1;
-    return 1;
+    if (width >= 1680 && height >= 800) return 1.3;
+    if (width >= 1400 && height >= 700) return 1.2;
+    if (width >= 1100 && height >= 600) return 1.1;
+    if (width >= 1100 || (width >= 800 && height >= 480)) return 1;
+    return 0.92;
 }
 
 /** A scaled CSS length with room for subpixel rounding. */
@@ -65,21 +76,29 @@ function sz(page, n) {
  * @throws {Error} If an argument is unrecognized or output path resolution fails.
  */
 function args() {
-    const out = { out: path.join(HERE, "out"), locale: "ru", only: null, viewports: null };
+    const out = { out: path.join(HERE, "out"), locale: "ru", only: null, suites: true, viewports: null };
     const argv = process.argv.slice(2);
     for (let i = 0; i < argv.length; i++) {
         const key = argv[i];
         const value = argv[i + 1];
         if (key === "--out") out.out = path.resolve(value);
         else if (key === "--locale") out.locale = value;
-        else if (key === "--only") out.only = value;
+        else if (key === "--only") out.only = String(value || "").split(",");
         else if (key === "--viewports") out.viewports = parseViewports(value);
         else if (key === "--scale") {
             if (!["auto", "small", "medium", "large"].includes(value)) throw new Error(`unknown scale ${value}`);
             PREVIEW_SCALE = value;
         }
+        else if (key === "--touch") {
+            PREVIEW_TOUCH = true;
+            continue;
+        }
+        else if (key === "--no-suites") {
+            out.suites = false;
+            continue;
+        }
         else if (key === "--help" || key === "-h") {
-            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH] [--scale auto|small|medium|large]");
+            console.log("usage: node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>,<screen>] [--viewports WxH,WxH] [--scale auto|small|medium|large] [--touch] [--no-suites]");
             process.exit(0);
         } else throw new Error(`unknown argument ${key}`);
         i++;
@@ -200,9 +219,21 @@ function strategyParamsReply(raw) {
 
 /** Open a fixture-backed page with the run's scale or a per-check device preference. */
 async function openPage(browser, html, viewport, theme, api, log, contextOpts = {}) {
-    const { clock, beforeGoto, scale = PREVIEW_SCALE, fullscreen = "window", deviceScale = false, ...newContextOpts } = contextOpts;
-    const context = await browser.newContext({ viewport, deviceScaleFactor: 2, ...newContextOpts });
+    const { clock, beforeGoto, scale = PREVIEW_SCALE, fullscreen = "window", deviceScale = false,
+        hasTouch = PREVIEW_TOUCH, ...newContextOpts } = contextOpts;
+    const context = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch, ...newContextOpts });
     const page = await context.newPage();
+    if (hasTouch) touchPages.add(page);
+    await page.addInitScript((tap) => {
+        window.previewTap = tap;
+        // A ticker's button is as low as its line, and its ::after carries the rest of the target.
+        window.previewTarget = (node) => {
+            const box = node.getBoundingClientRect();
+            const more = getComputedStyle(node, "::after");
+            if (!node.matches(".coin-btn") || more.content === "none" || more.position !== "absolute") return box;
+            return new DOMRect(box.left + parseFloat(more.left), box.top + parseFloat(more.top), parseFloat(more.width), parseFloat(more.height));
+        };
+    }, tapOf(page));
     // A fake clock that still runs at real speed until a check fast-forwards it.
     if (clock) await page.clock.install();
     // The run's scale as the device's stored choice, unless a check already changed it (a reload
@@ -314,6 +345,9 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
     // A WebSocket route patches the page's WebSocket from an init script, so it goes in first.
     if (beforeGoto) await beforeGoto(page);
     await page.goto("http://miniapp.preview/");
+    // Without this a machine whose main pointer is a finger would pass or fail the wrong sizes.
+    if (await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches) === hasTouch)
+        throw new Error("the browser does not emulate a " + (hasTouch ? "finger" : "mouse"));
     return { page, context };
 }
 
@@ -538,7 +572,7 @@ async function assertSettingsRoot(page) {
     return page.evaluate(() => {
         const host = document.querySelector('section[data-tab="settings"]');
         // Minimum menu width, divider and minimum form width after the shell rail.
-        const split = host.clientWidth >= 180 + 44 + 300;
+        const split = host.clientWidth >= 180 + previewTap + 300;
         const categories = [...host.querySelectorAll("[data-settings-category]")];
         const current = categories.filter(c => c.hasAttribute("aria-current"));
         const cards = [...host.querySelectorAll("[data-settings-card]")];
@@ -689,7 +723,7 @@ const openChartTrade = async (p) => {
 };
 const openChartOrder = async (p) => {
     await nav(p, "deals"); await p.click('[data-seg="orders"]'); await openFirstGroup(p, "orders");
-    await p.click('section[data-tab="orders"] .order-row .order-main');
+    await p.click('section[data-tab="orders"] .order-row .order-figures');
     await p.waitForSelector("#sheet .chart-area");
 };
 const chartDrawn = (p) => p.waitForSelector("#sheet .chart-wrap[data-ticks]");
@@ -704,7 +738,8 @@ const chartBox = async (p, title) => {
 // `minTags`: the level and price tags the chart must draw; a closed trade draws none.
 const axisOverlaps = (p, minTags = 2) => p.evaluate((minTags) => {
     const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
-    const box = cv.getBoundingClientRect();
+    // The canvas draws in its own whole-pixel space, and the page may stretch it by a fraction.
+    const box = { width: cv.width / devicePixelRatio, height: cv.height / devicePixelRatio };
     const drawn = cv.drawnBoxes;
     const errors = [];
     if (!drawn) return ["chart exposes no drawn boxes"];
@@ -824,17 +859,17 @@ const fullNameProblems = (p, selector) => p.evaluate(({ selector, name }) => {
     return errors;
 }, { selector, name: LONG_CORE }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // The first line keeps coin, chart glyph and side badge together, the glyph right after the coin.
-const glyphProblems = (p, rowSel) => p.evaluate((rowSel) => {
+const glyphProblems = (p, rowSel) => p.evaluate(({ rowSel, near }) => {
     const errors = [];
     for (const row of document.querySelectorAll(rowSel)) {
         const coin = row.querySelector(".order-top .order-coin").getBoundingClientRect();
         const glyph = row.querySelector(".order-top .chart-glyph").getBoundingClientRect();
         const badge = row.querySelector(".order-top .order-side").getBoundingClientRect();
-        if (glyph.left - coin.right > 10) errors.push(`glyph floats ${Math.round(glyph.left - coin.right)}px from the coin`);
-        if (badge.left - glyph.right > 10) errors.push(`badge floats ${Math.round(badge.left - glyph.right)}px from the glyph`);
+        if (glyph.left - coin.right > near) errors.push(`glyph floats ${Math.round(glyph.left - coin.right)}px from the coin`);
+        if (badge.left - glyph.right > near) errors.push(`badge floats ${Math.round(badge.left - glyph.right)}px from the glyph`);
     }
     return errors;
-}, rowSel).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
+}, { rowSel, near: 10 * Math.max(1, scaleFor(p)) }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 const refOf = (p) => p.evaluate(() => +(document.querySelector("#sheet:not([hidden]) .chart-wrap") || document.querySelector("#coin-view .chart-wrap")).getAttribute("data-ref"));
 // Coin chart: the order row's coin opens every core's view of that market.
 const COIN_ORDER = { ...CHART_ORDER, coin: COIN.coin, market: COIN.market, core: COIN.core };
@@ -908,22 +943,23 @@ const openCoinFromOrder = async (p) => {
     await p.waitForSelector("#coin-view");
 };
 const coinDrawn = (p) => p.waitForSelector("#coin-view .chart-wrap[data-ticks]");
-// A coin button is a real button, at least 44 px tall, in the accent colour.
+// A coin button is a real button, at least a whole target tall, in the accent colour.
 const coinButtonProblems = (p, selector) => p.evaluate(({ selector, min }) => {
     const nodes = [...document.querySelectorAll(selector)];
     if (!nodes.length) return [`no ${selector}`];
     const errors = [];
     for (const node of nodes) {
         if (node.tagName !== "BUTTON") errors.push(`${selector} is a ${node.tagName}`);
-        if (node.getBoundingClientRect().height < min) errors.push(`${selector} is ${node.getBoundingClientRect().height}px tall`);
+        if (previewTarget(node).height < min) errors.push(`${selector} is ${previewTarget(node).height}px tall`);
         if (!node.querySelector(".chart-glyph")) errors.push(`${selector} has no chart glyph`);
     }
     return errors;
-}, { selector, min: sz(p, 43.5) }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
+}, { selector, min: tapOf(p) * Math.max(1, scaleFor(p)) - 0.5 }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // Every level label and axis tag the coin chart draws stays on the canvas and apart.
 const labelOverlaps = (p, lines) => p.evaluate((lines) => {
     const cv = (document.querySelector("#sheet:not([hidden]) canvas") || document.querySelector("#coin-view canvas"));
-    const box = cv.getBoundingClientRect();
+    // The canvas draws in its own whole-pixel space, and the page may stretch it by a fraction.
+    const box = { width: cv.width / devicePixelRatio, height: cv.height / devicePixelRatio };
     const drawn = cv.drawnBoxes;
     if (!drawn || !drawn.labels) return ["coin chart exposes no label boxes"];
     const errors = [];
@@ -1381,7 +1417,7 @@ async function assertTradeRow(page) {
         for (const b of buttons) {
             const r = b.getBoundingClientRect();
             const kind = b.dataset.trade;
-            if (r.height < 44 || r.width < 44 || b.scrollWidth > b.clientWidth || order.indexOf(kind) <= last)
+            if (r.height < previewTap || r.width < previewTap || b.scrollWidth > b.clientWidth || order.indexOf(kind) <= last)
                 throw new Error(kind + " is clipped, small or out of order");
             if (aside ? r.left < cv.right || r.bottom > cv.bottom : r.left < edge || r.right > cv.right || r.top < cv.bottom || r.bottom > nav.top)
                 throw new Error(kind + " leaves the action area");
@@ -1393,7 +1429,7 @@ async function assertTradeRow(page) {
             }
         }
         for (const b of document.querySelectorAll('.trade-btn:is([data-trade="join"], [data-trade="split"]):not([hidden])')) {
-            if (!b.closest(".trade-details") || b.getBoundingClientRect().height < 44)
+            if (!b.closest(".trade-details") || b.getBoundingClientRect().height < previewTap)
                 throw new Error("Join and Split need full targets beside the position");
         }
     });
@@ -1436,10 +1472,11 @@ async function assertChartTargets(page, selector) {
             const r = button.getBoundingClientRect();
             const live = button.classList.contains("plot-live");
             const x = r.left + r.width / 2;
-            const y = live ? r.bottom - 22 : r.top + r.height / 2;
-            for (const dx of [-21.5, 0, 21.5]) for (const dy of [-21.5, 0, 21.5]) {
+            const y = live ? r.bottom - previewTap / 2 : r.top + r.height / 2;
+            const reach = previewTap / 2 - 0.5;
+            for (const dx of [-reach, 0, reach]) for (const dy of [-reach, 0, reach]) {
                 if (!button.contains(document.elementFromPoint(x + dx, y + dy)))
-                    throw new Error(`${button.id || button.className} misses part of its 44px target at ${dx},${dy}`);
+                    throw new Error(`${button.id || button.className} misses part of its ${previewTap}px target at ${dx},${dy}`);
             }
         }
     }, selector);
@@ -1727,7 +1764,7 @@ const TRADE_SCREENS = [
             age.hidden = false;
             return { label: b.textContent, shift, w: r.width, h: r.height };
         });
-        if (!more.label || Math.abs(more.shift) > 0.5 || more.w < 44 || more.h < 44) {
+        if (!more.label || Math.abs(more.shift) > 0.5 || more.w < tapOf(p) || more.h < tapOf(p)) {
             throw new Error(`More must keep its label, position and hit area: ${JSON.stringify(more)}`);
         }
         await crop("plain");
@@ -2919,7 +2956,8 @@ const ROWS_SCREENS = [
                         throw new Error("pending direction or distance disagrees with host");
                 }
                 for (const b of panel.querySelectorAll(".coin-core-row")) {
-                    if (b.offsetHeight && (b.offsetHeight !== 44 || b.scrollWidth > b.clientWidth))
+                    // A mouse's target is lower than two lines of text, so there a row takes its text.
+                    if (b.offsetHeight && (b.offsetHeight > 44 || b.offsetHeight < previewTap || b.scrollWidth > b.clientWidth))
                         throw new Error("drawer row is clipped or too tall " + b.outerHTML);
                 }
             });
@@ -2985,7 +3023,7 @@ const ROWS_SCREENS = [
         })) throw new Error("stale note covers the volume or time strip");
         if (await p.isVisible(".chart-core-balance") || !await p.isVisible(".trade-stage .chart-provenance") ||
             !await p.isVisible(".coin-hero .live-tag.stale") || await p.locator(".coin-hero").evaluate(h =>
-                Math.abs(h.getBoundingClientRect().height - 44 * Math.max(1, parseFloat(getComputedStyle(h).getPropertyValue("--ui-scale")))) > 0.1 ||
+                Math.abs(h.getBoundingClientRect().height - previewTap * Math.max(1, parseFloat(getComputedStyle(h).getPropertyValue("--ui-scale")))) > 0.1 ||
                 h.querySelector(".coin-modes").getBoundingClientRect().right > innerWidth ||
                 h.querySelector(".chart-core-name").clientWidth < 30 ||
                 getComputedStyle(h.querySelector(".live-tag")).borderTopStyle === "none"))
@@ -3090,8 +3128,10 @@ const ROWS_SCREENS = [
                     rect(".chart-detects").width || Math.abs(rect(".chart-screen").top - top) > 1 || nav.bottom > height - bottom + 1)
                     throw new Error("rotation must preserve the canvas and clear the safe areas, header and detects");
                 if (landscape) {
-                    const rail = width === 568 ? 120 : 84;
-                    if (width === 568 && document.querySelector(".bar-scroll").dataset.fit !== "1,1")
+                    // The holds pair up only where five stacked targets do not fit the plot's height.
+                    const paired = height - top - bottom - previewTap < 280;
+                    const rail = paired ? 120 : 84;
+                    if (paired && document.querySelector(".bar-scroll").dataset.fit !== "1,1")
                         throw new Error("short phone must show only the selected size and take");
                     const balance = rect(".chart-core-balance");
                     const session = rect(".trade-session");
@@ -3102,13 +3142,14 @@ const ROWS_SCREENS = [
                     if ((session.left < balance.right && session.top < balance.bottom) ||
                         take.top < Math.max(cancel.bottom, panic.bottom) || short.top < take.bottom || long.top < short.bottom)
                         throw new Error("overlap in the pinned status or wrong side button order");
-                    const tap = height <= 400 ? 44 : 44 * Math.max(1, parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")));
-                    if (Math.abs(cv.left - side - 4 * tap) > 0.1 || cv.right !== width - side - rail || nav.right !== cv.left ||
+                    const tap = height <= 400 ? previewTap : previewTap * Math.max(1, parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")));
+                    // A mouse lowers the rails and leaves them their width.
+                    if (Math.abs(cv.left - side - 4 * tap * 44 / previewTap) > 0.1 || cv.right !== width - side - rail || nav.right !== cv.left ||
                         Math.abs(cv.top - top - tap) > 0.1 || cv.bottom !== height - bottom || long.left < cv.right ||
-                        (width === 568 ? panic.left - cancel.right !== 12 || cancel.top !== panic.top : cancel.top - panic.bottom !== 20))
+                        (paired ? panic.left - cancel.right !== 12 || cancel.top !== panic.top : cancel.top - panic.bottom !== 20))
                         throw new Error("wrong landscape rails or hold separation " + JSON.stringify({ cv, nav, panic, cancel }));
                 } else if (panic.left >= cancel.left || long.right < width - 10 || nav.top < long.bottom ||
-                    Math.abs(cv.top - top - 4 * (height <= 800 ? 44 : Math.max(44, 44 * parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"))))) > 0.1 ||
+                    Math.abs(cv.top - top - 4 * (height <= 800 ? previewTap : Math.max(previewTap, previewTap * parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale"))))) > 0.1 ||
                     cv.bottom > panic.top) throw new Error("wrong portrait action order or caption height");
                 for (const b of document.querySelectorAll(".chart-screen button, #app-nav button")) {
                     if (!b.getBoundingClientRect().width) continue;
@@ -3118,7 +3159,7 @@ const ROWS_SCREENS = [
                     const r = b.getBoundingClientRect();
                     const w = Math.min(r.right, width - side) - Math.max(r.left, side);
                     const h = Math.min(r.bottom, area?.bottom ?? height - bottom) - Math.max(r.top, area?.top ?? top);
-                    if (w < 43.99 || h < 43.99 || b.scrollWidth > b.clientWidth + 1)
+                    if (w < previewTap - 0.01 || h < previewTap - 0.01 || b.scrollWidth > b.clientWidth + 1)
                         throw new Error(`clipped target ${w}x${h} ${b.outerHTML}`);
                 }
                 document.querySelector(".chart-scroll").scrollTop = 0;
@@ -3131,7 +3172,7 @@ const ROWS_SCREENS = [
                 for (const b of document.querySelectorAll("#sheet button, #sheet .chart-updated")) {
                     const r = b.getBoundingClientRect();
                     if (r.top < top || r.bottom > innerHeight - bottom + 0.5 || b.scrollWidth > b.clientWidth + 1 ||
-                        (b.matches("button") && Math.min(r.width, r.height) < 44))
+                        (b.matches("button") && Math.min(r.width, r.height) < previewTap))
                         throw new Error("More clips " + b.outerHTML);
                 }
             }, [top, bottom]);
@@ -3254,7 +3295,7 @@ async function shellFrames(p, t) {
             const issues = [];
             for (const b of document.querySelectorAll('#app-nav button, #app-more, #sheet .sheet-close, #sheet .chart-shortcut, #sheet .chart-chip, #app-fullscreen, .stale-bar button, .error button, .order-actions button')) {
                 const r = b.getBoundingClientRect();
-                if (r.width && (r.width < 44 || r.height < 44 || r.left < 0 || r.right > innerWidth + 1 || b.scrollWidth > b.clientWidth + 1))
+                if (r.width && (r.width < previewTap || r.height < previewTap || r.left < 0 || r.right > innerWidth + 1 || b.scrollWidth > b.clientWidth + 1))
                     issues.push(b.outerHTML.slice(0, 100));
             }
             for (const label of document.querySelectorAll(".nav-label")) {
@@ -3456,7 +3497,7 @@ async function shellFrames(p, t) {
     await shot("expired");
     if (width > height && height <= 540) {
         const rail = await p.locator("#app-nav").boundingBox();
-        if (rail.width !== 176 || rail.height < 88 || rail.height > 112) throw new Error("wrong landscape rail");
+        if (rail.width !== 176 || rail.height < 2 * tapOf(p) || rail.height > 112) throw new Error("wrong landscape rail");
     }
 }
 
@@ -4027,7 +4068,7 @@ async function shellRail(p, t) {
         text.selectNodeContents(b);
         const box = b.getBoundingClientRect();
         const label = text.getBoundingClientRect();
-        return label.left < box.left - 1 || label.right > box.right + 1 || box.height < 44;
+        return label.left < box.left - 1 || label.right > box.right + 1 || box.height < previewTap;
     }).map(b => b.textContent));
     if (clipped.length) issues.push("overlapping periods " + clipped);
     for (const both of [false, true]) {
@@ -4051,7 +4092,7 @@ async function shellRail(p, t) {
             const periods = document.getElementById("report-period").getBoundingClientRect();
             const report = document.getElementById("report-body").getBoundingClientRect();
             const inRail = box.left < nav.right - 1;
-            if (box.height < 44 || box.bottom > innerHeight + 1 || (inRail && box.bottom > nav.top + 1) ||
+            if (box.height < previewTap || box.bottom > innerHeight + 1 || (inRail && box.bottom > nav.top + 1) ||
                 (box.left < periods.right && box.top < periods.bottom - 1) ||
                 (!inRail && box.top < report.bottom - 1))
                 problems.push("feedback overlaps controls or report " + JSON.stringify(box));
@@ -4202,7 +4243,7 @@ async function preferenceFrames(p, t) {
                 for (const el of host.querySelectorAll('input, textarea, select, button, [role=separator]')) {
                     if (!el.getClientRects().length) continue;
                     const box = el.getBoundingClientRect();
-                    if (box.width < 43.99 || box.height < 43.99 || box.right > width + 1 || box.left < -1 ||
+                    if (box.width < previewTap - 0.01 || box.height < previewTap - 0.01 || box.right > width + 1 || box.left < -1 ||
                         (el.matches("button, textarea") && el.scrollWidth > el.clientWidth + 1)) {
                         bad.push([el.className, box.width, box.height, box.right, el.scrollWidth]);
                     }
@@ -4283,8 +4324,8 @@ async function listScreens(p, t) {
             for (const root of document.querySelectorAll("section[data-tab]:not([hidden]), #sheet:not([hidden])")) {
                 for (const node of root.querySelectorAll("button, [role=button], [role=separator], .num, .split-list, .split-detail, .sheet-scroll")) {
                     if (!node.getClientRects().length) continue;
-                    const r = node.getBoundingClientRect();
-                    if (node.matches("button, [role=button], [role=separator]") && (r.width < 43.99 || r.height < 43.99))
+                    const r = previewTarget(node);
+                    if (node.matches("button, [role=button], [role=separator]") && (r.width < previewTap - 0.01 || r.height < previewTap - 0.01))
                         issues.push(node.className + " " + r.width + "x" + r.height);
                     if (node.clientWidth && node.scrollWidth > node.clientWidth + 1)
                         issues.push(node.className + " overflows " + node.scrollWidth + "/" + node.clientWidth);
@@ -4552,7 +4593,7 @@ async function listCores(p, t) {
     await receipt.waitFor();
     await settle(p);
     await shellShot(p, "cores-late");
-    if (!await receipt.evaluate(n => n.matches("button, [role=button]") && n.tabIndex === 0 && n.offsetHeight >= 44)) issues.push("inaccessible receipt");
+    if (!await receipt.evaluate(n => n.matches("button, [role=button]") && n.tabIndex === 0 && n.offsetHeight >= previewTap)) issues.push("inaccessible receipt");
     await receipt.click();
     if (!await p.$(".split-detail[data-core='1001']") || writes !== 1) issues.push("wrong target or replay");
     failed = true;
@@ -4785,7 +4826,7 @@ async function shortOrderErrors(p, t) {
     await p.waitForSelector("#sheet .chart-retry", { timeout: 15000 });
     await shellShot(p, "short-retry");
     await checkMessage(p, "#sheet .chart-retry", issues);
-    if ((await p.locator("#sheet .chart-retry").boundingBox()).height < 44 ||
+    if ((await p.locator("#sheet .chart-retry").boundingBox()).height < tapOf(p) ||
         !(await p.innerText("#sheet .chart-state")).includes(t.mini_error_timeout)) issues.push("retry size or reason");
     timeout = false;
     await p.click("#sheet .chart-retry");
@@ -4808,7 +4849,7 @@ async function shortOrderErrors(p, t) {
         await checkMessage(p, "#sheet .chart-provenance", issues);
         for (const button of await p.locator("#sheet .order-actions .cmd").all()) {
             const box = await button.boundingBox();
-            if (!box || box.height < 44 || box.y + box.height > p.viewportSize().height) issues.push("clipped action");
+            if (!box || box.height < tapOf(p) || box.y + box.height > p.viewportSize().height) issues.push("clipped action");
         }
     }
     if (issues.length) throw new Error(issues.join(", "));
@@ -4929,14 +4970,14 @@ async function narrowOrders(p, t) {
             const bottom = Math.min(r.bottom, list.getBoundingClientRect().bottom);
             return { head: head.offsetHeight, room: bottom - top, x: r.right - 32, y: top + 22 };
         });
-        if (box.room < 44) issues.push("blocked first order " + JSON.stringify(box));
+        if (box.room < tapOf(p)) issues.push("blocked first order " + JSON.stringify(box));
         else {
             await p.mouse.click(box.x, box.y);
             if (!await row.evaluate(n => n.classList.contains("selected-row"))) issues.push("first order missed");
             else await contrastReader(p, samples)([".selected-row .order-side.neg"]);
             await p.keyboard.press("Escape");
         }
-        data.orders[0].core_name = core.repeat(5);
+        data.orders[0].core_name = core.repeat(7);
         await p.waitForFunction(name => document.querySelector(".core-full")?.textContent === name, data.orders[0].core_name);
         await settle(p);
         if (await p.locator(".core-head").first().evaluate(h => getComputedStyle(h).position === "sticky"))
@@ -4984,7 +5025,7 @@ async function orderTape(p, t) {
         const port = node.closest(".sheet-scroll").getBoundingClientRect();
         return r.top >= port.top - 1 && r.bottom <= port.bottom + 1;
     });
-    if ((await p.locator(".chart-retry").boundingBox()).height < 44 || compact && !await clears(".chart-retry"))
+    if ((await p.locator(".chart-retry").boundingBox()).height < tapOf(p) || compact && !await clears(".chart-retry"))
         issues.push("retry clipped");
     mode = "live";
     await p.click(".chart-retry");
@@ -5133,6 +5174,7 @@ async function lateCommand(p, t, path, selector) {
 }
 
 const SCREENS = [
+    ...denseScreens({ nav, settle, fixture, openFirstGroup, tapOf, scaleFor }),
     { name: "list-short-orders", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortOrderErrors },
     { name: "list-short-cores", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortCoreErrors },
     ...[
@@ -5575,8 +5617,8 @@ const SCREENS = [
         const bounded = await p.evaluate(scale => {
             const list = document.querySelector(".settings-core-list");
             const names = [...list.querySelectorAll(".settings-core-name, .settings-exchange")];
-            // Five tap targets plus the row dividers, with a 44px floor even at Small.
-            return list.clientHeight <= Math.ceil(5 * (44 * Math.max(1, scale) + scale))
+            // Five tap targets plus the row dividers, with an unscaled floor even at Small.
+            return list.clientHeight <= Math.ceil(5 * (previewTap * Math.max(1, scale) + scale))
                 && list.scrollHeight > list.clientHeight && list.scrollWidth <= list.clientWidth + 1
                 && names.length === 80 && names.every(n => n.clientWidth && n.scrollWidth <= n.clientWidth + 1
                     && n.scrollHeight <= n.clientHeight + 1 && getComputedStyle(n).textOverflow !== "ellipsis");
@@ -5642,7 +5684,7 @@ const SCREENS = [
             }).map(node => node.textContent);
             const feedback = document.querySelector(".cstack").getBoundingClientRect();
             const periods = document.querySelector("#report-period").getBoundingClientRect();
-            if (feedback.height < 44 || (feedback.left < periods.right && feedback.top < periods.bottom))
+            if (feedback.height < previewTap || (feedback.left < periods.right && feedback.top < periods.bottom))
                 blocked.push("feedback " + feedback.top + " periods end " + periods.bottom);
             return blocked;
         });
@@ -5713,7 +5755,7 @@ const SCREENS = [
             return { visible: !!document.elementFromPoint(x, y)?.closest(".hero-value"),
                 clipped: periods.some(button => {
                     const box = button.getBoundingClientRect();
-                    return box.height < 44 || document.elementFromPoint(box.left + box.width / 2, box.bottom - 1) !== button;
+                    return box.height < previewTap || document.elementFromPoint(box.left + box.width / 2, box.bottom - 1) !== button;
                 }),
                 rows: new Set([...document.querySelectorAll("#report-period button")].map(b => b.offsetTop)).size };
         });
@@ -5918,7 +5960,7 @@ const SCREENS = [
             await shellShot(p, "deals-feedback");
             const stack = await p.locator(".cstack").boundingBox();
             const line = await p.locator('section[data-tab="orders"] .pane-summary').boundingBox();
-            if (stack.height < 44 || line.height < 24 || (stack.x < line.x + line.width && stack.y < line.y + line.height - 1))
+            if (stack.height < tapOf(p) || line.height < 24 || (stack.x < line.x + line.width && stack.y < line.y + line.height - 1))
                 issues.push("feedback overlaps the rail " + JSON.stringify({ stack, line }));
             await dismiss.evaluate(actions => actions.forEach(close => close()));
             await dismiss.dispose();
@@ -5968,7 +6010,7 @@ const SCREENS = [
         const box = await p.locator(".trade-row").evaluate(row => {
             const list = row.closest(".trade-list");
             const time = row.querySelector(".trade-time");
-            const name = row.querySelector(".trade-name");
+            const name = row.querySelector(".order-top");
             return { width: name.offsetWidth, overflow: list.scrollWidth - list.clientWidth,
                 date: time.textContent, days: list.querySelectorAll(".trade-day").length,
                 end: time.getBoundingClientRect().bottom, bottom: row.getBoundingClientRect().bottom };
@@ -6028,7 +6070,7 @@ const SCREENS = [
                     const box = node.getBoundingClientRect();
                     if (!box.width) continue;
                     if (node.scrollWidth > node.clientWidth + 1 || box.right > innerWidth + 1 ||
-                        (node.matches("button, .report-grip") && (box.width < 44 || box.height < 44)))
+                        (node.matches("button, .report-grip") && (previewTarget(node).width < previewTap || previewTarget(node).height < previewTap - 0.01)))
                         errors.push([node.className, box.width, node.scrollWidth, box.height]);
                 }
                 return errors;
@@ -6246,7 +6288,7 @@ const SCREENS = [
             let top = -Infinity;
             for (const node of nodes) {
                 const box = node.getBoundingClientRect();
-                if (box.height < 44 || (box.top !== top && box.top < bottom + gap - 0.1))
+                if (box.height < previewTap || (box.top !== top && box.top < bottom + gap - 0.1))
                     throw new Error("strategy coin targets overlap or lack their gap: " + (box.top - bottom));
                 top = box.top;
                 bottom = box.bottom;
@@ -6445,7 +6487,7 @@ const SCREENS = [
         const footer = await p.locator(".strategy-editor-footer").boundingBox();
         const form = await p.locator(".strategy-editor-form").boundingBox();
         if (await p.isVisible(".strategy-editor-search") || field.y < form.y - 1 ||
-            field.y + field.height > footer.y + 1 || footer.y + footer.height > 177 || field.height < 44 ||
+            field.y + field.height > footer.y + 1 || footer.y + footer.height > 177 || field.height < tapOf(p) ||
             !await size.evaluate(n => n === document.activeElement)) throw new Error("Keyboard covers field " + JSON.stringify({ field, form, footer }));
     } },
     { name: "strategy-list-stale", viewports: [{ width: 844, height: 390 }], run: async p => {
@@ -6596,7 +6638,7 @@ const SCREENS = [
             if (lost && !(await p.innerText(".cmd-status.neg")).includes(t.mini_strategy_unknown))
                 throw new Error("missing live strategy refresh receipt");
             const rows = await p.locator(".strategy-list .skel-row").evaluateAll(rows => rows.map(n => [n.offsetHeight, n.childElementCount]));
-            if (rows.length !== 8 || rows.some(([h, count]) => h < 44 || count !== 3) || lost && !await p.isVisible(".cmd-status.neg"))
+            if (rows.length !== 8 || rows.some(([h, count]) => h < tapOf(p) || count !== 3) || lost && !await p.isVisible(".cmd-status.neg"))
                 throw new Error("Wrong list skeleton or lost receipt " + JSON.stringify(rows));
         },
     })),
@@ -6929,7 +6971,7 @@ const SCREENS = [
         if (await p.isVisible(".strategy-pane")) {
             const divider = await p.locator(".settings-divider:visible").boundingBox();
             const msg = await p.locator(".strategy-editor-msg").boundingBox();
-            if (Math.abs(divider.width - 44) > 0.1 || msg.y + msg.height > p.viewportSize().height + 1)
+            if (Math.abs(divider.width - tapOf(p)) > 0.1 || msg.y + msg.height > p.viewportSize().height + 1)
                 throw new Error("Access failure displaced editor " + JSON.stringify({ divider, msg }));
         }
         if (await p.innerText(".strategy-editor-msg") !== t.mini_shell_denied ||
@@ -7369,7 +7411,7 @@ async function shoot(browser, html, opts, texts) {
     const shots = [];
     const log = { errors: [], sent: [], assets: new Set() };
     for (const screen of SCREENS) {
-        if (opts.only && screen.name !== opts.only) continue;
+        if (opts.only && !opts.only.includes(screen.name)) continue;
         for (const viewport of screen.viewports || opts.viewports || VIEWPORTS) for (const theme of THEMES) for (const scale of screen.scales || [PREVIEW_SCALE]) {
             // A function builds fresh routes per page, so a stateful feed starts over each time.
             const api = Object.assign(defaultApi(), (typeof screen.api === "function" ? screen.api() : screen.api) || {});
@@ -7464,7 +7506,7 @@ async function checkGroupLayout(page, tab) {
         const actions = root.querySelectorAll(".mass-pair button, .strategy-tools button");
         if (actions.length !== (tab === "cores" ? 4 : 3)) throw new Error("missing group actions");
         for (const action of actions) {
-            if (action.getBoundingClientRect().height < 44 || action.getBoundingClientRect().width < 44 ||
+            if (action.getBoundingClientRect().height < previewTap || action.getBoundingClientRect().width < previewTap ||
                 (tab === "cores" && parseFloat(getComputedStyle(action).borderTopWidth))) {
                 throw new Error(`${action.textContent} has the wrong target size or core action border`);
             }
@@ -7512,7 +7554,7 @@ async function checkEditorLayout(page) {
             const row = control.closest("tr");
             const label = row.querySelector(".strategy-field-name").getBoundingClientRect();
             const input = control.getBoundingClientRect();
-            if (input.height < 44 || input.width < 44 || input.right > window.innerWidth + 1 ||
+            if (input.height < previewTap || input.width < previewTap || input.right > window.innerWidth + 1 ||
                 (input.left < label.right && input.top < label.bottom)) throw new Error("strategy field clipped: " + control.getAttribute("aria-label"));
             if (control.getAttribute("aria-label") === "OrderSize" && input.top >= label.bottom)
                 throw new Error("regular value must share its label row");
@@ -9941,6 +9983,8 @@ async function checkAutoScale(browser, html, texts) {
             await page.setViewportSize(viewport);
             await settle(page);
             const scale = scaleFor(page, "auto");
+            // The canvas labels follow Auto up and never go below their Medium size.
+            const canvasFont = Math.round(10 * Math.max(1, scale));
             const state = await page.evaluate(() => {
                 const cv = document.querySelector("#coin-view canvas");
                 const size = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
@@ -9956,8 +10000,8 @@ async function checkAutoScale(browser, html, texts) {
             });
             if (state.mode !== "auto" || state.stored !== null || state.writes || state.clipped || state.overflow ||
                 Math.abs(state.title - 13 * scale) > 0.01 || Math.abs(state.preset - 11 * scale) > 0.01 ||
-                Math.abs(state.nav - 11 * scale) > 0.01 || state.tag !== 10 * scale + 6 ||
-                !state.prices.length || state.prices.some((font) => !font.includes((10 * scale) + "px")))
+                Math.abs(state.nav - 11 * scale) > 0.01 || state.tag !== canvasFont + 6 ||
+                !state.prices.length || state.prices.some((font) => !font.includes(canvasFont + "px")))
                 throw new Error("Auto at " + JSON.stringify(viewport) + " " + JSON.stringify(state));
             await assertTopBar(page);
             await assertNoOverlays(page);
@@ -10019,14 +10063,14 @@ async function checkAutoScale(browser, html, texts) {
         await page.setViewportSize(desktop);
         await chosen("medium", 1);
         await auto.press("Enter");
-        await chosen("auto", 1.4);
+        await chosen("auto", 1.3);
         if (!await auto.evaluate((b) => b === document.activeElement) ||
             await page.evaluate(() => window.scaleWrites.join()) !== "auto")
             throw new Error("keyboard selection must retain focus and save only the mode");
         await page.reload();
         await page.waitForSelector("#app-nav:not([hidden])");
         await nav(page, "settings");
-        await chosen("auto", 1.4);
+        await chosen("auto", 1.3);
         await page.click('[data-settings="ui-scale:large"]');
         await page.evaluate(() => window.scaleReply("small"));
         await chosen("large", 1.15);
@@ -10038,7 +10082,7 @@ async function checkAutoScale(browser, html, texts) {
         await assertSettingsRoot(page);
         await chosen("large", 1.15);
         await auto.click();
-        await chosen("auto", 1);
+        await chosen("auto", 0.92);
     } finally {
         await context.close();
     }
@@ -10069,14 +10113,17 @@ async function checkNavLocales(browser, yaml) {
 async function main() {
     const opts = args();
     const { chromium, yaml } = loadDeps();
-    if (opts.only && !SCREENS.some((s) => s.name === opts.only)) {
-        console.error(`[FAIL] unknown screen ${opts.only}; known: ${SCREENS.map((s) => s.name).join(", ")}`);
+    const unknown = (opts.only || []).filter((name) => !SCREENS.some((s) => s.name === name));
+    if (unknown.length) {
+        console.error(`[FAIL] unknown screen ${unknown.join(", ")}; known: ${SCREENS.map((s) => s.name).join(", ")}`);
         process.exit(2);
     }
     fs.mkdirSync(opts.out, { recursive: true });
     SHOTS_OUT = opts.out;
     const texts = labels(yaml, opts.locale);
     const html = previewHtml(texts);
+    // An interaction suite runs once, with any of its screens. --no-suites leaves the screens alone.
+    const runs = (match) => opts.suites && (!opts.only || opts.only.some(match));
     const browser = await chromium.launch({ executablePath: chromePath() });
     try {
         const { shots, assets, errors } = await shoot(browser, html, opts, texts);
@@ -10087,18 +10134,18 @@ async function main() {
         const expected = new Set([...SERVED.keys(), "/theme.css"]);
         const unloaded = [...expected].filter((p) => !assets.has(p));
         if (shots.length && unloaded.length) failures.push(`served but never loaded: ${unloaded.join(", ")}`);
-        if (!opts.only || opts.only === "header-icons") {
+        if (runs((name) => name === "header-icons")) {
             failures.push(...(await checkNavLocales(browser, yaml)), ...(await checkFullscreen(browser, html, texts)));
         }
-        if (!opts.only || opts.only === "settings-scale") failures.push(...(await checkAutoScale(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("settings-")) failures.push(...(await interactions(browser, html, texts)));
-        if (!opts.only || opts.only === "chart-tab") failures.push(...(await checkMarketRecovery(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("chart-")) failures.push(...(await chartInteractions(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("coin-")) failures.push(...(await coinInteractions(browser, html)), ...(await pureChecks()));
-        if (!opts.only || opts.only.startsWith("detects")) failures.push(...(await gestureInteractions(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("chart-tab") || opts.only.startsWith("trade")) failures.push(...(await tradeInteractions(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("chart-tab") || opts.only.startsWith("book")) failures.push(...(await bookInteractions(browser, html, texts)));
-        if (!opts.only || opts.only.startsWith("live")) failures.push(...(await liveInteractions(browser, html)));
+        if (runs((name) => name === "settings-scale")) failures.push(...(await checkAutoScale(browser, html, texts)));
+        if (runs((name) => name.startsWith("settings-"))) failures.push(...(await interactions(browser, html, texts)));
+        if (runs((name) => name === "chart-tab")) failures.push(...(await checkMarketRecovery(browser, html, texts)));
+        if (runs((name) => name.startsWith("chart-"))) failures.push(...(await chartInteractions(browser, html, texts)));
+        if (runs((name) => name.startsWith("coin-"))) failures.push(...(await coinInteractions(browser, html)), ...(await pureChecks()));
+        if (runs((name) => name.startsWith("detects"))) failures.push(...(await gestureInteractions(browser, html, texts)));
+        if (runs((name) => name.startsWith("chart-tab") || name.startsWith("trade"))) failures.push(...(await tradeInteractions(browser, html, texts)));
+        if (runs((name) => name.startsWith("chart-tab") || name.startsWith("book"))) failures.push(...(await bookInteractions(browser, html, texts)));
+        if (runs((name) => name.startsWith("live"))) failures.push(...(await liveInteractions(browser, html)));
         for (const failure of failures) console.error(`[FAIL] ${failure}`);
         if (failures.length) process.exitCode = 1;
         else console.log("[OK] interaction checks passed");

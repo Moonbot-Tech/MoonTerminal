@@ -1387,12 +1387,16 @@ returns `None` before a channel, thread, path, listener, or helper process.**
     Reads continue automatically in either mode, with pull-to-refresh on lists and retry in
     the pane if a read fails.
     Settings → Scale defaults to Auto. Its CSS breakpoints use both viewport dimensions to
-    grow from 1 to 1.4 on larger windows while keeping room for the plot on short ones.
+    grow from 0.92 on a phone to 1.3 on larger windows while keeping room for the plot on short
+    ones.
     Small, Medium and Large stay at 0.875, 1 and 1.15 at every window size. The choice lives
     in Telegram DeviceStorage and a localStorage copy for first paint. Resizing never writes it.
     `js/core/scale.js` reflects the choice on `<html>` and reads `--ui-scale` for JS layout.
     Type, spacing, tap targets, radii and dense rows use their base times that factor. Use
-    `calc(N * var(--px))` for a one-off size. Strokes, hairlines, pill radii and breakpoints stay
+    `calc(N * var(--px))` for a one-off size. A target is at least `--tap-min`: 44 px under a
+    finger, 34 px with a mouse (`hover` and a `fine` pointer), and `tapMin()` gives scripts the
+    same number. A ticker in a deal or order row is as low as its text line, and its `::after`
+    carries the rest of the target inside the row. Strokes, hairlines, pill radii and breakpoints stay
     in px. Six navigation cells keep their original label and pill widths on phones.
     Auto also scales `--chart-fs-*` in the canvas. The axis measures the actual prices, tags
     share the available row height, and the time strip and volume band keep their geometry.

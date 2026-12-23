@@ -463,9 +463,10 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
     let body = cmd.split('}').next().unwrap_or("");
     assert!(
         body.contains("min-height: var(--tap);")
-            && css.contains("--tap: calc(44px * max(1, var(--ui-scale)));")
+            && css.contains("--tap-min: 44px;")
+            && css.contains("--tap: calc(var(--tap-min) * max(1, var(--ui-scale)));")
             && body.contains("white-space: nowrap;"),
-        "Panic Sell must stay on one line and keep the 44px tap height (at the Medium scale)"
+        "Panic Sell must stay on one line and keep the 44px tap height under a finger (at Medium)"
     );
     assert!(
         !body.contains("flex: 1 1 auto;"),
