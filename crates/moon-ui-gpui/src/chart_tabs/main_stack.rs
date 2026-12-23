@@ -177,6 +177,12 @@ fn stack_toggle_target(show_stack: bool, chart_count: usize) -> Option<bool> {
     Some(!show_stack)
 }
 
+/// Whether the chart at `ix` is part of what Main draws: every tile of the expanded stack, or the
+/// one full-bleed chart, which falls back to the first like the renderer.
+fn chart_shown(show_stack: bool, active: Option<usize>, chart_count: usize, ix: usize) -> bool {
+    ix < chart_count && (show_stack || ix == active.unwrap_or(0).min(chart_count - 1))
+}
+
 /// Resolve an active index after entries were reordered while preserving the active identity.
 ///
 /// Args:

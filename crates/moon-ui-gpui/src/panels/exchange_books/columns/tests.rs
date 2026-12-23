@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The usual window, in which only the main chart draws its book.
+fn build_columns(chart: &ChartMarket, cores: &[CoreFacts]) -> (Vec<ColumnSpec>, PanelState) {
+    super::build_columns(chart, cores, &HashSet::from([chart.venue.clone()]))
+}
+
 /// A synthetic spot or futures book, independent of any connected session.
 fn venue(exchange: &str, spot: bool) -> VenueKey {
     VenueKey {
@@ -158,6 +163,40 @@ fn groups_by_exchange_and_kind_in_user_order() {
     );
 }
 
+/// The remaining venue keeps its own reason. Only a core outside this workspace is no venue of
+/// the window, so it does not deny that all of them are open.
+#[test]
+fn every_venue_at_the_charts_does_not_hide_why_another_is_missing() {
+    let chart = chart("XALPHA");
+    let at_charts = HashSet::from([venue("A", false), venue("B", false)]);
+    let open = [
+        core(1, "A", "XALPHA", "USDT"),
+        core(2, "B", "XALPHA", "USDT"),
+    ];
+    let state = |last: CoreFacts| {
+        let mut cores = open.to_vec();
+        cores.push(last);
+        super::build_columns(&chart, &cores, &at_charts).1
+    };
+    assert_eq!(
+        super::build_columns(&chart, &open, &at_charts),
+        (vec![], PanelState::AllAtCharts)
+    );
+    let other_quote = core(3, "C", "XALPHA", "USDC");
+    assert_eq!(
+        state(other_quote.clone()),
+        PanelState::NoneFit {
+            excluded: vec![("CORE_3".into(), Exclusion::Quote)]
+        }
+    );
+    let mut missing = other_quote.clone();
+    missing.listing = Listing::NotListed;
+    assert_eq!(state(missing), PanelState::Nowhere);
+    let mut outside = other_quote;
+    outside.access = CoreAccess::None;
+    assert_eq!(state(outside), PanelState::AllAtCharts);
+}
+
 /// Counting connected cores would hide other configured venues during an outage.
 #[test]
 fn single_core_prompt_depends_on_configuration() {
@@ -181,7 +220,7 @@ fn single_core_prompt_depends_on_configuration() {
     cores[1].venue = venue("A", false);
     assert_eq!(
         build_columns(&chart("PEPE"), &cores),
-        (vec![], PanelState::AllOnChartMarket)
+        (vec![], PanelState::AllAtCharts)
     );
 }
 

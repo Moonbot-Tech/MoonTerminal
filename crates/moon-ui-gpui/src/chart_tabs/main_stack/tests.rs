@@ -1,7 +1,21 @@
 //! Regression coverage for Main-chart Escape state transitions.
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
-use super::{remap_active_index, stack_toggle_target, take_active_close_index};
+use super::{chart_shown, remap_active_index, stack_toggle_target, take_active_close_index};
+
+/// Full bleed keeps the other charts alive off screen, where they draw no book.
+#[test]
+fn only_the_expanded_stack_shows_every_chart() {
+    let shown = |stack, active, count| -> Vec<usize> {
+        (0..3)
+            .filter(|&ix| chart_shown(stack, active, count, ix))
+            .collect()
+    };
+    assert_eq!(shown(true, Some(1), 3), [0, 1, 2]);
+    assert_eq!(shown(false, Some(1), 3), [1]);
+    assert_eq!(shown(false, None, 3), [0]);
+    assert!(shown(false, None, 0).is_empty());
+}
 
 /// Reintroducing a tiled-mode early return in `main_stack.rs:take_active_close_index`, or clearing
 /// `active` while charts remain, must fail: Escape would work only once or only in fullscreen.

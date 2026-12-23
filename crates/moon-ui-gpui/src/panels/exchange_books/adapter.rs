@@ -101,6 +101,13 @@ fn connected(store: &CoreStore, core: CoreId) -> bool {
 /// Provider, client installation and catalog revision. Price updates leave these alone.
 type Revision = (CoreId, u64, u64);
 
+/// A chart's book with its last known venue and raw coin, which survive a reconnect.
+struct OpenBook {
+    pair: Pair,
+    venue: Option<VenueKey>,
+    coin: String,
+}
+
 /// Only a chart reassignment, routing or catalog change needs the source's label lookup.
 #[derive(Default)]
 pub(super) struct Catalog {
@@ -109,6 +116,7 @@ pub(super) struct Catalog {
     label: MarketLabel,
     revision: Option<Revision>,
     listings: HashMap<CoreId, (Revision, Listing)>,
+    books: Vec<OpenBook>,
 }
 
 impl Catalog {
@@ -122,6 +130,46 @@ impl Catalog {
     /// quiet ticks, including while its first usable label is still missing.
     pub(super) fn target_changed(&self, target: Option<(CoreId, &str)>) -> bool {
         self.target.as_ref().map(|(id, name)| (*id, name.as_str())) != target
+    }
+
+    /// A tab, a chart or its book setting can change without a backend notification either.
+    pub(super) fn books_changed(&self, open: &[Pair]) -> bool {
+        !self.books.iter().map(|book| &book.pair).eq(open)
+    }
+
+    /// Follow the published books. An unavailable venue or label keeps the previous one.
+    fn read_books(
+        &mut self,
+        open: &[Pair],
+        venue: impl Fn(CoreId) -> Option<VenueKey>,
+        coin: impl Fn(CoreId, &str) -> Option<String>,
+    ) {
+        let mut old = std::mem::take(&mut self.books);
+        self.books = open
+            .iter()
+            .map(|pair| {
+                let known = old
+                    .iter()
+                    .position(|book| &book.pair == pair)
+                    .map(|i| old.swap_remove(i));
+                let (old_venue, old_coin) =
+                    known.map_or((None, String::new()), |book| (book.venue, book.coin));
+                OpenBook {
+                    pair: pair.clone(),
+                    venue: venue(pair.0).or(old_venue),
+                    coin: coin(pair.0, &pair.1).unwrap_or(old_coin),
+                }
+            })
+            .collect();
+    }
+
+    /// Venues whose book of this coin the window already draws beside a chart.
+    fn at_charts(&self, coin: &str) -> HashSet<VenueKey> {
+        self.books
+            .iter()
+            .filter(|book| book.coin == coin)
+            .filter_map(|book| book.venue.clone())
+            .collect()
     }
 
     /// Cache an empty answer from a ready catalog too. A missing provider during reconnect
@@ -147,6 +195,7 @@ impl Catalog {
         if self.target != target {
             *self = Self {
                 target: target.clone(),
+                books: std::mem::take(&mut self.books),
                 ..Default::default()
             };
         }
@@ -212,6 +261,18 @@ impl Catalog {
     ) -> BooksViewModel {
         let instrument = self.main(b, source, group);
         let chart = instrument.as_ref().ok().map(|i| &i.chart);
+        // Even without a target, so a quiet poll sees the published set as already read.
+        self.read_books(
+            b.chart_books(group),
+            |core| b.session.core_venues().get(&core).map(venue_key),
+            |core, market| {
+                source
+                    .catalog_lookup(core)
+                    .is_some_and(|lookup| lookup.markets_version() != 0)
+                    .then(|| source.market_label(core, market).coin)
+            },
+        );
+        let at_charts = chart.map_or_else(HashSet::new, |chart| self.at_charts(&chart.coin));
         let mut ordered: Vec<_> = b
             .config
             .servers
@@ -239,9 +300,8 @@ impl Catalog {
                     }
                     continue;
                 };
-                let listing = if let Some(chart) =
-                    chart.filter(|chart| allowed && core != chart.core && venue != chart.venue)
-                {
+                let wanted = allowed && !at_charts.contains(&venue);
+                let listing = if let Some(chart) = chart.filter(|_| wanted) {
                     let listing = self.listing(source, core);
                     // Catalogs may be shared by provider. A Compact core's own whitelist is
                     // consumer-specific, just as it is for the manual-order guard.
@@ -286,7 +346,7 @@ impl Catalog {
             }
         }
         let rows = |chart: Option<&ChartMarket>, specs: &[ColumnSpec]| {
-            venues::roster(chart, &facts, specs, venues, |id| {
+            venues::roster(chart, &facts, specs, &at_charts, venues, |id| {
                 b.config
                     .servers
                     .iter()
@@ -307,7 +367,7 @@ impl Catalog {
             }
         };
         let chart = &instrument.chart;
-        let (specs, mut state) = columns::build_columns(chart, &facts);
+        let (specs, mut state) = columns::build_columns(chart, &facts, &at_charts);
         let roster = rows(Some(chart), &specs);
         // Unlisted placeholders are menu-only. Their presence cannot mask loading,
         // a workspace remedy or a more specific exclusion on another venue.
@@ -316,6 +376,7 @@ impl Catalog {
                 state = PanelState::Loading;
             } else if has_hidden_book(
                 chart,
+                &at_charts,
                 venues,
                 b.session.store(),
                 group,
@@ -326,7 +387,10 @@ impl Catalog {
                 |core| hidden_by_mode(b, group, core),
             ) {
                 state = PanelState::HiddenByMode;
-            } else if !outside.is_empty() {
+            } else if !outside.is_empty()
+                && !(state == PanelState::AllAtCharts
+                    && columns::beside_other_charts(chart, &at_charts))
+            {
                 if let PanelState::NoneFit { excluded } = &mut state {
                     excluded.append(&mut outside);
                 } else {
@@ -360,9 +424,10 @@ fn hidden_by_mode(b: &Backend, group: &str, core: CoreId) -> bool {
 }
 
 /// Only a connected core in this group can be restored by changing visibility.
-/// The chart's own venue would still be excluded even if every core were visible.
+/// A venue already beside a chart would still be excluded even if every core were visible.
 fn has_hidden_book<'a>(
     chart: &ChartMarket,
+    at_charts: &HashSet<VenueKey>,
     venues: &HashMap<CoreId, CoreVenue>,
     store: &CoreStore,
     group: &str,
@@ -376,7 +441,7 @@ fn has_hidden_book<'a>(
             && hidden(core)
             && venues
                 .get(&core)
-                .is_none_or(|venue| venue_key(venue) != chart.venue)
+                .is_none_or(|venue| !at_charts.contains(&venue_key(venue)))
     })
 }
 

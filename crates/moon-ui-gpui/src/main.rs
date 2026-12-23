@@ -239,6 +239,8 @@ struct Backend {
     /// Markets open in each group's Main-tab stack: `group -> [(core, market)]`.
     /// The Orders view highlights one row for each pair the user opened on Main.
     main_open_markets: HashMap<String, Vec<(CoreId, String)>>,
+    /// Books drawn by the charts of each group's active tab, which Exchange books leaves out.
+    chart_books: crate::backend::ChartBooks,
     /// Active committed in-memory configuration, including theme, order style, and servers.
     /// Dirty edits may remain ahead of disk until the debounced persistence path saves them.
     config: AppConfig,

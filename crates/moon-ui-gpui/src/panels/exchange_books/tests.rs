@@ -1,7 +1,7 @@
 //! Exchange book eligibility and native layout in both palettes, with synthetic fixtures only.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -242,7 +242,7 @@ fn model(case: Case) -> BooksViewModel {
         Case::NoChart => PanelState::NoChart,
         Case::WaitingForChart => PanelState::Loading,
         Case::OneCore => PanelState::OneCore,
-        Case::SameMarket => PanelState::AllOnChartMarket,
+        Case::SameMarket => PanelState::AllAtCharts,
         Case::NoneFit => PanelState::NoneFit {
             excluded: vec![
                 ("CORE_B".into(), Exclusion::Scale),
@@ -309,9 +309,10 @@ fn model(case: Case) -> BooksViewModel {
         });
         venues.insert(core, venue);
     }
-    let (specs, state) = build_columns(&chart, &facts);
+    let at_charts = HashSet::from([chart.venue.clone()]);
+    let (specs, state) = build_columns(&chart, &facts, &at_charts);
     let mut columns = select_columns(&specs, &facts, &HashMap::new(), &venues);
-    let roster = venues::roster(Some(&chart), &facts, &specs, &venues, |_| false);
+    let roster = venues::roster(Some(&chart), &facts, &specs, &at_charts, &venues, |_| false);
     let instrument = Instrument {
         chart,
         market: PAIR.into(),
@@ -700,10 +701,7 @@ fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>)
             t!("exchange_books.none_fit"),
             Some(t!("exchange_books.none_fit_help")),
         ),
-        Case::SameMarket => (
-            t!("exchange_books.same_market"),
-            Some(t!("exchange_books.same_market_help")),
-        ),
+        Case::SameMarket => (t!("exchange_books.all_at_charts"), None),
         Case::NoChart => (t!("exchange_books.no_chart"), None),
         Case::WaitingForChart => (t!("exchange_books.loading"), None),
         _ => panic!("missing book columns for {case:?}"),
