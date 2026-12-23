@@ -26,7 +26,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
    assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
    dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
    lines, horizontal_ray, tick_volume, coin_bl_places, moon_streamer, key_change (changing a
-   core's connection key), lite (Lite mode's Controls display popup) and tour (the newcomer tour and the
+   core's connection key), presets (the window preset picker), lite (the names of the controls a preset
+   shows or hides), exchange_books (the Exchange books panel) and tour (the newcomer tour and the
    Screener's).
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
@@ -48,12 +49,16 @@ feature — a row in the map, a new user word — a row in the dictionary.
   reports, ticks, quotes and candles and passes them in (`moon-core` re-exports its API).
 - `crates/moon-market-record` — recording, SQLite stores and public exchange fetches for trade
   tape, quotes and candles. It also exposes a recorder for headless consumers.
+- `crates/moon-app` — rules the terminal and the Mini App share, without a window: which detect
+  earns a card, how a manual order is sized and priced.
+- `crates/moon-core-settings` — typed reading and editing of a core's own settings.
 - `crates/moon-strategy-ops` — plans changes to strategy sets, submits them through MoonProto, transfers snapshots, and copies strategies between cores.
 - `crates/moon-tg` — Telegram bot reports, navigation and Mini App routes,
   shared by the terminal and the station through `TgHost`; transport stays in
   `moon-core::telegram`.
-- `crates/moon-ai` — AI access to the cores, run by a host (the station today): tools and their
-  dispatch, owner consent, HTTPS and the OpenAI tunnel, and the local channel with the `agent`
+- `crates/moon-ai` — AI access to the cores, run by a host: tools and their
+  dispatch, owner consent, HTTPS and the OpenAI tunnel (the station's only; the terminal hosts
+  local, read-only access), and the local channel with the `agent`
   command and the `mcp-stdio` server for AI clients on the same computer.
 - `crates/moon-station` — headless server: report replication, order traces,
   trade tape and market-price recording, the strategy version archive (Account profile), optional
@@ -133,18 +138,36 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 **Workspaces**: Classic and Auto (AUTO mode — an overview of Auto cores:
 core rail grouped by exchange and, when switched on, by server above that, their own panels,
-problem cores highlighted); a core can be assigned
-to a workspace preset. When a newly added core makes a MANUAL group two active cores, the
+problem cores highlighted); a core can be shown in both modes or in one (Settings → Connections →
+the core → Advanced → Visible in mode). When a newly added core makes a MANUAL group two active cores, the
 terminal offers to switch that group's window to AUTO.
 
+**Window presets**: the preset's name in the header, beside MANUAL/AUTO, opens the picker. A preset
+can hold the panel layout, the kinds of chart tabs (not their coins) and their look, table columns,
+detect cards and which controls are visible. Built in are Classic, Arbitrage and Scalping for MANUAL and Autopilot for AUTO; each
+window picks its own MANUAL preset, all AUTO windows share one. Changes are remembered under the
+preset in use, and Reset restores what the preset itself defines (the built-in ones leave table
+columns and detect cards alone); Save as… keeps the window as a preset of the user's own,
+Import and Export carry one in a file. Presets are also how three small panels get on screen: Coins
+(the coins of the chart core's exchange), BTC/ETH (a mini chart) and a one-line Detects strip.
+
+**Exchange books** (MANUAL only): order books of the coin on Main from other markets — one column
+per exchange and market type (spot, futures) other than the chart's own, where a core shown in this
+window trades that coin in the same quote currency; docked beside the chart, the rows line up with its
+prices; as a ladder or as depth; the gear picks the exchanges and their
+order. A click places an order on that exchange's core with the gestures of the chart's own book. It
+comes with the Arbitrage and Scalping presets, or from Settings → Theme and colors → Open "Exchange
+books".
+
 **Header**: MANUAL/AUTO mode, the active core, the Real/Emulator badge, balance,
-the MS toggle, SPR, Hook, Buy/Sell percentages, SL/TS, BTC rate and deltas, the clock with
+the manual strategy (the MS toggle, its picker and quick buttons, its Buy/Sell percentages and SL/TS,
+or the name of the hook that runs its exits), BTC rate and deltas, the clock with
 city picker (the whole terminal lives in the chosen zone), Sleep mode on a
 schedule. Second row — order size, leverage, MAX, SL/TP, sell
-percentages. Clusters with dividers; on a narrow window it compresses in a cascade. An eye
-button at the header's right end opens the Controls display popup: its switch picks Full or Lite,
-and Lite hides the header, trading-bar, chart-strip and Detects-gear controls left unticked there
-(a brand-new profile starts in Lite and MANUAL). The popup's Tour button replays the newcomer tour
+percentages. Clusters with dividers; on a narrow window it compresses in a cascade. The
+section «Show in “<preset>”» of the preset picker hides the header, trading-bar, chart-strip and
+Detects-gear controls left unticked there and sets how many size and S buttons are shown (a brand-new
+profile starts in MANUAL on Classic, which hides none). The picker's Button tour replays the newcomer tour
 — up to ten steps beside the main controls, a control not on screen skipped — which starts by
 itself after the first-run connect wizard unless "Don't show again" is ticked.
 
@@ -351,7 +374,7 @@ spot Market Sell, a Binance spot core's dust to BNB), Crowd
 Telegram bot (reports to chat by exchanges, cores or core groups, navigation, per-core rights,
 Mini App with a live chart of any coin and tick charts of a closed trade or open position), hotkeys
 (keyboard + mouse on every action, conflicts highlighted), themes
-(Light/Dark/Graphite + editor), a single colour picker (one palette
+(Light/Graphite/Dark/Obsidian + editor), a single colour picker (one palette
 everywhere — cores, strategies, lines, figures, badges, news tags; a custom HEX
 is remembered app-wide, last 20, the grid scrolls),
 locales ru/en/es/uk/tr/pt/vi/zh, self-update
