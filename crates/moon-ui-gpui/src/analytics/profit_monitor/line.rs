@@ -17,7 +17,7 @@ use super::rows::MonitorRow;
 use super::sections::SectionHead;
 use super::{
     AVERAGE_ORDER_COLUMN_WIDTH, EXCHANGE_LOGO_SIZE, NAME_LOGO_GAP, ProfitMonitorView,
-    TABLE_COLUMN_GAP, TABLE_HORIZONTAL_PADDING, TRADES_COLUMN_WIDTH, name_min_width,
+    TABLE_COLUMN_GAP, TABLE_HORIZONTAL_PADDING, name_min_width,
 };
 use crate::controls::core_run::RunSlots;
 use crate::design;
@@ -265,6 +265,7 @@ pub(super) struct RowSelect {
 ///     win_rate: Optional win-rate text.
 ///     average_order: Optional average-order text.
 ///     show_trades: Whether the current width retains trade count.
+///     trade_width: Room for the translated count heading and sort arrow.
 ///     win_width: Room for the localized win-rate heading when this column is visible.
 ///     show_average: Whether the current width retains average order.
 ///     chrome: Hierarchy role, logo, arrival highlight, and profit-column width.
@@ -282,6 +283,7 @@ pub(super) fn table_row(
     win_rate: Option<String>,
     average_order: Option<String>,
     show_trades: bool,
+    trade_width: f32,
     win_width: Option<f32>,
     show_average: bool,
     chrome: RowChrome,
@@ -369,7 +371,7 @@ pub(super) fn table_row(
         )
         .child(numeric_cell(profit, chrome.profit_width, cx).text_color(moon(profit_color)))
         .when(show_trades, |element| {
-            element.child(numeric_cell(trades, TRADES_COLUMN_WIDTH, cx))
+            element.child(numeric_cell(trades, trade_width, cx))
         })
         .when_some(win_width, |element, width| {
             element.child(numeric_cell(win_rate.unwrap_or_default(), width, cx))

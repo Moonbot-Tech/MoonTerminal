@@ -230,6 +230,14 @@ fn heading_width(title: &str, scale: f32, cx: &App) -> f32 {
     design::mono_body_text_width(cx, &text, FontWeight::NORMAL.0) / scale
 }
 
+/// Cover longer translations of the trade count title and its sort direction.
+pub(super) fn trades_width(cx: &App) -> f32 {
+    let title = t!("profit_monitor.column.trades");
+    heading_width(&title, design::ui_value(cx, 1.0), cx)
+        .ceil()
+        .max(TRADES_COLUMN_WIDTH)
+}
+
 /// Reserve the translated heading, including the sort arrow, on every line of the table.
 pub(super) fn win_rate_width(cx: &App) -> f32 {
     let title = t!("profit_monitor.column.win_rate");
@@ -261,7 +269,7 @@ fn available_width(
         used += slots.width() + TABLE_COLUMN_GAP;
     }
     for (shown, column) in [
-        (layout.trades, TRADES_COLUMN_WIDTH),
+        (layout.trades, trades_width(cx)),
         (layout.win_rate, win_rate_width(cx)),
         (layout.average_order, AVERAGE_ORDER_COLUMN_WIDTH),
     ] {
@@ -434,6 +442,7 @@ pub(super) fn table(
     cx: &App,
 ) -> AnyElement {
     let show_trades = layout.trades;
+    let trade_width = trades_width(cx);
     let split = split_totals.is_some();
     let win_width = layout.win_rate.then(|| win_rate_width(cx));
     let show_average = layout.average_order;
@@ -647,6 +656,7 @@ pub(super) fn table(
                 row.average_order()
                     .map(|value| format_amount(value, row_unit)),
                 show_trades,
+                trade_width,
                 win_width,
                 show_average,
                 RowChrome {
@@ -723,6 +733,7 @@ pub(super) fn table(
             .average_order()
             .map(|value| format_amount(value, unit)),
         show_trades,
+        trade_width,
         win_width,
         show_average,
         RowChrome {
@@ -920,7 +931,7 @@ fn table_header(
                 "profit-monitor-heading-trades",
                 t!("profit_monitor.column.trades").to_string(),
                 MonitorSortColumn::Trades,
-                Some(TRADES_COLUMN_WIDTH),
+                Some(trades_width(cx)),
                 true,
             ))
         })

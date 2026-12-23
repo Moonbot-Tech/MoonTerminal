@@ -539,14 +539,13 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
     let table = read_src("panels/assets/table.rs");
     let constructor = braced_body(&assets, "pub(super) fn new(");
     let section = braced_body(&table, "pub(super) fn bottom(");
+    let panes = braced_body(&table, "fn wallet_panes(");
     let interactive = braced_body(&table, "fn wallet_core_row(");
     let row = braced_body(&table, "fn roster_line(");
+    let selection = interactive.split_whitespace().collect::<String>();
     assert!(
-        interactive.contains("Self::roster_line(agg, marker, p, cx)")
-            && interactive
-                .split_whitespace()
-                .collect::<String>()
-                .contains(".on_click(cx.listener(move|this,_,window,cx|"),
+        selection.contains("Self::roster_line(agg,agg.name.clone(),marker,p,cx)")
+            && selection.contains(".on_click(cx.listener(move|this,_,window,cx|"),
         "the selectable row must draw the measured name and wallet figures"
     );
     assert_eq!(
@@ -566,7 +565,7 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
         row.contains(r#"format!("asset-core-{cid}")"#),
         "the shared row builder must own the core row identity"
     );
-    let bottom = format!("{section}\n{interactive}\n{row}");
+    let bottom = format!("{section}\n{interactive}\n{row}\n{panes}");
 
     for needle in [
         "cx.background_spawn(async { crate::media::exchange_logos::prewarm() })",
@@ -593,7 +592,8 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
         "this.selected_core = Some(cid)",
         ".cached_roster_auto_w",
         "roster_width::resolved(&self.roster_widths.read(cx).column_widths, widths.auto_base)",
-        ".min_w(widths.minimum)",
+        "wallet_panes(left.into_any_element(), right, base_w, widths.minimum, cx)",
+        ".min_w(minimum)",
         ".flex_shrink_1()",
     ] {
         assert!(

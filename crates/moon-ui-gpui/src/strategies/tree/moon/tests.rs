@@ -592,7 +592,12 @@ mod core_row_layout {
                             row.child(super::super::checks::bulk_check_slot(&"fixture".into()))
                         })
                         .when(matches!(self.heading, Heading::Folder), |row| {
-                            row.child(div().flex_none().size(edge))
+                            row.child(div().flex_none().size(edge).when(compact, |slot| {
+                                slot.mx(design::ui_px(
+                                    cx,
+                                    super::super::HEADING_GAP - super::super::COMPACT_HEADING_GAP,
+                                ))
+                            }))
                         })
                         .when_some(pill, |row, pill| {
                             row.child(

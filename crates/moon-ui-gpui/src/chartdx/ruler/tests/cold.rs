@@ -32,8 +32,10 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
     "panels::assets::table::tests::roster_keeps_wallet_amount_whole",
+    "panels::assets::table::tests::roster_wraps_before_wallets_disappear",
     "panels::core_status::tests::graph_values_have_separate_lines",
     "panels::core_status::table::tests::core_name_uses_numeric_slack_before_truncating",
+    "panels::core_status::table::tests::core_name_survives_a_problem_reason",
     "analytics::profit_monitor::tests::win_rate_fits_sorted_heading",
     "analytics::summary::layout::tests::profit_scope_is_whole_or_absent",
     "strategies::tree::moon::tests::core_row_layout::core_caption_preserves_the_identifying_tail",

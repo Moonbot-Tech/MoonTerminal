@@ -146,6 +146,9 @@ pub(super) fn core_folder_row(
             row.child(
                 div()
                     .flex_none()
+                    .when(compact, |slot| {
+                        slot.mx(design::ui_px(app, HEADING_GAP - COMPACT_HEADING_GAP))
+                    })
                     .child(svg().path(path).size(edge).text_color(rgb(color))),
             )
         })

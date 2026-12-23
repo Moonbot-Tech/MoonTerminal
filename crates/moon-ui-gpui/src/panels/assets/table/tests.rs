@@ -51,6 +51,8 @@ fn roster_keeps_wallet_amount_whole(cx: &mut gpui::TestAppContext) {
     use gpui::{IntoElement, Styled, px};
     use moon_ui::MoonPalette;
     for (width, length, suffix) in [(240.0, 25, "12"), (240.0, 36, "32"), (420.0, 36, "12")] {
+        let layout = std::rc::Rc::new(std::cell::RefCell::new(gpui::TextLayout::default()));
+        let painted = layout.clone();
         crate::controls::trigger_fit::probe::at_width(
             cx,
             width,
@@ -67,7 +69,14 @@ fn roster_keeps_wallet_amount_whole(cx: &mut gpui::TestAppContext) {
                 );
                 let marker =
                     AssetsView::idle_label(1, "XALPHA 275.81".into(), "tip".into(), p, app);
-                AssetsView::roster_line(&agg, Some(marker), p, app)
+                let name = gpui::StyledText::new(agg.name.clone());
+                painted.replace(name.layout().clone());
+                let scale = design::font_scale(app);
+                let anchor = sizes.visible_base(super::roster_width::MIN_BASE_W, scale);
+                assert!((anchor * scale - f32::from(sizes.minimum)).abs() < 0.1);
+                let moved = super::roster_width::dragged(anchor, 10.0, 11.0, scale).expect("drag");
+                assert!((moved * scale - f32::from(sizes.minimum) - 1.0).abs() < 0.1);
+                AssetsView::roster_line(&agg, name, Some(marker), p, app)
                     .min_w(sizes.minimum)
                     .font_family(design::mono())
                     .text_size(design::t_body(app))
@@ -75,6 +84,12 @@ fn roster_keeps_wallet_amount_whole(cx: &mut gpui::TestAppContext) {
             },
             |frame| {
                 let name = frame.bounds("asset-roster-name");
+                let shown = layout.borrow().text();
+                assert!(
+                    shown.starts_with('C') && shown.ends_with(suffix),
+                    "{} {shown}",
+                    frame.at
+                );
                 let mark = frame.bounds("asset-roster-idle");
                 let tail = frame.measure(|app| design::mono_body_text_width(app, "0000…00", 400.0));
                 assert!(name.size.width + px(0.5) >= px(tail), "{}", frame.at);
@@ -86,6 +101,37 @@ fn roster_keeps_wallet_amount_whole(cx: &mut gpui::TestAppContext) {
                 assert!(mark.right() <= figure.origin.x);
                 frame.assert_inside("asset-roster-figure", "asset-roster-line");
                 frame.assert_inside("asset-roster-idle", "asset-roster-line");
+            },
+        );
+    }
+}
+
+/// A wide roster must leave the selected wallet usable even in a narrow dock.
+#[gpui::test]
+fn roster_wraps_before_wallets_disappear(cx: &mut gpui::TestAppContext) {
+    use gpui::{IntoElement, ParentElement, Styled, div, px};
+    for width in [460.0, 1000.0] {
+        crate::controls::trigger_fit::probe::at_width(
+            cx,
+            width,
+            |_, app| {
+                let pane = || div().absolute().size_full().into_any_element();
+                moon_ui::v_flex()
+                    .w_full()
+                    .h(px(220.0))
+                    .child(super::wallet_panes(pane(), pane(), 355.4, px(380.0), app))
+                    .into_any_element()
+            },
+            |frame| {
+                let left = frame.bounds("asset-roster-pane");
+                let right = frame.bounds("asset-wallet-pane");
+                assert!(right.size.width >= px(180.0) && right.right() <= px(width + 0.5));
+                assert!(left.size.height >= px(100.0) && right.size.height >= px(100.0));
+                if width < 500.0 {
+                    assert!(left.bottom() <= right.origin.y);
+                } else {
+                    assert!(left.right() <= right.origin.x);
+                }
             },
         );
     }

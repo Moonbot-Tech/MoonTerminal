@@ -109,6 +109,15 @@ pub(super) struct RosterWidths {
     minimum: Pixels,
 }
 
+impl RosterWidths {
+    /// Apply the live floor to both the drag origin and the stored result of an actual drag.
+    fn visible_base(self, requested: f32, scale: f32) -> f32 {
+        requested
+            .max(f32::from(self.minimum) / scale)
+            .min(roster_width::MAX_BASE_W)
+    }
+}
+
 /// Presentation inputs the roster's measured width depends on, beside the aggregates themselves.
 ///
 /// Mirrors `panels::report::widths`'s `NaturalWidthsEnvironment`, which exists for exactly this
@@ -494,8 +503,8 @@ impl AssetsView {
         let cid = agg.id;
         let active = selected == Some(cid);
         let marker = self.idle_marker(cid, p, cx);
-        let mut item = Self::roster_line(agg, marker, p, cx).on_click(cx.listener(
-            move |this, _, window, cx| {
+        let mut item = Self::roster_line(agg, agg.name.clone(), marker, p, cx).on_click(
+            cx.listener(move |this, _, window, cx| {
                 if let AssetsScope::Group(_) = &this.scope
                     && let Some(scope) = this.effective_scope(this.backend.read(cx))
                 {
@@ -534,8 +543,8 @@ impl AssetsView {
                     this.rebuild_cache(backend.read(cx));
                     cx.notify();
                 }
-            },
-        ));
+            }),
+        );
         if active {
             item = item.bg(rgb(p.panel)).text_color(rgb(p.blue));
         } else {
@@ -595,12 +604,13 @@ impl AssetsView {
     /// Keep the name, wallet mark and balance in one row for either grouping mode.
     fn roster_line(
         agg: &CoreAgg,
+        name: impl IntoElement + 'static,
         marker: Option<AnyElement>,
         p: MoonPalette,
         cx: &App,
     ) -> Stateful<Div> {
         let cid = agg.id;
-        let core_name = agg.name.clone();
+        let core_name = &agg.name;
         h_flex()
             .id(SharedString::from(format!("asset-core-{cid}")))
             .debug_selector(|| "asset-roster-line".into())
@@ -628,7 +638,7 @@ impl AssetsView {
                             // No `occlude`, unlike the resize handle: the click belongs to the
                             // row, and this cell only needs a hover target for the tooltip.
                             .tooltip(crate::panels::common::text_tooltip_value(core_name.clone()))
-                            .child(core_name),
+                            .child(name),
                     )
                     // Money the bots cannot trade with — in a wallet this core's account does not
                     // trade from — tagged right after the name: the one thing a user scans this
@@ -693,6 +703,10 @@ impl AssetsView {
         let Some(w) = roster_width::dragged(anchor.base_w, anchor.mouse_x, pointer_x, scale) else {
             return;
         };
+        let w = self
+            .cached_roster_auto_w
+            .as_ref()
+            .map_or(w, |(widths, _)| widths.visible_base(w, scale));
         self.roster_widths.update(cx, |state, cx| {
             if state.column_widths.get(roster_width::WIDTH_KEY).copied() == Some(w) {
                 return;
@@ -799,7 +813,7 @@ impl AssetsView {
         }
         RosterWidths {
             auto_base: roster_width::auto_base(widest, chrome + 1.0, design::font_scale(cx)),
-            minimum,
+            minimum: minimum.min(design::font_w_px(cx, roster_width::MAX_BASE_W)),
         }
     }
 
@@ -1049,13 +1063,10 @@ impl AssetsView {
         );
         let base_w =
             roster_width::resolved(&self.roster_widths.read(cx).column_widths, widths.auto_base);
+        let base_w = widths.visible_base(base_w, design::font_scale(cx));
         let left = v_flex()
-            .relative()
-            .w(design::font_w_px(cx, base_w))
-            .min_w(widths.minimum)
-            .h_full()
-            .flex_grow_0()
-            .flex_shrink_1()
+            .absolute()
+            .size_full()
             .border_r_1()
             .border_color(rgb(p.border))
             // Facet skin: the rule between the roster and the wallets fades toward its ends.
@@ -1109,19 +1120,49 @@ impl AssetsView {
             .min_h(px(240.0))
             .child(header)
             .child(
-                h_flex()
-                    .w_full()
-                    .flex_1()
-                    .min_h(px(0.0))
+                wallet_panes(left.into_any_element(), right, base_w, widths.minimum, cx)
                     .border_t_1()
                     .border_color(rgb(p.border))
                     .when(facet, |row| {
                         design::facet_top_rule(row, design::facet_ink(p, design::FACET_PANEL_RULE))
-                    })
-                    .child(left)
-                    .child(div().flex_1().h_full().min_w_0().child(right)),
+                    }),
             )
     }
+}
+
+/// Wrap the wallet containers below the roster when the two would collide.
+/// Absolute contents give both scrolling panes equal height when they share two lines.
+fn wallet_panes(
+    left: AnyElement,
+    right: AnyElement,
+    base_w: f32,
+    minimum: Pixels,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .flex_wrap()
+        .items_stretch()
+        .child(
+            div()
+                .relative()
+                .debug_selector(|| "asset-roster-pane".into())
+                .w(design::font_w_px(cx, base_w))
+                .min_w(minimum)
+                .flex_grow_0()
+                .flex_shrink_1()
+                .child(left),
+        )
+        .child(
+            div()
+                .relative()
+                .debug_selector(|| "asset-wallet-pane".into())
+                .flex_1()
+                .min_w(design::font_w_px(cx, roster_width::MIN_BASE_W))
+                .child(div().absolute().size_full().child(right)),
+        )
 }
 
 /// Resolve the wallet host from the cache, visible aggregates, and full panel scope.
