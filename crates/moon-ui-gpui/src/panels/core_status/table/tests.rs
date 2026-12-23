@@ -147,6 +147,51 @@ fn cell_text_for_keeps_numbers_while_the_core_is_connecting() {
     assert_eq!(cell_text_for(&connecting, "ping"), "12 ms");
 }
 
+/// A fixed name budget leaves numeric padding while cutting the only differing digits.
+#[gpui::test]
+fn core_name_uses_numeric_slack_before_truncating(cx: &mut gpui::TestAppContext) {
+    layout_fixture::install_light(cx);
+    for locale in LOCALES {
+        let _locale = crate::test_locale::force(locale);
+        for length in [25, 36] {
+            let rows = ["12", "32"].map(|suffix| {
+                let mut row = sample_row(ConnStatus::Ready);
+                row.name = format!("CORE_{}{suffix}", "X".repeat(length - 7));
+                row
+            });
+            let (floors, needed) = cx.update(|app| {
+                let name = design::ui_text_width(app, &rows[0].name, 10.5, 400.0, true);
+                (super::content_floors(&rows, app), name + 20.0 + 16.0)
+            });
+            let keys = [
+                "core",
+                "cpu_proc",
+                "cpu_sys",
+                "mem_used",
+                "free_phys",
+                "ping",
+            ];
+            let state = MoonDataTableState::new();
+            let (_, columns) = super::filled_columns(&keys, &state, &floors);
+            assert!(columns[0].width >= needed, "{length} chars need {needed}");
+            assert!(columns[1..].iter().all(|c| c.width >= c.min_width));
+            if needed > default_column_width("core") {
+                assert!(
+                    columns[1..]
+                        .iter()
+                        .any(|c| c.width < default_column_width(&c.key))
+                );
+            }
+            assert_eq!(columns[0].min_width, super::CORE_MIN);
+            let mut saved = MoonDataTableState::new();
+            saved.set_column_width("core", 144.0);
+            let (_, restored) = super::filled_columns(&keys, &saved, &floors);
+            assert_eq!(saved.column_widths["core"], 144.0);
+            assert_eq!(restored[1].width, default_column_width("cpu_proc"));
+        }
+    }
+}
+
 /// Columns shrink before any of them leaves: a width below the declared sum but above the sum
 /// of the columns' minimums keeps every column. Below the minimums the drop tiers go in order;
 /// ping and the name stay. Width 0 has not been measured and removes nothing.

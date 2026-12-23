@@ -225,7 +225,8 @@ const CPU_BAR_GAP: f32 = 6.0;
 /// Widest rendered figure of each column, plus the table's 12+8 px cell padding, plus the CPU
 /// cells' bar and its gap, which they draw before the percent on every row.
 ///
-/// Name and server are omitted: those cells truncate.
+/// The core entry records a preferred width only. Its minimum stays at [`CORE_MIN`]
+/// so longer names cannot cause the dock to drop more columns. Server names are omitted.
 /// The result is cached by the caller on the row generation and the locale, because the
 /// strings move with the language and with the snapshot, not with the frame.
 ///
@@ -234,7 +235,7 @@ const CPU_BAR_GAP: f32 = 6.0;
 ///     cx: Application context used to measure the mono cell face.
 ///
 /// Returns:
-///     Column id to the minimum width that keeps its widest figure inside the padding.
+///     Padded widths of the widest name and each column's widest figure.
 pub(super) fn content_floors(rows: &[CoreStatusRow], cx: &App) -> HashMap<String, f32> {
     COLUMN_KEYS
         .into_iter()
@@ -249,6 +250,7 @@ pub(super) fn content_floors(rows: &[CoreStatusRow], cx: &App) -> HashMap<String
                 widest = widest.max(width);
             }
             let beside = match key {
+                "core" => design::ui_value(cx, STATUS_DOT + DOT_GAP),
                 "cpu_proc" | "cpu_sys" => crate::design::ui_value(cx, CPU_BAR_W + CPU_BAR_GAP),
                 _ => 0.0,
             };
@@ -262,11 +264,11 @@ pub(super) fn content_floors(rows: &[CoreStatusRow], cx: &App) -> HashMap<String
 
 /// The string whose width is the column's content floor.
 ///
-/// Identity columns that truncate contribute nothing. The build column
+/// The core name contributes its preferred width. The build column
 /// measures the joined number and letter. Every other key measures the same text the cell draws.
 fn figure_for_floor(row: &CoreStatusRow, key: &str) -> String {
     match key {
-        "server" | "core" => String::new(),
+        "server" => String::new(),
         "version" => super::presentation::build_label(&build_parts(
             row.server_version,
             row.server_version_suffix.as_deref(),
@@ -458,6 +460,48 @@ pub(super) fn strip_fill_width(widths: &mut HashMap<String, f32>, fill: Option<&
     fill.is_some_and(|fill| widths.remove(fill).is_some())
 }
 
+/// Give an unresized name the room it needs, up to roughly forty mono glyphs.
+/// Draw that extra width from spare telemetry padding, preserving each figure's floor.
+fn fit_core_name(
+    columns: &mut [MoonDataTableColumn],
+    state: &MoonDataTableState,
+    floors: &HashMap<String, f32>,
+) {
+    let Some(preferred) = floors.get("core") else {
+        return;
+    };
+    if state.column_widths.contains_key("core") {
+        return;
+    }
+    let Some(core) = columns
+        .iter_mut()
+        .find(|column| column.key.as_ref() == "core")
+    else {
+        return;
+    };
+    let extra = (preferred.ceil().min(360.0) - core.width).max(0.0);
+    if extra == 0.0 {
+        return;
+    }
+    core.width += extra;
+    let padding = |column: &MoonDataTableColumn| {
+        if matches!(column.key.as_ref(), "core" | "server" | "version")
+            || state.column_widths.contains_key(column.key.as_ref())
+        {
+            return 0.0;
+        }
+        // Keep some breathing room for column titles and changing numbers.
+        (column.width - column.min_width).min(column.width * 0.20)
+    };
+    let spare = columns.iter().map(padding).sum::<f32>();
+    if spare > 0.0 {
+        let fraction = (extra / spare).min(1.0);
+        for column in columns {
+            column.width -= padding(column) * fraction;
+        }
+    }
+}
+
 /// Keys and descriptors whose widths reach the panel edge.
 ///
 /// [`fill_target`] gets `fill` and loses its resize handle, as the filling columns of Problems
@@ -479,7 +523,7 @@ pub(super) fn filled_columns(
     floors: &HashMap<String, f32>,
 ) -> (Vec<&'static str>, Vec<MoonDataTableColumn>) {
     let fill = fill_target(keys, state);
-    let descriptors = columns(keys)
+    let mut descriptors: Vec<_> = columns(keys)
         .into_iter()
         .map(|column| {
             let minimum = column_minimum(column.key.as_ref(), floors);
@@ -494,6 +538,7 @@ pub(super) fn filled_columns(
             }
         })
         .collect();
+    fit_core_name(&mut descriptors, state, floors);
     (keys.to_vec(), descriptors)
 }
 
@@ -1239,14 +1284,11 @@ fn name_cell(
         .when(offline, |cell| cell.child(offline_band(p)))
         .child(status_dot(r, p).mr(design::ui_px(app, DOT_GAP - 6.0)))
         .child(
-            div()
-                .min_w_0()
+            design::core_name()
                 .debug_selector(move || name_selector)
                 // Shrink weight is shrink times width, so a large factor makes the name give way
                 // before the reason starts to ellipsize.
                 .flex_shrink(NAME_SHRINK)
-                .truncate()
-                .font_family(design::mono())
                 .child(r.name.clone()),
         )
         // Beside the name, before the reason: it says what kind of core this is, not what is
@@ -1279,10 +1321,7 @@ fn name_cell(
                 .child(text),
         );
     }
-    if let Some(tip) = tip {
-        cell = cell.tooltip(crate::panels::common::text_tooltip(tip));
-    }
-    MoonDataCell::element(cell)
+    MoonDataCell::element(cell.tooltip(crate::panels::common::text_tooltip(tip)))
 }
 
 /// Space between the status dot and the core name, in design pixels.
@@ -1333,9 +1372,9 @@ fn fault_duration(class: &FailureClass) -> Option<String> {
     Some(t!("core_status.startup.secs", t = crate::conn_diag::secs(ms)).to_string())
 }
 
-/// Hover for the name cell: the fault, plus startup and clock offset when those columns are hidden.
-fn name_hover(r: &CoreStatusRow, diag: Option<&Diagnosis>, column_keys: &[&str]) -> Option<String> {
-    let mut parts = Vec::new();
+/// Keep the full name available alongside fault details and any hidden time columns.
+fn name_hover(r: &CoreStatusRow, diag: Option<&Diagnosis>, column_keys: &[&str]) -> String {
+    let mut parts = vec![r.name.clone()];
     if let Some(d) = diag {
         let tip = fault_tooltip(&fault_facts(d, r.mode_suggestion));
         if !tip.is_empty() {
@@ -1348,11 +1387,7 @@ fn name_hover(r: &CoreStatusRow, diag: Option<&Diagnosis>, column_keys: &[&str])
     if !column_keys.contains(&"tz_off") {
         parts.push(tz_offset_tooltip(&tz_offset_facts(&r.time_offset)));
     }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("\n"))
-    }
+    parts.join("\n")
 }
 
 /// The MoonBot build cell, carrying [`super::presentation::notice_color`] when this core offers a

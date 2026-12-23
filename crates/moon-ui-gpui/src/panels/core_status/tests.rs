@@ -7,6 +7,43 @@ use super::ordering::natural_cmp;
 use super::{CoreStatusMode, mode_ctx_id};
 use crate::test_support::{bench, fixtures};
 
+/// Equal CPU and memory and nearby latency readings must fit in four distinct single lines.
+#[gpui::test]
+fn graph_values_have_separate_lines(cx: &mut gpui::TestAppContext) {
+    crate::controls::trigger_fit::probe::at_width(
+        cx,
+        720.0,
+        |_, app| {
+            super::chart::server_chart(
+                &[(49, 49)].into(),
+                &[500, 266].into(),
+                &[20].into(),
+                "CORE_A".into(),
+                super::ChartWindow::Min5,
+                0,
+                gpui::WeakEntity::new_invalid(),
+                moon_ui::MoonPalette::active(app),
+                app,
+            )
+        },
+        |frame| {
+            let mut labels = ["cpu", "mem", "ping", "exch"]
+                .map(|series| frame.bounds(&format!("cs-value-{series}")));
+            let width = frame.measure(|app| {
+                let text = format!("266 {}", rust_i18n::t!("core_status.ms"));
+                crate::design::mono_caption_text_width(app, &text, 400.0)
+            });
+            assert!(f32::from(labels[2].size.width) >= width, "{}", frame.at);
+            labels.sort_by_key(|label| label.origin.y);
+            assert!(
+                labels
+                    .windows(2)
+                    .all(|pair| pair[0].bottom() <= pair[1].origin.y)
+            );
+        },
+    );
+}
+
 /// Pair the headless model inputs with their configured names and synthetic feed status.
 fn bench_status_rows() -> Vec<super::CoreStatusRow> {
     let fixture = fixtures::PanelFixture::new(200, 100, 0, 0, 0);
