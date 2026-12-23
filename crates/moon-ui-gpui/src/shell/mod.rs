@@ -182,6 +182,8 @@ pub(crate) struct Shell {
     /// exactly what is left, and a hand-kept reservation went stale the first time a section was
     /// added without it (`terminal_chrome::strat_room_row`).
     header_strat_room: Option<f32>,
+    /// Natural widths for testing a requested Lite reveal against the current header.
+    header_needs: Option<crate::chrome::terminal_chrome::HeaderNeeds>,
     /// Sliders and fields for the TP/SL/leverage popups.
     ///
     /// They persist across renders. TP/SL seed and edit the group-local exit generation; leverage

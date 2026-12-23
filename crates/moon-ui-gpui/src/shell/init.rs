@@ -645,6 +645,7 @@ impl Shell {
             strat_slot_menu: None,
             strat_slots_open: false,
             header_strat_room: None,
+            header_needs: None,
             tp_slider_normal,
             tp_slider_ext,
             tp_fine_slider,

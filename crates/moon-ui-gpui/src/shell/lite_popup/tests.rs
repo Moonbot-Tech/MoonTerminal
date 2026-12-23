@@ -660,15 +660,27 @@ fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext
             ),
             app,
         );
+        let needs = crate::chrome::terminal_chrome::HeaderNeeds {
+            fixed: 400.,
+            gear: 26.,
+            market: 60.,
+            balance: [190., 320.],
+            ticker: [130., 300.],
+            clock: 110.,
+        };
+        let narrow = needs.fit(COMPACT_HEADER_W, &Default::default(), app);
+        let wide = needs.fit(2090., &Default::default(), app);
         for control in [
             LiteControl::MarketBadge,
             LiteControl::Quiet,
             LiteControl::Balance,
+            LiteControl::Ticker,
+            LiteControl::Clock,
         ] {
-            assert!(!control.fits(COMPACT_HEADER_W, app), "{control:?}");
-            assert!(control.fits(2090., app));
+            assert!(!control.fits(&narrow), "{control:?}");
+            assert!(control.fits(&wide));
         }
-        assert!(LiteControl::CoreGear.fits(COMPACT_HEADER_W, app));
+        assert!(LiteControl::CoreGear.fits(&narrow));
     });
 }
 

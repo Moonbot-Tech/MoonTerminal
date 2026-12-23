@@ -22,10 +22,13 @@ use crate::chrome::lite::{LiteControl, LiteView};
 use crate::shell::Shell;
 use crate::{Backend, design};
 
+mod fit;
 mod header_row;
 mod preview;
 pub(super) mod update_button;
 
+pub(super) use fit::fixed_faces;
+pub(crate) use fit::{HeaderFit, HeaderNeeds};
 pub(super) use header_row::HeaderRow;
 pub(crate) use preview::{lite_preview, preview_balance_tip};
 
@@ -67,12 +70,13 @@ pub(super) fn gear_trigger() -> MoonButton {
 ///     lite: This frame's Lite view: which controls are drawn and which one flashes.
 ///     strat_room: Width the previous frame laid the manual-strategy stretch out at
 ///         ([`strat_room_row`]), `None` before the first layout.
-///     chrome_width: Current window width used for responsive ticker visibility.
+///     chrome_width: Content width available for the row.
+///     window: Measures the natural widths of this frame's controls.
 ///     p: Active palette.
 ///     cx: Application context used to read state and build elements.
 ///
 /// Returns:
-///     The complete terminal header element.
+///     The header, its widths for Lite previews, and its popup anchor visibility.
 #[allow(clippy::too_many_arguments)]
 pub fn header(
     group: &str,
@@ -95,8 +99,9 @@ pub fn header(
     strat_room: Option<f32>,
     chrome_width: f32,
     p: MoonPalette,
-    cx: &App,
-) -> impl IntoElement {
+    window: &mut Window,
+    cx: &mut App,
+) -> (AnyElement, HeaderNeeds, HeaderFit) {
     // Balance of the group's active trade core (server-side USDT figures). Rendered only when
     // the store classifies it as usable: no core, no snapshot yet, an invalid valuation, or a
     // scope that names no single account all mean the amount is unknown, and printing 0.00 there
@@ -170,12 +175,7 @@ pub fn header(
         // The native frame controls must retain one full row even in stacked mode.
         .h(design::header_height_px(cx))
         .flex_none();
-    let brand = header_brand(
-        MoonWindowFrame::main("terminal-header-brand-drag", 0.0).drag_handle(),
-        chrome_width,
-        p,
-        cx,
-    );
+    let preset = crate::shell::lite_popup::active_name(backend.read(cx), group);
     let selectors = design::chrome_section(cx)
         .child(lite.mark(
             LiteControl::WorkspaceMode,
@@ -192,7 +192,7 @@ pub fn header(
             crate::tour::TourTarget::Presets,
             crate::chrome::lite::header_preset_picker(
                 shell.clone(),
-                crate::shell::lite_popup::active_name(backend.read(cx), group),
+                preset.clone(),
                 backend.read(cx).presets.highlight_picker,
                 lite_settings_open,
                 lite_settings_content,
@@ -201,36 +201,66 @@ pub fn header(
             ),
             cx,
         ));
+    let (core, core_face) = core_selector(
+        group,
+        &backend,
+        shell.clone(),
+        core_selector_open,
+        chrome_width,
+        p,
+        cx,
+    );
+    let ticker = Ticker::read(ticker_sel.as_ref(), backend.read(cx));
+    let mode = backend.read(cx).workspace_mode(group);
+    let mode_label = match mode {
+        WorkspaceMode::AutoTrading => t!("workspace.mode.auto"),
+        WorkspaceMode::Classic => t!("workspace.mode.classic"),
+    };
+    let fixed = fixed_faces(
+        (mode_label.to_string(), preset),
+        core_face,
+        trade_emu,
+        &updater.read(cx).state(),
+        chrome_width,
+        cx,
+    );
+    let market = crate::chrome::market_badge::badge_face(scoped, backend.read(cx), cx);
+    let needs = HeaderNeeds::measure(
+        fixed,
+        market,
+        (!overview).then_some(balance),
+        &ticker,
+        crate::chrome::clock::header_clock_width(&backend, cx),
+        window,
+        cx,
+    );
+    let fit = needs.fit(chrome_width, lite, cx);
+    let brand = header_brand(
+        MoonWindowFrame::main("terminal-header-brand-drag", 0.0).drag_handle(),
+        fit.wordmark,
+        p,
+        cx,
+    );
     let trading = design::chrome_section(cx)
-        // Never hidden by Lite, so not a Lite control: it is the core a newcomer trades on.
-        .child(core_selector(
-            group,
-            &backend,
-            shell.clone(),
-            core_selector_open,
-            chrome_width,
-            p,
-            cx,
-        ))
+        .child(core)
         // The core's book and settlement token, as MoonBot's button beside the exchange
         // name names them (#855); a picker on a core that offers several quote currencies
         // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
         // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
         .children(
-            (LiteControl::MarketBadge.fits(chrome_width, cx)
-                && lite.shows(LiteControl::MarketBadge))
-            .then(|| {
-                crate::chrome::market_badge::market_badge(
-                    scoped,
-                    &backend,
-                    shell.clone(),
-                    market_open,
-                    p,
-                    cx,
-                )
-            })
-            .flatten()
-            .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
+            fit.badges
+                .then(|| {
+                    crate::chrome::market_badge::market_badge(
+                        scoped,
+                        &backend,
+                        shell.clone(),
+                        market_open,
+                        p,
+                        cx,
+                    )
+                })
+                .flatten()
+                .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
         )
         // Never hidden by Lite either: whether this core trades real money.
         .children(header_trade_mode_tag(trade_emu))
@@ -296,53 +326,53 @@ pub fn header(
         // The figure names ONE account, so the divider is gated with it rather than separately —
         // hiding the label alone would leave a rule fencing off nothing, the same coupling the
         // manual cluster below already makes.
-        .when(
-            !overview
-                && LiteControl::Balance.fits(chrome_width, cx)
-                && lite.shows(LiteControl::Balance),
-            |row| {
-                row.child(design::chrome_divider(cx, p)).child(lite.mark(
-                    LiteControl::Balance,
-                    balance_label(
-                        group.to_string(),
-                        backend.clone(),
-                        balance,
-                        design::header_balance_total_visible(cx, chrome_width),
-                        p,
-                        cx,
-                    ),
+        .when(fit.balance, |row| {
+            row.child(design::chrome_divider(cx, p)).child(lite.mark(
+                LiteControl::Balance,
+                balance_trigger(
+                    group.to_string(),
+                    backend.clone(),
+                    balance,
+                    fit.total,
+                    p,
                     cx,
-                ))
-            },
-        );
-    let room = h_flex().flex_1().min_w_0().h_full().child(strat_room_row(
-        manual.map(|ms| {
-            h_flex()
+                ),
+                cx,
+            ))
+        });
+    let room = h_flex()
+        .flex_1()
+        .min_w_0()
+        .overflow_x_hidden()
+        .h_full()
+        .child(strat_room_row(
+            manual.map(|ms| {
+                h_flex()
+                    .min_w_0()
+                    .gap(design::ui_px(cx, design::CHROME_GAP))
+                    .items_center()
+                    .child(design::chrome_divider(cx, p))
+                    .child(ms)
+                    .into_any_element()
+            }),
+            // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
+            // after it (ticker, clock, window buttons) to the right edge, AND the region that
+            // drags the window by the empty part of the header. Swapping it for a plain
+            // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
+            MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
+                .drag_handle()
+                .h_full()
+                .flex_1()
                 .min_w_0()
-                .gap(design::ui_px(cx, design::CHROME_GAP))
-                .items_center()
-                .child(design::chrome_divider(cx, p))
-                .child(ms)
-                .into_any_element()
-        }),
-        // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
-        // after it (ticker, clock, window buttons) to the right edge, AND the region that
-        // drags the window by the empty part of the header. Swapping it for a plain
-        // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
-        MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
-            .drag_handle()
-            .h_full()
-            .flex_1()
-            .min_w_0()
-            .flex(),
-        move |room, window, cx| {
-            if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
-                let shell = room_shell.clone();
-                window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
-            }
-        },
-        cx,
-    ));
+                .flex(),
+            move |room, window, cx| {
+                if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
+                    let shell = room_shell.clone();
+                    window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            cx,
+        ));
     let update = update_button::update_cluster(&updater, p, cx, chrome_width);
     let ambient = ambient_readouts(
         group,
@@ -352,11 +382,12 @@ pub fn header(
         quiet_settings_open,
         quiet_settings_content,
         lite,
-        chrome_width,
+        fit,
+        &ticker,
         p,
         cx,
     );
-    HeaderRow {
+    let row = HeaderRow {
         brand: brand.into_any_element(),
         selectors,
         trading,
@@ -364,17 +395,18 @@ pub fn header(
         update,
         ambient,
     }
-    .render(base, chrome_width, p, cx)
+    .render(base, fit.stacked, p, cx);
+    (row, needs, fit)
 }
 
 /// Keep a drag handle even where only the plane fits.
-pub(super) fn header_brand(handle: Div, chrome_width: f32, p: MoonPalette, cx: &App) -> Div {
+pub(super) fn header_brand(handle: Div, wordmark: bool, p: MoonPalette, cx: &App) -> Div {
     handle
         .flex()
         .items_center()
         .gap(design::ui_px(cx, design::CHROME_GAP))
         .map(|cluster| {
-            if design::header_wordmark_visible(cx, chrome_width) {
+            if wordmark {
                 cluster.child(design::header_logo(cx))
             } else {
                 cluster.child(design::header_mark(cx))
@@ -413,37 +445,6 @@ fn scoped_readouts(
     (balance, trade_emu)
 }
 
-/// Which of the header's right-hand readouts this frame draws.
-///
-/// ONE answer for the header that draws them and for `shell::ticker`, which positions the ticker
-/// popup by hand-summing everything that stands to the ticker's right: split, the popup would open
-/// under the wrong element the moment Lite hid the clock or the sleep cluster.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AmbientShown {
-    /// The rate ticker: fits the window AND Lite draws it.
-    pub ticker: bool,
-    /// The sleep cluster fits the window and is enabled in the current layout.
-    pub quiet: bool,
-    /// The clock: fits the window AND Lite draws it.
-    pub clock: bool,
-}
-
-impl AmbientShown {
-    /// Resolve the three for one frame.
-    ///
-    /// Args:
-    ///     lite: This frame's Lite view.
-    ///     chrome_width: Window width, for the width predicates of `design::window`.
-    ///     cx: Application context for the font-scaled thresholds.
-    pub(crate) fn of(lite: &LiteView, chrome_width: f32, cx: &App) -> Self {
-        Self {
-            ticker: design::ticker_visible(cx, chrome_width) && lite.shows(LiteControl::Ticker),
-            quiet: LiteControl::Quiet.fits(chrome_width, cx) && lite.shows(LiteControl::Quiet),
-            clock: design::header_clock_visible(cx, chrome_width) && lite.shows(LiteControl::Clock),
-        }
-    }
-}
-
 /// Join the visible ticker, sleep cluster and clock with one rule between neighbours.
 ///
 /// Args:
@@ -454,7 +455,8 @@ impl AmbientShown {
 ///     quiet_settings_open: Whether the sleep popover is open.
 ///     quiet_settings_content: Its lazily built content.
 ///     lite: This frame's Lite view.
-///     chrome_width: Window width.
+///     shown: The fit shared with the popup.
+///     ticker: The quote measured for this frame.
 ///     p: Active palette.
 ///     cx: Application context.
 ///
@@ -469,28 +471,26 @@ fn ambient_readouts(
     quiet_settings_open: bool,
     quiet_settings_content: Option<AnyElement>,
     lite: &LiteView,
-    chrome_width: f32,
+    shown: HeaderFit,
+    ticker: &Ticker,
     p: MoonPalette,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let shown = AmbientShown::of(lite, chrome_width, cx);
     let mut readouts: Vec<AnyElement> = Vec::with_capacity(3);
     // Rate ticker (configurable): "1 BTC = 61 333$ 1h +0.1% 24h +2.0%". Its popup is positioned
     // by hand in `shell::ticker` from the window's right edge inward, so it has to account for
     // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock,
     // the gaps, and the window controls. Move or resize anything in this cluster and that offset must
-    // follow; both read `AmbientShown`.
+    // follow; both read `HeaderFit`.
     if shown.ticker {
         readouts.push(lite.mark(
             LiteControl::Ticker,
-            ticker_readout(
+            ticker_trigger(
                 group.to_string(),
                 ticker_sel,
-                design::ticker_deltas_visible(cx, chrome_width),
+                ticker_readout(ticker, shown.deltas, p, cx),
                 backend,
                 shell.clone(),
-                p,
-                cx,
             ),
             cx,
         ));
@@ -820,48 +820,33 @@ fn workspace_mode_picker(
         .into_any_element()
 }
 
-/// Render the header ticker as `1 BTC = 61 333$ 1h +0.1% 24h +2.0%`.
-///
-/// Price and signed deltas come from `MarketDataSource::market_ticker`. A click opens the market;
-/// a double-click opens the source popup hosted by [`Shell`]. When `show_deltas` is false, only the
-/// price remains.
-///
-/// Args:
-///     group: Group whose current Auto authority owns the retained ticker callback.
-///     sel: Resolved ticker core and market, or `None` for the fallback source picker.
-///     show_deltas: Whether one-hour and one-day changes fit in the current chrome width.
-///     backend: Shared market data and chart-request authority.
-///     shell: Header owner used to toggle the ticker source popup.
-///     p: Active Moon palette.
-///     cx: Application context used to read data and render scaled metrics.
-///
-/// Returns:
-///     A ticker element whose delayed chart navigation cannot bypass the Auto rail.
-fn ticker_readout(
-    group: String,
-    sel: Option<(moon_core::session::CoreId, String)>,
+/// The selected quote is read once so a feed tick cannot change its width after fitting.
+pub(super) struct Ticker {
+    pub(super) base: String,
+    pub(super) quote: Option<moon_core::market::MarketTickerReadout>,
+}
+
+impl Ticker {
+    /// Resolve the selected pair or the placeholder shown before the first tick.
+    fn read(sel: Option<&(moon_core::session::CoreId, String)>, b: &Backend) -> Self {
+        let source = b.session.market_source();
+        Self {
+            base: sel
+                .map(|(core, market)| source.market_label(*core, market).coin)
+                .unwrap_or_else(|| "BTC".to_owned()),
+            quote: sel.and_then(|(core, market)| source.market_ticker(*core, market)),
+        }
+    }
+}
+
+/// Draw the full or price-only face from the same data used to budget it.
+pub(super) fn ticker_readout(
+    ticker: &Ticker,
     show_deltas: bool,
-    backend: &Entity<Backend>,
-    shell: Entity<Shell>,
     p: MoonPalette,
     cx: &App,
-) -> impl IntoElement {
-    let data = sel.as_ref().and_then(|(core, market)| {
-        let b = backend.read(cx);
-        let t = b.session.market_source().market_ticker(*core, market)?;
-        Some((market.clone(), t))
-    });
-    let base = sel
-        .as_ref()
-        .map(|(core, market)| {
-            backend
-                .read(cx)
-                .session
-                .market_source()
-                .market_label(*core, market)
-                .coin
-        })
-        .unwrap_or_else(|| "BTC".to_string());
+) -> Stateful<Div> {
+    let base = &ticker.base;
     // Each delta carries its window as a label; without one the tooltip is the only place that
     // says which span a percentage covers. Colour goes through `design::delta_tone`, the ONE
     // sign-to-colour mapping, so this readout can never drift from every other money cell.
@@ -898,8 +883,8 @@ fn ticker_readout(
                 .text_color(rgb(p.text_soft))
                 .child(format!("1 {base} =")),
         );
-    match data {
-        Some((_, t)) => {
+    match ticker.quote {
+        Some(t) => {
             row = row
                 .child(
                     div()
@@ -920,6 +905,17 @@ fn ticker_readout(
             row = row.child(div().text_color(rgb(p.text_muted)).child("—"));
         }
     }
+    row
+}
+
+/// Single-click opens the chart, double-click picks a rate source.
+fn ticker_trigger(
+    group: String,
+    sel: Option<(moon_core::session::CoreId, String)>,
+    row: Stateful<Div>,
+    backend: &Entity<Backend>,
+    shell: Entity<Shell>,
+) -> impl IntoElement {
     let backend = backend.clone();
     row.tooltip(|_w, cx| {
         cx.new(|_| moon_ui::MoonTooltipView::new(t!("header.ticker_tip").to_string()))
@@ -1069,7 +1065,7 @@ pub(super) fn header_core_pill(
 /// # Returns
 ///
 /// The interactive Classic selector, passive Auto indicator, or a Classic placeholder when the
-/// group has no cores.
+/// group has no cores, paired with a passive copy for intrinsic width measurement.
 fn core_selector(
     group: &str,
     backend: &Entity<Backend>,
@@ -1078,7 +1074,7 @@ fn core_selector(
     chrome_width: f32,
     p: MoonPalette,
     cx: &App,
-) -> AnyElement {
+) -> (AnyElement, AnyElement) {
     // The pill follows the control-tier ordinary-control height so it shares one top/bottom edge
     // with the neighbouring buttons; its content width is still capped below so a long
     // user-defined name cannot displace the header's right-hand readouts.
@@ -1102,19 +1098,24 @@ fn core_selector(
 
     // Render a static placeholder instead of an empty drop-down when the group has no cores.
     if cores.is_empty() && !auto {
-        return MoonTag::new()
-            .outline()
-            .rounded_full()
-            .child(design::status_dot(p.text_muted, cx))
-            .label(
-                design::fit_text(
-                    &t!("header.no_cores"),
-                    header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
-                    |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., false),
+        let face = || {
+            MoonTag::new()
+                .outline()
+                .rounded_full()
+                .child(design::status_dot(p.text_muted, cx))
+                .label(
+                    design::fit_text(
+                        &t!("header.no_cores"),
+                        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
+                        |text| {
+                            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., false)
+                        },
+                    )
+                    .0,
                 )
-                .0,
-            )
-            .into_any_element();
+                .into_any_element()
+        };
+        return (face(), face());
     }
 
     let active_ready = active
@@ -1186,12 +1187,14 @@ fn core_selector(
     // The pill uses `p.panel` as its background and `p.border` as an explicit border, keeping the
     // shape legible against the `shell_high` header unlike the old borderless Panel variant.
     //
-    let pill = header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx);
+    let face = || header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx);
+    let pill = face();
+    let sample = face().into_any_element();
     if auto {
-        return pill.into_any_element();
+        return (pill.into_any_element(), sample);
     }
 
-    MoonPopover::new("header-core-selector")
+    let picker = MoonPopover::new("header-core-selector")
         .placement(MoonPopoverPlacement::BottomStart)
         .fit_content()
         .open(open)
@@ -1213,7 +1216,8 @@ fn core_selector(
                 .items(items)
                 .render(),
         )
-        .into_any_element()
+        .into_any_element();
+    (picker, sample)
 }
 
 /// Render one header gear button and its anchored settings `MoonPopover`.
@@ -1264,14 +1268,14 @@ pub(crate) fn header_gear_popover(
 /// muted and tagged so a retained pre-outage number is not presented as current. Usable figures
 /// render in `free / total USDT` order with the shared grouped amount format.
 ///
-/// `show_total` is false on a window too narrow for the " / total USDT" tail
-/// (`design::header_balance_total_visible`). The row then keeps the free amount alone and the
+/// `show_total` is false on a window too narrow for the " / total USDT" tail.
+/// The row then keeps the free amount alone and the
 /// tooltip leads with the full line, so the total is hidden from the row but never lost.
 ///
 /// Double-click reveals Assets: Auto requests the existing group-owned surface, Classic opens the
 /// singleton window. A dash is still clickable so a first-time user with no snapshot yet can reach
 /// the same panel.
-fn balance_label(
+fn balance_trigger(
     group: String,
     backend: Entity<Backend>,
     balance: Option<(BalanceState, f64, f64)>,
@@ -1279,6 +1283,37 @@ fn balance_label(
     p: MoonPalette,
     cx: &App,
 ) -> impl IntoElement {
+    balance_label(balance, show_total, p, cx).on_click(move |ev: &ClickEvent, window, cx| {
+        if ev.click_count() < 2 {
+            return;
+        }
+        let auto = backend.update(cx, |b, bcx| {
+            if b.request_assets_surface(&group) {
+                bcx.notify();
+                true
+            } else {
+                false
+            }
+        });
+        if !auto {
+            let owner_display = crate::window::windowing::window_display_id(window, cx);
+            crate::panels::open_assets_window(
+                backend.clone(),
+                Some(window.window_handle()),
+                owner_display,
+                cx,
+            );
+        }
+    })
+}
+
+/// Both natural widths and the displayed amount use the same formatting and freshness tag.
+pub(super) fn balance_label(
+    balance: Option<(BalanceState, f64, f64)>,
+    show_total: bool,
+    p: MoonPalette,
+    cx: &App,
+) -> Stateful<Div> {
     // The shared amount format, precision included: the Assets panel renders these same figures,
     // and a locally formatted string drifts from it on trailing zeros. Spaces on BOTH sides of the
     // slash: " /19983" reads as a fraction of the free amount.
@@ -1312,28 +1347,6 @@ fn balance_label(
         .text_color(rgb(p.text_soft))
         .cursor_pointer()
         .tooltip(crate::panels::common::text_tooltip(tooltip))
-        .on_click(move |ev: &ClickEvent, window, cx| {
-            if ev.click_count() < 2 {
-                return;
-            }
-            let auto = backend.update(cx, |b, bcx| {
-                if b.request_assets_surface(&group) {
-                    bcx.notify();
-                    true
-                } else {
-                    false
-                }
-            });
-            if !auto {
-                let owner_display = crate::window::windowing::window_display_id(window, cx);
-                crate::panels::open_assets_window(
-                    backend.clone(),
-                    Some(window.window_handle()),
-                    owner_display,
-                    cx,
-                );
-            }
-        })
         .child("Balance: ");
     let Some((live, free_text, total_text)) = amounts else {
         return row.child(div().text_color(rgb(p.text_muted)).child("—"));

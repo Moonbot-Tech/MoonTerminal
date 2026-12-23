@@ -130,6 +130,11 @@ pub(super) fn mark_svg(light: bool) -> String {
     )
 }
 
+/// Extra width of the full lockup over the plane alone, at the same scale.
+pub(crate) fn header_wordmark_width(cx: &App) -> f32 {
+    (ui_value(cx, HEADER_LOGO_W) * (1. - LOGO_MARK_SRC_W / LOGO_SRC_W)).ceil()
+}
+
 /// The header's plane icon alone: what the brand slot draws once the wordmark no longer fits.
 ///
 /// Drawn at the lockup's own scale, so the plane keeps the size it had inside [`header_logo`] and

@@ -18,11 +18,10 @@ impl HeaderRow {
     pub(in crate::chrome) fn render(
         self,
         base: Div,
-        width: f32,
+        compact: bool,
         p: MoonPalette,
         cx: &App,
     ) -> AnyElement {
-        let compact = design::header_stacked(cx, width);
         let edge = design::chrome_section(cx)
             .children(self.ambient)
             .when(!design::show_custom_window_controls(), |this| {
