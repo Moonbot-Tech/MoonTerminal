@@ -221,9 +221,6 @@ pub(crate) struct CachedTrades {
     pub(super) at: Instant,
     /// When the read began: the rows are no newer than that, and their age counts from it.
     pub(super) read_at: Instant,
-    /// Whether the read started behind this list failed. The next request then waits for a read of
-    /// its own, so the page hears of the failure instead of an ever older list.
-    pub(super) refresh_failed: bool,
     /// What it was read from, or `None` when it may only answer within the TTL.
     pub(super) inputs: Option<TradesInputs>,
     /// The rows as read. The page's own fields — strategy names, exchanges, "today" — come from

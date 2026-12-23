@@ -262,19 +262,13 @@ impl TradesRead {
                             access,
                             at: Instant::now(),
                             read_at,
-                            refresh_failed: false,
                             inputs,
                             trades,
                             dto: dto.clone(),
                         });
                         answer(Ok(dto));
                     }
-                    Err(_) => {
-                        if let Some(cached) = &mut host.state_mut().mini_trades_last {
-                            cached.refresh_failed = true;
-                        }
-                        answer(Err(MiniAppApiError::ReadFailed));
-                    }
+                    Err(_) => answer(Err(MiniAppApiError::ReadFailed)),
                 }
             })
         }));
@@ -288,9 +282,10 @@ type TradesAnswer = Result<TradesDto, MiniAppApiError>;
 ///
 /// Within the cache TTL, and past it while its inputs are unchanged, the held list is the answer.
 /// Past that it still answers the same chat and grant at once, with its age, and one read runs
-/// behind it for the page's next poll. A request waits for a read only when there is no list of
-/// its own to show, or when the read behind that list failed: a failure is `ReadFailed`, never an
-/// empty list. Such a request is `Busy` while another read is in flight.
+/// behind it for the page's next poll; when that read fails, the list stays, its age grows and the
+/// next request tries again. A request waits for a read only when there is no list of its own to
+/// show: a failure is then `ReadFailed`, never an empty list, and it is `Busy` while another read
+/// is in flight.
 pub(super) fn mini_trades(host: &mut dyn TgHost, chat_id: i64, reply: SyncSender<TradesAnswer>) {
     let Some(read) = TradesRead::of(host, chat_id) else {
         let _ = reply.try_send(Err(MiniAppApiError::Rejected));
@@ -315,11 +310,11 @@ pub(super) fn mini_trades(host: &mut dyn TgHost, chat_id: i64, reply: SyncSender
             }),
             // Nothing moved since the read, so these are the rows as of now.
             Reuse::Rebuild => Some(rebuilt(Duration::ZERO)),
-            Reuse::Refresh if !cached.refresh_failed => {
+            Reuse::Refresh => {
                 refresh = true;
                 Some(rebuilt(cached.read_at.elapsed()))
             }
-            Reuse::Refresh | Reuse::Drop | Reuse::Read => None,
+            Reuse::Drop | Reuse::Read => None,
         };
         if let Some(dto) = held {
             let _ = reply.try_send(Ok(dto));

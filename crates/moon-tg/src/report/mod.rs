@@ -860,9 +860,11 @@ pub(crate) fn read_mini_report(
     ends_now: bool,
     clock: &mut ReadClock,
 ) -> db::ReadResult<MiniReport> {
-    let conn = db::open_reader()?;
+    // Every step ends before its error leaves, or a slow failure would be charged to the next one.
+    let conn = db::open_reader();
     clock.step("open");
-    let report = read_mini_report_on(
+    let conn = conn?;
+    read_mini_report_on(
         &conn,
         from,
         to,
@@ -874,9 +876,17 @@ pub(crate) fn read_mini_report(
         |cores| {
             order.sort_by(cores, |(id, _)| *id);
         },
-    );
-    clock.step("totals");
-    report
+        clock,
+    )
+}
+
+/// Start the read's snapshot and list the cores it holds.
+fn listed_cores(
+    conn: &rusqlite::Connection,
+) -> db::ReadResult<(db::ReportSnapshot<'_>, Vec<(u64, String)>)> {
+    let snap = db::read_snapshot(conn)?;
+    let cores = db::distinct_cores(&snap)?;
+    Ok((snap, cores))
 }
 
 /// Connection-injected body of [`read_mini_report`], so fixtures exercise the production query.
@@ -891,9 +901,11 @@ fn read_mini_report_on(
     access: TelegramReportAccess,
     ends_now: bool,
     order: impl FnOnce(&mut [(u64, String)]),
+    clock: &mut ReadClock,
 ) -> db::ReadResult<MiniReport> {
-    let snap = db::read_snapshot(conn)?;
-    let mut cores = db::distinct_cores(&snap)?;
+    let listed = listed_cores(conn);
+    clock.step("cores");
+    let (snap, mut cores) = listed?;
     relabel(&mut cores, names);
     order(&mut cores);
     if let TelegramReportAccess::Viewer(allowed) = &access {
@@ -906,13 +918,15 @@ fn read_mini_report_on(
     } else {
         cores.iter().map(|(id, _)| *id).collect()
     };
+    let axis = db::ReportAxis::load(&snap, zone);
+    clock.step("axis");
     let filter = ReportFilter {
         core_uids: scoped_ids,
         date_from: Some(from),
         date_to: Some(to),
         emulator: Some(false),
         rows: RowScope::Closed,
-        axis: db::ReportAxis::load(&snap, zone)?,
+        axis: axis?,
         ..Default::default()
     };
     // Every figure the page shows is one slice of `filter`: the period, each exchange, each core,
@@ -975,9 +989,9 @@ fn read_mini_report_on(
             date = next;
         }
     }
-    let mut sliced = db::query_totals_sliced(&snap, &filter, &slices)?
-        .into_iter()
-        .map(|totals| totals.quotes);
+    let sliced = db::query_totals_sliced(&snap, &filter, &slices);
+    clock.step("totals");
+    let mut sliced = sliced?.into_iter().map(|totals| totals.quotes);
     let total = sliced.next().unwrap_or_default();
     let mut by_exchange = Vec::new();
     for (venue, quotes) in exchanges.into_iter().zip(sliced.by_ref()) {
@@ -1005,6 +1019,7 @@ fn read_mini_report_on(
                 .map(|totals| totals.quotes.orders > 0)
         })
         .flatten();
+    clock.step("after");
     Ok(MiniReport {
         from,
         to,
@@ -1089,8 +1104,9 @@ pub(crate) fn read_mini_trades(
     window: Option<MiniTradeWindow>,
     clock: &mut ReadClock,
 ) -> db::ReadResult<Vec<MiniTrade>> {
-    let conn = db::open_reader()?;
+    let conn = db::open_reader();
     clock.step("open");
+    let conn = conn?;
     read_mini_trades_on(&conn, zone, access, names, limit, window, clock)
 }
 
@@ -1111,9 +1127,9 @@ fn read_mini_trades_on(
     window: Option<MiniTradeWindow>,
     clock: &mut ReadClock,
 ) -> db::ReadResult<Vec<MiniTrade>> {
-    let snap = db::read_snapshot(conn)?;
-    let mut cores = db::distinct_cores(&snap)?;
+    let listed = listed_cores(conn);
     clock.step("cores");
+    let (snap, mut cores) = listed?;
     if let TelegramReportAccess::Viewer(allowed) = &access {
         cores.retain(|(id, _)| allowed.contains(id));
     }
@@ -1122,6 +1138,8 @@ fn read_mini_trades_on(
     } else {
         cores.iter().map(|(id, _)| *id).collect()
     };
+    let axis = db::ReportAxis::load(&snap, zone);
+    clock.step("axis");
     let filter = ReportFilter {
         core_uids: scoped_ids.clone(),
         exact_coins: window.as_ref().map(|window| vec![window.coin.clone()]),
@@ -1129,14 +1147,13 @@ fn read_mini_trades_on(
         date_to: window.as_ref().map(|window| window.to),
         emulator: Some(false),
         rows: RowScope::Closed,
-        axis: db::ReportAxis::load(&snap, zone)?,
+        axis: axis?,
         core_names: names,
         ..Default::default()
     };
-    clock.step("axis");
-    let table = query_newest_mini_trades(&snap, &filter, &scoped_ids, limit)?;
+    let table = query_newest_mini_trades(&snap, &filter, &scoped_ids, limit);
     clock.step("rows");
-    let Some(table) = table else {
+    let Some(table) = table? else {
         return Ok(Vec::new());
     };
     Ok(mini_trade_rows(table, &filter, limit))

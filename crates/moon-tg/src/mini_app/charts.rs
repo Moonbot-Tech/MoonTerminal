@@ -912,7 +912,9 @@ pub(super) fn mini_coin_ticks(
         .copied()
         .filter(|id| host.session().core_run_state(*id).online)
         .collect();
+    let mut clock = ReadClock::start("/api/coin/ticks");
     host.spawn(Box::new(move || {
+        clock.step("queue");
         let started = Instant::now();
         let CoinSnapshot { ids, orders } = captured.project(&market);
         let market_display = orders.first().map(|(_, _, row)| row.market_display.clone())
@@ -965,8 +967,9 @@ pub(super) fn mini_coin_ticks(
             dto.liquidations = marks.liquidations.map(|prints| {
                 prints.iter().map(liquidation_dto).collect()
             });
+            clock.step("chart");
             dto.session_usd = session_from_ms.and_then(|from_ms| {
-                session_usd(core, &coin, &deal_ids, from_ms, now, &zone, &names)
+                session_usd(core, &coin, &deal_ids, from_ms, now, &zone, &names, &mut clock)
             });
             for (id, name, row) in &orders {
                 let control = LineControl {
@@ -976,7 +979,6 @@ pub(super) fn mini_coin_ticks(
                 coin_overlays(&source, *id, name, row, mark, control, &mut dto);
             }
             let window_from = coin_deal_from(tf, now);
-            let mut clock = ReadClock::start("/api/coin/ticks deals");
             let trades = crate::report::read_mini_trades(
                 &zone, TelegramReportAccess::Viewer(deal_ids), names, 50,
                 Some(crate::report::MiniTradeWindow {
@@ -984,9 +986,7 @@ pub(super) fn mini_coin_ticks(
                     to: now.div_euclid(1000),
                 }),
                 &mut clock,
-            );
-            clock.finish();
-            let trades = trades.or_else(|error| match error {
+            ).or_else(|error| match error {
                 moon_core::db::ReadFail::NotReady => Ok(Vec::new()),
                 _ => Err(MiniAppApiError::ReadFailed),
             })?;
@@ -1005,7 +1005,10 @@ pub(super) fn mini_coin_ticks(
         log::info!("[mini-chart] coin ticks exchange={exchange} coin={market} tf={tf:?} state={} source={stage} elapsed_ms={}",
             result.as_ref().map_or_else(|error| format!("{error:?}"), |dto| format!("{:?}", dto.state)),
             started.elapsed().as_millis());
+        clock.step("answer");
         Box::new(move |host: &mut dyn TgHost| {
+            clock.step("owner");
+            clock.finish();
             if let Err(error) = finish_live_read(host.state_mut(), &service) {
                 let _ = reply.try_send(Err(error));
                 return;
@@ -1547,6 +1550,7 @@ static SESSIONS: std::sync::OnceLock<SessionCache> = std::sync::OnceLock::new();
 /// Only for a core whose rows the chart's deals already take (`deal_ids`, the same quote as the
 /// chart): another quote's trades of the same coin are another market. `None` when the replica
 /// holds no valued row since then, or cannot be read.
+#[allow(clippy::too_many_arguments)]
 fn session_usd(
     core: u64,
     coin: &str,
@@ -1555,6 +1559,7 @@ fn session_usd(
     now_ms: i64,
     zone: &jiff::tz::TimeZone,
     names: &CoreNames,
+    clock: &mut ReadClock,
 ) -> Option<f64> {
     if !deal_ids.contains(&core) {
         return None;
@@ -1571,7 +1576,6 @@ fn session_usd(
     {
         return value;
     }
-    let mut clock = ReadClock::start("/api/coin/ticks session");
     let trades = crate::report::read_mini_trades(
         zone,
         TelegramReportAccess::Viewer(vec![core]),
@@ -1582,10 +1586,9 @@ fn session_usd(
             from: from_ms.div_euclid(1000),
             to: now_ms.div_euclid(1000),
         }),
-        &mut clock,
+        clock,
     )
     .ok();
-    clock.finish();
     let value = trades.and_then(|trades| {
         let valued: Vec<f64> = trades
             .iter()

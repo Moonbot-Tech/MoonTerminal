@@ -1855,6 +1855,7 @@ fn mini_app_report_of_a_day_does_not_read_the_whole_history() {
         super::TelegramReportAccess::Owner,
         true,
         |rows| rows.sort_by_key(|(id, _)| *id),
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     assert!(report.total.orders > 0);
@@ -1864,6 +1865,25 @@ fn mini_app_report_of_a_day_does_not_read_the_whole_history() {
         steps <= 1_000,
         "{steps} x {WORK_STEP} instructions for a day"
     );
+}
+
+/// A read that fails slowly still names the step that took the time, not the wait after it.
+#[test]
+fn mini_app_failed_read_keeps_the_step_it_failed_in() {
+    let mut conn = scale::source(10, 1_700_000_000, 1_700_000_100);
+    conn.progress_handler(1, Some(|| true)).unwrap();
+    let mut clock = crate::mini_app::read_clock::ReadClock::start("test");
+    super::read_mini_trades_on(
+        &conn,
+        &TimeZone::UTC,
+        super::TelegramReportAccess::Owner,
+        Default::default(),
+        50,
+        None,
+        &mut clock,
+    )
+    .unwrap_err();
+    assert!(format!("{clock:?}").contains("\"cores\""), "{clock:?}");
 }
 
 /// Mini App core rows and trades name a renamed core by its configured name on every trade.
@@ -1884,6 +1904,7 @@ fn mini_app_names_a_renamed_core_by_its_configured_name() {
         super::TelegramReportAccess::Owner,
         false,
         |rows| rows.sort_by_key(|(id, _)| *id),
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     let cores: Vec<&str> = report
@@ -2051,6 +2072,7 @@ fn a_window_ending_now_learns_whether_rows_lie_past_its_end() {
             super::TelegramReportAccess::Owner,
             ends_now,
             |rows| rows.sort_by_key(|(id, _)| *id),
+            &mut crate::mini_app::read_clock::ReadClock::start("test"),
         )
         .unwrap()
         .rows_after_to

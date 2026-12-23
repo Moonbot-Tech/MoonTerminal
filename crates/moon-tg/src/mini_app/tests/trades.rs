@@ -142,24 +142,28 @@ fn trades_tab_answers_from_what_it_holds() {
     assert_eq!(rows, 2);
     assert!(age < 15_000, "the next poll gets the fresh rows: {age}");
 
-    // A failed read behind the page is not hidden: the next request waits for its own answer.
+    // A failed read behind the page takes nothing away: the list stays, older, and the next request
+    // tries again. A page with no list of its own hears the failure.
     age_cache(&mut host, Duration::from_secs(90));
     conn.execute_batch("ALTER TABLE orders_rep RENAME COLUMN core_name TO core_label")
         .unwrap();
-    assert_eq!(listed(&ask(&mut host)).0, 2);
-    finish_read(&mut host);
+    for _ in 0..2 {
+        let (rows, age) = listed(&ask(&mut host));
+        assert_eq!(rows, 2);
+        assert!(age >= 90_000, "a failure does not make the list younger");
+        finish_read(&mut host);
+    }
+    let held = host.state.mini_trades_last.take();
     let waiting = ask(&mut host);
-    assert!(waiting.try_recv().is_err(), "no stale list after a failure");
+    assert!(waiting.try_recv().is_err(), "nothing to answer yet");
     finish_read(&mut host);
     assert!(matches!(
         waiting.try_recv().unwrap(),
         Err(MiniAppApiError::ReadFailed)
     ));
+    host.state.mini_trades_last = held;
     conn.execute_batch("ALTER TABLE orders_rep RENAME COLUMN core_label TO core_name")
         .unwrap();
-    let recovered = ask(&mut host);
-    finish_read(&mut host);
-    assert_eq!(listed(&recovered).0, 2);
 
     // Another grant never gets the old list, neither fresh nor stale.
     for age in [Duration::ZERO, Duration::from_secs(90)] {
