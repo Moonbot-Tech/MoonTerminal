@@ -149,7 +149,9 @@ window picks its own MANUAL preset, all AUTO windows share one. Changes are reme
 preset in use, and Reset restores what the preset itself defines (the built-in ones leave table
 columns and detect cards alone); Save as… keeps the window as a preset of the user's own,
 Import and Export carry one in a file. Presets are also how three small panels get on screen: Coins
-(the coins of the chart core's exchange), BTC/ETH (a mini chart) and a one-line Detects strip.
+(the coins of the chart core's exchange), BTC/ETH (a mini chart) and a one-line Detects strip. In
+MANUAL the "+" after the last bottom tab adds any ordinary panel the window does not show (Orders,
+Assets, Report, Figures, News, Core status, Log), and a right click on such a tab removes it.
 
 **Exchange books** (MANUAL only): order books of the coin on Main from other markets — one column
 per exchange and market type (spot, futures) where a core shown in this window trades that coin in

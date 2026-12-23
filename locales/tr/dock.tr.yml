@@ -68,10 +68,12 @@ dock.ctl.zoom_in: "Paneli şeridi dolduracak şekilde büyüt"
 dock.ctl.zoom_out: "Olağan yerleşimi geri getir"
 dock.ctl.close: "Kapat: paneli kendi şeridine geri koy"
 dock.ctl.overflow: "Diğer sekmeler"
+dock.ctl.add_tab: "Sekme ekle"
 
-# --- Tab right-click menu (unread counters) ---
+# --- Tab right-click menu (unread counters, removal) ---
 dock.tab_menu.counters: "Sayaçları göster"
 dock.tab_menu.no_colour_split: "Renge göre ayırma"
+dock.tab_menu.remove: "Sekmeyi kaldır"
 
 # --- Log ---
 log.source.local: "Yerel"

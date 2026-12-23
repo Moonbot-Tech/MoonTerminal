@@ -7,8 +7,8 @@ use moon_core::config::WorkspaceMode::{AutoTrading, Classic};
 use moon_ui::{DockArea, DockItem, MoonDockPanel, PanelView};
 
 use super::{
-    OpenAction, Shell, dock_placement_key_belongs_to, insert_beside_charts, on_demand_panel,
-    open_action, open_dock_panel, tree_outline,
+    DockOpenRequest, OpenAction, Shell, dock_placement_key_belongs_to, insert_beside_charts,
+    on_demand_panel, open_action, open_dock_panel, tree_outline,
 };
 
 /// A fitted split and its narrow tab projection must both repin at the preferred width.
@@ -202,9 +202,14 @@ fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppCont
             cx,
         );
         dock.update(cx, |area, cx| area.set_center(center, window, cx));
+        let books = DockOpenRequest {
+            group: "GROUP_A".into(),
+            name: "Books",
+            strip: None,
+        };
         open_dock_panel(
             &dock,
-            "Books",
+            &books,
             Classic,
             None,
             |_, _| panel("Books"),
@@ -215,7 +220,7 @@ fn open_and_repin_preserve_the_chart_and_other_splits(cx: &mut gpui::TestAppCont
         assert_eq!(tree_outline(&dock.read(cx).dump(cx).center), expected);
         open_dock_panel(
             &dock,
-            "Books",
+            &books,
             Classic,
             None,
             |_, _| panic!("repeat open rebuilt the panel"),

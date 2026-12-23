@@ -22,6 +22,8 @@ use crate::window::detached;
 
 use super::Shell;
 
+pub(super) mod tabs;
+
 /// Default width of Detects and height of the home tab strip, also used during migration.
 pub(super) const CLASSIC_PANEL_EXTENT: f32 = 220.0;
 
@@ -31,6 +33,15 @@ pub(crate) const CHART_SIBLING: &str = "ChartTabs";
 /// One registry lookup governs opening beside charts and permanent removal on close.
 pub(super) fn on_demand_panel(name: &str) -> Option<&'static registry::DockPanelKind> {
     registry::find(name).filter(|kind| kind.home_order.is_none())
+}
+
+/// One-shot request to put a panel into a MANUAL group's dock.
+pub(crate) struct DockOpenRequest {
+    pub(crate) group: String,
+    /// Stable registry name.
+    pub(crate) name: &'static str,
+    /// Tabs of the strip whose "+" asked. `None` opens an on-demand panel beside the charts.
+    pub(crate) strip: Option<Vec<SharedString>>,
 }
 
 /// How a group should handle a request without duplicating an existing instance.
@@ -83,17 +94,24 @@ fn insert_beside_charts(
             cx,
         ) {
             area.activate_panel_by_name(CHART_SIBLING, window, cx);
-        } else if !area.insert_panel_into_home_tabs(
-            panel.clone(),
-            home_ordered_names().len(),
-            home_ordered_names(),
-            window,
-            cx,
-        ) {
-            area.add_panel(panel, DockPlacement::Bottom, None, window, cx);
+        } else {
+            insert_at_home(area, panel, window, cx);
         }
         area.activate_panel_by_name(&name, window, cx);
     });
+}
+
+/// End the home strip with `panel`, or open a bottom dock when no home strip is left.
+fn insert_at_home(
+    area: &mut DockArea,
+    panel: Rc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let home = home_ordered_names();
+    if !area.insert_panel_into_home_tabs(panel.clone(), home.len(), home, window, cx) {
+        area.add_panel(panel, DockPlacement::Bottom, None, window, cx);
+    }
 }
 
 /// Return the final fallback home index for a bottom-row panel.
@@ -176,22 +194,24 @@ pub(super) fn take_parked_panel(
 }
 
 /// Reveal a docked or detached panel before considering building a new instance.
+/// `detached` is given only while the panel lives in its own window.
 pub(super) fn open_dock_panel(
     dock: &Entity<DockArea>,
-    name: &str,
+    request: &DockOpenRequest,
     mode: WorkspaceMode,
-    detached: Option<(&Entity<Backend>, &str)>,
+    detached: Option<&Entity<Backend>>,
     build: impl FnOnce(&mut Window, &mut App) -> Rc<dyn PanelView>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let name = request.name;
     let names = dock.read(cx).topology_by_name(cx).panel_names();
     let docked = names.iter().any(|panel| panel == name);
     match open_action(mode, docked, detached.is_some()) {
         OpenAction::Drop => {}
         OpenAction::Leave => {
-            if let Some((backend, group)) = detached {
-                detached::raise_existing(backend, group, name, cx);
+            if let Some(backend) = detached {
+                detached::raise_existing(backend, &request.group, name, cx);
             }
         }
         OpenAction::Activate => dock.update(cx, |area, cx| {
@@ -199,7 +219,10 @@ pub(super) fn open_dock_panel(
         }),
         OpenAction::Insert => {
             let panel = build(window, cx);
-            insert_beside_charts(dock, None, panel, window, cx);
+            match &request.strip {
+                Some(strip) => tabs::append_to_strip(dock, strip, panel, window, cx),
+                None => insert_beside_charts(dock, None, panel, window, cx),
+            }
         }
     }
 }

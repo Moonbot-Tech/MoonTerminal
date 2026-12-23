@@ -68,10 +68,12 @@ dock.ctl.zoom_in: "Ampliar el panel a todo el dock"
 dock.ctl.zoom_out: "Volver a la disposición normal"
 dock.ctl.close: "Cerrar: devolver el panel a su lugar"
 dock.ctl.overflow: "Más pestañas"
+dock.ctl.add_tab: "Añadir una pestaña"
 
-# --- Tab right-click menu (unread counters) ---
+# --- Tab right-click menu (unread counters, removal) ---
 dock.tab_menu.counters: "Mostrar contadores"
 dock.tab_menu.no_colour_split: "No separar por colores"
+dock.tab_menu.remove: "Quitar pestaña"
 
 # --- Log ---
 log.source.local: "Local"

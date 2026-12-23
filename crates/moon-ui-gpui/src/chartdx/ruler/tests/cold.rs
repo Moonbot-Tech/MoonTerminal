@@ -31,6 +31,15 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "panels::tab_menu::tests::removal_ends_the_tab_menu_and_runs_once",
+    "panels::tab_menu::tests::tab_menu_labels_fit_every_locale",
+    "shell::docks::tabs::tests::a_pick_for_a_closed_strip_goes_to_the_home_strip",
+    "shell::docks::tabs::tests::a_removed_tab_returns_as_the_same_view",
+    "shell::docks::tabs::tests::picked_tab_ends_the_strip_and_is_selected",
+    "shell::docks::tabs::tests::plus_is_reachable_at_the_minimum_width_in_every_locale",
+    "shell::docks::tabs::tests::plus_lists_what_each_ready_preset_leaves_out",
+    "shell::docks::tabs::tests::tab_edits_mark_the_preset_and_reset_returns_the_shipped_set",
+    "shell::docks::tabs::tests::the_users_tabs_survive_a_restart",
     "controls::toolbar::tests::scalping_row_draws_the_screener_at_the_minimum_window",
     "panels::assets::table::tests::roster_keeps_wallet_amount_whole",
     "panels::assets::table::tests::roster_wraps_before_wallets_disappear",

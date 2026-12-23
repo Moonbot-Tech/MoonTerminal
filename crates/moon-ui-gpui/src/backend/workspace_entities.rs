@@ -2,6 +2,7 @@
 
 use crate::Backend;
 use gpui::Context;
+use gpui::SharedString;
 use gpui::WindowId;
 use moon_core::config::WorkspaceMode;
 use moon_core::session::CoreId;
@@ -390,10 +391,37 @@ impl Backend {
         name: &'static str,
         cx: &mut Context<Self>,
     ) {
+        self.push_dock_open_request(group, name, None, cx);
+    }
+
+    /// Ask one Classic group to end the strip holding `strip` with the ordinary panel `name`.
+    pub(crate) fn request_add_dock_tab(
+        &mut self,
+        group: &str,
+        name: &'static str,
+        strip: Vec<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.push_dock_open_request(group, name, Some(strip), cx);
+    }
+
+    /// Queue a dock request for the group's Shell. AUTO owns its own set of tabs.
+    fn push_dock_open_request(
+        &mut self,
+        group: &str,
+        name: &'static str,
+        strip: Option<Vec<SharedString>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.workspace_mode(group) != WorkspaceMode::Classic {
             return;
         }
-        self.dock_open_requests.push((group.to_owned(), name));
+        self.dock_open_requests
+            .push(crate::shell::docks::DockOpenRequest {
+                group: group.to_owned(),
+                name,
+                strip,
+            });
         self.publish_workspace_revision(cx);
     }
 

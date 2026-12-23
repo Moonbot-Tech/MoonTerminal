@@ -68,10 +68,12 @@ dock.ctl.zoom_in: "将面板放大到整个停靠区"
 dock.ctl.zoom_out: "恢复正常布局"
 dock.ctl.close: "关闭：将面板放回原位"
 dock.ctl.overflow: "更多标签页"
+dock.ctl.add_tab: "添加标签页"
 
-# --- Tab right-click menu (unread counters) ---
+# --- Tab right-click menu (unread counters, removal) ---
 dock.tab_menu.counters: "显示计数"
 dock.tab_menu.no_colour_split: "不按颜色区分"
+dock.tab_menu.remove: "移除标签页"
 
 # --- Log ---
 log.source.local: "本地"

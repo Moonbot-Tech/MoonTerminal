@@ -122,29 +122,30 @@ impl Shell {
         if self.backend.read(cx).dock_open_requests.is_empty() {
             return;
         }
-        let mut requests = Vec::new();
-        self.backend.update(cx, |backend, _| {
-            backend.dock_open_requests.retain(|(group, name)| {
-                if *group == self.group {
-                    requests.push(*name);
-                    false
-                } else {
-                    true
-                }
-            });
+        let requests: Vec<_> = self.backend.update(cx, |backend, _| {
+            backend
+                .dock_open_requests
+                .extract_if(.., |request| request.group == self.group)
+                .collect()
         });
-        for name in requests {
-            let Some(kind) = docks::on_demand_panel(name) else {
+        for request in requests {
+            let name = request.name;
+            // Beside the charts only an on-demand panel opens; "+" adds ordinary tabs.
+            let kind = match request.strip {
+                Some(_) => crate::panels::registry::find(name),
+                None => docks::on_demand_panel(name),
+            };
+            let Some(kind) = kind else {
                 continue;
             };
             docks::open_dock_panel(
                 &self.dock,
-                name,
+                &request,
                 self.applied_workspace_mode,
                 self.backend
                     .read(cx)
                     .is_detached(&self.group, name)
-                    .then_some((&self.backend, self.group.as_str())),
+                    .then_some(&self.backend),
                 |window, cx| {
                     // Only insertion consumes the dormant payload. Activation, Auto and
                     // detached windows leave both the live view and its saved state alone.
