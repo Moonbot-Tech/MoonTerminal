@@ -530,6 +530,44 @@ fn chart_summary() -> std::sync::Arc<Summary> {
     })
 }
 
+/// An empty scope or one wider than the row must not leave a lone ellipsis after the unit.
+#[gpui::test]
+fn profit_scope_is_whole_or_absent(cx: &mut gpui::TestAppContext) {
+    use super::super::profit_chart::{ChartActs, ProfitChartModel, profit_chart_el};
+    let data = chart_summary();
+    probe_widths(
+        cx,
+        &[600.0, 1400.0],
+        usdt,
+        |width| {
+            let data = data.clone();
+            Rc::new(move |p, cx| {
+                let derived = super::super::derived::derive_for_test(data.clone(), p);
+                let marker = if width < 900.0 {
+                    "X".repeat(150)
+                } else {
+                    String::new()
+                };
+                let m = ProfitChartModel::new(
+                    &derived,
+                    &Default::default(),
+                    &jiff::tz::TimeZone::UTC,
+                    Some((marker, "tip".into())),
+                    p,
+                );
+                let acts = ChartActs {
+                    on_lines: Rc::new(|_, _, _| {}),
+                    on_area: Rc::new(|_, _, _| {}),
+                    on_bucket: Rc::new(|_, _, _| {}),
+                    on_popup: Rc::new(|_, _, _, _| {}),
+                };
+                profit_chart_el(&m, width, None, &acts, p, cx)
+            })
+        },
+        |visual, at, _| assert!(visual.debug_bounds("sum-chart-marker").is_none(), "{at}"),
+    );
+}
+
 /// The profit card keeps its title clear of the line control and its scope marker, legend and
 /// plot inside the card; the axis ticks stay inside the plot and apart; the peak, trough and
 /// bar extreme labels stay inside the plot, apart from each other and from every tick; and a

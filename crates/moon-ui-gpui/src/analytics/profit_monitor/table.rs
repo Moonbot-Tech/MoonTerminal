@@ -230,6 +230,14 @@ fn heading_width(title: &str, scale: f32, cx: &App) -> f32 {
     design::mono_body_text_width(cx, &text, FontWeight::NORMAL.0) / scale
 }
 
+/// Reserve the translated heading, including the sort arrow, on every line of the table.
+pub(super) fn win_rate_width(cx: &App) -> f32 {
+    let title = t!("profit_monitor.column.win_rate");
+    heading_width(&title, design::ui_value(cx, 1.0), cx)
+        .ceil()
+        .max(WIN_RATE_COLUMN_WIDTH)
+}
+
 /// Return the room the profit column may take before the name column drops below its minimum.
 ///
 /// Args:
@@ -237,17 +245,24 @@ fn heading_width(title: &str, scale: f32, cx: &App) -> f32 {
 ///     slots: Run-control slots reserved on the left of every line.
 ///     width: Current window width in rendered pixels.
 ///     scale: Active UI geometry scale the fixed widths are stated against.
+///     cx: Theme and localized heading metrics.
 ///
 /// Returns:
 ///     Design-reference width, never below the floor the window promises the column.
-fn available_width(layout: MonitorLayout, slots: RunSlots, width: f32, scale: f32) -> f32 {
+fn available_width(
+    layout: MonitorLayout,
+    slots: RunSlots,
+    width: f32,
+    scale: f32,
+    cx: &App,
+) -> f32 {
     let mut used = 2.0 * TABLE_HORIZONTAL_PADDING + TABLE_COLUMN_GAP + name_min_width(slots);
     if slots.any() {
         used += slots.width() + TABLE_COLUMN_GAP;
     }
     for (shown, column) in [
         (layout.trades, TRADES_COLUMN_WIDTH),
-        (layout.win_rate, WIN_RATE_COLUMN_WIDTH),
+        (layout.win_rate, win_rate_width(cx)),
         (layout.average_order, AVERAGE_ORDER_COLUMN_WIDTH),
     ] {
         if shown {
@@ -354,7 +369,7 @@ pub(super) fn profit_column(request: ColumnRequest<'_>, cx: &App) -> (ProfitColu
             .map(|ticker| ticker.chars().count())
             .max()
             .unwrap_or(0),
-        available: available_width(layout, slots, width, scale),
+        available: available_width(layout, slots, width, scale, cx),
     };
     let column = plan_profit_column(
         rows,
@@ -420,7 +435,7 @@ pub(super) fn table(
 ) -> AnyElement {
     let show_trades = layout.trades;
     let split = split_totals.is_some();
-    let show_win = layout.win_rate;
+    let win_width = layout.win_rate.then(|| win_rate_width(cx));
     let show_average = layout.average_order;
     let sectioned = entries
         .iter()
@@ -632,7 +647,7 @@ pub(super) fn table(
                 row.average_order()
                     .map(|value| format_amount(value, row_unit)),
                 show_trades,
-                show_win,
+                win_width,
                 show_average,
                 RowChrome {
                     id,
@@ -708,7 +723,7 @@ pub(super) fn table(
             .average_order()
             .map(|value| format_amount(value, unit)),
         show_trades,
-        show_win,
+        win_width,
         show_average,
         RowChrome {
             // Its own prefix rather than a core id, which a real core could otherwise collide with.
@@ -914,7 +929,7 @@ fn table_header(
                 "profit-monitor-heading-win-rate",
                 t!("profit_monitor.column.win_rate").to_string(),
                 MonitorSortColumn::WinRate,
-                Some(WIN_RATE_COLUMN_WIDTH),
+                Some(win_rate_width(cx)),
                 true,
             ))
         })
