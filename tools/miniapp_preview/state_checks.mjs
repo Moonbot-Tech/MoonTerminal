@@ -358,16 +358,16 @@ export function stateScreens(tools) {
             .catch(() => { throw new Error("a fast device clock hid every live detect"); });
         const left = await p.locator(".chart-detect-left").allTextContents();
         check(left.every((text) => { const s = Number(/\d+/.exec(text)[0]); return s > 0 && s <= 120; }), "wrong time left: " + left);
-        // The column is rebuilt by every poll, but not under a press.
-        await p.evaluate(() => { document.querySelector(".chart-detect").pressMark = true; });
+        // The column is rebuilt by every poll, but not under a press. The first card is the open market.
+        await p.evaluate(() => { document.querySelector(".chart-detect:nth-of-type(2)").pressMark = true; });
         const shown = () => p.getAttribute(".market-tab.on", "data-market-tab");
         const before = await shown();
-        await p.hover(".chart-detect");
+        await p.hover(".chart-detect:nth-of-type(2)");
         await p.mouse.down();
         await p.waitForResponse("**/api/detects");
         await p.waitForResponse("**/api/detects");
         await settle(p);
-        check(await p.evaluate(() => !!document.querySelector(".chart-detect").pressMark), "the detects were rebuilt under the press");
+        check(await p.evaluate(() => !!document.querySelector(".chart-detect:nth-of-type(2)").pressMark), "the detects were rebuilt under the press");
         await p.mouse.up();
         await settle(p);
         check(await shown() !== before, "the detect's click was lost");
