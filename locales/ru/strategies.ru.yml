@@ -208,7 +208,7 @@ strat.tree_counts_tip: "Ядро ещё не сообщило, какие стр
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Работающие стратегии ядра с учётом фильтров по типу и стороне."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "Все стратегии этого ядра остановлены."
 strat.tree_engine_stopped_tag: "стоп"
@@ -982,7 +982,7 @@ strat.quick_stopped: "остановленные"
 strat.quick_with_orders: "с открытыми ордерами"
 strat.quick_disabled: "выключенные стратегии"
 strat.quick_chip_remove_tip: "Снять фильтр"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Копировать раздел"
 strat.section_menu_add: "Добавить раздел к скопированному"
 strat.section_menu_paste: "Вставить раздел"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Выберите стратегии, в кот
 strat.section_note_no_schema: "У выбранных стратегий ядро не прислало список полей — вставлять некуда"
 strat.reason_clip_is_section: "в буфере раздел, не стратегия"
 strat.reason_clip_unrecognized: "в буфере не стратегия"
-strat.note_clip_unrecognized: "В буфере не стратегия: вставить можно стратегию, папку или раздел, скопированные здесь или в MoonBot"
+strat.note_clip_unrecognized: "В буфере не стратегия: вставить можно стратегию, папку или раздел, скопированные здесь или в Moonbot Classic"
 strat.reason_clip_not_for_core: "стратегия не подходит этому ядру"
 strat.tab_triggers: "Триггеры"
 strat.tab_triggers_tip: "Карта триггер-ключей: кто какой номер ставит, кто по нему запускается или уходит в ЧС, какие номера свободны. Отбор — деревом слева."

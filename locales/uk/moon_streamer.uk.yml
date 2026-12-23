@@ -2,7 +2,7 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 moon_streamer.switch_only: "Ядро 7.73 N1 повідомляє лише перемикач прийому. Адреса сервера, роздача і стан зв'язку доступні з версії N2; прийом візьме адресу, вже збережену в ядрі."
-moon_streamer.locked: "Ядро не дозволяє змінювати налаштування Moon Streamer. Модуль вмикається в самому Moonbot."
+moon_streamer.locked: "Ядро не дозволяє змінювати налаштування Moon Streamer. Модуль вмикається в самому Moonbot Classic."
 moon_streamer.receive: "Приймати угоди зі стримера"
 moon_streamer.receive_hint: "Поки прийом увімкнено, ядро не бере угоди з біржі. Якщо стример замовкне, саме на біржу воно не повернеться."
 moon_streamer.source_common: "Спільний стример Moonbot"

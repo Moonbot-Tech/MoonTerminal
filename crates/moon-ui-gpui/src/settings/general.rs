@@ -490,7 +490,7 @@ impl SettingsView {
             .into_any_element(),
             // How shortened figures spell their unit everywhere (#1390). As wide as the valuation
             // select: its captions carry their own example (`12.3 k · 1.23 m`).
-            notation: select_control(&self.notation, "general-notation:field", 260.0, cx),
+            notation: select_control(&self.notation, "general-notation:field", 330.0, cx),
             // Which rate converts quote money to USDT, for Report and Analytics.
             valuation: select_control(&self.valuation, "general-valuation:field", 260.0, cx),
             // Whether a pan on one chart pauses every chart or only itself (#688).

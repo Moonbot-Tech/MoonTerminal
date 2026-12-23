@@ -36,7 +36,7 @@ core_move.step.composed_db: "%{exchange} 的设置归档已就绪，含报告数
 core_move.step.report_db: "报告数据库已重建：%{rows} 行，其中未平仓 %{open} 行。"
 core_move.step.report_db_skipped: "终端中没有此内核的交易：没有可用来重建报告数据库的数据。"
 core_move.step.strategies_read: "已读取策略：%{n} 个，文件夹：%{folders} 个。"
-core_move.step.checked: "服务器可以运行 Moonbot，端口空闲。"
+core_move.step.checked: "服务器可以运行 Moonbot 内核，端口空闲。"
 core_move.step.uploaded: "设置已上传。"
 core_move.step.installed: "新内核已安装，尚未启动。"
 core_move.step.stop_requested: "正在请求旧内核停止…"

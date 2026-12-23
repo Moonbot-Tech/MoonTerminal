@@ -94,12 +94,12 @@ assets.market_sell_q: "确定以市价卖出 %{coin}？"
 assets.market_sell_scope_changed: "卖出已取消：内核已不在当前资产范围内。"
 assets.order: "Order"
 # Tooltip of the Order button on a position row: the core cancels its own sells on the market and
-# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot's
+# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot Classic's
 # `Order` gesture for a limit that was left behind by the market.
-assets.order_hint: "重挂卖单：撤销自己的 %{coin} 订单，并为整个仓位挂出限价平仓单（同 Moonbot 的 Order）"
-# Tooltip of the same button on a spot holding: Moonbot's Pending Order window in SELL mode.
-assets.order_hint_spot: "挂出 %{coin} 限价卖单：带价格和数量的订单窗口（同 Moonbot 现货的 Order）"
-# --- The spot Order dialog (Moonbot's Pending Order window, SELL type) ---
+assets.order_hint: "重挂卖单：撤销自己的 %{coin} 订单，并为整个仓位挂出限价平仓单（同 Moonbot Classic 的 Order）"
+# Tooltip of the same button on a spot holding: Moonbot Classic's Pending Order window in SELL mode.
+assets.order_hint_spot: "挂出 %{coin} 限价卖单：带价格和数量的订单窗口（同 Moonbot Classic 现货的 Order）"
+# --- The spot Order dialog (Moonbot Classic's Pending Order window, SELL type) ---
 assets.order_dialog.title: "卖出 %{coin}"
 assets.order_dialog.side: "订单"
 assets.order_dialog.size: "数量，%{coin}"

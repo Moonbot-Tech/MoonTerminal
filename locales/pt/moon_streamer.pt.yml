@@ -2,7 +2,7 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 moon_streamer.switch_only: "Um núcleo 7.73 N1 informa apenas o interruptor de recepção. O endereço do servidor, a distribuição e o estado da ligação chegam com o N2; a recepção usa o endereço já guardado no núcleo."
-moon_streamer.locked: "O núcleo não permite alterar as configurações do Moon Streamer. O módulo é ativado no próprio Moonbot."
+moon_streamer.locked: "O núcleo não permite alterar as configurações do Moon Streamer. O módulo é ativado no próprio Moonbot Classic."
 moon_streamer.receive: "Receber negócios do streamer"
 moon_streamer.receive_hint: "Com a recepção ligada, o núcleo não recebe negócios da exchange. Se o streamer parar, o núcleo não volta à exchange sozinho."
 moon_streamer.source_common: "Streamer comum da Moonbot"

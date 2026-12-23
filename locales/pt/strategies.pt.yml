@@ -208,7 +208,7 @@ strat.tree_counts_tip: "O núcleo ainda não informou quais estratégias estão 
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Estratégias em execução neste núcleo, com os filtros de tipo e direção."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "Todas as estratégias deste núcleo estão paradas."
 strat.tree_engine_stopped_tag: "parado"
@@ -982,7 +982,7 @@ strat.quick_stopped: "parados"
 strat.quick_with_orders: "com ordens abertas"
 strat.quick_disabled: "estratégias desligadas"
 strat.quick_chip_remove_tip: "Remover o filtro"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Copiar seção"
 strat.section_menu_add: "Adicionar seção às copiadas"
 strat.section_menu_paste: "Colar seção"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Selecione as estratégias onde colar a seção
 strat.section_note_no_schema: "O núcleo não enviou a lista de campos das estratégias selecionadas — não há onde colar"
 strat.reason_clip_is_section: "a área de transferência tem uma seção, não uma estratégia"
 strat.reason_clip_unrecognized: "a área de transferência não tem uma estratégia"
-strat.note_clip_unrecognized: "A área de transferência não tem uma estratégia: dá para colar uma estratégia, uma pasta ou uma seção copiadas aqui ou no MoonBot"
+strat.note_clip_unrecognized: "A área de transferência não tem uma estratégia: dá para colar uma estratégia, uma pasta ou uma seção copiadas aqui ou no Moonbot Classic"
 strat.reason_clip_not_for_core: "a estratégia não serve para este núcleo"
 strat.tab_triggers: "Gatilhos"
 strat.tab_triggers_tip: "Mapa de chaves de gatilho: quem define cada número, quem inicia com ele ou vai para a lista negra por ele, quais números estão livres. Escolha o que mostrar na árvore à esquerda."

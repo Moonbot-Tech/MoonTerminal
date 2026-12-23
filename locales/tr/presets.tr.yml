@@ -3,7 +3,7 @@ _version: 1
 presets.skipped: "Atlandı: %{names} — bu sürümde kullanılamıyor"
 
 presets.name.style_moonbot: "Klasik"
-presets.description.style_moonbot: "MoonBot gibi solda coinler ve BTC, grafikte kendi emir defteri, üstte tespit akışı."
+presets.description.style_moonbot: "Moonbot Classic gibi solda coinler ve BTC, grafikte kendi emir defteri, üstte tespit akışı."
 presets.name.arbitrage: "Arbitraj"
 presets.description.arbitrage: "Klasik düzende diğer borsaların emir defterleri grafikle hizalanır, en iyi fiyatı görürsünüz."
 presets.name.scalping: "Scalping"

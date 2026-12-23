@@ -147,13 +147,13 @@ A manual order has two settings sources with deliberately different ownership:
   mode itself does not need to be switched on the core, and two terminals on one core can work with different strategies.
   A PAIR is stored: the pinned `id` is the working identifier; the name is an anchor in case the strategy
   is recreated (it keeps the name and loses the number). The name must not be re-resolved before every order:
-  Moonbot swaps manual hook-strategies on the fly. The core's live selector (`use_manual_strategy`) takes
+  The core swaps manual hook-strategies on the fly. The core's live selector (`use_manual_strategy`) takes
   part in neither display nor the order — it moves on its own; a core that has no local
   state yet is seeded once from its snapshot (`tick_manual_strat_seed`).
-  Constraint: `id` is unique within one Moonbot, so changing the core's key clears
+  Constraint: `id` is unique within one core, so changing the core's key clears
   the pin and leaves only the name;
 - a manual order's stop is by default NOT touched by the terminal (`ManualStratState::mb_logic`, the
-  "Moonbot's own logic" checkbox in the MS popup). This is Moonbot's own behaviour: the stop is taken from the strategy, and if that
+  "Moonbot Classic's own logic" checkbox in the MS popup). This is how Moonbot Classic behaves: the stop is taken from the strategy, and if that
   points to `UseHookStrategy` — from the hook-strategy, from which the core takes both the stop and the sell price. While
   the checkbox is on, the toolbar SL shows that source's values and is locked, and after the order
   nothing extra is sent; if the source cannot be read (schema never arrived, the named hook is not in
@@ -165,7 +165,7 @@ chart the terminal resolves the group from the target core, takes the group valu
 the USD size into the base currency through the current base/USD rate, and if there is no valid rate
 refuses to place the order. Switching the active core does not change the toolbar.
 
-Moonbot applies TP/SL to a new order from the full `ClientSettings`, so the terminal
+The core applies TP/SL to a new order from the full `ClientSettings`, so the terminal
 syncs the group's exit set to every core in the group. All full
 `ClientSettings` changes — including the blacklist — go through one per-core sequencer. A manual order is a barrier: first the core must echo the required
 group generation, then the order command goes out; the next generation cannot overtake it.
@@ -869,7 +869,7 @@ exists anywhere.
   its own wake channel (`TracesRevision`). The resolver first reads the archive off-thread,
   asks the core for misses, and takes replies from `CoreData::report_traces` on the feed drain —
   one observer per process. Nobody else talks to the file or the core directly.
-- **The live chart** — the "Trades: Marks / Moonbot lines" style (`ChartGraphicsCfg::trade_history_style`,
+- **The live chart** — the "Trades: Marks / MBC lines" style (`ChartGraphicsCfg::trade_history_style`,
   per-tab, default per view via ⧉). In lines mode a trade's exit is always a line: from the archive with
   the transfer path when the core supplied it, otherwise a straight line from the report row itself (sell price,
   `SellSetDate` → `CloseDate`, `ReportExit::of_record`); the entry is a line only with its own
@@ -897,7 +897,7 @@ incomplete so the chart uses the report average.
 Storage groups these orders with traces for counting and deletion. The two archives have
 independent daily `VACUUM INTO` backups with the same seven UTC-noon slots.
 
-### The core's saved trade chart (MoonBot 7.73 N12)
+### The core's saved trade chart (Moonbot core 7.73 N12)
 
 From 7.73 N12 a core serves each closed deal's saved chart by the report row's signed `ReportUID`
 (moonproto `reports().request_chart`, `docs/reports.md` "Saved Trade Chart"). The trade window
@@ -1096,7 +1096,7 @@ know the second field still reads the core and its confirmed key.
   an outcome already proven is still saved meanwhile.
 - **A change does not start under a move or an update of the core** (`key_change_engaged`): a move
   carries the key it started with, and an update reads the dropped link as the core leaving.
-- MoonBot keeps a connection key per exchange, so a change concerns the exchange selected at the time.
+- The core keeps a connection key per exchange, so a change concerns the exchange selected at the time.
 
 ## Cores on this computer
 
@@ -1151,7 +1151,7 @@ names. There is no core for macOS.
   (`local_core::unfit`), before anything is downloaded. A core that does not stop is never ended by
   force by the terminal; the unit's own `TimeoutStopSec=120` ends it, as on a server.
 - **Which row is such a core** is read, not stored: the row is reached at this computer's own
-  address and at the port of a core installed here. A Moonbot with windows of the user's own is never
+  address and at the port of a core installed here. A Moonbot Classic of the user's own is never
   among them, so it is never started, stopped or deleted; on Windows every `MoonBotCore-<port>`
   service is, whoever ran Moonbot's installer for it.
 - **The row and the key.** On Linux the install hands back the core's key and the row is saved
@@ -1722,7 +1722,7 @@ login / QR / code / reset / logout do not repeat themselves.
 
 ## Strategy version history between a station and its terminals
 
-MoonBot 7.73 N11 and newer record saved strategy edits on the core. The Station MCP tool
+Moonbot cores from 7.73 N11 on record saved strategy edits themselves. The Station MCP tool
 `strategy_edit_history` reads those changes over MoonProto for a UTC interval, including edits
 made while the station was offline. It reports the start of coverage and the saved edits around trade entry.
 A core can reuse a deleted strategy ID, so an adjacent edit alone cannot confirm the trade settings. Manual changes to a position have their own lifecycle. Separately, a station with the account profile writes `strategies.sqlite` too, from the same feed path a
@@ -1853,7 +1853,7 @@ latest coordinator intent. Catalogue, detect, depth and market history reads pro
 Trading and strategy writes enter the existing per-core feed queue. A preview is validated
 again there. Applying a retained preview twice cannot dispatch twice; an expired/evicted ID is
 rejected. A `trading` Start/Stop keeps the request UID the SDK returned and stays pending until
-the core's `StartStopAck` with that UID arrives on the same connection (MoonBot 7.74 F6+), which
+the core's `StartStopAck` with that UID arrives on the same connection (Moonbot core 7.74 F6+), which
 confirms execution but not the running set (`automation/start_stop.rs`). As the SDK asks, only
 the latest automation request per connection is awaited: a newer one ends the earlier wait
 unconfirmed and a connection change ends it unknown. A core that sends no receipt leaves the

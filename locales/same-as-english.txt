@@ -10,9 +10,7 @@ dock.coins.count_one: tr vi
 alerts.col.core: vi
 alerts.fig.fib_retracement: es tr pt vi
 alerts.fig.mb_fib: es tr pt vi
-alerts.kind.moonbot: es tr pt vi zh
 alerts.kind.terminal: es tr pt vi
-alerts.short.moonbot: es tr pt vi zh
 alerts.short.terminal: es
 analytics.auto.col: es pt
 analytics.cal.dur_ms: es tr pt vi zh
@@ -400,7 +398,7 @@ iface.theme.obsidian: es tr pt vi
 
 # English in every language: names, tickers and terms kept on purpose (locales/README.md,
 # "Deliberately NOT translated"). A line here that should be translated is a gap too.
-# Moonbot's English output is quoted verbatim outside Russian and Spanish, its other two languages.
+# Moonbot Classic's English output is quoted verbatim outside Russian and Spanish, its other two languages.
 connect_wizard.by_key.step3_ok: uk tr pt vi zh
 connect_wizard.by_key.step4_ok: uk tr pt vi zh
 # The BTC mini panel's tab is the coin's ticker.
@@ -416,11 +414,14 @@ auto_figures.tag.vah: ru es uk tr pt vi zh
 # Auto figures: ATH and ATL, the all-time high and low, are the market's own abbreviations.
 auto_figures_chart.extreme.all_time.high: ru es uk tr pt vi zh
 auto_figures_chart.extreme.all_time.low: ru es uk tr pt vi zh
-# Funding is Bybit's account name, written in Latin as Moonbot's own transfer window writes it.
+# Funding is Bybit's account name, written in Latin as Moonbot Classic's own transfer window writes it.
 assets.wallet.kind.bybit_funding: ru es uk tr pt vi zh
 # Panic Sell is a Moonbot term, kept in every language (locales/README.md).
 station_mcp.action.panic_sell: ru es uk tr pt vi zh
-# Compact is the name of MoonBot's extreme RAM savings mode, the word its own menus use; the
+# MBC is the short form of Moonbot Classic, the same Latin letters in every language.
+alerts.kind.moonbot: ru es uk tr pt vi zh
+alerts.short.moonbot: ru es uk tr pt vi zh
+# Compact is the name of Moonbot Classic's extreme RAM savings mode, the word its own menus use; the
 # badge's tooltip carries the translated explanation.
 common.compact_badge: ru es uk tr pt vi zh
 # crypto, Crypto and Predict are MoonBot's names for Hyperliquid books (HL: crypto), not words.
@@ -551,9 +552,7 @@ core_expert.tlg_proxy: ru es uk tr pt vi zh
 core_settings.lev_config: ru es uk tr pt vi zh
 core_settings.ok: ru es uk tr pt vi zh
 core_status.chart_cpu: ru es uk tr pt vi zh
-core_status.col.version: ru es uk tr pt vi zh
 core_status.same.tz_off: ru es uk tr pt vi zh
-core_status.same.version: ru es uk tr pt vi zh
 core_status.servers.cpu: ru es uk tr pt vi zh
 core_status.startup.f.mtu: ru es uk tr pt vi zh
 core_status.startup.f.rtt: ru es uk tr pt vi zh
@@ -690,7 +689,7 @@ moon_streamer.title: ru es uk tr pt vi zh
 # traders use, as strat.label.TakeProfit and strat.label.StopLoss already keep them.
 telegram.mini_trade_stop: es pt
 telegram.mini_trade_take: es pt
-# Take is the name of Moonbot's chart button for moving a position's exit, kept Latin in every
+# Take is the name of Moonbot Classic's chart button for moving a position's exit, kept Latin in every
 # language like Cancel Buy and Panic Sell beside it (locales/README.md).
 telegram.mini_trade_take_btn: ru es uk tr pt vi zh
 # Linux is the operating system's name: the station bot's section heading keeps it in every language.

@@ -80,7 +80,7 @@ core_status.health.chip_alarms: "24h 内的警报"
 core_status.same.title: "全部相同："
 core_status.same.tz_off: "UTC"
 core_status.same.cpus: "逻辑 CPU 数"
-core_status.same.version: "Moonbot"
+core_status.same.version: "Moonbot 内核"
 # Warnings-list columns.
 core_status.col.time: "时间"
 core_status.col.dur: "持续时间"
@@ -111,11 +111,11 @@ core_status.col.ping_exch: "交易所延迟"
 # Exchange API-key lifetime column (flat table). The unit is in the heading, so the cells hold a
 # bare number.
 # Moonbot build the core reported. The product noun IS the heading, so the cells hold
-# a bare number; it is a proper name and is not translated. BOTH views read this one key --
+# a bare number. Moonbot is a proper name and is not translated. BOTH views read this one key --
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
-core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+core_status.col.version: "Moonbot 内核"
+# Hover on a version cell whose core offers a newer release of its own: the package its own
 # updater prepared is newer than the build it runs. Never another core's number. Both numbers
 # arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "此内核已下载正式版 %{prepared}，当前为 %{have}"
@@ -288,7 +288,7 @@ core_status.fault.short.stalled: "卡在某一步"
 core_status.fault.short.aborted: "已停止"
 core_status.fault.short.unknown: "无法确定"
 core_status.fault.short.key_empty: "未粘贴密钥"
-core_status.fault.short.key_unparsable: "不是 Moonbot 密钥"
+core_status.fault.short.key_unparsable: "不是内核密钥"
 core_status.fault.short.endpoint_invalid: "地址无效"
 core_status.fault.short.endpoint_unresolved: "找不到主机名"
 core_status.fault.reason.local_port: "终端无法占用自己的 UDP 端口（尝试次数：%{n}）"
@@ -305,7 +305,7 @@ core_status.fault.reason.stalled: "初始化停在步骤 %{step}（%{done}/%{tot
 core_status.fault.reason.aborted: "终端自行停止了本次尝试"
 core_status.fault.reason.unknown: "无法确定原因"
 core_status.fault.reason.key_empty: "“密钥”字段为空——没有可用于连接的密钥"
-core_status.fault.reason.key_unparsable: "“密钥”字段中的内容不是 Moonbot 密钥——终端无法读取"
+core_status.fault.reason.key_unparsable: "“密钥”字段中的内容不是内核密钥——终端无法读取"
 core_status.fault.reason.endpoint_invalid: "“地址”字段中的内容不是地址——终端不知道该连接到哪里"
 core_status.fault.reason.endpoint_unresolved: "“地址”字段中的主机名无法解析为地址"
 core_status.fault.next.local_port: "占用该端口的程序就在这台机器上：VPN 或本地防火墙"
@@ -313,12 +313,12 @@ core_status.fault.next.no_response: "在主机商面板和机器自身的防火�
 core_status.fault.next.unparsed: "数据包已到达终端：这不是端口关闭的问题。请将日志和这些计数发给技术支持"
 core_status.fault.next.try_mode: "此终端上的其他内核已通过 %{mode} 模式连接成功——请尝试将此内核切换到 %{mode}"
 core_status.fault.next.access: "粘贴正是由这个机器人导出的密钥，并检查内核上是否已开启 Kernel (VPS) 模式。只要交易所账户未挂在 MoonBonus 推荐关系下，该模式就保持未激活"
-core_status.fault.next.unidentified: "内核有应答，但未通过兼容性检查。请依次检查：Kernel (VPS) 模式是否开启，内核是否过载，并更新其所在机器上的 Moonbot"
+core_status.fault.next.unidentified: "内核有应答，但未通过兼容性检查。请依次检查：Kernel (VPS) 模式是否开启，内核是否过载，并更新其所在机器上的 Moonbot 内核"
 core_status.fault.next.syncing: "请等待。如果数字停止变化，将鼠标悬停在启动列上：那里会显示通道的丢包情况"
 core_status.fault.next.stalled: "尝试会自动重复。如果同一步骤反复出现，将鼠标悬停在启动列上并发送日志"
 core_status.fault.next.aborted: "无需任何操作"
 core_status.fault.next.unknown: "请将此行和日志发给技术支持"
-core_status.fault.next.key: "密钥在 Moonbot 中创建，而不是在网站上。在 Moonbot 中：左下角的绿色圆点（Info 窗口）→ Moon Kernel 行 → Settings → Moon Proto 窗口的 Settings 标签页 → Key: → Copy Key（还没有密钥则点 New Key，再点 Apply）。用“粘贴”按钮将其完整粘贴到“密钥”字段，然后点击“保存”——内核会自动连接"
+core_status.fault.next.key: "密钥在 Moonbot Classic 中创建，而不是在网站上：左下角的绿色圆点（Info 窗口）→ Moon Kernel 行 → Settings → Moon Proto 窗口的 Settings 标签页 → Key: → Copy Key（还没有密钥则点 New Key，再点 Apply）。用“粘贴”按钮将其完整粘贴到“密钥”字段，然后点击“保存”——内核会自动连接"
 core_status.fault.next.endpoint_invalid: "在“设置 → 连接 → 内核”中修正“地址”字段（地址、地址:端口 或 :端口），或将其清空以使用密钥中的地址，然后点击“保存”"
 core_status.fault.next.endpoint_unresolved: "检查名称是否有拼写错误，并确认这台电脑的网络和 DNS 工作正常——终端会自动重试。也可以直接输入 IP 来代替名称"
 core_status.fault.core.legacy_named: "内核报告的是 Moonbot %{server}，但未报告协议版本：它比本终端旧"
@@ -353,13 +353,13 @@ core_status.problem_cat.network: "网络"
 core_status.problem_cat.other: "其他"
 
 # --- Problems mode: the three diagnostic actions ---
-# The reset and the re-read mirror Moonbot's own Problems window; the test is ours.
+# The reset and the re-read mirror Moonbot Classic's own Problems window; the test is ours.
 #
 # A test publishes a `test` fact through the core's own detector worker (~2 s) and PROVES the
 # channel end to end. It leaves a row behind that only the reset removes, which is why that pair
 # ships together.
 core_status.problems_test: "测试通道"
-# Deliberately NOT Moonbot's "reset all", though it is the same command on the wire. Moonbot's
+# Deliberately NOT Moonbot Classic's "reset all", though it is the same command on the wire. Its
 # window belongs to one core, so "all" there means all of that core's findings; this panel spans a
 # fleet, where the same word reads as "all cores" and would be a lie the moment the operator has
 # picked one. The button acts on the panel's scope, and the tooltip and the confirm both say how

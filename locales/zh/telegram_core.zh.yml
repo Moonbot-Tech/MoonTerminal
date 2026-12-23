@@ -127,7 +127,7 @@ telegram_core.logout: "退出登录"
 
 telegram_core.logout_title: "在内核上退出 Telegram"
 
-telegram_core.logout_q: "这会退出账号，并重置该内核所在机器上共用的 Telegram 数据。那台机器上的所有 Moonbot 进程都会受影响，不只是这个内核。"
+telegram_core.logout_q: "这会退出账号，并重置该内核所在机器上共用的 Telegram 数据。那台机器上的所有 Moonbot 内核都会受影响，不只是这一个。"
 
 telegram_core.premium: "需要完成 Telegram 的外部步骤。取消登录即可返回手机号输入。"
 

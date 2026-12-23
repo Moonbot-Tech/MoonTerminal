@@ -208,7 +208,7 @@ strat.tree_counts_tip: "核心尚未报告正在运行的策略。"
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "按类型和方向筛选后，此核心上正在运行的策略。"
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "此核心的所有策略均已停止。"
 strat.tree_engine_stopped_tag: "已停止"
@@ -982,7 +982,7 @@ strat.quick_stopped: "已停止"
 strat.quick_with_orders: "有挂单"
 strat.quick_disabled: "已停用的策略"
 strat.quick_chip_remove_tip: "取消筛选"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "复制分区"
 strat.section_menu_add: "将分区添加到已复制内容"
 strat.section_menu_paste: "粘贴分区"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "请选择要粘贴分区的策略"
 strat.section_note_no_schema: "内核尚未发送所选策略的字段列表——无处粘贴"
 strat.reason_clip_is_section: "剪贴板中是分区，不是策略"
 strat.reason_clip_unrecognized: "剪贴板中没有策略"
-strat.note_clip_unrecognized: "剪贴板中没有策略：可粘贴在此处或 MoonBot 中复制的策略、文件夹或分区"
+strat.note_clip_unrecognized: "剪贴板中没有策略：可粘贴在此处或 Moonbot Classic 中复制的策略、文件夹或分区"
 strat.reason_clip_not_for_core: "该策略不适用于此内核"
 strat.tab_triggers: "触发器"
 strat.tab_triggers_tip: "触发键地图：谁设置哪个编号、谁因它启动或被加入黑名单、哪些编号空闲。在左侧树中选择要显示的内容。"

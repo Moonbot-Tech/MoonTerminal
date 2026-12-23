@@ -55,7 +55,10 @@ pub(super) fn send(
             .set_moon_stream_enabled(on)
             .map_err(|error| error.to_string())
     } else {
-        Err("the core build does not report Moon Streamer settings (needs MoonBot 7.73 N2)".into())
+        Err(
+            "the core build does not report Moon Streamer settings (needs Moonbot core 7.73 N2)"
+                .into(),
+        )
     };
     match sent {
         Ok(()) => {

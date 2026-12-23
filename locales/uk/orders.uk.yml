@@ -46,7 +46,7 @@ orders.footer_shown: "показано %{shown} із %{total}"
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the
 # exchange»: the count is `!OrderRow::emulator` alone, and a real order that is still
 # `OrderRow::pending` (`moon-core/src/feed/types.rs:250`) has not reached the exchange yet.
-orders.footer_total_tip: "Разом: %{total} — відкриті ордери вибраних ядер (і лише поточного ринку, коли цей фільтр увімкнено).\nРеальні: %{real} — ордери реального рахунку, не емулятора.\nЕмуляторні: %{emu} — ордери емулятора Moonbot."
+orders.footer_total_tip: "Разом: %{total} — відкриті ордери вибраних ядер (і лише поточного ринку, коли цей фільтр увімкнено).\nРеальні: %{real} — ордери реального рахунку, не емулятора.\nЕмуляторні: %{emu} — ордери емулятора ядра Moonbot."
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "Рахуються лише ордери «%{origin}»: увімкнено фільтр Авто / Ручні."
 # Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.

@@ -36,8 +36,8 @@ conn.endpoint_no_address: "В ключе нет адреса, для удалё�
 
 
 # Tooltips.
-conn.tip.key: "Скопируйте ключ после настройки ядра в Moonbot."
-conn.key_ph: "«Копир. ключ» в Moonbot"
+conn.tip.key: "Скопируйте ключ после настройки ядра в Moonbot Classic."
+conn.key_ph: "«Копир. ключ» в MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "имя или по умолчанию"
@@ -109,10 +109,10 @@ conn.card.delete_title: "Удалить ядро?"
 conn.card.delete_body: "Ядро «%{name}» исчезнет из настроек после сохранения. Его графики и отчёты останутся."
 conn.card.delete_confirm: "Удалить"
 conn.card.cancel: "Отмена"
-conn.card.bad_key: "Ключ не читается или отклонён — вставьте его заново из Moonbot."
+conn.card.bad_key: "Ключ не читается или отклонён — вставьте его заново из Moonbot Classic."
 conn.empty.title: "Ядер пока нет"
 conn.empty.body: "Нажмите «Подключить ядро…» — мастер проведёт по шагам: порт, окно Moon Proto, ключ."
-conn.empty.import: "Импорт из Moonbot…"
+conn.empty.import: "Импорт из Moonbot Classic…"
 conn.add_core_btn: "Добавить ядро"
 conn.connect_core_btn: "Подключить ядро…"
 conn.card.compact_on: "Включить Compact…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "Внимание: в белых списках %{n} м�
 conn.compact.warn_unknown: "Стратегии ядра ещё не пришли (или их получение выключено), проверить белые списки нельзя. Если у отмеченных стратегий нет белых списков, ядро загрузит только BTC."
 conn.compact.loads: "Загрузятся монеты из белых списков: %{n} (стратегий со списком: %{strategies})."
 conn.compact.loads_masks: "Плюс масок: %{masks}."
-conn.compact.restart_note: "Переключается только Linux-ядро, запущенное как служба: оно сохранит режим и перезапустится, обычно за минуту-две, — на это время стратегии остановятся. Ядро на Windows откажет; в MoonBot с окнами этот режим есть в его системных настройках."
+conn.compact.restart_note: "Переключается только Linux-ядро, запущенное как служба: оно сохранит режим и перезапустится, обычно за минуту-две, — на это время стратегии остановятся. Ядро на Windows откажет; в Moonbot Classic этот режим есть в системных настройках."
 conn.compact.no: "Нет"
 conn.compact.yes: "Да, переключить"
 conn.compact.not_sent: "Переключение не отправлено: %{error}"

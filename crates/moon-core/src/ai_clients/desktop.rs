@@ -98,7 +98,7 @@ fn manifest(server: &ServerCommand) -> serde_json::Value {
         "name": server.name.to_ascii_lowercase(),
         "display_name": server.name,
         "version": EXTENSION_VERSION,
-        "description": if server.name == SERVER_NAME { "Access to MoonBot cores through MoonTerminal on this computer. MoonTerminal must be open." } else { "Connect to the running MoonBot Classic on this computer." },
+        "description": if server.name == SERVER_NAME { "Access to MoonBot cores through MoonTerminal on this computer. MoonTerminal must be open." } else { "Connect to the running Moonbot Classic on this computer." },
         "author": { "name": SERVER_NAME },
         "server": {
             "type": "binary",

@@ -812,7 +812,7 @@ pub(crate) fn missing_market(compact: bool, otherwise: &str) -> String {
     if compact {
         "market not loaded on this core, or misspelled: it runs Compact (extreme RAM savings) and \
          loads only the markets its checked strategies' whitelists name. A coin added to a checked \
-         whitelist is loaded once the strategy is saved on MoonBot 7.73 N8 and later, and only at \
+         whitelist is loaded once the strategy is saved on Moonbot core 7.73 N8 and later, and only at \
          the core's next restart on older builds; otherwise use a core that is not Compact"
             .to_string()
     } else {

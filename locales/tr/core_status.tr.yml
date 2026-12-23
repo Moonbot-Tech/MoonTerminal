@@ -81,7 +81,7 @@ core_status.health.chip_alarms: "24 saatteki alarmlar"
 core_status.same.title: "Hepsi aynı:"
 core_status.same.tz_off: "UTC"
 core_status.same.cpus: "Mantıksal CPU"
-core_status.same.version: "Moonbot"
+core_status.same.version: "Moonbot çekirdeği"
 # Warnings-list columns.
 core_status.col.time: "Saat"
 core_status.col.dur: "Süre"
@@ -112,11 +112,11 @@ core_status.col.ping_exch: "Borsa ping"
 # Exchange API-key lifetime column (flat table). The unit is in the heading, so the cells hold a
 # bare number.
 # Moonbot build the core reported. The product noun IS the heading, so the cells hold
-# a bare number; it is a proper name and is not translated. BOTH views read this one key --
+# a bare number. Moonbot is a proper name and is not translated. BOTH views read this one key --
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
-core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+core_status.col.version: "Moonbot çekirdeği"
+# Hover on a version cell whose core offers a newer release of its own: the package its own
 # updater prepared is newer than the build it runs. Never another core's number. Both numbers
 # arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Bu çekirdek için %{prepared} yayını indirildi; şu anda %{have}"
@@ -289,7 +289,7 @@ core_status.fault.short.stalled: "adımda takıldı"
 core_status.fault.short.aborted: "durdu"
 core_status.fault.short.unknown: "belirsiz"
 core_status.fault.short.key_empty: "anahtar yapıştırılmadı"
-core_status.fault.short.key_unparsable: "Moonbot anahtarı değil"
+core_status.fault.short.key_unparsable: "çekirdek anahtarı değil"
 core_status.fault.short.endpoint_invalid: "geçersiz adres"
 core_status.fault.short.endpoint_unresolved: "ana bilgisayar bulunamadı"
 core_status.fault.reason.local_port: "Terminal kendi UDP portunu bağlayamadı (deneme: %{n})"
@@ -306,7 +306,7 @@ core_status.fault.reason.stalled: "Başlatma %{step} adımında durdu (%{done}/%
 core_status.fault.reason.aborted: "Terminal denemeyi kendisi durdurdu"
 core_status.fault.reason.unknown: "Neden belirlenemedi"
 core_status.fault.reason.key_empty: "Anahtar alanı boş — bağlanacak bir şey yok"
-core_status.fault.reason.key_unparsable: "Anahtar alanındaki değer bir Moonbot anahtarı değil — terminal okuyamadı"
+core_status.fault.reason.key_unparsable: "Anahtar alanındaki değer bir çekirdek anahtarı değil — terminal okuyamadı"
 core_status.fault.reason.endpoint_invalid: "Adres alanındaki değer bir adres değil — terminal nereye bağlanacağını bilmiyor"
 core_status.fault.reason.endpoint_unresolved: "Adres alanındaki ana bilgisayar adı bir adrese çözümlenemedi"
 core_status.fault.next.local_port: "Portu BU makinede bir şey tutuyor: bir VPN veya yerel güvenlik duvarı"
@@ -314,12 +314,12 @@ core_status.fault.next.no_response: "Çekirdeğin UDP portunu hem sağlayıcı p
 core_status.fault.next.unparsed: "Paketler terminale ulaştı: kapalı port değil. Günlüğü ve bu sayaçları desteğe gönderin"
 core_status.fault.next.try_mode: "Bu terminaldeki diğer çekirdekler %{mode} kipinde bağlandı — bunu %{mode} kipine almayı deneyin"
 core_status.fault.next.access: "Bu botun dışa aktardığı anahtarı yapıştırın ve çekirdekte Kernel (VPS) kipinin açık olduğunu denetleyin. Borsa hesabı MoonBonus referansına bağlı değilken etkin kalmaz"
-core_status.fault.next.unidentified: "Çekirdek yanıtlar ama uyumluluk denetimini geçmez. Sırayla bakın: Kernel (VPS) kipi açık mı, çekirdek aşırı yüklü mü, ve makinesindeki Moonbot'u güncelleyin"
+core_status.fault.next.unidentified: "Çekirdek yanıtlar ama uyumluluk denetimini geçmez. Sırayla bakın: Kernel (VPS) kipi açık mı, çekirdek aşırı yüklü mü, ve makinesindeki Moonbot çekirdeğini güncelleyin"
 core_status.fault.next.syncing: "Bekleyin. Rakam ilerlemiyorsa başlangıç sütununun üzerine gelin: kanal kaybı orada görünür"
 core_status.fault.next.stalled: "Deneme kendiliğinden yinelenir. Aynı adım başarısız kalırsa başlangıç sütununun üzerine gelin ve günlüğü gönderin"
 core_status.fault.next.aborted: "Yapılacak bir şey yok"
 core_status.fault.next.unknown: "Bu satırı ve günlüğü desteğe gönderin"
-core_status.fault.next.key: "Anahtar sitede değil Moonbot'ta üretilir. Moonbot'ta: sol alttaki yeşil nokta (Info penceresi) → Moon Kernel satırı → Settings → Moon Proto penceresi, Settings sekmesi → Key: → Copy Key (anahtar yoksa New Key, ardından Apply). Tamamını Anahtar alanına Yapıştır düğmesiyle yapıştırın ve Kaydet'e basın — çekirdek kendiliğinden bağlanır"
+core_status.fault.next.key: "Anahtar sitede değil Moonbot Classic'te üretilir: sol alttaki yeşil nokta (Info penceresi) → Moon Kernel satırı → Settings → Moon Proto penceresi, Settings sekmesi → Key: → Copy Key (anahtar yoksa New Key, ardından Apply). Tamamını Anahtar alanına Yapıştır düğmesiyle yapıştırın ve Kaydet'e basın — çekirdek kendiliğinden bağlanır"
 core_status.fault.next.endpoint_invalid: "Ayarlar → Bağlantılar → Çekirdekler'de Adres alanını düzeltin (adres, adres:port ya da :port) ya da anahtarın adresini kullanmak için boşaltın ve Kaydet'e basın"
 core_status.fault.next.endpoint_unresolved: "Adda yazım hatası olmadığını ve bu bilgisayarda internetin ve DNS'in çalıştığını kontrol edin — terminal kendisi yeniden dener. Ya da ad yerine IP yazın"
 core_status.fault.core.legacy_named: "Çekirdek Moonbot %{server} bildiriyor ve protokol sürümü yok: bu terminalden eski"
@@ -354,13 +354,13 @@ core_status.problem_cat.network: "Ağ"
 core_status.problem_cat.other: "Diğer"
 
 # --- Problems mode: the three diagnostic actions ---
-# The reset and the re-read mirror Moonbot's own Problems window; the test is ours.
+# The reset and the re-read mirror Moonbot Classic's own Problems window; the test is ours.
 #
 # A test publishes a `test` fact through the core's own detector worker (~2 s) and PROVES the
 # channel end to end. It leaves a row behind that only the reset removes, which is why that pair
 # ships together.
 core_status.problems_test: "Kanalı dene"
-# Deliberately NOT Moonbot's "reset all", though it is the same command on the wire. Moonbot's
+# Deliberately NOT Moonbot Classic's "reset all", though it is the same command on the wire. Its
 # window belongs to one core, so "all" there means all of that core's findings; this panel spans a
 # fleet, where the same word reads as "all cores" and would be a lie the moment the operator has
 # picked one. The button acts on the panel's scope, and the tooltip and the confirm both say how

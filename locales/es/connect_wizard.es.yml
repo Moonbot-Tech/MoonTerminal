@@ -1,4 +1,4 @@
-# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot for Windows.
+# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot Classic for Windows.
 _version: 1
 
 connect_wizard.window_title: "Conectar un núcleo"
@@ -17,9 +17,9 @@ connect_wizard.install_failed: "El núcleo no se instaló y no quedó nada en el
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Sesión iniciada en el servidor como %{user}"
-connect_wizard.line.downloading: "Descargando Moonbot e instalando su servicio…"
-connect_wizard.line.downloading_demo: "Descargando Moonbot, añadiendo los ajustes de demo e instalando su servicio…"
-connect_wizard.line.downloading_archive: "Descargando Moonbot, añadiendo los ajustes del archivo e instalando su servicio…"
+connect_wizard.line.downloading: "Descargando el núcleo de Moonbot e instalando su servicio…"
+connect_wizard.line.downloading_demo: "Descargando el núcleo de Moonbot, añadiendo los ajustes de demo e instalando su servicio…"
+connect_wizard.line.downloading_archive: "Descargando el núcleo de Moonbot, añadiendo los ajustes del archivo e instalando su servicio…"
 connect_wizard.line.installed: "El núcleo está instalado en %{dir} y en marcha"
 connect_wizard.line.swap_made: "El servidor tiene 1 GB de memoria o menos y no tenía swap: se creó un archivo de swap de %{mb} MB, que sigue activo tras reiniciar"
 connect_wizard.line.swap_no_room: "No se creó swap: con %{free} MB libres en el disco, un archivo de swap dejaría muy poco espacio. La instalación continúa"
@@ -57,7 +57,7 @@ connect_wizard.start.theme: "Tema"
 connect_wizard.start.look_failed: "No se guardaron el idioma y el tema: %{reason}"
 connect_wizard.start.look_in_settings: "Mientras Ajustes esté abierto, cambia allí el idioma y el tema."
 connect_wizard.start.first_title: "Aún no hay núcleos — conectemos el primero"
-connect_wizard.start.first_sub: "El terminal funciona a través de un núcleo de Moonbot. Instala uno nuevo en tu servidor o conecta el núcleo del Moonbot que ya tienes."
+connect_wizard.start.first_sub: "El terminal funciona a través de un núcleo de Moonbot. Instala uno nuevo en tu servidor o conecta el núcleo de Moonbot que ya tienes."
 connect_wizard.start.title: "¿Qué hacemos?"
 connect_wizard.start.sub: "Núcleos conectados: %{n}. Puedes instalar uno nuevo, mover uno existente a otro servidor o conectarte a un núcleo de Moonbot."
 connect_wizard.start.new_title: "Núcleo nuevo en un servidor Linux"
@@ -65,8 +65,8 @@ connect_wizard.start.new_desc: "Funciona día y noche. Hace falta un VPS alquila
 connect_wizard.start.recommended: "recomendado"
 connect_wizard.start.demo: "Modo demo"
 connect_wizard.start.demo_desc: "Cuenta demo de Moonbot, trading en el emulador. No hacen falta claves de exchange."
-connect_wizard.start.archive: "Desde un archivo de ajustes de Moonbot…"
-connect_wizard.start.archive_desc: "El núcleo arranca con los ajustes de un archivo guardado en Moonbot y entra en el exchange con sus claves. Así vuelve un núcleo a su servidor tras reinstalar el sistema: indica su puerto anterior."
+connect_wizard.start.archive: "Desde un archivo de ajustes de Moonbot Classic…"
+connect_wizard.start.archive_desc: "El núcleo arranca con los ajustes de un archivo guardado en Moonbot Classic y entra en el exchange con sus claves. Así vuelve un núcleo a su servidor tras reinstalar el sistema: indica su puerto anterior."
 connect_wizard.start.archive_picked: "Archivo: %{file}. El núcleo arranca con estos ajustes y entra con sus claves."
 connect_wizard.start.archive_clear: "Quitar el archivo"
 connect_wizard.start.move_title: "Mover un núcleo a un servidor Linux"
@@ -74,7 +74,7 @@ connect_wizard.start.move_desc: "Desde Windows o desde otro servidor Linux: clav
 connect_wizard.start.connect_title: "Conectar un núcleo en marcha"
 connect_wizard.start.connect_desc: "Ya funciona en Windows, en Linux o en este equipo."
 
-# --- Download Moonbot for Windows ---
+# --- Download Moonbot Classic for Windows ---
 connect_wizard.download.or: "o"
 connect_wizard.download.title: "Descargar Moonbot Classic para Windows"
 connect_wizard.download.desc: "El terminal lo descarga y lo inicia, y luego se cierra."
@@ -150,7 +150,7 @@ connect_wizard.eula.save_failed: "La aceptación no se guardó: %{reason}"
 # --- The install ---
 connect_wizard.install.title: "Instalando el núcleo"
 connect_wizard.install.sub: "Suele tardar 1–2 minutos. Puedes cerrar la ventana: la instalación continúa."
-connect_wizard.install.running: "Descargando Moonbot, comprobando e iniciando el núcleo…"
+connect_wizard.install.running: "Descargando el núcleo de Moonbot, comprobándolo e iniciándolo…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Exchange y claves"
@@ -229,9 +229,9 @@ connect_wizard.by_key.key: "Clave"
 connect_wizard.by_key.connect: "Conectar"
 connect_wizard.by_key.bad_key: "No es una clave de núcleo: cópiala en Moonbot Classic con el botón «Copiar clave»."
 connect_wizard.by_key.drop: "Eliminar el núcleo"
-connect_wizard.by_key.port_title: "Abre el puerto en el servidor de Moonbot"
-connect_wizard.by_key.port_sub: "El terminal se conecta a Moonbot por UDP. Mientras el puerto esté cerrado, no habrá conexión."
-connect_wizard.by_key.where: "Dónde se ejecuta Moonbot"
+connect_wizard.by_key.port_title: "Abre el puerto en el servidor del núcleo de Moonbot"
+connect_wizard.by_key.port_sub: "El terminal se conecta al núcleo por UDP. Mientras el puerto esté cerrado, no habrá conexión."
+connect_wizard.by_key.where: "Dónde se ejecuta el núcleo"
 connect_wizard.by_key.where_server: "Servidor Windows"
 connect_wizard.by_key.where_linux: "Servidor Linux"
 connect_wizard.by_key.where_local: "Este equipo"
@@ -248,7 +248,7 @@ connect_wizard.by_key.command_where: "En el servidor: Inicio → cmd → clic de
 connect_wizard.by_key.hoster_title: "Protección del proveedor de alojamiento"
 connect_wizard.by_key.hoster_body: "Amazon y Lightsail: permite también el UDP entrante %{port} en el panel. Vultr, Hetzner: solo si el servidor tiene un grupo Firewall asociado."
 connect_wizard.by_key.local_title: "No hace falta abrir nada"
-connect_wizard.by_key.local_body: "Moonbot y el terminal están en el mismo equipo: no se necesita un puerto externo."
+connect_wizard.by_key.local_body: "El núcleo y el terminal están en el mismo equipo: no se necesita un puerto externo."
 connect_wizard.by_key.moonbot_title: "Activa el núcleo en Moonbot Classic"
 connect_wizard.by_key.moonbot_sub: "En este orden: clave nueva, casilla y puerto, aplicar, probar y, solo después, copiar."
 connect_wizard.by_key.path: "Círculo verde abajo a la izquierda (ventana «Info») → Moon Kernel → Ajustes → ventana Moon Proto"
@@ -360,7 +360,7 @@ connect_wizard.move.note.keys: "Exchange y claves"
 connect_wizard.move.note.strategies: "estrategias: %{n}"
 connect_wizard.move.note.history: "historial de operaciones"
 connect_wizard.move.note.checking: "Comprobando si el servidor es adecuado…"
-connect_wizard.move.note.server_fits: "Apto para Moonbot, el puerto %{port} está libre"
+connect_wizard.move.note.server_fits: "Apto para el núcleo de Moonbot, el puerto %{port} está libre"
 connect_wizard.move.note.installing: "Subiendo la configuración e instalando el núcleo…"
 connect_wizard.move.note.installed: "Instalado en la carpeta %{dir}, aún sin iniciar"
 connect_wizard.move.note.removed: "Eliminado del servidor"
@@ -386,7 +386,7 @@ connect_wizard.state.login_error: "error de inicio de sesión"
 connect_wizard.state.registration_error: "error de registro"
 connect_wizard.state.action_required: "acción necesaria en el exchange"
 connect_wizard.attach.pick: "Elige un núcleo en ejecución"
-connect_wizard.attach.empty: "No se encontró ningún servicio MoonBot en ejecución en este servidor."
+connect_wizard.attach.empty: "No se encontró ningún servicio del núcleo de Moonbot en ejecución en este servidor."
 connect_wizard.by_key.inactive: "En Ajustes - Conexiones activa %{core} y su grupo %{group}, y vuelve a intentarlo."
 
 # --- A core on this computer ---
@@ -418,7 +418,7 @@ connect_wizard.local.mode_real: "Trading real, las operaciones van al exchange"
 connect_wizard.local.mode_pending: "Esperando la respuesta del núcleo"
 connect_wizard.local.mode_none: "Sin exchange conectado, el núcleo no opera"
 connect_wizard.local.done_no_exchange: "El núcleo está instalado"
-connect_wizard.local.no_exchange: "El terminal aún no puede dar claves de exchange a este núcleo. Para operar con tus propias claves, pulsa «Conectar otro» y elige un núcleo en un servidor Linux o el núcleo de tu Moonbot. Para probar sin claves, instala un núcleo con modo demo."
+connect_wizard.local.no_exchange: "El terminal aún no puede dar claves de exchange a este núcleo. Para operar con tus propias claves, pulsa «Conectar otro» y elige un núcleo en un servidor Linux o el núcleo de tu Moonbot Classic. Para probar sin claves, instala un núcleo con modo demo."
 connect_wizard.local.manage: "Detener o eliminar el núcleo: Ajustes → Núcleos."
 
 # --- An AI application connected after the core ---

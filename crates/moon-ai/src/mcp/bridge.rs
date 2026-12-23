@@ -441,7 +441,7 @@ impl Operation {
         }
         self.receipt = None;
         Some(json!({"status":"submitted","execution_confirmed":false,
-            "reason":"No receipt from the core for this Start/Stop before the deadline; a core older than MoonBot 7.74 F6 sends none. Execution is unconfirmed: read strategy_list, never retry automatically."}))
+            "reason":"No receipt from the core for this Start/Stop before the deadline; a core older than 7.74 F6 sends none. Execution is unconfirmed: read strategy_list, never retry automatically."}))
     }
 
     /// This operation's final strategy result; see [`strategy_result`].

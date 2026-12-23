@@ -46,7 +46,7 @@ orders.footer_shown: "%{total} taneden %{shown} gösteriliyor"
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the
 # exchange»: the count is `!OrderRow::emulator` alone, and a real order that is still
 # `OrderRow::pending` (`moon-core/src/feed/types.rs:250`) has not reached the exchange yet.
-orders.footer_total_tip: "Toplam: %{total} — seçilen çekirdeklerin açık emirleri (bu filtre açıkken yalnızca geçerli piyasa).\nGerçek: %{real} — gerçek hesaptaki emirler, emülatör değil.\nEmülatör: %{emu} — Moonbot emülatör emirleri."
+orders.footer_total_tip: "Toplam: %{total} — seçilen çekirdeklerin açık emirleri (bu filtre açıkken yalnızca geçerli piyasa).\nGerçek: %{real} — gerçek hesaptaki emirler, emülatör değil.\nEmülatör: %{emu} — Moonbot çekirdeği emülatörünün emirleri."
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "Yalnızca «%{origin}» emirleri sayılır: Oto / Manuel filtresi açık."
 # Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.

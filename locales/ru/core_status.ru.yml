@@ -80,7 +80,7 @@ core_status.health.chip_alarms: "Тревог за 24 ч"
 core_status.same.title: "У всех одинаково:"
 core_status.same.tz_off: "UTC"
 core_status.same.cpus: "Логических CPU"
-core_status.same.version: "Moonbot"
+core_status.same.version: "Ядро Moonbot"
 # Warnings-list columns.
 core_status.col.time: "Время"
 core_status.col.dur: "Длительность"
@@ -111,11 +111,11 @@ core_status.col.ping_exch: "Пинг биржи"
 # Exchange API-key lifetime column (flat table). The unit is in the heading, so the cells hold a
 # bare number.
 # Moonbot build the core reported. The product noun IS the heading, so the cells hold
-# a bare number; it is a proper name and is not translated. BOTH views read this one key --
+# a bare number. Moonbot is a proper name and is not translated. BOTH views read this one key --
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
-core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+core_status.col.version: "Ядро Moonbot"
+# Hover on a version cell whose core offers a newer release of its own: the package its own
 # updater prepared is newer than the build it runs. Never another core's number. Both numbers
 # arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Для ядра скачан релиз %{prepared}, сейчас %{have}"
@@ -288,7 +288,7 @@ core_status.fault.short.stalled: "застряло на шаге"
 core_status.fault.short.aborted: "остановлено"
 core_status.fault.short.unknown: "не удалось определить"
 core_status.fault.short.key_empty: "ключ не вставлен"
-core_status.fault.short.key_unparsable: "не ключ Moonbot"
+core_status.fault.short.key_unparsable: "не ключ ядра"
 core_status.fault.short.endpoint_invalid: "неверный адрес"
 core_status.fault.short.endpoint_unresolved: "имя не найдено"
 core_status.fault.reason.local_port: "Терминал не смог занять свой UDP-порт (попыток: %{n})"
@@ -305,7 +305,7 @@ core_status.fault.reason.stalled: "Инициализация остановил
 core_status.fault.reason.aborted: "Терминал сам остановил попытку"
 core_status.fault.reason.unknown: "Причину определить не удалось"
 core_status.fault.reason.key_empty: "Поле «Ключ» пустое — подключаться нечем"
-core_status.fault.reason.key_unparsable: "В поле «Ключ» не ключ Moonbot — терминал не смог его прочитать"
+core_status.fault.reason.key_unparsable: "В поле «Ключ» не ключ ядра — терминал не смог его прочитать"
 core_status.fault.reason.endpoint_invalid: "В поле «Адрес» не адрес — терминал не знает, куда подключаться"
 core_status.fault.reason.endpoint_unresolved: "Имя хоста из поля «Адрес» не разрешилось в адрес"
 core_status.fault.next.local_port: "Порт держит что-то на ЭТОЙ машине: VPN или локальный фаервол"
@@ -313,12 +313,12 @@ core_status.fault.next.no_response: "Открой UDP-порт ядра и в п
 core_status.fault.next.unparsed: "Пакеты дошли до терминала: это не закрытый порт. Пришли лог и эти счётчики в поддержку"
 core_status.fault.next.try_mode: "Другие ядра на этом терминале подключились по режиму %{mode} — попробуй переключить это ядро на %{mode}"
 core_status.fault.next.access: "Вставь ключ, экспортированный ИМЕННО этим ботом, и проверь, что на ядре включён режим «Ядро (VPS)». Он остаётся неактивным, пока биржевой аккаунт не заведён под реферала MoonBonus"
-core_status.fault.next.unidentified: "Ядро отвечает, но не проходит проверку совместимости. Проверь по порядку: включён ли режим «Ядро (VPS)», не перегружено ли ядро, и обнови Moonbot на его машине"
+core_status.fault.next.unidentified: "Ядро отвечает, но не проходит проверку совместимости. Проверь по порядку: включён ли режим «Ядро (VPS)», не перегружено ли ядро, и обнови ядро Moonbot на его машине"
 core_status.fault.next.syncing: "Подожди. Если цифра стоит на месте, наведись на колонку старта: там видны потери канала"
 core_status.fault.next.stalled: "Попытка повторится сама. Если шаг повторяется, наведись на колонку старта и пришли лог"
 core_status.fault.next.aborted: "Ничего делать не нужно"
 core_status.fault.next.unknown: "Пришли эту строку и лог в поддержку"
-core_status.fault.next.key: "Ключ создаётся в Moonbot, не на сайте. В Moonbot: зелёный кружок слева внизу (окно «Инфо») → строка Moon Kernel → Настройки → окно Moon Proto, вкладка «Настройки» → «Копир. ключ» (ключа нет — «Новый ключ», затем «Применить»). Вставьте его в поле «Ключ» кнопкой «Вставить» целиком и нажмите «Сохранить» — ядро подключится само"
+core_status.fault.next.key: "Ключ создаётся в Moonbot Classic, не на сайте: зелёный кружок слева внизу (окно «Инфо») → строка Moon Kernel → Настройки → окно Moon Proto, вкладка «Настройки» → «Копир. ключ» (ключа нет — «Новый ключ», затем «Применить»). Вставьте его в поле «Ключ» кнопкой «Вставить» целиком и нажмите «Сохранить» — ядро подключится само"
 core_status.fault.next.endpoint_invalid: "Исправьте поле «Адрес» в Настройках → Подключения → Ядра (адрес, адрес:порт или :порт) или очистите его, чтобы взять адрес из ключа, и нажмите «Сохранить»"
 core_status.fault.next.endpoint_unresolved: "Проверьте имя на опечатку и что у этого компьютера работают интернет и DNS — терминал повторит попытку сам. Или впишите вместо имени IP"
 core_status.fault.core.legacy_named: "Ядро сообщает Moonbot %{server}, а версию протокола не сообщает: оно старее этого терминала"
@@ -353,13 +353,13 @@ core_status.problem_cat.network: "Сеть"
 core_status.problem_cat.other: "Прочее"
 
 # --- Problems mode: the three diagnostic actions ---
-# The reset and the re-read mirror Moonbot's own Problems window; the test is ours.
+# The reset and the re-read mirror Moonbot Classic's own Problems window; the test is ours.
 #
 # A test publishes a `test` fact through the core's own detector worker (~2 s) and PROVES the
 # channel end to end. It leaves a row behind that only the reset removes, which is why that pair
 # ships together.
 core_status.problems_test: "Проверить канал"
-# Deliberately NOT Moonbot's "reset all", though it is the same command on the wire. Moonbot's
+# Deliberately NOT Moonbot Classic's "reset all", though it is the same command on the wire. Its
 # window belongs to one core, so "all" there means all of that core's findings; this panel spans a
 # fleet, where the same word reads as "all cores" and would be a lie the moment the operator has
 # picked one. The button acts on the panel's scope, and the tooltip and the confirm both say how

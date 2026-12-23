@@ -46,7 +46,7 @@ orders.footer_shown: "showing %{shown} of %{total}"
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the
 # exchange»: the count is `!OrderRow::emulator` alone, and a real order that is still
 # `OrderRow::pending` (`moon-core/src/feed/types.rs:250`) has not reached the exchange yet.
-orders.footer_total_tip: "Total: %{total} — open orders of the selected cores (and of the current market only, when that filter is on).\nReal: %{real} — orders on the real account, not the emulator.\nEmulated: %{emu} — Moonbot emulator orders."
+orders.footer_total_tip: "Total: %{total} — open orders of the selected cores (and of the current market only, when that filter is on).\nReal: %{real} — orders on the real account, not the emulator.\nEmulated: %{emu} — Moonbot core emulator orders."
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "Only %{origin} orders are counted: the Auto / Manual filter is on."
 # Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.

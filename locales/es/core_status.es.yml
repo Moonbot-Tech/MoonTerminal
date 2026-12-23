@@ -80,7 +80,7 @@ core_status.health.chip_alarms: "Alarmas en 24 h"
 core_status.same.title: "Igual en todos:"
 core_status.same.tz_off: "UTC"
 core_status.same.cpus: "CPU lógicas"
-core_status.same.version: "Moonbot"
+core_status.same.version: "Núcleo Moonbot"
 # Warnings-list columns.
 core_status.col.time: "Hora"
 core_status.col.dur: "Duración"
@@ -111,11 +111,11 @@ core_status.col.ping_exch: "Ping exchange"
 # Exchange API-key lifetime column (flat table). The unit is in the heading, so the cells hold a
 # bare number.
 # Moonbot build the core reported. The product noun IS the heading, so the cells hold
-# a bare number; it is a proper name and is not translated. BOTH views read this one key --
+# a bare number. Moonbot is a proper name and is not translated. BOTH views read this one key --
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
-core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+core_status.col.version: "Núcleo Moonbot"
+# Hover on a version cell whose core offers a newer release of its own: the package its own
 # updater prepared is newer than the build it runs. Never another core's number. Both numbers
 # arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Lanzamiento %{prepared} descargado para este núcleo; ahora %{have}"
@@ -288,7 +288,7 @@ core_status.fault.short.stalled: "detenido en un paso"
 core_status.fault.short.aborted: "detenido"
 core_status.fault.short.unknown: "no determinado"
 core_status.fault.short.key_empty: "clave no pegada"
-core_status.fault.short.key_unparsable: "no es clave Moonbot"
+core_status.fault.short.key_unparsable: "no es clave de núcleo"
 core_status.fault.short.endpoint_invalid: "dirección no válida"
 core_status.fault.short.endpoint_unresolved: "host no encontrado"
 core_status.fault.reason.local_port: "El terminal no pudo abrir su propio puerto UDP (%{n} intentos)"
@@ -305,7 +305,7 @@ core_status.fault.reason.stalled: "La inicializacion se detuvo en el paso %{step
 core_status.fault.reason.aborted: "El terminal detuvo el intento por si mismo"
 core_status.fault.reason.unknown: "No se pudo determinar la causa"
 core_status.fault.reason.key_empty: "El campo Clave está vacío: no hay con qué conectar"
-core_status.fault.reason.key_unparsable: "Lo que hay en el campo Clave no es una clave Moonbot: el terminal no pudo leerla"
+core_status.fault.reason.key_unparsable: "Lo que hay en el campo Clave no es una clave de núcleo: el terminal no pudo leerla"
 core_status.fault.reason.endpoint_invalid: "Lo que hay en el campo Dirección no es una dirección: el terminal no sabe adónde conectarse"
 core_status.fault.reason.endpoint_unresolved: "El nombre de host del campo Dirección no se resolvió en una dirección"
 core_status.fault.next.local_port: "Algo en ESTA maquina retiene el puerto: una VPN o un firewall local"
@@ -313,12 +313,12 @@ core_status.fault.next.no_response: "Abre el puerto UDP del nucleo tanto en el p
 core_status.fault.next.unparsed: "Los paquetes llegaron al terminal: no es un puerto cerrado. Envia el registro y estos contadores al soporte"
 core_status.fault.next.try_mode: "Otros nucleos de este terminal se conectaron bien en modo %{mode} — prueba a cambiar este a %{mode}"
 core_status.fault.next.access: "Pega la clave exportada por ESTE bot y comprueba que el modo «Núcleo (VPS)» esta activo en el nucleo. Permanece inactivo mientras la cuenta del exchange no este bajo el referido MoonBonus"
-core_status.fault.next.unidentified: "El nucleo responde pero no pasa la comprobacion de compatibilidad. Comprueba, en orden: si el modo «Núcleo (VPS)» esta activo, si el nucleo esta sobrecargado, y actualiza Moonbot en su maquina"
+core_status.fault.next.unidentified: "El nucleo responde pero no pasa la comprobacion de compatibilidad. Comprueba, en orden: si el modo «Núcleo (VPS)» esta activo, si el nucleo esta sobrecargado, y actualiza el núcleo de Moonbot en su maquina"
 core_status.fault.next.syncing: "Espera. Si la cifra deja de avanzar, pasa el raton por la columna de arranque: alli se ve la perdida del canal"
 core_status.fault.next.stalled: "El intento se repite solo. Si el mismo paso sigue fallando, pasa el raton por la columna de arranque y envia el registro"
 core_status.fault.next.aborted: "No hay nada que hacer"
 core_status.fault.next.unknown: "Envia esta linea y el registro al soporte"
-core_status.fault.next.key: "La clave se crea en Moonbot, no en el sitio web. En Moonbot: el punto verde abajo a la izquierda (ventana «Info») → fila Moon Kernel → Ajustes → ventana Moon Proto, pestaña «Ajustes» → «Copiar clave» (sin clave: «Clave nueva» y después «Aplicar»). Pégala entera en el campo Clave con el botón Pegar y pulsa Guardar: el núcleo se conecta solo"
+core_status.fault.next.key: "La clave se crea en Moonbot Classic, no en el sitio web: el punto verde abajo a la izquierda (ventana «Info») → fila Moon Kernel → Ajustes → ventana Moon Proto, pestaña «Ajustes» → «Copiar clave» (sin clave: «Clave nueva» y después «Aplicar»). Pégala entera en el campo Clave con el botón Pegar y pulsa Guardar: el núcleo se conecta solo"
 core_status.fault.next.endpoint_invalid: "Corrige el campo Dirección en Ajustes → Conexiones → Núcleos (dirección, dirección:puerto o :puerto), o vacíalo para usar la dirección de la clave, y pulsa Guardar"
 core_status.fault.next.endpoint_unresolved: "Revisa que el nombre no tenga erratas y que este ordenador tenga internet y DNS: el terminal lo reintenta solo. O escribe la IP en lugar del nombre"
 core_status.fault.core.legacy_named: "El nucleo informa Moonbot %{server} y ninguna version de protocolo: es anterior a este terminal"
@@ -353,13 +353,13 @@ core_status.problem_cat.network: "Red"
 core_status.problem_cat.other: "Otro"
 
 # --- Problems mode: the three diagnostic actions ---
-# The reset and the re-read mirror Moonbot's own Problems window; the test is ours.
+# The reset and the re-read mirror Moonbot Classic's own Problems window; the test is ours.
 #
 # A test publishes a `test` fact through the core's own detector worker (~2 s) and PROVES the
 # channel end to end. It leaves a row behind that only the reset removes, which is why that pair
 # ships together.
 core_status.problems_test: "Probar el canal"
-# Deliberately NOT Moonbot's "reset all", though it is the same command on the wire. Moonbot's
+# Deliberately NOT Moonbot Classic's "reset all", though it is the same command on the wire. Its
 # window belongs to one core, so "all" there means all of that core's findings; this panel spans a
 # fleet, where the same word reads as "all cores" and would be a lie the moment the operator has
 # picked one. The button acts on the panel's scope, and the tooltip and the confirm both say how

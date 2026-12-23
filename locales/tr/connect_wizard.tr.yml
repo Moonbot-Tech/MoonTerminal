@@ -1,4 +1,4 @@
-# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot for Windows.
+# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot Classic for Windows.
 _version: 1
 
 connect_wizard.window_title: "Çekirdek bağla"
@@ -17,9 +17,9 @@ connect_wizard.install_failed: "Çekirdek kurulmadı, sunucuda hiçbir şey kalm
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Sunucuya %{user} olarak girildi"
-connect_wizard.line.downloading: "Moonbot indiriliyor ve hizmeti kuruluyor…"
-connect_wizard.line.downloading_demo: "Moonbot indiriliyor, demo ayarları ekleniyor ve hizmeti kuruluyor…"
-connect_wizard.line.downloading_archive: "Moonbot indiriliyor, arşivdeki ayarlar ekleniyor ve hizmeti kuruluyor…"
+connect_wizard.line.downloading: "Moonbot çekirdeği indiriliyor ve hizmeti kuruluyor…"
+connect_wizard.line.downloading_demo: "Moonbot çekirdeği indiriliyor, demo ayarları ekleniyor ve hizmeti kuruluyor…"
+connect_wizard.line.downloading_archive: "Moonbot çekirdeği indiriliyor, arşivdeki ayarlar ekleniyor ve hizmeti kuruluyor…"
 connect_wizard.line.installed: "Çekirdek %{dir} içine kuruldu ve çalışıyor"
 connect_wizard.line.swap_made: "Sunucuda 1 GB veya daha az bellek var ve swap yoktu: %{mb} MB swap dosyası oluşturuldu, yeniden başlatmadan sonra da açık kalır"
 connect_wizard.line.swap_no_room: "Swap oluşturulmadı: diskte %{free} MB boş, bir swap dosyası çok az yer bırakırdı. Kurulum devam ediyor"
@@ -57,7 +57,7 @@ connect_wizard.start.theme: "Tema"
 connect_wizard.start.look_failed: "Dil ve tema kaydedilmedi: %{reason}"
 connect_wizard.start.look_in_settings: "Ayarlar açıkken dili ve temayı orada değiştirin."
 connect_wizard.start.first_title: "Henüz çekirdek yok — ilkini bağlayalım"
-connect_wizard.start.first_sub: "Terminal bir Moonbot çekirdeği üzerinden çalışır. Sunucunuza yenisini kurun ya da zaten sahip olduğunuz Moonbot'un çekirdeğini bağlayın."
+connect_wizard.start.first_sub: "Terminal bir Moonbot çekirdeği üzerinden çalışır. Sunucunuza yenisini kurun ya da zaten sahip olduğunuz Moonbot çekirdeğini bağlayın."
 connect_wizard.start.title: "Ne yapalım?"
 connect_wizard.start.sub: "Bağlı çekirdek: %{n}. Yeni bir tane kurabilir, mevcut birini başka bir sunucuya taşıyabilir ya da bir Moonbot çekirdeğine bağlanabilirsiniz."
 connect_wizard.start.new_title: "Linux sunucusunda yeni çekirdek"
@@ -65,8 +65,8 @@ connect_wizard.start.new_desc: "Gece gündüz çalışır. Kiralık bir VPS gere
 connect_wizard.start.recommended: "önerilen"
 connect_wizard.start.demo: "Demo modu"
 connect_wizard.start.demo_desc: "Moonbot demo hesabı, emülatörde işlem. Borsa anahtarı gerekmez."
-connect_wizard.start.archive: "Moonbot ayar arşivinden…"
-connect_wizard.start.archive_desc: "Çekirdek, Moonbot'ta kaydedilmiş bir arşivin ayarlarıyla başlar ve borsaya onun anahtarlarıyla girer. Sistem yeniden kurulduktan sonra çekirdek sunucusuna böyle döner — eski portunu verin."
+connect_wizard.start.archive: "Moonbot Classic ayar arşivinden…"
+connect_wizard.start.archive_desc: "Çekirdek, Moonbot Classic'te kaydedilmiş bir arşivin ayarlarıyla başlar ve borsaya onun anahtarlarıyla girer. Sistem yeniden kurulduktan sonra çekirdek sunucusuna böyle döner — eski portunu verin."
 connect_wizard.start.archive_picked: "Arşiv: %{file}. Çekirdek bu ayarlarla başlar ve onların anahtarlarıyla girer."
 connect_wizard.start.archive_clear: "Arşivi kaldır"
 connect_wizard.start.move_title: "Çekirdeği Linux sunucusuna taşı"
@@ -74,7 +74,7 @@ connect_wizard.start.move_desc: "Windows'tan ya da başka bir Linux sunucusundan
 connect_wizard.start.connect_title: "Çalışan bir çekirdeği bağla"
 connect_wizard.start.connect_desc: "Windows, Linux veya bu bilgisayarda zaten çalışıyor."
 
-# --- Download Moonbot for Windows ---
+# --- Download Moonbot Classic for Windows ---
 connect_wizard.download.or: "veya"
 connect_wizard.download.title: "Windows için Moonbot Classic indir"
 connect_wizard.download.desc: "Terminal onu indirip başlatır ve kapanır."
@@ -150,7 +150,7 @@ connect_wizard.eula.save_failed: "Kabul kaydedilmedi: %{reason}"
 # --- The install ---
 connect_wizard.install.title: "Çekirdek kuruluyor"
 connect_wizard.install.sub: "Genellikle 1–2 dakika. Pencereyi kapatabilirsiniz — kurulum devam eder."
-connect_wizard.install.running: "Moonbot indiriliyor, çekirdek kontrol ediliyor ve başlatılıyor…"
+connect_wizard.install.running: "Moonbot çekirdeği indiriliyor, kontrol ediliyor ve başlatılıyor…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Borsa ve anahtarlar"
@@ -229,9 +229,9 @@ connect_wizard.by_key.key: "Anahtar"
 connect_wizard.by_key.connect: "Bağlan"
 connect_wizard.by_key.bad_key: "Bu bir çekirdek anahtarı değil: Moonbot Classic'te «Copy Key» düğmesiyle kopyalayın."
 connect_wizard.by_key.drop: "Çekirdeği kaldır"
-connect_wizard.by_key.port_title: "Moonbot sunucusunda bağlantı noktasını açın"
-connect_wizard.by_key.port_sub: "Terminal, Moonbot'a UDP üzerinden bağlanır. Bağlantı noktası kapalıyken bağlantı kurulamaz."
-connect_wizard.by_key.where: "Moonbot nerede çalışıyor"
+connect_wizard.by_key.port_title: "Moonbot çekirdeğinin sunucusunda bağlantı noktasını açın"
+connect_wizard.by_key.port_sub: "Terminal, çekirdeğe UDP üzerinden bağlanır. Bağlantı noktası kapalıyken bağlantı kurulamaz."
+connect_wizard.by_key.where: "Çekirdek nerede çalışıyor"
 connect_wizard.by_key.where_server: "Windows sunucusu"
 connect_wizard.by_key.where_linux: "Linux sunucusu"
 connect_wizard.by_key.where_local: "Bu bilgisayar"
@@ -248,7 +248,7 @@ connect_wizard.by_key.command_where: "Sunucuda: Başlat → cmd → sağ tıklay
 connect_wizard.by_key.hoster_title: "Barındırma sağlayıcısının koruması"
 connect_wizard.by_key.hoster_body: "Amazon ve Lightsail: panelde de gelen UDP %{port} trafiğine izin verin. Vultr, Hetzner: yalnızca sunucuya bir Firewall grubu bağlıysa."
 connect_wizard.by_key.local_title: "Bir bağlantı noktası açmak gerekmez"
-connect_wizard.by_key.local_body: "Moonbot ve terminal aynı bilgisayarda: dışarıya açık bir bağlantı noktası gerekmez."
+connect_wizard.by_key.local_body: "Çekirdek ve terminal aynı bilgisayarda: dışarıya açık bir bağlantı noktası gerekmez."
 connect_wizard.by_key.moonbot_title: "Moonbot Classic'te çekirdeği etkinleştirin"
 connect_wizard.by_key.moonbot_sub: "Sırasıyla: yeni anahtar, onay kutusu ve bağlantı noktası, uygula, test et ve en son kopyala."
 connect_wizard.by_key.path: "Sol alttaki yeşil daire («Info» penceresi) → Moon Kernel → Settings → Moon Proto penceresi"
@@ -360,7 +360,7 @@ connect_wizard.move.note.keys: "Borsa ve anahtarlar"
 connect_wizard.move.note.strategies: "strateji: %{n}"
 connect_wizard.move.note.history: "işlem geçmişi"
 connect_wizard.move.note.checking: "Sunucunun uygun olup olmadığına bakılıyor…"
-connect_wizard.move.note.server_fits: "Moonbot için uygun, %{port} portu boş"
+connect_wizard.move.note.server_fits: "Moonbot çekirdeği için uygun, %{port} portu boş"
 connect_wizard.move.note.installing: "Ayarlar yükleniyor ve çekirdek kuruluyor…"
 connect_wizard.move.note.installed: "%{dir} klasörüne kuruldu, henüz başlatılmadı"
 connect_wizard.move.note.removed: "Sunucudan silindi"
@@ -386,7 +386,7 @@ connect_wizard.state.login_error: "giriş hatası"
 connect_wizard.state.registration_error: "kayıt hatası"
 connect_wizard.state.action_required: "borsada işlem gerekli"
 connect_wizard.attach.pick: "Çalışan bir çekirdek seçin"
-connect_wizard.attach.empty: "Bu sunucuda çalışan bir MoonBot hizmeti bulunamadı."
+connect_wizard.attach.empty: "Bu sunucuda çalışan bir Moonbot çekirdeği hizmeti bulunamadı."
 connect_wizard.by_key.inactive: "Ayarlar - Bağlantılar bölümünde %{core} çekirdeğini ve %{group} grubunu etkinleştirip yeniden deneyin."
 
 # --- A core on this computer ---
@@ -418,7 +418,7 @@ connect_wizard.local.mode_real: "Gerçek işlem, işlemler borsaya gider"
 connect_wizard.local.mode_pending: "Çekirdeğin yanıtı bekleniyor"
 connect_wizard.local.mode_none: "Borsa bağlı değil, çekirdek işlem yapmaz"
 connect_wizard.local.done_no_exchange: "Çekirdek kuruldu"
-connect_wizard.local.no_exchange: "Terminal bu çekirdeğe henüz borsa anahtarı veremiyor. Kendi anahtarlarınızla işlem yapmak için «Bir tane daha bağla» düğmesine basın ve Linux sunucusundaki çekirdeği ya da kendi Moonbot çekirdeğinizi seçin. Anahtarsız denemek için demo modlu bir çekirdek kurun."
+connect_wizard.local.no_exchange: "Terminal bu çekirdeğe henüz borsa anahtarı veremiyor. Kendi anahtarlarınızla işlem yapmak için «Bir tane daha bağla» düğmesine basın ve Linux sunucusundaki çekirdeği ya da kendi Moonbot Classic çekirdeğinizi seçin. Anahtarsız denemek için demo modlu bir çekirdek kurun."
 connect_wizard.local.manage: "Çekirdeği durdurmak veya silmek için: Ayarlar → Çekirdekler."
 
 # --- An AI application connected after the core ---

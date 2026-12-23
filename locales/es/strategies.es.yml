@@ -208,7 +208,7 @@ strat.tree_counts_tip: "El núcleo aún no ha indicado qué estrategias se está
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Estrategias en ejecución en este núcleo, según los filtros de tipo y dirección."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "Todas las estrategias de este núcleo están detenidas."
 strat.tree_engine_stopped_tag: "detenido"
@@ -982,7 +982,7 @@ strat.quick_stopped: "detenidos"
 strat.quick_with_orders: "con órdenes abiertas"
 strat.quick_disabled: "estrategias desactivadas"
 strat.quick_chip_remove_tip: "Quitar el filtro"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Copiar sección"
 strat.section_menu_add: "Añadir sección a las copiadas"
 strat.section_menu_paste: "Pegar sección"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Elige las estrategias donde pegar la sección"
 strat.section_note_no_schema: "El núcleo no ha enviado la lista de campos de las estrategias elegidas: no hay dónde pegar"
 strat.reason_clip_is_section: "el portapapeles tiene una sección, no una estrategia"
 strat.reason_clip_unrecognized: "el portapapeles no tiene una estrategia"
-strat.note_clip_unrecognized: "El portapapeles no tiene una estrategia: se puede pegar una estrategia, una carpeta o una sección copiadas aquí o en MoonBot"
+strat.note_clip_unrecognized: "El portapapeles no tiene una estrategia: se puede pegar una estrategia, una carpeta o una sección copiadas aquí o en Moonbot Classic"
 strat.reason_clip_not_for_core: "la estrategia no encaja en este núcleo"
 strat.tab_triggers: "Disparadores"
 strat.tab_triggers_tip: "Mapa de claves de disparo: quién pone cada número, quién arranca con él o queda en la lista negra por él, qué números están libres. Elija qué mostrar en el árbol de la izquierda."

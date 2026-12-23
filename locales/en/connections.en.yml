@@ -36,8 +36,8 @@ conn.endpoint_no_address: "The key has no address, so enter one for a remote cor
 
 
 # Tooltips.
-conn.tip.key: "Copy the key after setting up the core in Moonbot."
-conn.key_ph: "Copy Key in Moonbot"
+conn.tip.key: "Copy the key after setting up the core in Moonbot Classic."
+conn.key_ph: "Copy Key in MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "bundle name or default"
@@ -109,10 +109,10 @@ conn.card.delete_title: "Delete the core?"
 conn.card.delete_body: "Core \"%{name}\" leaves the settings when you save. Its charts and reports stay."
 conn.card.delete_confirm: "Delete"
 conn.card.cancel: "Cancel"
-conn.card.bad_key: "Key unreadable or rejected — paste a fresh copy from Moonbot."
+conn.card.bad_key: "Key unreadable or rejected — paste a fresh copy from Moonbot Classic."
 conn.empty.title: "No cores yet"
 conn.empty.body: "Click “Connect a core…” — the wizard guides you through the port, the Moon Proto window and the key."
-conn.empty.import: "Import from Moonbot…"
+conn.empty.import: "Import from Moonbot Classic…"
 conn.add_core_btn: "Add core"
 conn.connect_core_btn: "Connect a core…"
 conn.card.compact_on: "Turn Compact on…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "Warning: the whitelists name %{n} coins, but the core l
 conn.compact.warn_unknown: "The core's strategies have not arrived yet (or their delivery is off), so the whitelists cannot be checked. If the checked strategies have no whitelists, the core will load only BTC."
 conn.compact.loads: "Coins from the whitelists to load: %{n} (strategies with a list: %{strategies})."
 conn.compact.loads_masks: "Plus masks: %{masks}."
-conn.compact.restart_note: "Only a Linux core running as a service switches: it saves the mode and restarts, usually within a minute or two, and its strategies stop meanwhile. A core on Windows refuses; a MoonBot with windows has this mode in its own system settings."
+conn.compact.restart_note: "Only a Linux core running as a service switches: it saves the mode and restarts, usually within a minute or two, and its strategies stop meanwhile. A core on Windows refuses; Moonbot Classic has this mode in its own system settings."
 conn.compact.no: "No"
 conn.compact.yes: "Yes, switch"
 conn.compact.not_sent: "The switch was not sent: %{error}"

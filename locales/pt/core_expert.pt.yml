@@ -1,8 +1,8 @@
-# Expert core-settings window: Moonbot's own Settings dialog reproduced over the wire.
-# Tab labels deliberately repeat Moonbot's own wording, so a trader reads the same strip here —
-# including `tab_hotkeys`, which Moonbot itself writes in Latin script in every language.
+# Expert core-settings window: Moonbot Classic's own Settings dialog reproduced over the wire.
+# Tab labels deliberately repeat Moonbot Classic's own wording, so a trader reads the same strip here —
+# including `tab_hotkeys`, which Moonbot Classic itself writes in Latin script in every language.
 # The two pages the compact gear popup also draws (Основные, Автостарт), and the OK/Cancel pair,
-# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot page cannot
+# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot Classic page cannot
 # end up named differently by the two faces of the same gear.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
@@ -16,7 +16,7 @@ core_expert.tab_interface: "Interface"
 core_expert.tab_hotkeys: "Hotkeys"
 core_expert.no_core: "Escolha um núcleo na lista à esquerda. Ctrl+clique adiciona um núcleo à seleção, Shift+clique seleciona um intervalo — OK grava os parâmetros alterados em todos os núcleos selecionados."
 core_expert.waiting: "Aguardando as configurações do núcleo — ele as envia em segundo plano depois de conectar."
-core_expert.replaced: "Outro processo do Moonbot agora responde nesta conexão. A página anterior foi descartada em vez de gravada no processo novo; as mudanças preparadas ficam e serão aplicadas na página nova quando ela chegar."
+core_expert.replaced: "Outro processo do núcleo do Moonbot agora responde nesta conexão. A página anterior foi descartada em vez de gravada no processo novo; as mudanças preparadas ficam e serão aplicadas na página nova quando ela chegar."
 core_expert.stale: "O link com o núcleo não está pronto: esta página é um snapshot retido e não será enviada até o núcleo responder de novo."
 core_expert.write_refused: "Enviado para %{sent} de %{total} núcleos: o resto não tem página ou recusou. A janela fica aberta com as mudanças preparadas — estreite a seleção ou tente de novo."
 
@@ -37,7 +37,7 @@ core_expert.plan_skipped: "sem página: %{n} — serão pulados"
 core_expert.page_todo: "Esta página ainda não foi portada. A moldura está no lugar: abas, modo especialista e o envio no OK."
 core_expert.page_absent: "A chave API é mostrada só para leitura. O segredo, a senha e a licença não passam pelo fio: ficam fora do subconjunto seguro. Os demais controles desta página estão bloqueados; OK ainda envia o resto da página de configurações do núcleo."
 
-# --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
+# --- "Основные" page: rows Moonbot Classic draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Analisar moedas na inicialização"
 core_expert.gen_stop_loss: "Stop loss: vender quando o preço < [entrada] %{v}%"
 core_expert.gen_trailing_add: "Somar +%{v}% ao trailing a cada % do preço"
@@ -56,8 +56,8 @@ core_expert.gen_deltas_use_trades: "Os deltas levam os negócios em conta"
 core_expert.gen_manual_mode: "Modo manual: o núcleo não entra sozinho"
 core_expert.gen_dont_buy_delisted: "Não comprar moedas em delisting"
 core_expert.as_cancel_buys_on_exit: "Cancelar ordens de entrada ao sair"
-core_expert.as_cancel_buys_on_exit_hint: "Num encerramento normal, incluindo a paragem de um núcleo em Linux, o núcleo cancela as suas próprias ordens de entrada — manuais e de estratégias, e os restos por preencher de execuções parciais — e não restaura as entradas pendentes após reiniciar. As posições continuam abertas. Fechar o terminal não conta. Não atua num bot que funciona ele próprio como cliente MoonProto. Moonbot 7.73 N2 ou mais recente."
-core_expert.as_cancel_buys_on_exit_absent: "O núcleo não enviou esta definição. É necessário Moonbot 7.73 N2 ou mais recente; num núcleo mais antigo esta opção não está disponível."
+core_expert.as_cancel_buys_on_exit_hint: "Num encerramento normal, incluindo a paragem de um núcleo em Linux, o núcleo cancela as suas próprias ordens de entrada — manuais e de estratégias, e os restos por preencher de execuções parciais — e não restaura as entradas pendentes após reiniciar. As posições continuam abertas. Fechar o terminal não conta. Não atua num bot que funciona ele próprio como cliente MoonProto. Núcleo do Moonbot 7.73 N2 ou mais recente."
+core_expert.as_cancel_buys_on_exit_absent: "O núcleo não enviou esta definição. É necessário o núcleo do Moonbot 7.73 N2 ou mais recente; num núcleo mais antigo esta opção não está disponível."
 core_expert.gen_entry_frame: "Entrada padrão"
 core_expert.gen_entry_hint: "Para entradas sem tamanho nem preço próprios — autocompra pelo Telegram e pela área de transferência. As ordens manuais do terminal mantêm o próprio tamanho."
 core_expert.gen_fixed_balance: "Valor de entrada fixo"
@@ -351,7 +351,7 @@ core_expert.sp_report_to_telegram: "Report to Telegram"
 core_expert.sp_autosell: "AutoSell"
 core_expert.sp_skip_balances: "Não controlar estes saldos:"
 core_expert.sp_open_udp_port: "Abra a porta UDP 2704 no VDS que roda o follower-bot."
-core_expert.wd_absent: "O núcleo não enviou o estado dos observadores. É necessário Moonbot 7.72 L6 com suporte a service settings; num núcleo mais antigo este bloco não está disponível."
+core_expert.wd_absent: "O núcleo não enviou o estado dos observadores. É necessário o núcleo do Moonbot 7.72 L6 com suporte a service settings; num núcleo mais antigo este bloco não está disponível."
 core_expert.svc_stale: "A ligação ao núcleo caiu: é mostrado o último estado conhecido e nada pode ser editado até o núcleo responder de novo."
 core_expert.wd_no_controller: "O controlador de observadores não está a correr no núcleo: a tabela é só de leitura."
 core_expert.wd_unsupported: "A plataforma ou a exchange do núcleo não suporta observadores: a tabela é só de leitura."
@@ -400,7 +400,7 @@ core_expert.wd_duplicate: "duplicado"
 core_expert.wd_heartbeat: "Sinal dos bots (IP)"
 core_expert.wd_price: "Preço, %"
 core_expert.wd_time: "Tempo, s"
-core_expert.remote_absent: "O núcleo não reporta as definições do bot de saída. É necessário Moonbot 7.72 L6 com suporte a service settings; num núcleo mais antigo o canal e o bot próprio não estão disponíveis aqui."
+core_expert.remote_absent: "O núcleo não reporta as definições do bot de saída. É necessário o núcleo do Moonbot 7.72 L6 com suporte a service settings; num núcleo mais antigo o canal e o bot próprio não estão disponíveis aqui."
 core_expert.remote_anchor_only: "O canal, o PIN e o token do bot pertencem apenas ao núcleo \"%{core}\". O OK da janela não os envia — o bloco tem os seus próprios botões."
 core_expert.remote_save_bot: "Guardar bot"
 core_expert.remote_token_keep: "Token guardado. Vazio = manter"
@@ -414,14 +414,14 @@ core_expert.remote_waiting: "A aguardar o estado do Telegram do núcleo. Se nunc
 core_expert.sp_udp_server: "Servidor UDP: %{v}"
 core_expert.as_restart_after_min: "Reiniciar após %{v} minutos"
 
-# --- Moonbot's own appearance (pages/view.rs). ---
-core_expert.view_frame: "Aparência do próprio Moonbot — não altera este terminal"
+# --- Moonbot Classic's own appearance (pages/view.rs). ---
+core_expert.view_frame: "Aparência do próprio Moonbot Classic — não altera este terminal"
 core_expert.view_sec_volumes: "Volumes no gráfico"
 core_expert.view_sec_candles: "Velas e preço"
 core_expert.view_sec_overlays: "Sobreposições"
 core_expert.view_sec_annotations: "Anotações, desenhos, mapa de calor"
 core_expert.view_sec_orders: "Ordens e alertas"
-core_expert.view_sec_windows: "Janelas do Moonbot"
+core_expert.view_sec_windows: "Janelas do Moonbot Classic"
 core_expert.view_sec_news: "Notícias e cartão de IA"
 core_expert.view_opt_overlay: "Sobreposto"
 core_expert.view_opt_stack: "Empilhado"

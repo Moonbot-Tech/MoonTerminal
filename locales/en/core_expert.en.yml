@@ -1,8 +1,8 @@
-# Expert core-settings window: Moonbot's own Settings dialog reproduced over the wire.
-# Tab labels deliberately repeat Moonbot's own wording, so a trader reads the same strip here —
-# including `tab_hotkeys`, which Moonbot itself writes in Latin script in every language.
+# Expert core-settings window: Moonbot Classic's own Settings dialog reproduced over the wire.
+# Tab labels deliberately repeat Moonbot Classic's own wording, so a trader reads the same strip here —
+# including `tab_hotkeys`, which Moonbot Classic itself writes in Latin script in every language.
 # The two pages the compact gear popup also draws (Основные, Автостарт), and the OK/Cancel pair,
-# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot page cannot
+# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot Classic page cannot
 # end up named differently by the two faces of the same gear.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
@@ -16,7 +16,7 @@ core_expert.tab_interface: "Interface"
 core_expert.tab_hotkeys: "Hotkeys"
 core_expert.no_core: "Pick a core in the list on the left. Ctrl+click adds a core to the selection, Shift+click selects a range — OK writes the changed parameters to every selected core."
 core_expert.waiting: "Waiting for the core's settings — the core sends them in the background after connecting."
-core_expert.replaced: "A different Moonbot process now answers on this connection. The previous page was dropped rather than written into the new process; the staged changes are kept and will be laid over the new page when it arrives."
+core_expert.replaced: "A different Moonbot core process now answers on this connection. The previous page was dropped rather than written into the new process; the staged changes are kept and will be laid over the new page when it arrives."
 core_expert.stale: "The link to the core is not ready: this page is a retained snapshot and will not be sent until the core answers again."
 core_expert.write_refused: "Sent to %{sent} of %{total} cores: the rest have no page or refused it. The window stays open with the changes staged — narrow the selection or retry."
 
@@ -37,7 +37,7 @@ core_expert.plan_skipped: "without a page: %{n} — will be skipped"
 core_expert.page_todo: "This page is not ported yet. The frame is in place: tabs, expert mode and the send on OK."
 core_expert.page_absent: "The API key is shown read-only. The secret, the password and the licence never cross the wire: they are outside the safe subset. The other controls of this page are blocked; OK still sends the rest of the core's settings page."
 
-# --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
+# --- "Основные" page: rows Moonbot Classic draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Analyse coins on startup"
 core_expert.gen_stop_loss: "Stop loss: sell when price < [entry] %{v}%"
 core_expert.gen_trailing_add: "Add +%{v}% to the trailing for every % of price"
@@ -56,8 +56,8 @@ core_expert.gen_deltas_use_trades: "Deltas take trades into account"
 core_expert.gen_manual_mode: "Manual mode: the core takes no entries on its own"
 core_expert.gen_dont_buy_delisted: "Don't buy delisted coins"
 core_expert.as_cancel_buys_on_exit: "Cancel entry orders on exit"
-core_expert.as_cancel_buys_on_exit_hint: "On a normal shutdown, including a Linux core being stopped, the core cancels its own entry orders — manual and strategy ones, unfilled remainders of partial fills — and does not restore pending entries after a restart. Positions stay open. Closing the terminal does not count. Not active on a bot that itself runs as a MoonProto client. Moonbot 7.73 N2 and newer."
-core_expert.as_cancel_buys_on_exit_absent: "The core has not sent this setting. It needs Moonbot 7.73 N2 or newer; on an older core this switch is unavailable."
+core_expert.as_cancel_buys_on_exit_hint: "On a normal shutdown, including a Linux core being stopped, the core cancels its own entry orders — manual and strategy ones, unfilled remainders of partial fills — and does not restore pending entries after a restart. Positions stay open. Closing the terminal does not count. Not active on a bot that itself runs as a MoonProto client. Moonbot core 7.73 N2 and newer."
+core_expert.as_cancel_buys_on_exit_absent: "The core has not sent this setting. It needs Moonbot core 7.73 N2 or newer; on an older core this switch is unavailable."
 core_expert.gen_entry_frame: "Default entry"
 core_expert.gen_entry_hint: "For entries with no size or price of their own — Telegram and clipboard autobuy. The terminal's manual orders keep their own size."
 core_expert.gen_fixed_balance: "Fixed entry amount"
@@ -351,7 +351,7 @@ core_expert.sp_report_to_telegram: "Report to Telegram"
 core_expert.sp_autosell: "AutoSell"
 core_expert.sp_skip_balances: "Do not control these balances:"
 core_expert.sp_open_udp_port: "Open UDP port 2704 on the VDS running the follower bot."
-core_expert.wd_absent: "The core has sent no observer state. This needs Moonbot 7.72 L6 with service-settings support; on an older core this block is unavailable."
+core_expert.wd_absent: "The core has sent no observer state. This needs Moonbot core 7.72 L6 with service-settings support; on an older core this block is unavailable."
 core_expert.svc_stale: "The link to the core dropped: the last known state is shown, and nothing can be edited until the core answers again."
 core_expert.wd_no_controller: "The observer controller is not running on the core: the table is read-only."
 core_expert.wd_unsupported: "The core's platform or exchange does not support observers: the table is read-only."
@@ -400,7 +400,7 @@ core_expert.wd_duplicate: "duplicate"
 core_expert.wd_heartbeat: "Bot heartbeat (IP)"
 core_expert.wd_price: "Price, %"
 core_expert.wd_time: "Time, s"
-core_expert.remote_absent: "The core reports no outgoing-bot settings. This needs Moonbot 7.72 L6 with service-settings support; on an older core the channel and own bot are not available here."
+core_expert.remote_absent: "The core reports no outgoing-bot settings. This needs Moonbot core 7.72 L6 with service-settings support; on an older core the channel and own bot are not available here."
 core_expert.remote_anchor_only: "The channel, the PIN and the bot token belong to core \"%{core}\" alone. The window's OK does not send them — the block has its own buttons."
 core_expert.remote_save_bot: "Save bot"
 core_expert.remote_token_keep: "Token saved. Leave empty to keep"
@@ -414,14 +414,14 @@ core_expert.remote_waiting: "Waiting for the core's Telegram state. If it never 
 core_expert.sp_udp_server: "UDP server: %{v}"
 core_expert.as_restart_after_min: "Restart after %{v} minutes"
 
-# --- Moonbot's own appearance (pages/view.rs). ---
-core_expert.view_frame: "Moonbot's own appearance — does not change this terminal"
+# --- Moonbot Classic's own appearance (pages/view.rs). ---
+core_expert.view_frame: "Moonbot Classic's own appearance — does not change this terminal"
 core_expert.view_sec_volumes: "Chart volumes"
 core_expert.view_sec_candles: "Candles and price"
 core_expert.view_sec_overlays: "Overlays"
 core_expert.view_sec_annotations: "Annotations, drawings, heatmap"
 core_expert.view_sec_orders: "Orders and alerts"
-core_expert.view_sec_windows: "Moonbot windows"
+core_expert.view_sec_windows: "Moonbot Classic windows"
 core_expert.view_sec_news: "News and AI card"
 core_expert.view_opt_overlay: "Overlay"
 core_expert.view_opt_stack: "Stacked"

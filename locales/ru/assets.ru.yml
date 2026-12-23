@@ -94,12 +94,12 @@ assets.market_sell_q: "Точно продать %{coin} по маркету?"
 assets.market_sell_scope_changed: "Продажа отменена: ядро больше не входит в текущую область активов."
 assets.order: "Order"
 # Tooltip of the Order button on a position row: the core cancels its own sells on the market and
-# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot's
+# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot Classic's
 # `Order` gesture for a limit that was left behind by the market.
-assets.order_hint: "Переставить продажу: снять свои ордера по %{coin} и выставить лимитный на закрытие всей позиции (как Order в Moonbot)"
-# Tooltip of the same button on a spot holding: Moonbot's Pending Order window in SELL mode.
-assets.order_hint_spot: "Выставить лимитную продажу %{coin}: окно ордера с ценой и размером (как Order в Moonbot на споте)"
-# --- The spot Order dialog (Moonbot's Pending Order window, SELL type) ---
+assets.order_hint: "Переставить продажу: снять свои ордера по %{coin} и выставить лимитный на закрытие всей позиции (как Order в Moonbot Classic)"
+# Tooltip of the same button on a spot holding: Moonbot Classic's Pending Order window in SELL mode.
+assets.order_hint_spot: "Выставить лимитную продажу %{coin}: окно ордера с ценой и размером (как Order в Moonbot Classic на споте)"
+# --- The spot Order dialog (Moonbot Classic's Pending Order window, SELL type) ---
 assets.order_dialog.title: "Продать %{coin}"
 assets.order_dialog.side: "Ордер"
 assets.order_dialog.size: "Размер, %{coin}"

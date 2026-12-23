@@ -1,5 +1,5 @@
-# Screener window with a Moonbot-style coin table.
-# Column headers (Vol./ASK/Funding/…) are Moonbot domain tokens and remain untranslated in code.
+# Screener window with a coin table.
+# Column headers (Vol./ASK/Funding/…) are Moonbot Classic domain tokens and remain untranslated in code.
 _version: 1
 
 screener.core_group_one: "%{n} núcleo"
@@ -39,7 +39,7 @@ screener.all_cores: "Todos los núcleos"
 screener.cores_n: "Núcleos: %{n}"
 screener.columns: "Columnas"
 screener.filters: "Filtros"
-# The cross-listing column and the list that filters it. The three values are Moonbot's own words for its
+# The cross-listing column and the list that filters it. The three values are Moonbot Classic's own words for its
 # `ListedType` strategy filter and stay English in the filter menu.
 screener.listed_both: "Both"
 screener.listed_spot_only: "Spot Only"

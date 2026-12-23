@@ -3,7 +3,7 @@ _version: 1
 presets.skipped: "Sem suporte nesta versão: %{names}"
 
 presets.name.style_moonbot: "Clássico"
-presets.description.style_moonbot: "Como no MoonBot, com moedas e BTC à esquerda, gráfico com seu livro de ofertas e detecções no topo."
+presets.description.style_moonbot: "Como no Moonbot Classic, com moedas e BTC à esquerda, gráfico com seu livro de ofertas e detecções no topo."
 presets.name.arbitrage: "Arbitragem"
 presets.description.arbitrage: "Clássico com livros de outras corretoras alinhados ao gráfico para ver o melhor preço."
 presets.name.scalping: "Scalping"

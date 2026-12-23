@@ -1349,7 +1349,7 @@ impl SessionManager {
             data.server_version_suffix.as_deref(),
         ) {
             return Err(anyhow!(
-                "core build does not restart on request (needs MoonBot 7.73 N10)"
+                "core build does not restart on request (needs Moonbot core 7.73 N10)"
             ));
         }
         self.send_core_cmd(core, CoreCmd::RestartProcess, "restart process")
@@ -1383,7 +1383,7 @@ impl SessionManager {
             data.server_version_suffix.as_deref(),
         ) {
             return Err(anyhow!(
-                "core build does not switch Compact mode on request (needs MoonBot 7.73 N7)"
+                "core build does not switch Compact mode on request (needs Moonbot core 7.73 N7)"
             ));
         }
         self.send_core_cmd(

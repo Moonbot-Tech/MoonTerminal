@@ -1132,12 +1132,12 @@ running-instances)
 check)
     port=$1
     arch=$(uname -m)
-    test "$arch" = x86_64 || { echo "MoonBot for Linux needs x86_64; this server is $arch" >&2; exit 1; }
+    test "$arch" = x86_64 || { echo "The Moonbot core for Linux needs x86_64; this server is $arch" >&2; exit 1; }
     libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || echo 'glibc 0')
     version=${libc#glibc }
     lowest=$(printf '2.38\n%s\n' "$version" | sort -V | head -n 1)
-    test "$lowest" = 2.38 || { echo "MoonBot for Linux needs glibc 2.38 or newer; this server has $libc. Choose Ubuntu 24.04 or newer, or Debian 13 or newer, on x86-64." >&2; exit 1; }
-    test -d /run/systemd/system || { echo 'MoonBot for Linux runs as a systemd service; this server has no systemd' >&2; exit 1; }
+    test "$lowest" = 2.38 || { echo "The Moonbot core for Linux needs glibc 2.38 or newer; this server has $libc. Choose Ubuntu 24.04 or newer, or Debian 13 or newer, on x86-64." >&2; exit 1; }
+    test -d /run/systemd/system || { echo 'The Moonbot core for Linux runs as a systemd service; this server has no systemd' >&2; exit 1; }
     missing=''
     for tool in curl unzip ss; do
         command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
@@ -1290,7 +1290,7 @@ install-fresh)
         --connect-timeout 20 --max-time 600 --output "$work/package.zip" "$url"
     unzip -q "$work/package.zip" -d "$dest"
     (cd "$dest" && sha256sum --quiet --check SHA256SUMS)
-    test -f "$dest/mb" || { echo 'This MoonBot package has no command line (mb): a newer package is needed' >&2; exit 1; }
+    test -f "$dest/mb" || { echo 'This Moonbot core package has no command line (mb): a newer package is needed' >&2; exit 1; }
     # The package is whole: a small server gets its swap before the core's first start.
     test -n "$local" || ensure_swap
     test -n "$local" || ensure_keep_ip
@@ -1560,7 +1560,7 @@ retarget)
     # recorded rule: the new port is admitted the way open-udp admits one, nothing is recorded,
     # and no rule is deleted — whatever admits its old port is not ours to take away.
     if test ! -f "$dest/$marker"; then
-        test -x "$dest/MoonBot" || { echo "$dest is not a MoonBot instance" >&2; exit 1; }
+        test -x "$dest/MoonBot" || { echo "$dest is not a Moonbot core instance" >&2; exit 1; }
         if ufw_active; then
             ufw_open "$p" "$dest"
         fi

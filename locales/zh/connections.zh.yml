@@ -36,8 +36,8 @@ conn.endpoint_no_address: "密钥中没有地址，远程内核请在此填写�
 
 
 # Tooltips.
-conn.tip.key: "在 Moonbot 中配置内核后复制密钥。"
-conn.key_ph: "在 Moonbot 中 Copy Key"
+conn.tip.key: "在 Moonbot Classic 中配置内核后复制密钥。"
+conn.key_ph: "在 MBC 中 Copy Key"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "组合名称或默认设置"
@@ -109,10 +109,10 @@ conn.card.delete_title: "删除内核？"
 conn.card.delete_body: "内核“%{name}”将在保存后从设置中移除。其图表和报告会保留。"
 conn.card.delete_confirm: "删除"
 conn.card.cancel: "取消"
-conn.card.bad_key: "密钥无法读取或已被拒绝，请从 Moonbot 重新复制并粘贴。"
+conn.card.bad_key: "密钥无法读取或已被拒绝，请从 Moonbot Classic 重新复制并粘贴。"
 conn.empty.title: "还没有内核"
 conn.empty.body: "点击“连接内核…”，向导将依次指导你设置端口、打开 Moon Proto 窗口和复制密钥。"
-conn.empty.import: "从 Moonbot 导入…"
+conn.empty.import: "从 Moonbot Classic 导入…"
 conn.add_core_btn: "添加内核"
 conn.connect_core_btn: "连接内核…"
 conn.card.compact_on: "开启 Compact…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "注意：白名单中有 %{n} 个币，但内核最多�
 conn.compact.warn_unknown: "内核的策略尚未到达（或已关闭接收），无法检查白名单。如果已勾选的策略没有白名单，内核只会加载 BTC。"
 conn.compact.loads: "将从白名单加载的币：%{n}（带白名单的策略：%{strategies}）。"
 conn.compact.loads_masks: "另有通配：%{masks}。"
-conn.compact.restart_note: "只有以服务方式运行的 Linux 内核才能切换：它会保存模式并重启，通常一两分钟，期间策略停止。Windows 上的内核会拒绝；带窗口的 MoonBot 在其自身的系统设置中有此模式。"
+conn.compact.restart_note: "只有以服务方式运行的 Linux 内核才能切换：它会保存模式并重启，通常一两分钟，期间策略停止。Windows 上的内核会拒绝；Moonbot Classic 在其自身的系统设置中有此模式。"
 conn.compact.no: "否"
 conn.compact.yes: "是，切换"
 conn.compact.not_sent: "切换未发送：%{error}"

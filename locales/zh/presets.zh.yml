@@ -3,7 +3,7 @@ _version: 1
 presets.skipped: "已跳过 %{names}，此版本不支持"
 
 presets.name.style_moonbot: "经典"
-presets.description.style_moonbot: "沿用 MoonBot 布局，左侧为币种和 BTC，图表自带订单簿，上方显示检测动态。"
+presets.description.style_moonbot: "沿用 Moonbot Classic 布局，左侧为币种和 BTC，图表自带订单簿，上方显示检测动态。"
 presets.name.arbitrage: "套利"
 presets.description.arbitrage: "在经典布局上添加其他交易所的订单簿，与图表对齐，方便比较价格。"
 presets.name.scalping: "剥头皮"

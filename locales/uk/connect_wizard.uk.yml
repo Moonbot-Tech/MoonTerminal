@@ -1,4 +1,4 @@
-# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot for Windows.
+# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot Classic for Windows.
 _version: 1
 
 connect_wizard.window_title: "Підключення ядра"
@@ -17,9 +17,9 @@ connect_wizard.install_failed: "Ядро не встановлено, на се�
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Вхід на сервер: %{user}"
-connect_wizard.line.downloading: "Завантажуємо Moonbot і ставимо службу…"
-connect_wizard.line.downloading_demo: "Завантажуємо Moonbot, кладемо демо-налаштування і ставимо службу…"
-connect_wizard.line.downloading_archive: "Завантажуємо Moonbot, кладемо налаштування з архіву й ставимо службу…"
+connect_wizard.line.downloading: "Завантажуємо ядро Moonbot і ставимо службу…"
+connect_wizard.line.downloading_demo: "Завантажуємо ядро Moonbot, кладемо демо-налаштування і ставимо службу…"
+connect_wizard.line.downloading_archive: "Завантажуємо ядро Moonbot, кладемо налаштування з архіву й ставимо службу…"
 connect_wizard.line.installed: "Ядро встановлено в %{dir} і запущено"
 connect_wizard.line.swap_made: "На сервері не більше 1 ГБ пам'яті й не було свопу: створено файл підкачки %{mb} МБ, він увімкнеться й після перезавантаження"
 connect_wizard.line.swap_no_room: "Своп не створено: на диску вільно %{free} МБ, поруч із файлом підкачки місця б не лишилося. Встановлення триває"
@@ -57,7 +57,7 @@ connect_wizard.start.theme: "Тема"
 connect_wizard.start.look_failed: "Мову й тему не збережено: %{reason}"
 connect_wizard.start.look_in_settings: "Поки відкрито Налаштування, мову й тему змінюйте там."
 connect_wizard.start.first_title: "Ядер поки немає — підключімо перше"
-connect_wizard.start.first_sub: "Термінал працює через ядро Moonbot. Поставте нове на свій сервер або підключіть ядро Moonbot, який у вас уже є."
+connect_wizard.start.first_sub: "Термінал працює через ядро Moonbot. Поставте нове на свій сервер або підключіть ядро Moonbot, яке у вас уже є."
 connect_wizard.start.title: "Що зробимо?"
 connect_wizard.start.sub: "Підключено ядер: %{n}. Можна поставити нове, перенести наявне на інший сервер або підключитися до ядра Moonbot."
 connect_wizard.start.new_title: "Нове ядро на Linux-сервері"
@@ -65,8 +65,8 @@ connect_wizard.start.new_desc: "Працює цілодобово. Потріб�
 connect_wizard.start.recommended: "рекомендуємо"
 connect_wizard.start.demo: "Демо-режим"
 connect_wizard.start.demo_desc: "Демо-акаунт Moonbot, торгівля в емуляторі. Ключі біржі не потрібні."
-connect_wizard.start.archive: "З архіву налаштувань Moonbot…"
-connect_wizard.start.archive_desc: "Ядро запуститься на налаштуваннях з архіву, збереженого в Moonbot, і ввійде на біржу з його ключами. Так ядро повертається на сервер після перевстановлення системи — вкажіть попередній порт."
+connect_wizard.start.archive: "З архіву налаштувань Moonbot Classic…"
+connect_wizard.start.archive_desc: "Ядро запуститься на налаштуваннях з архіву, збереженого в Moonbot Classic, і ввійде на біржу з його ключами. Так ядро повертається на сервер після перевстановлення системи — вкажіть попередній порт."
 connect_wizard.start.archive_picked: "Архів: %{file}. Ядро запуститься на цих налаштуваннях і ввійде на біржу з їхніми ключами."
 connect_wizard.start.archive_clear: "Прибрати архів"
 connect_wizard.start.move_title: "Перенести ядро на Linux-сервер"
@@ -74,7 +74,7 @@ connect_wizard.start.move_desc: "З Windows або з іншого Linux-сер�
 connect_wizard.start.connect_title: "Підключити ядро, що працює"
 connect_wizard.start.connect_desc: "Воно вже працює на Windows, на Linux або на цьому комп’ютері."
 
-# --- Download Moonbot for Windows ---
+# --- Download Moonbot Classic for Windows ---
 connect_wizard.download.or: "або"
 connect_wizard.download.title: "Завантажити Moonbot Classic для Windows"
 connect_wizard.download.desc: "Термінал завантажить і запустить його, а сам закриється."
@@ -150,7 +150,7 @@ connect_wizard.eula.save_failed: "Згоду не збережено: %{reason}"
 # --- The install ---
 connect_wizard.install.title: "Ставимо ядро"
 connect_wizard.install.sub: "Зазвичай 1–2 хвилини. Вікно можна закрити — встановлення продовжиться."
-connect_wizard.install.running: "Завантажуємо Moonbot, перевіряємо й запускаємо ядро…"
+connect_wizard.install.running: "Завантажуємо ядро Moonbot, перевіряємо й запускаємо його…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Біржа і ключі"
@@ -229,9 +229,9 @@ connect_wizard.by_key.key: "Ключ"
 connect_wizard.by_key.connect: "Підключити"
 connect_wizard.by_key.bad_key: "Це не ключ ядра: скопіюйте його в Moonbot Classic кнопкою «Copy Key»."
 connect_wizard.by_key.drop: "Видалити ядро"
-connect_wizard.by_key.port_title: "Відкрийте порт на сервері з Moonbot"
-connect_wizard.by_key.port_sub: "Термінал підключається до Moonbot через UDP. Поки порт закритий, підключення не буде."
-connect_wizard.by_key.where: "Де працює Moonbot"
+connect_wizard.by_key.port_title: "Відкрийте порт на сервері з ядром Moonbot"
+connect_wizard.by_key.port_sub: "Термінал підключається до ядра через UDP. Поки порт закритий, підключення не буде."
+connect_wizard.by_key.where: "Де працює ядро"
 connect_wizard.by_key.where_server: "Сервер Windows"
 connect_wizard.by_key.where_linux: "Сервер Linux"
 connect_wizard.by_key.where_local: "Цей комп’ютер"
@@ -248,7 +248,7 @@ connect_wizard.by_key.command_where: "На сервері: «Пуск» → cmd 
 connect_wizard.by_key.hoster_title: "Власний захист хостера"
 connect_wizard.by_key.hoster_body: "Amazon і Lightsail — дозвольте вхідний UDP %{port} також у панелі. Vultr, Hetzner — лише якщо до сервера прив’язана група Firewall."
 connect_wizard.by_key.local_title: "Нічого відкривати не потрібно"
-connect_wizard.by_key.local_body: "Moonbot і термінал на одному комп’ютері — зовнішній порт не потрібен."
+connect_wizard.by_key.local_body: "Ядро і термінал на одному комп’ютері — зовнішній порт не потрібен."
 connect_wizard.by_key.moonbot_title: "Увімкніть ядро в Moonbot Classic"
 connect_wizard.by_key.moonbot_sub: "Саме в цьому порядку: новий ключ, позначка й порт, застосувати, тест і лише потім копіювати."
 connect_wizard.by_key.path: "Зелений кружечок унизу ліворуч (вікно «Info») → Moon Kernel → Settings → вікно Moon Proto"
@@ -360,7 +360,7 @@ connect_wizard.move.note.keys: "Біржа і ключі"
 connect_wizard.move.note.strategies: "стратегій: %{n}"
 connect_wizard.move.note.history: "історія угод"
 connect_wizard.move.note.checking: "Дивимося, чи підходить сервер…"
-connect_wizard.move.note.server_fits: "Підходить для Moonbot, порт %{port} вільний"
+connect_wizard.move.note.server_fits: "Підходить для ядра Moonbot, порт %{port} вільний"
 connect_wizard.move.note.installing: "Завантажуємо налаштування і ставимо ядро…"
 connect_wizard.move.note.installed: "Встановлено в теку %{dir}, ще не запущено"
 connect_wizard.move.note.removed: "Видалено з сервера"
@@ -386,7 +386,7 @@ connect_wizard.state.login_error: "помилка входу"
 connect_wizard.state.registration_error: "помилка реєстрації"
 connect_wizard.state.action_required: "потрібна дія на біржі"
 connect_wizard.attach.pick: "Виберіть запущене ядро"
-connect_wizard.attach.empty: "На цьому сервері не знайдено запущеної служби MoonBot."
+connect_wizard.attach.empty: "На цьому сервері не знайдено запущеної служби ядра Moonbot."
 connect_wizard.by_key.inactive: "У Налаштуваннях - Підключення увімкніть ядро %{core} та його групу %{group}, потім спробуйте ще раз."
 
 # --- A core on this computer ---
@@ -418,7 +418,7 @@ connect_wizard.local.mode_real: "Реальна торгівля, угоди й�
 connect_wizard.local.mode_pending: "Чекаємо на відповідь ядра"
 connect_wizard.local.mode_none: "Біржу не підключено, ядро не торгує"
 connect_wizard.local.done_no_exchange: "Ядро встановлено"
-connect_wizard.local.no_exchange: "Передати цьому ядру ключі біржі з термінала поки не можна. Щоб торгувати зі своїми ключами, натисніть «Підключити ще одне» і виберіть ядро на Linux-сервері або ядро свого Moonbot. Щоб спробувати без ключів, поставте ядро з демо-режимом."
+connect_wizard.local.no_exchange: "Передати цьому ядру ключі біржі з термінала поки не можна. Щоб торгувати зі своїми ключами, натисніть «Підключити ще одне» і виберіть ядро на Linux-сервері або ядро свого Moonbot Classic. Щоб спробувати без ключів, поставте ядро з демо-режимом."
 connect_wizard.local.manage: "Зупинити або видалити ядро: Налаштування → Ядра."
 
 # --- An AI application connected after the core ---

@@ -1,8 +1,8 @@
-# Expert core-settings window: Moonbot's own Settings dialog reproduced over the wire.
-# Tab labels deliberately repeat Moonbot's own wording, so a trader reads the same strip here —
-# including `tab_hotkeys`, which Moonbot itself writes in Latin script in every language.
+# Expert core-settings window: Moonbot Classic's own Settings dialog reproduced over the wire.
+# Tab labels deliberately repeat Moonbot Classic's own wording, so a trader reads the same strip here —
+# including `tab_hotkeys`, which Moonbot Classic itself writes in Latin script in every language.
 # The two pages the compact gear popup also draws (Основные, Автостарт), and the OK/Cancel pair,
-# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot page cannot
+# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot Classic page cannot
 # end up named differently by the two faces of the same gear.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
@@ -16,7 +16,7 @@ core_expert.tab_interface: "Giao diện"
 core_expert.tab_hotkeys: "Hotkeys"
 core_expert.no_core: "Chọn một core trong danh sách bên trái. Ctrl+nhấp thêm core vào vùng chọn, Shift+nhấp chọn một dải — OK ghi các tham số đã đổi vào mọi core đã chọn."
 core_expert.waiting: "Đang đợi cài đặt của core — core gửi chúng ở chế độ nền ngay sau khi kết nối."
-core_expert.replaced: "Một tiến trình Moonbot khác đang trả lời trên kết nối này. Trang trước bị bỏ để không ghi vào tiến trình mới; thay đổi đã giữ sẽ phủ lên trang mới khi trang đó tới."
+core_expert.replaced: "Một tiến trình lõi Moonbot khác đang trả lời trên kết nối này. Trang trước bị bỏ để không ghi vào tiến trình mới; thay đổi đã giữ sẽ phủ lên trang mới khi trang đó tới."
 core_expert.stale: "Liên kết tới core chưa sẵn sàng: trang này là ảnh đã giữ và sẽ không gửi cho tới khi core trả lời lại."
 core_expert.write_refused: "Đã gửi tới %{sent} trong %{total} core: số còn lại không có trang hoặc từ chối. Cửa sổ vẫn mở, thay đổi vẫn được giữ — thu hẹp vùng chọn hoặc thử lại."
 
@@ -37,7 +37,7 @@ core_expert.plan_skipped: "không có trang: %{n} — sẽ bỏ qua"
 core_expert.page_todo: "Trang này chưa được chuyển. Khung đã có: các tab, chế độ chuyên gia và gửi khi bấm OK."
 core_expert.page_absent: "Khóa API chỉ hiển thị để đọc. Khóa bí mật, mật khẩu và giấy phép không đi qua dây: chúng nằm ngoài phần an toàn. Các điều khiển còn lại của trang bị khóa; OK vẫn gửi phần còn lại của trang cài đặt core."
 
-# --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
+# --- "Основные" page: rows Moonbot Classic draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Phân tích coin khi khởi động"
 core_expert.gen_stop_loss: "Cắt lỗ: bán khi giá < [giá vào] %{v}%"
 core_expert.gen_trailing_add: "Cộng +%{v}% vào trailing stop cho mỗi % giá"
@@ -56,8 +56,8 @@ core_expert.gen_deltas_use_trades: "Delta tính cả giao dịch khớp trên s�
 core_expert.gen_manual_mode: "Chế độ thủ công: lõi không tự vào lệnh"
 core_expert.gen_dont_buy_delisted: "Không mua coin bị hủy niêm yết"
 core_expert.as_cancel_buys_on_exit: "Hủy lệnh vào khi thoát"
-core_expert.as_cancel_buys_on_exit_hint: "Khi tắt bình thường, kể cả khi dừng lõi trên Linux, lõi tự hủy các lệnh vào của chính nó — lệnh thủ công và lệnh của chiến lược, phần còn lại chưa khớp của lệnh khớp một phần — và không khôi phục các lệnh vào đang chờ sau khi khởi động lại. Vị thế vẫn mở. Đóng terminal không tính. Không có tác dụng nếu bot tự chạy như một client MoonProto. Moonbot 7.73 N2 trở lên."
-core_expert.as_cancel_buys_on_exit_absent: "Lõi chưa gửi thiết lập này. Cần Moonbot 7.73 N2 trở lên; trên lõi cũ hơn ô này không khả dụng."
+core_expert.as_cancel_buys_on_exit_hint: "Khi tắt bình thường, kể cả khi dừng lõi trên Linux, lõi tự hủy các lệnh vào của chính nó — lệnh thủ công và lệnh của chiến lược, phần còn lại chưa khớp của lệnh khớp một phần — và không khôi phục các lệnh vào đang chờ sau khi khởi động lại. Vị thế vẫn mở. Đóng terminal không tính. Không có tác dụng nếu bot tự chạy như một client MoonProto. Lõi Moonbot 7.73 N2 trở lên."
+core_expert.as_cancel_buys_on_exit_absent: "Lõi chưa gửi thiết lập này. Cần lõi Moonbot 7.73 N2 trở lên; trên lõi cũ hơn ô này không khả dụng."
 core_expert.gen_entry_frame: "Lệnh vào mặc định"
 core_expert.gen_entry_hint: "Cho các lệnh vào không có khối lượng và giá riêng — tự mua từ Telegram và bộ nhớ tạm. Lệnh thủ công của terminal giữ khối lượng riêng."
 core_expert.gen_fixed_balance: "Số tiền vào cố định"
@@ -351,7 +351,7 @@ core_expert.sp_report_to_telegram: "Report to Telegram"
 core_expert.sp_autosell: "AutoSell"
 core_expert.sp_skip_balances: "Không kiểm soát các số dư này:"
 core_expert.sp_open_udp_port: "Mở cổng UDP 2704 trên VDS đang chạy bot follower."
-core_expert.wd_absent: "Lõi chưa gửi trạng thái của các bộ giám sát. Cần Moonbot 7.72 L6 có hỗ trợ service settings; trên lõi cũ hơn khối này không khả dụng."
+core_expert.wd_absent: "Lõi chưa gửi trạng thái của các bộ giám sát. Cần lõi Moonbot 7.72 L6 có hỗ trợ service settings; trên lõi cũ hơn khối này không khả dụng."
 core_expert.svc_stale: "Mất kết nối với lõi: đang hiển thị trạng thái cuối cùng đã biết, không thể chỉnh sửa cho đến khi lõi trả lời lại."
 core_expert.wd_no_controller: "Bộ điều khiển giám sát chưa chạy trên lõi: bảng chỉ đọc."
 core_expert.wd_unsupported: "Nền tảng hoặc sàn của lõi không hỗ trợ bộ giám sát: bảng chỉ đọc."
@@ -400,7 +400,7 @@ core_expert.wd_duplicate: "trùng lặp"
 core_expert.wd_heartbeat: "Tín hiệu bot (IP)"
 core_expert.wd_price: "Giá, %"
 core_expert.wd_time: "Thời gian, giây"
-core_expert.remote_absent: "Lõi không báo cài đặt bot gửi đi. Cần Moonbot 7.72 L6 có hỗ trợ service settings; trên lõi cũ hơn kênh và bot riêng không khả dụng ở đây."
+core_expert.remote_absent: "Lõi không báo cài đặt bot gửi đi. Cần lõi Moonbot 7.72 L6 có hỗ trợ service settings; trên lõi cũ hơn kênh và bot riêng không khả dụng ở đây."
 core_expert.remote_anchor_only: "Kênh, PIN và token bot chỉ thuộc về lõi \"%{core}\". Nút OK của cửa sổ không gửi chúng — khối có các nút riêng."
 core_expert.remote_save_bot: "Lưu bot"
 core_expert.remote_token_keep: "Đã lưu token. Để trống để giữ"
@@ -414,14 +414,14 @@ core_expert.remote_waiting: "Đang chờ trạng thái Telegram từ lõi. Nếu
 core_expert.sp_udp_server: "Máy chủ UDP: %{v}"
 core_expert.as_restart_after_min: "Khởi động lại sau %{v} phút"
 
-# --- Moonbot's own appearance (pages/view.rs). ---
-core_expert.view_frame: "Giao diện riêng của Moonbot — không ảnh hưởng terminal này"
+# --- Moonbot Classic's own appearance (pages/view.rs). ---
+core_expert.view_frame: "Giao diện riêng của Moonbot Classic — không ảnh hưởng terminal này"
 core_expert.view_sec_volumes: "Khối lượng trên biểu đồ"
 core_expert.view_sec_candles: "Nến và giá"
 core_expert.view_sec_overlays: "Lớp phủ"
 core_expert.view_sec_annotations: "Chú thích, hình vẽ, bản đồ nhiệt"
 core_expert.view_sec_orders: "Lệnh và cảnh báo"
-core_expert.view_sec_windows: "Cửa sổ Moonbot"
+core_expert.view_sec_windows: "Cửa sổ Moonbot Classic"
 core_expert.view_sec_news: "Tin tức và thẻ AI"
 core_expert.view_opt_overlay: "Chồng lên"
 core_expert.view_opt_stack: "Xếp chồng"

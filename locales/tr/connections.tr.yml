@@ -36,8 +36,8 @@ conn.endpoint_no_address: "Anahtarda adres yok, uzak çekirdeğin adresini girin
 
 
 # Tooltips.
-conn.tip.key: "Moonbot’ta çekirdeği ayarladıktan sonra anahtarı kopyalayın."
-conn.key_ph: "Moonbot'ta Copy Key"
+conn.tip.key: "Moonbot Classic’te çekirdeği ayarladıktan sonra anahtarı kopyalayın."
+conn.key_ph: "MBC'te Copy Key"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "bağ adı veya varsayılan"
@@ -109,10 +109,10 @@ conn.card.delete_title: "Çekirdek silinsin mi?"
 conn.card.delete_body: "«%{name}» çekirdeği kaydettiğinizde ayarlardan çıkar. Grafikleri ve raporları kalır."
 conn.card.delete_confirm: "Sil"
 conn.card.cancel: "İptal"
-conn.card.bad_key: "Anahtar okunamadı veya reddedildi, Moonbot’tan yeniden yapıştırın."
+conn.card.bad_key: "Anahtar okunamadı veya reddedildi, Moonbot Classic’ten yeniden yapıştırın."
 conn.empty.title: "Henüz çekirdek yok"
 conn.empty.body: "«Çekirdek bağla…» düğmesine basın: sihirbaz bağlantı noktası, Moon Proto penceresi ve anahtar adımlarında yol gösterir."
-conn.empty.import: "Moonbot'tan içe aktar…"
+conn.empty.import: "Moonbot Classic'ten içe aktar…"
 conn.add_core_btn: "Çekirdek ekle"
 conn.connect_core_btn: "Çekirdek bağla…"
 conn.card.compact_on: "Compact'ı aç…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "Dikkat: beyaz listelerde %{n} coin var, ancak çekirdek
 conn.compact.warn_unknown: "Çekirdeğin stratejileri henüz gelmedi (veya alımı kapalı), bu yüzden beyaz listeler kontrol edilemiyor. İşaretli stratejilerin beyaz listesi yoksa çekirdek yalnızca BTC yükler."
 conn.compact.loads: "Beyaz listelerden yüklenecek coinler: %{n} (listeli strateji: %{strategies})."
 conn.compact.loads_masks: "Artı maskeler: %{masks}."
-conn.compact.restart_note: "Yalnızca hizmet olarak çalışan bir Linux çekirdeği geçiş yapar: modu kaydeder ve genellikle bir iki dakika içinde yeniden başlar; bu sırada stratejileri durur. Windows'taki bir çekirdek reddeder; pencereli bir MoonBot'ta bu mod kendi sistem ayarlarındadır."
+conn.compact.restart_note: "Yalnızca hizmet olarak çalışan bir Linux çekirdeği geçiş yapar: modu kaydeder ve genellikle bir iki dakika içinde yeniden başlar; bu sırada stratejileri durur. Windows'taki bir çekirdek reddeder; Moonbot Classic'te bu mod kendi sistem ayarlarındadır."
 conn.compact.no: "Hayır"
 conn.compact.yes: "Evet, geçir"
 conn.compact.not_sent: "Geçiş gönderilmedi: %{error}"

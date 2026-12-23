@@ -36,8 +36,8 @@ conn.endpoint_no_address: "Khóa không có địa chỉ, hãy nhập địa ch�
 
 
 # Tooltips.
-conn.tip.key: "Sao chép khóa sau khi thiết lập lõi trong Moonbot."
-conn.key_ph: "Copy Key trong Moonbot"
+conn.tip.key: "Sao chép khóa sau khi thiết lập lõi trong Moonbot Classic."
+conn.key_ph: "Copy Key trong MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "tên liên kết hoặc mặc định"
@@ -109,10 +109,10 @@ conn.card.delete_title: "Xóa lõi?"
 conn.card.delete_body: "Lõi «%{name}» sẽ rời cài đặt khi bạn lưu. Biểu đồ và báo cáo của nó vẫn còn."
 conn.card.delete_confirm: "Xóa"
 conn.card.cancel: "Hủy"
-conn.card.bad_key: "Khóa không đọc được hoặc bị từ chối, hãy dán lại từ Moonbot."
+conn.card.bad_key: "Khóa không đọc được hoặc bị từ chối, hãy dán lại từ Moonbot Classic."
 conn.empty.title: "Chưa có lõi nào"
 conn.empty.body: "Bấm “Kết nối lõi…” — trình hướng dẫn sẽ chỉ từng bước: cổng, cửa sổ Moon Proto và khóa."
-conn.empty.import: "Nhập từ Moonbot…"
+conn.empty.import: "Nhập từ Moonbot Classic…"
 conn.add_core_btn: "Thêm lõi"
 conn.connect_core_btn: "Kết nối lõi…"
 conn.card.compact_on: "Bật Compact…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "Chú ý: danh sách trắng có %{n} coin, nhưng lõi 
 conn.compact.warn_unknown: "Chiến lược của lõi chưa đến (hoặc việc nhận đang tắt), nên không thể kiểm tra danh sách trắng. Nếu các chiến lược đã đánh dấu không có danh sách trắng, lõi sẽ chỉ tải BTC."
 conn.compact.loads: "Số coin từ danh sách trắng sẽ được tải: %{n} (chiến lược có danh sách: %{strategies})."
 conn.compact.loads_masks: "Cộng mặt nạ: %{masks}."
-conn.compact.restart_note: "Chỉ lõi Linux chạy dưới dạng dịch vụ mới chuyển được: nó lưu chế độ và khởi động lại, thường trong một hai phút, và các chiến lược dừng trong lúc đó. Lõi trên Windows sẽ từ chối; MoonBot có cửa sổ có chế độ này trong cài đặt hệ thống của chính nó."
+conn.compact.restart_note: "Chỉ lõi Linux chạy dưới dạng dịch vụ mới chuyển được: nó lưu chế độ và khởi động lại, thường trong một hai phút, và các chiến lược dừng trong lúc đó. Lõi trên Windows sẽ từ chối; Moonbot Classic có chế độ này trong cài đặt hệ thống của chính nó."
 conn.compact.no: "Không"
 conn.compact.yes: "Có, chuyển"
 conn.compact.not_sent: "Chưa gửi yêu cầu chuyển: %{error}"

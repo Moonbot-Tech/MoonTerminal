@@ -17,7 +17,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
    core_cmds (a Linux core's server commands: the right-click menu, the login banner, the Core
    commands window and its results),
    connect_wizard (the connect wizard: a core on this computer, a new core, a move, a core by its
-   key, Moonbot for Windows),
+   key, Moonbot Classic for Windows),
    local_core (a core on this computer: its card in Settings, questions and failures),
    ai_access (the AI access page: AI applications on this computer, the choice between it and the
    Station), station_mcp (the Station's part of it: HTTPS setup, per-core AI permissions, consent and the
@@ -63,7 +63,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-station` — headless server: report replication, order traces,
   trade tape and market-price recording, the strategy version archive (Account profile), optional
   Telegram bot/Mini App hosting, and an optional MCP service that lets an owner-approved AI client
-  work with its cores. Its Windows build ships as `MoonBotAI.exe`, through which one local MoonBot
+  work with its cores. Its Windows build ships as `MoonBotAI.exe`, through which one local Moonbot
   Classic gives an AI client on the same computer those tools (`classic.rs`).
 - `crates/moon-remote` — Linux server setup, station administration and a Linux core's
   server commands (`core_cmds`: find its service by its MoonProto port, control it; `egress`: bind
@@ -81,7 +81,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 - **«Карта ордеров»** (“order map”) = an order-book heatmap over time, as in Bookmap (book
   walls in colour on history). There is no such feature. #489 was closed: that reading was
-  not the request. The open ask is #496, Moonbot's HMap — large-trade dots under the
+  not the request. The open ask is #496, Moonbot Classic's HMap — large-trade dots under the
   bottom volumes. Do not confuse either with the
   **order book on the chart** — that exists: cumulative bid/ask walls on the sides of
   the chart + thin lines of individual levels on top (colours and level lines: Settings →
@@ -91,7 +91,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
   and price (Chart graphics → Order book: Show the order book,
   Width, Book style: Bars/Ladder). The word “heatmap”
   in the code is only about Analytics (profit).
-- **«Превью графиков»** (“chart previews”) = Moonbot charts: small detect chart-cards
+- **«Превью графиков»** (“chart previews”) = Moonbot Classic charts: small detect chart-cards
   that open into the main chart on click.
 - **«Тики»** (“ticks”) — trade dots on the chart (buy/sell/liquidation); colours
   are baked as constants in the shaders, only size and opacity are configurable
@@ -107,17 +107,17 @@ feature — a row in the map, a new user word — a row in the dictionary.
   6h before entry / 2h after exit, tick detail around the position,
   history from the core's archives, Last and Mark lines from the market-list prices the terminal
   (or its station) recorded around the trade; when none of that holds the trade's own prints, the
-  core's saved chart of the deal (MoonBot 7.73 N12).
-- **«Супер-растяжка»** (“super stretch”) — Moonbot's Ctrl+Shift+wheel zooms time down to
-  0.6 seconds, Moonbot's own floor (#1345). Plain wheel and Ctrl+wheel still stop at 30 seconds.
+  core's saved chart of the deal (Moonbot core 7.73 N12).
+- **«Супер-растяжка»** (“super stretch”) — Moonbot Classic's Ctrl+Shift+wheel zooms time down to
+  0.6 seconds, its own floor there (#1345). Plain wheel and Ctrl+wheel still stop at 30 seconds.
   The super-zoom hotkeys use that same 0.6-second floor and are unbound by default (#493).
   Stretched below a few seconds, the time axis steps in milliseconds (500 ms down to 10 ms):
   a whole second keeps its full clock, the marks between print only `.mmm`, and the cursor
   time carries milliseconds as soon as the axis does.
 - **«Фигуры»** (“Figures”) — drawing: Segment, Ray, Rectangle, Triangle,
-  “Position”, two kinds of Fibonacci (including Moonbot's), fills, line styles,
+  “Position”, two kinds of Fibonacci (including Moonbot Classic's), fills, line styles,
   Ctrl+Z, magnet on Ctrl, figure alerts with sound and flags. A Zone prints its width in
-  percent at both lines, always, like Moonbot's rectangle (#660).
+  percent at both lines, always, like Moonbot Classic's rectangle (#660).
 - **«Автофигуры»** (“Auto figures”) — lines the chart finds by
   itself, not drawn by hand: levels, period high/low, sloped trend lines, squeezes (#1408), the
   volume profile's POC / VAH / VAL, round prices and formations (channels, triangles, flags,
@@ -178,7 +178,7 @@ archives, a “trades only” zone, the order book on the sides (walls + level l
 or a price ladder per tab, its large levels in a colour of their own; shown or hidden and sized
 per tab), trades as crosses or bubbles per tab,
 volumes at the bottom (in quote currency), horizontal volumes by price beside the
-plot (Moonbot's HVol), bought/sold volume by the chart,
+plot (Moonbot Classic's HVol), bought/sold volume by the chart,
 volume measure around the cursor, the crosshair's values (armed order size, book depth,
 percent from the best price) each placed or hidden per tab, auto figures (levels, period
 high/low, trend lines, squeezes, volume profile, round prices and formations found on the candles
@@ -196,7 +196,7 @@ the coins, other marked rows are only drawn in the cells —, and the same popup
 opens from both, with an opacity of each place's own; the master switch is the chart's alone), liquidation count, news marks (gems by
 tags, Ctrl-hover card), own-trade markers, chart stacks/columns,
 detach into separate windows, chart screenshot to the clipboard (with the header baked in), favourite
-coins and a temporary coin ban (as in MB), coin search with tabs, where a coin is blacklisted
+coins and a temporary coin ban (as in Moonbot Classic), coin search with tabs, where a coin is blacklisted
 (coin menu: every core's global, temporary and strategy blacklists, each lifted in one click).
 
 **Detects**: cards with configurable badges (own colours — a shared HEX history,
@@ -206,11 +206,11 @@ switch, with its own limit),
 sounds; the core colour (from Connections) paints the list rows.
 
 **Manual trading**: the window group shares the visible Size/TP/SL — the order goes out
-exactly with the visible parameters; SYNC mode across several cores; Moonbot
+exactly with the visible parameters; SYNC mode across several cores; Moonbot Classic
 gestures and hotkeys (split, sells-to-zone, shift orders by %, bulk move to
 click price, HotKey figure switcher); Panic Sell; hedge checkbox; per-coin
 exchange limits (money minimum, order and leverage ceiling); the manual
-strategy is owned by the core (MS/Hook popups, Moonbot's stop rule). With a MoonBot 7.73 core:
+strategy is owned by the core (MS/Hook popups, Moonbot Classic's stop rule). With a MoonBot 7.73 core:
 Force cancel of a stuck order from the order menu (N2), Cancel entries on exchange in the core
 settings popup (N1), and the chart shows the core's correction of a manual entry price that hit
 an exchange limit (N2); older cores show the controls disabled with the version they need.
@@ -238,10 +238,10 @@ too and exchanges it with its terminals on its own, so a fresh terminal gets the
 strategy-name mask everywhere.
 
 **Strategies**: a tree with file-manager operations, order and folders —
-as on the core, human labels under Moonbot field names (on by
+as on the core, human labels under the core's field names (on by
 default), editing a field = the core confirms it actually applied,
 filter by exchange, copy between cores, copy a settings section between strategies (as
-MoonBot's chapter text, so it pastes both ways with MoonBot's editor), deleting empty folders in bulk (the selected ones, or
+Moonbot Classic's chapter text, so it pastes both ways with its editor), deleting empty folders in bulk (the selected ones, or
 in every visible core; folders holding strategies are left alone).
 
 **Core status**: grouping by servers/IP, live CPU/RAM/ping charts
@@ -265,7 +265,7 @@ cannot be picked and says why before anything is downloaded. There is no core fo
 an AI application found on this computer. The wizard also installs a new core
 on a rented Linux server — optionally in Demo mode: Moonbot's demo account in the emulator, no
 exchange keys of the user's needed, keys can be added later; or from a settings archive saved in
-Moonbot, which brings a core back onto a reinstalled server at its old address and port and reuses
+Moonbot Classic, which brings a core back onto a reinstalled server at its old address and port and reuses
 the core's row when the key matches — moves a core onto one, or connects
 a running Linux core over SSH by selecting its instance, or an existing Moonbot core by its key, step by step (port, Moon Proto window, key); a new core's
 install or a move offers to turn off the server's password login (ticked by default) — behind
@@ -330,7 +330,7 @@ the grid chooses from one request after another while the tab is on screen, for 
 at most and never when it chooses from all; 2x2 to 6x4 charts, fewer where the window has no room. All of
 it is set in the tab's own row, turnover bars and the auto-figures button included; as shipped
 coins are picked by the levels no wick has gone past since, over 1000 candles, with trend lines and the highs and lows
-of 24 hours, the week, the month, the year and all history drawn beside them; a level is gone the moment price goes past it. The Coins tab is the market table: deltas in Moonbot ranges,
+of 24 hours, the week, the month, the year and all history drawn beside them; a level is gone the moment price goes past it. The Coins tab is the market table: deltas in Moonbot Classic ranges,
 the coin menu on a row's market, a multi-core
 selector with exchange rows and saved core groups — with more than one core selected, one row
 per market per exchange, its Core cell naming how many of the selected cores it covers, each
@@ -338,7 +338,7 @@ one's leverage and PnL on hover, orders, position and PnL summed and leverage sh
 when the cores differ; "One row per core" in the column menu lists every core's line instead, and
 is remembered —, a Coin column that names one coin the same way
 on every exchange and is searched by the Market box, Exchange and Type columns, and a Listed
-column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot's `Both`, `Spot Only`,
+column — `Both`, `Spot`, `Fut` or `?` in the cell, Moonbot Classic's `Both`, `Spot Only`,
 `Futures Only` in its filter — saying whether the coin trades on both
 market kinds of that exchange, read from the arbitrage stream and the catalogs of connected
 cores, with `…` for the first minute after a core connects, while the answer is still on its
@@ -419,18 +419,18 @@ shows the folder, what loaded, own numbers and what was rejected (PCM
 WAV only), the “Open folder”/“Rescan” buttons; the exchange table on that tab
 scrolls on its own, the block is pinned to the bottom. A file named like a built-in sound
 (`ding1.wav`) replaces it. In the core's settings sounds are stored by NUMBER: 1–18 —
-built-ins in Moonbot order, an own number is claimed by the file name
+built-ins in Moonbot Classic order, an own number is claimed by the file name
 `19_MySound.wav` (the number is pinned to the file, adding other files does not
 move it); a file without a number cannot be picked in the core's settings; a taken/reserved
 number and a taken name are rejected with a reason. There is no sync with the core and there
-will not be: the core does not play the sound, files do not go to it; a Moonbot strategy with
+will not be: the core does not play the sound, files do not go to it; a strategy with
 a sound name that is not in the folder plays `ding1` and shows a toast with the name —
 the same for a number nobody holds, and for a deleted file. Silence is
 only by an explicit Silent/`NONE`.
 
 ## Known gaps (frequently requested)
 
-Moonbot's HMap — large trades under the volume bars (#496). A Bookmap-style
+Moonbot Classic's HMap — large trades under the volume bars (#496). A Bookmap-style
 order-book heatmap is also absent; #489 was
 closed because that description was the wrong ask. Before
 answering the user “no” or “yes” — check the open issues and the code:

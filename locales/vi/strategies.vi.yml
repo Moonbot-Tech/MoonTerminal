@@ -208,7 +208,7 @@ strat.tree_counts_tip: "Lõi chưa báo chiến lược nào đang chạy."
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Các chiến lược đang chạy trên lõi theo bộ lọc loại và hướng."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "Tất cả chiến lược trên lõi này đã dừng."
 strat.tree_engine_stopped_tag: "đã dừng"
@@ -982,7 +982,7 @@ strat.quick_stopped: "đã dừng"
 strat.quick_with_orders: "có lệnh mở"
 strat.quick_disabled: "chiến lược tắt"
 strat.quick_chip_remove_tip: "Bỏ bộ lọc"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Sao chép mục"
 strat.section_menu_add: "Thêm mục vào phần đã sao chép"
 strat.section_menu_paste: "Dán mục"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Chọn các chiến lược để dán mục v
 strat.section_note_no_schema: "Core chưa gửi danh sách trường của các chiến lược đã chọn — không có chỗ để dán"
 strat.reason_clip_is_section: "clipboard chứa một mục, không phải chiến lược"
 strat.reason_clip_unrecognized: "clipboard không chứa chiến lược"
-strat.note_clip_unrecognized: "Clipboard không chứa chiến lược: có thể dán chiến lược, thư mục hoặc mục đã sao chép ở đây hoặc trong MoonBot"
+strat.note_clip_unrecognized: "Clipboard không chứa chiến lược: có thể dán chiến lược, thư mục hoặc mục đã sao chép ở đây hoặc trong Moonbot Classic"
 strat.reason_clip_not_for_core: "chiến lược không phù hợp với core này"
 strat.tab_triggers: "Kích hoạt"
 strat.tab_triggers_tip: "Bản đồ khóa kích hoạt: ai đặt số nào, ai khởi động theo số đó hoặc bị đưa vào danh sách đen, số nào còn trống. Chọn nội dung hiển thị ở cây bên trái."

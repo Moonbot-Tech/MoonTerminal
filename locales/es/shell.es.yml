@@ -35,20 +35,20 @@ header.trade_real_tip: "Modo real. Se cambia en ajustes del núcleo (el engranaj
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
-header.market.tip: "El mercado y la moneda con los que opera el núcleo. Se cambian en una ventana de MoonBot; para otro mercado, un núcleo aparte mantiene el historial de operaciones separado."
+header.market.tip: "El mercado y la moneda con los que opera el núcleo. Se cambian en una ventana de Moonbot Classic; para otro mercado, un núcleo aparte mantiene el historial de operaciones separado."
 # Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
 # tooltip, confirmation, refusal.
 header.market.switch_tip: "Moneda del núcleo. Pulsa para cambiarla."
 header.market.switch_title: "¿Cambiar la moneda a %{to}?"
 header.market.switch_question: "El núcleo «%{core}» pasará de %{from} a %{to}."
-header.market.switch_note: "El núcleo recarga su lista de mercados y su conjunto de estrategias (MoonBot guarda uno por moneda), y los gráficos de este núcleo se cierran."
+header.market.switch_note: "El núcleo recarga su lista de mercados y su conjunto de estrategias (el núcleo guarda uno por moneda), y los gráficos de este núcleo se cierran."
 header.market.switch_not_sent: "Cambio de moneda no enviado: %{error}"
 # Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
 header.market.dex_switch_tip: "El deployer de Hyperliquid en el que opera el núcleo. Pulsa para cambiarlo."
 header.market.dex_switch_title: "¿Pasar al deployer %{to}?"
 header.market.dex_switch_question: "El núcleo «%{core}» pasará de %{from} a %{to}."
 header.market.dex_switch_note: "El núcleo se niega mientras queden órdenes o una posición en el deployer actual. Si no, reconecta todos los terminales en el nuevo deployer y los gráficos de este núcleo se cierran."
-header.market.dex_switch_report_warning: "El informe de MoonBot no guarda el deployer: los deployers que liquidan en la misma moneda comparten un mismo historial de operaciones."
+header.market.dex_switch_report_warning: "El informe del núcleo de Moonbot no guarda el deployer: los deployers que liquidan en la misma moneda comparten un mismo historial de operaciones."
 header.market.dex_switch_not_sent: "Cambio de deployer no enviado: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Doble clic abre Activos"
@@ -100,8 +100,8 @@ header.ms_slot_clear: "Vaciar casilla"
 header.ms_slots_gear: "Ajustes de los botones de estrategia"
 header.ms_slots_hint: "La casilla muestra el botón. Las listas: su estrategia y el hook de esa estrategia (se escribe en el núcleo). Los robots los abren en Estrategias"
 # The per-core switch that decides whether the terminal touches a manual order's stop at all.
-header.ms_mb_logic: "Lógica de Moonbot"
-header.ms_mb_logic_hint: "El stop viene de la estrategia (o de su hook), como en Moonbot: el SL de la barra queda bloqueado y no se envía nada. Desmarca para enviar tu propio stop tras colocar la orden"
+header.ms_mb_logic: "Lógica de Moonbot Classic"
+header.ms_mb_logic_hint: "El stop viene de la estrategia (o de su hook), como en Moonbot Classic: el SL de la barra queda bloqueado y no se envía nada. Desmarca para enviar tu propio stop tras colocar la orden"
 # Link out of the popup to where the bindings listed in it are actually edited.
 header.ms_slots_hotkeys: "Atajos"
 header.ms_slots_hotkeys_tip: "Abrir los ajustes en la pestaña de atajos"
@@ -169,7 +169,7 @@ toolbar.max_order: "Orden máx."
 toolbar.max_order_short: "MAX"
 # Row label for the coin's maximum leverage as stated by the exchange.
 toolbar.lev_max: "Apalancamiento máx."
-# Row label for the exchange's cap on the whole position at the current leverage (Moonbot's <max. N>).
+# Row label for the exchange's cap on the whole position at the current leverage (Moonbot Classic's <max. N>).
 toolbar.position_cap: "Límite de posición"
 # Hover text for the position cap row.
 toolbar.position_cap_tip: "Límite del exchange para TODA la posición en esta moneda con el apalancamiento APLICADO. Menos apalancamiento lo eleva. Orden máx. es un límite aparte por orden."
@@ -234,10 +234,10 @@ core_settings.cancel_all: "Cancelar todas las órdenes"
 core_settings.cancel_all_confirm: "¿Seguro? Cancelar todo"
 core_settings.exch_cancel: "Cancelar entradas en el exchange"
 core_settings.exch_cancel_confirm: "¿Seguro? Enviar al exchange"
-core_settings.exch_cancel_hint: "La cancelación de la Markets Table de MoonBot: el núcleo obtiene las órdenes abiertas del exchange y cancela las que su filtro del exchange considera entradas, incluidas las órdenes colocadas fuera de MoonBot. En futuros puede incluir órdenes de cualquier lado. Las órdenes pendientes que solo existen en el núcleo no se tocan."
-core_settings.exch_cancel_needs_core: "Requiere MoonBot 7.73 N1 o posterior en este núcleo"
+core_settings.exch_cancel_hint: "La cancelación de la Markets Table de Moonbot Classic: el núcleo obtiene las órdenes abiertas del exchange y cancela las que su filtro del exchange considera entradas, incluidas las órdenes colocadas fuera del núcleo. En futuros puede incluir órdenes de cualquier lado. Las órdenes pendientes que solo existen en el núcleo no se tocan."
+core_settings.exch_cancel_needs_core: "Requiere el núcleo de Moonbot 7.73 N1 o posterior"
 core_settings.exch_cancel_offline: "El núcleo no está conectado"
-core_settings.exch_cancel_armed: "¿Cancelar las órdenes de entrada en el exchange para %{core}? El núcleo lee él mismo las órdenes abiertas del exchange y aplica su propio filtro de entradas, incluidas las órdenes colocadas fuera de MoonBot; en futuros puede incluir cualquier lado. Las órdenes pendientes que solo existen en el núcleo se mantienen. Pulsa el botón otra vez para enviar."
+core_settings.exch_cancel_armed: "¿Cancelar las órdenes de entrada en el exchange para %{core}? El núcleo lee él mismo las órdenes abiertas del exchange y aplica su propio filtro de entradas, incluidas las órdenes colocadas fuera del núcleo; en futuros puede incluir cualquier lado. Las órdenes pendientes que solo existen en el núcleo se mantienen. Pulsa el botón otra vez para enviar."
 core_settings.exch_cancel_sent: "Cancelación de entradas en el exchange enviada a %{core}. La lista de órdenes muestra lo que canceló el núcleo."
 core_settings.exch_cancel_failed: "La cancelación de entradas en el exchange no se envió a %{core}; mira el registro de la aplicación."
 core_settings.auto_fix_lev: "Apalancamiento auto"
@@ -249,7 +249,7 @@ core_settings.gen_vstop_line: "V-Stop: vender si el volumen BID en [buy] cae %{v
 core_settings.tab_general: "General"
 core_settings.tab_autostart: "Inicio automático"
 core_settings.expert: "Modo experto"
-core_settings.expert_hint: "el engranaje abre la ventana completa de ajustes de Moonbot"
+core_settings.expert_hint: "el engranaje abre la ventana completa de ajustes del núcleo de Moonbot"
 core_settings.ok: "OK"
 core_settings.cancel: "Cancelar"
 core_settings.as_waiting: "Esperando la configuración del núcleo…"
@@ -308,7 +308,7 @@ chart.order_menu.cancel: "Cancel"
 chart.order_menu.join_sells: "Join all sells"
 chart.order_menu.split: "Split order (%{n})"
 chart.order_menu.force_cancel: "Cancelación forzada…"
-chart.order_menu.force_cancel_needs_core: "Cancelación forzada: requiere MoonBot 7.73 N2 o posterior"
+chart.order_menu.force_cancel_needs_core: "Cancelación forzada: requiere el núcleo 7.73 N2 o posterior"
 chart.order_menu.force_cancel_title: "Cancelación forzada de la orden"
 chart.order_menu.force_cancel_body: "%{market} en %{core}. El núcleo intentará cancelar esta orden y comprobará el exchange. Tras tres comprobaciones sin confirmar, deja de seguir la orden y sigue cancelándola en segundo plano, así que la orden puede quedar abierta en el exchange. Después compruébala en el exchange. El núcleo la rechaza mientras la orden se une o se divide."
 chart.order_menu.force_cancel_keep: "Mantener la orden"
@@ -349,7 +349,7 @@ coin_menu.bl_ban_stale: "bloqueo ~%{left}"
 coin_menu.target_core: "Núcleo «%{core}»"
 coin_menu.target_cores: "Núcleos seleccionados (%{n})"
 coin_menu.target_strategy: "Estrategia «%{name}»"
-# Ban lengths, matching the presets Moonbot's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
+# Ban lengths, matching the presets Moonbot Classic's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
 coin_menu.tbl_hours: "%{n} h"
 coin_menu.tbl_days: "%{n} d"
 coin_menu.tbl_minutes: "%{n} min"
@@ -428,7 +428,7 @@ chart.graphics.title: "Gráficos del chart"
 chart.graphics.frame_history: "Historial de operaciones"
 chart.graphics.trade_style: "Operaciones"
 chart.graphics.trade_style_marks: "Marcas"
-chart.graphics.trade_style_lines: "Líneas Moonbot"
+chart.graphics.trade_style_lines: "Líneas MBC"
 chart.graphics.frame_lines: "Líneas"
 chart.graphics.last_price_line: "Línea Last price"
 chart.graphics.mark_price_line: "Línea Mark price"
@@ -495,7 +495,7 @@ chart.graphics.trade_bubbles_hint: "Una burbuja son las operaciones de un precio
 chart.graphics.marker_scale: "Tamaño de los trades"
 chart.graphics.trade_volume_alpha: "Barras de volumen por trade"
 chart.graphics.trade_volume_alpha_hint: "Barras finas abajo, una por trade en la zona de trades; 0% las oculta. Solo con los volúmenes desactivados"
-# The one switch of the vertical volumes: on, the band is Moonbot's `Vol` drawn as hills — bought
+# The one switch of the vertical volumes: on, the band is Moonbot Classic's `Vol` drawn as hills — bought
 # and sold as rolling sums where the trade history reaches, the candle turnover before that.
 # One word: the frame's own caption already says which volumes.
 chart.volumes.band_enabled: "Mostrar"
@@ -668,21 +668,21 @@ alerts.col.time: "Hora"
 alerts.col.strategy: "Estrategia"
 # Header of the checkbox column that ARMS a figure as a core alert.
 alerts.col.alert: "Alerta"
-# The figure's TYPE, not where it was drawn: whether Moonbot has a chart-object type for this tool,
+# The figure's TYPE, not where it was drawn: whether Moonbot Classic has a chart-object type for this tool,
 # and therefore whether an alert can be put on it at all.
 alerts.col.kind: "Tipo"
-alerts.kind.moonbot: "Moonbot"
+alerts.kind.moonbot: "MBC"
 alerts.kind.terminal: "Terminal"
 alerts.all_cores: "Todos los núcleos"
 alerts.cores_n: "Núcleos: %{n}"
 alerts.filter.kind.all: "Cualquier tipo"
-alerts.filter.kind.moonbot: "Solo tipos de Moonbot"
+alerts.filter.kind.moonbot: "Solo tipos MBC"
 alerts.filter.kind.terminal: "Solo tipos del terminal"
 alerts.filter.arm.all: "Con alerta y sin"
 alerts.filter.arm.on: "Solo con alerta"
 alerts.filter.arm.off: "Solo sin alerta"
 # Short words for the scope field's trigger, which shows both filters side by side.
-alerts.short.moonbot: "MB"
+alerts.short.moonbot: "MBC"
 alerts.short.terminal: "terminal"
 alerts.short.armed: "con alerta"
 alerts.short.unarmed: "sin alerta"
@@ -692,9 +692,9 @@ alerts.count: "Figuras: %{n}"
 alerts.settings: "Ajustes de la figura"
 alerts.delete: "Eliminar la figura"
 alerts.delete_armed: "Eliminar la figura y quitar su alerta del núcleo"
-alerts.delete_core: "Eliminar la figura, también en Moonbot"
+alerts.delete_core: "Eliminar la figura, también en Moonbot Classic"
 alerts.arm.hint: "Enviar la figura al núcleo como alerta"
-alerts.arm.from_core: "Dibujada en Moonbot. Solo se quita eliminándola"
+alerts.arm.from_core: "Dibujada en Moonbot Classic. Solo se quita eliminándola"
 alerts.arm.disarm_hint: "Quitar la alerta del núcleo"
 alerts.arm.shared: "Compartida con todos los núcleos — la alerta es de uno"
 alerts.arm.offline: "El núcleo está desconectado — el comando no llegaría"
@@ -707,9 +707,9 @@ alerts.fig.line: "Segmento"
 alerts.fig.triangle: "Triángulo"
 alerts.fig.channel: "Zona"
 alerts.fig.fib_retracement: "Fibonacci"
-# Moonbot's own Fibonacci object, drawn here on Moonbot's terms and also received from a core.
+# Moonbot Classic's own Fibonacci object, drawn here on its terms and also received from a core.
 # Kept short — the alerts list's figure column is a fixed width and shares it with the price.
-alerts.fig.mb_fib: "Fibonacci MB"
+alerts.fig.mb_fib: "Fibonacci MBC"
 alerts.fig.rect: "Rectángulo"
 # Entry, target and stop with the two zones between them: a planned trade, long or short.
 alerts.fig.position: "Posición"
@@ -1010,13 +1010,13 @@ chart.layout.min_slot_height: "Altura mín."
 chart.layout.min_slot_width: "Ancho mín."
 chart.layout.min_slot_hint: "altura a la que se añade una columna"
 chart.layout.min_slot_hint_width: "ancho al que se añade una fila"
-# The horizontal-volume zone's corner captions: Moonbot prints `TimeFrame: 6 hours` and
+# The horizontal-volume zone's corner captions: Moonbot Classic prints `TimeFrame: 6 hours` and
 # `PriceFrame: 0.45%` there, and it is how a reader checks what `Auto` picked.
 chart.hvol.caption_tf: "Ventana: %{tf}"
 chart.hvol.caption_pf: "Ventana de precio: %{pf}%"
 chart.hvol.caption_max: "Máx"
 # The "Volumes" popup (the V button): the chart's two volume indicators — the bottom band
-# (vertical) and Moonbot's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
+# (vertical) and Moonbot Classic's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
 # keys from the popup they came out of.
 chart.volumes.tip: "Volúmenes"
 chart.volumes.title: "Volúmenes"
@@ -1050,10 +1050,10 @@ shell.engine_action.delete_strategy_stop_first: "el núcleo no confirmó que la 
 shell.compact_restart.title: "%{core}: mercados retenidos hasta reiniciar"
 shell.compact_restart.body: "Estas monedas ya no están en las listas blancas de las estrategias marcadas, pero el núcleo Compact mantiene sus mercados hasta reiniciarse: %{coins}"
 shell.compact_restart.action: "Reiniciar…"
-shell.engine_action.extreme_memory_needs_linux: "este núcleo no cambia el modo a distancia: solo lo hace un núcleo Linux que funciona como servicio. En Windows, active el ahorro extremo de RAM en la configuración del sistema de MoonBot y reinicie el núcleo."
+shell.engine_action.extreme_memory_needs_linux: "este núcleo no cambia el modo a distancia: solo lo hace un núcleo Linux que funciona como servicio. En Windows, active el ahorro extremo de RAM en la configuración del sistema de Moonbot Classic y reinicie el núcleo."
 shell.engine_action.extreme_memory_no_answer: "El núcleo no respondió: puede que ya se esté reiniciando. Tras reconectarse, la insignia Compact mostrará el nuevo modo."
 shell.engine_action.spot_currency_no_answer: "El núcleo no respondió: un cambio de moneda aceptado cierra todas las conexiones. Tras reconectarse, la insignia de mercado del encabezado mostrará la nueva moneda."
-shell.engine_action.dex_switch_no_answer: "El núcleo no cambió de deployer ni envió un rechazo que el terminal pudiera leer. MoonBot escribe el motivo solo en su registro: activa «Recibir el registro del núcleo» para este núcleo en Conexiones para verlo aquí."
+shell.engine_action.dex_switch_no_answer: "El núcleo no cambió de deployer ni envió un rechazo que el terminal pudiera leer. El núcleo escribe el motivo solo en su registro: activa «Recibir el registro del núcleo» para este núcleo en Conexiones para verlo aquí."
 shell.engine_action.moon_streamer_refresh: "Moon Streamer: actualización"
 shell.engine_action.moon_streamer_source_common: "Moon Streamer: streamer común"
 shell.engine_action.moon_streamer_source_custom: "Moon Streamer: servidor %{ip}"

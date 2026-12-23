@@ -208,7 +208,7 @@ strat.tree_counts_tip: "Ядро ще не повідомило, які стра
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Стратегії, що працюють на ядрі, з урахуванням фільтрів за типом і напрямком."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "Усі стратегії цього ядра зупинено."
 strat.tree_engine_stopped_tag: "стоп"
@@ -982,7 +982,7 @@ strat.quick_stopped: "зупинені"
 strat.quick_with_orders: "з відкритими ордерами"
 strat.quick_disabled: "вимкнені стратегії"
 strat.quick_chip_remove_tip: "Зняти фільтр"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Копіювати розділ"
 strat.section_menu_add: "Додати розділ до скопійованого"
 strat.section_menu_paste: "Вставити розділ"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Виберіть стратегії, в які
 strat.section_note_no_schema: "Для вибраних стратегій ядро не надіслало список полів — вставляти нікуди"
 strat.reason_clip_is_section: "у буфері розділ, не стратегія"
 strat.reason_clip_unrecognized: "у буфері не стратегія"
-strat.note_clip_unrecognized: "У буфері не стратегія: вставити можна стратегію, папку або розділ, скопійовані тут або в MoonBot"
+strat.note_clip_unrecognized: "У буфері не стратегія: вставити можна стратегію, папку або розділ, скопійовані тут або в Moonbot Classic"
 strat.reason_clip_not_for_core: "стратегія не підходить цьому ядру"
 strat.tab_triggers: "Тригери"
 strat.tab_triggers_tip: "Карта тригер-ключів: хто який номер ставить, хто за ним запускається або йде в ЧС, які номери вільні. Відбір — деревом ліворуч."

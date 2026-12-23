@@ -94,12 +94,12 @@ assets.market_sell_q: "Vender mesmo %{coin} a mercado?"
 assets.market_sell_scope_changed: "Venda cancelada: o núcleo não está mais no escopo atual de Ativos."
 assets.order: "Order"
 # Tooltip of the Order button on a position row: the core cancels its own sells on the market and
-# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot's
+# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot Classic's
 # `Order` gesture for a limit that was left behind by the market.
-assets.order_hint: "Recolocar a venda: cancelar as ordens próprias de %{coin} e colocar um fechamento limitado de toda a posição (Order do Moonbot)"
-# Tooltip of the same button on a spot holding: Moonbot's Pending Order window in SELL mode.
-assets.order_hint_spot: "Colocar uma venda limitada de %{coin}: a janela da ordem com preço e tamanho (Order do Moonbot no spot)"
-# --- The spot Order dialog (Moonbot's Pending Order window, SELL type) ---
+assets.order_hint: "Recolocar a venda: cancelar as ordens próprias de %{coin} e colocar um fechamento limitado de toda a posição (Order do Moonbot Classic)"
+# Tooltip of the same button on a spot holding: Moonbot Classic's Pending Order window in SELL mode.
+assets.order_hint_spot: "Colocar uma venda limitada de %{coin}: a janela da ordem com preço e tamanho (Order do Moonbot Classic no spot)"
+# --- The spot Order dialog (Moonbot Classic's Pending Order window, SELL type) ---
 assets.order_dialog.title: "Vender %{coin}"
 assets.order_dialog.side: "Ordem"
 assets.order_dialog.size: "Tamanho, %{coin}"
