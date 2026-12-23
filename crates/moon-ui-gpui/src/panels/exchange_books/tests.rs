@@ -659,7 +659,12 @@ fn live5_hidden_books_offer_the_chooser(cx: &mut TestAppContext) {
     });
     let visual = &mut VisualTestContext::from_window(win.into(), cx);
     draw(visual);
-    assert!(visual.debug_bounds("books-state-hint").is_none());
+    let (title, hint) = view::empty_message(&model(Case::HiddenByMode)).expect("hidden state");
+    let hint = hint.expect("mode help");
+    assert_eq!(title, t!("exchange_books.hidden_by_mode").to_string());
+    assert_eq!(hint, t!("exchange_books.hidden_by_mode_help").to_string());
+    assert!(!title.contains("XALPHA") && !title.contains('→'));
+    assert!(visual.debug_bounds("books-state-hint").is_some());
     let button = bounds(visual, "books-connect");
     visual.simulate_click(button.center(), Modifiers::none());
     draw(visual);
@@ -674,13 +679,16 @@ fn check_state(visual: &mut VisualTestContext, case: Case, connect: &Cell<bool>)
     let root = bounds(visual, "books-root");
     if case == Case::HiddenByMode {
         let (title, hint) = view::empty_message(&model(case)).expect("hidden state");
-        assert!(hint.is_none() && visual.debug_bounds("books-state-hint").is_none());
-        assert!(title.contains("XALPHA") && !title.contains('→'));
+        let hint = hint.expect("mode help");
+        assert!(visual.debug_bounds("books-state-hint").is_some());
+        assert!(!title.contains("XALPHA") && !title.contains('→'));
         let line = fits(visual, "books-state-title", &title, 12., false);
+        let detail = fits(visual, "books-state-hint", &hint, 12., false);
         let button = bounds(visual, "books-connect");
         inside(root, line);
+        inside(root, detail);
         inside(root, button);
-        assert!(line.bottom() <= button.top());
+        assert!(line.bottom() <= detail.origin.y && detail.bottom() <= button.top());
         visual.simulate_click(button.center(), Modifiers::none());
         assert!(connect.get());
         return;
