@@ -38,6 +38,7 @@ hotkeys.builtin.wheel_pan: "[Shift veya Alt + Tekerlek] grafiği sola/sağa kayd
 hotkeys.builtin.esc_close: "[Esc] çizim modundan çıkmadan etkin Main grafiğini kapat. «Bölgeye satış» açıksa ilk basış yalnızca bu moddan çıkar."
 hotkeys.builtin.reset_windows: "[Ctrl+Shift+F10] tüm pencere konumlarını ekrana sıfırlar"
 hotkeys.builtin.x_sync: "[Shift+Orta tık] grafikte — penceredeki her grafiğin zaman ölçeğini eşitler"
+hotkeys.builtin.tab_close: "[Orta tık] grafik sekmesinde — sekmeyi kapatır"
 hotkeys.builtin.cancel_hover: "[Tab veya Del] bir giriş emri çizgisinin üzerine gelin — o giriş emrini iptal eder; basılı tutup imleci gezdirerek geçtiği her giriş emrini iptal eder (Del şekil silme tuşu olduğu sürece: önce imleç altındaki şekil silinir, yoksa imleç altındaki emir iptal edilir, emir de yoksa seçili şekil silinir)"
 hotkeys.builtin.draw_click: "[Ctrl+Sol tık] çizim aracı seçiliyken grafikte şekil çizmeye başla veya şekli tut. macOS’ta Cmd+Sol tık kullan."
 hotkeys.builtin.fig_menu: "[Sağ tık] bir şekilde — şekil menüsü"

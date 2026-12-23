@@ -92,6 +92,7 @@ fn factory_add_chart_uses_the_coin_picker() {
 }
 
 mod navigation;
+pub(super) mod tab_close;
 
 /// Build one catalog-backed market label for selection-policy tests.
 fn label(coin: &str, quote: &str) -> MarketLabel {

@@ -38,6 +38,7 @@ hotkeys.builtin.wheel_pan: "[Shift hoặc Alt + Con lăn] dịch biểu đồ tr
 hotkeys.builtin.esc_close: "[Esc] đóng biểu đồ Main đang chọn và giữ chế độ vẽ. Nếu đang bật «Bán vào vùng», lần nhấn đầu chỉ thoát chế độ đó."
 hotkeys.builtin.reset_windows: "[Ctrl+Shift+F10] đặt lại vị trí mọi cửa sổ trên màn hình"
 hotkeys.builtin.x_sync: "[Shift+nhấp giữa] trên biểu đồ — đồng bộ thang thời gian cho mọi biểu đồ trong cửa sổ"
+hotkeys.builtin.tab_close: "[Nhấp giữa] trên tab biểu đồ — đóng tab đó"
 hotkeys.builtin.cancel_hover: "[Tab hoặc Del] trỏ vào đường lệnh vào — hủy lệnh vào đó; giữ và quét con trỏ để hủy mọi lệnh vào nó đi qua (khi Del là phím xóa hình: trước tiên xóa hình dưới con trỏ, nếu không thì hủy lệnh dưới con trỏ, không có lệnh thì xóa hình đang chọn)"
 hotkeys.builtin.draw_click: "[Ctrl+Nhấp trái] bắt đầu vẽ hoặc kéo hình trên biểu đồ khi đã chọn công cụ. Trên macOS dùng Cmd+Nhấp trái."
 hotkeys.builtin.fig_menu: "[Nhấp phải] trên hình — menu hình"

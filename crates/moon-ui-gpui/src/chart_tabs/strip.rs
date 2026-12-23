@@ -106,6 +106,59 @@ pub(super) fn neighbor(
     }
 }
 
+impl Tab {
+    /// Main is permanent; every other tab carries an "x" and closes by the middle button.
+    fn closable(&self) -> bool {
+        *self != Tab::Main
+    }
+}
+
+/// One tab as the strip draws it: selected when active, closable when the tab can go away.
+pub(super) fn tab_item(tab: &Tab, label: String, active: &Tab) -> MoonTabItem {
+    MoonTabItem::new(label)
+        .selected(active == tab)
+        .closable(tab.closable())
+}
+
+/// Turn a strip position the user closed into its tab. The strip reports both the "x" and a
+/// middle click on the tab here; a shortcut (`None`) and a permanent tab never reach `close`.
+///
+/// Args:
+///     tabs: The tabs behind the drawn strip, in its order.
+///     close: Closes one tab.
+///
+/// Returns:
+///     The handler for `MoonTabStrip::on_close`.
+pub(super) fn on_tab_close(
+    tabs: Rc<Vec<Option<Tab>>>,
+    close: impl Fn(Tab, &mut App) + 'static,
+) -> impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static {
+    move |ix, _event, _window, app| {
+        if let Some(Some(tab)) = tabs.get(ix)
+            && tab.closable()
+        {
+            close(tab.clone(), app);
+        }
+    }
+}
+
+/// Take a closed tab out of the strip's lists. Main takes over only when that tab was active.
+pub(super) fn drop_tab<T>(
+    add: &mut Vec<(u32, ChartBucket, T)>,
+    custom: &mut Vec<(u32, ChartBucket, T)>,
+    active: &mut Tab,
+    tab: &Tab,
+) {
+    match tab {
+        Tab::Main => return,
+        Tab::Add(num, bucket) => add.retain(|(n, b, _)| (n, b) != (num, bucket)),
+        Tab::Custom(num, bucket) => custom.retain(|(n, b, _)| (n, b) != (num, bucket)),
+    }
+    if active == tab {
+        *active = Tab::Main;
+    }
+}
+
 impl ChartTabs {
     /// Resolve against the live strip, never a saved index or an entry in the detached list.
     pub(super) fn step_tab(&mut self, step: &TabStep, window: &mut Window, cx: &mut Context<Self>) {
@@ -203,11 +256,13 @@ impl Render for ChartTabs {
                     }
                     _ => None,
                 };
-                let closable = tab != Tab::Main;
-                tab_widths.push(strip_fit::tab_width(cx, &label, badge.as_deref(), closable));
-                let mut item = MoonTabItem::new(label)
-                    .selected(self.active == tab)
-                    .closable(closable);
+                tab_widths.push(strip_fit::tab_width(
+                    cx,
+                    &label,
+                    badge.as_deref(),
+                    tab.closable(),
+                ));
+                let mut item = tab_item(&tab, label, &self.active);
                 if let Some(badge) = badge {
                     item = item.badge(badge);
                 }
@@ -266,34 +321,20 @@ impl Render for ChartTabs {
                     });
                 }
             })
-            .on_close({
-                let tab_keys = tab_keys.clone();
+            .on_close(on_tab_close(tab_keys.clone(), {
                 let view = view.clone();
-                move |ix, _event, _window, app| {
-                    let Some(Some(tab_id)) = tab_keys.get(ix).cloned() else {
-                        return;
-                    };
-                    if matches!(tab_id, Tab::Main) {
-                        return;
-                    }
+                move |tab_id, app| {
                     view.update(app, |this, cx| {
-                        this.add
-                            .retain(|(n, c, _)| Tab::Add(*n, c.clone()) != tab_id);
-                        // Fully close a custom tab by removing its stack, label, and persisted spec.
-                        if let Tab::Custom(n, _) = &tab_id {
-                            let n = *n;
-                            this.custom
-                                .retain(|(num, c, _)| Tab::Custom(*num, c.clone()) != tab_id);
+                        drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
+                        // Fully close a custom tab: its label and persisted spec go with its stack.
+                        if let Tab::Custom(n, _) = tab_id {
                             this.custom_labels.remove(&n);
                             this.remove_custom_spec(n, cx);
-                        }
-                        if this.active == tab_id {
-                            this.active = Tab::Main;
                         }
                         this.sync_strip_selection(cx);
                     });
                 }
-            });
+            }));
 
         // Lite: what this strip draws this frame. A popup whose button it no longer draws closes
         // first, through that popup's own exit, so nothing below builds it.

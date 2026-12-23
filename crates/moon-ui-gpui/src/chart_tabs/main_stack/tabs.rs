@@ -130,6 +130,34 @@ impl MainChartStack {
     }
 }
 
+/// One tab of the coin row. Every coin closes, by its "x" or by the middle mouse button.
+pub(super) fn coin_item(label: SharedString, selected: bool) -> MoonTabItem {
+    MoonTabItem::new(label).selected(selected).closable(true)
+}
+
+/// Turn a position the user closed in the coin row into the chart drawn there. The strip reports
+/// both the "x" and a middle click on the tab here.
+///
+/// Args:
+///     keys: Identities of the drawn charts, in row order.
+///     close: Closes the chart with this identity. Its second argument is the time and screen
+///         position of the click, for `Backend::last_chart_close`: the row goes away with the
+///         second-last chart, and a repeated click then lands on the chart that moved up.
+///
+/// Returns:
+///     The handler for `MoonTabStrip::on_close`.
+pub(super) fn on_coin_close(
+    keys: Rc<Vec<(CoreId, String)>>,
+    close: impl Fn(&(CoreId, String), (f64, (f32, f32)), &mut App) + 'static,
+) -> impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static {
+    move |ix, event, window, app| {
+        if let Some(key) = keys.get(ix) {
+            let at = crate::panels::chart::screen_pos(window, event.position());
+            close(key, (moon_chart::paint::now_unix_ms(), at), app);
+        }
+    }
+}
+
 impl MainChartStack {
     /// Render the row of per-chart tabs above the stack, or `None` when it would say nothing.
     ///
@@ -182,9 +210,7 @@ impl MainChartStack {
         let items: Vec<MoonTabItem> = live
             .iter()
             .map(|(core, market, label)| {
-                MoonTabItem::new(label.clone())
-                    .selected(active_key == Some((*core, market.as_str())))
-                    .closable(true)
+                coin_item(label.clone(), active_key == Some((*core, market.as_str())))
             })
             .collect();
         let keys: Rc<Vec<(CoreId, String)>> = Rc::new(
@@ -214,19 +240,15 @@ impl MainChartStack {
                     });
                 }
             })
-            .on_close({
-                let keys = keys.clone();
-                move |ix, _event, _window, app| {
-                    let Some(key) = keys.get(ix).cloned() else {
-                        return;
-                    };
-                    view.update(app, |this, cx| {
-                        if let Some(at) = this.index_of(&key) {
-                            this.close_at(at, cx);
-                        }
-                    });
-                }
-            });
+            .on_close(on_coin_close(keys, move |key, mark, app| {
+                view.update(app, |this, cx| {
+                    if let Some(at) = this.index_of(key) {
+                        this.close_at(at, cx);
+                        this.backend
+                            .update(cx, |b, _| b.last_chart_close = Some(mark));
+                    }
+                });
+            }));
         // Same treatment as the Main/Add strip above it: MoonUI keys an inactive tab label off
         // `text_muted` and offers no per-tab colour prop, so the lift arrives as a palette.
         // `render_with_theme`, never `render_with_palette` — the latter substitutes default tokens
