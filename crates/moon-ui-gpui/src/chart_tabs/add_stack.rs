@@ -549,6 +549,8 @@ impl AddChartStack {
     }
 
     /// Restore comparison state from `charts.json` (anchor plus broom mode) and apply it.
+    ///
+    /// Call it after the charts are in: an anchor naming none of them is dropped.
     pub(crate) fn restore_compare(
         &mut self,
         anchor: Option<(CoreId, String)>,
@@ -1268,6 +1270,7 @@ impl AddChartStack {
                 .update(cx, |panel, pcx| panel.close_all_panes(pcx));
         }
         self.charts.clear();
+        self.sync_compare(cx);
         cx.notify();
     }
 }

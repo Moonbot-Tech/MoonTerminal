@@ -8,7 +8,6 @@ use super::{
 use moon_core::config::{ChartBucket, WorkspaceMode};
 use moon_core::market::MarketLabel;
 use moon_core::session::CoreId;
-use std::collections::HashSet;
 
 /// A duplicated tab number is legal across buckets. Even the last overflow item must be reachable.
 #[test]
@@ -74,7 +73,7 @@ fn factory_add_chart_uses_the_coin_picker() {
     slot.pick_for_new_tab();
     slot.hide(ChartPopup::Coin);
     assert!(!slot.picking_for_new_tab());
-    let mut selected = std::collections::HashSet::from([(1, "XALPHA".to_string())]);
+    let mut selected = vec![(1, "XALPHA".to_string())];
     let picked = (2, "XBETA".to_string());
     slot.show(ChartPopup::Coin);
     assert_eq!(
@@ -88,9 +87,11 @@ fn factory_add_chart_uses_the_coin_picker() {
         super::custom::open_picked_coin(slot, &mut selected, picked.clone()),
         None
     );
-    assert_eq!(selected.into_iter().collect::<Vec<_>>(), [picked]);
+    assert_eq!(selected, [picked]);
 }
 
+mod coin_tabs;
+pub(super) mod host;
 mod navigation;
 pub(super) mod tab_close;
 
@@ -315,11 +316,11 @@ fn coin_search_scopes_to_the_selected_auto_core_on_main_and_custom() {
 /// the "Open in new tab" footer count with coins the popup no longer shows.
 #[test]
 fn prune_coin_selection_drops_markets_outside_the_new_scope() {
-    let mut selected: HashSet<(CoreId, String)> = HashSet::from([
+    let mut selected: Vec<(CoreId, String)> = vec![
         (7, "BTCUSDT".to_string()),
-        (7, "ETHUSDT".to_string()),
         (9, "SOLUSDT".to_string()),
-    ]);
+        (7, "ETHUSDT".to_string()),
+    ];
 
     let pruned = prune_coin_selection_to_scope(&mut selected, Some(7));
 
@@ -329,7 +330,7 @@ fn prune_coin_selection_drops_markets_outside_the_new_scope() {
     );
     assert_eq!(
         selected,
-        HashSet::from([(7, "BTCUSDT".to_string()), (7, "ETHUSDT".to_string())])
+        [(7, "BTCUSDT".to_string()), (7, "ETHUSDT".to_string())]
     );
 }
 

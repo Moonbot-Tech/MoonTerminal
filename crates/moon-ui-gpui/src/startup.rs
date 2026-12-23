@@ -1009,7 +1009,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
 mod action_buttons_migration;
 pub(crate) mod ai_client;
 mod book_width_migration;
-mod boot;
+pub(crate) mod boot;
 mod fixture;
 mod graphics_migration;
 mod instance;

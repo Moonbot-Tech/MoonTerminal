@@ -72,3 +72,5 @@ fn probe_startup_chart_restore_lookups() {
         custom_ms[2], detached_ms[2]
     );
 }
+
+mod closed_anchor;

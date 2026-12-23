@@ -393,6 +393,79 @@ impl PanelFixture {
     }
 }
 
+/// Run `body` in a process of its own whose data directory is a throwaway one.
+///
+/// The directory is chosen once per process and other tests read it, so the test runs itself again
+/// as a child and `body` runs only there.
+///
+/// Args:
+///     test: Full path of the calling test: `concat!(module_path!(), "::", "its_name")`.
+///     body: The test itself.
+pub(crate) fn in_own_data_dir(test: &str, body: impl FnOnce()) {
+    const ROOT: &str = "MOON_TEST_DATA_ROOT";
+    if let Some(root) = std::env::var_os(ROOT) {
+        assert!(moon_core::config::paths::set_data_dir_override(root.into()));
+        return body();
+    }
+    let test = test.split_once("::").expect("a path inside the crate").1;
+    let root = std::env::temp_dir().join(format!(
+        "moonterminal-test-{}-{}",
+        std::process::id(),
+        test.replace("::", "-")
+    ));
+    std::fs::create_dir_all(&root).expect("create the data directory");
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([test, "--exact", "--nocapture"])
+        .env(ROOT, &root)
+        .output()
+        .expect("run the test in its own process");
+    let _ = std::fs::remove_dir_all(&root);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The real application state over no configured cores, with no network and no loop that would save
+/// it. It opens databases in the data directory, so it is built only inside [`in_own_data_dir`].
+pub(crate) fn backend(
+    chart_specs: Vec<crate::persistence::chart_persist::ChartTabSpec>,
+    cx: &mut gpui::App,
+) -> gpui::Entity<crate::Backend> {
+    assert!(
+        moon_core::config::paths::has_data_dir_override(),
+        "the state must not open the databases of an installed terminal"
+    );
+    let parts = crate::startup::boot::BackendParts {
+        cfg: AppConfig::headless(Vec::new()),
+        layout: Default::default(),
+        layout_dirty: false,
+        epoch: 0.0,
+        persistence: std::rc::Rc::new(std::cell::RefCell::new(
+            crate::persistence::coordinator::PersistenceCoordinator::start(),
+        )),
+        reports: None,
+        valuation: None,
+        crowd_live: false,
+        detects_view: Default::default(),
+        presets: Default::default(),
+        presets_dirty: false,
+        presets_writable: false,
+        dock_states: Default::default(),
+        auto_dock_startup: crate::persistence::auto_dock_persist::AutoDockStartupState {
+            topology: None,
+            automatic_persistence_allowed: false,
+        },
+        firetest: None,
+        detached: Vec::new(),
+        chart_specs,
+        figures: Default::default(),
+    };
+    crate::startup::boot::new_backend(parts, cx).0
+}
+
 /// Run a visual benchmark with room for GPUI draw and cold localization on Windows.
 pub(crate) fn on_visual_stack(work: impl FnOnce() + Send + 'static) {
     if let Err(panic) = std::thread::Builder::new()

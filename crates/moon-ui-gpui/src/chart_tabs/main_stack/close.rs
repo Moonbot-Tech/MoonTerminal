@@ -84,17 +84,8 @@ impl MainChartStack {
         let entry = self.charts.remove(idx);
         entry.panel.update(cx, |p, pcx| p.close_all_panes(pcx));
         let had_compare_anchor = self.compare_anchor.is_some();
-        if self
-            .compare_anchor
-            .as_ref()
-            .is_some_and(|key| key.0 == entry.core && key.1 == entry.market)
-        {
-            self.compare_anchor = None;
-            self.compare_orderbook_only = false;
-            self.compare_y = None;
-        }
         if had_compare_anchor {
-            // Refresh comparison peers and clear any locks left by a removed anchor.
+            // Refresh comparison peers, or end the comparison if its anchor just left.
             self.sync_compare(cx);
         }
     }
@@ -153,9 +144,7 @@ impl MainChartStack {
         // The anchor left with the charts. Left set, it names a market that no longer exists, and
         // the next charts opened here are classified as its followers — locked to a price window
         // and, in broom mode, reduced to order books — with no leader on screen to explain it.
-        self.compare_anchor = None;
-        self.compare_y = None;
-        self.compare_orderbook_only = false;
+        self.sync_compare(cx);
         // Orders highlights and prioritizes rows for the markets Main has open. Nothing else writes
         // that list, so without this it keeps pointing at charts that are gone.
         self.sync_backend_open_markets(cx);

@@ -236,6 +236,7 @@ impl AddChartStack {
         } else {
             self.charts.remove(i);
         }
+        self.sync_compare(cx);
         self.touch_count_change();
     }
 }

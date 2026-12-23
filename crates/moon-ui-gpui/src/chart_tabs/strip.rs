@@ -555,10 +555,11 @@ impl Render for ChartTabs {
                     view_unfav.update(app, |this, cx| this.unmark_favorite(core, market, cx));
                 }),
             });
+            let ticked = self.coin_selected.iter().cloned().collect();
             coin_search::render_popup(
                 "tabs-coin",
                 results,
-                &self.coin_selected,
+                &ticked,
                 &self.coin_expanded,
                 true,
                 active_core,
