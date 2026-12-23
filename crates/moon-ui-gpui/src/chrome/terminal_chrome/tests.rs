@@ -114,7 +114,12 @@ impl gpui::Render for ModeProbe {
             .h(crate::design::header_height_px(cx))
             .child(super::workspace_mode_picker(
                 self.mode,
-                self.open.then_some(window.viewport_size().width.into()),
+                self.open.then(|| {
+                    crate::shell::lite_popup::picker::Room::new(
+                        window.viewport_size().width.into(),
+                        window,
+                    )
+                }),
                 move |open, app| {
                     host.update(app, |probe, cx| {
                         probe.open = open;
@@ -342,6 +347,57 @@ fn workspace_mode_picker_layout_and_switch(cx: &mut gpui::TestAppContext) {
             let _locale = crate::test_locale::force(language.code());
             for width in [COMPACT_HEADER_W / 2., COMPACT_HEADER_W, 1280.] {
                 exercise_mode_picker(cx, width);
+            }
+        }
+    }
+}
+
+/// Mount an open picker in the light theme. `width` is what the scale leaves for the content.
+fn open_mode_picker(
+    cx: &mut gpui::TestAppContext,
+    width: f32,
+    zoom: f32,
+) -> (gpui::WindowHandle<ModeProbe>, gpui::VisualTestContext) {
+    use gpui::{px, size};
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.,
+            ),
+            app,
+        )
+    });
+    let win = cx.open_window(size(px(width * zoom), px(480. * zoom)), |_, cx| ModeProbe {
+        mode: WorkspaceMode::Classic,
+        open: true,
+        root: cx.focus_handle(),
+    });
+    let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
+    visual.update(|window, app| window.set_content_zoom(zoom, app));
+    visual.simulate_frame();
+    visual.simulate_frame();
+    (win, visual)
+}
+
+/// A fractional scale must not shave the name column below the word it was measured for.
+#[gpui::test]
+fn mode_names_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    use crate::design::COMPACT_HEADER_W;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for zoom in [1., 1.15, 1.25, 1.3, 1.5, 2.] {
+            for width in [COMPACT_HEADER_W / 2., COMPACT_HEADER_W, 1280.] {
+                let (_, mut visual) = open_mode_picker(cx, width, zoom);
+                let line = visual.debug_bounds("preset-name-0").expect("AUTO");
+                let manual = visual.debug_bounds("preset-name-1").expect("MANUAL");
+                assert_eq!(
+                    manual.size.height, line.size.height,
+                    "{language:?} at {width} x{zoom}: {manual:?}"
+                );
+                visual.update(|window, _| window.remove_window());
             }
         }
     }

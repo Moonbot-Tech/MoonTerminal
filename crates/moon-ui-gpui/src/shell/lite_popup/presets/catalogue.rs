@@ -2,7 +2,7 @@
 
 use super::{Action, Dispatch, PresetRefusal, Problem, Row};
 use crate::design;
-use crate::shell::lite_popup::picker;
+use crate::shell::lite_popup::picker::{self, Room};
 use gpui::{prelude::FluentBuilder, *};
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonInput, MoonInputState, MoonPalette, h_flex, rgba_from,
@@ -43,6 +43,30 @@ fn button(
         .into_any_element()
 }
 
+/// Column geometry shared by every row of both groups.
+#[derive(Clone, Copy)]
+struct Columns {
+    room: f32,
+    name: Option<Pixels>,
+}
+
+impl Columns {
+    /// Keep every shipped name whole. A user's own name may be any length and wraps instead.
+    fn new(list: &[Row], room: Room, cx: &App) -> Self {
+        let shipped = list.iter().filter(|row| !row.own);
+        let names = picker::names_width(
+            shipped.map(|row| row.name.as_str()),
+            design::BODY_LG_STEP,
+            cx,
+        );
+        let share = (room.width * 0.30).max(design::font_w(cx, 110.));
+        Self {
+            room: room.width,
+            name: picker::name_column(room, share.max(names), cx),
+        }
+    }
+}
+
 /// Row actions are siblings of the selection target so Reset and Delete never select.
 fn entry(
     row: &Row,
@@ -50,12 +74,12 @@ fn entry(
     first: bool,
     blocked: bool,
     dispatch: &Dispatch,
-    width: f32,
+    columns: Columns,
     cx: &App,
 ) -> impl IntoElement {
     let p = MoonPalette::active(cx);
     let reset = row.active && row.edited;
-    let below = reset && width < design::font_w(cx, 500.);
+    let below = reset && columns.room < design::font_w(cx, 500.);
     let send = dispatch.clone();
     let id = row.id.clone();
     picker::entry(
@@ -68,11 +92,7 @@ fn entry(
             blocked,
             first,
             text_size: design::t_body_lg(cx),
-            name_width: picker::name_column(
-                width,
-                px(width * 0.30).max(design::font_w_px(cx, 110.)),
-                cx,
-            ),
+            name_width: columns.name,
             actions_below: below,
         },
         move |window, cx| send(Action::Select(id.clone()), window, cx),
@@ -207,10 +227,11 @@ pub(in crate::shell::lite_popup) fn catalogue(
     input: Option<&Entity<MoonInputState>>,
     error: Option<Problem>,
     dispatch: Dispatch,
-    width: f32,
+    room: Room,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
+    let columns = Columns::new(list, room, cx);
     let read_only = matches!(error, Some(Problem::Unavailable(PresetRefusal::ReadOnly)));
     let blocked =
         read_only || matches!(error, Some(Problem::Unavailable(PresetRefusal::OrderEdit)));
@@ -249,7 +270,7 @@ pub(in crate::shell::lite_popup) fn catalogue(
                         )
                     })
                     .children(rows.iter().enumerate().map(|(i, row)| {
-                        entry(row, offset + i, i == 0, blocked, &dispatch, width, cx)
+                        entry(row, offset + i, i == 0, blocked, &dispatch, columns, cx)
                     })),
             )
     };
@@ -306,7 +327,7 @@ pub(in crate::shell::lite_popup) fn catalogue(
                 matches!(error, Some(Problem::Name)),
                 blocked,
                 &dispatch,
-                width,
+                room.width,
                 p,
                 cx,
             ))

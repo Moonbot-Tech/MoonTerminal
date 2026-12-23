@@ -17,7 +17,7 @@ struct LabelProbe(f32, bool, Rc<std::cell::RefCell<Vec<presets::Action>>>);
 
 impl Render for LabelProbe {
     /// Keep the group insets and preview breakpoint identical to the settings popup.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = popup_width(self.0, cx) - 26.;
         let inner = width
             - f32::from(crate::design::font_w_px(
@@ -42,7 +42,7 @@ impl Render for LabelProbe {
                 None,
                 presets::Picker::default().problem(self.1, false),
                 Rc::new(move |action, _, _| actions.borrow_mut().push(action)),
-                width,
+                super::picker::Room::new(width, window),
                 palette,
                 cx,
             ));
@@ -270,7 +270,7 @@ struct Probe(Entity<moon_ui::MoonInputState>, f32);
 
 impl Render for Probe {
     /// Reserve the same two borders and 12 px insets as the picker popover.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = COMPACT_HEADER_W / self.1;
         let width = popup_width(viewport, cx) - 26.;
         let list = [
@@ -302,7 +302,7 @@ impl Render for Probe {
                     Some(&self.0),
                     Some(presets::Problem::Name),
                     Rc::new(|_, _, _| {}),
-                    width,
+                    super::picker::Room::new(width, window),
                     MoonPalette::active(cx),
                     cx,
                 )),
@@ -831,6 +831,113 @@ fn p3_fix_scaled_picker_overlays(cx: &mut gpui::TestAppContext) {
                         && child.bottom() <= parent.bottom(),
                     "{control} {zoom} {parent:?} {child:?}"
                 );
+            }
+        }
+    }
+}
+
+/// Every shipped preset of one mode, then a one-letter name that is certain to take one line.
+struct NamesProbe {
+    mode: moon_core::config::presets::PresetMode,
+    writable: bool,
+    actions: Rc<std::cell::RefCell<Vec<presets::Action>>>,
+}
+
+impl Render for NamesProbe {
+    /// Lay the real catalogue out at the width the popup gives it in this window.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = super::picker::content_limit(window.viewport_size().width.into(), cx);
+        let mut list = presets::rows(Default::default(), "GROUP_A", self.mode, [1280., 720.], &[]);
+        list.push(presets::Row {
+            id: PresetId::user("example"),
+            name: "X".into(),
+            description: "X".into(),
+            active: false,
+            edited: false,
+            own: true,
+        });
+        let actions = self.actions.clone();
+        div().w(px(width)).child(presets::catalogue(
+            &list,
+            None,
+            presets::Picker::default().problem(self.writable, false),
+            Rc::new(move |action, _, _| actions.borrow_mut().push(action)),
+            super::picker::Room::new(width, window),
+            MoonPalette::active(cx),
+            cx,
+        ))
+    }
+}
+
+/// Mount the shipped catalogue in the light theme. `width` is what the scale leaves for the
+/// content.
+fn names_window(
+    cx: &mut gpui::TestAppContext,
+    probe: NamesProbe,
+    width: f32,
+    zoom: f32,
+) -> gpui::VisualTestContext {
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.,
+            ),
+            app,
+        )
+    });
+    let window = cx.open_window(gpui::size(px(width * zoom), px(900. * zoom)), |_, _| probe);
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.update(|w, c| w.set_content_zoom(zoom, c));
+    visual.simulate_frame();
+    visual.simulate_frame();
+    visual
+}
+
+/// Every shipped name takes one line. In the narrowest window a name of several words may wrap
+/// between them, and a single word still stays whole.
+#[gpui::test]
+fn builtin_preset_names_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::presets::PresetMode;
+    crate::test_locale::warm();
+    const NAMES: [&str; 5] = [
+        "preset-name-0",
+        "preset-name-1",
+        "preset-name-2",
+        "preset-name-3",
+        "preset-name-4",
+    ];
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for mode in [PresetMode::Manual, PresetMode::Auto] {
+            for zoom in [1., 1.15, 1.25, 1.3, 1.5, 2.] {
+                for width in [COMPACT_HEADER_W / 2., COMPACT_HEADER_W, 1280.] {
+                    let probe = NamesProbe {
+                        mode,
+                        writable: true,
+                        actions: Default::default(),
+                    };
+                    let list =
+                        presets::rows(Default::default(), "GROUP_A", mode, [1280., 720.], &[]);
+                    let mut visual = names_window(cx, probe, width, zoom);
+                    let cells: Vec<_> = NAMES
+                        .into_iter()
+                        .filter_map(|id| visual.debug_bounds(id))
+                        .collect();
+                    let (line, shipped) = cells.split_last().expect("reference row");
+                    assert_eq!(shipped.len(), list.len());
+                    for (cell, row) in shipped.iter().zip(&list) {
+                        if width < COMPACT_HEADER_W && row.name.contains(' ') {
+                            continue;
+                        }
+                        assert_eq!(
+                            cell.size.height, line.size.height,
+                            "{language:?} {} at {width} x{zoom}: {cell:?}",
+                            row.name
+                        );
+                    }
+                    visual.update(|w, _| w.remove_window());
+                }
             }
         }
     }

@@ -358,7 +358,10 @@ impl Shell {
                 self.picker
                     .problem(self.backend.read(cx).presets_writable, blocked),
                 send,
-                super::picker::content_limit(window.viewport_size().width.into(), cx),
+                super::picker::Room::new(
+                    super::picker::content_limit(window.viewport_size().width.into(), cx),
+                    window,
+                ),
                 p,
                 cx,
             ),
