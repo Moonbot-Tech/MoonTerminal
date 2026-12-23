@@ -76,6 +76,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::lite_popup::tests::narrow_picker_has_wrapping_rows_and_disjoint_actions",
     "shell::lite_popup::tests::picker_upgrade_labels_fit_every_locale",
     "shell::lite_popup::tests::p3_fix_shared_personal_selection_is_listed",
+    "shell::lite_popup::tests::compact_header_preview_tracks_rendered_controls",
     "strategies::triggers::tests::free_keys_leave_a_scrollable_matrix_in_a_short_window",
     "strategies::tree::moon::tests::core_row_layout::trigger_headings_keep_the_run_button_in_bounds",
     "strategies::tree::pane_cache::tests::footer_folds_before_stop_is_clipped",

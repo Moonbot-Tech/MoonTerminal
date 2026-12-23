@@ -652,6 +652,7 @@ fn p3_fix_delete_undo_is_single_use() {
 /// A preview must report a narrow window instead of starting an invisible flash.
 #[gpui::test]
 fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
     cx.update(|app| {
         moon_ui::MoonTheme::install_config(
             crate::startup::moon_theme_config_for_presentation(
