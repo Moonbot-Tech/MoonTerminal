@@ -117,7 +117,7 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
         Some(fallback),
         cx,
     );
-    let title = format!("MoonTerminal - {} - {}", record.coin, seed.stamps.1);
+    let title = native_title(record, &seed.stamps);
     let mut opts = crate::window::windowing::trade_window_options(
         title,
         // The cascade offset is inert while maximized: every trade window then covers the same
@@ -143,6 +143,8 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
             window_id: window.window_handle().window_id(),
             taskbar_hide: crate::window::windowing::hide_window_from_taskbar_soon(window),
             cascade_px: step,
+            // The colour `configure_chart_clear_color` cleared the window with just above.
+            ground: crate::design::FacetGround::new(moon_ui::MoonPalette::active(cx).chart_bg),
         };
         let view = cx.new(|vcx| new_view(&owner, seed, host, Some(window), vcx));
         cx.new(|cx| {
@@ -161,6 +163,11 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
             log::warn!("[x] failed to open trade window for {coin} record={record_id}: {error}")
         }
     }
+}
+
+/// The native title: the coin and the exit time.
+fn native_title(record: &ChartTradeRecord, stamps: &(String, String)) -> String {
+    format!("MoonTerminal - {} - {}", record.coin, stamps.1)
 }
 
 /// Everything a trade view is built from, resolved from the replica
@@ -417,7 +424,23 @@ fn new_view(
         focus: vcx.focus_handle(),
         modifier_watch: moon_ui::MoonHotkeyModifierWatch::default(),
     };
+    let display_time = owner.read(vcx).display_time_revision.clone();
+    if embedded {
+        vcx.observe(&display_time, |this: &mut TradeWindowView, _, cx| {
+            this.follow_display_time(cx)
+        })
+        .detach();
+    }
     if let (false, Some(window)) = (embedded, window) {
+        vcx.observe_in(
+            &display_time,
+            window,
+            |this: &mut TradeWindowView, _, window, cx| {
+                this.follow_display_time(cx);
+                window.set_window_title(&native_title(&this.record, &this.stamps));
+            },
+        )
+        .detach();
         // AFTER the panel exists, so the chart cannot take the keyboard back from the root on its
         // own construction. A pane leaves the keyboard to its host window.
         window.focus(&this.focus, vcx);

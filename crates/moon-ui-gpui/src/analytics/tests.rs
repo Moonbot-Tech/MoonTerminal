@@ -29,3 +29,25 @@ fn a_concrete_core_still_pins_the_filter() {
     };
     assert!(scope.pins_core_filter());
 }
+
+/// The Analytics view cannot be built without a whole backend, so two of its wires are pinned as
+/// text: the core list never bypasses the configured names, and Escape reaches the write dialog.
+#[test]
+fn the_core_list_and_the_write_dialog_stay_wired() {
+    for (path, source) in [
+        ("load.rs", include_str!("load.rs")),
+        ("calendar/mod.rs", include_str!("calendar/mod.rs")),
+        ("snapshots.rs", include_str!("snapshots.rs")),
+        ("observe.rs", include_str!("observe.rs")),
+    ] {
+        assert!(source.contains(".set_stored_cores(cores"), "{path}");
+        assert!(!source.contains("this.cores = cores;"), "{path}");
+    }
+    let render = include_str!("render.rs");
+    let released = render.find("self.release_undrawn_dialog_focus(window, cx);");
+    let restored = render.find("restore_root_focus(&self.focus, window, cx);");
+    assert!(released.is_some() && released < restored);
+    assert!(include_str!("render.rs").contains(
+        ".on_key_down(cx.listener(|this, event, _, cx| this.save_dialog_key(event, cx)))"
+    ));
+}

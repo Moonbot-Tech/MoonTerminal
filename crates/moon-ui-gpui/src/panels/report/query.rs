@@ -626,7 +626,7 @@ impl ReportPanel {
                                 this.last_metadata_at = Some(std::time::Instant::now());
                             }
                             if let Some(cores) = cores {
-                                this.cores = cores;
+                                this.set_stored_cores(cores);
                             }
                             if let Some((strategy_scope, strategies)) = strategy_metadata {
                                 let (strategies, available) = merge_strategy_metadata(

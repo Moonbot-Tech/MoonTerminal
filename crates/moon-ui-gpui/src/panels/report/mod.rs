@@ -866,6 +866,9 @@ pub struct ReportPanel {
     /// Settings may change the application-wide mode while this panel is open, and the change
     /// moves no data generation, so the queried mode is tracked separately.
     last_valuation_mode: moon_core::db::valuation::ValuationMode,
+    /// Configured core names this panel's rows and strategy list were built with: a rename moves
+    /// no data generation either.
+    last_core_names: db::CoreNames,
 
     pub(super) cores: Vec<(u64, String)>,
     /// Strategy identities currently available to the exact strategy selector.
@@ -897,6 +900,8 @@ pub struct ReportPanel {
     strategy_search: ReportStrategySearch,
     /// Whether metadata changes require replacing the grouped combobox delegate on next render.
     strategy_select_items_dirty: bool,
+    /// Interface language the strategy selector's fixed rows were written in.
+    strategy_select_locale: String,
     /// Whether filter changes require replacing the retained combobox selection on next render.
     strategy_select_selection_dirty: bool,
     /// Literal strategy-name substring retained across Classic and Auto workspace switches.

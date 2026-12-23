@@ -454,6 +454,8 @@ fn sessions_follow_the_settings_through_one_door() {
     rust_sources(&root, &mut sources);
     let mut direct: Vec<_> = sources
         .into_iter()
+        // A test drives its own sessions, which are nobody's rows.
+        .filter(|path| !path.ends_with("tests.rs"))
         .filter(|path| {
             let text = fs::read_to_string(path).unwrap();
             let code: String = code_only(&text).split_whitespace().collect();

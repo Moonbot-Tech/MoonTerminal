@@ -273,7 +273,7 @@ fn panel_dialogs_leave_the_facet_popup_surface_uncovered() {
     );
 }
 
-/// The group window and the detached chart window must keep their clear colour on the palette
+/// The group window, the detached chart window and the trade window must keep their clear colour on the palette
 /// under the Facet skin.
 ///
 /// Both roots paint no fill, and under Facet the Auto rail, the chart tab strip, the empty Main
@@ -289,6 +289,10 @@ fn no_fill_windows_keep_their_clear_colour_on_the_facet_palette() {
         (
             "chart_tabs/detached_host/render.rs",
             "self.ground.sync(p.chart_bg, window, cx)",
+        ),
+        (
+            "trade_window/render.rs",
+            "ground.sync(p.chart_bg, window, cx)",
         ),
     ] {
         assert!(

@@ -1,9 +1,10 @@
 //! Warning display settings and report valuation adapters.
 
 use crate::Backend;
-use gpui::Context;
-use moon_core::db::CoreNamesExt;
+use gpui::{App, Context, Entity};
+use moon_core::config::ServerConfig;
 use moon_core::db::valuation::ValuationMode;
+use moon_core::db::{CoreNames, CoreNamesExt};
 use moon_core::session::CoreId;
 use moon_core::session::core_order::CoreOrder;
 use moon_core::session::core_order::OrderedCores;
@@ -31,6 +32,44 @@ fn axis_cache_lookup(
     entries.iter().find_map(|(cached_zone, cached_key, axis)| {
         (cached_zone == zone && *cached_key == key).then(|| axis.clone())
     })
+}
+
+/// Put the configured names into a `(uid, name)` list read from the report database.
+///
+/// The database keeps the name a core had at its newest trade, so the list is stale from a rename
+/// until the next one. A core that is not configured keeps the stored name.
+///
+/// Args:
+///     names: Names configured now.
+///     cores: The list, renamed in place.
+pub(crate) fn apply_core_names(names: &CoreNames, cores: &mut [(u64, String)]) {
+    for (uid, name) in cores {
+        let shown = names.resolve(*uid, name).to_string();
+        *name = shown;
+    }
+}
+
+/// Wake what shows a core's name without polling the config, when saved rows renamed a core.
+///
+/// The report surfaces compare the names on the report revision, which nothing else would move: a
+/// rename commits no rows. The native titles are written once and again only on request.
+///
+/// Args:
+///     before: The saved rows before the change.
+///     after: The rows in force now.
+///     reports: The report-derived consumers' wake channel.
+///     cx: Application context.
+pub(super) fn publish_core_names(
+    before: &[ServerConfig],
+    after: &[ServerConfig],
+    reports: &Entity<crate::ReportRevision>,
+    cx: &mut App,
+) {
+    if CoreNames::from_servers(before) == CoreNames::from_servers(after) {
+        return;
+    }
+    reports.update(cx, |_, cx| cx.notify());
+    crate::window::titles::rewrite(cx);
 }
 
 impl Backend {

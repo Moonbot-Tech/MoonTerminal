@@ -98,6 +98,8 @@ pub(crate) enum Host {
         /// Offset this window was opened at, so [`remembered_geometry`] knows not to persist it
         /// back.
         cascade_px: f32,
+        /// Keeps the window's clear colour on the active theme.
+        ground: crate::design::FacetGround,
     },
     /// A pane inside another view — the tuner's deal table. See the module doc.
     Embedded,
@@ -460,9 +462,8 @@ pub(crate) struct TradeWindowView {
     market: String,
     /// Entry and exit stamps, already formatted in the Report's own clock.
     ///
-    /// Passed in rather than computed: the Report already owns the user's display zone, and a
-    /// window that formatted its own would be a second clock free to disagree with the table the
-    /// user clicked.
+    /// Passed in by the opener, on the axis of the table the user clicked, and formatted again on
+    /// the shared report axis when the display zone moves ([`Self::follow_display_time`]).
     stamps: (String, String),
     state: TradeWindowState,
     /// Whether the current sequence's picture has already been framed (arrows + viewport), so a
@@ -772,6 +773,16 @@ impl TradeWindowView {
         self.model_trades = trades;
         self.model_corridor = corridor;
         self.sync_traces(true, cx);
+    }
+
+    /// Format the entry and exit again for the display zone in force, as the chart's axis does.
+    fn follow_display_time(&mut self, cx: &mut Context<Self>) {
+        let axis = self
+            .backend
+            .read(cx)
+            .report_axis(&crate::chartdx::axes::display_zone());
+        self.stamps = open_record::trade_stamps(&self.record, &axis);
+        cx.notify();
     }
 
     /// The frame this window wants right now — the one it opens on and "Show trade" returns

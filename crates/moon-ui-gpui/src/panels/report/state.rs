@@ -385,7 +385,45 @@ fn metadata_apply_plan(
     )
 }
 
+/// Take the configured core names in force and rename the listed cores with them.
+///
+/// Args:
+///     held: Names the panel was built with, replaced when they moved.
+///     names: Names configured now.
+///     cores: The panel's `(uid, name)` list; a core that is not configured keeps its name.
+///
+/// Returns:
+///     Whether a configured name moved.
+pub(super) fn adopt_core_names(
+    held: &mut db::CoreNames,
+    names: db::CoreNames,
+    cores: &mut [(u64, String)],
+) -> bool {
+    if *held == names {
+        return false;
+    }
+    crate::backend::apply_core_names(&names, cores);
+    *held = names;
+    true
+}
+
+/// Whether the interface language differs from `held`, which takes the language in force.
+pub(super) fn locale_moved(held: &mut String) -> bool {
+    let locale = rust_i18n::locale();
+    if **held == *locale {
+        return false;
+    }
+    *held = locale.to_string();
+    true
+}
+
 impl ReportPanel {
+    /// Take the core list read from the report database, under the configured names.
+    pub(super) fn set_stored_cores(&mut self, mut cores: Vec<(u64, String)>) {
+        crate::backend::apply_core_names(&self.last_core_names, &mut cores);
+        self.cores = cores;
+    }
+
     /// Apply or undo the built-in's report default outside the layout fingerprint.
     pub(crate) fn apply_preset_filters(
         layout: &mut moon_core::config::WindowLayout,
@@ -590,7 +628,7 @@ impl ReportPanel {
                     }
                     let publish_cores = this.last_metadata_at.is_none();
                     if publish_cores {
-                        this.cores = cores;
+                        this.set_stored_cores(cores);
                     }
                     if this.cols.is_empty() {
                         this.cols = Rc::new(columns);
@@ -674,6 +712,7 @@ impl ReportPanel {
             .map(|valuation| valuation.seed_status())
             .unwrap_or_default();
         let seeded_valuation_mode = backend.read(cx).valuation_mode();
+        let seeded_core_names = backend.read(cx).report_core_names();
         let display_zone =
             moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
         let seeded_axis = backend.read(cx).report_axis_arc(&display_zone);
@@ -1024,6 +1063,14 @@ impl ReportPanel {
                 this.last_valuation_mode = mode;
                 this.request_requery(cx);
             }
+            // A renamed core: its rows are read again under the new name, and the strategy list,
+            // whose metadata is refreshed on a slower clock, takes the name here.
+            let names = this.backend.read(cx).report_core_names();
+            if adopt_core_names(&mut this.last_core_names, names, &mut this.cores) {
+                this.queue_strategy_select_sync(true, cx);
+                this.sync_standalone_window_title(cx);
+                this.request_requery(cx);
+            }
             // Health is polled beside the data generation but never triggers a query: a stall
             // changes no rows, and re-running the report on each visible health transition would
             // turn a broken provider into needless full-table scans.
@@ -1154,6 +1201,7 @@ impl ReportPanel {
             last_gen,
             last_status_rev,
             last_valuation_mode: seeded_valuation_mode,
+            last_core_names: seeded_core_names,
             cores,
             strategies,
             available_strategy_keys,
@@ -1168,6 +1216,7 @@ impl ReportPanel {
             strategy_catalog,
             strategy_search,
             strategy_select_items_dirty: false,
+            strategy_select_locale: rust_i18n::locale().to_string(),
             strategy_select_selection_dirty: false,
             strategy_name_mask,
             strategy_name_mask_input,
@@ -1504,6 +1553,8 @@ impl ReportPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The selector keeps its rows as text, so a language switch rebuilds the two fixed ones.
+        self.strategy_select_items_dirty |= locale_moved(&mut self.strategy_select_locale);
         if !self.strategy_select_items_dirty && !self.strategy_select_selection_dirty {
             return;
         }

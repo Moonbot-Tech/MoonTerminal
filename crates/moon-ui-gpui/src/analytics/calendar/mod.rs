@@ -864,7 +864,7 @@ impl AnalyticsView {
                     preserve_transient,
                 );
                 if let Some(Ok(cores)) = data.cores {
-                    this.cores = cores;
+                    this.set_stored_cores(cores);
                     this.last_cores_at = Some(std::time::Instant::now());
                     this.core_refresh_needed = false;
                 }

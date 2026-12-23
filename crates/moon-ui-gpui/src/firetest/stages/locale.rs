@@ -57,7 +57,7 @@ impl Runtime {
         self.locale_switch = Some((original, target));
         backend.config.language = target;
         rust_i18n::set_locale(target.code());
-        crate::window::titles::follow_locale(cx);
+        crate::window::titles::rewrite(cx);
         cx.refresh_windows();
         cx.notify();
         firetest_info(&format!(
@@ -108,7 +108,7 @@ impl Runtime {
         if let Some((original, _)) = self.locale_switch.take() {
             backend.config.language = original;
             rust_i18n::set_locale(original.code());
-            crate::window::titles::follow_locale(cx);
+            crate::window::titles::rewrite(cx);
             cx.refresh_windows();
             cx.notify();
         }

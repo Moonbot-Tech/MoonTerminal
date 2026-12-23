@@ -686,3 +686,16 @@ fn the_first_publish_of_a_fetch_frames_whichever_source_lands_first() {
         );
     }
 }
+
+/// The window cannot be built without a whole backend, so its two zone wires are pinned as text:
+/// the view formats its stamps again, and a native window writes its title again.
+#[test]
+fn an_open_trade_window_follows_the_display_zone() {
+    let source = include_str!("window.rs");
+    let at = source
+        .find("display_time_revision.clone();")
+        .expect("the window observes the display zone");
+    let wires = &source[at..];
+    assert_eq!(wires.matches("this.follow_display_time(cx)").count(), 2);
+    assert!(wires.contains("window.set_window_title(&native_title(&this.record, &this.stamps));"));
+}

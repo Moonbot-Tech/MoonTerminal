@@ -23,6 +23,7 @@ impl Render for AnalyticsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Render, "analytics")
             .with_window(|| window.window_handle().window_id().as_u64());
+        self.release_undrawn_dialog_focus(window, cx);
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
         if self.display_zone_fields_dirty {
             self.display_zone_fields_dirty = false;
@@ -79,6 +80,7 @@ impl Render for AnalyticsView {
             .text_size(design::t_body(cx))
             .line_height(design::line_px(cx, 14.0))
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event, _, cx| this.save_dialog_key(event, cx)))
             .child(analytics_header(p, cx))
             .child(self.tabs_bar(p, cx))
             // Calendar has its OWN month navigation, so hide the from/to period bar there; its

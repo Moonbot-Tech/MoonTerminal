@@ -2218,3 +2218,31 @@ fn the_panel_feeds_its_presses_and_row_clicks_to_the_double_click_tracker() {
         .expect("a row click still reaches the selection");
     assert!(gate_at < click_at);
 }
+
+/// A rename and a language switch reach an open Report only through these calls, and the panel
+/// cannot be built without a whole backend, so the wiring is pinned as text: every store of the
+/// database's core list goes through the renaming setter, and the title is written again.
+#[test]
+fn an_open_report_keeps_configured_names_and_language() {
+    let state = code_only(include_str!("state.rs"));
+    let query = code_only(include_str!("query.rs"));
+    let adopted = &state[state
+        .find("if adopt_core_names(&mut this.last_core_names")
+        .expect("the report observer adopts renames")..];
+    let adopted = &adopted[..adopted.find('}').unwrap()];
+    for call in [
+        "this.queue_strategy_select_sync(true, cx);",
+        "this.sync_standalone_window_title(cx);",
+        "this.request_requery(cx);",
+    ] {
+        assert!(adopted.contains(call), "a rename must call {call}");
+    }
+    for source in [&state, &query] {
+        assert!(source.contains("this.set_stored_cores(cores);"));
+        assert!(!source.contains("this.cores = cores;"));
+    }
+    assert!(
+        braced_body(&state, "fn flush_strategy_select_sync(")
+            .contains("|= locale_moved(&mut self.strategy_select_locale);")
+    );
+}

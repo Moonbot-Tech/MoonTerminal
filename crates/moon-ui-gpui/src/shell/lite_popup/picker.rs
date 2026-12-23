@@ -126,12 +126,31 @@ pub(crate) struct Choice {
     pub actions_below: bool,
 }
 
-/// Only the selection target handles activation. Optional actions are appended as siblings.
+/// Take Enter and Space for a focused element whose `on_click` acts on them.
+///
+/// GPUI turns the RELEASE of either key into a click, so a second handler that acted on the press
+/// would run the action twice. The press is only kept from the handlers above the element.
+pub(crate) fn hold_activation_key(event: &KeyDownEvent, _: &mut Window, app: &mut App) {
+    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+        app.stop_propagation();
+    }
+}
+
+/// Wrap one action button of a row, keeping its press from selecting the row it stands in.
+pub(crate) fn row_action(button: impl IntoElement) -> Div {
+    div()
+        .flex_none()
+        .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
+        .child(button)
+}
+
+/// The whole row selects under the mouse; its text block is the keyboard stop. Optional actions
+/// are appended as siblings of the text, each inside [`row_action`].
 pub(crate) fn entry(
     row: Choice,
     activate: impl Fn(&mut Window, &mut App) + Clone + 'static,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let p = MoonPalette::active(cx);
     let Choice {
         index,
@@ -142,17 +161,16 @@ pub(crate) fn entry(
     } = row;
     let stacked = row.name_width.is_none();
     let press = activate.clone();
+    let key = activate.clone();
     let select = h_flex()
         .id(("preset-select", index))
         .when(!blocked, |el| {
-            let key = activate.clone();
             el.tab_index(0)
-                .cursor_pointer()
                 .focus_visible(|s| s.underline())
-                .on_click(move |_, window, cx| activate(window, cx))
-                .on_key_down(move |e, window, cx| {
-                    if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
+                .on_key_down(hold_activation_key)
+                // A mouse click here is also a click on the row around it, which takes it.
+                .on_click(move |event, window, cx| {
+                    if matches!(event, ClickEvent::Keyboard(_)) {
                         key(window, cx)
                     }
                 })
@@ -214,9 +232,14 @@ pub(crate) fn entry(
                 ),
         );
     h_flex()
+        .id(("preset-row", index))
         .w_full()
         .flex_none()
         .items_start()
+        .when(!blocked, |el| {
+            el.cursor_pointer()
+                .on_click(move |_, window, cx| activate(window, cx))
+        })
         .when(below, |el| el.flex_col())
         .gap(design::ui_px(cx, COLUMN_GAP))
         .debug_selector(move || format!("preset-row-{index}"))

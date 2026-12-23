@@ -160,7 +160,16 @@ impl AnalyticsView {
             return;
         }
         self.core_names = names;
+        // The selector's list is read on a slower clock than the figures.
+        let cores = std::mem::take(&mut self.cores);
+        self.set_stored_cores(cores);
         self.reload(cx);
+    }
+
+    /// Take the core list read from the report database, under the configured names.
+    pub(super) fn set_stored_cores(&mut self, mut cores: Vec<(u64, String)>) {
+        crate::backend::apply_core_names(&self.core_names, &mut cores);
+        self.cores = cores;
     }
 
     /// Mark report-derived caches stale and schedule a load-shed automatic refresh.

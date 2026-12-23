@@ -88,3 +88,75 @@ fn the_auto_heading_names_a_finished_empty_verdict() {
         few
     );
 }
+
+/// One production coin row, recording what it does instead of acting on the Analytics view.
+struct RowProbe(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+impl gpui::Render for RowProbe {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let (toggles, picks) = (self.0.clone(), self.0.clone());
+        let row = super::CoinRow {
+            name: "XALPHA".into(),
+            stat: Default::default(),
+            black: false,
+            white: false,
+            changed: false,
+            picked: false,
+            auto: None,
+        };
+        let acts = super::RowActs {
+            toggle: std::rc::Rc::new(move |black, coin, _| {
+                toggles.borrow_mut().push(format!("list {black} {coin}"))
+            }),
+            pick: std::rc::Rc::new(move |coin, multi, _| {
+                picks.borrow_mut().push(format!("pick {coin} {multi}"))
+            }),
+        };
+        let row_h = super::coin_row_h(cx);
+        gpui::div().size_full().child(super::coin_row(
+            &row,
+            acts,
+            moon_ui::MoonPalette::active(cx),
+            1.0,
+            row_h,
+            cx,
+        ))
+    }
+}
+
+/// A tick that let its press through to the row would also select the coin, and a plain select
+/// drops the selection built with Ctrl.
+#[gpui::test]
+fn a_list_tick_does_not_select_the_coin(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    let done = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = done.clone();
+    let window = cx.open_window(gpui::size(gpui::px(900.), gpui::px(80.)), move |_, _| {
+        RowProbe(log)
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_frame();
+    let row = visual.debug_bounds("an-coinrow").expect("row");
+    let mut click = |at| {
+        done.borrow_mut().clear();
+        visual.simulate_click(at, gpui::Modifiers::none());
+        done.borrow().clone()
+    };
+    let on_name = gpui::point(row.left() + gpui::px(20.), row.center().y);
+    assert_eq!(click(on_name), ["pick XALPHA false"]);
+    for (cell, expected) in [
+        ("an-coin-bl-cell", "list true XALPHA"),
+        ("an-coin-wl-cell", "list false XALPHA"),
+    ] {
+        let at = visual.debug_bounds(cell).expect("tick").center();
+        done.borrow_mut().clear();
+        visual.simulate_click(at, gpui::Modifiers::none());
+        assert_eq!(*done.borrow(), [expected]);
+    }
+}
