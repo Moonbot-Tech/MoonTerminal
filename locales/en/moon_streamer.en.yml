@@ -2,7 +2,7 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 moon_streamer.switch_only: "A 7.73 N1 core reports only the reception switch. The server address, distribution and link status come with N2; reception uses the address already stored in the core."
-moon_streamer.locked: "The core does not allow changing Moon Streamer settings. The module is enabled in Moonbot Classic itself."
+moon_streamer.locked: "The core does not allow changing Moon Streamer settings. The module is enabled on the core itself."
 moon_streamer.receive: "Receive trades from the streamer"
 moon_streamer.receive_hint: "While reception is on, the core takes no trades from the exchange. If the streamer goes silent, the core does not switch back by itself."
 moon_streamer.source_common: "Moonbot's common streamer"

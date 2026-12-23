@@ -36,7 +36,7 @@ conn.endpoint_no_address: "密钥中没有地址，远程内核请在此填写�
 
 
 # Tooltips.
-conn.tip.key: "在 Moonbot Classic 中配置内核后复制密钥。"
+conn.tip.key: "配置内核后复制密钥：在 Moonbot Classic 中是“Copy Key”按钮。"
 conn.key_ph: "在 MBC 中 Copy Key"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
@@ -109,7 +109,7 @@ conn.card.delete_title: "删除内核？"
 conn.card.delete_body: "内核“%{name}”将在保存后从设置中移除。其图表和报告会保留。"
 conn.card.delete_confirm: "删除"
 conn.card.cancel: "取消"
-conn.card.bad_key: "密钥无法读取或已被拒绝，请从 Moonbot Classic 重新复制并粘贴。"
+conn.card.bad_key: "密钥无法读取或已被拒绝，请重新复制内核的密钥并粘贴。"
 conn.empty.title: "还没有内核"
 conn.empty.body: "点击“连接内核…”，向导将依次指导你设置端口、打开 Moon Proto 窗口和复制密钥。"
 conn.empty.import: "从 Moonbot Classic 导入…"

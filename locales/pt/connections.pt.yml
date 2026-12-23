@@ -36,7 +36,7 @@ conn.endpoint_no_address: "A chave não contém endereço, informe o endereço d
 
 
 # Tooltips.
-conn.tip.key: "Copie a chave após configurar o núcleo no Moonbot Classic."
+conn.tip.key: "Copie a chave após configurar o núcleo: no Moonbot Classic é o botão «Copy Key»."
 conn.key_ph: "Copy Key no MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
@@ -109,7 +109,7 @@ conn.card.delete_title: "Excluir o núcleo?"
 conn.card.delete_body: "O núcleo «%{name}» sai das configurações ao salvar. Seus gráficos e relatórios ficam."
 conn.card.delete_confirm: "Excluir"
 conn.card.cancel: "Cancelar"
-conn.card.bad_key: "Chave ilegível ou rejeitada, cole-a novamente do Moonbot Classic."
+conn.card.bad_key: "Chave ilegível ou rejeitada, copie de novo a chave do núcleo e cole-a."
 conn.empty.title: "Ainda não há núcleos"
 conn.empty.body: "Clique em «Conectar um núcleo…»: o assistente orienta você nas etapas: porta, janela Moon Proto e chave."
 conn.empty.import: "Importar do Moonbot Classic…"

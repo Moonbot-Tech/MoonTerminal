@@ -2,7 +2,7 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 moon_streamer.switch_only: "7.73 N1 内核只报告接收开关。服务器地址、分发和连接状态从 N2 起提供；接收使用内核中已保存的地址。"
-moon_streamer.locked: "内核不允许更改 Moon Streamer 设置。该模块需在 Moonbot Classic 本身中启用。"
+moon_streamer.locked: "内核不允许更改 Moon Streamer 设置。该模块需在内核上启用。"
 moon_streamer.receive: "从推流服务器接收成交"
 moon_streamer.receive_hint: "接收开启时，内核不从交易所获取成交。如果推流服务器停止发送，内核不会自动切回交易所。"
 moon_streamer.source_common: "Moonbot 公共推流服务器"

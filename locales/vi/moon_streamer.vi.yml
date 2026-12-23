@@ -2,7 +2,7 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 moon_streamer.switch_only: "Lõi 7.73 N1 chỉ báo công tắc nhận. Địa chỉ máy chủ, phân phối và trạng thái kết nối có từ N2; việc nhận dùng địa chỉ đã lưu trong lõi."
-moon_streamer.locked: "Lõi không cho phép đổi cài đặt Moon Streamer. Mô-đun được bật trong chính Moonbot Classic."
+moon_streamer.locked: "Lõi không cho phép đổi cài đặt Moon Streamer. Mô-đun được bật ngay trên lõi."
 moon_streamer.receive: "Nhận giao dịch từ streamer"
 moon_streamer.receive_hint: "Khi bật nhận, lõi không lấy giao dịch từ sàn. Nếu streamer im lặng, lõi sẽ không tự quay về sàn."
 moon_streamer.source_common: "Streamer chung của Moonbot"

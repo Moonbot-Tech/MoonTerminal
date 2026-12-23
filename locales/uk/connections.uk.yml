@@ -36,7 +36,7 @@ conn.endpoint_no_address: "У ключі немає адреси, для від�
 
 
 # Tooltips.
-conn.tip.key: "Скопіюйте ключ після налаштування ядра в Moonbot Classic."
+conn.tip.key: "Скопіюйте ключ після налаштування ядра: у Moonbot Classic це кнопка «Copy Key»."
 conn.key_ph: "Copy Key у MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
@@ -109,7 +109,7 @@ conn.card.delete_title: "Видалити ядро?"
 conn.card.delete_body: "Ядро «%{name}» зникне з налаштувань після збереження. Його графіки та звіти залишаться."
 conn.card.delete_confirm: "Видалити"
 conn.card.cancel: "Скасувати"
-conn.card.bad_key: "Ключ не читається або відхилений — вставте його знову з Moonbot Classic."
+conn.card.bad_key: "Ключ не читається або відхилений — скопіюйте ключ ядра знову і вставте."
 conn.empty.title: "Ядер поки немає"
 conn.empty.body: "Натисніть «Підключити ядро…» — майстер проведе кроками: порт, вікно Moon Proto, ключ."
 conn.empty.import: "Імпорт з Moonbot Classic…"

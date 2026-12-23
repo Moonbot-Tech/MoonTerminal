@@ -36,7 +36,7 @@ conn.endpoint_no_address: "The key has no address, so enter one for a remote cor
 
 
 # Tooltips.
-conn.tip.key: "Copy the key after setting up the core in Moonbot Classic."
+conn.tip.key: "Copy the key after setting up the core: in Moonbot Classic it is the “Copy Key” button."
 conn.key_ph: "Copy Key in MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
@@ -109,7 +109,7 @@ conn.card.delete_title: "Delete the core?"
 conn.card.delete_body: "Core \"%{name}\" leaves the settings when you save. Its charts and reports stay."
 conn.card.delete_confirm: "Delete"
 conn.card.cancel: "Cancel"
-conn.card.bad_key: "Key unreadable or rejected — paste a fresh copy from Moonbot Classic."
+conn.card.bad_key: "Key unreadable or rejected — paste a fresh copy of the core's key."
 conn.empty.title: "No cores yet"
 conn.empty.body: "Click “Connect a core…” — the wizard guides you through the port, the Moon Proto window and the key."
 conn.empty.import: "Import from Moonbot Classic…"

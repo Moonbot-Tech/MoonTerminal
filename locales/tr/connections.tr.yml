@@ -36,8 +36,8 @@ conn.endpoint_no_address: "Anahtarda adres yok, uzak çekirdeğin adresini girin
 
 
 # Tooltips.
-conn.tip.key: "Moonbot Classic’te çekirdeği ayarladıktan sonra anahtarı kopyalayın."
-conn.key_ph: "MBC'te Copy Key"
+conn.tip.key: "Çekirdeği ayarladıktan sonra anahtarı kopyalayın: Moonbot Classic'te bu «Copy Key» düğmesidir."
+conn.key_ph: "MBC'de Copy Key"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "bağ adı veya varsayılan"
@@ -109,7 +109,7 @@ conn.card.delete_title: "Çekirdek silinsin mi?"
 conn.card.delete_body: "«%{name}» çekirdeği kaydettiğinizde ayarlardan çıkar. Grafikleri ve raporları kalır."
 conn.card.delete_confirm: "Sil"
 conn.card.cancel: "İptal"
-conn.card.bad_key: "Anahtar okunamadı veya reddedildi, Moonbot Classic’ten yeniden yapıştırın."
+conn.card.bad_key: "Anahtar okunamadı veya reddedildi, çekirdeğin anahtarını yeniden kopyalayıp yapıştırın."
 conn.empty.title: "Henüz çekirdek yok"
 conn.empty.body: "«Çekirdek bağla…» düğmesine basın: sihirbaz bağlantı noktası, Moon Proto penceresi ve anahtar adımlarında yol gösterir."
 conn.empty.import: "Moonbot Classic'ten içe aktar…"

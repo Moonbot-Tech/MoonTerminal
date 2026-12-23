@@ -17,7 +17,7 @@ connect_wizard.install_failed: "内核未安装，服务器上未留下任何内
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "已登录服务器：%{user}"
-connect_wizard.line.downloading: "正在下载 Moonbot 内核 并安装服务…"
+connect_wizard.line.downloading: "正在下载 Moonbot 内核并安装服务…"
 connect_wizard.line.downloading_demo: "正在下载 Moonbot 内核、添加演示设置并安装服务…"
 connect_wizard.line.downloading_archive: "正在下载 Moonbot 内核，放入存档中的设置并安装服务…"
 connect_wizard.line.installed: "内核已安装到 %{dir} 并已启动"

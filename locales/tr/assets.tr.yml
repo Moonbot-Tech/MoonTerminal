@@ -96,9 +96,9 @@ assets.order: "Order"
 # Tooltip of the Order button on a position row: the core cancels its own sells on the market and
 # re-places a limit close for the WHOLE position at its own offset from the price — Moonbot Classic's
 # `Order` gesture for a limit that was left behind by the market.
-assets.order_hint: "Satışı yeniden koy: kendi %{coin} emirlerini iptal et ve tüm pozisyon için limit kapanış koy (Moonbot Classic'taki Order gibi)"
+assets.order_hint: "Satışı yeniden koy: kendi %{coin} emirlerini iptal et ve tüm pozisyon için limit kapanış koy (Moonbot Classic'teki Order gibi)"
 # Tooltip of the same button on a spot holding: Moonbot Classic's Pending Order window in SELL mode.
-assets.order_hint_spot: "%{coin} için limit satış koy: fiyat ve Size ile emir penceresi (spotta Moonbot Classic'taki Order gibi)"
+assets.order_hint_spot: "%{coin} için limit satış koy: fiyat ve Size ile emir penceresi (spotta Moonbot Classic'teki Order gibi)"
 # --- The spot Order dialog (Moonbot Classic's Pending Order window, SELL type) ---
 assets.order_dialog.title: "%{coin} sat"
 assets.order_dialog.side: "Emir"
