@@ -8,9 +8,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonMenuItem, MoonPalette,
-    MoonPopover,
-    MoonPopoverPlacement, MoonPopupMenu, MoonRect, MoonSelectorPill, MoonSelectorSegment, MoonSize,
-    MoonTag, MoonWindowFrame, h_flex,
+    MoonPopover, MoonPopoverPlacement, MoonPopupMenu, MoonRect, MoonSelectorPill,
+    MoonSelectorSegment, MoonSize, MoonTag, MoonWindowFrame, h_flex,
 };
 use rust_i18n::t;
 
@@ -1012,12 +1011,15 @@ pub(super) fn header_core_pill(
 ) -> Div {
     // Chrome outside the label: left/right padding, status dot, gap, and borders. The absolute
     // caret occupies the right-padding reservation instead of adding another flex child.
-    let (active_name, trigger_w) = fit_header_core_trigger(
-        raw_active_name,
-        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
-        design::ui_value(cx, 44.0),
-        |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true),
-    );
+    let label_cap = header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx);
+    let chrome_w = design::ui_value(cx, 44.0);
+    let (active_name, measured_w) =
+        fit_header_core_trigger(raw_active_name, label_cap, chrome_w, |text| {
+            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true)
+        });
+    // The middle cut keeps the last eight characters even when they are wider than the cap.
+    // Layout stays inside the cap; the clip hides the extra instead of pushing the next control.
+    let trigger_w = measured_w.min((label_cap + chrome_w).ceil());
     let trigger_h = design::action_control_h_value(cx);
     // `MoonSelectorPill` takes `height` and `radius` in DESIGN units and scales them by
     // `tokens.ui()` itself, while `bounds` takes final pixels. `trigger_h` is already scaled, so
@@ -1035,6 +1037,7 @@ pub(super) fn header_core_pill(
         .debug_selector(|| "core".into())
         .relative()
         .flex_none()
+        .overflow_hidden()
         .w(px(trigger_w))
         .h(px(trigger_h))
         .child(

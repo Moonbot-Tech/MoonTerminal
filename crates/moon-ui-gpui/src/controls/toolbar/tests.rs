@@ -2,14 +2,12 @@
 
 use super::{
     ICON_BTN_W, LAUNCHER_FOLD_ORDER, LEV_W, LIVE_W, LabelLadder, LabelWidths, Launcher,
-    LauncherFoldWidths, LauncherLabels, RowShape, SL_W, TP_W,
-    TOOLBAR_LAUNCHER_BORDER_W, TOOLBAR_LAUNCHER_PAD_X, TailHide, captioned_strip, gap_counts,
-    label_ladder, launcher_fold, launcher_label_width, manual_strategy_core, own_trade_toggle_width,
+    LauncherFoldWidths, LauncherLabels, RowShape, SL_W, TOOLBAR_LAUNCHER_BORDER_W,
+    TOOLBAR_LAUNCHER_PAD_X, TP_W, TailHide, captioned_strip, gap_counts, label_ladder,
+    launcher_fold, launcher_label_width, manual_strategy_core, own_trade_toggle_width,
     pin_overflow_section, resolve_row, sl_toggle_width, strip_caption,
 };
-use gpui::{
-    App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, px,
-};
+use gpui::{App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, px};
 use moon_core::config::UiThemeMode;
 use moon_ui::{MoonButtonSize, h_flex};
 use rust_i18n::t;
@@ -268,14 +266,20 @@ fn live9_row_tail_omission_is_a_suffix() {
         hide = next;
         assert!(live9_omission_is_a_tail(hide, 6, 6), "{hide:?}");
     }
-    assert!(hide.own, "the pass must be able to clear the whole trading tail");
+    assert!(
+        hide.own,
+        "the pass must be able to clear the whole trading tail"
+    );
 }
 
 /// The row must consume the resolved plan: gap, pin, and each tail gate.
 #[test]
 fn live9_row_toolbar_applies_the_resolved_plan() {
     let compose = include_str!("compose.rs");
-    assert!(compose.contains("resolve_row("), "toolbar must fit through resolve_row");
+    assert!(
+        compose.contains("resolve_row("),
+        "toolbar must fit through resolve_row"
+    );
     assert!(
         compose.contains("resolved.rule_gap"),
         "the row gap must be the resolved root gap"
@@ -445,12 +449,9 @@ fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
             Launcher::Settings => "trade-launch-settings",
             Launcher::ProfitMonitor => "trade-launch-pm",
         };
-        fit.launchers.shows(launcher).then(|| {
-            mark(
-                sel,
-                labeled.unwrap_or_else(|| design::glyph_btn_w(cx)),
-            )
-        })
+        fit.launchers
+            .shows(launcher)
+            .then(|| mark(sel, labeled.unwrap_or_else(|| design::glyph_btn_w(cx))))
     };
     let inner_gap = resolved.inner_gap;
     let section = || design::chrome_section(cx).gap(design::ui_px(cx, inner_gap));
@@ -472,11 +473,7 @@ fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
             "toolbar-size-caption",
             fit.size_caption.clone(),
             p,
-            strip(
-                "toolbar-size-presets",
-                &resolved.size,
-                MoonAccent::Amber,
-            ),
+            strip("toolbar-size-presets", &resolved.size, MoonAccent::Amber),
             None,
             inner_gap,
             cx,
@@ -488,7 +485,8 @@ fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
             if let Some(text) = fit.max_order_caption.clone() {
                 lev = lev.child(strip_caption(text, p, cx));
             }
-            let value_w = design::ui_text_width_zoomed(cx, max_value, design::BODY_TEXT, 400.0, true);
+            let value_w =
+                design::ui_text_width_zoomed(cx, max_value, design::BODY_TEXT, 400.0, true);
             lev = lev.child(mark("toolbar-max-order", value_w));
         }
         row = row.child(design::chrome_divider(cx, p)).child(lev);
@@ -513,11 +511,7 @@ fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
                 "toolbar-sell-caption",
                 fit.sell_caption.clone(),
                 p,
-                strip(
-                    "toolbar-sell-presets",
-                    &resolved.sell,
-                    MoonAccent::Blue,
-                ),
+                strip("toolbar-sell-presets", &resolved.sell, MoonAccent::Blue),
                 None,
                 inner_gap,
                 cx,
@@ -550,7 +544,8 @@ fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
     if folds.shows(Launcher::Settings) || folds.folded > 0 {
         let mut settings_section = section().children(button(Launcher::Settings));
         if folds.folded > 0 {
-            settings_section = settings_section.child(mark("toolbar-overflow", design::glyph_btn_w(cx)));
+            settings_section =
+                settings_section.child(mark("toolbar-overflow", design::glyph_btn_w(cx)));
         }
         if folds.pinned {
             settings_section = pin_overflow_section(settings_section, design::is_facet(cx), p, cx);
@@ -655,11 +650,16 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                             resolved.hide
                         );
                     }
-                    let row = visual.debug_bounds("toolbar").unwrap_or_else(|| panic!("row {at}"));
+                    let row = visual
+                        .debug_bounds("toolbar")
+                        .unwrap_or_else(|| panic!("row {at}"));
                     let overflow = visual.debug_bounds("toolbar-overflow");
                     let trading = [
                         ("trade-own", resolved.draws_own()),
-                        ("toolbar-size-presets", resolved.draws_size() && resolved.size.count() > 0),
+                        (
+                            "toolbar-size-presets",
+                            resolved.draws_size() && resolved.size.count() > 0,
+                        ),
                         ("trade-lev", resolved.draws_lev()),
                         ("toolbar-max-order", resolved.draws_max()),
                         ("trade-sl-toggle", resolved.draws_sl_toggle()),

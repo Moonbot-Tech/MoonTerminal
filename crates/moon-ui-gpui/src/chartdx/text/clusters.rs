@@ -77,7 +77,9 @@ fn plate_bits(plates: &[[f32; 4]; CAPTION_PLATES]) -> u64 {
     let mut bits = 0u64;
     for plate in plates {
         for value in plate {
-            bits = bits.wrapping_mul(31).wrapping_add(u64::from(value.to_bits()));
+            bits = bits
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(value.to_bits()));
         }
     }
     bits
@@ -95,12 +97,7 @@ fn label_under_plate(rect: [f32; 4], plates: &[[f32; 4]; CAPTION_PLATES], sf: f3
         let y = plate[1] / sf;
         let w = plate[2] / sf;
         let h = plate[3] / sf;
-        w > 0.0
-            && h > 0.0
-            && rect[0] < x + w
-            && rect[2] > x
-            && rect[1] < y + h
-            && rect[3] > y
+        w > 0.0 && h > 0.0 && rect[0] < x + w && rect[2] > x && rect[1] < y + h && rect[3] > y
     })
 }
 

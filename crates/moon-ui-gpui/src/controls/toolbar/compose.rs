@@ -271,36 +271,36 @@ pub fn toolbar(
         // leverage scales it, the stop bounds it, and TP/S define its target exit.
         .when(resolved.draws_size(), |row| {
             row.child(
-            section().child(
-                lite.mark(
-                    LiteControl::SizeButtons,
-                    captioned_strip(
-                        "toolbar-size-caption",
-                        fit.size_caption.clone(),
-                        p,
-                        size_strip(
-                            size_cells,
-                            size_sel,
-                            // Show the editor only when the request belongs to this toolbar's group.
-                            size_edit
-                                .filter(|(edit_group, _)| edit_group == group)
-                                .map(|(_, i)| i),
-                            size_input,
-                            backend.clone(),
-                            // `None` disables the strip when the displayed core and the write target
-                            // disagree (goal A2 FIX-3) — a live control must not mutate a source other
-                            // than the one this row just showed.
-                            write_matches_display.then(|| group.to_string()),
-                            SIZE_UNIT,
+                section().child(
+                    lite.mark(
+                        LiteControl::SizeButtons,
+                        captioned_strip(
+                            "toolbar-size-caption",
+                            fit.size_caption.clone(),
+                            p,
+                            size_strip(
+                                size_cells,
+                                size_sel,
+                                // Show the editor only when the request belongs to this toolbar's group.
+                                size_edit
+                                    .filter(|(edit_group, _)| edit_group == group)
+                                    .map(|(_, i)| i),
+                                size_input,
+                                backend.clone(),
+                                // `None` disables the strip when the displayed core and the write target
+                                // disagree (goal A2 FIX-3) — a live control must not mutate a source other
+                                // than the one this row just showed.
+                                write_matches_display.then(|| group.to_string()),
+                                SIZE_UNIT,
+                            ),
+                            manual_block_tip.clone(),
+                            inner_gap,
+                            cx,
                         ),
-                        manual_block_tip.clone(),
-                        inner_gap,
                         cx,
                     ),
-                    cx,
                 ),
-            ),
-        )
+            )
         })
         // §2 LEVERAGE — its own section rather than an appendix to size: a leverage edit goes TO
         // THE EXCHANGE (`session.set_leverage`, behind an explicit Apply button in the popup),
@@ -332,9 +332,11 @@ pub fn toolbar(
                         // guarded by nothing at all.
                         .when(resolved.draws_max(), |section| {
                             section
-                                .children(fit.max_order_caption.clone().map(|text| {
-                                    strip_caption(text, p, cx)
-                                }))
+                                .children(
+                                    fit.max_order_caption
+                                        .clone()
+                                        .map(|text| strip_caption(text, p, cx)),
+                                )
                                 // The VALUE stays while the tail pass has not omitted MAX. Only its
                                 // caption yields to width before that — the tooltip still names the
                                 // figure once the word is gone. Omitting MAX removes both, whole.

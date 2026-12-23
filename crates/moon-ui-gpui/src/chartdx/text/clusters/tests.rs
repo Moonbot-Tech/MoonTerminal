@@ -196,13 +196,30 @@ fn cluster_label_under_a_caption_plate_is_not_printed_body() {
 
     pane.caption_plates[0] = [0.0; 4];
     ensure_cluster_label_plan(&mut pane, sf, font);
-    assert_eq!(pane.cluster_label_plan.len(), 1, "plate moved off the label");
+    assert_eq!(
+        pane.cluster_label_plan.len(),
+        1,
+        "plate moved off the label"
+    );
     assert_eq!(take_cluster_label_scans(), 1);
 
     // A zero-size slot is an empty row and must not hide a label that is clear of real plates.
     pane.caption_plates[1] = [x * sf, y * sf, 0.0, 10.0 * sf];
     ensure_cluster_label_plan(&mut pane, sf, font);
     assert_eq!(pane.cluster_label_plan.len(), 1);
+}
+
+/// Caption plates are published inside `draw_pane_captions`. Cluster numbers are planned after
+/// that call, so a plate from this frame hides the number on this frame.
+#[test]
+fn cluster_labels_are_planned_after_caption_plates() {
+    let source = include_str!("../prepare.rs");
+    let captions = source.find("draw_pane_captions").expect("caption pass");
+    let labels = source.find("draw_cluster_labels").expect("cluster labels");
+    assert!(
+        captions < labels,
+        "cluster labels planned before this frame's caption plates"
+    );
 }
 
 /// Scale probe: planning 100_000 visible discs versus drawing the plan again.

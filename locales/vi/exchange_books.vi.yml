@@ -17,7 +17,7 @@ exchange_books.same_market_help: "Biểu đồ đã hiển thị sổ lệnh nà
 exchange_books.none_fit: "Không có thị trường khác cho đồng tiền này"
 exchange_books.none_fit_help: "Các lõi khác không có thị trường phù hợp"
 exchange_books.hidden_by_mode: "Các sàn khác bị ẩn theo chế độ"
-exchange_books.hidden_by_mode_help: "Nhân của chúng chạy ở chế độ cửa sổ khác"
+exchange_books.hidden_by_mode_help: "Các lõi của chúng chạy ở chế độ cửa sổ khác"
 exchange_books.short_title: "Sổ lệnh"
 exchange_books.workspace: "ngoài không gian làm việc này"
 exchange_books.quote: "khác đồng tiền định giá"

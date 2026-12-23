@@ -291,6 +291,7 @@ impl RowShape {
     ///
     /// A dropped section takes the two root gaps around its rule and section plus its own inner
     /// gap; a two-control section losing one control loses only the inner gap.
+    #[cfg(test)]
     fn dropped_gaps(self) -> f32 {
         let pair = |drawn: usize| match drawn {
             0 => 3.0,

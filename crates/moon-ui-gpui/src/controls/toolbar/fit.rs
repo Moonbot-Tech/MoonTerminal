@@ -273,7 +273,12 @@ impl TailHide {
 ///
 /// Returns:
 ///     `(root_gaps, inner_gaps)`.
-pub(super) fn gap_counts(shape: RowShape, hide: TailHide, size_n: usize, sell_n: usize) -> (f32, f32) {
+pub(super) fn gap_counts(
+    shape: RowShape,
+    hide: TailHide,
+    size_n: usize,
+    sell_n: usize,
+) -> (f32, f32) {
     let mut root = 16.0;
     let mut inner = 5.0;
     let own = shape.own_trade && !hide.own;
@@ -594,7 +599,7 @@ pub(super) fn row_fit(
     let gaps = root_px * root_gaps + inner_px * inner_gaps;
     let base = design::ui_value(cx, design::HEADER_PAD_X) * 2.0 + controls + rules + gaps;
     // A caption costs its own width plus the gap separating it from its strip. That gap is the
-    // caption group's own gap, which stays at CHROME_GAP.
+    // section's inner gap, which shrinks with `budget.inner_gap` down to zero.
     let caption_w = |text: &str| {
         design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 400.0, true) + inner_px
     };
@@ -609,7 +614,11 @@ pub(super) fn row_fit(
         chrome_width,
         LabelWidths {
             icon_only: base,
-            size_unit: if size_section { unit_caption_width } else { 0.0 },
+            size_unit: if size_section {
+                unit_caption_width
+            } else {
+                0.0
+            },
             size_noun: if size_section {
                 (full_caption_width - unit_caption_width).max(0.0)
             } else {
@@ -650,9 +659,9 @@ pub(super) fn row_fit(
     // Past the last label rung the launchers themselves fold into the overflow button. Each one
     // costs its glyph and the gap in front of it; a section a fold empties also frees its rule and
     // root gap, which this deliberately does not credit — the budget errs wide, never short.
-    // The credit uses the untightened section gap so a smaller root gap cannot make the fold
-    // look cheaper than the buttons it removes.
-    let launcher_w = design::glyph_btn_w(cx) + inner_px;
+    // Credit the smaller of the two gaps. Using the inner gap while the root gap is already
+    // tighter subtracts space the row did not free, and the overflow button then runs past the edge.
+    let launcher_w = design::glyph_btn_w(cx) + root_px.min(inner_px);
     let launchers = launcher_fold_among(
         chrome_width,
         LauncherFoldWidths {
@@ -824,7 +833,14 @@ pub(super) fn resolve_row(
     };
     if let Some(inner) = best_inner {
         let fit = measure(&size_c, &sell_c, RULE_GAP_COMPACT, inner, TailHide::none());
-        return pack(size_c, sell_c, RULE_GAP_COMPACT, inner, TailHide::none(), fit);
+        return pack(
+            size_c,
+            sell_c,
+            RULE_GAP_COMPACT,
+            inner,
+            TailHide::none(),
+            fit,
+        );
     }
 
     let mut hide = TailHide::none();
@@ -839,6 +855,48 @@ pub(super) fn resolve_row(
         size = size_c.with_count(size_n.saturating_sub(hide.size_drop));
         sell = sell_c.with_count(sell_n.saturating_sub(hide.sell_drop));
         fit = measure(&size, &sell, RULE_GAP_COMPACT, 0.0, hide);
+    }
+    // The zeros above only discover which whole control has to go. Open the gaps back up as far
+    // as that omission still fits, so a row that dropped one control does not stay cramped.
+    if !fit.launchers.pinned {
+        let fits_root = |gap: f32| !measure(&size, &sell, gap, full, hide).launchers.pinned;
+        if fits_root(full) {
+            let mut lo = RULE_GAP_COMPACT;
+            let mut hi = full;
+            let mut best = full;
+            for _ in 0..8 {
+                let mid = (lo + hi) * 0.5;
+                if fits_root(mid) {
+                    best = mid;
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let fit = measure(&size, &sell, best, full, hide);
+            return pack(size, sell, best, full, hide, fit);
+        }
+        let fits_inner = |gap: f32| {
+            !measure(&size, &sell, RULE_GAP_COMPACT, gap, hide)
+                .launchers
+                .pinned
+        };
+        if fits_inner(0.0) {
+            let mut lo = 0.0;
+            let mut hi = full;
+            let mut best = 0.0;
+            for _ in 0..8 {
+                let mid = (lo + hi) * 0.5;
+                if fits_inner(mid) {
+                    best = mid;
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let fit = measure(&size, &sell, RULE_GAP_COMPACT, best, hide);
+            return pack(size, sell, RULE_GAP_COMPACT, best, hide, fit);
+        }
     }
     pack(size, sell, RULE_GAP_COMPACT, 0.0, hide, fit)
 }

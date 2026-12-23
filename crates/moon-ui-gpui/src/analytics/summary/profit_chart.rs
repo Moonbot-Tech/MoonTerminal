@@ -483,25 +483,31 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
     ranked.sort_by(|a, b| b.total.total_cmp(&a.total));
     let mut left = width - fixed_labels;
     let mut named = 0;
+    // One dot per unnamed core, the word, and the summed result, plus the row gap in front.
+    let folded_width = |rest: &[&ShownCore]| -> f32 {
+        if rest.is_empty() {
+            return 0.0;
+        }
+        let n = rest.len() as f32;
+        let sum: f64 = rest.iter().map(|core| core.total).sum();
+        let value = fmt_signed(sum);
+        gap + n * swatch + (n + 1.0) * inner + measure(&others) + measure(&value)
+    };
     for (k, core) in ranked.iter().take(MAX_NAMES).enumerate() {
         let name = crate::display_text::flatten_lines(&core.name);
         let value = fmt_signed(core.total);
         let fixed = gap + swatch + 2.0 * inner + measure(&value);
-        // The folded entry is dots plus the summed result, not the word alone. Reserve that
-        // width so a name yields before the folded entry leaves the row.
-        let reserve = {
-            let rest = &ranked[k + 1..];
-            if rest.is_empty() {
-                0.0
-            } else {
-                let n = rest.len() as f32;
-                let sum: f64 = rest.iter().map(|core| core.total).sum();
-                let value = fmt_signed(sum);
-                gap + n * swatch + (n + 1.0) * inner + measure(&others) + measure(&value)
-            }
+        let name_w = measure(&name);
+        // Reserve the folded chip only when it still fits beside this name. A long row of dots
+        // must not push every leader off the row and then paint past the card.
+        let full = folded_width(&ranked[k + 1..]);
+        let name_need = if k == 0 { measure("…") } else { name_w };
+        let reserve = if left - fixed - full >= name_need {
+            full
+        } else {
+            0.0
         };
         let available = (left - fixed - reserve).floor();
-        let name_w = measure(&name);
         if available < name_w && (k > 0 || available < measure("…")) {
             break;
         }
@@ -537,31 +543,33 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
     }
     if named < ranked.len() {
         let unnamed = &ranked[named..];
-        let sum: f64 = unnamed.iter().map(|core| core.total).sum();
-        let value = fmt_signed(sum);
-        let mut entry = h_flex()
-            .debug_selector(|| "sum-chart-others".into())
-            .flex_none()
-            .whitespace_nowrap()
-            .items_center()
-            .gap(px(inner));
-        for core in unnamed {
-            let ix = core.ix;
-            entry = entry.child(
-                dot(core.color).debug_selector(move || format!("sum-chart-others-dot-{ix}")),
-            );
-        }
-        row = row.child(
-            entry
-                .child(others)
-                .child(
+        let need = folded_width(unnamed);
+        // `left` is the room in front of the drawdown. A chip wider than that gives way.
+        if need <= left {
+            let sum: f64 = unnamed.iter().map(|core| core.total).sum();
+            let value = fmt_signed(sum);
+            let mut entry = h_flex()
+                .debug_selector(|| "sum-chart-others".into())
+                .flex_none()
+                .whitespace_nowrap()
+                .items_center()
+                .gap(px(inner));
+            for core in unnamed {
+                let ix = core.ix;
+                entry = entry.child(
+                    dot(core.color).debug_selector(move || format!("sum-chart-others-dot-{ix}")),
+                );
+            }
+            row = row.child(
+                entry.child(others).child(
                     div()
                         .debug_selector(|| "sum-chart-others-value".into())
                         .flex_none()
                         .text_color(moon(sign_color(p, sum)))
                         .child(value),
                 ),
-        );
+            );
+        }
     }
     row.child(
         h_flex()

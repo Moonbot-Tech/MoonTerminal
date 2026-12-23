@@ -112,8 +112,6 @@ impl RenderState {
             let plot_h = view.bounds[3] / sf;
             let plot_bottom = plot_top + plot_h;
             let plot_right = plot_left + plot_w;
-            // Cluster labels sit under every label laid out after them.
-            self.draw_cluster_labels(ctx, idx, sf)?;
             // Bottom-volume scale readout: the visible maximum against the band's top
             // reference line and the visible average against its own. Without them the two lines
             // say "some scale" rather than a quantity, and the band cannot be compared across
@@ -273,6 +271,9 @@ impl RenderState {
             };
             readout_metrics_changed |=
                 self.draw_pane_captions(ctx, idx, caption_input, caption_fg)?;
+            // Plates are published inside the caption pass. Plan cluster numbers after it so a
+            // plate that appeared this frame hides the number on this frame, not the next one.
+            self.draw_cluster_labels(ctx, idx, sf)?;
             // This pane's captions were drawn from labels the substitution had already reached.
             // `refresh_pane_labels` runs on the SYNC paths and on the countdown tick, not on this
             // one, so a presented frame can still carry captions built before the swap; the flag

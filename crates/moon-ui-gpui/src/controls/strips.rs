@@ -5,7 +5,8 @@ use gpui::*;
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::util::fmt::{Form, short};
 use moon_ui::{
-    MoonAccent, MoonInput, MoonInputState, MoonSegmentDensity, MoonSegmentItem, MoonSegmentedControl,
+    MoonAccent, MoonInput, MoonInputState, MoonSegmentDensity, MoonSegmentItem,
+    MoonSegmentedControl,
 };
 use rust_i18n::t;
 
@@ -194,6 +195,7 @@ impl FittedCells {
     ///
     /// Returns:
     ///     The density the segmented control must use.
+    #[cfg(test)]
     pub(super) fn density(&self) -> MoonSegmentDensity {
         self.density
     }
@@ -210,6 +212,7 @@ impl FittedCells {
     ///
     /// Returns:
     ///     Cloned items for the drawn prefix.
+    #[cfg(test)]
     pub(super) fn drawn_items(&self) -> impl Iterator<Item = MoonSegmentItem> + '_ {
         self.items[..self.count].iter().cloned()
     }
