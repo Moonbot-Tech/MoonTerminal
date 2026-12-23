@@ -40,10 +40,11 @@ pub(in crate::shell) fn park_omitted(
     if requested.is_empty() {
         return;
     }
+    // Auto never shows a Classic-only panel, so one that a stale topology names stays parked.
     retained.retain(|p| {
-        !requested
-            .iter()
-            .any(|name| name == p.panel_name(cx).as_ref())
+        let panel_name = p.panel_name(cx);
+        auto_classic_only_panel_names().contains(&panel_name.as_ref())
+            || !requested.iter().any(|name| name == panel_name.as_ref())
     });
     for name in dock.topology_by_name(cx).panel_names() {
         if !requested.contains(&name)
