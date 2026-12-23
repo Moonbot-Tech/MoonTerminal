@@ -261,6 +261,29 @@ fn zoom_rejects_non_native_levels_before_summing() {
     assert!((rows.iter().map(|row| row.bid_value).sum::<f64>() - 1.5).abs() < 1e-12);
 }
 
+/// Noise in either tick must neither drop an aggregated level nor push it a row outward.
+/// Each case is (venue tick, chart tick, step, price, ask, expected bucket).
+#[test]
+fn zoom_keeps_noisy_coarse_levels_on_their_native_ticks() {
+    for (col, grid, step, price, ask, expected) in [
+        (0.0010000001, 0.0001, 2, 600.0, true, Some(3_000_000)),
+        (2.5, 1.0, 2, 7.5, false, None),
+        (10.0, 1.0000001, 4, 6_200_000.0, false, Some(1_550_000)),
+        (0.4938268, 0.1234567, 2, 0.4938268, true, Some(2)),
+    ] {
+        let level = BookLevel { ask, ..bid(price) };
+        let around = expected.unwrap_or((price / grid) as i64 / step);
+        let rows = align(&[level], col, grid, step, around - 2..=around + 2, None);
+        let filled: Vec<_> = rows
+            .iter()
+            .filter(|row| row.bid_value + row.ask_value > 0.0)
+            .map(|row| row.price_ticks)
+            .collect();
+        let expected: Vec<_> = expected.map(|bucket| bucket * step).into_iter().collect();
+        assert_eq!(filled, expected, "venue tick {col}, chart tick {grid}");
+    }
+}
+
 /// Recentering on every move would shift the price under the pointer.
 #[test]
 fn anchor_holds_through_both_edges_of_the_middle_third() {

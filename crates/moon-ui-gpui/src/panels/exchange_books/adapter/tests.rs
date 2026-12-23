@@ -321,6 +321,74 @@ fn exchange_books_zoom_keeps_coarse_venue_levels() {
     }
 }
 
+/// A venue ten times coarser than the chart beside four-tick rows: 610 and 650 fall inside a
+/// bucket. A bid belongs to the row below it and an ask to the row above, as in the chart's own
+/// ladder. Nearest rounding would show the bid above its price.
+#[test]
+fn coarse_venue_levels_round_outward_when_rows_aggregate() {
+    let store = MarketStore::shared(0.);
+    let source = MarketDataSource::new(store.clone());
+    source.set_provider_map(&HashMap::from([(2, 8)]));
+    let mut books = model(1, "XALPHA", None);
+    let market = books.columns[0].market().expect("listed").to_owned();
+    let side = |prices: [f32; 2]| prices.map(|price| Level { price, qty: 1. }).to_vec();
+    {
+        let mut store = store.write().expect("market store");
+        store.reset(8, &market);
+        store.apply_book(
+            8,
+            &market,
+            &OrderBook {
+                bids: side([620., 610.]),
+                asks: side([640., 650.]),
+            },
+        );
+    }
+    let band = super::Band {
+        axis: moon_chart::price_level::PriceRows {
+            top: 0.,
+            bottom: 400.,
+            view_price0: 590.,
+            price_to_px: 5.,
+        },
+        scale: 1.,
+        min_row_px: 17.,
+        top: 0.,
+        bottom: 0.,
+    };
+    let cores = crate::test_support::fixtures::core_store(3, 0, 0, 0, 0);
+    let feed = super::BookFeed {
+        store: &cores,
+        source: &source,
+        price_tick: |_, core, _| Some(if core == 2 { 10. } else { 1. }),
+        now: super::now_unix_ms_i64(),
+    };
+    books.sample(&feed, &mut None, 14, true, Some(band));
+    assert_eq!(books.grid.expect("grid").step, 4);
+    let rows = &books.columns[0].rows;
+    let depth: Vec<_> = rows
+        .iter()
+        .filter(|row| row.bid_value > 0. || row.ask_value > 0.)
+        .map(|row| (row.price_ticks, row.bid_value, row.ask_value))
+        .collect();
+    assert_eq!(
+        depth,
+        [
+            (652, 0., 650.),
+            (640, 0., 640.),
+            (620, 620., 0.),
+            (608, 610., 0.),
+        ]
+    );
+    // The bucket's own price is still no price of this venue, so it takes no order.
+    let clickable = |ticks| {
+        let row = rows.iter().find(|row| row.price_ticks == ticks);
+        row.is_some_and(|row| row.buy || row.sell)
+    };
+    assert!(clickable(620) && clickable(640));
+    assert!(!clickable(608) && !clickable(652));
+}
+
 /// A broad chart range must expose all available price buckets, with no synthetic
 /// liquidity in the outer rows when the provider supplies a shorter book.
 #[test]

@@ -77,20 +77,15 @@ impl Ticks {
     }
 
     /// Validate coarse levels against the native chart tick before zoom rounds
-    /// them to a display bucket. The bucket label need not be a tradable price.
+    /// them to a display bucket, a bid down and an ask up as in the chart's own ladder.
+    /// The bucket label need not be a tradable price.
     fn row(&self, index: i64, ask: bool, step: i64) -> Option<i64> {
         let price = i128::from(index) * i128::from(self.col);
         if self.col > self.grid && price % i128::from(self.grid) != 0 {
             return None;
         }
         let grid = i128::from(self.grid) * i128::from(step);
-        let offset = if i128::from(self.col) > grid {
-            grid / 2
-        } else if ask {
-            grid - 1
-        } else {
-            0
-        };
+        let offset = if ask { grid - 1 } else { 0 };
         (price + offset).div_euclid(grid).try_into().ok()
     }
 }
