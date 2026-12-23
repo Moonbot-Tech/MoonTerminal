@@ -10,6 +10,7 @@ import { clear, el } from "../../core/dom.js";
 import { finiteNumber } from "../../core/format.js";
 import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
+import { afterPress } from "../../core/press.js";
 import { payloads } from "../../core/store.js";
 import { pageVisible } from "../../core/telegram.js";
 import { activeTab, chartLayers } from "../../trade/prefs.js";
@@ -65,7 +66,7 @@ function readChartDetects() {
             chartDetectsRows = res.data.detects;
             syncDetectsClock(res.data);
         }
-        paintChartDetects();
+        if (chartDetectsBox) afterPress(chartDetectsBox, paintChartDetects);
         if (chartDetectsTimer) clearTimeout(chartDetectsTimer);
         chartDetectsTimer = setTimeout(readChartDetects, POLL_MS);
     });

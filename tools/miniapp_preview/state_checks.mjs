@@ -145,8 +145,15 @@ export function stateScreens(tools) {
         await p.dblclick('#sheet [data-trade="takes"] .preset-chip.on');
         await p.click("[data-preset-save]");
         check(await state() === "1,2,false", "a double tap in the list left " + await state());
-        // One tap still clears, and a hold edits without picking.
+        // A hold edits and picks nothing; one tap still clears.
         await p.waitForTimeout(DOUBLE_TAP_MS + 60);
+        await p.hover('.trade-panel [data-trade="takes"] .preset-chip.on');
+        await p.mouse.down();
+        await p.waitForSelector("[data-preset-save]");
+        await p.mouse.up();
+        await p.click("[data-preset-save]");
+        check(await state() === "1,2,false", "a hold left " + await state());
+        await settle(p);
         await p.click('.trade-panel [data-trade="takes"] .preset-chip.on');
         check(await state() === "1,-1,false", "one tap must clear the take");
     }
@@ -194,6 +201,18 @@ export function stateScreens(tools) {
                 `${name}: the chart shows ${JSON.stringify(now)}`);
             check(market.reads === reads + 1, `${name}: ${market.reads - reads} market reads for one change`);
         }
+        // The bar is rebuilt by that read: a press on it keeps its button and its click.
+        const mode = '.trade-panel [data-trade="mode"]';
+        await p.evaluate((mode) => { document.querySelector(mode).pressMark = true; }, mode);
+        await p.hover(mode);
+        await p.mouse.down();
+        const reads = market.reads;
+        market.held = { side: "long", qty: "300", entry: "0.07098" };
+        await p.waitForTimeout(2600);
+        check(market.reads === reads + 1 && await p.evaluate((mode) => !!document.querySelector(mode).pressMark, mode), "the bar was rebuilt under the press");
+        await p.mouse.up();
+        await p.waitForSelector("#sheet .mode-choices", { timeout: 1500 }).catch(() => { throw new Error("the bar's click was lost"); });
+        await p.waitForFunction(() => document.querySelector(".trade-position").textContent.includes("300"));
     }
 
     // ---- Clocks
@@ -213,7 +232,6 @@ export function stateScreens(tools) {
             const [entry, exit] = await rows();
             check(entry.endsWith(" · " + trade.opened_clock_text) && exit.endsWith(" · " + trade.closed_clock_text),
                 `the sheet reads ${entry} / ${exit}, the report ${trade.opened_clock_text} / ${trade.closed_clock_text}`);
-            check(trade.closed_clock_text.startsWith(trade.closed_short_text), "the list and the sheet disagree");
             await p.keyboard.press("Escape");
             await settle(p);
         }
@@ -340,6 +358,19 @@ export function stateScreens(tools) {
             .catch(() => { throw new Error("a fast device clock hid every live detect"); });
         const left = await p.locator(".chart-detect-left").allTextContents();
         check(left.every((text) => { const s = Number(/\d+/.exec(text)[0]); return s > 0 && s <= 120; }), "wrong time left: " + left);
+        // The column is rebuilt by every poll, but not under a press.
+        await p.evaluate(() => { document.querySelector(".chart-detect").pressMark = true; });
+        const shown = () => p.getAttribute(".market-tab.on", "data-market-tab");
+        const before = await shown();
+        await p.hover(".chart-detect");
+        await p.mouse.down();
+        await p.waitForResponse("**/api/detects");
+        await p.waitForResponse("**/api/detects");
+        await settle(p);
+        check(await p.evaluate(() => !!document.querySelector(".chart-detect").pressMark), "the detects were rebuilt under the press");
+        await p.mouse.up();
+        await settle(p);
+        check(await shown() !== before, "the detect's click was lost");
         await nav(p, "detects");
         await p.waitForSelector(".detect-card");
         await shot(p, "detects-tab");

@@ -13,6 +13,7 @@ import { finiteNumber } from "../../core/format.js";
 import { haptic, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
+import { afterPress } from "../../core/press.js";
 import { payloads } from "../../core/store.js";
 import { uiPx } from "../../core/scale.js";
 import { pageVisible } from "../../core/telegram.js";
@@ -176,7 +177,8 @@ function refreshChartMarket() {
             // request needs new input or a new session, except for market_unavailable above.
             if (res.status < 400 || res.status >= 500) retry();
         }
-        paintTradePanel();
+        // The read can come from a poll, so the bar's chips wait for the press on them.
+        afterPress(tradePanelBox, paintTradePanel);
         paintChartCore();
         if (revealSideMarket) placeChartRows();
     });
