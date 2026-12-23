@@ -1644,6 +1644,63 @@ fn auto_replaces_panel_set_and_active_tab(cx: &mut gpui::TestAppContext) {
     .expect("window");
 }
 
+/// A stale Auto topology naming a Classic-only panel must not cost Classic that panel.
+#[gpui::test]
+fn stale_auto_topology_keeps_classic_only_panel(cx: &mut gpui::TestAppContext) {
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        )
+    });
+    let mut area = None;
+    let window = cx.open_window(size(px(960.), px(600.)), |window, cx| {
+        let dock = cx.new(|cx| DockArea::new("auto", Some(DOCK_VERSION), window, cx));
+        area = Some(dock.clone());
+        moon_ui::Root::new(dock, window, cx)
+    });
+    let area = area.expect("area");
+    cx.update_window(window.into(), |_, window, cx| {
+        area.update(cx, |dock, app| {
+            let panels: Vec<Rc<dyn PanelView>> = ["ChartTabs", "Report", "News"]
+                .into_iter()
+                .map(|name| {
+                    Rc::new(MoonDockPanel::new(name, name, |_, _| {
+                        div().into_any_element()
+                    })) as Rc<dyn PanelView>
+                })
+                .collect();
+            let stale = DockTopologyByName::tab_preset(["ChartTabs", "Report", "News"]);
+            dock.apply_topology_by_name(&stale, panels, window, app);
+            let classic = dock.named_layout(app);
+            // The Auto branch of `Shell::apply_workspace_mode`, in its order.
+            let mut retained: Vec<Rc<dyn PanelView>> = dock
+                .take_panel_by_name("News", window, app)
+                .into_iter()
+                .collect();
+            // Auto entry, then one shared-topology broadcast while Auto stays active.
+            for _ in 0..2 {
+                crate::shell::workspace::park_omitted(dock, &stale, &mut retained, window, app);
+                dock.apply_topology_by_name(&stale, Vec::new(), window, app);
+                assert_eq!(
+                    dock.topology_by_name(app).panel_names(),
+                    ["ChartTabs", "Report"]
+                );
+            }
+            // The Classic branch.
+            dock.apply_named_layout(&classic, retained, window, app);
+            assert_eq!(
+                dock.topology_by_name(app).panel_names(),
+                ["ChartTabs", "Report", "News"]
+            );
+        });
+    })
+    .expect("window");
+}
+
 /// Switching the shared Auto id reaches an offline group without touching Classic.
 #[test]
 fn shared_auto_switch_includes_closed_groups() {
