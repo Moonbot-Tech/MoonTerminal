@@ -56,32 +56,7 @@ fn config_from_legacy_enc(plain: &[u8], uid_floor: Option<u64>) -> anyhow::Resul
         .servers
         .into_iter()
         .enumerate()
-        .map(|(i, s)| ServerConfig {
-            id: (i as u64) + 1,
-            uid: (i as u64) + 1,
-            name: s.name,
-            active: true,
-            feed: FeedFlags::default(),
-            key: s.key,
-            replacement_key: None,
-            endpoint_override: String::new(),
-            endpoint_to_station: false,
-            group: s.group,
-            market: s.market,
-            color: s.color,
-            synthetic: false,
-            chart_bundle: String::new(),
-            default_alert_strategy: 0,
-            own_trade_config: false,
-            strat_slots: None,
-            manual_strategy: None,
-            trade: None,
-            // Left unset: the key this legacy entry carries seeds it on the next merge.
-            transport: None,
-            // Left at the default: a legacy import predates this field entirely.
-            workspace_membership: servers::WorkspaceMembership::default(),
-            total_mode: Default::default(),
-        })
+        .map(|(i, s)| legacy_core((i as u64) + 1, s.name, s.key, s.group, s.market, s.color))
         .collect();
     let mut config = AppConfig {
         servers,
@@ -91,6 +66,46 @@ fn config_from_legacy_enc(plain: &[u8], uid_floor: Option<u64>) -> anyhow::Resul
     };
     super::ensure_server_group_configs(&config.servers, &mut config.groups);
     Ok(config)
+}
+
+/// Build one migrated core from what a legacy file stores about it.
+///
+/// Both legacy formats predate every other [`ServerConfig`] field, so those start at one shared
+/// set of values here: a field added later gets its migrated value in one place.
+fn legacy_core(
+    id: u64,
+    name: String,
+    key: Secret,
+    group: String,
+    market: String,
+    color: [u8; 3],
+) -> ServerConfig {
+    ServerConfig {
+        id,
+        uid: id,
+        name,
+        active: true,
+        feed: FeedFlags::default(),
+        key,
+        replacement_key: None,
+        endpoint_override: String::new(),
+        endpoint_to_station: false,
+        group,
+        market,
+        color,
+        synthetic: false,
+        chart_bundle: String::new(),
+        default_alert_strategy: 0,
+        own_trade_config: false,
+        strat_slots: None,
+        manual_strategy: None,
+        trade: None,
+        // Left unset: the key this legacy entry carries seeds it on the next merge.
+        transport: None,
+        // Left at the default: a legacy import predates this field entirely.
+        workspace_membership: servers::WorkspaceMembership::default(),
+        total_mode: Default::default(),
+    }
 }
 
 /// Migrate the oldest plaintext `config.toml` format containing one server.
@@ -122,32 +137,14 @@ fn config_from_legacy_toml(text: &str, uid_floor: Option<u64>) -> anyhow::Result
         l.market
     };
     let mut config = AppConfig {
-        servers: vec![ServerConfig {
-            id: 1,
-            uid: 1,
-            name: "default".to_string(),
-            active: true,
-            feed: FeedFlags::default(),
-            key: Secret::new(l.key),
-            replacement_key: None,
-            endpoint_override: String::new(),
-            endpoint_to_station: false,
-            group: servers::default_group(),
+        servers: vec![legacy_core(
+            1,
+            "default".to_string(),
+            Secret::new(l.key),
+            servers::default_group(),
             market,
-            color: servers::default_color(),
-            synthetic: false,
-            chart_bundle: String::new(),
-            default_alert_strategy: 0,
-            own_trade_config: false,
-            strat_slots: None,
-            manual_strategy: None,
-            trade: None,
-            // Left unset: the key this legacy entry carries seeds it on the next merge.
-            transport: None,
-            // Left at the default: a legacy import predates this field entirely.
-            workspace_membership: servers::WorkspaceMembership::default(),
-            total_mode: Default::default(),
-        }],
+            servers::default_color(),
+        )],
         groups: Vec::new(),
         language: super::Language::default(),
         ..AppConfig::blank(uid_floor)
