@@ -16,13 +16,21 @@ use super::super::grid;
 use super::super::lifecycle::{OrderStatus, SentOrder};
 use super::super::panel::{book_placement, press_count};
 use super::{
-    BookColumn, BooksViewModel, Catalog, Change, Feedback, Grid, Instrument, Ledger, OrderTarget,
-    RowBinding, fresh_midpoint, read_levels, select_columns, venue_key, venue_pending,
+    BookColumn, BookState, BooksViewModel, Catalog, Change, Feedback, Grid, Instrument, Ledger,
+    OrderTarget, RowBinding, fresh_midpoint, read_levels, select_columns, venue_key, venue_pending,
 };
 use crate::panels::chart::TradeMouseButton;
 use crate::panels::chart::click_series::ClickSeries;
 
 impl BookColumn {
+    /// Freeze or empty a synthetic column as the live sampler would.
+    pub(in crate::panels::exchange_books) fn state_fixture(&mut self, book: BookState) {
+        self.book = book;
+        if matches!(book, BookState::Loading | BookState::Empty) {
+            self.rows.clear();
+        }
+    }
+
     /// Give a synthetic layout real mouse bindings without constructing a trading backend.
     pub(in crate::panels::exchange_books) fn bind_fixture(
         &mut self,
@@ -49,6 +57,17 @@ impl BookColumn {
 
 /// Two venues with distinct canonical keys on each consumer expose accidental market reuse.
 fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
+    let venue = venue_key(&CoreVenue::from_id(ExchangeId::new(2)));
+    let picks = pick.map(|id| (venue, id)).into_iter().collect();
+    model_with(chart, coin, &picks)
+}
+
+/// The same fleet under any set of picked cores.
+fn model_with(
+    chart: CoreId,
+    coin: &str,
+    picks: &HashMap<super::VenueKey, CoreId>,
+) -> BooksViewModel {
     let venues = HashMap::from([
         (1, CoreVenue::from_id(ExchangeId::new(1))),
         (2, CoreVenue::from_id(ExchangeId::new(2))),
@@ -84,12 +103,8 @@ fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
         &facts,
         &HashSet::from([instrument.chart.venue.clone()]),
     );
-    let picks = pick
-        .map(|id| (venue_key(&venues[&2]), id))
-        .into_iter()
-        .collect();
     BooksViewModel {
-        columns: select_columns(&specs, &facts, &picks, &venues),
+        columns: select_columns(&specs, &facts, picks, &venues),
         instrument: Some(instrument),
         state,
         ..Default::default()
@@ -484,6 +499,108 @@ fn panned_plot_does_not_move_the_fallback_anchor() {
     assert!(press.stale_target(Some(&click.target)));
 }
 
+/// The trader picks the second core of an exchange and the panel is rebuilt from the saved
+/// layout: the column and its click target are on that core. While the core is gone the first
+/// one takes over, and the pick applies again when it returns, under any name.
+#[test]
+fn a_picked_core_survives_a_new_panel_and_takes_the_click() {
+    let mut servers = crate::test_support::fixtures::app_config(3).servers;
+    for server in &mut servers {
+        server.uid = server.id + 100;
+    }
+    let venue = venue_key(&CoreVenue::from_id(ExchangeId::new(2)));
+    let mut layout = moon_core::config::WindowLayout::default();
+    layout.set_book_core("GROUP", venue, 103);
+    let text = serde_json::to_string(&layout).expect("save");
+    drop(layout);
+    let layout: moon_core::config::WindowLayout = serde_json::from_str(&text).expect("restart");
+
+    let (_, source) = BooksViewModel::routed_source();
+    let target = |group: &str, servers: &[moon_core::config::ServerConfig]| {
+        let picks = super::venues::picks(layout.book_cores(group), servers);
+        let mut books = model_with(1, "XALPHA", &picks);
+        books.sample_fixture(&source, 14, super::now_unix_ms_i64());
+        let column = &books.columns[0];
+        let press = column
+            .rows
+            .iter()
+            .find_map(|row| column.bind(row))
+            .expect("a live row takes a click");
+        assert_eq!(press.target.core, column.selected.core);
+        (press.target.core, press.target.market.clone())
+    };
+    assert_eq!(target("GROUP", &servers), (3, "XALPHA-3".into()));
+    assert_eq!(target("OTHER", &servers), (2, "XALPHA-2".into()));
+    let mut back = servers.pop().expect("picked core");
+    assert_eq!(target("GROUP", &servers), (2, "XALPHA-2".into()));
+    back.name = "UNIT_01".into();
+    servers.insert(0, back);
+    assert_eq!(target("GROUP", &servers), (3, "XALPHA-3".into()));
+    // No test builds the panel's backend, so pin where its picker writes the choice.
+    assert!(include_str!("../panel.rs").contains("b.layout.set_book_core(&this.group,"));
+}
+
+/// Waiting for a book, a book without orders, a book that stopped changing and a lost core are
+/// four facts. Only a book with orders takes clicks, a one-sided one included.
+#[test]
+fn each_book_state_is_told_apart_and_only_a_live_one_takes_clicks() {
+    let store = MarketStore::shared(0.0);
+    let source = MarketDataSource::new(store.clone());
+    source.set_provider_map(&HashMap::from([(1, 7), (2, 8), (3, 9)]));
+    let mut books = model(1, "XALPHA", None);
+    let chart = books.instrument.as_ref().expect("chart").market.clone();
+    let level = |price| Level { price, qty: 3.0 };
+    let apply = |provider, market: &str, bids: Vec<Level>, asks: Vec<Level>| {
+        let mut store = store.write().expect("market store");
+        store.apply_book(provider, market, &OrderBook { bids, asks });
+    };
+    {
+        let mut store = store.write().expect("market store");
+        store.reset(7, &chart);
+        store.reset(8, "XALPHA-2");
+    }
+    let clicks = |column: &BookColumn| {
+        column.depth_binding().is_some() || column.rows.iter().any(|row| column.bind(row).is_some())
+    };
+    let now = super::now_unix_ms_i64;
+
+    // Neither the chart nor the column has a price yet.
+    books.sample_fixture(&source, 14, now());
+    assert_eq!(books.columns[0].state(), BookState::Loading);
+    apply(8, "XALPHA-2", vec![], vec![]);
+    books.sample_fixture(&source, 14, now());
+    assert_eq!(books.columns[0].state(), BookState::Empty);
+    assert!(!clicks(&books.columns[0]));
+
+    apply(7, &chart, vec![level(629.0)], vec![level(631.0)]);
+    for age in [0, 60_000] {
+        books.sample_fixture(&source, 14, now() + age);
+        let column = &books.columns[0];
+        assert_eq!(column.state(), BookState::Empty, "{age}");
+        assert!(column.rows.is_empty() && !clicks(column));
+    }
+
+    apply(8, "XALPHA-2", vec![level(630.0)], vec![]);
+    books.sample_fixture(&source, 14, now());
+    let column = &books.columns[0];
+    assert_eq!(column.state(), BookState::Live);
+    assert!(column.rows.iter().any(|row| row.bid_value > 0.0));
+    assert!(column.rows.iter().all(|row| row.ask_value == 0.0));
+    assert!(clicks(column));
+
+    books.sample_fixture(&source, 14, now() + 10_001);
+    let column = &books.columns[0];
+    assert_eq!(column.state(), BookState::Quiet);
+    assert!(column.rows.iter().any(|row| row.bid_value > 0.0) && !clicks(column));
+
+    for known in [BookState::Loading, BookState::Empty, BookState::Quiet] {
+        books.columns[0].state_fixture(known);
+        books.columns[0].selected.connected = false;
+        assert_eq!(books.columns[0].state(), BookState::Offline);
+        assert!(!clicks(&books.columns[0]));
+    }
+}
+
 /// An expired snapshot must keep its two sides for context but lose its order bindings.
 #[test]
 fn quiet_depth_stays_in_view_without_a_click_target() {
@@ -491,7 +608,7 @@ fn quiet_depth_stays_in_view_without_a_click_target() {
     let now = super::now_unix_ms_i64();
     books.sample_fixture(&source, 14, now + 10_001);
     let column = &books.columns[0];
-    assert!(column.offline() && column.rows.iter().all(|row| column.bind(row).is_none()));
+    assert!(column.frozen() && column.rows.iter().all(|row| column.bind(row).is_none()));
     assert!(column.rows.iter().any(|row| row.bid_value > 0.0));
     assert!(column.rows.iter().any(|row| row.ask_value > 0.0));
     books.sample_fixture(&source, 14, now);
@@ -857,7 +974,7 @@ fn a_view_only_book_has_no_order_target() {
     books.columns[0].selected.access = CoreAccess::View;
     books.sample_fixture(&source, 14, now);
     let column = &books.columns[0];
-    assert!(!column.offline() && column.rows.iter().any(|row| row.bid_value > 0.));
+    assert!(!column.frozen() && column.rows.iter().any(|row| row.bid_value > 0.));
     assert!(column.rows.iter().all(|row| column.bind(row).is_none()));
     assert!(column.depth_binding().is_none());
 
@@ -917,7 +1034,8 @@ fn unknown_offline_venue_does_not_hold_the_panel_in_loading() {
 }
 
 /// A shared venue must subscribe the first consumer that actually carries the coin. An
-/// explicit picker choice still takes precedence, and missing members remain in the menu.
+/// explicit picker choice still takes precedence until its catalog proves to lack the coin, and
+/// missing members remain in the menu.
 #[test]
 fn listed_core_wins_over_an_earlier_placeholder_unless_picked() {
     let model = model(1, "X", None);
@@ -932,7 +1050,10 @@ fn listed_core_wins_over_an_earlier_placeholder_unless_picked() {
         quote: "USDT".into(),
     };
     let venues = HashMap::from([(2, first.venue.clone()), (3, first.venue.clone())]);
-    for missing in [Listing::Loading, Listing::NotListed] {
+    for (missing, picked) in [
+        (Listing::Loading, (2, None)),
+        (Listing::NotListed, (3, Some("X-3"))),
+    ] {
         let facts = [
             CoreFacts {
                 listing: missing,
@@ -946,8 +1067,7 @@ fn listed_core_wins_over_an_earlier_placeholder_unless_picked() {
         assert_eq!(selected[0].market(), Some("X-3"));
         let picks = HashMap::from([(first.selected.venue.clone(), 2)]);
         selected = select_columns(&specs, &facts, &picks, &venues);
-        assert_eq!(selected[0].selected.core, 2);
-        assert_eq!(selected[0].market(), None);
+        assert_eq!((selected[0].selected.core, selected[0].market()), picked);
     }
 }
 
@@ -1038,7 +1158,7 @@ fn menu_tracks_the_selected_consumer_and_stale_feed() {
     let now = super::now_unix_ms_i64();
     books.sample_fixture(&source, 14, now + 10_001);
     assert!(books.sync_availability());
-    assert_eq!(books.chooser.rows[0].availability, Availability::Offline);
+    assert_eq!(books.chooser.rows[0].availability, Availability::Quiet);
     assert_eq!(books.chooser.count(), Some((1, 1)));
     assert!(!books.sync_availability());
     books.sample_fixture(&source, 14, now);
@@ -1209,7 +1329,7 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
             .find(|r| r.price_ticks == 122)
             .expect("retained bid");
         assert!((bid.bid_value - 3.66).abs() < 1e-8);
-        assert_eq!(column.offline(), !ready);
+        assert_eq!(column.frozen(), !ready);
         assert_eq!(column.binding.is_some(), ready);
         let spread = column
             .rows

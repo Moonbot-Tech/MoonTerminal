@@ -53,16 +53,9 @@ pub(super) fn click(it: &DetectItem) -> StripClick {
     }
 }
 
-/// Render the strip: one scrolling line of coin names, or the empty sentence.
-pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
-    items: &VecDeque<DetectItem>,
-    indices: &[usize],
-    now_ms: f64,
-    cx: &App,
-    on_click: impl Fn(StripClick) -> F,
-) -> AnyElement {
-    let p = MoonPalette::active(cx);
-    let base = h_flex()
+/// The strip's one-line band.
+fn band(cx: &App) -> Stateful<Div> {
+    h_flex()
         .id("detects-strip")
         .debug_selector(|| "detects-strip".into())
         .w_full()
@@ -73,27 +66,44 @@ pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         .whitespace_nowrap()
         .font_family(design::ui_font())
         .text_size(design::t_body(cx))
-        .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)));
-    if indices.is_empty() {
-        return base
-            .px_2()
-            .child(
-                div()
-                    .id("detects-strip-empty")
-                    .debug_selector(|| "detects-strip-empty".into())
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_color(rgb(p.text_muted))
-                    .tooltip(|_window, cx| {
-                        cx.new(|_| MoonTooltipView::new(t!("detects.empty").to_string()))
-                            .into()
-                    })
-                    .child(t!("detects.empty").to_string()),
-            )
-            .into_any_element();
-    }
+        .when(!design::is_facet(cx), |this| {
+            this.bg(rgb(MoonPalette::active(cx).table_body))
+        })
+}
+
+/// Render the strip without detects: `reason` is the panel's own sentence for why. A narrow strip
+/// cuts it on its one line, and the tooltip keeps it whole.
+pub(super) fn empty(reason: String, cx: &App) -> AnyElement {
+    let tip = reason.clone();
+    band(cx)
+        .px_2()
+        .child(
+            div()
+                .id("detects-strip-empty")
+                .debug_selector(|| "detects-strip-empty".into())
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_color(rgb(MoonPalette::active(cx).text_muted))
+                .tooltip(move |_window, cx| {
+                    let tip = tip.clone();
+                    cx.new(|_| MoonTooltipView::new(tip)).into()
+                })
+                .child(reason),
+        )
+        .into_any_element()
+}
+
+/// Render the strip: one scrolling line of coin names.
+pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
+    items: &VecDeque<DetectItem>,
+    indices: &[usize],
+    now_ms: f64,
+    cx: &App,
+    on_click: impl Fn(StripClick) -> F,
+) -> AnyElement {
+    let p = MoonPalette::active(cx);
     let mut row = h_flex()
         .id("detects-strip-row")
         .debug_selector(|| "strip-row".into())
@@ -146,14 +156,15 @@ pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
             .on_click(on_click(action));
         row = row.child(item);
     }
-    base.child(
-        div()
-            .flex_none()
-            .pl_2()
-            .text_color(rgb(p.text_muted))
-            .whitespace_nowrap()
-            .child(t!("dock.tab.detects").to_string()),
-    )
-    .child(row)
-    .into_any_element()
+    band(cx)
+        .child(
+            div()
+                .flex_none()
+                .pl_2()
+                .text_color(rgb(p.text_muted))
+                .whitespace_nowrap()
+                .child(t!("dock.tab.detects").to_string()),
+        )
+        .child(row)
+        .into_any_element()
 }

@@ -61,6 +61,14 @@ impl BookVenues {
     }
 }
 
+/// The core a trader picked in one exchange book column.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookCore {
+    pub venue: VenueKey,
+    // wire-id-exempt: terminal-issued, never a core id — see `config::wire_id`.
+    pub core_uid: u64,
+}
+
 /// "Strategies" window panels: widths, their ownership, and the Versions collapsed state.
 /// Width values are clamped by the window when applied.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

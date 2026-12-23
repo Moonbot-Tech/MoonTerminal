@@ -16,7 +16,9 @@ use moon_ui::MoonTheme;
 use rust_i18n::t;
 
 use super::access::CoreAccess;
-use super::adapter::{BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key};
+use super::adapter::{
+    BookState, BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key,
+};
 use super::columns::{ChartMarket, CoreFacts, Exclusion, Listing, PanelState, build_columns};
 use super::grid::{self, BookLevel};
 use super::{eligibility_fingerprint, header, menu::Menu, observe_eligibility, venues, view};
@@ -170,7 +172,9 @@ enum Case {
     Three,
     Unlisted,
     Loading,
+    Empty,
     Offline,
+    Quiet,
     Placing,
     Placed,
     Timeout,
@@ -184,12 +188,14 @@ enum Case {
     WaitingForChart,
 }
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 18] = [
     Case::Two,
     Case::Three,
     Case::Unlisted,
     Case::Loading,
+    Case::Empty,
     Case::Offline,
+    Case::Quiet,
     Case::Placing,
     Case::Placed,
     Case::Timeout,
@@ -330,6 +336,11 @@ fn model(case: Case) -> BooksViewModel {
                 column.bind_fixture(&instrument, grid, tick);
             }
         }
+    }
+    match case {
+        Case::Quiet => columns[1].state_fixture(BookState::Quiet),
+        Case::Empty => columns[2].state_fixture(BookState::Empty),
+        _ => {}
     }
     let first = columns.first_mut().expect("fixture has another exchange");
     first.feedback = match case {
@@ -825,15 +836,14 @@ fn check_detail(visual: &mut VisualTestContext, case: Case, picked: &Cell<Option
             assert_eq!(picked.get(), Some(2), "the menu must target this column");
         }
     }
-    if case == Case::Offline {
+    if matches!(case, Case::Offline | Case::Quiet) {
         let name = fits(visual, "books-name-3", "CORE_C", 10.0, true);
-        let offline = fits(
-            visual,
-            "books-suffix-3",
-            &t!("exchange_books.offline"),
-            10.0,
-            false,
-        );
+        let reason = if case == Case::Quiet {
+            t!("exchange_books.quiet")
+        } else {
+            t!("exchange_books.offline")
+        };
+        let offline = fits(visual, "books-suffix-3", &reason, 10.0, false);
         inside(bounds(visual, "books-detail-3"), offline);
         assert!(name.right() <= offline.origin.x);
     }
@@ -887,17 +897,13 @@ fn check_scroll(
         third,
         ["books-head-4", "books-title-4", "books-detail-4"],
     );
-    if case == Case::Loading {
-        inside(
-            third,
-            fits(
-                visual,
-                "books-empty-4",
-                &t!("exchange_books.loading"),
-                12.0,
-                false,
-            ),
-        );
+    if matches!(case, Case::Loading | Case::Empty) {
+        let reason = if case == Case::Empty {
+            t!("exchange_books.no_orders")
+        } else {
+            t!("exchange_books.loading")
+        };
+        inside(third, fits(visual, "books-empty-4", &reason, 12.0, false));
         assert!(visual.debug_bounds("books-row-4-627").is_none());
     } else {
         assert!(
@@ -1141,6 +1147,18 @@ fn check_long_override(cx: &mut TestAppContext) {
 /// Recenter past the pending tick in a short dock. The status survives alongside an
 /// independent connection warning and the menu becomes available on either final outcome.
 fn check_result_header(cx: &mut TestAppContext) {
+    for quiet in [false, true] {
+        check_result_beside_warning(cx, quiet);
+    }
+}
+
+/// A lost core and a book that stopped changing share the slot, each with its own words.
+fn check_result_beside_warning(cx: &mut TestAppContext, quiet: bool) {
+    let reason = if quiet {
+        t!("exchange_books.quiet")
+    } else {
+        t!("exchange_books.offline")
+    };
     for (feedback, message, picker) in [
         (Feedback::Placing(616), t!("exchange_books.placing"), None),
         (Feedback::Placed, t!("exchange_books.placed"), Some(2)),
@@ -1169,20 +1187,17 @@ fn check_result_header(cx: &mut TestAppContext) {
         }
         let first = &mut probe.books.columns[0];
         first.feedback = feedback;
-        first.selected.connected = false;
+        first.selected.connected = quiet;
+        if quiet {
+            first.state_fixture(BookState::Quiet);
+        }
         let picked = probe.picked.clone();
         let window = cx.open_window(size(px(420.0), px(85.0)), |_, _| probe);
         let visual = &mut VisualTestContext::from_window(window.into(), cx);
         draw(visual);
         let header = bounds(visual, "books-head-2");
         let title = bounds(visual, "books-title-2");
-        let offline = fits(
-            visual,
-            "books-offline-2",
-            &t!("exchange_books.offline"),
-            10.0,
-            false,
-        );
+        let offline = fits(visual, "books-offline-2", &reason, 10.0, false);
         let status = fits(visual, "books-status-2", &message, 10.0, false);
         inside(bounds(visual, "books-root"), header);
         inside(header, title);
