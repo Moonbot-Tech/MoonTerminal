@@ -6,6 +6,7 @@ import { sideLabel, withCoin } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { payloads } from "../core/store.js";
 import { button } from "../ui/button.js";
+import { groupBy } from "../ui/group.js";
 import { commandBusy, runCommand } from "./commands.js";
 import { compactCore } from "./outcomes.js";
 
@@ -29,6 +30,21 @@ export function syncPanicRows(orders) {
     }
 }
 
+/**
+ * Panic's question, from the fullest wording to the shortest (askConfirm picks): every order of the
+ * market, then their count by side, then the scope alone, which still names the coin and the core.
+ */
+function panicQuestion(rows, coin, core) {
+    var ask = trf("mini_panic_confirm", { coin, core }) + "\n\n";
+    var scope = trf("mini_panic_scope", { coin, core });
+    var others = "\n" + trf("mini_panic_other_cores", { coin });
+    if (rows.length < 2) return [ask + scope + others, scope + others];
+    var list = rows.map(o => [sideLabel(o.side), o.entry_text, o.emulator ? "(E)" : ""].filter(Boolean).join(" "));
+    var sides = groupBy(rows, o => sideLabel(o.side)).map(side => side.key + " " + side.items.length);
+    var counted = scope + "\n" + trf("mini_panic_orders", { list: sides.join(", ") }) + others;
+    return [ask + scope + ": " + list.join(", ") + others, ask + counted, counted];
+}
+
 /** Keep an outcome slot mounted even after the host stops offering actions. */
 export function orderActions(host, order, owner, denied) {
     var slot = host.appendChild(el("div", "sheet-outcomes"));
@@ -50,16 +66,9 @@ export function orderActions(host, order, owner, denied) {
         runCommand(ask, "/api/order/cancel", { core: order.core, uid: order.uid }, null, order, { denied });
     });
     var panic = button("cmd cmd-danger", "", function () {
-        var key = armed ? "mini_panic_off_confirm" : "mini_panic_confirm";
-        var ask = trf(key, { coin, core });
-        if (!armed) {
-            // The core applies Panic to the whole market, even when opened from an emulator row.
-            var rows = (payloads.orders?.orders || []).filter(o => o.core === order.core && o.market === order.market);
-            var scope = trf("mini_panic_scope", { coin, core });
-            if (rows.length > 1) scope += ": " + rows.map(o =>
-                [sideLabel(o.side), o.entry_text, o.emulator ? "(E)" : ""].filter(Boolean).join(" ")).join(", ");
-            ask += "\n\n" + scope + "\n" + trf("mini_panic_other_cores", { coin });
-        }
+        // The core applies Panic to the whole market, even when opened from an emulator row.
+        var rows = (payloads.orders?.orders || []).filter(o => o.core === order.core && o.market === order.market);
+        var ask = armed ? trf("mini_panic_off_confirm", { coin, core }) : panicQuestion(rows, coin, core);
         runCommand(ask, "/api/panic", { core: order.core, market: order.market, on: !armed },
             function (result) {
                 if (typeof result.armed !== "boolean") return;
