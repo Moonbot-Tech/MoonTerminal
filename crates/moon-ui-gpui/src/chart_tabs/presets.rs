@@ -35,6 +35,49 @@ pub(crate) fn kind_view(
     }
 }
 
+/// The display settings of one docked tab.
+pub(crate) struct TabView {
+    pub main: bool,
+    pub kind: ChartTabKind,
+    pub view: KindView,
+}
+
+impl TabView {
+    /// The preset slot this tab reads. Main shares only the comparison slot with the others.
+    fn slot(self, views: &mut ChartViews) -> (&mut Option<KindView>, KindView) {
+        let slot = if self.kind == ChartTabKind::Compare {
+            &mut views.compare
+        } else if self.main {
+            &mut views.main
+        } else {
+            &mut views.add_to
+        };
+        (slot, self.view)
+    }
+}
+
+/// The first tab of each kind speaks for its kind.
+pub(crate) fn representative(tabs: Vec<TabView>, main_detects: bool) -> ChartViews {
+    let mut views = ChartViews {
+        main_detects: Some(main_detects),
+        ..Default::default()
+    };
+    for tab in tabs {
+        let (slot, view) = tab.slot(&mut views);
+        slot.get_or_insert(view);
+    }
+    views
+}
+
+/// Drop a remembered kind that one of its tabs still shows. Writing it again would give
+/// that tab's settings to all its neighbours.
+pub(crate) fn keep_shown(wanted: &mut ChartViews, tabs: Vec<TabView>) {
+    for tab in tabs {
+        let (slot, view) = tab.slot(wanted);
+        slot.take_if(|wanted| *wanted == view);
+    }
+}
+
 /// A local address is resolved only at the destination and never serialized in a preset.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Addition {
@@ -184,41 +227,36 @@ impl ChartTabs {
     /// Prefer the active stack when several tabs have the same kind. The chart
     /// itself supplies edits that have not yet reached the saved composition.
     pub(crate) fn preset_view(&self, cx: &App) -> ChartViews {
+        representative(self.tab_views(cx), self.main.read(cx).main_detects_on())
+    }
+
+    /// Main, then the active stack, then the others in strip order.
+    pub(crate) fn tab_views(&self, cx: &App) -> Vec<TabView> {
         let layout = &self.backend.read(cx).layout;
         let main = self.main.read(cx);
         let kind = main.default_kind();
-        let primary = kind_view(
-            layout,
+        let mut tabs = vec![TabView {
+            main: true,
             kind,
-            main.candle_view(),
-            main.chart_graphics(),
-            main.chart_labels(),
-            main.orderbook_enabled(),
-            main.show_zone(),
-        );
-        let mut view = ChartViews {
-            main_detects: Some(main.main_detects_on()),
-            ..Default::default()
-        };
-        if kind == ChartTabKind::Compare {
-            view.compare = Some(primary);
-        } else {
-            view.main = Some(primary);
-        }
+            view: kind_view(
+                layout,
+                kind,
+                main.candle_view(),
+                main.chart_graphics(),
+                main.chart_labels(),
+                main.orderbook_enabled(),
+                main.show_zone(),
+            ),
+        }];
         let active = self.active_stack();
-        for entity in active
-            .iter()
-            .chain(self.add.iter().chain(&self.custom).map(|(_, _, s)| s))
-        {
+        let stacks = self.add.iter().chain(&self.custom).map(|(_, _, s)| s);
+        tabs.extend(active.iter().chain(stacks).map(|entity| {
             let stack = entity.read(cx);
             let kind = stack.default_kind();
-            let slot = if kind == ChartTabKind::Compare {
-                &mut view.compare
-            } else {
-                &mut view.add_to
-            };
-            slot.get_or_insert_with(|| {
-                kind_view(
+            TabView {
+                main: false,
+                kind,
+                view: kind_view(
                     layout,
                     kind,
                     stack.candle_view(),
@@ -226,10 +264,10 @@ impl ChartTabs {
                     stack.chart_labels(),
                     stack.orderbook_enabled(),
                     stack.show_zone(),
-                )
-            });
-        }
-        view
+                ),
+            }
+        }));
+        tabs
     }
 
     /// Append without selecting, replacing or closing existing tabs.

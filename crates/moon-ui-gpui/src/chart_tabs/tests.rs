@@ -93,6 +93,7 @@ fn factory_add_chart_uses_the_coin_picker() {
 mod coin_tabs;
 pub(super) mod host;
 mod navigation;
+mod preset_tabs;
 pub(super) mod tab_close;
 
 /// Build one catalog-backed market label for selection-policy tests.

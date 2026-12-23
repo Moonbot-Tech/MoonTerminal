@@ -65,6 +65,8 @@ pub(crate) struct PresetCx<'a, 'app> {
     auto_applied: bool,
     /// Only a personal preset may restore its group's original Lite inheritance.
     inherit_lite: bool,
+    /// Only a saved preset may level the settings of the chart tabs beside Main.
+    keep_tabs: bool,
     skipped: Vec<String>,
 }
 
@@ -161,6 +163,8 @@ impl PresetCx<'_, '_> {
     fn apply(&mut self, mode: PresetMode, id: &PresetId, sections: &Sections, with_dock: bool) {
         self.inherit_lite =
             sections::lite::inherits(&self.shell.backend.read(self.app).presets, &self.group, id);
+        let users = &self.shell.backend.read(self.app).presets.users;
+        self.keep_tabs = !users.iter().any(|preset| &preset.id == id);
         for glue in GLUES {
             let key = glue.key();
             if included(key, mode, with_dock)
@@ -433,6 +437,7 @@ impl Shell {
             manual_applied: false,
             auto_applied: false,
             inherit_lite: false,
+            keep_tabs: false,
             skipped: Vec::new(),
         })
     }
@@ -626,6 +631,7 @@ impl Shell {
             manual_applied: false,
             auto_applied: false,
             inherit_lite: false,
+            keep_tabs: false,
             skipped: Vec::new(),
         };
         if state.undo.as_ref().is_some_and(|u| u.group == group) {

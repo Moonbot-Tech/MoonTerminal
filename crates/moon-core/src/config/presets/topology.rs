@@ -102,6 +102,37 @@ impl PresetTopology {
                 .all(|(node, size)| (0.0..=1.0).contains(size) && node.valid_fractions())
     }
 
+    /// Select a panel's tab wherever it is visible. A closed side keeps its own tab.
+    pub fn select_tab(&mut self, name: &str) {
+        self.center.select_tab(name);
+        for (side, closed) in [
+            (&mut self.left, self.left_closed),
+            (&mut self.right, self.right_closed),
+            (&mut self.bottom, self.bottom_closed),
+        ] {
+            if let (Some((node, _)), false) = (side, closed) {
+                node.select_tab(name);
+            }
+        }
+    }
+
+    /// Whether a captured dock shows this layout. A strip without a chosen tab accepts any,
+    /// and a strip of one panel is the panel itself, as the live dock stores it.
+    pub(super) fn matches(&self, captured: &Self) -> bool {
+        let (mut base, mut live) = (self.clone(), captured.clone());
+        base.center.align(&mut live.center);
+        for (side, other) in [
+            (&mut base.left, &mut live.left),
+            (&mut base.right, &mut live.right),
+            (&mut base.bottom, &mut live.bottom),
+        ] {
+            if let (Some((node, _)), Some((other, _))) = (side, other) {
+                node.align(other);
+            }
+        }
+        base == live
+    }
+
     /// List center, left, right and bottom panels in layout order, including unknown names.
     pub fn panel_names(&self) -> Vec<String> {
         let mut names = Vec::new();
@@ -135,7 +166,7 @@ impl PresetNode {
     pub const MAX_FIXED_PX: f32 = 4000.;
 
     /// Select only an existing member. A changed layout never gains a missing panel.
-    pub(super) fn select_tab(&mut self, name: &str) {
+    fn select_tab(&mut self, name: &str) {
         match self {
             Self::Tabs { panels, active } if panels.iter().any(|panel| panel == name) => {
                 *active = Some(name.to_owned());
@@ -143,6 +174,40 @@ impl PresetNode {
             Self::Split { children, .. } => {
                 for (child, _) in children {
                     child.select_tab(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Bring two nodes to one spelling, leaving every real difference in place.
+    fn align(&mut self, live: &mut Self) {
+        for node in [&mut *self, &mut *live] {
+            let Self::Tabs { panels, .. } = node else {
+                continue;
+            };
+            if let [name] = panels.as_mut_slice() {
+                *node = Self::Panel {
+                    name: std::mem::take(name),
+                    fixed_px: None,
+                    bare: false,
+                };
+            }
+        }
+        match (self, live) {
+            (
+                Self::Tabs {
+                    panels,
+                    active: chosen @ None,
+                },
+                Self::Tabs {
+                    panels: shown,
+                    active,
+                },
+            ) if panels == shown => chosen.clone_from(active),
+            (Self::Split { children, .. }, Self::Split { children: live, .. }) => {
+                for ((child, _), (other, _)) in children.iter_mut().zip(live) {
+                    child.align(other);
                 }
             }
             _ => {}

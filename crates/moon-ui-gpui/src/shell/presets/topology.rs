@@ -115,7 +115,7 @@ pub(super) fn raw(state: &DockAreaState, extent: Extent) -> PresetTopology {
 }
 
 /// Keep live pixel sizes until the snapshot has recovered each panel's sizing policy.
-fn raw_pixels(state: &DockAreaState) -> PresetTopology {
+pub(super) fn raw_pixels(state: &DockAreaState) -> PresetTopology {
     /// Tabs store names only, so collect the portable display option before flattening them.
     fn books(node: &PanelState) -> Option<moon_core::config::BookKind> {
         if node.panel_name == "ExchangeBooks" {
@@ -295,6 +295,33 @@ fn stable_hash(tree: &PresetTopology) -> u64 {
 
 /// Convert the shared Auto authority, which deliberately carries no active tabs.
 pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopology {
+    let mut tree = named_pixels(tree);
+    scale(&mut tree, extent, true);
+    tree
+}
+
+/// Take fractions of a saved dock before its host is measured. The saved window can be
+/// smaller than the dock, as a maximized window saves its restored size, so the returned
+/// rectangle grows until no saved size is cut.
+pub(super) fn personal(mut tree: PresetTopology, window: [u32; 2]) -> (PresetTopology, [u32; 2]) {
+    /// Add up every size below this node, whatever its axis.
+    fn total(node: &Node) -> f32 {
+        let Node::Split { children, .. } = node else {
+            return 0.;
+        };
+        let sizes = |(child, size): &(Node, Option<f32>)| size.unwrap_or(0.) + total(child);
+        children.iter().map(sizes).sum::<f32>() + dividers(children.len())
+    }
+    let sides = [&tree.left, &tree.right, &tree.bottom];
+    let sides = sides.into_iter().flatten();
+    let needed = total(&tree.center) + sides.map(|(node, size)| size + total(node)).sum::<f32>();
+    let basis = window.map(|px| px.max(needed.ceil() as u32));
+    scale(&mut tree, basis.map(|px| px as f32), true);
+    (tree, basis)
+}
+
+/// Rewrite a named layout in the portable form, still in pixels.
+pub(super) fn named_pixels(tree: &DockTopologyByName) -> PresetTopology {
     /// Preserve flexible slots and stable names only.
     fn node(live: &Live) -> Node {
         match live {
@@ -328,7 +355,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
         }
     }
     let side = |s: &DockTopologySide| (node(&s.item), s.size);
-    let mut tree = PresetTopology {
+    PresetTopology {
         rail_width: None,
         exchange_books: None,
         center: node(&tree.center),
@@ -338,9 +365,7 @@ pub(super) fn capture(tree: &DockTopologyByName, extent: Extent) -> PresetTopolo
         left: tree.left.as_ref().map(side),
         right: tree.right.as_ref().map(side),
         bottom: tree.bottom.as_ref().map(side),
-    };
-    scale(&mut tree, extent, true);
-    tree
+    }
 }
 
 /// Undo the migration's window-size division before applying the measured dock denominator.

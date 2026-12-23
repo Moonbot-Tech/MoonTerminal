@@ -28,7 +28,7 @@ impl SectionCodec for ManualDockSection {
 
     /// Captures expand the compact defaults in shipped files.
     fn equivalent(&self, base: &Value, captured: &Value) -> bool {
-        super::equivalent::<PresetTopology>(base, captured)
+        super::equivalent_dock(base, captured)
     }
 
     /// Leave placement to the built-in layout definition.

@@ -9,8 +9,8 @@ pub mod lite;
 pub mod manual_dock;
 pub mod mode;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{PresetMode, PresetTopology, SectionCodec};
@@ -22,6 +22,15 @@ fn equivalent<T: DeserializeOwned + PartialEq>(base: &Value, captured: &Value) -
             .ok()
             .zip(T::deserialize(captured).ok())
             .is_some_and(|(a, b)| a == b)
+}
+
+/// Compare docks as the window shows them.
+fn equivalent_dock(base: &Value, captured: &Value) -> bool {
+    base == captured
+        || PresetTopology::deserialize(base)
+            .ok()
+            .zip(PresetTopology::deserialize(captured).ok())
+            .is_some_and(|(a, b)| a.matches(&b))
 }
 
 /// Construct a fresh portable section using the live type's defaults.

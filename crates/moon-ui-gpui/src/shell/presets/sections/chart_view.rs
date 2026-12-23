@@ -1,46 +1,91 @@
 //! Per-group chart overrides without global defaults, identifiers or detached windows.
 
-use crate::chart_tabs::presets::kind_view;
+use gpui::{App, Entity};
+
+use crate::chart_tabs::presets::{TabView, keep_shown, kind_view, representative};
 use crate::persistence::chart_persist::ChartTabSpec;
 use moon_core::config::presets::sections::chart_view::ChartViews;
-use moon_core::config::{ChartTabKind, WindowLayout};
+use moon_core::config::{ChartBucket, ChartTabKind, WindowLayout};
 
 use super::*;
 
-/// A representative docked tab supplies each kind's explicit values. Missing slots
-/// resolve through the same inheritance chain as the chart itself.
+/// Read each docked tab of a closed window. Missing slots resolve through the same
+/// inheritance chain as the chart itself, and Main exists even without a saved spec.
+pub(in crate::shell::presets) fn closed_tabs(
+    group: &str,
+    layout: &WindowLayout,
+    specs: &[ChartTabSpec],
+) -> Vec<TabView> {
+    let blank = ChartTabSpec::new(group.to_owned(), 0, ChartBucket::Shared);
+    let mut docked: Vec<_> = specs
+        .iter()
+        .filter(|s| s.group == group && s.detached.is_none())
+        .collect();
+    if docked.iter().all(|s| s.num != 0) {
+        docked.push(&blank);
+    }
+    docked
+        .into_iter()
+        .map(|spec| {
+            let kind = ChartTabKind::of(false, spec.compare_anchor.is_some());
+            TabView {
+                main: spec.num == 0,
+                kind,
+                view: kind_view(
+                    layout,
+                    kind,
+                    spec.candle_view,
+                    spec.chart_graphics,
+                    spec.chart_labels.clone(),
+                    spec.orderbook_enabled,
+                    spec.show_zone,
+                ),
+            }
+        })
+        .collect()
+}
+
+/// A representative docked tab supplies each kind's explicit values.
 pub(in crate::shell::presets) fn saved(
     group: &str,
     layout: &WindowLayout,
     specs: &[ChartTabSpec],
 ) -> ChartViews {
-    let local = || {
-        specs
-            .iter()
-            .filter(|s| s.group == group && s.detached.is_none())
-    };
-    let main = local().find(|s| s.num == 0);
-    let add = local().find(|s| s.num != 0 && s.compare_anchor.is_none());
-    let compare = local().find(|s| s.compare_anchor.is_some());
-    let resolve = |spec: Option<&ChartTabSpec>, kind| {
-        kind_view(
-            layout,
-            kind,
-            spec.and_then(|s| s.candle_view),
-            spec.and_then(|s| s.chart_graphics),
-            spec.and_then(|s| s.chart_labels.clone()),
-            spec.and_then(|s| s.orderbook_enabled),
-            spec.and_then(|s| s.show_zone),
-        )
-    };
-    ChartViews {
-        main: main
-            .is_none_or(|s| s.compare_anchor.is_none())
-            .then(|| resolve(main, ChartTabKind::Main)),
-        add_to: add.map(|s| resolve(Some(s), ChartTabKind::Main)),
-        compare: compare.map(|s| resolve(Some(s), ChartTabKind::Compare)),
-        main_detects: Some(main.and_then(|s| s.main_detects).unwrap_or(false)),
+    let main_detects = specs
+        .iter()
+        .find(|s| s.group == group && s.detached.is_none() && s.num == 0)
+        .and_then(|s| s.main_detects);
+    representative(
+        closed_tabs(group, layout, specs),
+        main_detects.unwrap_or(false),
+    )
+}
+
+/// Write the view to the group's live strip, or to its saved tabs while it is closed.
+/// With `keep_tabs` a tab beside Main changes only when none of its kind shows the value.
+pub(crate) fn apply_views(
+    backend: &Entity<crate::Backend>,
+    group: &str,
+    mut view: ChartViews,
+    keep_tabs: bool,
+    cx: &mut App,
+) {
+    if let Some(tabs) = chart_tabs::strip(backend, group, cx) {
+        tabs.update(cx, |tabs, app| {
+            if keep_tabs {
+                keep_shown(&mut view, tabs.tab_views(app));
+            }
+            tabs.apply_preset_view(&view, app);
+        });
+        return;
     }
+    backend.update(cx, |b, _| {
+        if keep_tabs {
+            keep_shown(&mut view, closed_tabs(group, &b.layout, &b.chart_specs));
+        }
+        b.chart_specs_dirty |=
+            crate::chart_tabs::presets::update_closed(&mut b.chart_specs, group, &view);
+    });
 }
 
 /// A preset only changes this group's chart presentation.
@@ -63,17 +108,7 @@ impl SectionGlue for View {
     /// Never change the layout-wide inheritance chain or any detached spec.
     fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
         if let Ok(view) = serde_json::from_value::<ChartViews>(value.clone()) {
-            if let Some(tabs) = chart_tabs::strip(&cx.shell.backend, &cx.group, cx.app) {
-                tabs.update(cx.app, |tabs, app| tabs.apply_preset_view(&view, app));
-            } else {
-                cx.shell.backend.update(cx.app, |b, _| {
-                    b.chart_specs_dirty |= crate::chart_tabs::presets::update_closed(
-                        &mut b.chart_specs,
-                        &cx.group,
-                        &view,
-                    );
-                });
-            }
+            apply_views(&cx.shell.backend, &cx.group, view, cx.keep_tabs, cx.app);
         }
         ApplyReport::default()
     }

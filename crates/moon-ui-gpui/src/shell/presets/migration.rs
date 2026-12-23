@@ -1,10 +1,10 @@
 //! One-time upgrade capture, before Shell can discard an incompatible Classic layout.
 
 use crate::shell::workspace::topology::default_auto_workspace_topology;
-use moon_core::config::presets::sections::lite::LiteSectionPayload;
+use moon_core::config::presets::sections::{chart_view::ChartViews, lite::LiteSectionPayload};
 use moon_core::config::presets::state::DockBasis;
 use moon_core::config::presets::{LoadResult, PresetMode, PresetState, Sections, init_state};
-use moon_core::config::presets::{MINE_AUTO, MINE_MANUAL};
+use moon_core::config::presets::{MINE_AUTO, MINE_MANUAL, PresetTopology};
 use moon_core::config::{DetectViewFile, ProfileAge, WindowLayout, lite};
 use moon_ui::{DockTopologyByName, DockTopologyNode};
 use serde_json::json;
@@ -25,7 +25,7 @@ pub(crate) fn boot_state(
     auto: Option<&DockTopologyByName>,
     detects: &DetectViewFile,
 ) -> (PresetState, bool, bool) {
-    let existing = match loaded {
+    match loaded {
         LoadResult::Unreadable => return (PresetState::default(), false, false),
         LoadResult::Loaded(mut state) => {
             if let Some(saved) = state.applied_auto {
@@ -51,32 +51,37 @@ pub(crate) fn boot_state(
                         docks.get(group).map(|d| topology::fingerprint(&d.dock)) != Some(saved);
                 }
             }
-            if age == ProfileAge::FirstRun {
-                // A new group owns a fresh Manual layout. It must not reapply
-                // or replace the Auto selection shared by existing windows.
-                for group in groups {
-                    if !state.groups.contains_key(group) {
-                        let entry = state.group_mut(group);
-                        entry.active_manual =
-                            moon_core::config::presets::mode_default(PresetMode::Manual);
-                        entry.pending_manual_apply = true;
-                        changed = true;
-                    }
+            // A group missing from the journal is newer than it, whatever the profile's age.
+            // It owns a fresh Manual layout and must not reapply or replace the Auto
+            // selection shared by existing windows.
+            for group in groups {
+                if !state.groups.contains_key(group) {
+                    let entry = state.group_mut(group);
+                    entry.active_manual =
+                        moon_core::config::presets::mode_default(PresetMode::Manual);
+                    entry.pending_manual_apply = true;
+                    changed = true;
                 }
             }
-            if groups.iter().all(|g| state.groups.contains_key(g)) {
-                changed |= seed_origins(&mut state, groups, layout);
-                return (*state, changed, true);
-            }
-            Some(*state)
+            changed |= seed_origins(&mut state, groups, layout);
+            return (*state, changed, true);
         }
-        LoadResult::Absent => None,
-    };
-    let fresh = existing.is_none() && age == ProfileAge::FirstRun;
-    let extent = |group: &str| window_size(layout, group).map(|px| px as f32);
-    let shared = std::cell::OnceCell::new();
+        LoadResult::Absent => {}
+    }
+    let fresh = age == ProfileAge::FirstRun;
+    // A window switched off during the upgrade is as old as the open ones.
+    let mut groups = groups.to_vec();
+    if !fresh {
+        let mut closed: Vec<_> = docks.keys().filter(|g| !groups.contains(g)).collect();
+        closed.sort();
+        let closed: Vec<_> = closed.into_iter().cloned().collect();
+        groups.extend(closed);
+    }
+    let mut auto_basis = None;
+    let mut manual_bases = Vec::new();
     let mut personal_tabs = Vec::new();
-    let mut state = init_state(existing, age, groups, |group, mode| {
+    let mut state = init_state(None, age, &groups, |group, mode| {
+        let window = window_size(layout, group);
         let dock = docks
             .get(group)
             .map(|s| &s.dock)
@@ -99,8 +104,10 @@ pub(crate) fn boot_state(
         match mode {
             PresetMode::Manual => {
                 let tree = dock
-                    .map(|d| topology::raw(d, extent(group)))
-                    .unwrap_or_else(|| topology::capture(&default_classic(), extent(group)));
+                    .map(topology::raw_pixels)
+                    .unwrap_or_else(default_classic);
+                let (tree, basis) = topology::personal(tree, window);
+                manual_bases.push((group.to_owned(), basis));
                 sections.insert("manual_dock".into(), json!(tree));
             }
             PresetMode::Auto => {
@@ -111,11 +118,13 @@ pub(crate) fn boot_state(
                         .map(String::as_str),
                 );
                 personal_tabs.push((group.to_owned(), name.to_owned()));
-                if shared.set(()).is_ok() {
+                if auto_basis.is_none() {
                     let dock = auto
                         .cloned()
                         .unwrap_or_else(default_auto_workspace_topology);
-                    let mut tree = json!(topology::capture(&dock, extent(group)));
+                    let (tree, basis) = topology::personal(topology::named_pixels(&dock), window);
+                    auto_basis = Some(DockBasis::Window(basis));
+                    let mut tree = json!(tree);
                     auto_dock::capture_rail(&mut tree, layout.auto_workspace_rail_width());
                     sections.insert("auto_dock".into(), tree);
                 }
@@ -131,7 +140,13 @@ pub(crate) fn boot_state(
     for (group, name) in personal_tabs {
         state.group_mut(&group).personal_auto_tab = Some(name);
     }
-    seed_origins(&mut state, groups, layout);
+    for (group, basis) in manual_bases {
+        state.group_mut(&group).manual_basis = DockBasis::Window(basis);
+    }
+    if let Some(basis) = auto_basis {
+        state.auto_basis = basis;
+    }
+    seed_origins(&mut state, &groups, layout);
     (state, true, true)
 }
 
@@ -216,8 +231,8 @@ pub(super) fn measure_personal(
     true
 }
 
-/// Mirror the Shell's initial split and derive home tabs from the same registry.
-pub(super) fn default_classic() -> DockTopologyByName {
+/// Mirror the Shell's initial split and derive home tabs from the same registry, in pixels.
+pub(super) fn default_classic() -> PresetTopology {
     let split = |horizontal, items| DockTopologyNode::Split {
         horizontal,
         items,
@@ -240,12 +255,17 @@ pub(super) fn default_classic() -> DockTopologyByName {
             .map(|name| name.to_string())
             .collect(),
     };
-    DockTopologyByName {
+    let mut tree = topology::named_pixels(&DockTopologyByName {
         center: split(false, vec![top, home]),
         left: None,
         right: None,
         bottom: None,
+    });
+    // The Shell opens that strip on its first tab.
+    if let Some(name) = crate::panels::registry::home_ordered_names().first() {
+        tree.select_tab(name);
     }
+    tree
 }
 
 /// Preserve explicit choices and infer the old policy only for a newly migrated group.
@@ -272,6 +292,8 @@ pub(crate) fn seed_policies(state: &PresetState, layout: &mut WindowLayout) -> b
 
 /// Complete both personal baselines before any new chart can replace the original
 /// specs. Existing captures and later edits remain untouched across upgrades.
+/// Tabs beside Main each keep settings of their own, which one value per kind cannot hold.
+/// "Mine" therefore describes Main alone, as every ready preset does.
 pub(crate) fn seed_charts(
     state: &mut PresetState,
     layout: &WindowLayout,
@@ -279,13 +301,18 @@ pub(crate) fn seed_charts(
 ) -> bool {
     let mut changed = false;
     for (group, baselines) in &mut state.baselines {
+        let view = ChartViews {
+            add_to: None,
+            compare: None,
+            ..chart_view::saved(group, layout, specs)
+        };
         for (id, sections) in baselines {
             if sections.contains_key("chart_tabs") && sections.contains_key("chart_view") {
                 continue;
             }
             for (key, value) in [
                 ("chart_tabs", json!(chart_tabs::saved(group, specs))),
-                ("chart_view", json!(chart_view::saved(group, layout, specs))),
+                ("chart_view", json!(view)),
             ] {
                 if !sections.contains_key(key) {
                     sections.insert(key.into(), value.clone());
