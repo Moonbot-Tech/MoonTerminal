@@ -193,6 +193,14 @@ pub(super) fn take_parked_panel(
     Some(parked.swap_remove(index))
 }
 
+/// Park a view outside the dock. Only the newest view of a panel is kept: a layout reset or a repin
+/// builds a new one while an older one is still parked.
+pub(super) fn park_panel(parked: &mut Vec<Rc<dyn PanelView>>, panel: Rc<dyn PanelView>, cx: &App) {
+    let name = panel.panel_name(cx);
+    parked.retain(|older| older.panel_name(cx) != name);
+    parked.push(panel);
+}
+
 /// Reveal a docked or detached panel before considering building a new instance.
 /// `detached` is given only while the panel lives in its own window.
 pub(super) fn open_dock_panel(

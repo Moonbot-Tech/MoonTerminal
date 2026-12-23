@@ -12,7 +12,7 @@ use moon_ui::{
     DockAddTabPredicate, DockArea, DockTopologyByName, DockTopologyNode, PanelState, PanelView,
 };
 
-use super::{home_ordered_names, insert_at_home, take_parked_panel};
+use super::{CHART_SIBLING, home_ordered_names, insert_at_home, on_demand_panel, park_panel};
 use crate::Backend;
 use crate::panels::tab_menu;
 use crate::shell::Shell;
@@ -33,7 +33,8 @@ pub(super) fn missing_tabs(
         .collect()
 }
 
-/// Whether the strip holding `strip` offers "+". `missing` runs only for a strip that qualifies,
+/// Whether the strip holding `strip` offers "+": ordinary tabs do, and never beside the charts, the
+/// coins, the mini chart or the exchange books. `missing` runs only for a strip that qualifies,
 /// because the dock asks on every frame.
 pub(super) fn offers_add(
     strip: &[SharedString],
@@ -42,29 +43,32 @@ pub(super) fn offers_add(
     strip
         .iter()
         .any(|name| home_ordered_names().contains(&name.as_ref()))
+        && !strip
+            .iter()
+            .any(|name| name == CHART_SIBLING || on_demand_panel(name).is_some())
         && !missing().is_empty()
+}
+
+/// All tabs of the strip that holds `name`, or `None` for a panel outside any strip.
+pub(super) fn strip_of<'a>(dock: &'a DockTopologyByName, name: &str) -> Option<&'a [String]> {
+    fn find<'a>(node: &'a DockTopologyNode, name: &str) -> Option<&'a [String]> {
+        match node {
+            DockTopologyNode::Tabs { names } => names.iter().any(|n| n == name).then_some(names),
+            DockTopologyNode::Split { items, .. } => items.iter().find_map(|n| find(n, name)),
+            _ => None,
+        }
+    }
+    let sides = [&dock.left, &dock.right, &dock.bottom];
+    std::iter::once(&dock.center)
+        .chain(sides.into_iter().flatten().map(|side| &side.item))
+        .find_map(|node| find(node, name))
 }
 
 /// Whether the tab menu may remove `name`: an ordinary MANUAL panel that leaves a tab behind.
 pub(super) fn removable(mode: WorkspaceMode, name: &str, dock: &DockTopologyByName) -> bool {
-    /// Whether `name` shares its strip with another tab.
-    fn shares_strip(node: &DockTopologyNode, name: &str) -> bool {
-        match node {
-            DockTopologyNode::Tabs { names } => names.len() > 1 && names.iter().any(|n| n == name),
-            DockTopologyNode::Split { items, .. } => items.iter().any(|n| shares_strip(n, name)),
-            _ => false,
-        }
-    }
     mode == WorkspaceMode::Classic
         && home_ordered_names().contains(&name)
-        && std::iter::once(&dock.center)
-            .chain(
-                [&dock.left, &dock.right, &dock.bottom]
-                    .into_iter()
-                    .flatten()
-                    .map(|side| &side.item),
-            )
-            .any(|node| shares_strip(node, name))
+        && strip_of(dock, name).is_some_and(|strip| strip.len() > 1)
 }
 
 /// Put `panel` after the last tab of the clicked strip and select it. A strip that closed since
@@ -98,10 +102,8 @@ pub(super) fn park_tab(
     cx: &mut App,
 ) -> Option<PanelState> {
     let panel = dock.update(cx, |area, cx| area.take_panel_by_name(name, window, cx))?;
-    // A layout reset or a repin builds a new view and leaves the older one parked.
-    while take_parked_panel(parked, name, cx).is_some() {}
     let state = panel.dump(cx);
-    parked.push(panel);
+    park_panel(parked, panel, cx);
     Some(state)
 }
 
@@ -112,11 +114,14 @@ fn missing_from(
     dock: &Entity<DockArea>,
     cx: &App,
 ) -> Vec<&'static str> {
-    let docked = dock.read(cx).topology_by_name(cx).panel_names();
     let backend = backend.read(cx);
-    missing_tabs(backend.workspace_mode(group), &docked, |name| {
-        backend.is_detached(group, name)
-    })
+    let mode = backend.workspace_mode(group);
+    if mode != WorkspaceMode::Classic {
+        // The dock asks on every frame; AUTO needs no walk through it.
+        return Vec::new();
+    }
+    let docked = dock.read(cx).topology_by_name(cx).panel_names();
+    missing_tabs(mode, &docked, |name| backend.is_detached(group, name))
 }
 
 /// Decide for one group's dock which strips draw "+".
@@ -188,6 +193,22 @@ impl Shell {
             let stored = backend.dock_states.entry(self.group.clone()).or_default();
             stored.hidden.insert(name.to_owned(), state);
             backend.dock_dirty = true;
+            if let Some(fit) = backend.manual_fits.get_mut(&self.group) {
+                fit.tab_removed(name);
+            }
+        });
+    }
+
+    /// Runs before the dock reports the added tab, so the next fit still knows the strip's height.
+    pub(in crate::shell) fn keep_strip_size(&self, name: &str, cx: &mut Context<Self>) {
+        let dock = self.dock.read(cx).topology_by_name(cx);
+        let Some(strip) = strip_of(&dock, name) else {
+            return;
+        };
+        self.backend.update(cx, |backend, _| {
+            if let Some(fit) = backend.manual_fits.get_mut(&self.group) {
+                fit.tab_added(strip, name);
+            }
         });
     }
 }

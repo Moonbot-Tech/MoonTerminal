@@ -94,6 +94,43 @@ fn slot_names(node: &Live) -> Vec<String> {
 }
 
 impl DockFit {
+    /// Keep every remembered size of the strip that now ends with `name`, and of the slots around
+    /// it. `strip` lists all its tabs.
+    pub(in crate::shell) fn tab_added(&mut self, strip: &[String], name: &str) {
+        self.rename_slots(|names| {
+            let others = || strip.iter().filter(|tab| *tab != name);
+            if names.iter().any(|tab| tab == name) || !others().all(|tab| names.contains(tab)) {
+                return;
+            }
+            if let Some(last) = names.iter().rposition(|tab| others().any(|t| t == tab)) {
+                names.insert(last + 1, name.to_owned());
+            }
+        });
+    }
+
+    /// Keep every remembered size of the slots that lost the tab `name`.
+    pub(in crate::shell) fn tab_removed(&mut self, name: &str) {
+        self.rename_slots(|names| names.retain(|tab| tab != name));
+    }
+
+    /// Slots are remembered by their panels, so a new set of tabs moves the memory along.
+    fn rename_slots(&mut self, rename: impl Fn(&mut Vec<String>)) {
+        fn moved<T>(
+            slots: &mut HashMap<Slot, T>,
+            rename: &impl Fn(&mut Vec<String>),
+        ) -> HashMap<Slot, T> {
+            std::mem::take(slots)
+                .into_iter()
+                .map(|((horizontal, mut names), value)| {
+                    rename(&mut names);
+                    ((horizontal, names), value)
+                })
+                .collect()
+        }
+        self.sizes = moved(&mut self.sizes, &rename);
+        self.fractions = moved(&mut self.fractions, &rename);
+    }
+
     /// Undo only sizes still equal to what the last fit actually installed.
     fn preferred(&self, horizontal: bool, slot: &Live, size: f32) -> f32 {
         if self.sizes.is_empty() {

@@ -17,19 +17,29 @@ use moon_ui::{
     PanelEvent, PanelInfo, PanelState, PanelView, Root,
 };
 
-use super::{missing_tabs, offers_add, park_tab, removable};
+use super::{missing_tabs, offers_add, park_tab, removable, strip_of};
 use crate::panels::registry::{DOCK_PANELS, home_ordered_names};
 use crate::panels::tab_menu;
 use crate::persistence::dock_persist::{DOCK_VERSION, StoredDock};
 use crate::persistence::panel_meta::tab_label;
-use crate::shell::docks::{DockOpenRequest, open_dock_panel, take_parked_panel};
+use crate::shell::docks::{DockOpenRequest, open_dock_panel, park_panel, take_parked_panel};
 use crate::shell::presets::sections::manual_dock;
 use crate::shell::presets::{DockFit, PresetCx, factory, topology};
 use crate::window::group_window::GROUP_WINDOW_MIN_W;
 
 const GROUP: &str = "GROUP_A";
 /// The bottom strip of the Classic preset, as the dock names its elements.
-const STRIP: &str = "tabs-test:center:split:1:split:2";
+const PLUS: &str = "tabs-test:center:split:1:split:2:add-tab";
+const TABS: &str = "tabs-test:center:split:1:split:2:tabs";
+const CHEVRON: &str = "tabs-test:center:split:1:split:2:overflow-host";
+/// "+" on the coins, the mini chart and the charts of that preset.
+const FOREIGN_PLUS: [&str; 3] = [
+    "tabs-test:center:split:0:split:0:add-tab",
+    "tabs-test:center:split:0:split:1:add-tab",
+    "tabs-test:center:split:1:split:1:add-tab",
+];
+const MENU: &str = "tab-menu-add:menu:popup";
+const FIRST_ROW: &str = "tab-menu-add:menu:popup:item:0";
 
 /// A panel with its real tab label.
 struct Tab(&'static str);
@@ -178,6 +188,9 @@ impl Stage {
             };
             open_dock_panel(dock, &request, Classic, None, resume, window, cx);
         });
+        let dock = self.topology();
+        self.fit
+            .tab_added(strip_of(&dock, name).expect("strip"), name);
         self.visual.run_until_parked();
     }
 
@@ -187,8 +200,27 @@ impl Stage {
         let state = self
             .visual
             .update(|window, cx| park_tab(dock, parked, name, window, cx));
+        self.fit.tab_removed(name);
         self.visual.run_until_parked();
         state.expect("docked panel")
+    }
+
+    /// Fit the dock to a host of this height, as the Shell does after every layout change, and
+    /// return the bottom strip's height.
+    fn refit(&mut self, height: f32) -> f32 {
+        let (dock, fit, extent) = (&self.dock, &mut self.fit, [self.extent[0], height]);
+        self.visual.update(|window, cx| {
+            dock.update(cx, |dock, cx| {
+                manual_dock::refit(fit, dock, extent, window, cx)
+            })
+        });
+        let DockTopologyNode::Split { items, .. } = self.topology().center else {
+            panic!("columns")
+        };
+        let DockTopologyNode::Split { sizes, .. } = &items[1] else {
+            panic!("chart column")
+        };
+        sizes[2].expect("strip height")
     }
 
     /// Whether the picker marks the preset as changed.
@@ -222,10 +254,10 @@ impl Stage {
     }
 
     /// Bounds of a painted element, if any.
-    fn painted(&mut self, selector: String) -> Option<Bounds<Pixels>> {
+    fn painted(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.visual.update(|window, _| window.refresh());
         self.visual.run_until_parked();
-        self.visual.debug_bounds(selector.leak())
+        self.visual.debug_bounds(selector)
     }
 }
 
@@ -306,6 +338,10 @@ fn plus_shows_only_on_a_strip_with_an_ordinary_panel() {
         let ask = || panic!("{name}: the dock must not be walked for this strip");
         assert!(!offers_add(&strip(&[name]), ask), "{name}");
     }
+    for name in ["ChartTabs", "Coins", "BtcMini", "ExchangeBooks"] {
+        let ask = || panic!("{name}: an ordinary tab beside it changes nothing");
+        assert!(!offers_add(&strip(&["Report", name]), ask), "{name}");
+    }
     assert!(!offers_add(&strip(&["Orders"]), Vec::new), "nothing to add");
 }
 
@@ -346,6 +382,16 @@ fn a_pick_for_a_closed_strip_goes_to_the_home_strip(cx: &mut TestAppContext) {
 fn a_removed_tab_returns_as_the_same_view(cx: &mut TestAppContext) {
     crate::test_locale::warm();
     let mut stage = Stage::open(cx, &PresetId::builtin("style_moonbot"));
+    let dock = stage.dock.clone();
+    let docked_report = |stage: &mut Stage| {
+        let report = stage.visual.update(|window, cx| {
+            dock.update(cx, |dock, cx| dock.take_panel_by_name("Report", window, cx))
+        });
+        report.expect("docked Report")
+    };
+    let live = docked_report(&mut stage);
+    stage.parked.push(live.clone());
+    stage.add("Report");
     let stale: Rc<dyn PanelView> = Rc::new(stage.visual.update(|_, cx| cx.new(|_| Tab("Report"))));
     stage.parked.push(stale);
 
@@ -362,19 +408,80 @@ fn a_removed_tab_returns_as_the_same_view(cx: &mut TestAppContext) {
     };
     let removed = same_name(&mut stage);
     assert_eq!(removed.len(), 1, "one view per panel");
+    assert!(Rc::ptr_eq(&removed[0], &live), "the newest view stays");
 
     stage.add("Report");
     let names = bottom(&stage.dump()).0;
     assert_eq!(names, ["Orders", "Assets", "CoreStatus", "Log", "Report"]);
     assert!(same_name(&mut stage).is_empty());
-    let docked = stage.dock.clone();
-    let back = stage
+    assert!(Rc::ptr_eq(&docked_report(&mut stage), &live));
+}
+
+/// A preset that hides a panel parks it too. An older view left by a layout reset must give way.
+#[gpui::test]
+fn a_preset_parks_the_newest_view(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    let mut stage = Stage::open(cx, &PresetId::builtin("style_moonbot"));
+    let stale: Rc<dyn PanelView> = Rc::new(stage.visual.update(|_, cx| cx.new(|_| Tab("Report"))));
+    let parked = &mut stage.parked;
+    stage
         .visual
-        .update(|window, cx| {
-            docked.update(cx, |dock, cx| dock.take_panel_by_name("Report", window, cx))
-        })
-        .expect("docked again");
-    assert!(Rc::ptr_eq(&back, &removed[0]));
+        .update(|_, cx| park_panel(parked, stale.clone(), cx));
+    stage.install(&shipped(&PresetId::builtin("scalping")));
+    let parked = &mut stage.parked;
+    let report = stage
+        .visual
+        .update(|_, cx| take_parked_panel(parked, "Report", cx))
+        .expect("parked Report");
+    assert!(!Rc::ptr_eq(&report, &stale));
+}
+
+/// Nobody moved the divider, so the bottom row keeps its height and its share of the window.
+#[gpui::test]
+fn tab_edits_keep_the_height_of_the_bottom_row(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    let mut stage = Stage::open(cx, &PresetId::builtin("style_moonbot"));
+    let (low, tall) = (stage.refit(800.), stage.refit(1200.));
+    assert!(tall > low + 50., "the row follows the window: {low} {tall}");
+    stage.add("News");
+    assert_eq!(stage.refit(1200.), tall, "added tab");
+    stage.remove("Report");
+    assert_eq!(stage.refit(1200.), tall, "removed tab");
+    assert_eq!(stage.refit(800.), low, "still a share of the window");
+}
+
+/// The Shell needs a live session, so pin the handoffs around the tested steps: the saved state of
+/// a removed tab, its return, and the strip's height.
+#[test]
+fn shell_saves_and_restores_a_removed_tab() {
+    let body = |source: &'static str, start: &str| {
+        let (_, tail) = source.split_once(start).expect("method");
+        tail.split_once("\n    }").expect("method end").0
+    };
+    let tabs = include_str!("../tabs.rs");
+    let remove = body(tabs, "fn remove_tab(");
+    for step in [
+        "may_remove_tab(",
+        "park_tab(",
+        "&mut self.preset_hidden",
+        "hidden.insert(",
+        "dock_dirty = true",
+        "tab_removed(",
+    ] {
+        assert!(remove.contains(step), "remove_tab lost {step}");
+    }
+    let drain = body(
+        include_str!("../../workspace/window_sync.rs"),
+        "fn drain_dock_open_requests(",
+    );
+    for step in [
+        "hidden.remove(name)",
+        "take_parked_panel(&mut self.preset_hidden, name",
+        "info.as_ref()",
+        "keep_strip_size(name",
+    ] {
+        assert!(drain.contains(step), "the request drain lost {step}");
+    }
 }
 
 /// Without its last tab the strip and its "+" are gone, and only a full reset brings them back.
@@ -500,26 +607,21 @@ fn plus_is_reachable_at_the_minimum_width_in_every_locale(cx: &mut TestAppContex
             })
         });
         for name in ["Alerts", "News"] {
-            let add = stage.painted(format!("{STRIP}:add-tab")).expect("plus");
-            let tabs = stage.painted(format!("{STRIP}:tabs")).expect("tabs");
-            let chevron = stage
-                .painted(format!("{STRIP}:overflow-host"))
-                .expect("chevron");
+            let add = stage.painted(PLUS).expect("plus");
+            let tabs = stage.painted(TABS).expect("tabs");
+            let chevron = stage.painted(CHEVRON).expect("chevron");
             assert!(tabs.right() <= add.left(), "{at}: {tabs:?} {add:?}");
             assert!(add.right() <= chevron.left(), "{at}: {add:?} {chevron:?}");
             assert!(chevron.right() <= px(stage.extent[0]), "{at}: {chevron:?}");
             assert_eq!(add.size, chevron.size, "{at}: squeezed");
-            for other in ["split:0:split:0", "split:0:split:1", "split:1:split:1"] {
-                let other = format!("tabs-test:center:{other}:add-tab");
-                assert!(stage.painted(other.clone()).is_none(), "{at}: {other}");
+            for other in FOREIGN_PLUS {
+                assert!(stage.painted(other).is_none(), "{at}: {other}");
             }
 
             stage
                 .visual
                 .simulate_click(add.center(), Modifiers::default());
-            let row = stage
-                .painted("tab-menu-add:menu:popup:item:0".into())
-                .expect("menu row");
+            let row = stage.painted(FIRST_ROW).expect("menu row");
             stage
                 .visual
                 .simulate_click(row.center(), Modifiers::default());
@@ -527,10 +629,8 @@ fn plus_is_reachable_at_the_minimum_width_in_every_locale(cx: &mut TestAppContex
             assert_eq!(pick, name, "{at}");
             stage.serve(pick, strip);
             assert_eq!(bottom(&stage.dump()).1, name, "{at}");
-            let menu = stage.painted("tab-menu-add:menu:popup".into());
-            assert!(menu.is_none(), "{at}: the menu must close");
+            assert!(stage.painted(MENU).is_none(), "{at}: the menu must close");
         }
-        let add = stage.painted(format!("{STRIP}:add-tab"));
-        assert!(add.is_none(), "{at}: nothing left to add");
+        assert!(stage.painted(PLUS).is_none(), "{at}: nothing left to add");
     }
 }

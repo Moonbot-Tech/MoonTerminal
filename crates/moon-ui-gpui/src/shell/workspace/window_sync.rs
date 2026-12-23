@@ -163,6 +163,9 @@ impl Shell {
                 window,
                 cx,
             );
+            if request.strip.is_some() {
+                self.keep_strip_size(name, cx);
+            }
         }
     }
 
