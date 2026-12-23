@@ -368,6 +368,13 @@ fn the_strip_never_flexes_when_every_slot_has_a_size(cx: &mut TestAppContext) {
     stage.assert_strip(STRIP, "every slot sized");
     stage.resize([1800., 1300.]);
     stage.assert_strip(STRIP, "taller window");
+
+    // The same split saved on a small screen and first opened in a taller window.
+    let mut opened = Stage::open(cx, &shipped("arbitrage"), [1800., 1300.]);
+    opened.apply(&layout);
+    opened.fit = DockFit::default();
+    opened.refit();
+    opened.assert_strip(STRIP, "restart in a taller window");
 }
 
 /// A height beyond the divider floor is a choice and outlives every automatic path.

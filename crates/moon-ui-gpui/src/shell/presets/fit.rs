@@ -453,9 +453,13 @@ impl DockFit {
     fn settle_strips(&self, items: &[Live], sizes: &mut [Option<f32>], available: f32) {
         let is_strip = |item: &Live| matches!(item, Live::Panel { name } if panel_meta::strip_height(name).is_some());
         let leads = items.first().is_some_and(is_strip);
-        // With every basis set MoonUI flexes the first slot, so the strip is painted at what
-        // its neighbours leave, not at its own basis.
-        if leads && sizes.iter().all(Option::is_some) {
+        // Dragging the divider over a lone chart sizes the chart, and MoonUI then paints the
+        // strip at what is left. A fit always frees the chart again, so only a dock fitted
+        // before can hold such a drag. A saved layout keeps the strip's own basis.
+        let dragged = items
+            .first()
+            .is_some_and(|item| self.fractions.contains_key(&(false, slot_names(item))));
+        if leads && dragged && sizes.iter().all(Option::is_some) {
             let rest = sizes[1..].iter().flatten().sum::<f32>();
             sizes[0] = Some((available - rest).max(MIN_SLOT_PX));
         }
