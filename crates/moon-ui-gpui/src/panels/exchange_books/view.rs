@@ -64,6 +64,10 @@ pub(super) const COLUMN_W: f32 = 132.0;
 const PICKER_MIN_W: f32 = 56.0;
 pub(super) const HEADER_H: f32 = 36.0;
 const HEADER_PAD: f32 = 8.0;
+const EYE: f32 = 12.0;
+const EYE_GAP: f32 = 4.0;
+/// The least room for a venue name, with its insets, beside the eye and a warning.
+const NAME_MIN_W: f32 = 48.0;
 pub(super) const ROW_H: f32 = 17.0;
 const ROW_PAD: f32 = 6.0;
 const VALUE_STEP: f32 = -3.0;
@@ -209,7 +213,7 @@ fn price_on_hover(line: Div, grid: Grid, ticks: i64, core: CoreId) -> AnyElement
 /// feedback prevents adjacent order targets from moving when a result replaces the label.
 fn column_width(column: &BookColumn, size: Option<f64>, cx: &App) -> f32 {
     let standard = design::ui_value(cx, COLUMN_W);
-    if column.selected.size_usdt == size {
+    if !column.own_size(size) {
         return standard;
     }
     let suffix = format!("· {}", order_size(column.selected.size_usdt));
@@ -251,7 +255,7 @@ fn core_line(
         None
     } else if warning {
         Some(t!("exchange_books.offline").to_string())
-    } else if selected.size_usdt != size {
+    } else if column.own_size(size) {
         Some(format!("· {}", order_size(selected.size_usdt)))
     } else {
         None
@@ -344,6 +348,24 @@ fn core_line(
         })
 }
 
+/// The eye explains why this column has no order cursor. Its tooltip replaces the header's own,
+/// while the wheel still scrolls the strip.
+fn view_only_mark(core: CoreId, cx: &App) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("books-view-only-{core}")))
+        .debug_selector(|| format!("books-view-only-{core}"))
+        .block_mouse_except_scroll()
+        .flex_none()
+        .pr(design::ui_px(cx, HEADER_PAD))
+        .tooltip(text_tooltip(t!("exchange_books.view_only").to_string()))
+        .child(
+            MoonIcon::empty()
+                .path("icons/eye.svg")
+                .text_color(rgb(MoonPalette::active(cx).text_muted))
+                .size(design::ui_px(cx, EYE)),
+        )
+}
+
 /// Full identity and units stay accessible even when a long title is ellipsized.
 fn book_header(
     column: &BookColumn,
@@ -357,7 +379,7 @@ fn book_header(
     let name = flatten_lines(&selected.name);
     let caption = caption::venue_label(&column.venue, &market_kind);
     let mut tip = format!("{caption} · {name}");
-    if selected.size_usdt != size {
+    if column.own_size(size) {
         tip.push_str(&format!(" · {}", order_size(selected.size_usdt)));
     }
     if column.feedback == Feedback::NotPlaced {
@@ -368,14 +390,53 @@ fn book_header(
         tip.push('\n');
         tip.push_str(&t!("exchange_books.volumes"));
     }
-    // Give the connection indicator its own slot when line two belongs to a result or picker.
+    // Without a stated width the shrinking row would measure the name down to its ellipsis.
+    let name_w = design::ui_text_width_zoomed(cx, &caption, design::BODY_TEXT - 2.0, 600.0, false)
+        .ceil()
+        + design::ui_value(cx, HEADER_PAD + EYE_GAP);
     let mut heading = title(caption, cx).debug_selector(|| format!("books-title-{core}"));
-    if column.offline()
+    // Give the connection indicator its own slot when line two belongs to a result or picker.
+    let offline = column.offline()
         && !column.rows.is_empty()
-        && (column.feedback != Feedback::Idle || column.cores.len() > 1)
-    {
-        heading = h_flex().w_full().flex_none().child(heading.flex_1()).child(
+        && (column.feedback != Feedback::Idle || column.cores.len() > 1);
+    if column.view_only() {
+        // The name yields only what the eye and the warning need.
+        heading = h_flex()
+            .w_full()
+            .flex_none()
+            .child(
+                heading
+                    .w(px(name_w))
+                    .flex_initial()
+                    .pr(design::ui_px(cx, EYE_GAP)),
+            )
+            .child(view_only_mark(core, cx));
+    } else if offline {
+        heading = h_flex().w_full().flex_none().child(heading.flex_1());
+    }
+    // A viewed book has no order to warn about, so there the venue name outranks the word. The
+    // book stays dimmed and the tooltip still names the reason.
+    let warning = t!("exchange_books.offline").to_string();
+    let warned = offline
+        && (!column.view_only() || {
+            let word = design::ui_text_width_zoomed(
+                cx,
+                &warning,
+                design::BODY_TEXT + DETAIL_STEP,
+                400.0,
+                false,
+            );
+            width - 1.0 - word.ceil() - design::ui_value(cx, EYE + 2.0 * HEADER_PAD)
+                >= name_w.min(design::ui_value(cx, NAME_MIN_W))
+        });
+    if offline && !warned {
+        tip.push('\n');
+        tip.push_str(&warning);
+    }
+    if warned {
+        heading = heading.child(
             div()
+                .ml_auto()
                 .debug_selector(|| format!("books-offline-{core}"))
                 .pr(design::ui_px(cx, HEADER_PAD))
                 .flex_none()
@@ -383,7 +444,7 @@ fn book_header(
                 .line_height(design::ui_px(cx, 13.0))
                 .text_size(design::t_body_step_px(cx, DETAIL_STEP))
                 .text_color(rgb(design::danger_color(MoonPalette::active(cx))))
-                .child(t!("exchange_books.offline").to_string()),
+                .child(warning),
         );
     }
     header(cx)

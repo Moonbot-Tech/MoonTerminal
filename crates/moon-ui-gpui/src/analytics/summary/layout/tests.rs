@@ -1461,21 +1461,107 @@ fn profit_legend_folds_long_names_below_the_plot(cx: &mut gpui::TestAppContext) 
             );
             let mut folded = 0.0f64;
             let mut folded_n = 0;
-            for ix in 0..5 {
+            // The highest earners among the folded cores lend their colours, three at most.
+            for ix in (0..5).rev() {
                 if visual
                     .debug_bounds(leak(format!("sum-chart-core-{ix}")))
                     .is_some()
                 {
                     continue;
                 }
-                let dot = bounds(visual, &format!("sum-chart-others-dot-{ix}"), at);
-                assert!(inside(dot, others), "{at}");
+                if folded_n < 3 {
+                    let dot = bounds(visual, &format!("sum-chart-others-dot-{ix}"), at);
+                    assert!(inside(dot, others), "{at}");
+                } else {
+                    assert!(
+                        visual
+                            .debug_bounds(leak(format!("sum-chart-others-dot-{ix}")))
+                            .is_none(),
+                        "more than three folded dots ({at})"
+                    );
+                }
                 folded += data.core_days[ix].total;
                 folded_n += 1;
             }
             assert!(folded_n >= 1, "folded lines have no dots ({at})");
             let value = bounds(visual, "sum-chart-others-value", at);
             let text = super::super::fmt_signed(folded);
+            let need = visual.update(|_, cx| design::mono_caption_text_width(cx, &text, 400.0));
+            assert!(inside(value, others) && fits(value, need), "{at}");
+        },
+    );
+}
+
+/// A dot for every folded core once made the entry wider than the card on a large fleet, so
+/// the sum of the unnamed cores was never seen.
+#[gpui::test]
+fn profit_legend_keeps_the_folded_sum_of_a_large_fleet(cx: &mut gpui::TestAppContext) {
+    use super::super::profit_chart::{ChartActs, ProfitChartModel, profit_chart_el};
+    use super::super::state::{CoreLines, SummaryUi};
+    let mut d = (*chart_summary()).clone();
+    let sample = d.core_days[0].clone();
+    d.core_days = (0..57u64)
+        .map(|i| {
+            let mut core = sample.clone();
+            core.uid = 500 + i;
+            core.name = format!("CORE_{i:02}");
+            core.total = i as f64 * 100.0;
+            core
+        })
+        .collect();
+    let data = std::sync::Arc::new(d);
+    let picked: BTreeSet<u64> = data.core_days.iter().map(|c| c.uid).collect();
+    probe(
+        cx,
+        |width| {
+            let (data, picked) = (data.clone(), picked.clone());
+            Rc::new(move |p, cx| {
+                let derived = super::super::derived::derive_for_test(data.clone(), p);
+                let ui = SummaryUi {
+                    lines: CoreLines::Selected,
+                    picked: picked.clone(),
+                    ..Default::default()
+                };
+                let m = ProfitChartModel::new(&derived, &ui, &jiff::tz::TimeZone::UTC, None, p);
+                let acts = ChartActs {
+                    on_lines: Rc::new(|_, _, _| {}),
+                    on_area: Rc::new(|_, _, _| {}),
+                    on_bucket: Rc::new(|_, _, _| {}),
+                    on_popup: Rc::new(|_, _, _, _| {}),
+                };
+                profit_chart_el(&m, width, None, &acts, p, cx)
+            })
+        },
+        |visual, at, _| {
+            let card = bounds(visual, "sum-chart-card", at);
+            let total = bounds(visual, "sum-chart-legend-0", at);
+            let others = bounds(visual, "sum-chart-others", at);
+            let drawdown = bounds(visual, "sum-chart-drawdown", at);
+            assert!(
+                inside(others, card) && others.origin.y == total.origin.y,
+                "{at}"
+            );
+            assert!(others.right() <= drawdown.origin.x, "{at}");
+            assert!(inside(drawdown, card), "{at}");
+            let named = (1..=3)
+                .filter(|i| {
+                    visual
+                        .debug_bounds(leak(format!("sum-chart-legend-{i}")))
+                        .is_some()
+                })
+                .count();
+            let dots = (0..57)
+                .filter(|ix| {
+                    visual
+                        .debug_bounds(leak(format!("sum-chart-others-dot-{ix}")))
+                        .is_some()
+                })
+                .count();
+            assert_eq!(dots, 3, "{at}");
+            // The unnamed cores are the lowest totals, and the sum still covers all of them.
+            let sum = (0..57 - named).map(|i| i as f64 * 100.0).sum();
+            let text = super::super::fmt_signed(sum);
+            let value = bounds(visual, "sum-chart-others-value", at);
             let need = visual.update(|_, cx| design::mono_caption_text_width(cx, &text, 400.0));
             assert!(inside(value, others) && fits(value, need), "{at}");
         },

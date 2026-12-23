@@ -155,9 +155,10 @@ Import and Export carry one in a file. Presets are also how three small panels g
 per exchange and market type (spot, futures) other than the chart's own, where a core shown in this
 window trades that coin in the same quote currency; docked beside the chart, the rows line up with its
 prices; as a ladder or as depth; the gear picks the exchanges and their
-order. A click places an order on that exchange's core with the gestures of the chart's own book. It
-comes with the Arbitrage and Scalping presets, or from Settings → Theme and colors → Open "Exchange
-books".
+order. A click places an order on that exchange's core with the gestures of the chart's own book. A
+market that only this group's AUTO cores trade gets a column too, marked with an eye: it is for
+viewing and takes no orders. The panel comes with the Arbitrage and Scalping presets, or from
+Settings → Theme and colors → Open "Exchange books".
 
 **Header**: MANUAL/AUTO mode, the active core, the Real/Emulator badge, balance,
 the manual strategy (the MS toggle, its picker and quick buttons, its Buy/Sell percentages and SL/TS,

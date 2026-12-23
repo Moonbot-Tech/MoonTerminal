@@ -2,6 +2,7 @@
 
 use moon_core::session::CoreId;
 
+use super::access::CoreAccess;
 pub(crate) use moon_core::config::layout::VenueKey;
 
 /// The chart supplies the reference instrument and already shows its own venue.
@@ -33,7 +34,7 @@ pub(crate) struct CoreFacts {
     pub(crate) order: usize,
     pub(crate) venue: VenueKey,
     pub(crate) connected: bool,
-    pub(crate) workspace_allowed: bool,
+    pub(crate) access: CoreAccess,
     pub(crate) listing: Listing,
     pub(crate) size_usdt: Option<f64>,
 }
@@ -55,6 +56,13 @@ pub(crate) struct ColumnSpec {
     pub(crate) market: Option<String>,
     /// No listing is known and at least one eligible catalog is still arriving.
     pub(crate) loading: bool,
+}
+
+impl ColumnSpec {
+    /// A venue whose complete catalogs all lack the coin has no column to show.
+    fn live(&self) -> bool {
+        self.loading || self.market.is_some()
+    }
 }
 
 /// The single-core prompt depends on configuration, so outages do not hide existing columns.
@@ -98,7 +106,7 @@ pub(super) fn eligible_market<'a>(
     chart: &ChartMarket,
     facts: &'a CoreFacts,
 ) -> Result<Option<&'a str>, Exclusion> {
-    if !facts.workspace_allowed {
+    if facts.access == CoreAccess::None {
         return Err(Exclusion::Workspace);
     }
     match &facts.listing {
@@ -111,7 +119,8 @@ pub(super) fn eligible_market<'a>(
     }
 }
 
-/// Group by first eligible rank, keeping disconnected cores in their original picker slots.
+/// Tradable cores own their venues. View-only cores fill just the venues left without a column,
+/// so the two kinds never share a picker.
 pub(crate) fn build_columns(
     chart: &ChartMarket,
     cores: &[CoreFacts],
@@ -123,9 +132,42 @@ pub(crate) fn build_columns(
         .collect();
     others.sort_by_key(|c| c.order);
 
+    let (viewed, own): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|c| c.access == CoreAccess::View);
+    let (mut columns, mut excluded) = group_venues(chart, own);
+    let (viewed, unfit) = group_venues(chart, viewed);
+    excluded.extend(unfit);
+    for view in viewed {
+        match columns.iter_mut().find(|c| c.venue == view.venue) {
+            None => columns.push(view),
+            Some(blank) if !blank.live() && view.live() => *blank = view,
+            Some(_) => {}
+        }
+    }
+
+    let state = if chart_only {
+        PanelState::OneCore
+    } else if columns.iter().any(ColumnSpec::live) {
+        PanelState::Columns
+    } else if !excluded.is_empty() {
+        PanelState::NoneFit { excluded }
+    } else if !columns.is_empty() {
+        PanelState::Nowhere
+    } else {
+        PanelState::AllOnChartMarket
+    };
+    (columns, state)
+}
+
+/// Group by first eligible rank, keeping disconnected cores in their original picker slots.
+fn group_venues(
+    chart: &ChartMarket,
+    cores: Vec<&CoreFacts>,
+) -> (Vec<ColumnSpec>, Vec<(String, Exclusion)>) {
     let mut columns: Vec<ColumnSpec> = Vec::new();
     let mut excluded = Vec::new();
-    for facts in others {
+    for facts in cores {
         let market = match eligible_market(chart, facts) {
             Ok(market) => market,
             Err(reason) => {
@@ -149,19 +191,7 @@ pub(crate) fn build_columns(
             });
         }
     }
-
-    let state = if chart_only {
-        PanelState::OneCore
-    } else if columns.iter().any(|c| c.loading || c.market.is_some()) {
-        PanelState::Columns
-    } else if !excluded.is_empty() {
-        PanelState::NoneFit { excluded }
-    } else if !columns.is_empty() {
-        PanelState::Nowhere
-    } else {
-        PanelState::AllOnChartMarket
-    };
-    (columns, state)
+    (columns, excluded)
 }
 
 #[cfg(test)]

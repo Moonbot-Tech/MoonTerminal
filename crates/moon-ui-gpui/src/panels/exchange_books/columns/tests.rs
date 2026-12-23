@@ -28,7 +28,7 @@ fn core(id: CoreId, exchange: &str, coin: &str, quote: &str) -> CoreFacts {
         order: id as usize,
         venue: venue(exchange, false),
         connected: true,
-        workspace_allowed: true,
+        access: CoreAccess::Trade,
         listing: Listing::Listed {
             market: format!("@{id}"),
             coin: coin.into(),
@@ -50,7 +50,9 @@ fn an_unlisted_venue_does_not_hide_other_quotes_or_workspace_exclusions() {
     );
     let mut other = core(3, "C", "XALPHA", "USDC");
     for reason in [Exclusion::Quote, Exclusion::Workspace] {
-        other.workspace_allowed = reason != Exclusion::Workspace;
+        if reason == Exclusion::Workspace {
+            other.access = CoreAccess::None;
+        }
         let (_, state) = build_columns(&chart, &[missing.clone(), other.clone()]);
         assert_eq!(
             state,
@@ -70,7 +72,7 @@ fn rejects_scaled_coins_other_quotes_and_forbidden_cores() {
         core(3, "B", "PEPE", "USDC"),
         core(4, "B", "PEPE", "USDT"),
     ];
-    cores[3].workspace_allowed = false;
+    cores[3].access = CoreAccess::None;
     assert_eq!(
         build_columns(&chart("PEPE"), &cores),
         (

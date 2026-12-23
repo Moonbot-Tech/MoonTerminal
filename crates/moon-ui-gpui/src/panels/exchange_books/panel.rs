@@ -6,6 +6,7 @@ use moon_core::session::CoreId;
 use moon_ui::{DockArea, DockEvent, Panel, PanelEvent, PanelState};
 
 use super::ExchangeBooksPanel;
+use super::access::CoreAccess;
 use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
 use super::lifecycle::{OrderStatus, SentOrder};
 use super::{
@@ -239,7 +240,7 @@ impl ExchangeBooksPanel {
             .iter()
             .filter_map(|&core| {
                 let server = b.config.servers.iter().find(|server| server.id == core)?;
-                if !b.workspace_action_allows_core(Some(&self.group), core) {
+                if CoreAccess::of(b, &self.group, core) != column.selected.access {
                     return None;
                 }
                 Some((core, flatten_lines(&server.name)))
