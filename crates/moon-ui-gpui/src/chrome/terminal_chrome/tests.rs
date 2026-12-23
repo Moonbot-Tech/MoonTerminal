@@ -438,3 +438,32 @@ fn mode_names_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
         }
     }
 }
+
+/// The open list follows a language change without being reopened.
+#[gpui::test]
+fn open_mode_list_follows_the_language(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    let (_, mut visual) = open_mode_picker(cx, 1280., 1.);
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        visual.update(|window, _| window.refresh());
+        visual.simulate_frame();
+        check_mode_layout(&mut visual, 1280., WorkspaceMode::Classic);
+        let size = expected_mode_size(&mut visual);
+        let longest = [
+            "workspace.mode.auto_description",
+            "workspace.mode.classic_description",
+        ]
+        .map(|key| mode_text_width(&mut visual, key, gpui::FontWeight::NORMAL, size))
+        .into_iter()
+        .fold(gpui::px(0.), gpui::Pixels::max);
+        let drawn = visual
+            .debug_bounds("preset-description-1")
+            .expect("description");
+        assert!(
+            drawn.size.width < longest + gpui::px(24.),
+            "{language:?}: the list kept the width of the previous language"
+        );
+    }
+}

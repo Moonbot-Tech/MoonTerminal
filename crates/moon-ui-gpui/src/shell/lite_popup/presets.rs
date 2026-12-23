@@ -13,7 +13,7 @@ use crate::{
 };
 use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::{
-    paths,
+    Language, paths,
     presets::{
         MINE_AUTO, MINE_MANUAL, Preset, PresetError, PresetId, PresetMode, PresetName, PresetState,
         PresetTopology, mode_default, user,
@@ -82,9 +82,21 @@ struct RowKey {
     revision: u64,
     mode: PresetMode,
     blocked: bool,
+    /// The rows hold translated names and descriptions.
+    language: Language,
 }
 
 impl RowKey {
+    /// Rows drawn now, in the language that is current now.
+    fn new(revision: u64, mode: PresetMode, blocked: bool) -> Self {
+        Self {
+            revision,
+            mode,
+            blocked,
+            language: Language::from_code(&rust_i18n::locale()).unwrap_or(Language::En),
+        }
+    }
+
     /// Only selections rely on a catalogue entry. Editor actions survive a sibling's changes.
     fn accepts(self, action: &Action, mode: PresetMode, revision: u64) -> bool {
         self.mode == mode && (!matches!(action, Action::Select(_)) || self.revision == revision)
@@ -308,11 +320,7 @@ impl Shell {
         let mode = self.applied_workspace_mode.into();
         let revision = self.backend.read(cx).presets.revision;
         let blocked = self.preset_blocked(mode, cx);
-        let key = RowKey {
-            revision,
-            mode,
-            blocked,
-        };
+        let key = RowKey::new(revision, mode, blocked);
         if self.picker.rows_for(key).is_none() {
             // The first measured snapshot also finalizes the personal dock's coordinates.
             let snapshot = self.preset_snapshot(window, cx);
