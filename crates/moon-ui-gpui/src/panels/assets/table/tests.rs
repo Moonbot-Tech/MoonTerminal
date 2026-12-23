@@ -43,6 +43,54 @@ fn wallet_core_falls_back_when_the_remembered_core_is_gone() {
     assert_eq!(resolve_bottom_wallet_core(Some(1), &[], &[]), None);
 }
 
+/// A fixed name beside the idle mark used to cut the last digits off the amount.
+#[gpui::test]
+fn roster_keeps_wallet_amount_whole(cx: &mut gpui::TestAppContext) {
+    use super::AssetsView;
+    use crate::design;
+    use gpui::{IntoElement, Styled, px};
+    use moon_ui::MoonPalette;
+    for (width, length, suffix) in [(240.0, 25, "12"), (240.0, 36, "32"), (420.0, 36, "12")] {
+        crate::controls::trigger_fit::probe::at_width(
+            cx,
+            width,
+            move |_, app| {
+                let mut agg = core_agg(1);
+                agg.name = format!("CORE_{}{suffix}", "X".repeat(length - 7));
+                agg.state = BalanceState::Live;
+                agg.free = 1234.56;
+                agg.total = 7890.12;
+                let p = MoonPalette::active(app);
+                let sizes = AssetsView::roster_widths_for(
+                    std::iter::once((&agg, Some("XALPHA 275.81".into()))),
+                    app,
+                );
+                let marker =
+                    AssetsView::idle_label(1, "XALPHA 275.81".into(), "tip".into(), p, app);
+                AssetsView::roster_line(&agg, Some(marker), p, app)
+                    .min_w(sizes.minimum)
+                    .font_family(design::mono())
+                    .text_size(design::t_body(app))
+                    .into_any_element()
+            },
+            |frame| {
+                let name = frame.bounds("asset-roster-name");
+                let mark = frame.bounds("asset-roster-idle");
+                let tail = frame.measure(|app| design::mono_body_text_width(app, "0000…00", 400.0));
+                assert!(name.size.width + px(0.5) >= px(tail), "{}", frame.at);
+                let needed = frame
+                    .measure(|app| design::mono_caption_text_width(app, "XALPHA 275.81", 400.0));
+                assert!(mark.size.width + px(0.5) >= px(needed), "{}", frame.at);
+                assert!(name.right() <= mark.origin.x);
+                let figure = frame.bounds("asset-roster-figure");
+                assert!(mark.right() <= figure.origin.x);
+                frame.assert_inside("asset-roster-figure", "asset-roster-line");
+                frame.assert_inside("asset-roster-idle", "asset-roster-line");
+            },
+        );
+    }
+}
+
 /// Build the minimal aggregate needed to exercise wallet-core resolution.
 fn core_agg(id: CoreId) -> CoreAgg {
     CoreAgg {

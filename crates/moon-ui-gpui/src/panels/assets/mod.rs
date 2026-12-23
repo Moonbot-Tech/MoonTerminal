@@ -143,7 +143,7 @@ pub struct AssetsView {
     order_marks: Rc<collect::OrderMarks>,
     /// Per-core balance figures and their trust classifications for the current scope.
     cached_aggs: Rc<Vec<CoreAgg>>,
-    /// Content-measured BASE width of the wallets roster column ([`roster_width::auto_base`]),
+    /// Content-measured preferred and minimum widths of the wallets roster,
     /// paired with the presentation it was measured under, or `None` while it needs re-measuring.
     ///
     /// Retained rather than measured per frame: the widest row is found by measuring every core
@@ -155,7 +155,7 @@ pub struct AssetsView {
     /// [`table::RosterWidthEnv`] covers the other half — a live language or scale change moves
     /// the correct width while touching no data revision at all, and on a quiet account the next
     /// data change may never come.
-    cached_roster_auto_w: Option<(f32, table::RosterWidthEnv)>,
+    cached_roster_auto_w: Option<(table::RosterWidths, table::RosterWidthEnv)>,
     /// Every in-scope core (after the filter) is a futures core. An empty table then means "no
     /// open positions" rather than "no assets": futures balances are quote-denominated and never
     /// reach the table. Computed in `rebuild_cache` to keep the store out of `render`.
