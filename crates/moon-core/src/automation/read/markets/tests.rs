@@ -95,3 +95,22 @@ fn agent_market_catalogue_ascending_sign_and_changed_rank_value_restart() {
     }
     assert_ne!(first["page_revision"], also_ordered["page_revision"]);
 }
+
+/// The answer promises a fraction and a UTC stamp, and the wire carries neither.
+///
+/// The figures are the reference terminal's own reading of one market (BICO on OKX Futures,
+/// 2026-08-24, a machine at UTC+2): the wire's `-0.2313` was shown as -0.23 %, a fraction of
+/// -0.002313, and the charge was due two hours before its client-local stamp read as UTC.
+///
+/// Regression target: passing the wire pair through states a -23.13 % funding under the answer's
+/// `0.0001 = 0.01%` unit, and a next charge one time zone late.
+#[test]
+fn agent_market_funding_is_a_fraction_and_a_utc_time() {
+    let offset_ms = 2 * 3_600_000;
+    let due_utc_ms = 1_756_000_000_000;
+    let (rate, next) = funding_answer(-0.2313, due_utc_ms + offset_ms, offset_ms);
+    assert!((rate - -0.002313).abs() < 1e-12, "fraction, got {rate}");
+    assert_eq!(next, Some(due_utc_ms));
+    // A market that charges no funding has no next charge, whatever the machine's zone.
+    assert_eq!(funding_answer(0.0, 0, offset_ms), (0.0, None));
+}

@@ -14,6 +14,7 @@ use moonproto::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::market::funding_from_wire;
 use crate::session::SessionManager;
 
 mod book;
@@ -538,11 +539,33 @@ fn margin_type(value: PositionType) -> Option<&'static str> {
     }
 }
 
+/// The funding pair as the answer states it: the rate as a fraction and the next charge in UTC.
+///
+/// The retained price row carries neither in that form: its rate is already a percentage and its time
+/// is on this machine's clock ([`funding_from_wire`], which the chart reads the same pair through).
+///
+/// Args:
+///     rate: `funding_rate` as the price row carries it.
+///     client_local_ms: The row's `funding_time` in milliseconds.
+///     local_offset_ms: This machine's offset from UTC, from `util::time::local_utc_offset_ms`.
+///
+/// Returns:
+///     `(fraction, next charge)`; no next charge where the venue charges no funding.
+fn funding_answer(rate: f64, client_local_ms: i64, local_offset_ms: i64) -> (f64, Option<i64>) {
+    let (_, next_ms) = funding_from_wire(rate, client_local_ms, local_offset_ms);
+    (rate / 100.0, next_ms)
+}
+
 /// Project quote and market metadata from the same retained market guard.
 pub(super) fn market_snapshot(market: &MarketHandle, exchange: Option<&str>) -> Value {
+    // Read before the guard: once a minute this looks the machine's zone up.
+    let local_offset_ms = crate::util::time::local_utc_offset_ms();
     market.with(|m| {
-        let funding_time = m.price.funding_time().unix_millis();
-        let funding = (funding_time > 0).then_some(funding_time);
+        let (funding_rate, funding) = funding_answer(
+            m.price.funding_rate,
+            m.price.funding_time().unix_millis(),
+            local_offset_ms,
+        );
         let delta = m.delta_state;
         let tail = m.trade_tail;
         let retained = json!({
@@ -590,7 +613,7 @@ pub(super) fn market_snapshot(market: &MarketHandle, exchange: Option<&str>) -> 
             "quote_time_basis":"The retained MoonProto price row supplies no bid/ask source timestamp. read_at_ms is Station response time.",
             "units":{"funding_rate":"fraction (0.0001 = 0.01%); zero can also mean the update omitted funding","funding_period_hours":Value::Null,
                 "max_notional":"quote currency; zero means no positive stated cap in this field. Other limits may still apply."},
-            "contract_size":m.contract_size(),"funding_rate":m.price.funding_rate,"retained":retained,"read_at_ms":crate::util::now_unix_ms_i64()})
+            "contract_size":m.contract_size(),"funding_rate":funding_rate,"retained":retained,"read_at_ms":crate::util::now_unix_ms_i64()})
     })
 }
 

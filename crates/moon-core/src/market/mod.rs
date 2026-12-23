@@ -48,7 +48,7 @@ pub use source::{
     overlay_stored_price_lines, pick_market_for_coin, pick_market_for_identity,
     side_slots_of_ticks,
 };
-pub(crate) use source::{listed_names, market_quantity_unit, min_order_floor};
+pub(crate) use source::{funding_from_wire, listed_names, market_quantity_unit, min_order_floor};
 
 /// Shared market buffer owned by moon-core, not by a GPUI entity. Live feeds only wake
 /// consumers; retained chart history is read directly through `ChartHistoryCursor`, while
