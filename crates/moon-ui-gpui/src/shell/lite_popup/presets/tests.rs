@@ -951,11 +951,7 @@ fn arbitrage_save_as_keeps_panel_options(cx: &mut gpui::TestAppContext) {
 /// Layout invalidation must repaint once without swallowing a click on the visible row.
 #[test]
 fn picker_regression_click_survives_eviction_but_not_catalogue_changes() {
-    let key = RowKey {
-        revision: 7,
-        mode: PresetMode::Manual,
-        blocked: false,
-    };
+    let key = RowKey::new(7, PresetMode::Manual, false);
     let mut picker = Picker {
         cached: Some((key, Vec::new())),
         ..Default::default()
@@ -976,11 +972,7 @@ fn picker_regression_live_edits_replace_cached_rows() {
     let id = PresetId::builtin("scalping");
     let mut state = PresetState::default();
     state.group_mut(group).active_manual = id.clone();
-    let key = RowKey {
-        revision: state.revision,
-        mode: PresetMode::Manual,
-        blocked: false,
-    };
+    let key = RowKey::new(state.revision, PresetMode::Manual, false);
     let initial: LiteSectionPayload =
         serde_json::from_value(super::factory(key.mode, &id)["lite"].clone()).expect("lite");
     let mut toggle = initial.clone();
@@ -1039,5 +1031,41 @@ fn picker_regression_notices_use_actual_outcomes() {
             "{title}: {details}"
         );
         assert!(!details.contains('\n'));
+    }
+}
+
+/// Cached rows hold translated text, so a new language replaces them on the next render. A press
+/// on a row drawn just before the switch still selects it.
+#[test]
+fn cached_rows_follow_the_language() {
+    let mut picker = Picker::default();
+    let mut previous: Option<RowKey> = None;
+    for code in ["en", "ru", "zh"] {
+        let _locale = crate::test_locale::force(code);
+        let key = RowKey::new(7, PresetMode::Manual, false);
+        assert!(
+            picker.rows_for(key).is_none(),
+            "{code}: rows of the previous language"
+        );
+        if let Some(old) = previous {
+            let click = Action::Select(PresetId::builtin("scalping"));
+            assert!(old.accepts(&click, PresetMode::Manual, 7));
+        }
+        let list = rows(
+            PresetState::default(),
+            "GROUP_A",
+            key.mode,
+            [800., 600.],
+            &[],
+        );
+        picker.cached = Some((key, list));
+        let shown = picker.rows_for(key).expect("same language");
+        for row in shown.iter().filter(|row| row.id.0.starts_with("builtin.")) {
+            let name = row.id.0.trim_start_matches("builtin.");
+            let text = |part: &str| rust_i18n::t!(format!("presets.{part}.{name}")).to_string();
+            assert_eq!(row.name, text("name"));
+            assert_eq!(row.description, text("description"));
+        }
+        previous = Some(key);
     }
 }

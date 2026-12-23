@@ -19,7 +19,7 @@ use moon_core::session::BalanceState;
 use moon_core::util::fmt;
 
 use crate::chrome::lite::{LiteControl, LiteView};
-use crate::shell::Shell;
+use crate::shell::{Shell, lite_popup::picker::Room};
 use crate::{Backend, design};
 
 mod fit;
@@ -179,7 +179,7 @@ pub fn header(
                 group,
                 &backend,
                 shell.clone(),
-                workspace_mode_open.then_some(chrome_width),
+                workspace_mode_open.then(|| Room::new(chrome_width, window)),
                 cx,
             ),
             cx,
@@ -670,7 +670,7 @@ fn workspace_mode_selector(
     group: &str,
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
-    open_viewport: Option<f32>,
+    open_room: Option<Room>,
     cx: &App,
 ) -> AnyElement {
     let mode = backend.read(cx).workspace_mode(group);
@@ -678,7 +678,7 @@ fn workspace_mode_selector(
     let group = group.to_owned();
     workspace_mode_picker(
         mode,
-        open_viewport,
+        open_room,
         move |open, cx| {
             shell.update(cx, |shell, cx| {
                 shell.set_header_workspace_mode_open(open, cx)
@@ -699,15 +699,13 @@ fn mode_columns(rows: [(&str, &str); 2], cx: &App) -> (f32, f32, Pixels) {
     use crate::shell::lite_popup::picker;
     let limit = picker::content_limit(f32::INFINITY, cx);
     let measure = |step: f32| {
-        let width = |text, weight: FontWeight| {
-            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT + step, weight.0, false).ceil()
-        };
-        let mut names = 0_f32;
-        let mut descriptions = 0_f32;
-        for (name, description) in rows {
-            names = names.max(width(name, FontWeight::SEMIBOLD));
-            descriptions = descriptions.max(width(description, FontWeight::NORMAL));
-        }
+        let names = picker::names_width(rows.map(|(name, _)| name), step, cx).ceil();
+        let descriptions = rows.into_iter().fold(0_f32, |widest, (_, text)| {
+            let size = design::BODY_TEXT + step;
+            widest.max(
+                design::ui_text_width_zoomed(cx, text, size, FontWeight::NORMAL.0, false).ceil(),
+            )
+        });
         (
             names,
             picker::measured_width(names, descriptions, cx),
@@ -727,7 +725,7 @@ fn mode_columns(rows: [(&str, &str); 2], cx: &App) -> (f32, f32, Pixels) {
 /// Only the open picker needs to translate and lay out its descriptions.
 fn workspace_mode_picker(
     mode: WorkspaceMode,
-    open_viewport: Option<f32>,
+    open_room: Option<Room>,
     set_open: impl Fn(bool, &mut App) + Clone + 'static,
     select: impl Fn(WorkspaceMode, &mut App) + Clone + 'static,
     cx: &App,
@@ -755,10 +753,10 @@ fn workspace_mode_picker(
         .placement(MoonPopoverPlacement::BottomStart)
         .chrome(moon_ui::MoonPopoverChrome::Picker)
         .fit_content()
-        .open(open_viewport.is_some())
+        .open(open_room.is_some())
         .on_open_change(move |open, _, cx| toggle(open, cx))
         .trigger(pill);
-    if let Some(viewport) = open_viewport {
+    if let Some(room) = open_room {
         let rows = [
             (
                 WorkspaceMode::AutoTrading,
@@ -778,7 +776,11 @@ fn workspace_mode_picker(
                 .map(|(_, _, name, description)| (name.as_str(), description.as_str())),
             cx,
         );
-        let available = picker::content_limit(viewport, cx);
+        let available = picker::content_limit(room.width, cx);
+        let columns = Room {
+            width: available,
+            ..room
+        };
         let width = natural.min(available);
         let mut group = picker::group(p, cx);
         for (index, (choice, id, name, description)) in rows.into_iter().enumerate() {
@@ -794,7 +796,7 @@ fn workspace_mode_picker(
                     blocked: false,
                     first: index == 0,
                     text_size,
-                    name_width: picker::name_column(available, px(name_width), cx),
+                    name_width: picker::name_column(columns, name_width, cx),
                     actions_below: false,
                 },
                 move |_, cx| {

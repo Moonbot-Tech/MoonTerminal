@@ -95,6 +95,7 @@ fn header_callbacks_cannot_bypass_auto_rail_authority() {
 struct ModeProbe {
     mode: WorkspaceMode,
     open: bool,
+    picks: usize,
     root: gpui::FocusHandle,
 }
 
@@ -114,7 +115,12 @@ impl gpui::Render for ModeProbe {
             .h(crate::design::header_height_px(cx))
             .child(super::workspace_mode_picker(
                 self.mode,
-                self.open.then_some(window.viewport_size().width.into()),
+                self.open.then(|| {
+                    crate::shell::lite_popup::picker::Room::new(
+                        window.viewport_size().width.into(),
+                        window,
+                    )
+                }),
                 move |open, app| {
                     host.update(app, |probe, cx| {
                         probe.open = open;
@@ -124,6 +130,7 @@ impl gpui::Render for ModeProbe {
                 move |mode, app| {
                     target.update(app, |probe, cx| {
                         probe.mode = mode;
+                        probe.picks += 1;
                         cx.notify();
                     })
                 },
@@ -277,6 +284,7 @@ fn exercise_mode_picker(cx: &mut gpui::TestAppContext, width: f32) {
     let win = cx.open_window(size(px(width), px(480.)), |_, cx| ModeProbe {
         mode: WorkspaceMode::Classic,
         open: false,
+        picks: 0,
         root: cx.focus_handle(),
     });
     let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
@@ -344,5 +352,118 @@ fn workspace_mode_picker_layout_and_switch(cx: &mut gpui::TestAppContext) {
                 exercise_mode_picker(cx, width);
             }
         }
+    }
+}
+
+/// Mount an open picker in the light theme. `width` is what the scale leaves for the content.
+fn open_mode_picker(
+    cx: &mut gpui::TestAppContext,
+    width: f32,
+    zoom: f32,
+) -> (gpui::WindowHandle<ModeProbe>, gpui::VisualTestContext) {
+    use gpui::{px, size};
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.,
+            ),
+            app,
+        )
+    });
+    let win = cx.open_window(size(px(width * zoom), px(480. * zoom)), |_, cx| ModeProbe {
+        mode: WorkspaceMode::Classic,
+        open: true,
+        picks: 0,
+        root: cx.focus_handle(),
+    });
+    let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
+    visual.update(|window, app| window.set_content_zoom(zoom, app));
+    visual.simulate_frame();
+    visual.simulate_frame();
+    (win, visual)
+}
+
+/// The circle is part of its row: a press on it picks the mode once and closes the list, and it
+/// adds no keyboard stop of its own.
+#[gpui::test]
+fn mode_circle_switches_exactly_once(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    let (win, mut visual) = open_mode_picker(cx, 1280., 1.);
+    let stops = visual.update(|window, app| {
+        let mut seen = Vec::new();
+        loop {
+            window.focus_next(app);
+            let focused = window.focused(app).expect("a keyboard stop");
+            if seen.contains(&focused) {
+                break seen.len();
+            }
+            seen.push(focused);
+        }
+    });
+    assert_eq!(stops, 3, "both rows and the dismiss button");
+    let circle = visual
+        .debug_bounds("header-workspace-mode-auto:box")
+        .expect("circle");
+    visual.simulate_click(circle.center(), gpui::Modifiers::none());
+    visual.simulate_frame();
+    assert!(visual.debug_bounds("header-workspace-mode:popup").is_none());
+    win.update(&mut visual, |probe, window, _| {
+        assert_eq!((probe.mode, probe.picks), (WorkspaceMode::AutoTrading, 1));
+        assert!(probe.root.is_focused(window));
+    })
+    .expect("mode host");
+}
+
+/// A fractional scale must not shave the name column below the word it was measured for.
+#[gpui::test]
+fn mode_names_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    use crate::design::COMPACT_HEADER_W;
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for zoom in [1., 1.15, 1.25, 1.3, 1.5, 2.] {
+            for width in [COMPACT_HEADER_W / 2., COMPACT_HEADER_W, 1280.] {
+                let (_, mut visual) = open_mode_picker(cx, width, zoom);
+                let line = visual.debug_bounds("preset-name-0").expect("AUTO");
+                let manual = visual.debug_bounds("preset-name-1").expect("MANUAL");
+                assert_eq!(
+                    manual.size.height, line.size.height,
+                    "{language:?} at {width} x{zoom}: {manual:?}"
+                );
+                visual.update(|window, _| window.remove_window());
+            }
+        }
+    }
+}
+
+/// The open list follows a language change without being reopened.
+#[gpui::test]
+fn open_mode_list_follows_the_language(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    let (_, mut visual) = open_mode_picker(cx, 1280., 1.);
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        visual.update(|window, _| window.refresh());
+        visual.simulate_frame();
+        check_mode_layout(&mut visual, 1280., WorkspaceMode::Classic);
+        let size = expected_mode_size(&mut visual);
+        let longest = [
+            "workspace.mode.auto_description",
+            "workspace.mode.classic_description",
+        ]
+        .map(|key| mode_text_width(&mut visual, key, gpui::FontWeight::NORMAL, size))
+        .into_iter()
+        .fold(gpui::px(0.), gpui::Pixels::max);
+        let drawn = visual
+            .debug_bounds("preset-description-1")
+            .expect("description");
+        assert!(
+            drawn.size.width < longest + gpui::px(24.),
+            "{language:?}: the list kept the width of the previous language"
+        );
     }
 }

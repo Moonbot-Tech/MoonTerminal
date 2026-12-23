@@ -7,6 +7,9 @@ use moon_ui::{MoonPalette, MoonRadio, h_flex, rgba_from, v_flex};
 /// One spacing unit on either edge of a row and between its three columns.
 const COLUMN_GAP: f32 = 10.;
 
+/// Weight of a row's name, for drawing and measuring alike.
+const NAME_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+
 /// Reserve a line-height square for the radio and rounding, plus two group borders.
 /// Constrain the row before layout so wrapped descriptions count towards popup height.
 pub(crate) fn measured_width(names: f32, descriptions: f32, cx: &App) -> f32 {
@@ -24,9 +27,47 @@ pub(crate) fn body(cx: &App) -> Div {
     v_flex().gap(design::ui_px(cx, 8.))
 }
 
+/// The width a picker may take, and the device pixels per logical pixel it is laid out at.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    pub width: f32,
+    pub scale: f32,
+}
+
+impl Room {
+    /// Pair a width with the current scale of the window that draws it.
+    pub(crate) fn new(width: f32, window: &Window) -> Self {
+        Self {
+            width,
+            scale: window.scale_factor(),
+        }
+    }
+}
+
+/// Width of the longest name as [`entry`] draws it, at the body size plus `step`.
+pub(crate) fn names_width<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    step: f32,
+    cx: &App,
+) -> f32 {
+    names.into_iter().fold(0., |widest: f32, name| {
+        let size = design::BODY_TEXT + step;
+        widest.max(design::ui_text_width_zoomed(
+            cx,
+            name,
+            size,
+            NAME_WEIGHT.0,
+            false,
+        ))
+    })
+}
+
 /// At high zoom a narrow group needs the full line for its description.
-pub(crate) fn name_column(available: f32, width: Pixels, cx: &App) -> Option<Pixels> {
-    (available >= design::font_w(cx, 360.)).then_some(width)
+///
+/// Layout rounds an explicit width to the NEAREST device pixel. At a fractional scale that can
+/// land below the measured text and break a word, so the column is rounded up to a whole one here.
+pub(crate) fn name_column(room: Room, width: f32, cx: &App) -> Option<Pixels> {
+    (room.width >= design::font_w(cx, 360.)).then(|| px((width * room.scale).ceil() / room.scale))
 }
 
 /// Keep the dismiss button beside the title even when the heading wraps.
@@ -100,6 +141,7 @@ pub(crate) fn entry(
         ..
     } = row;
     let stacked = row.name_width.is_none();
+    let press = activate.clone();
     let select = h_flex()
         .id(("preset-select", index))
         .when(!blocked, |el| {
@@ -122,11 +164,27 @@ pub(crate) fn entry(
         .gap(design::ui_px(cx, COLUMN_GAP))
         .text_size(row.text_size)
         .child(
-            div().flex_none().mt(design::ui_px(cx, 2.)).child(
-                MoonRadio::new(row.radio_id)
-                    .checked(row.active)
-                    .disabled(blocked),
-            ),
+            div()
+                .relative()
+                .flex_none()
+                .mt(design::ui_px(cx, 2.))
+                .child(
+                    MoonRadio::new(row.radio_id)
+                        .checked(row.active)
+                        .disabled(blocked),
+                )
+                // The radio stops the press before it reaches the row. A handler on the radio
+                // would make it a second keyboard stop, so the press is taken above it instead.
+                .when(!blocked, |el| {
+                    el.child(
+                        div()
+                            .id(("preset-circle", index))
+                            .absolute()
+                            .inset_0()
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| press(window, cx)),
+                    )
+                }),
         )
         .child(
             h_flex()
@@ -142,7 +200,7 @@ pub(crate) fn entry(
                         .when(stacked, |el| el.w_full())
                         .when_some(row.name_width, |el, width| el.flex_none().w(width))
                         .when(row.active, |el| el.text_color(rgb(p.accent)))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(NAME_WEIGHT)
                         .child(row.name),
                 )
                 .child(
