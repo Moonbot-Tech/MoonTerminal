@@ -44,6 +44,7 @@ pub(in crate::chartdx) struct ClusterLabelKey {
     epoch: u64,
     sf: u32,
     font: u32,
+    plates: u64,
 }
 
 /// One label the planner kept: slot key, logical position, volume.
@@ -66,7 +67,41 @@ fn label_key(pr: &PaneRender, sf: f32, font_px: f32) -> ClusterLabelKey {
         epoch: pr.epoch_ms.to_bits(),
         sf: sf.to_bits(),
         font: font_px.to_bits(),
+        plates: plate_bits(&pr.caption_plates),
     }
+}
+
+/// Fold the caption plates into the plan key. A plate that moves must drop labels that
+/// now sit under it, even when the discs and the camera did not change.
+fn plate_bits(plates: &[[f32; 4]; CAPTION_PLATES]) -> u64 {
+    let mut bits = 0u64;
+    for plate in plates {
+        for value in plate {
+            bits = bits.wrapping_mul(31).wrapping_add(u64::from(value.to_bits()));
+        }
+    }
+    bits
+}
+
+/// Whether a logical label rectangle meets a caption plate.
+///
+/// Plates are stored in physical pixels (`[x, y, w, h]`). A zero-size slot is an empty row.
+fn label_under_plate(rect: [f32; 4], plates: &[[f32; 4]; CAPTION_PLATES], sf: f32) -> bool {
+    if sf <= 0.0 {
+        return false;
+    }
+    plates.iter().any(|plate| {
+        let x = plate[0] / sf;
+        let y = plate[1] / sf;
+        let w = plate[2] / sf;
+        let h = plate[3] / sf;
+        w > 0.0
+            && h > 0.0
+            && rect[0] < x + w
+            && rect[2] > x
+            && rect[1] < y + h
+            && rect[3] > y
+    })
 }
 
 /// Fill `cluster_label_plan` when the discs or the camera changed, and leave it when they did not.
@@ -118,7 +153,7 @@ pub(super) fn ensure_cluster_label_plan(pr: &mut PaneRender, sf: f32, font_px: f
         let overlaps = placed.iter().any(|p: &[f32; 4]| {
             rect[0] < p[2] && rect[2] > p[0] && rect[1] < p[3] && rect[3] > p[1]
         });
-        if overlaps {
+        if overlaps || label_under_plate(rect, &pr.caption_plates, sf) {
             continue;
         }
         placed.push(rect);
