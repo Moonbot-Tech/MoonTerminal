@@ -102,7 +102,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         &group_list,
         &layout,
         &dock_states,
-        auto_dock_startup.topology.as_ref(),
+        auto_dock_startup.topology.as_ref().map(|s| &s.topology),
         &detects_view,
     );
 

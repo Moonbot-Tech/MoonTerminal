@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use moon_ui::DockTopologyByName;
 
-use super::{AutoDockLoad, load_from_path, serialize};
+use super::{AutoDockLoad, StoredAutoDock, load_from_path, serialize};
 
 /// Sequence making each test-owned temporary path unique inside one process.
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
@@ -70,7 +70,7 @@ fn invalid_auto_dock_file_falls_back_to_default_authority() {
 #[test]
 fn valid_auto_dock_file_restores_and_allows_later_repairs() {
     let path = temp_file("valid");
-    let expected = DockTopologyByName::tab_preset(["ChartTabs", "Report"]);
+    let expected = StoredAutoDock::from(DockTopologyByName::tab_preset(["ChartTabs", "Report"]));
     let text = serialize(&expected).expect("typed topology must serialize");
     std::fs::write(&path, text).expect("temporary valid topology must be written");
 
@@ -89,7 +89,7 @@ fn valid_auto_dock_file_restores_and_allows_later_repairs() {
 #[test]
 fn saved_auto_dock_json_contains_only_name_topology() {
     let topology = DockTopologyByName::tab_preset(["ChartTabs", "Report"]);
-    let text = serialize(&topology).expect("typed Auto topology must serialize");
+    let text = serialize(&topology.into()).expect("typed Auto topology must serialize");
     let json: serde_json::Value = serde_json::from_str(&text).expect("saved JSON must be readable");
 
     assert_eq!(json["center"]["kind"], "tabs");

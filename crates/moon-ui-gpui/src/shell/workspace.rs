@@ -233,7 +233,10 @@ impl Shell {
                     resolved_auto_workspace_tab(backend.auto_workspace_tab(&self.group)).to_string()
                 };
                 // fit_shared discards local clamps but keeps the original fractions
-                // of unchanged bases while this window was in Classic.
+                // of unchanged bases while this window was in Classic. The saved shares come
+                // first: they restore a restart and any change another window made meanwhile.
+                let shares = self.backend.read(cx).auto_dock_shares().to_vec();
+                self.auto_fit.adopt(&shares);
                 self.fit_auto_topology(&mut topology, window);
                 let guard_generation = self.begin_auto_topology_application();
                 let classic_only_panels = self.dock.update(cx, |dock, dock_cx| {
@@ -274,9 +277,12 @@ impl Shell {
                 let actual = self
                     .auto_fit
                     .preferred_topology(self.dock.read(cx).topology_by_name(cx));
-                self.backend.update(cx, |backend, backend_cx| {
-                    backend.reconcile_auto_dock_topology(actual, backend_cx);
+                let changed = self.backend.update(cx, |backend, backend_cx| {
+                    backend.reconcile_auto_dock_topology(actual, backend_cx)
                 });
+                if changed {
+                    self.save_auto_shares(cx);
+                }
                 let group = self.group.clone();
                 let suspended = self.backend.update(cx, |backend, _| {
                     crate::window::detached::take_windows(backend, |owner| owner == group.as_str())
@@ -400,6 +406,7 @@ impl Shell {
             self.backend.update(cx, |backend, backend_cx| {
                 backend.reconcile_auto_dock_topology(repaired, backend_cx);
             });
+            self.save_auto_shares(cx);
         }
         self.finish_auto_topology_application(guard_generation, cx);
     }
@@ -494,6 +501,13 @@ impl Shell {
         }
         self.auto_fit
             .fit_shared(tree, [size.width.into(), size.height.into()]);
+    }
+
+    /// Save the shares beside the shared layout this window has just changed.
+    pub(super) fn save_auto_shares(&self, cx: &mut Context<Self>) {
+        let shares = self.auto_fit.shares();
+        self.backend
+            .update(cx, |backend, _| backend.set_auto_dock_shares(shares));
     }
 
     /// A user drag can resize a nested split without changing the outer host.

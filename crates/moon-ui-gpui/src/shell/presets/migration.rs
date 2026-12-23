@@ -314,7 +314,7 @@ pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
         &[group.to_owned()],
         &b.layout,
         &b.dock_states,
-        b.auto_dock_topology.as_ref(),
+        b.auto_dock_topology(),
         &b.detects_view,
     );
     seed_charts(&mut state, &b.layout, &b.chart_specs);

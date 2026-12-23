@@ -21,6 +21,7 @@ use crate::Backend;
 use crate::chart_tabs::ChartTabs;
 use crate::panels::DetectsPanel;
 use crate::panels::registry;
+use crate::shell::presets::DockFit;
 use moon_core::session::CoreId;
 
 /// Dock-layout schema version used to accept or reject saved layouts during restoration.
@@ -50,6 +51,22 @@ pub(crate) fn is_compatible_version(version: Option<usize>) -> bool {
     version == Some(DOCK_VERSION)
 }
 
+/// One sized slot's portable share, saved beside its pixels. The pixels alone cannot tell a
+/// row that follows the window from one the user dragged to a height of their own.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SlotShare {
+    /// Axis of the split that holds the slot.
+    pub(crate) horizontal: bool,
+    /// Every panel in the slot, in layout order.
+    pub(crate) panels: Vec<String>,
+    /// Saved basis this share belongs to. Another basis in the layout voids the share.
+    pub(crate) pixels: f32,
+    /// Part of the parent slot.
+    pub(crate) fraction: f32,
+    /// Whether the slot follows the window height, as a preset's untouched row does.
+    pub(crate) relative_height: bool,
+}
+
 /// Keep omitted panel payloads outside the visible tree so old files load unchanged.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredDock {
@@ -57,6 +74,20 @@ pub struct StoredDock {
     pub dock: DockAreaState,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub hidden: HashMap<String, PanelState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) shares: Vec<SlotShare>,
+}
+
+impl StoredDock {
+    /// Replace the visible layout with a live dump, free of this window's temporary fit.
+    /// Without a fit the saved shares stay, since each is void once its pixels change.
+    pub(crate) fn store(&mut self, mut dump: DockAreaState, fit: Option<&DockFit>) {
+        if let Some(fit) = fit {
+            fit.restore(&mut dump);
+            self.shares = fit.shares();
+        }
+        self.dock = dump;
+    }
 }
 
 impl From<DockAreaState> for StoredDock {
@@ -65,6 +96,7 @@ impl From<DockAreaState> for StoredDock {
         Self {
             dock,
             hidden: HashMap::new(),
+            shares: Vec::new(),
         }
     }
 }
@@ -112,7 +144,12 @@ pub(crate) fn docked_panels(map: &DockMap) -> HashSet<(&str, &str)> {
 /// warning and also returns an empty map, causing each group to build its default layout. Version
 /// compatibility is checked later by the shell restoration path.
 pub fn load_all() -> DockMap {
-    match std::fs::read_to_string(paths::docks_path()) {
+    load_all_from_path(&paths::docks_path())
+}
+
+/// Load all dock layouts from an exact file, with the fallbacks of [`load_all`].
+pub(crate) fn load_all_from_path(path: &Path) -> DockMap {
+    match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
             log::warn!("docks.json битый ({e}) → дефолтная раскладка");
             DockMap::new()

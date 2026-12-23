@@ -1,6 +1,7 @@
 //! Workspace entities, dock topology, and revision publication.
 
 use crate::Backend;
+use crate::persistence::dock_persist::SlotShare;
 use gpui::Context;
 use gpui::SharedString;
 use gpui::WindowId;
@@ -122,7 +123,35 @@ impl Backend {
     ///     Normalized panel-name topology loaded from or destined for `auto_dock.json`, or `None`
     ///     so a Shell uses the deterministic safe preset for missing or protected invalid data.
     pub(crate) fn auto_dock_topology(&self) -> Option<&DockTopologyByName> {
-        self.auto_dock_topology.as_ref()
+        self.auto_dock_topology
+            .as_ref()
+            .map(|stored| &stored.topology)
+    }
+
+    /// Window shares of the shared Auto slots, for a Shell that has not fitted them yet.
+    pub(crate) fn auto_dock_shares(&self) -> &[SlotShare] {
+        self.auto_dock_topology
+            .as_ref()
+            .map_or(&[], |stored| &stored.shares)
+    }
+
+    /// Save the shares of the window that has just changed the shared layout. Every window
+    /// fits the pixels itself, so this wakes nobody.
+    pub(crate) fn set_auto_dock_shares(&mut self, shares: Vec<SlotShare>) {
+        if let Some(stored) = &mut self.auto_dock_topology
+            && stored.shares != shares
+        {
+            stored.shares = shares;
+            self.auto_dock_dirty |= self.auto_dock_automatic_persistence_allowed;
+        }
+    }
+
+    /// Replace the shared tree. A share whose slot changed is void until a window saves it anew.
+    fn install_auto_topology(&mut self, topology: DockTopologyByName) {
+        match &mut self.auto_dock_topology {
+            Some(stored) => stored.topology = topology,
+            None => self.auto_dock_topology = Some(topology.into()),
+        }
     }
 
     /// Keep a normal post-switch edit paired with its new persisted authority.
@@ -151,11 +180,11 @@ impl Backend {
         cx: &mut Context<Self>,
     ) -> bool {
         let topology = topology.normalized();
-        if self.auto_dock_topology.as_ref() == Some(&topology) {
+        if self.auto_dock_topology() == Some(&topology) {
             return false;
         }
         self.auto_dock_automatic_persistence_allowed = true;
-        self.auto_dock_topology = Some(topology);
+        self.install_auto_topology(topology);
         self.refresh_auto_fingerprint(true);
         self.auto_dock_dirty = true;
         self.publish_auto_workspace_layout_revision(cx);
@@ -178,7 +207,7 @@ impl Backend {
         topology: DockTopologyByName,
         cx: &mut Context<Self>,
     ) {
-        self.auto_dock_topology = Some(topology.normalized());
+        self.install_auto_topology(topology.normalized());
         self.refresh_auto_fingerprint(false);
         self.auto_dock_automatic_persistence_allowed = true;
         self.auto_dock_dirty = true;
@@ -194,31 +223,25 @@ impl Backend {
     /// Returns:
     ///     `true` when Classic persistence accepted the state; Auto callers are ignored so their
     ///     shared topology and temporary panel instances cannot overwrite `docks.json`.
-    pub(crate) fn store_classic_dock_state(
-        &mut self,
-        group: String,
-        mut state: DockAreaState,
-    ) -> bool {
+    pub(crate) fn store_classic_dock_state(&mut self, group: String, state: DockAreaState) -> bool {
         if self.workspace_mode(&group) == WorkspaceMode::AutoTrading {
             return false;
         }
         // Orders and Alerts persist their payload without emitting a layout event.
         // Restore the preferred bases before either hashing or saving any live dump.
-        if let Some(fit) = self.manual_fits.get(&group) {
-            fit.restore(&mut state);
-        }
+        let stored = self.dock_states.entry(group.clone()).or_default();
+        stored.store(state, self.manual_fits.get(&group));
         if self.presets_writable
             && let Some(entry) = self.presets.groups.get_mut(&group)
             && entry.applied_manual.is_some()
             && !entry.skip_manual_capture
         {
-            let hash = crate::shell::presets::fingerprint(&state);
+            let hash = crate::shell::presets::fingerprint(&stored.dock);
             if entry.applied_manual != Some(hash) {
                 entry.applied_manual = Some(hash);
                 self.presets_dirty = true;
             }
         }
-        self.dock_states.entry(group).or_default().dock = state;
         self.dock_dirty = true;
         true
     }
@@ -252,10 +275,10 @@ impl Backend {
         cx: &mut Context<Self>,
     ) -> bool {
         let topology = topology.normalized();
-        if self.auto_dock_topology.as_ref() == Some(&topology) {
+        if self.auto_dock_topology() == Some(&topology) {
             return false;
         }
-        self.auto_dock_topology = Some(topology);
+        self.install_auto_topology(topology);
         self.refresh_auto_fingerprint(false);
         if self.auto_dock_automatic_persistence_allowed {
             self.auto_dock_dirty = true;
