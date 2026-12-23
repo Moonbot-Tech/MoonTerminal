@@ -15,6 +15,13 @@
 [advisories]
 # A yanked release is either broken or withdrawn for cause; a frozen lockfile is exactly how one
 # survives unnoticed, so it is an error here rather than a warning.
+# If this turns red on `arrayref`, do NOT take the upgrade cargo-deny suggests. On 2026-08-20 0.3.9
+# (via tiny-skia) was yanked hours after 0.3.10 appeared, and 0.3.10 was the compromised release: it
+# added a normal dependency on `proc-macro1`, a crate published the same morning by `dtolney` (a
+# typosquat of `dtolnay`) that copied proc-macro2's description and pulled `ureq` + `rustls`, an HTTP
+# client in a build-time dependency of every GPUI build. As of 2026-12-23 the index has no 0.3.10 and
+# 0.3.9 is no longer yanked, so no exception is needed; 0.3.9 stays the last known-good release. Move
+# off it only after reading the new release's source, and never to a version that brings `proc-macro1`.
 yanked = "deny"
 # Unmaintained crates are reported for the workspace's own dependency tree. `all` would also
 # report deep transitive crates nobody here can act on, which trains people to ignore the job.
