@@ -26,7 +26,7 @@ const RESIZED: [f32; 2] = [1800., 930.];
 const REOPENED: [[f32; 2]; 3] = [RESIZED, [1500., 700.], [2300., 1300.]];
 
 /// A file of this test process only.
-fn temp_file(name: &str) -> PathBuf {
+pub(super) fn temp_file(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     std::env::temp_dir().join(format!(
         "moonterminal-row-share-{name}-{}-{}.json",
@@ -36,7 +36,7 @@ fn temp_file(name: &str) -> PathBuf {
 }
 
 /// Basis of the vertical slot that holds Orders, alone or in its tab strip.
-fn row(node: &DockTopologyNode) -> Option<f32> {
+pub(super) fn row(node: &DockTopologyNode) -> Option<f32> {
     let DockTopologyNode::Split {
         horizontal,
         items,
@@ -95,7 +95,12 @@ fn saved(stage: &mut Stage) -> StoredDock {
 }
 
 /// Open a new window and restore the saved dock through the panel registry, as the Shell does.
-fn reopened(cx: &mut TestAppContext, name: &str, stored: &StoredDock, host: [f32; 2]) -> Stage {
+pub(super) fn reopened(
+    cx: &mut TestAppContext,
+    name: &str,
+    stored: &StoredDock,
+    host: [f32; 2],
+) -> Stage {
     let mut stage = Stage::open(cx, &shipped(name), host);
     let area = stage.area.clone();
     stage.visual.update(|window, app| {

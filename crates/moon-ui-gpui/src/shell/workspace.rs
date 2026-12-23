@@ -126,7 +126,7 @@ mod window_sync;
 
 use {rail_item::*, rail_model::*, status::*, topology::*};
 
-pub(super) use rail_model::RailMemo;
+pub(super) use rail_model::{RailMemo, width_beside_rail};
 
 pub(super) use topology::{
     auto_workspace_tab_to_persist, auto_workspace_topology_is_persistable, rehome_auto_panel,
@@ -232,6 +232,8 @@ impl Shell {
                     let backend = self.backend.read(cx);
                     resolved_auto_workspace_tab(backend.auto_workspace_tab(&self.group)).to_string()
                 };
+                // The Classic dock had no rail beside it, so its size is not this dock's.
+                self.dock_extent.set(Size::default());
                 // fit_shared discards local clamps but keeps the original fractions
                 // of unchanged bases while this window was in Classic. The saved shares come
                 // first: they restore a restart and any change another window made meanwhile.
@@ -495,12 +497,33 @@ impl Shell {
 
     /// Fit shared preferred sizes independently for each Auto window.
     fn fit_auto_topology(&mut self, tree: &mut moon_ui::DockTopologyByName, window: &Window) {
-        let mut size = self.dock_extent.get();
-        if size.width <= px(0.) || size.height <= px(0.) {
-            size = window.viewport_size();
+        let extent = |size: Size<Pixels>| [size.width.into(), size.height.into()];
+        self.auto_fit.fit_host(
+            tree,
+            extent(self.dock_extent.get()),
+            extent(window.viewport_size()),
+        );
+    }
+
+    /// Dock size once the rail takes its next width, so that a preset's columns are sized for
+    /// the dock they will stand in. An unmeasured dock keeps the caller's fallback.
+    pub(super) fn extent_beside_rail(
+        &self,
+        extent: [f32; 2],
+        next: f32,
+        window: &Window,
+        cx: &App,
+    ) -> [f32; 2] {
+        if self.dock_extent.get().width <= px(0.) {
+            return extent;
         }
-        self.auto_fit
-            .fit_shared(tree, [size.width.into(), size.height.into()]);
+        let current = self.backend.read(cx).auto_workspace_rail_width();
+        let scale = design::ui_value(cx, 1.0).max(0.01);
+        let chrome = f32::from(window.viewport_size().width);
+        [
+            width_beside_rail(extent[0], current, next, chrome, scale),
+            extent[1],
+        ]
     }
 
     /// Save the shares beside the shared layout this window has just changed.
@@ -574,6 +597,10 @@ impl Shell {
                         window.on_next_frame(move |window, app| {
                             let _ = shell.update(app, |this, cx| {
                                 if this.dock_extent.get() == size {
+                                    // An open picker compared the layout at the previous size.
+                                    if this.picker.invalidate() {
+                                        cx.notify();
+                                    }
                                     this.refit_dock(window, cx);
                                 }
                             });

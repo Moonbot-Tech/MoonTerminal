@@ -425,6 +425,7 @@ impl ReportPanel {
     }
 
     /// Apply or undo the built-in's report default outside the layout fingerprint.
+    /// A saved choice outlives every switch. Only a reset returns it to the default.
     pub(crate) fn apply_preset_filters(
         layout: &mut moon_core::config::WindowLayout,
         previous: &moon_core::config::presets::PresetState,
@@ -448,7 +449,8 @@ impl ReportPanel {
             if reset && let Some(undo) = next.undo.as_mut() {
                 undo.autopilot_show_open = Some(filters.show_open.unwrap_or(true));
             }
-            filters.show_open = Some(undo_open.unwrap_or(true));
+            let kept = if reset { None } else { filters.show_open };
+            filters.show_open = Some(undo_open.or(kept).unwrap_or(true));
             return true;
         }
         false

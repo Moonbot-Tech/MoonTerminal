@@ -181,6 +181,18 @@ pub(super) fn fitted_auto_rail_width(preferred: f32, chrome_width: f32, scale: f
     preferred.clamp(AUTO_WORKSPACE_RAIL_WIDTH_MIN, max_width)
 }
 
+/// Rendered dock width after the rail beside it changes from one preference to another.
+pub(in crate::shell) fn width_beside_rail(
+    dock: f32,
+    current: f32,
+    next: f32,
+    chrome_width: f32,
+    scale: f32,
+) -> f32 {
+    let rail = |preferred| fitted_auto_rail_width(preferred, chrome_width, scale) * scale;
+    (dock + rail(current) - rail(next)).max(0.)
+}
+
 /// Format the bounded Icon-density summary while the full localized status remains in its tooltip.
 ///
 /// Args:
