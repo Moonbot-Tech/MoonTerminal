@@ -6,7 +6,7 @@ use moon_core::config::presets::{
 use moon_ui::{DockAreaState, DockTopologyByName, DockTopologyNode as Live, PanelInfo, PanelState};
 use std::collections::HashMap;
 
-use super::topology::{Extent, MIN_SLOT_PX, node, raw_node};
+use super::topology::{Extent, MIN_SLOT_PX, node, raw_node, settled_strip};
 use crate::persistence::panel_meta;
 
 /// Leave about 400px of plot beside the default depth and price axis.
@@ -449,6 +449,36 @@ impl DockFit {
         portable[axis] = preferred.max(0.);
     }
 
+    /// Undo a divider drag that only pushed a one-line strip to MoonUI's divider floor.
+    fn settle_strips(&self, items: &[Live], sizes: &mut [Option<f32>], available: f32) {
+        let is_strip = |item: &Live| matches!(item, Live::Panel { name } if panel_meta::strip_height(name).is_some());
+        let leads = items.first().is_some_and(is_strip);
+        // With every basis set MoonUI flexes the first slot, so the strip is painted at what
+        // its neighbours leave, not at its own basis.
+        if leads && sizes.iter().all(Option::is_some) {
+            let rest = sizes[1..].iter().flatten().sum::<f32>();
+            sizes[0] = Some((available - rest).max(MIN_SLOT_PX));
+        }
+        for (item, size) in items.iter().zip(sizes.iter_mut()) {
+            if let Live::Panel { name } = item {
+                let wanted = size.map(|px| self.preferred(false, item, px));
+                if let Some(height) = settled_strip(name, wanted)
+                    && wanted != Some(height)
+                {
+                    *size = Some(height);
+                }
+            }
+        }
+        // The chart, not the strip, takes the free height.
+        if leads && sizes.iter().all(Option::is_some) {
+            let chart = items
+                .iter()
+                .position(|item| slot_names(item).iter().any(|name| name == "ChartTabs"))
+                .unwrap_or(1);
+            sizes[chart] = None;
+        }
+    }
+
     /// Budget each split independently so an inner venue never steals the entire chart.
     fn fit_node(&mut self, previous: &Self, node: &mut Live, extent: Extent, portable: Extent) {
         previous.expand_pair(node);
@@ -462,6 +492,9 @@ impl DockFit {
         };
         let axis = usize::from(!*horizontal);
         let available = (extent[axis] - dividers(items.len())).max(0.);
+        if !*horizontal && items.len() > 1 && sizes.len() == items.len() {
+            previous.settle_strips(items, sizes, available);
+        }
         for (item, size) in items.iter().zip(sizes.iter_mut()) {
             if let Some(px) = size {
                 *px = self.basis(previous, *horizontal, item, *px, portable[axis]);

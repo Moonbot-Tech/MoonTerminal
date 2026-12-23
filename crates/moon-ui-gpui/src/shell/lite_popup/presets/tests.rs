@@ -537,9 +537,11 @@ fn live4_every_builtin_divider_marks_edited_and_resets(cx: &mut gpui::TestAppCon
                     point(px(48.), px(0.)),
                 )
             } else {
+                // A strip pulled no further than the divider floor returns to its own height.
+                let delta = if panel == "DetectsStrip" { 120. } else { 48. };
                 (
                     point(bounds.center().x, bounds.bottom() + px(4.)),
-                    point(px(0.), px(48.)),
+                    point(px(0.), px(delta)),
                 )
             };
             let button = gpui::MouseButton::Left;
@@ -780,10 +782,11 @@ fn arbitrage_picker_tracks_live_changes(cx: &mut gpui::TestAppContext) {
     let moved = capture_dock(&moved, &state, &fit);
     let slots = chart_slots(&moved);
     assert_eq!(slots[1][0]["name"], "DetectsStrip");
-    for i in [0, 1] {
-        assert!(slots[i][0].get("fixed_px").is_none());
-        assert!(slots[i][0].get("bare").is_none());
-    }
+    // The strip carries its own height along. The slot it left must not pass it on.
+    assert_eq!(slots[1][0]["fixed_px"], 26.0);
+    assert_eq!(slots[1][0]["bare"], true);
+    assert!(slots[0][0].get("fixed_px").is_none());
+    assert!(slots[0][0].get("bare").is_none());
 }
 
 /// A switched book survives Save As, including a return to a pre-style definition.

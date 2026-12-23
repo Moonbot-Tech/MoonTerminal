@@ -15,6 +15,7 @@ use crate::window::detached;
 pub(crate) struct ManualDock;
 
 /// Project only panels the registry can construct and keep detached panels in their own windows.
+/// A strip saved without its fixed height, or stretched to the divider floor, gets it back.
 pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bool) -> ApplyReport {
     let mut report = ApplyReport::default();
     for name in tree.panel_names() {
@@ -29,6 +30,7 @@ pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bo
         }
     }
     tree.retain_panels(|name| !detached.iter().chain(&report.skipped).any(|s| s == name));
+    topology::settle_strips(tree, false);
     report
 }
 

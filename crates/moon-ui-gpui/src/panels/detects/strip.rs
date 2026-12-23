@@ -66,7 +66,7 @@ pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         .id("detects-strip")
         .debug_selector(|| "detects-strip".into())
         .w_full()
-        .h(px(26.0))
+        .h(px(crate::persistence::panel_meta::DETECTS_STRIP_HEIGHT))
         .max_h_full()
         .overflow_hidden()
         .items_center()

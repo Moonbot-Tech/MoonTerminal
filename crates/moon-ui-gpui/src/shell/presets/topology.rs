@@ -17,6 +17,52 @@ pub(super) type Extent = [f32; 2];
 /// Shared readable minimum for a flexible strip or a fractional vertical allocation.
 pub(super) const MIN_SLOT_PX: f32 = 112.;
 
+/// Height of a one-line panel in a vertical split, `None` for every other panel.
+/// MoonUI stops a divider at [`MIN_SLOT_PX`], so the slightest drag leaves a strip on that
+/// floor. Only a height beyond it is one the user chose.
+pub(super) fn settled_strip(name: &str, px: Option<f32>) -> Option<f32> {
+    let own = panel_meta::strip_height(name)?;
+    Some(
+        px.filter(|px| (px - MIN_SLOT_PX).abs() > 0.5)
+            .unwrap_or(own),
+    )
+}
+
+/// Give every strip its fixed height wherever it stands, so it is never saved or installed
+/// as a flexible slot. `live` sizes are still pixels, saved ones are already fractions.
+pub(super) fn settle_strips(tree: &mut PresetTopology, live: bool) {
+    /// Side docks and the center share the same split rules.
+    fn settle(node: &mut Node, live: bool) {
+        let Node::Split { axis, children, .. } = node else {
+            return;
+        };
+        let stacked = *axis == Axis::Vertical && children.len() > 1;
+        for (child, size) in children {
+            if stacked
+                && let Node::Panel {
+                    name,
+                    fixed_px,
+                    bare,
+                } = child
+                && let Some(height) =
+                    settled_strip(name, fixed_px.or(if live { *size } else { None }))
+            {
+                *fixed_px = Some(height);
+                *bare = true;
+                size.get_or_insert(0.);
+            }
+            settle(child, live);
+        }
+    }
+    settle(&mut tree.center, live);
+    for (node, _) in [&mut tree.left, &mut tree.right, &mut tree.bottom]
+        .into_iter()
+        .flatten()
+    {
+        settle(node, live);
+    }
+}
+
 /// Keep active choices while projecting away private panel payloads.
 pub(super) fn raw_node(state: &PanelState) -> Node {
     let names = || {
@@ -145,6 +191,7 @@ pub(in crate::shell) fn snapshot(
             }
         }
     }
+    settle_strips(&mut tree, true);
     scale(&mut tree, extent, true);
     if let Some(fit) = fit {
         fit.restore_fractions(&mut tree, dump);
