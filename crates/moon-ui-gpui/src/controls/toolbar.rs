@@ -41,8 +41,11 @@ use strip::*;
 #[cfg(test)]
 mod tests;
 
-/// Base gap between the Sell caption and its first percentage cell.
-const SELL_CAPTION_GAP: f32 = 8.0;
+/// Smallest gap around the section rules once a folded row still does not fit.
+///
+/// A row that fits keeps [`design::CHROME_GAP`]. Only the starved pass tightens the root gap,
+/// down to nothing, before it touches the gaps inside a section or omits a trading control.
+const RULE_GAP_COMPACT: f32 = 0.0;
 
 /// Button widths for this row — the ONE home of these numbers.
 ///
@@ -82,6 +85,7 @@ const SIZE_UNIT: &str = "USDT eq.";
 /// Grouped because they are ONE fact — the trailing cluster's text — and the budget reads all
 /// four or none of them. Passing them separately also pushed [`row_fit`] past the argument count
 /// where a reader stops tracking which string is which.
+#[derive(Clone, Copy)]
 struct LauncherLabels<'a> {
     screener: &'a str,
     analytics: &'a str,
@@ -192,9 +196,10 @@ struct LauncherFold {
     visible: [bool; 5],
     /// Budgeted row width after the fold, overflow button included when `folded > 0`.
     width: f32,
-    /// Even the fully folded row is wider than the window: the trading controls alone outgrow it.
-    /// The overflow button then pins itself to the row's right edge, over the clipped tail of
-    /// the trading controls, because at the end of the flow it would sit past the window's edge.
+    /// Even the fully folded row is wider than the window. [`resolve_row`] treats this as "not
+    /// yet": it tightens the preset cells and the gaps around the section rules, then omits whole
+    /// trading controls from the tail. The overflow button pins only after that, flush with the
+    /// window edge, so it never leaves a sliver of a control beside it.
     pinned: bool,
 }
 
@@ -286,6 +291,7 @@ impl RowShape {
     ///
     /// A dropped section takes the two root gaps around its rule and section plus its own inner
     /// gap; a two-control section losing one control loses only the inner gap.
+    #[cfg(test)]
     fn dropped_gaps(self) -> f32 {
         let pair = |drawn: usize| match drawn {
             0 => 3.0,

@@ -1,12 +1,18 @@
 //! Adaptive-fit and manual-strategy target regressions for the trading toolbar.
 
 use super::{
-    ICON_BTN_W, LAUNCHER_FOLD_ORDER, LabelLadder, LabelWidths, Launcher, LauncherFoldWidths,
-    TOOLBAR_LAUNCHER_BORDER_W, TOOLBAR_LAUNCHER_PAD_X, label_ladder, launcher_fold,
-    launcher_label_width, manual_strategy_core,
+    ICON_BTN_W, LAUNCHER_FOLD_ORDER, LEV_W, LIVE_W, LabelLadder, LabelWidths, Launcher,
+    LauncherFoldWidths, LauncherLabels, RowShape, SL_W, TOOLBAR_LAUNCHER_BORDER_W,
+    TOOLBAR_LAUNCHER_PAD_X, TP_W, TailHide, captioned_strip, gap_counts, label_ladder,
+    launcher_fold, launcher_label_width, manual_strategy_core, own_trade_toggle_width,
+    pin_overflow_section, resolve_row, sl_toggle_width, strip_caption,
 };
+use gpui::{App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, px};
 use moon_core::config::UiThemeMode;
-use moon_ui::MoonButtonSize;
+use moon_ui::{MoonButtonSize, h_flex};
+use rust_i18n::t;
+
+use crate::design;
 
 #[test]
 /// Regression target: `controls/toolbar/fit.rs:label_ladder` changing an inclusive boundary to a
@@ -191,4 +197,518 @@ fn launcher_fold_keeps_every_launcher_reachable_at_the_minimum_window() {
         starved.pinned,
         "an overflow button past the window edge must pin itself inside the row"
     );
+}
+
+/// `gap_counts` must stay equal to the old single gap total when nothing is omitted.
+///
+/// A split that under-counts lets a wide window keep a label after the row has already
+/// outgrown it.
+#[test]
+fn live9_row_gap_counts_match_when_nothing_is_omitted() {
+    for own in [false, true] {
+        for lev in [false, true] {
+            for tp in [false, true] {
+                for sells in [false, true] {
+                    for live in [false, true] {
+                        for pm in 0..3 {
+                            for strat in 0..3 {
+                                let mut launchers = [false; 5];
+                                launchers[0] = true;
+                                if strat >= 1 {
+                                    launchers[1] = true;
+                                }
+                                if strat >= 2 {
+                                    launchers[2] = true;
+                                }
+                                if pm >= 1 {
+                                    launchers[4] = true;
+                                }
+                                if pm >= 2 {
+                                    launchers[3] = true;
+                                }
+                                let shape = RowShape {
+                                    own_trade: own,
+                                    leverage: lev,
+                                    take_profit: tp,
+                                    sells,
+                                    live,
+                                    launchers,
+                                };
+                                let (root, inner) = gap_counts(shape, TailHide::none(), 6, 6);
+                                assert_eq!(
+                                    root + inner,
+                                    21.0 - shape.dropped_gaps(),
+                                    "own {own} lev {lev} tp {tp} sells {sells} live {live} pm {pm} strat {strat}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Omitting from the tail never leaves a hole: a hidden control means everything to its right is gone.
+#[test]
+fn live9_row_tail_omission_is_a_suffix() {
+    let shape = RowShape {
+        own_trade: true,
+        leverage: true,
+        take_profit: true,
+        sells: true,
+        live: true,
+        launchers: [true; 5],
+    };
+    let mut hide = TailHide::none();
+    assert!(live9_omission_is_a_tail(hide, 6, 6));
+    while let Some(next) = hide.omit_next(shape, 6, 6) {
+        hide = next;
+        assert!(live9_omission_is_a_tail(hide, 6, 6), "{hide:?}");
+    }
+    assert!(
+        hide.own,
+        "the pass must be able to clear the whole trading tail"
+    );
+}
+
+/// The row must consume the resolved plan: gap, pin, and each tail gate.
+#[test]
+fn live9_row_toolbar_applies_the_resolved_plan() {
+    let compose = include_str!("compose.rs");
+    assert!(
+        compose.contains("resolve_row("),
+        "toolbar must fit through resolve_row"
+    );
+    assert!(
+        compose.contains("resolved.rule_gap"),
+        "the row gap must be the resolved root gap"
+    );
+    assert!(
+        compose.matches("pin_overflow_section(").count() >= 2,
+        "the overflow pin must be the shared flush-edge section"
+    );
+    for gate in [
+        "draws_own()",
+        "draws_size()",
+        "draws_lev()",
+        "draws_max()",
+        "draws_sl_section()",
+        "draws_sl_toggle()",
+        "draws_sl()",
+        "draws_exit()",
+        "draws_tp()",
+        "draws_sells()",
+        "draws_live()",
+    ] {
+        assert!(compose.contains(gate), "toolbar must gate on {gate}");
+    }
+}
+
+/// A hide set is a suffix of Live, sells, TP, SL value, SL toggle, MAX, Lev, sizes, own-trade.
+fn live9_omission_is_a_tail(hide: TailHide, size_n: usize, sell_n: usize) -> bool {
+    let sell_all = hide.sell_drop >= sell_n;
+    let size_all = hide.size_drop >= size_n;
+    if hide.sell_drop > 0 && !hide.live {
+        return false;
+    }
+    if hide.tp && !(hide.live && sell_all) {
+        return false;
+    }
+    if hide.sl && !(hide.live && sell_all && hide.tp) {
+        return false;
+    }
+    if hide.sl_toggle && !hide.sl {
+        return false;
+    }
+    if hide.max && !hide.sl_toggle {
+        return false;
+    }
+    if hide.lev && !hide.max {
+        return false;
+    }
+    if hide.size_drop > 0 && !hide.lev {
+        return false;
+    }
+    if hide.own && !size_all {
+        return false;
+    }
+    hide.sell_drop <= sell_n && hide.size_drop <= size_n
+}
+
+/// Preset numbers and the MAX figure for the auto and manual row probes.
+///
+/// Manual uses the wider labels (`100%`, a longer MAX). Neither string is a real account name.
+fn live9_row_values(manual: bool) -> ([f64; 6], [f64; 6], &'static str) {
+    if manual {
+        (
+            [50.0, 100.0, 250.0, 500.0, 1_000.0, 2_500.0],
+            [1.0, 2.0, 5.0, 10.0, 25.0, 100.0],
+            "12.5k",
+        )
+    } else {
+        (
+            [10.0, 25.0, 50.0, 100.0, 250.0, 500.0],
+            [0.5, 1.0, 2.0, 3.0, 5.0, 10.0],
+            "800",
+        )
+    }
+}
+
+/// Widths from the group-window minimum through 1700 px, step 20, including both ends.
+fn live9_row_widths() -> Vec<f32> {
+    let min = crate::window::group_window::GROUP_WINDOW_MIN_W;
+    let mut widths: Vec<f32> = (0..)
+        .map(|step| min + step as f32 * 20.0)
+        .take_while(|width| *width < 1_700.0)
+        .collect();
+    widths.push(1_700.0);
+    widths
+}
+
+struct Live9RowProbe {
+    width: f32,
+    manual: bool,
+}
+
+impl gpui::Render for Live9RowProbe {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        live9_row_stand_in(self.width, self.manual, cx)
+    }
+}
+
+/// Lay the resolved plan out with the real preset strips and the same button widths the row budgets.
+fn live9_row_stand_in(width: f32, manual: bool, cx: &App) -> impl IntoElement {
+    use moon_ui::{MoonAccent, MoonPalette, MoonSegmentedControl};
+
+    let (sizes, sells, max_value) = live9_row_values(manual);
+    let screener = t!("toolbar.screener").to_string();
+    let analytics = t!("toolbar.analytics").to_string();
+    let strategies = t!("toolbar.strategies").to_string();
+    let settings = t!("shell.settings_btn").to_string();
+    let max_caption = t!("toolbar.max_order_short").to_string();
+    let shape = RowShape {
+        own_trade: true,
+        leverage: true,
+        take_profit: true,
+        sells: true,
+        live: true,
+        launchers: [true; 5],
+    };
+    let resolved = resolve_row(
+        cx,
+        width,
+        super::strips::size_labels(sizes),
+        super::strips::sell_labels(sells),
+        6,
+        6,
+        LauncherLabels {
+            screener: &screener,
+            analytics: &analytics,
+            strategies: &strategies,
+            settings: &settings,
+        },
+        &max_caption,
+        max_value,
+        shape,
+    );
+    let fit = &resolved.fit;
+    let p = MoonPalette::active(cx);
+    let mark = |sel: &'static str, w: f32| {
+        div()
+            .debug_selector(|| sel.into())
+            .flex_none()
+            .h(px(20.0))
+            .w(px(w))
+    };
+    let strip = |sel: &'static str, cells: &super::strips::FittedCells, accent: MoonAccent| {
+        div().flex_none().debug_selector(|| sel.into()).child(
+            MoonSegmentedControl::new(sel)
+                .accent(accent)
+                .density(cells.density())
+                .items(cells.drawn_items())
+                .render(),
+        )
+    };
+    let button = |launcher: Launcher| {
+        let labeled = match launcher {
+            Launcher::Screener => fit.screener_width,
+            Launcher::Strategies => fit.strategies_width,
+            Launcher::Analytics => fit.analytics_width,
+            Launcher::Settings => fit.settings_width,
+            Launcher::ProfitMonitor => None,
+        };
+        let sel = match launcher {
+            Launcher::Screener => "trade-launch-screener",
+            Launcher::Strategies => "trade-launch-strategies",
+            Launcher::Analytics => "trade-launch-analytics",
+            Launcher::Settings => "trade-launch-settings",
+            Launcher::ProfitMonitor => "trade-launch-pm",
+        };
+        fit.launchers
+            .shows(launcher)
+            .then(|| mark(sel, labeled.unwrap_or_else(|| design::glyph_btn_w(cx))))
+    };
+    let inner_gap = resolved.inner_gap;
+    let section = || design::chrome_section(cx).gap(design::ui_px(cx, inner_gap));
+    let mut row = h_flex()
+        .id("toolbar")
+        .debug_selector(|| "toolbar".into())
+        .relative()
+        .w(px(width))
+        .h(px(design::toolbar_height(cx)))
+        .flex_none()
+        .items_center()
+        .gap(design::ui_px(cx, resolved.rule_gap))
+        .px(design::ui_px(cx, design::HEADER_PAD_X));
+    if resolved.draws_own() {
+        row = row.child(mark("trade-own", own_trade_toggle_width(cx)));
+    }
+    if resolved.draws_size() {
+        row = row.child(section().child(captioned_strip(
+            "toolbar-size-caption",
+            fit.size_caption.clone(),
+            p,
+            strip("toolbar-size-presets", &resolved.size, MoonAccent::Amber),
+            None,
+            inner_gap,
+            cx,
+        )));
+    }
+    if resolved.draws_lev() {
+        let mut lev = section().child(mark("trade-lev", design::font_w(cx, LEV_W)));
+        if resolved.draws_max() {
+            if let Some(text) = fit.max_order_caption.clone() {
+                lev = lev.child(strip_caption(text, p, cx));
+            }
+            let value_w =
+                design::ui_text_width_zoomed(cx, max_value, design::BODY_TEXT, 400.0, true);
+            lev = lev.child(mark("toolbar-max-order", value_w));
+        }
+        row = row.child(design::chrome_divider(cx, p)).child(lev);
+    }
+    if resolved.draws_sl_section() {
+        let mut risk = section();
+        if resolved.draws_sl_toggle() {
+            risk = risk.child(mark("trade-sl-toggle", sl_toggle_width(cx)));
+        }
+        if resolved.draws_sl() {
+            risk = risk.child(mark("trade-sl", design::font_w(cx, SL_W)));
+        }
+        row = row.child(design::chrome_divider(cx, p)).child(risk);
+    }
+    if resolved.draws_exit() {
+        let mut exit = section();
+        if resolved.draws_tp() {
+            exit = exit.child(mark("trade-tp", design::font_w(cx, TP_W)));
+        }
+        if resolved.draws_sells() {
+            exit = exit.child(captioned_strip(
+                "toolbar-sell-caption",
+                fit.sell_caption.clone(),
+                p,
+                strip("toolbar-sell-presets", &resolved.sell, MoonAccent::Blue),
+                None,
+                inner_gap,
+                cx,
+            ));
+        }
+        row = row.child(design::chrome_divider(cx, p)).child(exit);
+    }
+    if resolved.draws_live() {
+        row = row
+            .child(design::chrome_divider(cx, p))
+            .child(section().child(mark("trade-live", design::font_w(cx, LIVE_W))));
+    }
+    row = row.child(div().flex_1());
+    let folds = fit.launchers;
+    let shows_any = |set: &[Launcher]| set.iter().any(|&launcher| folds.shows(launcher));
+    if shows_any(&[Launcher::ProfitMonitor, Launcher::Screener]) {
+        row = row.child(design::chrome_divider(cx, p)).child(
+            section()
+                .children(button(Launcher::ProfitMonitor))
+                .children(button(Launcher::Screener)),
+        );
+    }
+    if shows_any(&[Launcher::Strategies, Launcher::Analytics]) {
+        row = row.child(design::chrome_divider(cx, p)).child(
+            section()
+                .children(button(Launcher::Strategies))
+                .children(button(Launcher::Analytics)),
+        );
+    }
+    if folds.shows(Launcher::Settings) || folds.folded > 0 {
+        let mut settings_section = section().children(button(Launcher::Settings));
+        if folds.folded > 0 {
+            settings_section =
+                settings_section.child(mark("toolbar-overflow", design::glyph_btn_w(cx)));
+        }
+        if folds.pinned {
+            settings_section = pin_overflow_section(settings_section, design::is_facet(cx), p, cx);
+        }
+        row = row
+            .child(design::chrome_divider(cx, p))
+            .child(settings_section);
+    }
+    row
+}
+
+/// At the minimum window the full trading set is on the row, in Russian and English.
+///
+/// Wider UI scale may omit whole tail controls. No width from the minimum to 1700 leaves a
+/// control partly outside the row or under the overflow button.
+#[gpui::test]
+fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+    use moon_core::config::{Language, UiThemeMode};
+
+    crate::test_locale::warm();
+    let min = crate::window::group_window::GROUP_WINDOW_MIN_W;
+    // 2.0 is large enough that the unscaled minimum cannot hold the full set, so the tail pass runs.
+    for scale in [1.0_f32, 2.0] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, scale),
+                app,
+            )
+        });
+        let window = cx.open_window(size(px(1_800.0), px(80.0)), |_, _| Live9RowProbe {
+            width: min,
+            manual: false,
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        for language in [Language::Ru, Language::En] {
+            let _locale = crate::test_locale::force(language.code());
+            for manual in [false, true] {
+                for width in live9_row_widths() {
+                    window
+                        .update(cx, |probe, _, app| {
+                            probe.width = width;
+                            probe.manual = manual;
+                            app.notify();
+                        })
+                        .unwrap();
+                    visual.update(|window, app| {
+                        let _ = window.draw(app);
+                    });
+                    let at = format!(
+                        "scale {scale} {} {} width {width}",
+                        language.code(),
+                        if manual { "manual" } else { "auto" }
+                    );
+                    let resolved = cx.update(|app| {
+                        let (sizes, sells, max_value) = live9_row_values(manual);
+                        let screener = t!("toolbar.screener").to_string();
+                        let analytics = t!("toolbar.analytics").to_string();
+                        let strategies = t!("toolbar.strategies").to_string();
+                        let settings = t!("shell.settings_btn").to_string();
+                        let max_caption = t!("toolbar.max_order_short").to_string();
+                        resolve_row(
+                            app,
+                            width,
+                            super::strips::size_labels(sizes),
+                            super::strips::sell_labels(sells),
+                            6,
+                            6,
+                            LauncherLabels {
+                                screener: &screener,
+                                analytics: &analytics,
+                                strategies: &strategies,
+                                settings: &settings,
+                            },
+                            &max_caption,
+                            max_value,
+                            RowShape {
+                                own_trade: true,
+                                leverage: true,
+                                take_profit: true,
+                                sells: true,
+                                live: true,
+                                launchers: [true; 5],
+                            },
+                        )
+                    });
+                    if scale == 1.0 && width == min {
+                        assert_eq!(
+                            resolved.hide,
+                            TailHide::none(),
+                            "full set must fit at the minimum ({at}); budgeted {} root {} inner {}",
+                            resolved.fit.launchers.width,
+                            resolved.rule_gap,
+                            resolved.inner_gap,
+                        );
+                        assert_eq!(resolved.size.count(), 6, "{at}");
+                        assert_eq!(resolved.sell.count(), 6, "{at}");
+                    } else {
+                        assert!(
+                            live9_omission_is_a_tail(resolved.hide, 6, 6),
+                            "{at} {:?}",
+                            resolved.hide
+                        );
+                    }
+                    let row = visual
+                        .debug_bounds("toolbar")
+                        .unwrap_or_else(|| panic!("row {at}"));
+                    let overflow = visual.debug_bounds("toolbar-overflow");
+                    let trading = [
+                        ("trade-own", resolved.draws_own()),
+                        (
+                            "toolbar-size-presets",
+                            resolved.draws_size() && resolved.size.count() > 0,
+                        ),
+                        ("trade-lev", resolved.draws_lev()),
+                        ("toolbar-max-order", resolved.draws_max()),
+                        ("trade-sl-toggle", resolved.draws_sl_toggle()),
+                        ("trade-sl", resolved.draws_sl()),
+                        ("trade-tp", resolved.draws_tp()),
+                        ("toolbar-sell-presets", resolved.draws_sells()),
+                        ("trade-live", resolved.draws_live()),
+                    ];
+                    for (sel, drawn) in trading {
+                        let bounds = visual.debug_bounds(sel);
+                        assert_eq!(bounds.is_some(), drawn, "{sel} {at}");
+                        if let Some(bounds) = bounds {
+                            assert!(
+                                live9_inside(bounds, row),
+                                "{sel} sticks out of the row {at} {bounds:?} {row:?}"
+                            );
+                            if let Some(overflow) = overflow {
+                                assert!(
+                                    !live9_overlaps(bounds, overflow),
+                                    "{sel} is under the overflow button {at}"
+                                );
+                                assert!(
+                                    bounds.origin.x + px(0.5) < overflow.right(),
+                                    "{sel} paints past the overflow button {at}"
+                                );
+                            }
+                        }
+                    }
+                    if let Some(overflow) = overflow {
+                        assert!(
+                            live9_inside(overflow, row),
+                            "overflow button leaves the row {at} {overflow:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `child` lies within `parent` horizontally, with half a pixel of rounding slack.
+fn live9_inside(child: Bounds<Pixels>, parent: Bounds<Pixels>) -> bool {
+    child.origin.x + px(0.5) >= parent.origin.x && child.right() <= parent.right() + px(0.5)
+}
+
+/// `a` and `b` share no area beyond rounding slack.
+fn live9_overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    a.origin.x + px(0.5) < b.right()
+        && b.origin.x + px(0.5) < a.right()
+        && a.origin.y + px(0.5) < b.bottom()
+        && b.origin.y + px(0.5) < a.bottom()
 }

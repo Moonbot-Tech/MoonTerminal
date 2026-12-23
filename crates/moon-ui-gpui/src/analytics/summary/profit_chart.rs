@@ -483,17 +483,27 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
     ranked.sort_by(|a, b| b.total.total_cmp(&a.total));
     let mut left = width - fixed_labels;
     let mut named = 0;
+    // One dot per unnamed core, the word, and the summed result, plus the row gap in front.
+    let folded_width = |rest: &[&ShownCore]| -> f32 {
+        if rest.is_empty() {
+            return 0.0;
+        }
+        let n = rest.len() as f32;
+        let sum: f64 = rest.iter().map(|core| core.total).sum();
+        let value = fmt_signed(sum);
+        gap + n * swatch + (n + 1.0) * inner + measure(&others) + measure(&value)
+    };
     for (k, core) in ranked.iter().take(MAX_NAMES).enumerate() {
         let name = crate::display_text::flatten_lines(&core.name);
         let value = fmt_signed(core.total);
         let fixed = gap + swatch + 2.0 * inner + measure(&value);
-        let reserve = if k + 1 < ranked.len() {
-            gap + measure(&others)
-        } else {
-            0.0
-        };
-        let available = (left - fixed - reserve).floor();
         let name_w = measure(&name);
+        // Reserve the folded chip when it fits in the row, so a long name truncates before the
+        // chip leaves. A chip wider than the whole row is not reserved: it would drop every
+        // leader and still paint past the card.
+        let full = folded_width(&ranked[k + 1..]);
+        let reserve = if full <= left { full } else { 0.0 };
+        let available = (left - fixed - reserve).floor();
         if available < name_w && (k > 0 || available < measure("…")) {
             break;
         }
@@ -524,16 +534,40 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                         .child(value),
                 ),
         );
-        left -= fixed + name_w;
+        // Charge the width the row actually assigns. A truncated name is narrower than its
+        // text, and charging the full text drops a folded chip that still fits.
+        left -= fixed + name_w.min(available);
         named = i;
     }
     if named < ranked.len() {
-        row = row.child(
-            div()
+        let unnamed = &ranked[named..];
+        let need = folded_width(unnamed);
+        // `left` is the room in front of the drawdown. A chip wider than that gives way.
+        if need <= left {
+            let sum: f64 = unnamed.iter().map(|core| core.total).sum();
+            let value = fmt_signed(sum);
+            let mut entry = h_flex()
                 .debug_selector(|| "sum-chart-others".into())
                 .flex_none()
-                .child(others),
-        );
+                .whitespace_nowrap()
+                .items_center()
+                .gap(px(inner));
+            for core in unnamed {
+                let ix = core.ix;
+                entry = entry.child(
+                    dot(core.color).debug_selector(move || format!("sum-chart-others-dot-{ix}")),
+                );
+            }
+            row = row.child(
+                entry.child(others).child(
+                    div()
+                        .debug_selector(|| "sum-chart-others-value".into())
+                        .flex_none()
+                        .text_color(moon(sign_color(p, sum)))
+                        .child(value),
+                ),
+            );
+        }
     }
     row.child(
         h_flex()

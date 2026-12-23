@@ -14,7 +14,47 @@ fn header_core_trigger_follows_content_until_the_label_cap() {
     let capped = fit_header_core_trigger("ABCDEFGHIJK", 10.0, 4.0, measure);
 
     assert_eq!(short, ("AB".to_string(), 6.0));
-    assert_eq!(capped, ("ABCDEFGHI…".to_string(), 14.0));
+    // Last eight characters stay. The old prefix cut ended in the ellipsis and hid the tail.
+    assert_eq!(capped, ("A…DEFGHIJK".to_string(), 14.0));
+    assert!(capped.0.ends_with("DEFGHIJK"));
+
+    let tight = fit_header_core_trigger("ABCDEFGHIJKLMNOP", 9.0, 4.0, measure);
+    assert_eq!(tight.0, "…IJKLMNOP");
+    let forced = fit_header_core_trigger("ABCDEFGHIJKLMNOP", 4.0, 1.0, measure);
+    assert!(forced.0.ends_with("IJKLMNOP"), "{}", forced.0);
+}
+
+/// Body of one function, cut at the next item so a later function cannot satisfy the assert.
+fn fn_body<'a>(source: &'a str, name: &str) -> &'a str {
+    let rest = source
+        .split(&format!("fn {name}("))
+        .nth(1)
+        .unwrap_or_else(|| panic!("{name}"));
+    let end = rest
+        .find("\nfn ")
+        .into_iter()
+        .chain(rest.find("\npub"))
+        .min()
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// The core pill's caret is the workspace glyph, centered, and absent in Auto.
+///
+/// MoonUI's built-in caret is an 8px glyph pinned 5px from the top. Auto must stay caret-free.
+#[test]
+fn header_core_pill_caret_matches_the_workspace_glyph() {
+    let source = include_str!("../terminal_chrome.rs");
+    let pill = fn_body(source, "header_core_pill");
+    let workspace = fn_body(source, "workspace_pill");
+    assert!(pill.contains(".caret(false)"));
+    assert!(pill.contains("if !auto"));
+    assert!(pill.contains("MoonButtonSize::tier_icon_size(MoonSize::Xs)"));
+    assert!(workspace.contains("MoonButtonSize::tier_icon_size(MoonSize::Xs)"));
+    assert!(pill.contains("MoonDisclosureDirection::DownUp"));
+    assert!(workspace.contains("MoonDisclosureDirection::DownUp"));
+    assert!(pill.contains("let caret_top = (trigger_h - design::ui_value(cx, caret_size)) / 2.0"));
+    assert!(!workspace.contains("fn header_core_pill("));
 }
 
 /// The preview's hit shield must expose the full currency and the stale marker.

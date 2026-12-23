@@ -1454,17 +1454,30 @@ fn profit_legend_folds_long_names_below_the_plot(cx: &mut gpui::TestAppContext) 
                 assert_eq!(count, 3, "leaders folded with room to spare ({at})");
             }
             let others = bounds(visual, "sum-chart-others", at);
-            let need = visual.update(|_, cx| {
-                design::mono_caption_text_width(cx, &t!("analytics.sum.chart.others"), 400.0)
-            });
-            assert!(
-                fits(others, need) && previous.right() <= others.origin.x,
-                "{at}"
-            );
+            assert!(previous.right() <= others.origin.x, "{at}");
             assert!(
                 inside(others, card) && others.origin.y == total.origin.y,
                 "{at}"
             );
+            let mut folded = 0.0f64;
+            let mut folded_n = 0;
+            for ix in 0..5 {
+                if visual
+                    .debug_bounds(leak(format!("sum-chart-core-{ix}")))
+                    .is_some()
+                {
+                    continue;
+                }
+                let dot = bounds(visual, &format!("sum-chart-others-dot-{ix}"), at);
+                assert!(inside(dot, others), "{at}");
+                folded += data.core_days[ix].total;
+                folded_n += 1;
+            }
+            assert!(folded_n >= 1, "folded lines have no dots ({at})");
+            let value = bounds(visual, "sum-chart-others-value", at);
+            let text = super::super::fmt_signed(folded);
+            let need = visual.update(|_, cx| design::mono_caption_text_width(cx, &text, 400.0));
+            assert!(inside(value, others) && fits(value, need), "{at}");
         },
     );
 }

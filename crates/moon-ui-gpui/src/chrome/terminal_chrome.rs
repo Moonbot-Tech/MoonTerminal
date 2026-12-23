@@ -7,9 +7,9 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonMenuItem, MoonPalette, MoonPopover,
-    MoonPopoverPlacement, MoonPopupMenu, MoonRect, MoonSelectorPill, MoonSelectorSegment, MoonSize,
-    MoonTag, MoonWindowFrame, h_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonMenuItem, MoonPalette,
+    MoonPopover, MoonPopoverPlacement, MoonPopupMenu, MoonRect, MoonSelectorPill,
+    MoonSelectorSegment, MoonSize, MoonTag, MoonWindowFrame, h_flex,
 };
 use rust_i18n::t;
 
@@ -987,7 +987,7 @@ pub(super) fn fit_header_core_trigger(
     chrome_w: f32,
     measure: impl Fn(&str) -> f32,
 ) -> (String, f32) {
-    let (label, label_w) = design::fit_text(text, max_label_w, measure);
+    let (label, label_w) = design::fit_text_middle(text, max_label_w, measure);
     (label, (label_w + chrome_w).ceil())
 }
 
@@ -1011,12 +1011,15 @@ pub(super) fn header_core_pill(
 ) -> Div {
     // Chrome outside the label: left/right padding, status dot, gap, and borders. The absolute
     // caret occupies the right-padding reservation instead of adding another flex child.
-    let (active_name, trigger_w) = fit_header_core_trigger(
-        raw_active_name,
-        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
-        design::ui_value(cx, 44.0),
-        |text| design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true),
-    );
+    let label_cap = header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx);
+    let chrome_w = design::ui_value(cx, 44.0);
+    let (active_name, measured_w) =
+        fit_header_core_trigger(raw_active_name, label_cap, chrome_w, |text| {
+            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500.0, true)
+        });
+    // The middle cut keeps the last eight characters even when they are wider than the cap.
+    // Layout stays inside the cap; the clip hides the extra instead of pushing the next control.
+    let trigger_w = measured_w.min((label_cap + chrome_w).ceil());
     let trigger_h = design::action_control_h_value(cx);
     // `MoonSelectorPill` takes `height` and `radius` in DESIGN units and scales them by
     // `tokens.ui()` itself, while `bounds` takes final pixels. `trigger_h` is already scaled, so
@@ -1024,10 +1027,17 @@ pub(super) fn header_core_pill(
     // otherwise the radius is scaled twice and the pill stops being a stadium at any `ui_scale`
     // other than the default 1.0, where the double multiply is invisible.
     let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
-    div()
+    // Same glyph and size as the workspace pills (`workspace_pill`). MoonUI's own caret is 8px
+    // and pinned 5px from the top, so it sits high and thin beside those controls. The pill's
+    // right pad (23) already reserves the caret's slot; center this glyph in that pad.
+    let caret_size = MoonButtonSize::tier_icon_size(MoonSize::Xs);
+    let caret_inset = (23.0 - caret_size) / 2.0;
+    let caret_top = (trigger_h - design::ui_value(cx, caret_size)) / 2.0;
+    let mut pill = div()
         .debug_selector(|| "core".into())
         .relative()
         .flex_none()
+        .overflow_hidden()
         .w(px(trigger_w))
         .h(px(trigger_h))
         .child(
@@ -1037,7 +1047,7 @@ pub(super) fn header_core_pill(
                 .radius(trigger_h_units / 2.0)
                 .leading_dot(dot_color)
                 .disabled(auto)
-                .caret(!auto)
+                .caret(false)
                 .segment(
                     MoonSelectorSegment::new(active_name)
                         .color(p.text)
@@ -1045,7 +1055,21 @@ pub(super) fn header_core_pill(
                         .font_size(design::body_font_base(cx, 0.0)),
                 )
                 .render(),
-        )
+        );
+    if !auto {
+        pill = pill.child(
+            div()
+                .absolute()
+                .right(design::ui_px(cx, caret_inset))
+                .top(px(caret_top))
+                .child(
+                    moon_ui::MoonDisclosure::glyph(false)
+                        .direction(moon_ui::MoonDisclosureDirection::DownUp)
+                        .size(caret_size),
+                ),
+        );
+    }
+    pill
 }
 
 /// Build the active-core control for Classic or the passive Auto workspace scope indicator.

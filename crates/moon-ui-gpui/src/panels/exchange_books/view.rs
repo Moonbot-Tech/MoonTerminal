@@ -745,13 +745,10 @@ pub(super) fn empty_message(model: &BooksViewModel) -> Option<EmptyMessage> {
         PanelState::NoChart => (t!("exchange_books.no_chart"), None),
         PanelState::Loading => (t!("exchange_books.loading"), None),
         PanelState::OneCore => (t!("exchange_books.one_core"), None),
-        PanelState::HiddenByMode => {
-            let coin = model
-                .instrument
-                .as_ref()
-                .map_or(model.pair.as_str(), |i| i.chart.coin.as_str());
-            (t!("exchange_books.no_other_venues", coin = coin), None)
-        }
+        PanelState::HiddenByMode => (
+            t!("exchange_books.hidden_by_mode"),
+            Some(t!("exchange_books.hidden_by_mode_help")),
+        ),
         PanelState::AllOnChartMarket => (
             t!("exchange_books.same_market"),
             Some(t!("exchange_books.same_market_help")),
