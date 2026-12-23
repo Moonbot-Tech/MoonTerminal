@@ -207,6 +207,11 @@ impl Panel for HeaderProbe {
         Some(super::dock_label(self.0, &self.1))
     }
 
+    /// Mirror the live panel's ticker even when the inline tab is empty.
+    fn overflow_label(&self, _: &gpui::App) -> Option<gpui::SharedString> {
+        Some(self.0.symbol().into())
+    }
+
     /// Let MoonUI own the activation transition, as in the real dock.
     fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<Self>) {
         self.1.set_active(active);
@@ -250,26 +255,34 @@ impl Render for DockProbe {
     }
 }
 
-/// The live panel needs a session. Pin its delegation to the rule exercised by the dock
-/// fixture so that putting a raw ticker back on the live tab also fails the layout test.
+/// The live panel needs a session. Pin both labels to the fixture's rules so the
+/// active ticker is neither repeated on the tab nor missing from the menu.
 #[test]
 fn btc_mini_header_uses_the_tested_dock_label() {
     let (_, panel) = include_str!("mod.rs")
         .split_once("impl Panel for BtcMiniPanel")
         .expect("live panel");
-    let (_, label) = panel.split_once("fn tab_name(").expect("tab label");
-    let (_, body) = label.split_once('{').expect("tab label body");
-    let (body, _) = body.split_once('}').expect("end of tab label");
-    assert_eq!(body.trim(), "Some(dock_label(self.held.coin, &self.gate))");
+    for (method, expected) in [
+        (
+            "fn tab_name(",
+            "Some(dock_label(self.held.coin, &self.gate))",
+        ),
+        ("fn overflow_label(", "Some(self.held.coin.symbol().into())"),
+    ] {
+        let (_, label) = panel.split_once(method).expect(method);
+        let (_, body) = label.split_once('{').expect("label body");
+        let (body, _) = body.split_once('}').expect("end of label");
+        assert_eq!(body.trim(), expected, "{method}");
+    }
 }
 
-/// A separate tab caption would repeat the selected ticker beside the two switch cells.
+/// Reusing the empty active tab caption in the overflow menu leaves its checked row blank.
 /// Check both picks with the narrow and wide dock controls present.
 #[gpui::test]
 fn btc_mini_header_names_each_coin_once(cx: &mut TestAppContext) {
     cx.update(moon_ui::init);
     for width in [178., 340.] {
-        for selected in [MiniCoin::Btc, MiniCoin::Eth] {
+        for (selected, ticker) in [(MiniCoin::Btc, "BTC"), (MiniCoin::Eth, "ETH")] {
             let panel = cx.new(|_| HeaderProbe(selected, Default::default()));
             let win = cx.open_window(size(px(width), px(205.)), |_, _| DockProbe(panel.clone()));
             let mut view = VisualTestContext::from_window(win.into(), cx);
@@ -286,9 +299,11 @@ fn btc_mini_header_names_each_coin_once(cx: &mut TestAppContext) {
             view.update(|window, app| {
                 let tab = panel.read(app).tab_name(app).expect("no panel ID fallback");
                 assert!(tab.is_empty(), "{width}: {tab} repeats a switch label");
+                assert_eq!(panel.read(app).overflow_label(app).as_deref(), Some(ticker));
                 panel.update(app, |p, cx| {
                     p.set_active(false, window, cx);
                     assert_eq!(p.tab_name(cx).as_deref(), Some(selected.symbol()));
+                    assert_eq!(p.overflow_label(cx).as_deref(), Some(ticker));
                 });
                 window.remove_window();
             });
