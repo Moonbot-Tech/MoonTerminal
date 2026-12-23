@@ -7,6 +7,7 @@ use moon_core::venue::CoreVenue;
 use moon_core::venue::caption::WireCaption;
 use std::collections::HashMap;
 
+use super::access::CoreAccess;
 use super::adapter::venue_key;
 use super::columns::{ChartMarket, ColumnSpec, CoreFacts, Exclusion, VenueKey, eligible_market};
 
@@ -100,7 +101,7 @@ pub(super) fn roster(
             (_, None) if members().any(|f| hidden(f.core)) => Availability::Hidden,
             (Some(chart), None) => Availability::Excluded(
                 members()
-                    .filter(|f| f.workspace_allowed)
+                    .filter(|f| f.access != CoreAccess::None)
                     .find_map(|f| eligible_market(chart, f).err())
                     .unwrap_or(Exclusion::Workspace),
             ),

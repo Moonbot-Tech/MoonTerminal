@@ -17,6 +17,7 @@ use adapter::{BooksViewModel, Catalog, Grid, Instrument, Ledger, RowBinding};
 use columns::VenueKey;
 use lifecycle::OrderStatus;
 
+mod access;
 mod adapter;
 mod alignment;
 mod columns;

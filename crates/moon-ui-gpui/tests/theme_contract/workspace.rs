@@ -696,6 +696,26 @@ fn auto_rail_prewarm_and_exchange_only_logo_contract_stays_explicit() {
     );
 }
 
+/// The Exchange books panel shows books of cores that a MANUAL window does not display. Its
+/// order paths must keep refusing those cores even if a press reaches them.
+#[test]
+fn view_only_books_never_widen_the_dispatch_check() {
+    let routing = code_only(&read_src("backend/request_routing.rs"));
+    let check = braced_body(&routing, "fn workspace_action_allows_core(");
+    assert!(
+        check.contains("self.core_belongs_to_group(group, core)")
+            && check.contains("&& self.core_displayed_in_group(group, core)")
+            && !check.contains("CoreAccess"),
+        "an undisplayed core must stay refused in every mode"
+    );
+    let trade = code_only(&read_src("panels/chart/trade.rs"));
+    let send = braced_body(&trade, "fn send_book_order(");
+    assert!(
+        send.contains("workspace_action_allows_core"),
+        "a book order must be authorized again at dispatch"
+    );
+}
+
 /// Inventory every workspace-scoped query/cache/menu/action adapter and the three deliberate
 /// aggregate exceptions, so a new direct retained-core consumer cannot bypass the authority.
 #[test]
@@ -714,9 +734,10 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
             "workspace_action_allows_core",
         ),
         (
-            "panels/exchange_books/panel.rs",
+            "panels/exchange_books/access.rs",
             "workspace_action_allows_core",
         ),
+        ("panels/exchange_books/panel.rs", "CoreAccess::of"),
         (
             "panels/chart/market_actions.rs",
             "workspace_action_allows_core",

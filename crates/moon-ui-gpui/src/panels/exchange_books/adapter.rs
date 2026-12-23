@@ -13,6 +13,7 @@ use moon_core::session::{CoreId, CoreStore};
 use moon_core::util::now_unix_ms_i64;
 use moon_core::venue::CoreVenue;
 
+use super::access::CoreAccess;
 use super::alignment::Band;
 use super::columns::{
     self, ChartMarket, ColumnSpec, CoreFacts, Exclusion, Listing, PanelState, VenueKey,
@@ -224,7 +225,8 @@ impl Catalog {
         let mut outside = Vec::new();
         for (_, members) in core_menu_sections(&ordered, venues) {
             for (core, name) in members {
-                let allowed = b.workspace_action_allows_core(Some(group), core);
+                let access = CoreAccess::of(b, group, core);
+                let allowed = access != CoreAccess::None;
                 let Some(venue) = venues.get(&core).map(venue_key) else {
                     if chart.is_some_and(|chart| core != chart.core) {
                         if allowed {
@@ -273,9 +275,9 @@ impl Catalog {
                     order: facts.len(),
                     venue,
                     connected: connected(b.session.store(), core),
-                    workspace_allowed: allowed,
+                    access,
                     listing,
-                    size_usdt: if allowed {
+                    size_usdt: if access == CoreAccess::Trade {
                         b.prospective_order_usd(core)
                     } else {
                         None
@@ -289,7 +291,7 @@ impl Catalog {
                     .servers
                     .iter()
                     .any(|s| s.id == id && s.group == group)
-                    && !b.core_displayed_in_group(group, id)
+                    && hidden_by_mode(b, group, id)
             })
         };
         let instrument = match instrument {
@@ -321,7 +323,7 @@ impl Catalog {
                     .sessions()
                     .iter()
                     .map(|s| (s.id, s.group.as_str())),
-                |core| b.core_displayed_in_group(group, core),
+                |core| hidden_by_mode(b, group, core),
             ) {
                 state = PanelState::HiddenByMode;
             } else if !outside.is_empty() {
@@ -352,6 +354,11 @@ impl Catalog {
     }
 }
 
+/// A view-only core contributes its book, so its mode hides nothing from this panel.
+fn hidden_by_mode(b: &Backend, group: &str, core: CoreId) -> bool {
+    !b.core_displayed_in_group(group, core) && CoreAccess::of(b, group, core) == CoreAccess::None
+}
+
 /// Only a connected core in this group can be restored by changing visibility.
 /// The chart's own venue would still be excluded even if every core were visible.
 fn has_hidden_book<'a>(
@@ -360,13 +367,13 @@ fn has_hidden_book<'a>(
     store: &CoreStore,
     group: &str,
     mut sessions: impl Iterator<Item = (CoreId, &'a str)>,
-    displayed: impl Fn(CoreId) -> bool,
+    hidden: impl Fn(CoreId) -> bool,
 ) -> bool {
     sessions.any(|(core, owner)| {
         owner == group
             && core != chart.core
             && connected(store, core)
-            && !displayed(core)
+            && hidden(core)
             && venues
                 .get(&core)
                 .is_none_or(|venue| venue_key(venue) != chart.venue)
@@ -776,6 +783,16 @@ impl BookColumn {
         !self.selected.connected || self.stale
     }
 
+    /// This core takes no orders here, so its book has neither a click target nor an amount.
+    pub(super) fn view_only(&self) -> bool {
+        self.selected.access != CoreAccess::Trade
+    }
+
+    /// The amount is worth a label only on a core that trades with another size than the chart's.
+    pub(super) fn own_size(&self, chart: Option<f64>) -> bool {
+        !self.view_only() && self.selected.size_usdt != chart
+    }
+
     /// Never borrow another picker's market when the selected catalog is still unresolved.
     fn market(&self) -> Option<&str> {
         match &self.selected.listing {
@@ -805,6 +822,8 @@ impl BookColumn {
     }
 
     /// Capture the address and exact sizing and precision inputs at render or dispatch time.
+    /// A view-only core has none, which removes every handler and fails the check of a press
+    /// painted while the core could still trade.
     fn target(
         &self,
         store: &CoreStore,
@@ -813,6 +832,9 @@ impl BookColumn {
         col_tick: f64,
         revision: MarketRevisions,
     ) -> Option<OrderTarget> {
+        if self.view_only() {
+            return None;
+        }
         let core = self.selected.core;
         let data = store.core(core)?;
         if data.status != ConnStatus::Ready {
@@ -1209,6 +1231,7 @@ impl BooksViewModel {
             selected.name.hash(&mut sig);
             selected.venue.hash(&mut sig);
             selected.connected.hash(&mut sig);
+            selected.access.hash(&mut sig);
             selected.listing.hash(&mut sig);
             selected.size_usdt.map(f64::to_bits).hash(&mut sig);
             b.session

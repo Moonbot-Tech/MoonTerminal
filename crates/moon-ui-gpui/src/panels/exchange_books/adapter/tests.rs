@@ -10,7 +10,8 @@ use moon_core::market::{MarketDataSource, MarketLabel, MarketStore};
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 
-use super::super::columns::{ChartMarket, CoreFacts, Listing, build_columns};
+use super::super::access::CoreAccess;
+use super::super::columns::{ChartMarket, CoreFacts, Listing, PanelState, build_columns};
 use super::super::grid;
 use super::super::lifecycle::{OrderStatus, SentOrder};
 use super::super::panel::{book_placement, press_count};
@@ -60,7 +61,7 @@ fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
             order: core as usize,
             venue: venue_key(&venues[&core]),
             connected: true,
-            workspace_allowed: true,
+            access: CoreAccess::Trade,
             listing: Listing::Listed {
                 market: format!("{coin}-{core}"),
                 coin: coin.to_string(),
@@ -162,6 +163,14 @@ impl BooksViewModel {
     /// Prepare a single displayed venue for native rendering and GPU capture.
     pub(in crate::panels::exchange_books) fn routed_fixture(half_rows: i64) -> Self {
         let (mut books, source) = Self::routed_source();
+        books.sample_fixture(&source, half_rows, super::now_unix_ms_i64());
+        books
+    }
+
+    /// The same routed book on a core that this window only views.
+    pub(in crate::panels::exchange_books) fn viewed_fixture(half_rows: i64) -> Self {
+        let (mut books, source) = Self::routed_source();
+        books.columns[0].selected.access = CoreAccess::View;
         books.sample_fixture(&source, half_rows, super::now_unix_ms_i64());
         books
     }
@@ -539,15 +548,16 @@ fn neighboring_books_share_a_window_with_both_spreads() {
     }
 }
 
-/// A hidden connected venue in this group needs a visibility hint. A disconnected
-/// session, the chart venue and a core in another group cannot be restored that way.
+/// A connected venue that this window neither trades nor views needs a visibility hint. The
+/// chart venue and a core in another group cannot be restored that way, and a MANUAL window
+/// already views its AUTO cores.
 #[test]
 fn hidden_book_requires_a_connected_other_venue_in_the_group() {
     use crate::test_support::fixtures::PanelFixture;
     use moon_core::config::{WorkspaceMembership, WorkspaceMode};
 
     let mut fleet = PanelFixture::new(2, 0, 0, 0, 0);
-    fleet.config.servers[1].workspace_membership = WorkspaceMembership::AutoOnly;
+    fleet.config.servers[1].workspace_membership = WorkspaceMembership::ClassicOnly;
     let chart = model(1, "XALPHA", None)
         .instrument
         .expect("instrument")
@@ -561,25 +571,180 @@ fn hidden_book_requires_a_connected_other_venue_in_the_group() {
             group,
             fleet.sessions.iter().map(|s| (s.id, s.group.as_str())),
             |id| {
-                fleet
+                let shown = fleet
                     .config
                     .servers
                     .iter()
                     .find(|s| s.id == id)
                     .expect("configured")
                     .workspace_membership
-                    .displays_in(mode)
+                    .displays_in(mode);
+                !shown && CoreAccess::decide(shown, mode, true, shown) == CoreAccess::None
             },
         )
     };
-    assert!(hidden(&fleet, 2, WorkspaceMode::Classic));
-    assert!(!hidden(&fleet, 1, WorkspaceMode::Classic));
-    assert!(!hidden(&fleet, 2, WorkspaceMode::AutoTrading));
-    fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Disconnected;
+    assert!(hidden(&fleet, 2, WorkspaceMode::AutoTrading));
+    assert!(!hidden(&fleet, 1, WorkspaceMode::AutoTrading));
     assert!(!hidden(&fleet, 2, WorkspaceMode::Classic));
+    fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Disconnected;
+    assert!(!hidden(&fleet, 2, WorkspaceMode::AutoTrading));
     fleet.store.core_mut(2).expect("consumer").status = ConnStatus::Ready;
     fleet.sessions[1].group = "OTHER".into();
+    assert!(!hidden(&fleet, 2, WorkspaceMode::AutoTrading));
+    fleet.sessions[1].group = fleet.sessions[0].group.clone();
+    fleet.config.servers[1].workspace_membership = WorkspaceMembership::AutoOnly;
     assert!(!hidden(&fleet, 2, WorkspaceMode::Classic));
+}
+
+/// Only the display membership separates a view-only core from a tradable one.
+#[test]
+fn only_a_manual_window_views_the_cores_of_the_other_mode() {
+    use moon_core::config::{WorkspaceMembership, WorkspaceMode};
+
+    let access = |membership: WorkspaceMembership, mode, member| {
+        let shown = membership.displays_in(mode);
+        CoreAccess::decide(member && shown, mode, member, shown)
+    };
+    let (manual, auto) = (WorkspaceMode::Classic, WorkspaceMode::AutoTrading);
+    for (membership, mode, member, expected) in [
+        (WorkspaceMembership::Both, manual, true, CoreAccess::Trade),
+        (
+            WorkspaceMembership::AutoOnly,
+            manual,
+            true,
+            CoreAccess::View,
+        ),
+        (
+            WorkspaceMembership::AutoOnly,
+            manual,
+            false,
+            CoreAccess::None,
+        ),
+        (WorkspaceMembership::Both, manual, false, CoreAccess::None),
+        (WorkspaceMembership::AutoOnly, auto, true, CoreAccess::Trade),
+        (
+            WorkspaceMembership::ClassicOnly,
+            auto,
+            true,
+            CoreAccess::None,
+        ),
+    ] {
+        assert_eq!(
+            access(membership, mode, member),
+            expected,
+            "{membership:?} {mode:?} member={member}"
+        );
+    }
+    // A core outside the selected Auto scope is displayed yet refused, in AUTO only.
+    assert_eq!(
+        CoreAccess::decide(false, auto, true, true),
+        CoreAccess::None
+    );
+}
+
+/// The model of a window in which core 2 works in AUTO and core 3 has the given access.
+/// Both serve the only venue besides the chart's.
+fn viewed(sibling: CoreAccess, picks: &HashMap<super::VenueKey, CoreId>) -> BooksViewModel {
+    let venues = HashMap::from([
+        (1, CoreVenue::from_id(ExchangeId::new(1))),
+        (2, CoreVenue::from_id(ExchangeId::new(2))),
+        (3, CoreVenue::from_id(ExchangeId::new(2))),
+    ]);
+    let base = model(1, "XALPHA", None);
+    let mut first = base.columns[0].selected.clone();
+    first.access = CoreAccess::View;
+    first.size_usdt = None;
+    let mut second = base.columns[0].selected.clone();
+    second.core = 3;
+    second.order = 3;
+    second.name = "CORE_3".into();
+    second.access = sibling;
+    second.listing = Listing::Listed {
+        market: "XALPHA-3".into(),
+        coin: "XALPHA".into(),
+        quote: "USDT".into(),
+    };
+    let facts = [first, second];
+    let chart = &base.instrument.as_ref().expect("chart").chart;
+    let (specs, state) = build_columns(chart, &facts);
+    let mut books = BooksViewModel {
+        venues: super::venues::roster(Some(chart), &facts, &specs, &venues, |_| false),
+        columns: select_columns(&specs, &facts, picks, &venues),
+        size: Some(50.0),
+        instrument: base.instrument,
+        state,
+        ..Default::default()
+    };
+    books.project(None);
+    books
+}
+
+/// A venue that only AUTO cores reach is an ordinary available one: it has a column, a place
+/// in the counter and a subscription. A tradable sibling takes the venue over completely.
+#[test]
+fn a_view_only_core_opens_a_venue_no_tradable_core_reaches() {
+    let books = viewed(CoreAccess::None, &HashMap::new());
+    assert_eq!(books.state, PanelState::Columns);
+    assert_eq!(books.columns.len(), 1);
+    assert_eq!(books.columns[0].cores, [2]);
+    assert!(books.columns[0].view_only());
+    assert_eq!(books.chooser.count(), Some((1, 1)));
+    assert_eq!(books.desired(), HashSet::from([(2, "XALPHA-2".into())]));
+    // A missing amount is not an override worth a label.
+    assert!(!books.columns[0].own_size(books.size));
+
+    let venue = books.columns[0].selected.venue.clone();
+    for picks in [HashMap::new(), HashMap::from([(venue.clone(), 2)])] {
+        let books = viewed(CoreAccess::Trade, &picks);
+        assert_eq!(books.columns.len(), 1);
+        assert_eq!(books.columns[0].cores, [3]);
+        assert!(!books.columns[0].view_only());
+    }
+    // A pick among view-only siblings still counts.
+    let books = viewed(CoreAccess::View, &HashMap::from([(venue, 3)]));
+    assert_eq!(books.columns[0].cores, [2, 3]);
+    assert_eq!(books.columns[0].selected.core, 3);
+}
+
+/// The live sampler gives a tradable book its targets and leaves the same view-only book
+/// without any, at a row, at a depth point, for each gesture and for a press from before.
+#[test]
+fn a_view_only_book_has_no_order_target() {
+    let now = super::now_unix_ms_i64();
+    let (mut tradable, source) = BooksViewModel::routed_source();
+    tradable.sample_fixture(&source, 14, now);
+    let column = &tradable.columns[0];
+    let press = column
+        .rows
+        .iter()
+        .find_map(|row| column.bind(row))
+        .expect("a tradable row");
+    assert!(column.depth_binding().is_some());
+
+    let (mut books, source) = BooksViewModel::routed_source();
+    books.columns[0].selected.access = CoreAccess::View;
+    books.sample_fixture(&source, 14, now);
+    let column = &books.columns[0];
+    assert!(!column.offline() && column.rows.iter().any(|row| row.bid_value > 0.));
+    assert!(column.rows.iter().all(|row| column.bind(row).is_none()));
+    assert!(column.depth_binding().is_none());
+
+    // The core left this mode between the paint and the press.
+    let current = column.target(
+        &crate::test_support::fixtures::core_store(3, 0, 0, 0, 0),
+        books.instrument.as_ref().expect("chart"),
+        books.grid.expect("grid"),
+        1.0,
+        source.market_revisions(2, "XALPHA-2").expect("routed"),
+    );
+    assert!(current.is_none() && press.stale_target(current.as_ref()));
+    for short in [false, true] {
+        assert_eq!(press.price(current.as_ref(), short), None);
+        let sent = press.submit_market(current.as_ref(), "GROUP", short, |_, _, _| {
+            panic!("a view-only core reached the market entry")
+        });
+        assert_eq!(sent, None);
+    }
 }
 
 /// A missing raw label must not force another catalog read on every account or workspace wake.

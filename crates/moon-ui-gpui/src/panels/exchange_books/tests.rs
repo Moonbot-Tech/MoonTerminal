@@ -15,6 +15,7 @@ use moon_core::venue::CoreVenue;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
 
+use super::access::CoreAccess;
 use super::adapter::{BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key};
 use super::columns::{ChartMarket, CoreFacts, Exclusion, Listing, PanelState, build_columns};
 use super::grid::{self, BookLevel};
@@ -302,7 +303,7 @@ fn model(case: Case) -> BooksViewModel {
             order: index,
             venue: venue_key(&venue),
             connected: (case, index) != (Case::Offline, 1),
-            workspace_allowed: true,
+            access: CoreAccess::Trade,
             listing,
             size_usdt: Some(if own { 100.0 } else { 250.0 }),
         });
@@ -1195,6 +1196,146 @@ fn check_result_header(cx: &mut TestAppContext) {
         assert_eq!(picked.take(), picker, "{feedback:?}");
         visual.update(|window, _| window.remove_window());
     }
+}
+
+/// The eye stays whole beside the venue name at the narrowest column, also next to the
+/// connection warning. Only the name yields, and only what those two need.
+fn check_view_only_header(cx: &mut TestAppContext) {
+    for (width, offline) in [(112., false), (112., true), (264., false), (264., true)] {
+        let mut probe = Probe::new(Case::Many);
+        for column in &mut probe.books.columns {
+            column.selected.access = CoreAccess::View;
+            column.selected.size_usdt = None;
+        }
+        let first = &mut probe.books.columns[0];
+        first.selected.connected = !offline;
+        let caption =
+            moon_core::venue::caption::venue_label(&first.venue, &view::market_kind).to_string();
+        let window = cx.open_window(size(px(width), px(HEIGHT + 20.)), |_, _| probe);
+        let visual = &mut VisualTestContext::from_window(window.into(), cx);
+        draw(visual);
+        let head = bounds(visual, "books-head-2");
+        let title = bounds(visual, "books-title-2");
+        let eye = bounds(visual, "books-view-only-2");
+        inside(head, title);
+        inside(head, eye);
+        let column = bounds(visual, "books-col-2");
+        check_header(
+            visual,
+            column,
+            ["books-head-2", "books-title-2", "books-detail-2"],
+        );
+        // The icon and its inset to the right.
+        assert_eq!(eye.size.width, px(20.), "{width} {offline}");
+        assert_eq!(title.right(), eye.left(), "the eye belongs to the name");
+        assert!(eye.bottom() <= bounds(visual, "books-detail-2").top());
+        let mut room = head.right() - head.left() - eye.size.width;
+        let runs = [gpui::TextRun {
+            len: caption.len(),
+            font: gpui::Font {
+                weight: gpui::FontWeight::SEMIBOLD,
+                ..gpui::font(design::ui_font())
+            },
+            ..gpui::TextRun::default()
+        }];
+        let text = visual.update(|window, cx| {
+            window
+                .text_system()
+                .shape_line(caption.clone().into(), design::t_caption(cx), &runs, None)
+                .width
+        }) + px(12.);
+        // A long translation gives way to the name. The dimmed book still says it is offline.
+        assert!(
+            title.size.width >= text.min(px(48.)),
+            "{caption}: {title:?}"
+        );
+        if offline && visual.debug_bounds("books-offline-2").is_some() {
+            let warning = fits(
+                visual,
+                "books-offline-2",
+                &t!("exchange_books.offline"),
+                10.0,
+                false,
+            );
+            inside(head, warning);
+            assert!(eye.right() <= warning.left());
+            room -= warning.size.width;
+        }
+        assert!(
+            title.size.width + px(1.) >= text.min(room),
+            "{caption}: {title:?} has {room:?}"
+        );
+        assert!(
+            visual.debug_bounds("books-suffix-2").is_none(),
+            "a viewed core has no order amount"
+        );
+        visual.update(|window, _| window.remove_window());
+    }
+}
+
+/// Clicks on the live-sampled book of a view-only core reach no handler, on the ladder and
+/// on the depth. The same presses on a tradable core do.
+#[test]
+fn view_only_book_ignores_every_press() {
+    crate::test_support::fixtures::on_visual_stack(check_view_only_presses);
+}
+
+/// Exercise the native view with enough stack for a cold dictionary on Windows.
+fn check_view_only_presses() {
+    let _guard = crate::test_locale::force("en");
+    let mut cx = TestAppContext::single();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    for depth in [false, true] {
+        for viewed in [false, true] {
+            let mut books = if viewed {
+                BooksViewModel::viewed_fixture(14)
+            } else {
+                BooksViewModel::routed_fixture(14)
+            };
+            if depth {
+                books.apply_kind(
+                    moon_core::config::BookKind::Bars,
+                    moon_core::config::ChartThemeSet::default().for_mode(UiThemeMode::Light),
+                );
+            }
+            let probe = Probe::with_books(books);
+            let pressed = probe.pressed.clone();
+            let window = cx.open_window(size(px(420.0), px(HEIGHT + 20.)), |_, _| probe);
+            let visual = &mut VisualTestContext::from_window(window.into(), &cx);
+            draw(visual);
+            draw(visual);
+            let row = bounds(
+                visual,
+                if depth {
+                    "books-depth-row-2-630"
+                } else {
+                    "books-row-2-630"
+                },
+            );
+            for button in [
+                gpui::MouseButton::Left,
+                gpui::MouseButton::Middle,
+                gpui::MouseButton::Right,
+            ] {
+                visual.simulate_mouse_down(row.center(), button, Modifiers::none());
+                visual.simulate_mouse_up(row.center(), button, Modifiers::none());
+                assert_eq!(
+                    pressed.take(),
+                    (!viewed).then_some((2, 630)),
+                    "depth={depth} {button:?}"
+                );
+            }
+            assert_eq!(visual.debug_bounds("books-view-only-2").is_some(), viewed);
+            visual.update(|window, _| window.remove_window());
+        }
+    }
+    cx.quit();
 }
 
 /// A local row's tooltip keeps the exact native precision without an always-visible price column.
@@ -2128,6 +2269,7 @@ fn run_layout() {
             check_wide_price(&mut cx);
             check_long_override(&mut cx);
             check_result_header(&mut cx);
+            check_view_only_header(&mut cx);
         }
     }
     cx.quit();
