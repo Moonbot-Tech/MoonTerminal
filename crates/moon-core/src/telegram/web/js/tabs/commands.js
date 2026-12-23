@@ -54,7 +54,7 @@ function finishCommand(path, body, res, context, onSuccess) {
     reloadAfterCommand(!commandUnresolved(res) || current === "cores" || current === "orders" || current === "trades");
 }
 
-/** Confirm once unless confirmText is null, then report a full success to the optional caller. */
+/** Confirm once unless confirmText (one text or askConfirm's wordings) is null, then report a full success to the optional caller. */
 export function runCommand(confirmText, path, body, onSuccess, order, feedback) {
     if (commandBusy) return;
     var context = commandTarget(path, body, order);

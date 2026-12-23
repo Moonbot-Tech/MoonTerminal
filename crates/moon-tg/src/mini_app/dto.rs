@@ -256,6 +256,14 @@ pub(super) fn trade_dto(
     dto
 }
 
+/// A deal's moment to the second in the report zone, dated unless it is today; empty when unknown.
+pub(super) fn deal_clock(unix_ms: i64, zone: &TimeZone, now_ms: i64) -> String {
+    if unix_ms <= 0 {
+        return String::new();
+    }
+    display_time::format_chart_clock(unix_ms, zone, true, now_ms)
+}
+
 /// Build the wire row from recorded executions independently of host display lookups.
 pub(super) fn trade_row_dto(
     trade: &MiniTrade,
@@ -269,6 +277,13 @@ pub(super) fn trade_row_dto(
     let pct = trade.pct.filter(|value| value.is_finite());
     let closed_text = display_time::format_minute(trade.close_utc, zone);
     let (day, time) = closed_text.split_once(' ').unwrap_or_default();
+    let clock = |secs: i64| {
+        deal_clock(
+            secs.saturating_mul(1000),
+            zone,
+            now_secs.saturating_mul(1000),
+        )
+    };
     TradeDto {
         core: trade.core_uid,
         core_name: trade.core_name.clone(),
@@ -288,6 +303,8 @@ pub(super) fn trade_row_dto(
         closed_time_text: time.to_owned(),
         closed_text,
         closed_short_text: display_time::format_short_minute(trade.close_utc, zone, now_secs),
+        opened_clock_text: trade.buy_utc.map(clock).unwrap_or_default(),
+        closed_clock_text: clock(trade.close_utc),
         entry_text: price_text(trade.buy_price),
         exit_text: price_text(trade.sell_price),
         exit_price: trade.sell_price.is_finite().then_some(trade.sell_price),

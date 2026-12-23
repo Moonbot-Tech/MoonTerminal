@@ -11,7 +11,7 @@ import { dealMarks } from "../../chart/marks.js";
 import { TickChart } from "../../chart/tick-chart.js";
 import { api } from "../../core/api.js";
 import { clear, el, svgEl } from "../../core/dom.js";
-import { clockAt, finiteNumber, fmtDuration, priceDecimals, sideClass, sideLabel, whenText } from "../../core/format.js";
+import { finiteNumber, fmtDuration, priceDecimals, sideClass, sideLabel, whenText } from "../../core/format.js";
 import { hapticSelection } from "../../core/haptics.js";
 import { pluralForm, tr, trf } from "../../core/i18n.js";
 import { coinTarget } from "../market-link.js";
@@ -21,16 +21,15 @@ import { applyMoney, tradePct } from "../../ui/money.js";
 import { chartCloseButton, resetSheet, sheet, sheetHead, sheetToken, showSheet, whereOf } from "../../ui/sheet.js";
 import { setSheetChart, setSheetTimer } from "./chart-slot.js";
 
-/** A closing order keeps a standalone close time beside the exit. Trades retain their row order. */
+/** The host's own clocks, so the sheet and the list agree. A close it could not time keeps its own
+ * row: beside the exit for a closing order, last for a trade. */
 export function tradeDetails(host, trade, data, closeByExit = false) {
     clear(host);
-    var timed = !!(data && finiteNumber(data.open_ms) && finiteNumber(data.close_ms) && data.close_ms > 0);
+    var timed = !!trade.closed_clock_text;
     var entry = trade.entry_text || "—";
     var exit = trade.exit_text || "—";
-    if (timed) {
-        entry += " · " + clockAt(data.open_ms);
-        exit += " · " + clockAt(data.close_ms);
-    }
+    if (trade.opened_clock_text) entry += " · " + trade.opened_clock_text;
+    if (timed) exit += " · " + trade.closed_clock_text;
     detailLine(host, tr("mini_trade_entry"), entry);
     detailLine(host, tr("mini_trade_exit"), exit);
     if (!timed && closeByExit) detailLine(host, tr("mini_trade_closed"), trade.closed_text);

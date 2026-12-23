@@ -3,7 +3,7 @@
 // Owns: the cards on screen, the keys already seen, the server clock offset, the ticker and the
 //   filter.
 // Exports: DETECTS_TAB, syncDetectsTicker, setDetectsAddToChart, detectsAddToChart (read-only),
-//   detectCoreId, DETECTS_PREF_KEY.
+//   detectCoreId, DETECTS_PREF_KEY, syncDetectsClock, detectsNow.
 // Must not: open a market itself: market-link.js does.
 
 import { clear, el, svgEl } from "../core/dom.js";
@@ -29,6 +29,16 @@ export let detectsAddToChart = readDetectsPref();
 
 // Server clock minus the local one, from the last good reply.
 let detectsOffset = 0;
+
+/** Take the host's clock from a detects reply just received, whichever view asked for it. */
+export function syncDetectsClock(data) {
+    if (finiteNumber(data.now_ms)) detectsOffset = data.now_ms - Date.now();
+}
+
+/** The host's clock now: every detect's age and lifetime counts against it. */
+export function detectsNow() {
+    return Date.now() + detectsOffset;
+}
 
 // Cards painted now by key, and every key already shown, with the server-clock moment its
 // lifetime ends. A key is kept until then, not only while it is sent: the station keeps the
@@ -181,8 +191,8 @@ function paintDetects() {
     var host = sections.detects;
     if (!host) return;
     var data = payloads.detects || {};
-    if (finiteNumber(data.now_ms)) detectsOffset = data.now_ms - Date.now();
-    var now = Date.now() + detectsOffset;
+    syncDetectsClock(data);
+    var now = detectsNow();
     var rows = Array.isArray(data.detects) ? data.detects : [];
     var list = host.querySelector(".detect-list");
     if (!list) {
@@ -244,6 +254,7 @@ export const DETECTS_TAB = {
     afterRead: paintDetectsEmpty,
     body: function () { return { show_add_to_chart: detectsAddToChart }; },
     liveFeed: true,
+    patches: true,
     missing: paintDetectsMissing,
     dropped: dropDetectCards
 };
@@ -314,7 +325,7 @@ function paintDetectsMissing() {
 function detectsTick() {
     var host = sections.detects;
     if (!host) return;
-    var now = Date.now() + detectsOffset;
+    var now = detectsNow();
     Object.keys(detectsCards).forEach(function (key) {
         var entry = detectsCards[key];
         if (detectTickCard(entry, now)) return;

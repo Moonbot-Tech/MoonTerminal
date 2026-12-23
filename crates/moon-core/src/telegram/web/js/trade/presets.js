@@ -1,6 +1,6 @@
 // Size and take presets: the chip, the picked take, and the preset editor sheet.
 //
-// Owns: the last chip tap (for the double tap).
+// Owns: the last chip tap (for the double tap) and the selection it cleared.
 // Exports: presetChip, takePresetPicked, orderTake, editPreset.
 // Must not: repaint the bar by itself: editPreset calls the repaint it is given.
 
@@ -21,8 +21,26 @@ const PRESET_HOLD_MS = 500;
 // tap lands on a new chip and must find the first one here.
 let presetTap = { id: "", at: 0 };
 
-/** One preset chip `id`: a tap selects (or clears), a hold or a double tap edits its value. */
-export function presetChip(id, text, on, below, onPick, onEdit) {
+/** The present choice as a function that puts it back, the fine take a cleared preset drops included. */
+function keepSelection() {
+    var size = chartSizeSel;
+    var take = chartTakeSel;
+    var fine = chartTakeFine;
+    return function () {
+        setChartSizeSel(size);
+        prefWrite(SIZE_SEL_KEY, String(size));
+        setChartTakeSel(take);
+        prefWrite(TAKE_SEL_KEY, String(take));
+        setChartTakeFine(fine);
+        prefWrite(TAKE_FINE_KEY, JSON.stringify(fine));
+    };
+}
+
+/**
+ * One preset chip `id`: a tap selects (or clears), a hold or a double tap edits its value.
+ * `repaint()` redraws the chips once a double tap has put back what its first tap cleared.
+ */
+export function presetChip(id, text, on, below, onPick, onEdit, repaint) {
     var chip = button("preset-chip" + (on ? " on" : "") + (below ? " below" : ""), text, function () {});
     chip.setAttribute("aria-pressed", on ? "true" : "false");
     var hold = null;
@@ -52,12 +70,18 @@ export function presetChip(id, text, on, below, onPick, onEdit) {
         }
         var now = Date.now();
         if (presetTap.id === id && now - presetTap.at <= CHART_DOUBLE_TAP_MS) {
-            // The second tap of a double tap edits; the first one already picked the chip.
+            // The second tap of a double tap edits. The first one already picked the chip, or
+            // cleared a picked one, which an edit must not do.
+            var restore = presetTap.restore;
             presetTap = { id: "", at: 0 };
+            if (restore) {
+                restore();
+                repaint();
+            }
             onEdit();
             return;
         }
-        presetTap = { id: id, at: now };
+        presetTap = { id: id, at: now, restore: on ? keepSelection() : null };
         onPick();
     });
     return chip;

@@ -12,7 +12,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { denseScreens } from "./row_checks.mjs";
-import { CHART_ORDER, CHART_TRADE, COIN, COIN_PRICE, HISTORY_FAR_PRICE, TRADE_TICK_COUNT, coinBook, coinCoreLevelPrices, coinFeed, coinHistory, liveFeed, tradeTicks } from "./tick_fixtures.mjs";
+import { stateScreens } from "./state_checks.mjs";
+import { CHART_ORDER, CHART_TRADE, COIN, COIN_HELD, COIN_PRICE, HISTORY_FAR_PRICE, TRADE_TICK_COUNT, coinBook, coinCoreLevelPrices, coinFeed, coinHistory, liveFeed, tradeTicks } from "./tick_fixtures.mjs";
 
 const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -277,6 +278,7 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
                 emit("themeChanged");
             },
         };
+        window.previewConfirm = { asked: [], reply: true, broken: false };
         window.Telegram = {
             WebApp: {
                 colorScheme: scheme,
@@ -298,7 +300,12 @@ async function openPage(browser, html, viewport, theme, api, log, contextOpts = 
                     onClick(callback) { window.previewBack = callback; },
                     offClick: noop,
                 },
-                showConfirm: (_text, done) => done(true),
+                // Telegram throws instead of opening a dialog it does not accept.
+                showConfirm(text, done) {
+                    if (window.previewConfirm.broken || text.trim().length > 256) throw new Error("WebAppPopupParamInvalid");
+                    window.previewConfirm.asked.push(text);
+                    done(window.previewConfirm.reply);
+                },
             },
         };
         if (fullscreen === "missing") delete window.Telegram.WebApp.exitFullscreen;
@@ -4732,8 +4739,10 @@ async function listOrders(p, t) {
     await p.waitForSelector("#sheet .order-closed");
     await settle(p);
     await shellShot(p, "orders-manual");
-    const labels = await p.locator("#sheet .chart-details .k").allTextContents();
-    if (await p.textContent("#sheet .chart-provenance") || labels[2] !== t.mini_trade_closed) issues.push("manual close caption or row");
+    // The close stands beside the exit, so it needs no row of its own.
+    const facts = await p.locator("#sheet .chart-details .row").allTextContents();
+    if (await p.textContent("#sheet .chart-provenance") || !facts[1].startsWith(t.mini_trade_exit) || !facts[1].endsWith(CHART_TRADE.closed_clock_text) ||
+        facts.some((row) => row.startsWith(t.mini_trade_closed))) issues.push("manual close caption or row");
     await reopen("live");
     await chartDrawn(p);
     failed = true;
@@ -5175,6 +5184,9 @@ async function lateCommand(p, t, path, selector) {
 
 const SCREENS = [
     ...denseScreens({ nav, settle, fixture, openFirstGroup, tapOf, scaleFor }),
+    ...stateScreens({ nav, settle, fixture, openChartTab, openChartOrder, coinApi, coinFeed, coinHeld: COIN_HELD, liveFeed, chartOrders,
+        CHART_ORDER, CHART_TRADE, detectsReply, shot: shellShot, locales: fs.readdirSync(LOCALES).filter((code) => /^[a-z]{2}$/.test(code)),
+        labelsOf: (locale) => labels(loadDeps().yaml, locale) }),
     { name: "list-short-orders", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortOrderErrors },
     { name: "list-short-cores", scales: ["large"], viewports: [{ width: 568, height: 320 }], run: shortCoreErrors },
     ...[
@@ -7416,7 +7428,7 @@ async function shoot(browser, html, opts, texts) {
             // A function builds fresh routes per page, so a stateful feed starts over each time.
             const api = Object.assign(defaultApi(), (typeof screen.api === "function" ? screen.api() : screen.api) || {});
             const errorsFrom = log.errors.length;
-            const { page, context } = await openPage(browser, html, viewport, theme, api, log, { scale, beforeGoto: screen.before, clock: screen.clock });
+            const { page, context } = await openPage(browser, html, viewport, theme, api, log, { scale, beforeGoto: screen.before, clock: screen.clock, hasTouch: screen.hasTouch, ...(screen.timezoneId ? { timezoneId: screen.timezoneId } : {}) });
             await page.waitForSelector(screen.ready || "#app-nav:not([hidden])");
             await settle(page);
             await assertNav(page);

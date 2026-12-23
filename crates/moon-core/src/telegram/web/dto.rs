@@ -115,6 +115,8 @@ pub struct LiveTicksDto {
     pub now_ms: i64,
     pub last_tick_ms: Option<i64>,
     pub entry_ms: i64,
+    /// `entry_ms` as the page shows it, like [`TradeDto::opened_clock_text`].
+    pub entry_clock_text: String,
     pub entry_price: f64,
     pub mark_price: f64,
     pub levels: Vec<LevelDto>,
@@ -188,6 +190,8 @@ pub struct CoinPositionDto {
     pub core_name: String,
     pub is_short: bool,
     pub pending: bool,
+    /// Held quantity in the base coin of a filled order; `None` while the order holds no position.
+    pub qty: Option<f64>,
     pub entry: f64,
     pub take: Option<f64>,
     pub stop: Option<f64>,
@@ -635,6 +639,12 @@ pub struct TradeDto {
     pub closed_time_text: String,
     /// Compact close time for the list row: `HH:MM` today, `DD.MM HH:MM` otherwise.
     pub closed_short_text: String,
+    /// Report-zone entry time: `HH:MM:SS` today, `DD.MM HH:MM:SS` otherwise, empty when unknown.
+    #[serde(default)]
+    pub opened_clock_text: String,
+    /// Report-zone close time, in the form of [`Self::opened_clock_text`].
+    #[serde(default)]
+    pub closed_clock_text: String,
     pub entry_text: Option<String>,
     pub exit_text: Option<String>,
     /// Recorded execution price without display rounding.

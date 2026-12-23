@@ -457,6 +457,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_at_price",
     "mini_cancel_scope",
     "mini_panic_scope",
+    "mini_panic_orders",
     "mini_panic_other_cores",
     "mini_open_closed",
     "mini_no_response",

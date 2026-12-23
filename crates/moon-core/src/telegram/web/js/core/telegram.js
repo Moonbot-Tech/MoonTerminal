@@ -44,14 +44,34 @@ export function pageVisible() {
     return !(webapp && webapp.isActive === false);
 }
 
-export function askConfirm(text, done) {
-    if (webapp && typeof webapp.showConfirm === "function") {
-        webapp.showConfirm(text, function (ok) {
-            done(ok === true);
-        });
-        return;
+// Telegram refuses to open a dialog whose message is longer.
+const CONFIRM_MAX = 256;
+
+/**
+ * Ask one question and call `done(yes)` exactly once. `question` is its text, or its wordings from
+ * the fullest to the shortest: Telegram's dialog gets the first one that fits. When none fits or
+ * the dialog does not open, the browser asks the fullest one; if it cannot ask, the answer is no.
+ */
+export function askConfirm(question, done) {
+    var wordings = [].concat(question);
+    var fitting = wordings.find(text => text.length <= CONFIRM_MAX);
+    var answered = false;
+    function answer(ok) {
+        if (answered) return;
+        answered = true;
+        done(ok === true);
     }
-    done(window.confirm(text) === true);
+    if (fitting != null && webapp && typeof webapp.showConfirm === "function") {
+        try {
+            webapp.showConfirm(fitting, answer);
+            return;
+        } catch (err) { /* an old client, or another dialog already open: the browser asks */ }
+    }
+    var ok = false;
+    try {
+        ok = window.confirm(wordings[0]);
+    } catch (err) { /* no dialogs here at all: the answer stays no */ }
+    answer(ok);
 }
 
 export function headerBackAvailable() {

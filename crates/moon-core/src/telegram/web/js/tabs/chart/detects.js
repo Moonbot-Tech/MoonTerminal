@@ -10,11 +10,12 @@ import { clear, el } from "../../core/dom.js";
 import { finiteNumber } from "../../core/format.js";
 import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
+import { afterPress } from "../../core/press.js";
 import { payloads } from "../../core/store.js";
 import { pageVisible } from "../../core/telegram.js";
 import { activeTab, chartLayers } from "../../trade/prefs.js";
 import { button } from "../../ui/button.js";
-import { detectCoreId, detectsAddToChart } from "../detects.js";
+import { detectCoreId, detectsAddToChart, detectsNow, syncDetectsClock } from "../detects.js";
 import { openMarketTab } from "../market-link.js";
 
 // The detect cards beside the chart, on a screen wide enough for them (moon-mobile's panel).
@@ -61,8 +62,11 @@ function readChartDetects() {
     chartDetectsBusy = true;
     api("/api/detects", { show_add_to_chart: detectsAddToChart }).then(function (res) {
         chartDetectsBusy = false;
-        if (!res.cancelled && res.ok && res.data && Array.isArray(res.data.detects)) chartDetectsRows = res.data.detects;
-        paintChartDetects();
+        if (!res.cancelled && res.ok && res.data && Array.isArray(res.data.detects)) {
+            chartDetectsRows = res.data.detects;
+            syncDetectsClock(res.data);
+        }
+        if (chartDetectsBox) afterPress(chartDetectsBox, paintChartDetects);
         if (chartDetectsTimer) clearTimeout(chartDetectsTimer);
         chartDetectsTimer = setTimeout(readChartDetects, POLL_MS);
     });
@@ -80,7 +84,7 @@ function paintChartDetects() {
     var head = box.appendChild(el("div", "chart-detects-head"));
     head.appendChild(el("b", "", t ? t.n : ""));
     if (t) head.appendChild(el("span", "chart-detects-core", coreNameOf(t.c)));
-    var now = Date.now();
+    var now = detectsNow();
     var seen = {};
     var alive = chartDetectsRows.filter(function (d) {
         if (!d || !finiteNumber(d.time_ms) || !finiteNumber(d.ttl_ms) || d.time_ms + d.ttl_ms <= now) return false;

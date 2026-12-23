@@ -338,6 +338,7 @@ fn live_ticks_ok() -> super::dto::LiveTicksDto {
         now_ms: 2000,
         last_tick_ms: None,
         entry_ms: 1000,
+        entry_clock_text: "00:00:01".into(),
         entry_price: 10.0,
         mark_price: 10.5,
         levels: vec![LevelDto {
@@ -477,6 +478,7 @@ fn chart_wire_contract_and_valid_routes() {
         assert_eq!(value["state"], "live");
         assert_eq!(value["ticks"], serde_json::json!([[1500, 10.5, 2.0, 1]]));
         assert_eq!(value["last_tick_ms"], serde_json::Value::Null);
+        assert_eq!(value["entry_clock_text"], "00:00:01");
         assert!(value.get("trade").is_none());
     }
     let loading = super::dto::TradeTicksDto {
@@ -653,6 +655,8 @@ fn chart_v2_closing_and_closed_trade_serialize() {
         closed_day: "1970-01-01".into(),
         closed_time_text: "00:00".into(),
         closed_short_text: "00:00".into(),
+        opened_clock_text: "00:00:01".into(),
+        closed_clock_text: "00:00:02".into(),
         entry_text: Some("10".into()),
         exit_text: Some("11".into()),
         exit_price: Some(1000.4),
@@ -671,6 +675,8 @@ fn chart_v2_closing_and_closed_trade_serialize() {
     assert_eq!(value["trade"]["close_ms"], 2000);
     assert_eq!(value["trade"]["closed_day"], "1970-01-01");
     assert_eq!(value["trade"]["closed_time_text"], "00:00");
+    assert_eq!(value["trade"]["opened_clock_text"], "00:00:01");
+    assert_eq!(value["trade"]["closed_clock_text"], "00:00:02");
     let mut legacy = value["trade"].clone();
     legacy.as_object_mut().unwrap().remove("closed_day");
     legacy.as_object_mut().unwrap().remove("closed_time_text");

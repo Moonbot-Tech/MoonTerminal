@@ -777,6 +777,7 @@ pub(super) fn mini_order_ticks(
                 dto.price_decimals = price_decimals(snapshot.buy_price);
                 dto.levels = snapshot.levels.clone();
             }
+            dto.entry_clock_text = super::dto::deal_clock(dto.entry_ms, &zone, now);
             let trade = if closing {
                 if let Some(snapshot) = &snapshot {
                     crate::report::read_mini_chart_trade(
@@ -1210,6 +1211,7 @@ pub(super) fn coin_overlays(
         core_name: name.to_string(),
         is_short: row.is_short,
         pending: row.pending,
+        qty: row.quantity.filter(|_| row.filled),
         entry: row.buy_price,
         // Already as the terminal draws them (`drawn_take`, `drawn_stop`).
         take: row.take,
@@ -1481,6 +1483,7 @@ pub(super) fn live_base(row: Option<&OrderRow>, now: i64) -> LiveTicksDto {
         now_ms: now,
         last_tick_ms: None,
         entry_ms: row.map_or(0, |row| row.entry_fill_time_ms as i64),
+        entry_clock_text: String::new(),
         entry_price: row.map_or(0.0, |row| row.buy_price),
         mark_price: row.map_or(0.0, |row| f64::from(row.price)),
         levels: row.map(live_levels).unwrap_or_default(),
