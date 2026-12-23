@@ -426,3 +426,22 @@ fn trade_window_open_50k() {
         },
     );
 }
+
+/// The entry and exit are formatted again when the display zone moves: the same trade reads three
+/// hours later in a zone three hours ahead, as the chart's own axis does.
+#[test]
+fn trade_stamps_follow_the_display_zone() {
+    let record = period_history(&fixture(), 7, "BTC", &ReportFilter::default())
+        .expect("history")
+        .remove(0);
+    let on = |zone| {
+        super::trade_stamps(
+            &record,
+            &ReportAxis::from_measured(Default::default(), zone),
+        )
+    };
+    let utc = on(jiff::tz::TimeZone::UTC);
+    let ahead = on(jiff::tz::TimeZone::fixed(jiff::tz::offset(3)));
+    assert!(utc.0.starts_with("1970-01-01 00:0") && utc.1.starts_with("1970-01-01 00:0"));
+    assert!(ahead.0.starts_with("1970-01-01 03:0") && ahead.1.starts_with("1970-01-01 03:0"));
+}

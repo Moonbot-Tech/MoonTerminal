@@ -357,3 +357,94 @@ fn ticks_inline_write_refuses_stale_authority_and_changed_v1_without_clearing_th
         vec![("StopLoss".to_string(), "2.6".to_string())]
     );
 }
+
+/// The dialog's real backdrop over a control of the page, closed by a click or a key.
+struct BackdropProbe {
+    focus: gpui::FocusHandle,
+    tab: crate::analytics::Tab,
+    dialog: Option<()>,
+    pressed_under: usize,
+}
+
+impl gpui::Render for BackdropProbe {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement, Styled};
+        gpui::div()
+            .size_full()
+            .relative()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event, _, cx| {
+                super::take_on_escape(this.tab, event, &mut this.dialog);
+                cx.notify();
+            }))
+            .child(
+                gpui::div()
+                    .id("under")
+                    .size_full()
+                    .on_click(cx.listener(|this, _, _, _| this.pressed_under += 1)),
+            )
+            .children(self.dialog.map(|()| {
+                super::save_backdrop(moon_ui::MoonPalette::active(cx)).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    },
+                ))
+            }))
+    }
+}
+
+/// The click that closes the write dialog must not also press what it was drawn over, and Escape
+/// closes it too.
+#[gpui::test]
+fn the_backdrop_click_stays_with_the_dialog(cx: &mut gpui::TestAppContext) {
+    let window = cx.open_window(gpui::size(gpui::px(300.), gpui::px(200.)), |window, cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        BackdropProbe {
+            focus,
+            tab: crate::analytics::Tab::Strategies,
+            dialog: Some(()),
+            pressed_under: 0,
+        }
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_frame();
+    let at = gpui::point(gpui::px(20.), gpui::px(20.));
+    let state = |visual: &mut gpui::VisualTestContext| {
+        window
+            .update(visual, |probe, _, _| {
+                (probe.dialog.is_some(), probe.pressed_under)
+            })
+            .expect("window")
+    };
+    visual.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(state(&mut visual), (false, 0));
+    visual.simulate_frame();
+    visual.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(state(&mut visual), (false, 1), "the control under it works");
+
+    window
+        .update(&mut visual, |probe, _, cx| {
+            probe.dialog = Some(());
+            probe.tab = crate::analytics::Tab::Summary;
+            cx.notify();
+        })
+        .expect("window");
+    visual.simulate_frame();
+    visual.simulate_keystrokes("a");
+    assert!(state(&mut visual).0);
+    visual.simulate_keystrokes("escape");
+    assert!(state(&mut visual).0, "it is not drawn on another tab");
+    window
+        .update(&mut visual, |probe, _, _| {
+            probe.tab = crate::analytics::Tab::Strategies;
+        })
+        .expect("window");
+    visual.simulate_keystrokes("escape");
+    assert!(!state(&mut visual).0);
+}

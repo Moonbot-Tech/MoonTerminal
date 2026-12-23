@@ -1,17 +1,18 @@
-//! Native window titles that follow the interface language.
+//! Native window titles that follow the interface language and the core names.
 //!
 //! A title reaches the platform once, in the `WindowOptions` a window opens with, while the
 //! interface language can change later with the window still open. The header each window draws
 //! itself goes through `t!` on every render and follows on its own; the native title — what the
 //! macOS Dock and Window menus, the Windows Task Manager and a screen reader show — would stay in
 //! the language the window was opened in. A window whose title is localized registers here how to
-//! build it, and a locale switch writes each one again: once per switch, nothing per frame.
+//! build it, and a locale switch writes each one again: once per switch, nothing per frame. A core
+//! rename does the same for the titles that name a core.
 
 use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App, Global};
 
-/// How one window's title is built; run again on every locale switch.
+/// How one window's title is built; run again on every locale switch and core rename.
 type TitleFn = Rc<dyn Fn(&App) -> String>;
 
 /// One open window with a localized title.
@@ -37,7 +38,7 @@ impl Global for Titles {}
 ///
 /// Args:
 ///     window: The window just opened.
-///     owned: Whether it was opened with an owner window; see [`follow_locale`] for why it matters.
+///     owned: Whether it was opened with an owner window; see [`rewrite`] for why it matters.
 ///     title: Builds the title in the current locale; the same text the window opened with.
 ///     cx: Application context holding the registry.
 pub(crate) fn track(
@@ -72,7 +73,7 @@ pub(crate) fn retitle(
     }
 }
 
-/// Write every tracked window's native title again, in the locale that is current now.
+/// Write every tracked window's native title again, from the locale and core names current now.
 ///
 /// Deferred to the end of the effect cycle: a switch is made from inside a window's own handler —
 /// Save in Settings — and a window that is mid-update cannot be updated again, so writing at once
@@ -84,8 +85,8 @@ pub(crate) fn retitle(
 /// a rename could put it back in a list it was kept out of, while its title shows in none of them.
 ///
 /// Args:
-///     cx: Application context; call it right after `rust_i18n::set_locale`.
-pub(crate) fn follow_locale(cx: &mut App) {
+///     cx: Application context; call it right after `rust_i18n::set_locale` or a core rename.
+pub(crate) fn rewrite(cx: &mut App) {
     cx.defer(|cx| {
         if !cx.has_global::<Titles>() {
             return;

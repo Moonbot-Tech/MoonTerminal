@@ -53,6 +53,7 @@ mod header_coins;
 mod main_targets;
 mod notify;
 mod report_adapters;
+pub(crate) use report_adapters::apply_core_names;
 mod request_routing;
 mod strategy_watch;
 mod warn_slices;

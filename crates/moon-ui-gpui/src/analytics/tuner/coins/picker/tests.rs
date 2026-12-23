@@ -301,3 +301,31 @@ fn hover_date_uses_the_selected_zone() {
         "Warsaw civil date must appear in the tooltip"
     );
 }
+
+/// The hover lines are kept across repaints, so a language switch with nothing else moving has to
+/// drop them; the same language again must not rebuild them.
+#[test]
+fn the_kept_hover_lines_follow_the_language() {
+    let _locale = crate::test_locale::force("en");
+    let data = std::sync::Arc::new(CoinListRows {
+        white: Vec::new(),
+        black: vec![row("XALPHA", &["XALPHA"], "CORE_A", None)],
+    });
+    let (work, saved) = (lists(&["XALPHA", "XBETA"], &[]), lists(&["XALPHA"], &[]));
+    let mut state = super::CoinListsState::default();
+    let mut tips = || {
+        let zone = jiff::tz::TimeZone::UTC;
+        let (black, _) = super::fields_for(&mut state, &data, &work, &saved, 1, &zone);
+        let kept = black.as_ptr();
+        let tips: Vec<String> = black.iter().map(|c| c.tip.to_string()).collect();
+        (kept, tips)
+    };
+    let (first, english) = tips();
+    assert_eq!(tips().0, first, "an unchanged field is not rebuilt");
+    rust_i18n::set_locale("ru");
+    let (_, russian) = tips();
+    assert_eq!(russian.len(), english.len());
+    for (ru, en) in russian.iter().zip(&english) {
+        assert_ne!(ru, en);
+    }
+}

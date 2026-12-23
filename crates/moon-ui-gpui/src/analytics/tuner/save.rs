@@ -15,7 +15,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::super::{AnalyticsView, StrategyEditWatch};
+use super::super::{AnalyticsView, StrategyEditWatch, Tab};
 use super::shared::{InlineWrite, SaveAuthority, SaveDialog, SaveTarget};
 use crate::design;
 use crate::design::{moon, moon_alpha};
@@ -25,6 +25,34 @@ use moon_core::db::tuner::ticks::params::{
 
 #[cfg(test)]
 mod tests;
+
+/// The dimmed area behind the write dialog. It occludes, so the click that closes the dialog does
+/// not also press the control under it.
+fn save_backdrop(p: MoonPalette) -> Stateful<Div> {
+    div()
+        .id("an-save-overlay")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(moon_alpha(p.shell, 0.6))
+}
+
+/// Whether a key press dismisses the write dialog: a plain Escape.
+fn dismisses(event: &KeyDownEvent) -> bool {
+    event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
+}
+
+/// Take the write dialog off for an Escape. The dialog is drawn on the Strategies tab alone, so on
+/// another tab the key is not its own.
+///
+/// Returns:
+///     Whether the key closed a dialog.
+fn take_on_escape<T>(tab: Tab, event: &KeyDownEvent, dialog: &mut Option<T>) -> bool {
+    tab == Tab::Strategies && dismisses(event) && dialog.take().is_some()
+}
 
 /// Fold a captured target's virtual edits against its own source, leaving the held draft intact.
 fn target_changes(
@@ -1162,6 +1190,35 @@ impl AnalyticsView {
         }
     }
 
+    /// Close the "Write to strategy" dialog without writing.
+    fn close_save_dialog(&mut self, cx: &mut Context<Self>) {
+        self.tuner.save_dialog = None;
+        cx.notify();
+    }
+
+    /// Take the keyboard off the copy's name field once its dialog is no longer drawn. The field
+    /// outlives the dialog, and a focused field that is not drawn swallows every key of the window.
+    pub(in crate::analytics) fn release_undrawn_dialog_focus(&self, window: &mut Window, cx: &App) {
+        if self.tab == Tab::Strategies && self.tuner.save_dialog.is_some() {
+            return;
+        }
+        if let Some(field) = self.tuner.inputs.get("copy-name") {
+            crate::hotkeys::release_field_focus(field, window, cx);
+        }
+    }
+
+    /// Escape closes the write dialog wherever the focus is in the window.
+    pub(in crate::analytics) fn save_dialog_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if take_on_escape(self.tab, event, &mut self.tuner.save_dialog) {
+            cx.notify();
+            cx.stop_propagation();
+        }
+    }
+
     /// The "Write to strategy" overlay: the list of edits + Yes/No.
     pub(super) fn save_dialog_overlay(
         &self,
@@ -1343,17 +1400,9 @@ impl AnalyticsView {
             );
         }
         Some(
-            div()
-                .id("an-save-overlay")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(moon_alpha(p.shell, 0.6))
+            save_backdrop(p)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.tuner.save_dialog = None;
-                    cx.notify();
+                    this.close_save_dialog(cx);
                 }))
                 .child(
                     v_flex()
@@ -1423,8 +1472,7 @@ impl AnalyticsView {
                                         .variant(MoonButtonVariant::Ghost)
                                         .label(t!("analytics.tuner.save_no").to_string())
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.tuner.save_dialog = None;
-                                            cx.notify();
+                                            this.close_save_dialog(cx);
                                         }))
                                         .render(),
                                 )

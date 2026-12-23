@@ -69,6 +69,8 @@ struct FieldCache {
     rev: u64,
     /// Display zone used to precompute the hover dates.
     zone: jiff::tz::TimeZone,
+    /// Interface language the hover lines were written in.
+    locale: String,
     black: Vec<PickCoin>,
     white: Vec<PickCoin>,
     /// How many blacklist entries carry a date, counted once per rebuild for the probe.
@@ -126,10 +128,10 @@ fn fields_for<'a>(
     rev: u64,
     zone: &jiff::tz::TimeZone,
 ) -> (&'a [PickCoin], &'a [PickCoin]) {
-    let stale = state
-        .field
-        .as_ref()
-        .is_none_or(|c| !Arc::ptr_eq(&c.src, data) || c.rev != rev || c.zone != *zone);
+    let locale = rust_i18n::locale();
+    let stale = state.field.as_ref().is_none_or(|c| {
+        !Arc::ptr_eq(&c.src, data) || c.rev != rev || c.zone != *zone || *c.locale != *locale
+    });
     if stale {
         let black = build(data, &work.black, &saved.black, zone);
         let white = build_white(&data.white, &work.white, &saved.white);
@@ -138,6 +140,7 @@ fn fields_for<'a>(
             src: Arc::clone(data),
             rev,
             zone: zone.clone(),
+            locale: locale.to_string(),
             black,
             white,
         });

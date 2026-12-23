@@ -395,7 +395,7 @@ impl SettingsView {
         let notation_changed = before.number_notation != after.number_notation;
         if lang_changed {
             rust_i18n::set_locale(after.language.code());
-            crate::window::titles::follow_locale(cx);
+            crate::window::titles::rewrite(cx);
         }
         if notation_changed {
             moon_core::util::fmt::set_notation(after.number_notation);

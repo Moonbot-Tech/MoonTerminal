@@ -430,7 +430,7 @@ impl AnalyticsView {
                                     // index can never be applied to a row set it was not
                                     // computed against.
                                     let row = e.read(app).coins.rows.as_ref()?.rows.get(ix)?;
-                                    Some(coin_row(&weak, row, p, scale, row_h, app))
+                                    Some(coin_row(row, RowActs::of(&weak), p, scale, row_h, app))
                                 })
                                 .unwrap_or_else(|| div().into_any_element())
                         })
@@ -625,14 +625,39 @@ fn coin_row_h(cx: &App) -> f32 {
     design::fit_h_value(cx, 24.0, 14.0, 5.0)
 }
 
+/// What a coin row does: toggle the coin in a list (`true` is the blacklist), or select the coin
+/// (`true` adds it to the selection).
+struct RowActs {
+    toggle: Rc<dyn Fn(bool, String, &mut App)>,
+    pick: Rc<dyn Fn(String, bool, &mut App)>,
+}
+
+impl RowActs {
+    /// Act on the Analytics view.
+    ///
+    /// Uses the weak-handle rule documented by `list::table::strategy_row`: the `'static` factory
+    /// must not retain a strong entity because that closes
+    /// `AnalyticsView -> element state -> closure -> AnalyticsView` and leaks the window. The view
+    /// may already be gone when an action runs; a dropped window is not an error here.
+    fn of(weak: &WeakEntity<AnalyticsView>) -> Self {
+        let (toggle, pick) = (weak.clone(), weak.clone());
+        Self {
+            toggle: Rc::new(move |black_side, token, app| {
+                let _ = toggle.update(app, |this, cx| {
+                    this.toggle_coin_list(black_side, token, cx);
+                });
+            }),
+            pick: Rc::new(move |coin, multi, app| {
+                let _ = pick.update(app, |this, cx| this.pick_coin(coin, multi, cx));
+            }),
+        }
+    }
+}
+
 /// One coin row: each tick box toggles its own list, while clicking elsewhere selects the coin.
-///
-/// Uses the weak-handle rule documented by `list::table::strategy_row`: the `'static` factory
-/// must not retain a strong entity because that closes
-/// `AnalyticsView -> element state -> closure -> AnalyticsView` and leaks the window.
 fn coin_row(
-    weak: &WeakEntity<AnalyticsView>,
     row: &CoinRow,
+    acts: RowActs,
     p: MoonPalette,
     scale: f32,
     row_h: f32,
@@ -646,14 +671,18 @@ fn coin_row(
         // A refcount bump, not a copy: `CoinRow.name` is already a `SharedString`, and the
         // handler only needs an owned token once, at click time.
         let coin = name.clone();
-        let weak = weak.clone();
+        let toggle = acts.toggle.clone();
         let side = if black_side { "bl" } else { "wl" };
         div()
             .id(SharedString::from(format!("an-coin-{side}-cell-{name}")))
+            .debug_selector(move || format!("an-coin-{side}-cell"))
             .w(design::font_w_px(cx, COIN_TICK_W))
             .flex_none()
             .flex()
             .justify_center()
+            // The checkbox does not stop its press, and the row's own click starts from it:
+            // unswallowed, one tick would also select the coin and drop a Ctrl-built selection.
+            .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
             .tooltip(crate::panels::common::text_tooltip(
                 t!(if black_side {
                     "analytics.coins.tip_col_bl"
@@ -668,17 +697,12 @@ fn coin_row(
                     if black_side { "bl" } else { "wl" }
                 )))
                 .checked(on)
-                .on_change(move |_, _w, app| {
-                    let token = coin_token(&coin);
-                    // The view may already be gone; a dropped window is not an error here.
-                    let _ = weak.update(app, |this, cx| {
-                        this.toggle_coin_list(black_side, token, cx);
-                    });
-                }),
+                .on_change(move |_, _w, app| toggle(black_side, coin_token(&coin), app)),
             )
     };
     let mut el = h_flex()
         .id(SharedString::from(format!("an-coinrow-{name}")))
+        .debug_selector(|| "an-coinrow".into())
         .w_full()
         .h(px(row_h))
         .px(design::ui_px(cx, COIN_ROW_PAD_X))
@@ -700,14 +724,12 @@ fn coin_row(
         .child(auto_cell(row.auto, p, cx))
         .child(tick(true, row.black))
         .child(tick(false, row.white))
-        // Clicking the ROW asks "who traded this?" — the tick boxes keep their own
-        // handlers, so a click on one of them never reaches here as a selection.
+        // Clicking the ROW asks "who traded this?" — the tick cells keep their presses, so a
+        // click on one of them never reaches here as a selection.
         .on_click({
-            let weak = weak.clone();
             let coin = name.clone();
             move |ev: &ClickEvent, _window, app| {
-                let (coin, multi) = (coin.to_string(), ev.modifiers().secondary());
-                let _ = weak.update(app, |this, cx| this.pick_coin(coin, multi, cx));
+                (acts.pick)(coin.to_string(), ev.modifiers().secondary(), app)
             }
         })
         .cursor_pointer();

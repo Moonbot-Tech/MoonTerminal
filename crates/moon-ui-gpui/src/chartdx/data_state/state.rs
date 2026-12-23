@@ -146,6 +146,10 @@ impl ChartDataState {
             let Some((core, market)) = container.target_ref(ix) else {
                 continue;
             };
+            // The corner caption prints the core's name, and a rename moves no revision.
+            if let Some(owner) = session.sessions().iter().find(|s| s.id == core) {
+                sig = mix_sig(sig, str_sig(&owner.name));
+            }
             // Trade arrows draw with or without a live core, and a camera-only sync is not forced,
             // so their own signature (scale bucket, built span) has to be able to wake it.
             if let Some(pane) = container.pane(ix) {
@@ -250,7 +254,9 @@ impl ChartDataState {
         }
         // Order-line sizes and position captions bake the number notation into their text, so a
         // saved Settings change has to wake this sync on its own: no order revision moves with it.
-        sig.wrapping_mul(31)
+        // The captions' translated words follow the language the same way.
+        mix_sig(sig, str_sig(&rust_i18n::locale()))
+            .wrapping_mul(31)
             .wrapping_add(moon_core::util::fmt::notation() as u64)
     }
 
@@ -799,3 +805,6 @@ impl ChartDataState {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

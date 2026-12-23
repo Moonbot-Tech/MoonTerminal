@@ -67,7 +67,7 @@ impl Columns {
     }
 }
 
-/// Row actions are siblings of the selection target so Reset and Delete never select.
+/// Reset and Delete keep their presses (`picker::row_action`), so neither selects the row.
 fn entry(
     row: &Row,
     index: usize,
@@ -111,28 +111,31 @@ fn entry(
                             .text_color(rgb(p.text_muted))
                             .child(t!("presets.edited").to_string()),
                     )
-                    .child(button(
+                    .child(picker::row_action(button(
                         "preset-reset",
                         t!("presets.reset").to_string(),
                         Action::Reset(row.id.clone()),
                         dispatch,
                         blocked,
-                    ))
+                    )))
                 })
                 .when(row.own, |el| {
                     let delete = dispatch.clone();
                     let id = row.id.clone();
                     el.child(
-                        MoonButton::new(("preset-delete", index))
-                            .disabled(blocked)
-                            .icon("icons/delete.svg")
-                            .ghost()
-                            .xsmall()
-                            .tooltip(t!("presets.delete").to_string())
-                            .on_click(move |_, window, cx| {
-                                delete(Action::Delete(id.clone()), window, cx)
-                            })
-                            .render(),
+                        picker::row_action(
+                            MoonButton::new(("preset-delete", index))
+                                .disabled(blocked)
+                                .icon("icons/delete.svg")
+                                .ghost()
+                                .xsmall()
+                                .tooltip(t!("presets.delete").to_string())
+                                .on_click(move |_, window, cx| {
+                                    delete(Action::Delete(id.clone()), window, cx)
+                                })
+                                .render(),
+                        )
+                        .debug_selector(|| "preset-delete".into()),
                     )
                 }),
         )

@@ -119,6 +119,14 @@ fn stamp(axis: &db::ReportAxis, core: u64, stamp: db::ReportStamp) -> String {
     .to_string()
 }
 
+/// Render a trade's entry and exit on `axis`; see [`stamp`].
+pub(super) fn trade_stamps(record: &ChartTradeRecord, axis: &db::ReportAxis) -> (String, String) {
+    (
+        stamp(axis, record.core_uid, record.buy_stamp()),
+        stamp(axis, record.core_uid, record.close_stamp()),
+    )
+}
+
 /// Open the window for a target resolved EARLIER, or focus the one already open on it.
 ///
 /// Silent when the replica cannot resolve the record — a double-click has nowhere to put a
@@ -224,10 +232,7 @@ fn load_trade(
         .unwrap_or_default();
     drop(snapshot);
     drop(conn);
-    let stamps = (
-        stamp(&axis, core, record.buy_stamp()),
-        stamp(&axis, core, record.close_stamp()),
-    );
+    let stamps = trade_stamps(&record, &axis);
     let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default());
     let (neighbours, prepared) = prepare_history(&history, &record, axis, exits);
     Some(super::TradeSeed {

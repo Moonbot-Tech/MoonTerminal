@@ -324,7 +324,7 @@ impl AnalyticsView {
         self.undated = Some((**undated).clone());
         self.undated_error = None;
         if let Some(cores) = cores {
-            self.cores = cores.clone();
+            self.set_stored_cores(cores.clone());
             self.last_cores_at = cores_at;
         }
     }

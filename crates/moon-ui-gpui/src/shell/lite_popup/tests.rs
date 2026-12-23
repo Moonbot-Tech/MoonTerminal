@@ -973,3 +973,115 @@ fn builtin_preset_names_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppCo
         }
     }
 }
+
+/// Press and release one key, as a keyboard does.
+fn press_key(visual: &mut gpui::VisualTestContext, key: &str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("key");
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(gpui::KeyUpEvent { keystroke });
+    visual.simulate_frame();
+}
+
+/// The row lights up over its whole area, so every part of it selects, once. The delete button
+/// standing in the row only deletes, and a locked catalogue takes no press at all.
+#[gpui::test]
+fn the_whole_lit_row_selects_exactly_once(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::presets::PresetMode;
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    for writable in [true, false] {
+        let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = NamesProbe {
+            mode: PresetMode::Manual,
+            writable,
+            actions: actions.clone(),
+        };
+        let mut visual = names_window(cx, probe, 1280., 1.);
+        let row = visual.debug_bounds("preset-row-1").expect("row");
+        let name = visual.debug_bounds("preset-name-1").expect("name");
+        let inset = gpui::point(px(3.), px(3.));
+        for at in [
+            row.origin + inset,
+            row.bottom_right() - inset,
+            gpui::point(row.left() + px(3.), row.center().y),
+            name.center(),
+        ] {
+            actions.borrow_mut().clear();
+            visual.simulate_click(at, gpui::Modifiers::none());
+            let taken = actions.borrow();
+            if writable {
+                assert!(
+                    matches!(taken.as_slice(), [presets::Action::Select(_)]),
+                    "{at:?} in {row:?}: {} actions",
+                    taken.len()
+                );
+            } else {
+                assert!(taken.is_empty(), "a locked row acted at {at:?}");
+            }
+        }
+        actions.borrow_mut().clear();
+        let delete = visual.debug_bounds("preset-delete").expect("delete");
+        visual.simulate_click(delete.center(), gpui::Modifiers::none());
+        if writable {
+            assert!(matches!(
+                actions.borrow().as_slice(),
+                [presets::Action::Delete(_)]
+            ));
+        } else {
+            assert!(actions.borrow().is_empty());
+        }
+        visual.update(|w, _| w.remove_window());
+    }
+}
+
+/// GPUI clicks a focused element when Enter or Space is released. A handler that also acted on
+/// the press would select twice.
+#[gpui::test]
+fn one_key_press_selects_a_row_once(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::presets::PresetMode;
+    let _locale = crate::test_locale::force("en");
+    for key in ["enter", "space"] {
+        let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = NamesProbe {
+            mode: PresetMode::Manual,
+            writable: true,
+            actions: actions.clone(),
+        };
+        let mut visual = names_window(cx, probe, 1280., 1.);
+        visual.update(|w, c| w.focus_next(c));
+        visual.simulate_frame();
+        press_key(&mut visual, key);
+        assert!(
+            matches!(actions.borrow().as_slice(), [presets::Action::Select(_)]),
+            "{key}: {} actions",
+            actions.borrow().len()
+        );
+        visual.update(|w, _| w.remove_window());
+    }
+}
+
+/// Acting on both the press and the release opens the controls and closes them again.
+#[gpui::test]
+fn one_key_press_toggles_the_controls_once(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    let window = cx.open_window(gpui::size(px(COMPACT_HEADER_W / 2.), px(250.)), |_, _| {
+        ControlsProbe
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_frame();
+    visual.update(|w, c| w.focus_next(c));
+    visual.simulate_frame();
+    for (key, open) in [("enter", true), ("space", false), ("space", true)] {
+        press_key(&mut visual, key);
+        assert_eq!(
+            visual.debug_bounds("preview-probe").is_some(),
+            open,
+            "{key}"
+        );
+    }
+}

@@ -287,7 +287,7 @@ impl AnalyticsView {
                         .as_ref()
                         .is_some_and(|cores| CatchUpOutcome::of_read(cores).is_transient());
                 if let Some(Ok(cores)) = cores {
-                    this.cores = cores;
+                    this.set_stored_cores(cores);
                     this.last_cores_at = Some(std::time::Instant::now());
                     this.core_refresh_needed = false;
                 }
@@ -405,7 +405,7 @@ impl AnalyticsView {
                         .as_ref()
                         .is_some_and(|cores| CatchUpOutcome::of_read(cores).is_transient());
                 if let Some(Ok(cores)) = cores {
-                    this.cores = cores;
+                    this.set_stored_cores(cores);
                     this.last_cores_at = Some(std::time::Instant::now());
                     this.core_refresh_needed = false;
                 }

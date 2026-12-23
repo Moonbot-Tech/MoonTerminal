@@ -200,3 +200,37 @@ fn report_preference_writer_serializes_and_rejects_stale_requests() {
     let open = writer.find("db::open_reader()").unwrap();
     assert!(publish < lock && lock < reject && reject < open);
 }
+
+/// The strategy list is headed by core names read on a slower clock than the rows, so a rename has
+/// to reach the kept list itself. A core that is not configured keeps the name it was stored with.
+#[test]
+fn a_rename_reaches_the_kept_core_list_once() {
+    use moon_core::db::CoreNames;
+    let mut held = CoreNames::from_pairs([(1, "CORE_A"), (2, "CORE_B")]);
+    let mut cores = vec![
+        (1, "CORE_A".to_string()),
+        (2, "CORE_B".to_string()),
+        (9, "CORE_X".to_string()),
+    ];
+    let renamed = CoreNames::from_pairs([(1, "UNIT_01"), (2, "CORE_B")]);
+    assert!(super::adopt_core_names(
+        &mut held,
+        renamed.clone(),
+        &mut cores
+    ));
+    let names: Vec<&str> = cores.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(names, ["UNIT_01", "CORE_B", "CORE_X"]);
+    assert!(!super::adopt_core_names(&mut held, renamed, &mut cores));
+}
+
+/// The strategy selector keeps «All strategies» and «Manual orders» as text, so a language switch
+/// has to be noticed, and only once.
+#[test]
+fn a_language_switch_is_noticed_once() {
+    let _locale = crate::test_locale::force("en");
+    let mut held = rust_i18n::locale().to_string();
+    assert!(!super::locale_moved(&mut held));
+    rust_i18n::set_locale("ru");
+    assert!(super::locale_moved(&mut held));
+    assert!(!super::locale_moved(&mut held));
+}

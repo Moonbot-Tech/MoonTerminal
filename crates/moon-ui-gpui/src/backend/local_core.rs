@@ -402,12 +402,18 @@ impl Backend {
     /// The saved rows have changed: bring the sessions in line. Every change of a row comes through
     /// here. A core on this computer that no row leads to any more is left running, as a server's
     /// core is.
-    pub(crate) fn sessions_reconcile(&mut self, _before: &[ServerConfig], cx: &mut Context<Self>) {
+    pub(crate) fn sessions_reconcile(&mut self, before: &[ServerConfig], cx: &mut Context<Self>) {
         // Which rows lead to which core, and their names, are what the tray shows of them.
         self.local_cores.revision += 1;
         cx.notify();
         let reports = self.reports.as_ref().map(|h| &h.tx);
         self.session.reconcile(&self.config, reports);
+        super::report_adapters::publish_core_names(
+            before,
+            &self.config.servers,
+            &self.report_revision,
+            cx,
+        );
     }
 
     /// What was being done with `core` has ended.

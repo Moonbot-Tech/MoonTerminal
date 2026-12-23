@@ -216,6 +216,10 @@ impl Render for TradeWindowView {
             crate::hotkeys::restore_root_focus(&self.focus, window, cx);
         }
         let p = MoonPalette::active(cx);
+        // The body is unfilled: the chart's gutters and the gaps show the clear colour.
+        if let super::Host::Window { ground, .. } = &mut self.host {
+            ground.sync(p.chart_bg, window, cx);
+        }
         let narrow = rail_wraps(f32::from(window.viewport_size().width));
         let title = format!("{} · {}", self.record.coin, self.stamps.1);
         let settings = self.settings_popup_host(cx).into_any_element();

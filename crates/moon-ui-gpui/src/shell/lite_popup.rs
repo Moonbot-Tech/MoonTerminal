@@ -117,7 +117,6 @@ fn controls_section(
         state.update(app, |open, _| *open = !*open);
         window.refresh();
     };
-    let keyboard = toggle.clone();
     let heading = h_flex()
         .id("preset-controls-toggle")
         .debug_selector(|| "preset-controls-heading".into())
@@ -130,12 +129,7 @@ fn controls_section(
         .cursor_pointer()
         .hover(move |el| el.bg(rgb(p.panel_high)))
         .focus(move |el| el.bg(rgb(p.panel_high)))
-        .on_key_down(move |event, window, app| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                app.stop_propagation();
-                keyboard(window, app);
-            }
-        })
+        .on_key_down(picker::hold_activation_key)
         .on_click(move |_, window, app| toggle(window, app))
         .child(moon_ui::MoonDisclosure::glyph(expanded))
         .child(
@@ -338,17 +332,11 @@ impl Shell {
         control: LiteControl,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let key_view = cx.entity();
-        let click_view = cx.entity();
-        el.on_key_down(move |ev: &KeyDownEvent, window, app| {
-            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                app.stop_propagation();
-                key_view.update(app, |this, cx| this.lite_show(control, window, cx));
-            }
-        })
-        .on_click(move |_, window, app| {
-            click_view.update(app, |this, cx| this.lite_show(control, window, cx));
-        })
+        let view = cx.entity();
+        el.on_key_down(picker::hold_activation_key)
+            .on_click(move |_, window, app| {
+                view.update(app, |this, cx| this.lite_show(control, window, cx));
+            })
     }
 
     /// Keep a hover target around the disabled mode checkbox even when it ignores pointer input.

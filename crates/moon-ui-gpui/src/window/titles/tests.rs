@@ -3,7 +3,7 @@
 use gpui::{App, VisualTestContext};
 use rust_i18n::t;
 
-use super::{follow_locale, retitle, track};
+use super::{retitle, rewrite, track};
 
 /// A window to carry a title; it draws nothing.
 struct Host;
@@ -35,7 +35,7 @@ fn a_locale_switch_renames_the_window_it_was_made_from(cx: &mut gpui::TestAppCon
 
     visual.update(|_, cx| {
         rust_i18n::set_locale("tr");
-        follow_locale(cx);
+        rewrite(cx);
     });
     let turkish = t!("settings.window_title").to_string();
     assert_ne!(
@@ -65,7 +65,7 @@ fn a_closed_window_leaves_the_registry(cx: &mut gpui::TestAppContext) {
 
     cx.update(|cx| {
         rust_i18n::set_locale("tr");
-        follow_locale(cx);
+        rewrite(cx);
     });
     let tracked = cx.read(|cx| {
         cx.global::<super::Titles>()
@@ -100,7 +100,7 @@ fn retitle_replaces_the_tracked_subject(cx: &mut gpui::TestAppContext) {
             cx,
         );
         rust_i18n::set_locale("tr");
-        follow_locale(cx);
+        rewrite(cx);
     });
 
     let expected = t!("strat.window_title").to_string();
