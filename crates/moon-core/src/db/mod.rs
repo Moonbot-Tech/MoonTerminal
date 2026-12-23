@@ -49,7 +49,7 @@ mod sqlite_order;
 mod strategy_name_match;
 pub mod tape_owners;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 pub mod traced_entry;
 pub use moon_market_record::sqlite::trace;
 mod trade_meta;

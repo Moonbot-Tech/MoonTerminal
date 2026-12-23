@@ -4,6 +4,7 @@ use super::news_trace::{
     moon_time_to_unix_millis_f64, trace_point, valid_trace_point, valid_trace_tmp_point,
 };
 use super::*;
+use crate::automation::order_trace::OrderFinal;
 
 /// Builds the chart's server-provided trace from the core's own polyline.
 ///
@@ -1066,6 +1067,20 @@ pub(in crate::feed::live) fn build_captured_rows(
         ));
     }
     captured
+}
+
+/// The final states among this turn's removals. Only the removal follows a state the client proved
+/// complete, so an earlier terminal update is not taken for one.
+pub(in crate::feed::live) fn order_finals(
+    events: &[Event],
+    seen_ms: i64,
+) -> impl Iterator<Item = OrderFinal> + '_ {
+    events.iter().filter_map(move |event| match event {
+        Event::Order(moonproto::state::OrderEvent::Removed(order)) => {
+            OrderFinal::of(order, seen_ms)
+        }
+        _ => None,
+    })
 }
 
 /// Replaces the first matching snapshot row or appends an absent captured UID.

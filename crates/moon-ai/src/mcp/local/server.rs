@@ -21,6 +21,7 @@ use super::{
     CLOSING, IO, OK_WRAPPER, Peer, REPLY_BYTES, Reply, Request, VERSION, error, platform,
     uncertain, write_frame,
 };
+use crate::mcp::bridge::Journal;
 use crate::mcp::{
     Caller, LocalAccess, LocalClient, REQUEST_ENVELOPE_BYTES, TOOL_ARGUMENT_BYTES, auth, http,
     tools,
@@ -80,6 +81,7 @@ impl LocalServer {
             client,
             seen: seen.clone(),
         });
+        let caller = host.clone();
         let stopping = stop.clone();
         let (opening, opened) = mpsc::channel();
         let (closing, closed) = mpsc::channel();
@@ -113,6 +115,10 @@ impl LocalServer {
                 runtime.shutdown_timeout(IO);
             })?;
         opened.recv()??;
+        // The orders this caller placed before the host restarted are followed on from its journal.
+        if let Ok(mut journals) = caller.client.0.journals.lock() {
+            journals.push(Journal::Caller(caller.access.clone()));
+        }
         Ok(Self { seen, stop, closed })
     }
 

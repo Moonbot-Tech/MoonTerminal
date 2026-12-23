@@ -313,17 +313,24 @@ pub struct AuditEntry {
     pub order: Option<TracedOrder>,
 }
 
+impl AuditEntry {
+    /// Whether this is a placement whose order was matched and not seen to end.
+    pub fn awaits_order_end(&self) -> bool {
+        self.order.as_ref().is_some_and(|order| order.end.is_none())
+    }
+}
+
 /// The order an MCP `order_place` created, as the Station matched it right after dispatch.
 ///
 /// MoonProto does not echo the client order ID, so the order is recognised as the one new order on
-/// the requested market and side. Its server `uid` names it only inside the core process that
-/// created it; after a core restart it is found again by its entry's creation time, which the core
-/// keeps across a restart and also files in its report as `buysetdatems`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// the requested market and side. A restarted core gives it another server `uid`; it is then found
+/// again by its entry's creation time, which the core keeps across a restart and also files in its
+/// report as `buysetdatems`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TracedOrder {
     pub market: String,
     pub short: bool,
-    /// Server order UID in the core process that created the order.
+    /// The server order UID it was last found under.
     pub uid: u64,
     /// When the core created the entry leg's current exchange order, Unix milliseconds as the
     /// order stream carries them. `None` until the entry is placed on the exchange; follows a
@@ -335,6 +342,59 @@ pub struct TracedOrder {
     /// plus this offset.
     #[serde(default)]
     pub core_offset_secs: Option<i32>,
+    /// How much of the entry was bought when the Station last read it. `None` in entries written
+    /// before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<EntryFill>,
+    /// How the core ended the order; `None` while it works the order, and when the Station missed
+    /// the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<OrderEnd>,
+}
+
+/// An order's entry quantities, in the market's native order quantity.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EntryFill {
+    /// The whole size of the entry; `None` before it is placed on the exchange.
+    pub ordered_quantity: Option<f64>,
+    pub bought_quantity: f64,
+    /// When the Station first read these quantities, Unix milliseconds on its own clock.
+    pub seen_ms: i64,
+}
+
+/// The core's final word on an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderEnd {
+    pub how: OrderEndKind,
+    /// Whether the core worked out the fill before it ended the order. Only then is
+    /// [`EntryFill::bought_quantity`] beside it final; otherwise it is the last observation.
+    pub fill_resolved: bool,
+    /// When the final state reached the Station, Unix milliseconds on its own clock.
+    pub seen_ms: i64,
+}
+
+/// The ways a core ends an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderEndKind {
+    /// The entry was cancelled and no trade was opened.
+    Cancelled,
+    /// The entry was never placed: the exchange or the core refused it.
+    Refused,
+    /// The exit filled.
+    ExitDone,
+    ExitCancelled,
+    ExitFailed,
+}
+
+impl OrderEndKind {
+    /// Whether the order had become a trade before it ended.
+    pub fn is_exit(self) -> bool {
+        matches!(
+            self,
+            Self::ExitDone | Self::ExitCancelled | Self::ExitFailed
+        )
+    }
 }
 
 /// One value an action changed. Either side is absent when there was no earlier value (a new

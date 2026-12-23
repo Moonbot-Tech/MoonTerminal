@@ -2120,6 +2120,7 @@ fn coalesced_turns_preserve_every_line_reprice_for_both_publications() {
             round_trip_fee_pct: None,
             rows: turns.last().unwrap().clone(),
             captured_turns: turns.clone(),
+            finals: Vec::new(),
         };
         core.apply(if table {
             FeedMsg::Orders(payload)
@@ -2142,6 +2143,7 @@ fn coalesced_terminal_row_survives_an_empty_snapshot() {
         round_trip_fee_pct: None,
         rows: vec![row.clone()],
         captured_turns: vec![vec![row]],
+        finals: Vec::new(),
     }));
     let retained = core
         .order_lines
@@ -2152,6 +2154,43 @@ fn coalesced_terminal_row_survives_an_empty_snapshot() {
         retained.closed_reason,
         Some(crate::session::order_lines::OrderCloseReason::Cancel)
     );
+}
+
+/// An order cancelled between two publications is in no snapshot: its final state must stay with
+/// the closed order the turn left behind, and go once the same uid is worked again.
+#[test]
+fn a_final_state_stays_with_the_closed_order_until_the_uid_lives_again() {
+    use crate::automation::order_trace::OrderFinal;
+    use crate::station_api::mcp::{EntryFill, OrderEnd, OrderEndKind};
+    let live = order_row(993, crate::util::now_unix_ms() - 10_000.0);
+    let mut ended = live.clone();
+    ended.job_is_done = true;
+    let last = OrderFinal {
+        uid: 993,
+        entry_created_ms: Some(1),
+        entry: Some(EntryFill {
+            ordered_quantity: Some(129.0),
+            bought_quantity: 0.0,
+            seen_ms: 50,
+        }),
+        end: OrderEnd {
+            how: OrderEndKind::Cancelled,
+            fill_resolved: true,
+            seen_ms: 50,
+        },
+    };
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::Orders(crate::feed::OrderRows {
+        round_trip_fee_pct: None,
+        rows: Vec::new(),
+        captured_turns: vec![vec![ended], Vec::new()],
+        finals: vec![last],
+    }));
+    assert_eq!(core.order_lines.final_state(993), Some(&last));
+    let ended = |market| core.order_lines.market_finals(market).count();
+    assert_eq!((ended("BTCUSDT"), ended("ETHUSDT")), (1, 0));
+    core.apply(FeedMsg::Orders(vec![live].into()));
+    assert_eq!(core.order_lines.final_state(993), None);
 }
 
 /// Complete-snapshot replay of partial turns would close and revive unrelated orders after a gap.
@@ -2182,6 +2221,7 @@ fn coalesced_partial_turns_after_a_gap_do_not_close_unrelated_orders() {
             round_trip_fee_pct: None,
             rows: rows.clone(),
             captured_turns: vec![if empty { vec![] } else { vec![rows[0].clone()] }],
+            finals: Vec::new(),
         };
         core.apply(if table {
             FeedMsg::Orders(payload)

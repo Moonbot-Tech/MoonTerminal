@@ -216,6 +216,8 @@ const TG_HOST_SESSION_CALLS: [&str; 2] = ["panic_sell_market", "store"];
 fn the_station_calls_only_its_share_of_the_session() {
     let tg_host = workspace().join("crates/moon-station/src/tg.rs");
     let mcp_bridge = workspace().join("crates/moon-ai/src/mcp/bridge.rs");
+    let mcp_deal = workspace().join("crates/moon-ai/src/mcp/bridge/deal.rs");
+    let mcp_follow = workspace().join("crates/moon-ai/src/mcp/bridge/follow.rs");
     let mcp_capture = workspace().join("crates/moon-ai/src/mcp/capture.rs");
     let mcp_chart = workspace().join("crates/moon-ai/src/mcp/chart.rs");
     let mcp_history = workspace().join("crates/moon-ai/src/mcp/history.rs");
@@ -245,13 +247,10 @@ fn the_station_calls_only_its_share_of_the_session() {
                     "automation_market_probe",
                     "automation_market_probe_current",
                     "automation_order_review",
-                    // An applied order_place follows the order it created and its report row;
-                    // these read the order list and the market's report spellings, nothing more.
+                    // An applied order_place is matched to the order it created; both read the
+                    // order list, nothing more.
                     "automation_order_baseline",
                     "automation_order_bind",
-                    "automation_order_follow",
-                    "automation_order_locate",
-                    "automation_report_coins",
                     "automation_orders_page",
                     "automation_positions",
                     "automation_preview",
@@ -277,6 +276,23 @@ fn the_station_calls_only_its_share_of_the_session() {
                 market_calls,
                 BTreeSet::from(["recorded_market_exchange".to_string()]),
                 "the archive bridge uses the market source only to resolve the exact core's venue"
+            );
+        }
+        if path == mcp_follow {
+            // Following that order to its end reads the order list and its table revision.
+            allowed.extend(["store", "automation_order_follow"].map(str::to_string));
+        }
+        if path == mcp_deal {
+            // Answering for it reads the order list, the core's clock offset and the market's
+            // report spellings.
+            allowed.extend(
+                [
+                    "store",
+                    "automation_core_offset",
+                    "automation_order_locate",
+                    "automation_report_coins",
+                ]
+                .map(str::to_string),
             );
         }
         if path == mcp_book {

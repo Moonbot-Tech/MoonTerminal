@@ -1882,11 +1882,21 @@ several previews. Guarded order moves/cancels bind preview to local incarnation 
 then recheck on the ActiveLib runtime thread. The wire protocol does not echo a new order's
 client ID, so a send receipt never claims an exchange fill. The Station matches the created
 order itself (`automation/order_trace.rs`): the one new order on the requested market and side
-after dispatch, followed while that core process lives, its entry's creation instant kept on the
-operation's journal entry (`AuditEntry.order`). `operation_get` answers that order's trade from
-the live order list, or after a core or Station restart from the report replica, where the core
-files the same instant on its own clock as `buysetdatems` (`db/traced_entry.rs`,
-`automation/reports/deal.rs`). No unique match answers unknown.
+after dispatch, its entry's creation instant and bought quantity kept on the operation's journal
+entry (`AuditEntry.order`) and followed until the core ends it. A cancelled or refused entry leaves
+MoonProto's list in the turn its final state arrives, so the end is read off the removal event
+(`order_trace/end.rs`, carried in `OrderRows::finals`), kept with the closed order in
+`session/order_lines.rs` and written to the journal. An absence is never read as an end. The owner
+follows an order past the operation's 24 hours in memory, and after a host restart takes the
+journals' unfinished orders up again (`mcp/bridge/follow.rs`). A restarted core renumbers its orders
+and a station is not told of the restart, so a UID that finds nothing falls back to the entry
+creation and size and the new UID is adopted; matching a dispatch excludes older orders the same way. A
+read-only local binding writes no journal, so an end it sees is known
+until that host stops, and the answer says so. `operation_get` weighs three sources
+(`mcp/bridge/deal.rs`): the live order, the report replica, where the core files the entry creation
+on its own clock as `buysetdatems` (`db/traced_entry.rs`, `automation/reports/deal.rs`), and the
+recorded end. A report row proves a fill and stands over a recorded cancel; a missed end or no
+unique match answers unknown with the reason.
 
 Settings use the SDK's SharedConfig JSON catalog and exact-field patching, preserving unedited
 float bits and opaque tails. The feed's `LiveSharedConfig` adapter uses the same

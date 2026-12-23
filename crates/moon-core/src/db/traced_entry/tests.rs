@@ -1,35 +1,59 @@
-//! The entry-creation key on an in-memory replica.
+//! The entry-creation key on an in-memory replica with a core's own columns.
 
 use rusqlite::Connection;
+use rusqlite::types::Value;
 
 use super::*;
+use crate::db::test_support::core_replica;
 
-/// Core 7's rows, with `buysetdatems` on the core's clock. Row 4 is the same instant on another
-/// core, row 5 the same instant on the short side, row 6 one minute later, row 7 still open, and
-/// row 8 carries the core's new record id.
+/// One trade on `coin`: its entry was created at `created_ms` and filled 400 ms later, both on the
+/// core's clock; `close_s` is 0 while the trade is open.
+fn put(
+    conn: &Connection,
+    core: u64,
+    rec: i64,
+    coin: &str,
+    short: bool,
+    created_ms: i64,
+    close_s: i64,
+) {
+    core_replica::put(
+        conn,
+        core,
+        rec,
+        &[
+            ("coin", Value::Text(coin.into())),
+            ("isshort", Value::Integer(i64::from(short))),
+            ("buysetdatems", Value::Integer(created_ms)),
+            (
+                "buydate",
+                Value::Integer((created_ms + 400).div_euclid(1000)),
+            ),
+            ("buydatems", Value::Integer(created_ms + 400)),
+            ("closedate", Value::Integer(close_s)),
+            ("boughtq", Value::Real(129.0)),
+            ("reportuid", Value::Integer(-9_000 - rec)),
+        ],
+    );
+}
+
+/// Core 7's rows. Row 4 is the same instant on another core, row 5 the same instant on the short
+/// side, row 6 one minute later and row 7 still open.
 fn replica() -> Connection {
     let conn = Connection::open_in_memory().expect("in-memory database");
-    conn.execute_batch(
-        "CREATE TABLE orders_rep(
-            id INTEGER, newrecid INTEGER, core_uid INTEGER, coin TEXT, isshort INTEGER,
-            buydate INTEGER, buydatems INTEGER, closedate INTEGER, buysetdatems INTEGER
-         );
-         INSERT INTO orders_rep VALUES
-            (1, 0, 7, 'ACE', 0, 1000, 1000400, 1100, 1000000),
-            (4, 0, 8, 'ACE', 0, 1000, 1000400, 1100, 1000000),
-            (5, 0, 7, 'ACE', 1, 1000, 1000400, 1100, 1000000),
-            (6, 0, 7, 'ACE', 0, 1061, 1061000, 1100, 1060000),
-            (7, 0, 7, 'BEN', 0, 2000, 2000100, 0, 2000000),
-            (8, 900, 7, 'CAT', 0, 3000, 3000100, 3100, 3000000);",
-    )
-    .expect("fixture");
+    core_replica::build(&conn);
+    put(&conn, 7, 1, "ACE", false, 1_000_000, 1100);
+    put(&conn, 8, 4, "ACE", false, 1_000_000, 1100);
+    put(&conn, 7, 5, "ACE", true, 1_000_000, 1100);
+    put(&conn, 7, 6, "ACE", false, 1_060_000, 1100);
+    put(&conn, 7, 7, "BEN", false, 2_000_000, 0);
     conn
 }
 
 fn ids(rows: Option<Vec<TracedEntryRow>>) -> Vec<i64> {
     rows.expect("columns present")
         .iter()
-        .map(|row| row.record_id)
+        .map(|row| row.new_rec_id)
         .collect()
 }
 
@@ -46,19 +70,23 @@ fn the_key_names_one_row() {
     assert!(read("ACE", false, 1_000_003).is_empty());
 }
 
-/// An open row is found and says so; the id is the replica row id `reports_query` prints as
-/// `record_id`, never the core's `newrecid`.
+/// An open row is found and says so, with the quantity bought and the identities the core gave it.
 #[test]
-fn open_rows_and_new_record_ids() {
-    let conn = replica();
-    let ben = read_rows(&conn, 7, &["BEN".to_owned()], false, 2_000_000, 2)
+fn an_open_row_carries_its_bought_quantity_and_identities() {
+    let ben = read_rows(&replica(), 7, &["BEN".to_owned()], false, 2_000_000, 2)
         .expect("read")
         .expect("columns present");
-    assert_eq!(ben.len(), 1);
-    assert!(!ben[0].closed);
-    assert_eq!(ben[0].buy_ms, Some(2_000_100));
-    let cat = read_rows(&conn, 7, &["CAT".to_owned()], false, 3_000_000, 2).expect("read");
-    assert_eq!(ids(cat), vec![8]);
+    assert_eq!(
+        ben,
+        vec![TracedEntryRow {
+            new_rec_id: 7,
+            report_uid: Some(-9_007),
+            bought_quantity: Some(129.0),
+            buy_s: 2000,
+            buy_ms: Some(2_000_400),
+            closed: false,
+        }]
+    );
 }
 
 /// A replica that does not file entry creations cannot answer: `None`, never an empty list
@@ -67,7 +95,7 @@ fn open_rows_and_new_record_ids() {
 fn a_replica_without_the_column_cannot_answer() {
     let conn = Connection::open_in_memory().expect("in-memory database");
     conn.execute_batch(
-        "CREATE TABLE orders_rep(id INTEGER, core_uid INTEGER, coin TEXT, isshort INTEGER,
+        "CREATE TABLE orders_rep(core_uid INTEGER, newrecid INTEGER, coin TEXT, isshort INTEGER,
             buydate INTEGER, closedate INTEGER);",
     )
     .expect("fixture");

@@ -2148,6 +2148,12 @@ impl SessionManager {
         &self.store
     }
 
+    /// The store itself, for a test that plays the feed of a core it does not connect.
+    #[cfg(feature = "test-support")]
+    pub fn store_mut(&mut self) -> &mut CoreStore {
+        &mut self.store
+    }
+
     /// Live core sessions in `AppConfig::servers` order, independent of connection timing.
     ///
     /// This is raw config order; the UI applies the selected `CoreSortMode` separately.

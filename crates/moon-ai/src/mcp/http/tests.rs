@@ -36,6 +36,7 @@ impl Fixture {
             origin: "https://station.example".into(),
             auth: Arc::new(Mutex::new(store)),
             calls,
+            journals: Default::default(),
             host: crate::mcp::Host::station(),
             knowledge: Arc::new(std::sync::RwLock::new(
                 super::super::knowledge::Snapshot::default(),

@@ -122,7 +122,7 @@ pub(in crate::feed) use convert::order_market_display;
 use convert::{
     build_captured_rows, build_snapshot_rows, client_settings_from_proto, core_features_from_proto,
     core_test_build_from_proto, core_update_progress_from_proto, license_state_from_proto,
-    moon_streamer_from_proto, overlay_captured_rows, profit_state_from_proto,
+    moon_streamer_from_proto, order_finals, overlay_captured_rows, profit_state_from_proto,
     runtime_state_from_proto, settings_event_snapshot, sys_status_from_proto, telegram_from_proto,
 };
 pub use convert::{percentage_stop_price, percentage_take_price};
@@ -137,6 +137,7 @@ use startup_watchdog::{StartupStalled, StartupWatchdog};
 pub(crate) fn coalesced_order_rows(
     mut rows: Vec<crate::feed::OrderRow>,
     mut captured_turns: Vec<Vec<crate::feed::OrderRow>>,
+    finals: Vec<crate::automation::order_trace::OrderFinal>,
 ) -> crate::feed::OrderRows {
     // An empty last turn marks a newer snapshot-only update and intentionally overlays nothing.
     // The overlaid turn is ingested once through the complete rows, including its evictions.
@@ -146,6 +147,7 @@ pub(crate) fn coalesced_order_rows(
     crate::feed::OrderRows {
         rows,
         captured_turns,
+        finals,
         round_trip_fee_pct: None,
     }
 }
@@ -407,6 +409,8 @@ pub(super) fn run(
     let mut orders_table = CoalescedDeadline::idle_since(ORDERS_TABLE_PERIOD, Instant::now());
     let mut orders_lines = CoalescedDeadline::new(ORDER_LINES_PERIOD);
     let mut pending_turns = pending_turns::PendingTurns::default();
+    // One per order that ended since the last publication, so bounded by the orders like the turns.
+    let mut pending_finals = Vec::new();
     // Latched while the client has no state snapshot to build order rows from, so the condition is
     // reported once per episode instead of on every turn.
     let mut snapshotless_orders = false;
@@ -685,6 +689,7 @@ pub(super) fn run(
                     let mut rows = coalesced_order_rows(
                         build_snapshot_rows(server.id, &snap),
                         pending_turns.take(),
+                        std::mem::take(&mut pending_finals),
                     );
                     rows.round_trip_fee_pct = convert::round_trip_fee_pct(&snap);
                     let published_at = Instant::now();
@@ -3253,6 +3258,7 @@ pub(super) fn run(
             orders_lines.queue(orders_now);
         }
         if server.feed.orders && has_order_line_event {
+            pending_finals.extend(order_finals(&events, now_ms_i64()));
             if let Some(snap) = client.snapshot() {
                 pending_turns.push(build_captured_rows(server.id, &snap, &events));
             }
@@ -3277,6 +3283,7 @@ pub(super) fn run(
                         let mut rows = coalesced_order_rows(
                             build_snapshot_rows(server.id, &snap),
                             pending_turns.take(),
+                            std::mem::take(&mut pending_finals),
                         );
                         rows.round_trip_fee_pct = convert::round_trip_fee_pct(&snap);
                         let published_at = Instant::now();

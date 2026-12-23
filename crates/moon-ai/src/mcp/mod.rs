@@ -9,7 +9,7 @@ mod auth;
 mod book_observation;
 mod bridge;
 pub use auth::Denied;
-pub use bridge::{ActionAccess, ActionIdentity, Owner};
+pub use bridge::{ActionAccess, ActionIdentity, Kept, Owner};
 mod capture;
 mod chart;
 mod edit_view;
@@ -255,6 +255,8 @@ struct Shared {
     origin: String,
     auth: Arc<Mutex<auth::Auth>>,
     calls: mpsc::SyncSender<Call>,
+    /// Journals opened since the owner's last pass, whose unfinished orders it takes up again.
+    journals: Mutex<Vec<bridge::Journal>>,
     host: Host,
     knowledge: knowledge::SharedKnowledge,
     http_slots: Arc<Semaphore>,
@@ -314,9 +316,11 @@ impl Shared {
         host: Host,
     ) -> (Arc<Self>, mpsc::Receiver<Call>) {
         let (send, calls) = mpsc::sync_channel(64);
+        let auth = Arc::new(Mutex::new(auth));
         let shared = Arc::new(Self {
             origin,
-            auth: Arc::new(Mutex::new(auth)),
+            journals: Mutex::new(vec![bridge::Journal::Grants(auth.clone())]),
+            auth,
             calls: send,
             host,
             knowledge,
