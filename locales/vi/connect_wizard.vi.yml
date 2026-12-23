@@ -48,7 +48,7 @@ connect_wizard.rail.install: "Cài đặt"
 connect_wizard.rail.keys: "Sàn và khóa"
 connect_wizard.rail.key: "Khóa"
 connect_wizard.rail.port: "Cổng"
-connect_wizard.rail.moonbot: "Trong Moonbot Classic"
+connect_wizard.rail.moonbot: "Moonbot Classic"
 connect_wizard.rail.done: "Xong"
 
 # --- The start screen ---
