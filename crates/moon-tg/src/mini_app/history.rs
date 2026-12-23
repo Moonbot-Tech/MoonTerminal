@@ -9,8 +9,9 @@
 //! A timeframe and an exclusive boundary request an older day at the selected resolution.
 //! Each series uses [`coin_candles_from`] over the cache's one- or five-minute rows, then
 //! the prints the host holds (the core's ring with its chart archive, or the
-//! station's recorder). Minutes older than everything the host holds are asked of the venue's
-//! public kline REST ([`kline_fill`]: a queue per host, the per-host gate, its memo and its retry cap),
+//! station's recorder). Minutes older than everything the host holds, and every hole of an older
+//! page, are asked of the venue's public kline REST
+//! ([`kline_fill`]: a queue per host, the per-host gate, its memo and its retry cap),
 //! in the background, and stored in the candle cache: the terminal's market source keeps one; the
 //! station lends its one `klines.sqlite` handle, shared with its AI tool `market_candles`
 //! ([`TgHost::candle_cache`]). The core is never asked — its CoinCard request spends the core's own
@@ -23,6 +24,7 @@ use std::time::Instant;
 
 use moon_core::automation::candles;
 use moon_core::market::MarketDataSource;
+use moon_core::market::candles::ChartCandle;
 use moon_core::market::kline_cache::KlineCache;
 use moon_core::market::kline_fill::{self, FillWindow};
 use moon_core::telegram::web::MiniAppApiError;
@@ -205,7 +207,7 @@ impl TopUp for VenueTopUp<'_> {
     }
 }
 
-/// Compose one page and ask the venue for the prefix before everything the host holds.
+/// Compose one window and ask the venue for what the host lacks of it ([`missing_window`]).
 ///
 /// Args:
 ///     lent: The host's own candle cache when its market source keeps none (the station).
@@ -275,7 +277,7 @@ fn compose(
         .saturating_add(1)
         .saturating_mul(step);
     let after = top_up.is_some_and(|top_up| {
-        if !before && let Some(window) = missing_head(&candles, page, floor) {
+        if !before && let Some(window) = missing_window(&candles, page, floor) {
             let bars = ((window.to_ms - window.from_ms) / step).max(0) as u64;
             if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
                 top_up.ask(window);
@@ -290,6 +292,38 @@ fn compose(
         pending: before || after,
         exhausted: page.from <= floor,
     }
+}
+
+/// The one window to ask the venue for, or `None` when the host holds all that is worth asking.
+///
+/// The recent window asks for its head only ([`missing_head`]). An older page asks for the envelope
+/// of all its holes: the cache holds only what the host recorded while it ran, so a page can end or
+/// break off in hours nobody recorded, and no tape or later read covers them. A quiet bar there
+/// costs no request per read: the page is closed, and [`kline_fill`] remembers an answered window
+/// for the session. The bars inside the envelope the host already has are not overwritten.
+fn missing_window(candles: &[[f64; 6]], page: HistoryWindow, floor: i64) -> Option<FillWindow> {
+    // With nothing held the head is the whole window, whichever it is.
+    if page.end >= page.now || candles.is_empty() {
+        return missing_head(candles, page, floor);
+    }
+    let held: Vec<(ChartCandle, f32)> = candles
+        .iter()
+        .map(|bar| {
+            let candle = ChartCandle {
+                t_open_ms: bar[0],
+                ..ChartCandle::default()
+            };
+            (candle, 0.0)
+        })
+        .collect();
+    let holes = kline_fill::holes_in(&held, page.width, page.from.max(floor), page.end + 1);
+    let (first, last) = (holes.first()?, holes.last()?);
+    Some(FillWindow {
+        kind_min: page.kind,
+        from_ms: first.0,
+        to_ms: last.1,
+        min_ms: i64::from(page.kind) * HISTORY_TF_MS,
+    })
 }
 
 /// The closed minutes between the window's start and the series' first candle, or `None` when

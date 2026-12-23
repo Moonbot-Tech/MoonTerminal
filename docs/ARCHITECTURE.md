@@ -1638,7 +1638,8 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   core's ring with its chart archive, or the station's recorder). The minutes before everything
   the host holds are queued on the venue's public kline REST through `kline_fill` (kind 1, head
   only — a quiet minute inside the series is never asked; with no candle at all the window ends at
-  the last quarter-hour), only while no window of that market is in flight, never below the
+  the last quarter-hour; an older page, a closed window with no tape at its end, asks for the span
+  of all its holes instead), only while no window of that market is in flight, never below the
   cache's 1-minute retention and never past the disk's reserve; the answer's `pending` makes the
   page ask again three seconds later to pick them up. The core is never asked. The cache is the
   terminal's market-source cache, or on the station — whose market source keeps none — the
