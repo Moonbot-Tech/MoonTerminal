@@ -1,7 +1,8 @@
 // Page scale on this device. Auto follows the available window, a fixed choice stays put.
 //
 // Owns: the choice and the numeric copy of the active CSS scale used in JS.
-// Exports: UI_SCALES, uiScale, setUiScale, applyUiScale, loadUiScaleFromDevice, onUiScale, uiPx.
+// Exports: UI_SCALES, uiScale, setUiScale, applyUiScale, loadUiScaleFromDevice, onUiScale, uiPx,
+//   tapMin.
 // Must not: persist a window size or a computed factor. The stylesheet owns the sizes.
 
 import { prefRead, prefReadDevice, prefWriteDevice } from "./storage.js";
@@ -74,6 +75,11 @@ export function loadUiScaleFromDevice() {
  */
 export function uiPx(n) {
     return n * factor;
+}
+
+/** The smallest target in CSS px for the pointer in use (--tap-min): a finger's or a mouse's. */
+export function tapMin() {
+    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--tap-min"));
 }
 
 /** Run `fn(scale)` after every change of the scale. */

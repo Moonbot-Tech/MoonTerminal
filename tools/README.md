@@ -13,11 +13,16 @@
 
 ## Telegram Mini App preview
 
-`node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>] [--viewports WxH,WxH] [--scale auto|small|medium|large]`
+`node tools/miniapp_preview/preview.mjs [--out <dir>] [--locale ru|en|es|uk|tr|pt|vi|zh] [--only <screen>,<screen>] [--viewports WxH,WxH] [--scale auto|small|medium|large] [--touch] [--no-suites]`
 renders every Mini App screen from the synthetic payloads in `miniapp_preview/fixtures/` (shaped
 like `crates/moon-core/src/telegram/web/dto.rs`) at 421x900, 390x844, 320x740 and 1024x768, light and dark, into
 `<dir>` (default `tools/miniapp_preview/out/`, ignored); `--viewports` replaces that default set.
 With no scale preference, Auto fits the viewport. The optional flag seeds a saved device choice.
+The pages run with a mouse, whose targets are 34 px. `--touch` emulates a finger and expects 44 px
+everywhere; the swipe and drag checks always use one. An interaction suite runs with any screen
+whose name starts like it; `--no-suites` shoots the named screens alone, so the stand splits into
+parts that run side by side. `row_checks.mjs` holds the checks of row
+density, group heads and loading placeholders.
 The tick-chart screens carry their own sizes, from the seeded payloads in
 `miniapp_preview/tick_fixtures.mjs`: closed trades, open positions, coin sheets and long core names
 at 390x844 only; the Chart tab (trade buttons, presets, minute history, top bar, rows) at phone,

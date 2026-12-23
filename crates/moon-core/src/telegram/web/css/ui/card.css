@@ -241,7 +241,7 @@ main {
 
 .group-head {
     width: 100%;
-    min-height: calc(48 * var(--px));
+    min-height: var(--tap);
     text-align: left;
     position: sticky;
     top: var(--sticky-top);

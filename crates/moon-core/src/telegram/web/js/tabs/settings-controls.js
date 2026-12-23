@@ -3,7 +3,7 @@
 
 import { el } from "../core/dom.js";
 import { tr } from "../core/i18n.js";
-import { onUiScale, uiPx } from "../core/scale.js";
+import { onUiScale, tapMin, uiPx } from "../core/scale.js";
 import { prefRead, prefReadDevice, prefWriteDevice } from "../core/storage.js";
 import { button } from "../ui/button.js";
 import { landscape } from "../ui/header.js";
@@ -49,7 +49,7 @@ export function splitColumns(host, key, label, min, max, initial, right, thresho
     /** Clamp against the space remaining after the navigation rail and safe insets. */
     function resize() {
         if (!host.clientWidth) return;
-        var available = host.clientWidth - 44;
+        var available = host.clientWidth - tapMin();
         limit = Math.min(max, available - right);
         width = Math.max(min, Math.min(preferred || Math.round(available / 2), limit));
         host.style.setProperty("--split-width", width + "px");

@@ -72,7 +72,6 @@ section:is([data-tab="cores"], [data-tab="orders"], [data-tab="detects"]), .shee
     position: sticky;
     top: var(--sticky-top);
     z-index: 2;
-    min-height: max(var(--tap), calc(48 * var(--px)));
     background: var(--shell-panel);
 }
 .list-split .split-list > .card:has(.group-head) {

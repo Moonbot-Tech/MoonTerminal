@@ -6,6 +6,7 @@ import { clear, el } from "../core/dom.js";
 import { shortDate, sideClass, sideLabel, yearOf } from "../core/format.js";
 import { pluralForm, tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
+import { uiPx } from "../core/scale.js";
 import { payloads } from "../core/store.js";
 import { landscape } from "../ui/header.js";
 import { applyMoney, tradePct } from "../ui/money.js";
@@ -48,13 +49,12 @@ function tradeRow(trade, grouped) {
     row.setAttribute("role", "button");
     row.tabIndex = 0;
     row.dataset.trade = identity(trade);
-    const left = row.appendChild(el("div", "trade-name"));
-    const top = left.appendChild(el("div", "order-top"));
+    const top = row.appendChild(el("div", "order-top"));
     if (trade.coin && trade.market && trade.core != null) {
         coinTarget(top, trade.coin, trade.market, trade.core);
     } else top.appendChild(el("span", "order-coin", trade.coin));
     top.appendChild(el("span", "badge order-side " + sideClass(trade.side), sideLabel(trade.side)));
-    if (trade.core_name) fullName(left.appendChild(el("div", "sub trade-row-meta")), trade.core_name);
+    if (trade.core_name) fullName(row.appendChild(el("div", "sub trade-row-meta")), trade.core_name);
     applyMoney(row.appendChild(el("span")), "num trade-profit", trade.profit_text, trade.profit);
     row.appendChild(tradePct(trade, "num trade-percent"));
     const time = grouped ? trade.closed_time_text || "—" : trade.closed_short_text || trade.closed_text;
@@ -143,7 +143,8 @@ function paintTrades() {
         split = splitPane(panes, list, detail, "trades", tr("mini_trades_width"), () => {
             const row = list.querySelector(".trade-row");
             const figures = row && row.offsetWidth ? row.offsetWidth - row.firstChild.offsetWidth : 0;
-            return { left: Math.max(200, 96 + figures), right: 252, limit: 320, start: 240 };
+            // A short ticker with its glyph and side stays on the figures' line.
+            return { left: Math.max(200, uiPx(108) + figures), right: 252, limit: 320, start: 240 };
         });
     }
     host.firstChild.textContent = trf("mini_trades_shown_" + pluralForm(trades.length), { n: trades.length });

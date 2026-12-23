@@ -1,6 +1,6 @@
 /* Closed | Open stays above the list and moves into the shell rail on short screens. */
 #deals-switch .segments {
-    margin: var(--sp-2) var(--sp-3);
+    margin: var(--sp-1-5) var(--sp-3);
     background: var(--shell-bg);
     border-color: var(--shell-line);
     border-radius: var(--r-ctl);
@@ -26,11 +26,31 @@
 .side-nav #deals-switch .segments { margin: 0; }
 .side-nav #deals-switch .segments button { padding: 0; font-size: min(var(--fs-small), 7cqi); }
 .side-nav #deals-switch { container-type: inline-size; }
-section[data-tab="trades"] .skel-row {
-    height: calc(30 * var(--px));
+/* A placeholder row is as high as the row that replaces it. */
+section:is([data-tab="trades"], [data-tab="orders"]) .skel-row {
+    height: var(--row-h);
+    flex: none;
     align-items: center;
+    padding-inline: var(--sp-4);
+    border-bottom: 1px solid var(--shell-line);
 }
-section[data-tab="trades"] > .skeleton { overflow-y: auto; }
+section:is([data-tab="trades"], [data-tab="orders"]) > .skeleton { gap: 0; padding: 0; }
+/* The big bar is the orders' total: its count, sum and note inside the card's padding. The
+   switch above already gives most of the card's top margin, which a flex column would add up. */
+section[data-tab="orders"] .skel-hero {
+    height: calc(2 * var(--sp-3) + 2 * 1px + 1.35 * (var(--fs-caption) + 28 * var(--px) + var(--fs-small)));
+    margin: var(--sp-0-5) var(--sp-3) var(--sp-2);
+}
+/* The first bar stands where the first deal will, under the caption and its day. */
+section[data-tab="trades"] > .skeleton {
+    --day-h: calc(2 * var(--sp-1) + 1.35 * var(--fs-small) + 1px);
+    overflow-y: auto;
+    padding-top: calc(2 * var(--sp-0-5) + 1.35 * var(--fs-small) + var(--day-h));
+}
+.side-nav section[data-tab="trades"] > .skeleton { padding-top: var(--day-h); }
+/* Sideways the total is in the rail, and an order's prices take three lines of the narrow list. */
+.side-nav section[data-tab="orders"] .skel-hero { display: none; }
+.side-nav section[data-tab="orders"] .skel-row { height: calc(var(--row-h) + 2 * var(--row-sub-h)); }
 
 .trade-panes { flex: 1; min-height: 0; display: flex; }
 .trade-list { min-width: 0; flex: 1; overflow-y: auto; scrollbar-width: none; }
@@ -41,8 +61,7 @@ section[data-tab="trades"] > .skeleton { overflow-y: auto; }
 }
 .trade-day {
     grid-column: 1 / -1;
-    padding: var(--sp-1-5) var(--sp-4);
-    min-height: calc(30 * var(--px));
+    padding: var(--sp-1) var(--sp-4);
     background: var(--shell-panel);
     border-bottom: 1px solid var(--shell-line);
     font-size: var(--fs-small);
@@ -53,8 +72,8 @@ section[data-tab="trades"] > .skeleton { overflow-y: auto; }
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: subgrid;
-    align-items: start;
-    padding: 0 var(--sp-4) var(--sp-2);
+    align-items: center;
+    padding: var(--sp-1-25) var(--sp-4);
     border-bottom: 1px solid var(--shell-line);
     font-size: var(--fs-label);
     cursor: pointer;
@@ -69,7 +88,10 @@ section[data-tab="trades"] > .skeleton { overflow-y: auto; }
     background-image: linear-gradient(var(--row-press), var(--row-press));
     --row-press: color-mix(in srgb, var(--shell-text) 12%, transparent);
 }
-.trade-name { min-width: 0; grid-row: 1 / 3; }
+/* Without a core name the first line alone fills a whole target. */
+.trade-row:not(:has(.trade-row-meta)) { --row-line-h: calc(var(--tap) - 2 * var(--sp-1-25)); }
+.trade-row > :is(.order-top, .num) { grid-row: 1; min-width: 0; }
+/* Only a ticker too long for its column sends the side to a second line. */
 .trade-row .order-top, .closed-detail .order-top {
     flex-wrap: wrap;
     justify-content: flex-start;
@@ -89,8 +111,17 @@ section[data-tab="trades"] > .skeleton { overflow-y: auto; }
     align-items: center;
     margin: 0;
     min-width: var(--tap);
-    min-height: var(--tap);
+    min-height: var(--row-line-h);
     padding-right: var(--sp-1);
+}
+/* The ticker is as low as its line. A finger still gets a full target, over the row's own
+   padding and the start of the line below, never past the row. */
+:is(.trade-row, .order-row) .coin-btn { position: relative; }
+:is(.trade-row, .order-row) .coin-btn::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--sp-1-25)) 0 auto calc(-1 * var(--sp-2));
+    height: var(--tap);
 }
 :is(.trade-row, .closed-detail) .order-side {
     flex: none;
@@ -104,14 +135,23 @@ section[data-tab="trades"] > .skeleton { overflow-y: auto; }
 .trade-row > .num {
     text-align: right;
     padding-left: var(--sp-3);
-    line-height: var(--tap);
+    line-height: var(--row-line-h);
     white-space: nowrap;
 }
 .trade-time { color: var(--shell-muted); }
-.trade-row-meta { overflow-wrap: anywhere; color: var(--shell-muted); }
+/* The whole core name has the row's width to itself. */
+.trade-row-meta {
+    grid-area: 2 / 1 / auto / -1;
+    min-width: 0;
+    margin-top: 0;
+    overflow-wrap: anywhere;
+    color: var(--shell-muted);
+    font-size: var(--fs-small);
+    line-height: var(--row-sub-h);
+}
 section[data-tab="trades"] .list-caption {
     margin: 0;
-    padding: var(--sp-2-5) var(--sp-4) var(--sp-1-5);
+    padding: var(--sp-0-5) var(--sp-4);
     font-size: var(--fs-small);
 }
 .side-nav section:is([data-tab="trades"], [data-tab="orders"]) .pane-summary {
@@ -158,34 +198,38 @@ section[data-tab="trades"] .list-caption {
 }
 .side-nav .trade-panes.folded .trade-detail { flex: 1; }
 .side-nav .trade-grid { grid-template-columns: minmax(0, 1fr) repeat(2, max-content); }
-.side-nav .trade-row { padding-inline: var(--sp-2-5); grid-template-rows: var(--tap) auto; }
+.side-nav .trade-row { padding-inline: var(--sp-2-5); }
+/* The percent stands under the amount, beside the core name. */
+.side-nav .trade-row-meta { grid-column-end: auto; }
 .side-nav .trade-row > .num { padding-left: var(--sp-2-5); }
-.side-nav .trade-percent {
+.side-nav .trade-row > .trade-percent {
     grid-column: 2;
     grid-row: 2;
-    margin-top: calc(-1 * var(--sp-1));
+    align-self: start;
     font-size: var(--fs-caption);
-    line-height: 1.3;
+    line-height: var(--row-sub-h);
 }
-.side-nav .trade-time { grid-column: 3; grid-row: 1; }
+.side-nav .trade-time { grid-column: 3; }
 
 /* Old hosts put the date in the time column. Give up the space between them
    before squeezing the ticker below the split pane's readable minimum. */
 .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) repeat(2, max-content) minmax(min-content, max-content); }
-.trade-grid:has(.dated) .trade-name { min-width: calc(96 * var(--px) / var(--ui-scale)); }
+.trade-grid:has(.dated) .order-top { min-width: calc(96 * var(--px) / var(--ui-scale)); }
 /* The splitter measures all non-name columns. Keep their widths independent of its position. */
 .side-nav .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) max-content min-content; }
 .trade-row > .trade-time.dated {
     white-space: normal;
     line-height: 1.3;
-    min-height: var(--tap);
-    align-content: center;
 }
 .side-nav .trade-grid:has(.dated) .trade-row > .num { padding-left: var(--sp-1-5); }
+@media (min-width: 400px) {
+    body:not(.side-nav) .trade-grid:has(.dated) .trade-row > .num { padding-left: var(--sp-2-5); }
+}
 @media (max-width: 369px) {
     .trade-grid:has(.dated) { grid-template-columns: minmax(min-content, 1fr) max-content minmax(min-content, max-content); }
-    .trade-grid:has(.dated) .trade-percent { grid-column: 2; grid-row: 2; }
-    .trade-grid:has(.dated) .trade-time { grid-column: 3; grid-row: 1; }
+    .trade-grid:has(.dated) .trade-row-meta { grid-column-end: auto; }
+    .trade-grid:has(.dated) .trade-row > .trade-percent { grid-column: 2; grid-row: 2; align-self: start; line-height: var(--row-sub-h); }
+    .trade-grid:has(.dated) .trade-time { grid-column: 3; }
 }
 
 /* Reserve space for a ticker beside three aligned figures on a phone. */
@@ -328,8 +372,7 @@ section[data-tab="trades"] .list-caption {
 .trade-detail .trade-meta { padding: 0 var(--sp-3) var(--sp-2); }
 
 /* The sheet and the list show the core name in full. */
-.trade-meta,
-.trade-row-meta {
+.trade-meta {
     min-width: 0;
     white-space: normal;
     line-height: 1.35;

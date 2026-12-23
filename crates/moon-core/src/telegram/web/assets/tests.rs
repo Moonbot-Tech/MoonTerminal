@@ -440,8 +440,9 @@ fn colours_and_sizes_come_only_from_the_tokens() {
     }
 }
 
-/// CSS scales UI sizes except the canvas font bases and the horizontal metrics that
-/// must fit six navigation cells on a phone. Auto fits those separately on wide screens.
+/// CSS scales UI sizes except the canvas font bases, the horizontal metrics that must fit six
+/// navigation cells on a phone (Auto fits those separately on wide screens) and `--tap-min`, the
+/// pointer's own smallest target, which `--tap` scales.
 ///
 /// Mutation: add `--row-h: 40px;` to the tokens, or drop `* var(--ui-scale)` from `--sp-2`. That
 /// size then stays put while every other one follows the scale.
@@ -460,6 +461,7 @@ fn every_size_token_follows_the_scale() {
         "--nav-tracking",
         "--nav-pad-x",
         "--nav-pill-width",
+        "--tap-min",
     ];
     let mut scaled = 0;
     for decl in declarations(tokens.body) {

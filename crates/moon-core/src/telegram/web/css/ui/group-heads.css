@@ -11,9 +11,7 @@
 }
 
 .group-head.core-head {
-    align-items: flex-start;
-    padding-top: var(--sp-3-25);
-    padding-bottom: var(--sp-3-25);
+    padding-block: var(--sp-2);
 }
 
 .group-head .name.core-name {
