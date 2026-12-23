@@ -723,6 +723,35 @@ impl DetectsPanel {
         cx.notify();
     }
 
+    /// The scope of this group's feed: its mode, its marker, the cores that display and how many
+    /// are available at all.
+    fn scope_facts(&self, b: &Backend) -> (WorkspaceMode, ScopeMarker, Vec<CoreId>, usize) {
+        let scope = b.group_workspace_scope(&self.group);
+        let available = scope.membership_total();
+        let mode = b.workspace_mode(&self.group);
+        let marker = ScopeMarker::new(Some(mode), scope.membership_shown(), available);
+        (mode, marker, scope.ids().to_vec(), available)
+    }
+
+    /// Retained cards whose core is still available, for the sentence of an empty feed.
+    ///
+    /// Auto only needs the count when its preset hides every available core. Manual also uses it
+    /// for the filtered-feed message under partial membership.
+    fn retained_reachable(&self, b: &Backend, mode: WorkspaceMode, marker: &ScopeMarker) -> usize {
+        if mode != WorkspaceMode::Classic && !marker.hides_everything() {
+            return 0;
+        }
+        self.items
+            .iter()
+            .filter(|item| {
+                item.core().is_some_and(|core| {
+                    b.workspace_core_availability(&self.group, core)
+                        .is_available()
+                })
+            })
+            .count()
+    }
+
     /// Returns this group's `detects_view.toml` display configuration or its default.
     fn view_cfg(&self, cx: &App) -> DetectViewCfg {
         self.backend.read(cx).detects_view.group(&self.group)
@@ -780,12 +809,8 @@ impl Render for DetectsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.strip {
             let now = now_unix_ms();
-            let feed_cores = self
-                .backend
-                .read(cx)
-                .group_workspace_scope(&self.group)
-                .ids()
-                .to_vec();
+            let (mode, marker, feed_cores, available_cores) =
+                self.scope_facts(self.backend.read(cx));
             let show_routed = self.view_cfg(cx).show_add_to_chart;
             let indices = VisibleCards::get(
                 &mut self.visible_cards,
@@ -794,6 +819,13 @@ impl Render for DetectsPanel {
                 show_routed,
             )
             .to_vec();
+            if indices.is_empty() {
+                let retained = self.retained_reachable(self.backend.read(cx), mode, &marker);
+                return strip::empty(
+                    empty_feed_text(mode, &marker, retained, available_cores),
+                    cx,
+                );
+            }
             return strip::render(&self.items, &indices, now, cx, |action| {
                 cx.listener(move |this, event: &ClickEvent, window, cx| match &action {
                     strip::StripClick::Core(core, market) => this.open(*core, market.clone(), cx),
@@ -817,14 +849,7 @@ impl Render for DetectsPanel {
         // The chart theme supplies colors for card candle and line vectors.
         let theme = self.backend.read(cx).config.chart_theme().clone();
         let now = now_unix_ms();
-        let (mode, marker, feed_cores, available_cores) = {
-            let b = self.backend.read(cx);
-            let scope = b.group_workspace_scope(&self.group);
-            let available = scope.membership_total();
-            let mode = b.workspace_mode(&self.group);
-            let marker = ScopeMarker::new(Some(mode), scope.membership_shown(), available);
-            (mode, marker, scope.ids().to_vec(), available)
-        };
+        let (mode, marker, feed_cores, available_cores) = self.scope_facts(self.backend.read(cx));
 
         // Place the gear-triggered configuration toolbar and divider above the feed. The band
         // holds nothing but the gear, so Lite hiding the gear drops the band and its rule with it,
@@ -906,23 +931,11 @@ impl Render for DetectsPanel {
             container = container.child(card);
         }
 
-        // Auto only needs the retained count when its preset hides every available core.
-        // Manual also uses it for the filtered-feed message under partial membership.
-        let retained_reachable =
-            if shown == 0 && (mode == WorkspaceMode::Classic || marker.hides_everything()) {
-                let b = self.backend.read(cx);
-                self.items
-                    .iter()
-                    .filter(|item| {
-                        item.core().is_some_and(|core| {
-                            b.workspace_core_availability(&self.group, core)
-                                .is_available()
-                        })
-                    })
-                    .count()
-            } else {
-                0
-            };
+        let retained_reachable = if shown == 0 {
+            self.retained_reachable(self.backend.read(cx), mode, &marker)
+        } else {
+            0
+        };
 
         // Replace the scroll box so the sentence centres in the remaining panel height.
         // A definite text width also lets the filtered and no-core variants wrap in a side dock.

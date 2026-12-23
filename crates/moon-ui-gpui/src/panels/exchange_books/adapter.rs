@@ -5,6 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
+use moon_core::data::OrderBookModel;
 use moon_core::feed::ConnStatus;
 use moon_core::market::{MarketDataSource, MarketLabel, MarketRevisions};
 use moon_core::session::core_order::CoreOrder;
@@ -257,7 +258,6 @@ impl Catalog {
         b: &Backend,
         source: &MarketDataSource,
         group: &str,
-        picks: &HashMap<VenueKey, CoreId>,
     ) -> BooksViewModel {
         let instrument = self.main(b, source, group);
         let chart = instrument.as_ref().ok().map(|i| &i.chart);
@@ -400,7 +400,8 @@ impl Catalog {
                 state = PanelState::OneCore;
             }
         }
-        let columns = select_columns(&specs, &facts, picks, venues);
+        let picks = venues::picks(b.layout.book_cores(group), &b.config.servers);
+        let columns = select_columns(&specs, &facts, &picks, venues);
         let mut model = BooksViewModel {
             state,
             venues: roster,
@@ -496,8 +497,9 @@ fn listed(name: &str, label: &MarketLabel) -> Listing {
     }
 }
 
-/// Respect an explicit choice. Otherwise prefer the first listed consumer in core order,
-/// keeping a placeholder only if no member of this venue lists the instrument.
+/// Respect an explicit choice while its core lists the instrument or may still turn out to.
+/// Otherwise prefer the first listed consumer in core order, keeping a placeholder only if no
+/// member of this venue lists the instrument. The choice itself stays saved for the other coins.
 pub(super) fn select_columns(
     specs: &[ColumnSpec],
     facts: &[CoreFacts],
@@ -507,16 +509,16 @@ pub(super) fn select_columns(
     specs
         .iter()
         .filter_map(|spec| {
-            let core = picks
-                .get(&spec.venue)
-                .filter(|id| spec.cores.contains(id))
+            let listing = |id: CoreId| facts.iter().find(|f| f.core == id).map(|f| &f.listing);
+            let picked = picks.get(&spec.venue).filter(|id| spec.cores.contains(id));
+            let core = picked
+                .filter(|&&id| listing(id) != Some(&Listing::NotListed))
                 .or_else(|| {
-                    spec.cores.iter().find(|&&id| {
-                        facts
-                            .iter()
-                            .any(|f| f.core == id && matches!(f.listing, Listing::Listed { .. }))
-                    })
+                    spec.cores
+                        .iter()
+                        .find(|&&id| matches!(listing(id), Some(Listing::Listed { .. })))
                 })
+                .or(picked)
                 .or_else(|| spec.cores.first())?;
             let selected = facts.iter().find(|facts| facts.core == *core)?;
             Some(BookColumn {
@@ -529,7 +531,7 @@ pub(super) fn select_columns(
                 revision: None,
                 book_rev: None,
                 sampled_grid: None,
-                stale: false,
+                book: BookState::Loading,
                 feedback: Feedback::Idle,
                 confirmed_row: None,
             })
@@ -817,6 +819,45 @@ impl Feedback {
     }
 }
 
+/// Why a column shows its book as it does. Each state without fresh orders has its own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum BookState {
+    /// The core is not connected.
+    Offline,
+    /// No book has arrived yet.
+    Loading,
+    /// The book arrived without orders. It stays so however long nothing changes.
+    Empty,
+    /// The last book is older than the cutoff.
+    Quiet,
+    Live,
+}
+
+impl BookState {
+    /// Read a stored book of a connected core. A zero time means that none has arrived.
+    fn of(book: Option<(&OrderBookModel, i64)>, now_ms: i64) -> Self {
+        match book {
+            Some((book, at_ms)) if at_ms > 0 => {
+                if book.best_bid_ask().is_none() {
+                    Self::Empty
+                } else {
+                    Self::aged(at_ms, now_ms)
+                }
+            }
+            _ => Self::Loading,
+        }
+    }
+
+    /// Tell a current book with orders from one that has stopped changing.
+    fn aged(at_ms: i64, now_ms: i64) -> Self {
+        if book_fresh(at_ms, now_ms) {
+            Self::Live
+        } else {
+            Self::Quiet
+        }
+    }
+}
+
 /// A single market as displayed, with the selected consumer's own catalog and size.
 pub(super) struct BookColumn {
     pub(super) venue: CoreVenue,
@@ -831,21 +872,31 @@ pub(super) struct BookColumn {
     revision: Option<MarketRevisions>,
     book_rev: Option<u64>,
     sampled_grid: Option<Grid>,
-    stale: bool,
+    /// The last sample, never `Offline`: read it through [`Self::state`].
+    book: BookState,
 }
 
 impl BookColumn {
     /// Depth binds the column now and checks tick eligibility at the pointer later.
     pub(super) fn depth_binding(&self) -> Option<Rc<OrderTarget>> {
-        if self.offline() || self.feedback.locked() {
+        if self.frozen() || self.feedback.locked() {
             return None;
         }
         self.binding.clone()
     }
 
-    /// A ready consumer can still be displaying a frozen provider book.
-    pub(super) fn offline(&self) -> bool {
-        !self.selected.connected || self.stale
+    /// The connection outranks whatever the last sample found.
+    pub(super) fn state(&self) -> BookState {
+        if self.selected.connected {
+            self.book
+        } else {
+            BookState::Offline
+        }
+    }
+
+    /// The retained depth is only context: its prices take no click.
+    pub(super) fn frozen(&self) -> bool {
+        matches!(self.state(), BookState::Offline | BookState::Quiet)
     }
 
     /// This core takes no orders here, so its book has neither a click target nor an amount.
@@ -873,9 +924,9 @@ impl BookColumn {
             && self.market() == other.market()
     }
 
-    /// A coarse gap, a locked column and an offline snapshot have no mouse handler.
+    /// A coarse gap, a locked column and a frozen snapshot have no mouse handler.
     pub(super) fn bind(&self, row: &GridRow) -> Option<RowBinding> {
-        if self.offline() || self.feedback.locked() || !(row.buy || row.sell) {
+        if self.frozen() || self.feedback.locked() || !(row.buy || row.sell) {
             return None;
         }
         Some(RowBinding {
@@ -923,7 +974,10 @@ impl BookColumn {
     /// Retry empty or expired views even when the wake preceded installation of the store slot.
     fn needs_pull(&self, revision: Option<MarketRevisions>, dirty: bool) -> bool {
         self.selected.connected
-            && (dirty || self.revision != revision || self.rows.is_empty() || self.stale)
+            && (dirty
+                || self.revision != revision
+                || self.rows.is_empty()
+                || self.book == BookState::Quiet)
     }
 
     /// Retain the depth of a stalled provider for context, but never its action target.
@@ -937,8 +991,8 @@ impl BookColumn {
     ) {
         self.rows = rows;
         self.book_rev = Some(revision);
-        self.stale = !book_fresh(at_ms, now_ms);
-        self.binding = target.filter(|_| !self.offline()).map(Rc::new);
+        self.book = BookState::aged(at_ms, now_ms);
+        self.binding = target.filter(|_| !self.frozen()).map(Rc::new);
     }
 
     /// Pull on changes or missing depth. Always reevaluate age and drop the previous binding
@@ -965,7 +1019,10 @@ impl BookColumn {
         self.revision = revision;
         self.rows.clear();
         self.depth = Depth::default();
-        self.stale = false;
+        // Known even while there is no price grid to draw the levels on.
+        self.book = source.with_timed_orderbook_view(core, &market, |view| {
+            BookState::of(view.map(|(book, _, at_ms)| (book, at_ms)), feed.now)
+        });
         let (Some(grid), Some(tick), Some(revision)) =
             (grid, (feed.price_tick)(source, core, &market), revision)
         else {
@@ -1069,10 +1126,12 @@ impl BooksViewModel {
             else {
                 continue;
             };
-            let state = if column.offline() {
-                venues::Availability::Offline
-            } else {
-                venues::Availability::Available
+            let state = match column.state() {
+                BookState::Offline => venues::Availability::Offline,
+                BookState::Quiet => venues::Availability::Quiet,
+                BookState::Loading | BookState::Empty | BookState::Live => {
+                    venues::Availability::Available
+                }
             };
             if row.available() && row.availability != state {
                 row.availability = state;
@@ -1131,7 +1190,7 @@ impl BooksViewModel {
                 column.depth = std::mem::take(&mut old.depth);
                 column.book_rev = old.book_rev;
                 column.sampled_grid = old.sampled_grid;
-                column.stale = old.stale;
+                column.book = old.book;
                 if old.selected.connected {
                     column.revision = old.revision;
                 }
@@ -1305,7 +1364,7 @@ impl BooksViewModel {
                 .map(|data| data.orders_table_rev)
                 .hash(&mut sig);
             column.book_rev.hash(&mut sig);
-            column.stale.hash(&mut sig);
+            column.book.hash(&mut sig);
             column.feedback.hash(&mut sig);
             column.confirmed_row.hash(&mut sig);
             column

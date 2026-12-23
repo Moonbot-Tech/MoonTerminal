@@ -411,7 +411,20 @@ fn selected_auto_rail_keeps_the_feed_group_wide() {
         .split("impl Render for DetectsPanel")
         .nth(1)
         .expect("Detects render must exist");
-    assert!(render.contains("group_workspace_scope"));
+    assert!(render.contains("self.scope_facts("));
+    let strip: String = render
+        .split("strip::empty(")
+        .nth(1)
+        .expect("the strip must name why it is empty")
+        .split_whitespace()
+        .collect();
+    assert!(strip.starts_with("empty_feed_text(mode,&marker,retained,available_cores)"));
+    let facts = src
+        .split("fn scope_facts(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the feed's scope must exist");
+    assert!(facts.contains("b.group_workspace_scope(&self.group)"));
     assert!(render.contains("VisibleCards::get(") && render.contains("feed_cores,"));
     assert!(src.contains("detection_core_visible(item.core(), &cores)"));
 }
@@ -1038,15 +1051,18 @@ fn tight_range_line_fills_height() {
 }
 
 /// Names only, with a crowd chip and enough other cores to require horizontal scrolling.
-struct StripProbe(bool);
+struct StripProbe(Option<String>);
 
 impl gpui::Render for StripProbe {
-    /// Build the same strip both ways, including a feed with no admitted rows.
+    /// Build the same strip both ways: with detects, or with the reason there are none.
     fn render(
         &mut self,
         _: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
+        if let Some(reason) = &self.0 {
+            return super::strip::empty(reason.clone(), cx);
+        }
         let items = [
             detect_item(Some(1), "XALPHA", 10_000., 1),
             detect_item(None, "XBETA", 9_000., 2),
@@ -1056,12 +1072,12 @@ impl gpui::Render for StripProbe {
         ]
         .into_iter()
         .collect();
-        let indices: &[usize] = if self.0 { &[] } else { &[0, 1, 2, 3, 4] };
-        super::strip::render(&items, indices, 10_500., cx, |_| |_, _, _| {})
+        super::strip::render(&items, &[0, 1, 2, 3, 4], 10_500., cx, |_| |_, _, _| {})
     }
 }
 
-/// The strip reuses the panel's short empty sentence and keeps every chip whole on one line.
+/// The strip names the panel's own reason for an empty feed and keeps every chip whole, on one
+/// line. A reason longer than a narrow strip ends in an ellipsis at its edge.
 #[gpui::test]
 fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
@@ -1083,22 +1099,35 @@ fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
         });
         for language in moon_core::config::Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            for empty in [true, false] {
-                let window = cx.open_window(size(px(300.), px(90.)), move |_, _| StripProbe(empty));
+            let hidden = ScopeMarker::new(Some(WorkspaceMode::Classic), 1, 3);
+            let reasons = [(0, 3), (1, 3), (0, 0)].map(|(retained, available)| {
+                empty_feed_text(WorkspaceMode::Classic, &hidden, retained, available)
+            });
+            for (reason, key) in reasons.iter().zip([
+                "detects.empty",
+                "detects.empty_filtered",
+                "detects.empty_no_cores",
+            ]) {
+                assert_eq!(*reason, t!(key));
+            }
+            for reason in reasons.map(Some).into_iter().chain([None]) {
+                let shown = reason.clone();
+                let window = cx.open_window(size(px(300.), px(90.)), move |_, _| StripProbe(shown));
                 let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
                 view.update(|window, app| {
                     let _ = window.draw(app);
                 });
                 let strip = view.debug_bounds("detects-strip").expect("strip");
                 assert_eq!(strip.size.height, px(26.));
-                if empty {
+                if let Some(reason) = reason {
                     let text = view.debug_bounds("detects-strip-empty").expect("empty");
-                    let sentence = view.update(|_, app| {
-                        crate::design::ui_body_text_width(app, &t!("detects.empty"), 400.0)
-                    });
+                    let sentence = view
+                        .update(|_, app| crate::design::ui_body_text_width(app, &reason, 400.0));
+                    // The strip leaves 8 px on each side.
+                    let width = f32::from(text.size.width);
                     assert!(
-                        f32::from(text.size.width) <= sentence.ceil() + 1.0,
-                        "strip repeats the panel title in {}",
+                        (width - sentence.min(284.)).abs() <= 2.0,
+                        "{width} for «{reason}» in {}",
                         language.code()
                     );
                     assert!(text.bottom() <= strip.bottom() && text.right() <= strip.right());

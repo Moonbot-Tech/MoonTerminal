@@ -61,6 +61,40 @@ fn exchange_books_keep_global_order_and_explicit_empty_selection() {
     assert!(bad.book_venues.is_none());
 }
 
+/// A core picked in a column belongs to its group, survives a restart and leaves the list of
+/// exchanges untouched. Damage to the picks costs only the picks.
+#[test]
+fn exchange_books_keep_the_picked_core_of_each_group() {
+    let venue = |exchange: &str| VenueKey {
+        exchange: exchange.into(),
+        spot: false,
+    };
+    let mut layout: WindowLayout = toml::from_str("").expect("old layout");
+    assert!(layout.book_cores("A").is_empty());
+    layout.set_book_core("A", venue("1:0"), 7);
+    layout.set_book_core("A", venue("2:0"), 8);
+    layout.set_book_core("A", venue("1:0"), 9);
+    layout.set_book_core("B", venue("1:0"), 7);
+    let text = toml::to_string(&layout).expect("save");
+    let restored: WindowLayout = toml::from_str(&text).expect("restart");
+    let picks = |group| -> Vec<_> {
+        restored
+            .book_cores(group)
+            .iter()
+            .map(|pick| (pick.venue.exchange.as_str(), pick.core_uid))
+            .collect()
+    };
+    assert_eq!(picks("A"), [("1:0", 9), ("2:0", 8)]);
+    assert_eq!(picks("B"), [("1:0", 7)]);
+    // A deleted core's uid issued again would hand its column to a core nobody picked.
+    assert_eq!(restored.max_core_uid(), Some(9));
+    assert!(restored.book_venues.is_none(), "a pick froze the order");
+    let bad: WindowLayout =
+        toml::from_str("book_cores_by_group = 7\nscreener_columns = ['test']").expect("damage");
+    assert_eq!(bad.screener_columns.expect("sibling"), ["test"]);
+    assert!(bad.book_cores_by_group.is_empty());
+}
+
 /// Missing zones follow the shipped widths and explicit global or per-kind widths survive loading.
 #[test]
 fn candle_zone_defaults_preserve_explicit_saved_views() {

@@ -57,6 +57,22 @@ fn header_core_pill_caret_matches_the_workspace_glyph() {
     assert!(!workspace.contains("fn header_core_pill("));
 }
 
+/// A cheap coin keeps its digits instead of reading as zero, and only a dollar market prints «$».
+#[test]
+fn ticker_price_keeps_its_digits_and_real_currency() {
+    use super::ticker_price;
+    assert_eq!(ticker_price(0.00001234, "USDT"), "0.00001234$");
+    assert_eq!(ticker_price(0.5, "USDC"), "0.5$");
+    assert_eq!(ticker_price(65000.0, "USDT"), "65 000$");
+    assert_eq!(ticker_price(0.00001234, "BTC"), "0.00001234 BTC");
+    assert_eq!(ticker_price(65000.0, "TRY"), "65 000 TRY");
+    assert_eq!(
+        ticker_price(0.5, ""),
+        "0.5",
+        "an unknown currency is no dollar"
+    );
+}
+
 /// The preview's hit shield must expose the full currency and the stale marker.
 #[test]
 fn preview_balance_keeps_the_total_and_status() {

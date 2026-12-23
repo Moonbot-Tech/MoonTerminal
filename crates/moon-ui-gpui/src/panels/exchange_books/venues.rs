@@ -1,6 +1,7 @@
 //! Ordered chooser rows retain the venue identity independently of the current group or coin.
 
-use moon_core::config::layout::{BookVenueCaption, BookVenues};
+use moon_core::config::ServerConfig;
+use moon_core::config::layout::{BookCore, BookVenueCaption, BookVenues};
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
@@ -17,6 +18,8 @@ pub(super) enum Availability {
     Unknown,
     Available,
     Offline,
+    /// Connected, but the book has stopped changing.
+    Quiet,
     Chart,
     Gone,
     Hidden,
@@ -63,9 +66,21 @@ impl VenueRow {
     pub fn available(&self) -> bool {
         matches!(
             self.availability,
-            Availability::Available | Availability::Offline
+            Availability::Available | Availability::Offline | Availability::Quiet
         )
     }
+}
+
+/// The saved core choices that still name a configured core. The rest wait in the layout for
+/// their core to return.
+pub(super) fn picks(saved: &[BookCore], servers: &[ServerConfig]) -> HashMap<VenueKey, CoreId> {
+    saved
+        .iter()
+        .filter_map(|pick| {
+            let server = servers.iter().find(|s| s.uid == pick.core_uid)?;
+            Some((pick.venue.clone(), server.id))
+        })
+        .collect()
 }
 
 /// Preserve canonical core order before applying the user's independent row permutation.

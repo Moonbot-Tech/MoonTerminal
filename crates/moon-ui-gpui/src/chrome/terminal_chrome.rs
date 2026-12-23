@@ -830,6 +830,8 @@ fn workspace_mode_picker(
 /// The selected quote is read once so a feed tick cannot change its width after fitting.
 pub(super) struct Ticker {
     pub(super) base: String,
+    /// The currency the price is in, empty while the market's label is unknown.
+    pub(super) currency: String,
     pub(super) quote: Option<moon_core::market::MarketTickerReadout>,
 }
 
@@ -837,10 +839,16 @@ impl Ticker {
     /// Resolve the selected pair or the placeholder shown before the first tick.
     fn read(sel: Option<&(moon_core::session::CoreId, String)>, b: &Backend) -> Self {
         let source = b.session.market_source();
+        let (base, currency) = sel.map_or_else(
+            || ("BTC".to_owned(), String::new()),
+            |(core, market)| {
+                let label = source.market_label(*core, market);
+                (label.coin, label.quote)
+            },
+        );
         Self {
-            base: sel
-                .map(|(core, market)| source.market_label(*core, market).coin)
-                .unwrap_or_else(|| "BTC".to_owned()),
+            base,
+            currency,
             quote: sel.and_then(|(core, market)| source.market_ticker(*core, market)),
         }
     }
@@ -897,7 +905,7 @@ pub(super) fn ticker_readout(
                     div()
                         .text_color(rgb(p.text))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(fmt_ticker_price(t.last)),
+                        .child(ticker_price(t.last, &ticker.currency)),
                 )
                 .children(
                     show_deltas
@@ -949,27 +957,18 @@ fn ticker_trigger(
     })
 }
 
-/// Format a ticker price with a trailing dollar sign and magnitude-based precision.
+/// The ticker price with every digit that tells it from another price, and its currency.
 ///
-/// Values at least 1000 are rounded to an integer and grouped with spaces, values at least 1 use
-/// two decimal places, and lower values use four decimal places.
-///
-/// # Arguments
-///
-/// * `v` - Price value to format.
-///
-/// # Returns
-///
-/// The formatted price string.
-fn fmt_ticker_price(v: f64) -> String {
-    if v >= 1000.0 {
-        let mut s = fmt::group_thousands(&format!("{v:.0}"));
-        s.push('$');
-        s
-    } else if v >= 1.0 {
-        format!("{v:.2}$")
+/// The dollar sign stands only for a dollar quote. Any other market names its currency, and an
+/// unknown one is left out rather than guessed.
+pub(super) fn ticker_price(price: f64, currency: &str) -> String {
+    let price = fmt::group_decimal(&fmt::adaptive(price));
+    if moon_core::symbol::is_usd_stable(currency) {
+        format!("{price}$")
+    } else if currency.is_empty() {
+        price
     } else {
-        format!("{v:.4}$")
+        format!("{price} {currency}")
     }
 }
 

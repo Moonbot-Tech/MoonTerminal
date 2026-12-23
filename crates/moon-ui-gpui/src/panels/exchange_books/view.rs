@@ -15,7 +15,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::adapter::{BookColumn, BooksViewModel, Feedback, Grid, RowBinding};
+use super::adapter::{BookColumn, BookState, BooksViewModel, Feedback, Grid, RowBinding};
 use super::columns::{Exclusion, Listing, PanelState};
 use super::grid::GridRow;
 use crate::design;
@@ -228,6 +228,15 @@ fn column_width(column: &BookColumn, size: Option<f64>, cx: &App) -> f32 {
     standard.max(amount.ceil() + design::ui_value(cx, control + 12.0) + 2.0)
 }
 
+/// Name what froze the depth that is still drawn.
+fn frozen_text(column: &BookColumn) -> Cow<'static, str> {
+    if column.state() == BookState::Quiet {
+        t!("exchange_books.quiet")
+    } else {
+        t!("exchange_books.offline")
+    }
+}
+
 /// Keep feedback visible even when the pending tick leaves the viewport. A final result
 /// remains the trigger for a shared market, while only a pending order locks the picker.
 fn core_line(
@@ -250,11 +259,11 @@ fn core_line(
     let has_status = status.is_some();
     let full = flatten_lines(&selected.name);
     let picker = column.cores.len() > 1 && !column.feedback.locked();
-    let warning = column.offline() && !column.rows.is_empty() && !picker;
+    let warning = column.frozen() && !column.rows.is_empty() && !picker;
     let suffix = if has_status {
         None
     } else if warning {
-        Some(t!("exchange_books.offline").to_string())
+        Some(frozen_text(column).into_owned())
     } else if column.own_size(size) {
         Some(format!("· {}", order_size(selected.size_usdt)))
     } else {
@@ -395,8 +404,8 @@ fn book_header(
         .ceil()
         + design::ui_value(cx, HEADER_PAD + EYE_GAP);
     let mut heading = title(caption, cx).debug_selector(|| format!("books-title-{core}"));
-    // Give the connection indicator its own slot when line two belongs to a result or picker.
-    let offline = column.offline()
+    // Give the warning its own slot when line two belongs to a result or picker.
+    let frozen = column.frozen()
         && !column.rows.is_empty()
         && (column.feedback != Feedback::Idle || column.cores.len() > 1);
     if column.view_only() {
@@ -411,13 +420,13 @@ fn book_header(
                     .pr(design::ui_px(cx, EYE_GAP)),
             )
             .child(view_only_mark(core, cx));
-    } else if offline {
+    } else if frozen {
         heading = h_flex().w_full().flex_none().child(heading.flex_1());
     }
     // A viewed book has no order to warn about, so there the venue name outranks the word. The
     // book stays dimmed and the tooltip still names the reason.
-    let warning = t!("exchange_books.offline").to_string();
-    let warned = offline
+    let warning = frozen_text(column).into_owned();
+    let warned = frozen
         && (!column.view_only() || {
             let word = design::ui_text_width_zoomed(
                 cx,
@@ -429,7 +438,7 @@ fn book_header(
             width - 1.0 - word.ceil() - design::ui_value(cx, EYE + 2.0 * HEADER_PAD)
                 >= name_w.min(design::ui_value(cx, NAME_MIN_W))
         });
-    if offline && !warned {
+    if frozen && !warned {
         tip.push('\n');
         tip.push_str(&warning);
     }
@@ -567,16 +576,18 @@ fn depth_cell(
         })
 }
 
-/// Show the reason once when an explicitly chosen core lacks the current coin.
+/// Say on one line why there is no depth to draw.
 fn empty_book(column: &BookColumn, cx: &App) -> Div {
     let core = column.selected.core;
-    let absent = !column.offline() && matches!(column.selected.listing, Listing::NotListed);
-    let label = if column.offline() {
-        t!("exchange_books.offline")
-    } else if absent {
-        t!("exchange_books.unlisted")
-    } else {
-        t!("exchange_books.loading")
+    let state = column.state();
+    let absent =
+        state != BookState::Offline && matches!(column.selected.listing, Listing::NotListed);
+    let label = match state {
+        _ if absent => t!("exchange_books.unlisted"),
+        BookState::Offline | BookState::Quiet => frozen_text(column),
+        BookState::Empty => t!("exchange_books.no_orders"),
+        // A live book without a price grid is waiting for the chart's price.
+        BookState::Loading | BookState::Live => t!("exchange_books.loading"),
     };
     rows()
         .items_center()
@@ -646,7 +657,7 @@ fn book(
                     .h(px(column.rows.len() as f32 * row_height(cx)))
             })
             .debug_selector(|| format!("books-plot-{core}"))
-            .when(column.offline(), |body| body.opacity(0.4));
+            .when(column.frozen(), |body| body.opacity(0.4));
         // ScrollHandle still describes the prior frame during render. Prepaint sees
         // the actual row boxes and every ancestor clip, including a resized dock.
         let whole = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));

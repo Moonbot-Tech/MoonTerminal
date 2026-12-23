@@ -99,11 +99,9 @@ impl Render for Drag {
 /// Keep reorder targets aligned. Both strings remain available in the row tooltip.
 fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -> Div {
     let p = MoonPalette::active(cx);
-    let muted = !matches!(
-        state,
-        Availability::Available | Availability::Offline | Availability::Unknown
-    );
-    let names = !muted && state != Availability::Offline;
+    let warned = matches!(state, Availability::Offline | Availability::Quiet);
+    let muted = !warned && !matches!(state, Availability::Available | Availability::Unknown);
+    let names = !muted && !warned;
     let status = design::ui_text_width_zoomed(cx, detail, design::BODY_TEXT - 4., 400., names);
     let label_room = (room - status.ceil()).max(room * 0.55).max(0.);
     h_flex()
@@ -130,7 +128,7 @@ fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -
                 .debug_selector(|| "book-venue-hint".into())
                 .text_size(design::t_body_step_px(cx, -4.))
                 .when(names, |hint| hint.font_family(design::mono()))
-                .text_color(rgb(if state == Availability::Offline {
+                .text_color(rgb(if warned {
                     design::danger_color(p)
                 } else {
                     p.text_muted
@@ -151,6 +149,7 @@ fn captions(row: &VenueRow) -> (String, String, String) {
     let hint = match row.availability {
         Availability::Available | Availability::Unknown => names.clone(),
         Availability::Offline => format!("{names} · {}", t!("exchange_books.offline")),
+        Availability::Quiet => format!("{names} · {}", t!("exchange_books.quiet")),
         Availability::Chart => t!("books.venues.chart").to_string(),
         Availability::Gone => t!("books.venues.gone").to_string(),
         Availability::Hidden => t!("books.venues.hidden").to_string(),

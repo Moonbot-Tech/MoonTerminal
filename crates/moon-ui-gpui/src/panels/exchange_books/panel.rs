@@ -152,7 +152,7 @@ impl ExchangeBooksPanel {
                 || self.catalog.books_changed(b.chart_books(&self.group))
             {
                 let source = b.session.market_source();
-                let mut model = self.catalog.resolve(b, &source, &self.group, &self.picks);
+                let mut model = self.catalog.resolve(b, &source, &self.group);
                 chooser_changed = true;
                 header_changed |= model.pair != self.model.pair || model.size != self.model.size;
                 if model.chooser.remember_new(&mut b.layout.book_venues) {
@@ -269,7 +269,19 @@ impl ExchangeBooksPanel {
                     {
                         return;
                     }
-                    this.picks.insert(venue.clone(), core);
+                    let _ = this.backend.update(cx, |b, _| {
+                        let Some(uid) = b
+                            .config
+                            .servers
+                            .iter()
+                            .find(|server| server.id == core)
+                            .map(|server| server.uid)
+                        else {
+                            return;
+                        };
+                        b.layout.set_book_core(&this.group, venue.clone(), uid);
+                        b.layout_dirty = true;
+                    });
                     this.click.reset();
                     this.last_press = None;
                     this.catalog_dirty = true;
@@ -342,7 +354,7 @@ impl ExchangeBooksPanel {
             // Dispatch reads current facts even before their observer fires. Reconcile this
             // uncached result on the next poll even if the previous binding is now invalid.
             self.catalog_dirty = true;
-            let live = self.catalog.resolve(b, &source, &self.group, &self.picks);
+            let live = self.catalog.resolve(b, &source, &self.group);
             let current =
                 live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
             if binding.stale_target(current.as_ref()) {
@@ -526,7 +538,8 @@ impl Panel for ExchangeBooksPanel {
         panel_meta::panel_title(self.panel_name())
     }
 
-    /// Save the owning group without serializing runtime picks or live orders.
+    /// Save the owning group and the style. The picked cores live in the window layout beside the
+    /// chosen exchanges, so they also survive a detach and a return; live orders are never saved.
     fn dump(&self, cx: &App) -> PanelState {
         Self::saved_state(&self.group, *self.kind.read(cx))
     }

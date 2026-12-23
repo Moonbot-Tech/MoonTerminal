@@ -11,6 +11,8 @@ use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
 struct FundedHeader {
     width: f32,
     auto: bool,
+    /// The longest ticker text instead of an ordinary six-digit dollar price.
+    cheap: bool,
 }
 
 impl gpui::Render for FundedHeader {
@@ -34,10 +36,16 @@ impl gpui::Render for FundedHeader {
         let name = "CORE_A".repeat(12);
         let preset = "UNIT_01".repeat(5);
         let mode = rust_i18n::t!(mode).to_string();
+        let (last, currency) = if self.cheap {
+            (0.000000012346, "XQUOTE")
+        } else {
+            (123456., "USDT")
+        };
         let ticker = chrome::Ticker {
             base: "XALPHA".into(),
+            currency: currency.into(),
             quote: Some(moon_core::market::MarketTickerReadout {
-                last: 123456.,
+                last,
                 delta_1h_pct: -12.3,
                 delta_24h_pct: 145.6,
             }),
@@ -232,17 +240,20 @@ fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
                 continue;
             }
             let _locale = crate::test_locale::force(language.code());
-            for auto in [false, true] {
-                let win = cx.open_window(size(px(2600.), px(110.)), |_, _| FundedHeader {
+            for (auto, cheap) in [(false, false), (true, false), (false, true), (true, true)] {
+                // Wide enough for every readout whole. The longer price needs a wider row.
+                let widest = if cheap { 3000 } else { 2600 };
+                let win = cx.open_window(size(px(widest as f32), px(110.)), |_, _| FundedHeader {
                     width: 1300.,
                     auto,
+                    cheap,
                 });
                 let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
                 let mut readouts = std::collections::HashMap::new();
                 let mut full_width = None;
-                for outer in [1300, 2600]
+                for outer in [1300, widest]
                     .into_iter()
-                    .chain((GROUP_WINDOW_MIN_W as usize..=2600).step_by(20))
+                    .chain((GROUP_WINDOW_MIN_W as usize..=widest).step_by(20))
                 {
                     let width = outer as f32 / zoom;
                     win.update(cx, |probe, _, cx| {
@@ -343,14 +354,14 @@ fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
                     // Measure the full row once, independently of the fit calculation.
                     // Even with both names at their ceiling it must remain complete
                     // everywhere the wide layout's rigid children and strategy floor fit.
-                    if outer == 2600 && zoom == 1. {
+                    if outer == widest && zoom == 1. {
                         full_width = Some(
                             width - stretch.size.width.as_f32()
                                 + strategy.map_or(0., |ms| ms.size.width.as_f32())
                                 + 4.,
                         );
                     }
-                    if (outer == 2600 && zoom == 1.)
+                    if (outer == widest && zoom == 1.)
                         || full_width.is_some_and(|minimum| width >= minimum)
                     {
                         let brand = visual.debug_bounds("plane").expect("brand");

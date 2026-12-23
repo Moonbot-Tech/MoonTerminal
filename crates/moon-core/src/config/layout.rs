@@ -723,6 +723,10 @@ pub struct WindowLayout {
     /// Application-wide, independent of dock dumps, presets and each panel's core selection.
     #[serde(default, deserialize_with = "de_lenient")]
     pub book_venues: Option<BookVenues>,
+    /// The core picked in each exchange book column, by window group. Kept beside `book_venues`,
+    /// which stays `None` until the trader edits the list: a pick must not freeze its order.
+    #[serde(default, deserialize_with = "de_lenient_map")]
+    pub book_cores_by_group: HashMap<String, Vec<BookCore>>,
     /// The mini chart choice follows its group across detach, repin and preset changes.
     #[serde(default, deserialize_with = "de_lenient_map")]
     pub mini_coin_by_group: HashMap<String, MiniCoin>,
@@ -1079,6 +1083,25 @@ pub struct WindowLayout {
 }
 
 impl WindowLayout {
+    /// The cores picked in the exchange book columns of a group, gone ones included.
+    pub fn book_cores(&self, group: &str) -> &[BookCore] {
+        self.book_cores_by_group
+            .get(group)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Remember the core picked for an exchange in a group. The last pick wins.
+    pub fn set_book_core(&mut self, group: &str, venue: VenueKey, core_uid: u64) {
+        let picks = self
+            .book_cores_by_group
+            .entry(group.to_owned())
+            .or_default();
+        match picks.iter_mut().find(|pick| pick.venue == venue) {
+            Some(pick) => pick.core_uid = core_uid,
+            None => picks.push(BookCore { venue, core_uid }),
+        }
+    }
+
     /// A group without a saved choice keeps the original BTC chart.
     pub fn mini_coin(&self, group: &str) -> MiniCoin {
         self.mini_coin_by_group
@@ -1176,8 +1199,8 @@ impl WindowLayout {
     /// Highest core uid this layout still references.
     ///
     /// Feeds the durable UID high-water mark: the header ticker, recent coin history, active
-    /// trade-core selections, Auto workspace selections and the Screener's ticked cores are stored
-    /// by UID, so reissuing one would silently bind saved UI state to a new core.
+    /// trade-core selections, Auto workspace selections, the cores picked in the exchange books and
+    /// the Screener's ticked cores are stored by UID, so reissuing one would silently bind saved UI state to a new core.
     ///
     /// Returns:
     ///     The largest stable core UID referenced by layout state, if any.
@@ -1188,6 +1211,12 @@ impl WindowLayout {
             .into_iter()
             .chain(self.active_trade_core_by_group.values().copied())
             .chain(self.auto_workspace_core_by_group.values().copied())
+            .chain(
+                self.book_cores_by_group
+                    .values()
+                    .flatten()
+                    .map(|pick| pick.core_uid),
+            )
             .chain(
                 self.recent_coins
                     .iter()
