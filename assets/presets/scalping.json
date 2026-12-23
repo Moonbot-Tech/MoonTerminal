@@ -67,7 +67,7 @@
           "toolbar.leverage": false,
           "toolbar.take_profit": true,
           "toolbar.live": false,
-          "toolbar.screener": false,
+          "toolbar.screener": true,
           "toolbar.strategies": false,
           "chart.fig_tools": true,
           "chart.history_all_cores": true,
