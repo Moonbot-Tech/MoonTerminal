@@ -65,3 +65,32 @@ fn a_consent_crosses_the_control_channel() {
     let read: Request = serde_json::from_str(&text).expect("decode");
     assert_eq!(read, request);
 }
+
+/// A journal written before an order's end was kept must still load, and its placements are the
+/// ones to follow again; the end written now must come back unchanged.
+#[test]
+fn a_journal_from_before_order_ends_still_loads() {
+    let old = r#"{"at_ms":5,"grant_id":"g","action":"order_place","cores":[7],"outcome":"submitted",
+        "operation":"op","order":{"market":"ACE","short":false,"uid":442416365379930293,
+        "entry_created_ms":1000,"core_offset_secs":10800}}"#;
+    let mut entry: AuditEntry = serde_json::from_str(old).expect("old entry");
+    assert!(entry.awaits_order_end());
+    let order = entry.order.as_mut().expect("order");
+    assert_eq!((order.entry, order.end), (None, None));
+    order.entry = Some(EntryFill {
+        ordered_quantity: Some(129.0),
+        bought_quantity: 0.0,
+        seen_ms: 6,
+    });
+    order.end = Some(OrderEnd {
+        how: OrderEndKind::Cancelled,
+        fill_resolved: true,
+        seen_ms: 7,
+    });
+    assert!(!entry.awaits_order_end());
+    let saved = serde_json::to_string(&entry).expect("save");
+    assert_eq!(
+        serde_json::from_str::<AuditEntry>(&saved).expect("reload"),
+        entry
+    );
+}

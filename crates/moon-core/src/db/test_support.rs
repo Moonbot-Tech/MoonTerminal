@@ -4,6 +4,7 @@
 //! page reported by SQLite. Building that fixture takes a real on-disk database
 //! because an in-memory database has no pages to corrupt, so the paths share it.
 
+pub(crate) mod core_replica;
 pub(super) mod healthy;
 pub(super) mod valued_golden;
 

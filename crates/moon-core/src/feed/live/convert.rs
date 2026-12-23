@@ -41,7 +41,8 @@ pub(super) use news_trace::{
 };
 pub(in crate::feed) use orders::order_market_display;
 pub(super) use orders::{
-    build_captured_rows, build_snapshot_rows, overlay_captured_rows, round_trip_fee_pct,
+    build_captured_rows, build_snapshot_rows, order_finals, overlay_captured_rows,
+    round_trip_fee_pct,
 };
 pub use orders::{percentage_stop_price, percentage_take_price};
 pub(super) use settings::{

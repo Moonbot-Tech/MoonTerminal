@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use moon_core::automation::order_trace::{Bind, Located};
-use moon_core::automation::reports::deal::ReportDeal;
+use moon_core::automation::order_trace::{Baseline, Bind};
 use moon_core::automation::{
     Action, Authorization, Receipt, SentRevision, StrategyMatch, Submission,
     markets::{MarketCatalogueQuery, MarketProbeKind},
@@ -26,6 +25,13 @@ use super::{
     market_diagnostics::Diagnostics,
     tools::{number, optional_number, string},
 };
+
+mod deal;
+mod follow;
+use deal::DealStep;
+pub(super) use follow::Journal;
+pub use follow::Kept;
+use follow::{Follow, Past};
 
 /// Operation handles belong to the authenticated caller, never to the transport address or
 /// a caller-supplied identity. Each kind of identity is a namespace of its own.
@@ -53,8 +59,13 @@ pub trait ActionAccess: Send + Sync {
     }
     /// Keep the order an `order_place` created on the operation's journal entry, so the
     /// operation ID still finds its trade after a Station restart.
-    fn audit_order(&self, _operation: &str, _order: &TracedOrder) -> Result<()> {
-        Ok(())
+    fn audit_order(&self, _operation: &str, _order: &TracedOrder) -> Result<Kept> {
+        Ok(Kept::Gone)
+    }
+    /// This caller's recorded placements whose order was not seen to end, for the owner to follow
+    /// again after a host restart.
+    fn open_orders(&self) -> Vec<AuditEntry> {
+        Vec::new()
     }
 }
 
@@ -104,7 +115,7 @@ impl ActionAccess for McpAccess {
     }
 
     /// Store the matched order on the operation's MCP journal entry.
-    fn audit_order(&self, operation: &str, order: &TracedOrder) -> Result<()> {
+    fn audit_order(&self, operation: &str, order: &TracedOrder) -> Result<Kept> {
         self.auth
             .lock()
             .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
@@ -115,9 +126,9 @@ impl ActionAccess for McpAccess {
 /// How an `order_place` operation follows the order it created.
 ///
 /// MoonProto does not echo the client order ID, so the order is named by watching the market:
-/// the one new order on the requested side after dispatch. While the creating core process is
-/// connected its entry creation is kept current, since the core re-stamps it when it re-places
-/// the entry, and that instant is what finds the order or its report row after a core restart.
+/// the one new order on the requested side after dispatch. From then on its entry creation is kept
+/// current, since the core re-stamps it when it re-places the entry, and that instant is what
+/// finds the order or its report row after a core restart.
 enum Trace {
     /// Not seen yet. `baseline` lists the market's orders before dispatch; `seen_rev` is the
     /// order-table revision last searched.
@@ -125,126 +136,13 @@ enum Trace {
         market: String,
         short: bool,
         strategy: Option<u64>,
-        baseline: Vec<u64>,
+        baseline: Baseline,
         seen_rev: u64,
     },
-    /// The order this operation created. `followed` holds while the core may still re-place its
-    /// entry; it ends once the core finished the order or dropped it from the list.
-    Bound {
-        order: TracedOrder,
-        seen_rev: u64,
-        followed: bool,
-    },
+    /// The order this operation created, followed until the core ends it.
+    Bound(Follow),
     /// No single order can be named, for this reason.
     Unresolved(String),
-}
-
-/// What `operation_get` answers about an order operation's trade.
-enum DealStep {
-    /// Answered from the live order list.
-    Done(Value),
-    /// Needs the report replica, which is read off the owner thread.
-    Report(Box<DealRead>),
-}
-
-/// A report lookup for one traced order, prepared on the owner and run on a blocking worker.
-struct DealRead {
-    scope: moon_core::automation::reports::Scope,
-    order: TracedOrder,
-    coins: Vec<String>,
-    /// The live order when the core lists it as finished; the answer if no report row exists.
-    finished: Option<Value>,
-}
-
-impl DealRead {
-    /// Read the replica and decide the trade's state; every failure is an unknown, never an error
-    /// that would hide the rest of the receipt.
-    fn run(self) -> Value {
-        let mut deal = match moon_core::automation::reports::deal::traced(
-            &self.scope,
-            &self.order,
-            &self.coins,
-        ) {
-            Ok(ReportDeal::Found(deal)) => deal,
-            Ok(ReportDeal::NotFound) => match self.finished {
-                Some(order) => json!({"status":"finished","source":"live_order","order":order,
-                    "report":"No report row carries this entry: it did not fill, or the Station's report copy has not caught up yet."}),
-                None => json!({"status":"unknown",
-                    "reason":"No live order and no report row carry this entry: it may have been cancelled unfilled, or the Station's report copy has not caught up yet."}),
-            },
-            Ok(ReportDeal::Unknown(reason)) => {
-                json!({"status":"unknown","reason":reason,"order":self.finished})
-            }
-            Err(error) => {
-                json!({"status":"unknown","reason":format!("{error:#}"),"order":self.finished})
-            }
-        };
-        deal["traced_order"] = traced_view(&self.order);
-        deal
-    }
-}
-
-/// The matched order as a client reads it; IDs as strings, like every other ID it receives.
-fn traced_view(order: &TracedOrder) -> Value {
-    json!({"market":order.market,"short":order.short,"uid":order.uid.to_string(),
-        "entry_created_ms":order.entry_created_ms})
-}
-
-/// The trade of a traced order: from the live order list when the core still works it,
-/// otherwise a report lookup.
-///
-/// Args:
-///     same_process: The core process that created the order is the current one, so its UID
-///         still names it.
-fn deal_step(
-    session: &SessionManager,
-    core: u64,
-    order: &TracedOrder,
-    same_process: bool,
-) -> DealStep {
-    let (order, finished) = match session.automation_order_locate(core, order, same_process) {
-        Ok(Located::Live {
-            trace,
-            done: false,
-            view,
-        }) => {
-            return DealStep::Done(json!({"status":"open","source":"live_order","order":view,
-                "traced_order":traced_view(&trace)}));
-        }
-        Ok(Located::Live {
-            trace,
-            done: true,
-            view,
-        }) => (trace, Some(view)),
-        Ok(Located::Ambiguous(n)) => {
-            return DealStep::Done(json!({"status":"unknown",
-                "reason":format!("{n} live orders carry this entry creation; which one is this operation's cannot be told"),
-                "traced_order":traced_view(order)}));
-        }
-        // A disconnected core still has its trades in the report replica.
-        Ok(Located::Missing) | Err(_) => (order.clone(), None),
-    };
-    let coins = session.automation_report_coins(core, &order.market);
-    let live_names = session
-        .store()
-        .core(core)
-        .map(|data| {
-            data.strategies
-                .iter()
-                .map(|strategy| ((core, strategy.id), strategy.name.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    DealStep::Report(Box::new(DealRead {
-        scope: moon_core::automation::reports::Scope {
-            cores: vec![core],
-            live_names,
-            markets: Default::default(),
-        },
-        order,
-        coins,
-        finished,
-    }))
 }
 
 /// One preview is also its idempotency key; applying it twice cannot submit twice.
@@ -610,6 +508,9 @@ type CoreState = (ConnStatus, Option<bool>, Option<bool>, Option<bool>);
 pub struct Owner {
     pub(super) books: super::book_observation::Books,
     operations: BTreeMap<String, Operation>,
+    /// Orders of operations no longer in `operations` whose end is not in a journal: placed before
+    /// a host restart, or past the in-memory retention.
+    past: BTreeMap<String, Past>,
     captures: Captures,
     diagnostics: Diagnostics,
     states: BTreeMap<u64, CoreState>,
@@ -621,15 +522,66 @@ impl Owner {
     /// Maintain bounded leases and collect receipts; no polling of heavy snapshots is performed here.
     pub(super) fn tick(&mut self, session: &SessionManager, cfg: &AppConfig, shared: &Shared) {
         self.captures.tick(session, cfg, shared);
+        self.take_up_journals(shared);
         self.tick_operations(session);
         self.tick_traces(session);
         self.tick_states(session);
     }
 
-    /// Follow each applied `order_place` to the order it created, while the core process that
-    /// created it stays: name the order once it appears, then keep its entry creation current.
-    /// An order list is searched only after its revision moved.
+    /// Follow again the orders a journal opened since the last pass holds without an end. An order
+    /// can rest for days, and its host restarts sooner than that.
+    fn take_up_journals(&mut self, shared: &Shared) {
+        let opened = match shared.journals.lock() {
+            Ok(mut journals) if !journals.is_empty() => std::mem::take(&mut *journals),
+            _ => return,
+        };
+        for journal in opened.into_iter().map(Arc::new) {
+            for entry in journal.open_orders() {
+                let (Some(order), [core]) = (entry.order, entry.cores.as_slice()) else {
+                    continue;
+                };
+                if !self.operations.contains_key(&entry.operation) {
+                    self.past.insert(
+                        entry.operation,
+                        Past {
+                            core: *core,
+                            journal: journal.clone(),
+                            follow: Follow::new(order),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Drop an operation from memory, but go on following an order whose end is not recorded yet.
+    fn retire(&mut self, id: &str) {
+        let Some(operation) = self.operations.remove(id) else {
+            return;
+        };
+        if let Some(Trace::Bound(follow)) = operation.trace {
+            if !follow.settled() {
+                self.past.insert(
+                    id.to_owned(),
+                    Past {
+                        core: operation.core,
+                        journal: Arc::new(Journal::Caller(operation.who)),
+                        follow,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Follow each applied `order_place` to the order it created, and that order to its end. An
+    /// order list is searched only after its revision moved.
     fn tick_traces(&mut self, session: &SessionManager) {
+        for (id, past) in &mut self.past {
+            let journal = &past.journal;
+            past.follow
+                .advance(session, past.core, |order| journal.audit_order(id, order));
+        }
+        self.past.retain(|_, past| !past.follow.settled());
         let now = Instant::now();
         for (id, operation) in &mut self.operations {
             let Some(data) = session.store().core(operation.core) else {
@@ -640,6 +592,7 @@ impl Owner {
             let expired = now >= operation.expires;
             let core = operation.core;
             let rev = data.orders_table_rev;
+            let who = &operation.who;
             let Some(trace) = &mut operation.trace else {
                 continue;
             };
@@ -661,7 +614,8 @@ impl Owner {
                     baseline,
                     seen_rev,
                 } => {
-                    let bind = if *seen_rev == rev {
+                    // Once more at the deadline, for the reason to give up with.
+                    let bind = if *seen_rev == rev && !expired {
                         Ok(Bind::Waiting)
                     } else {
                         *seen_rev = rev;
@@ -669,58 +623,48 @@ impl Owner {
                     };
                     match bind {
                         Ok(Bind::Found(order)) => {
-                            if let Err(e) = operation.who.audit_order(id, &order) {
-                                log::error!("traced order could not be saved: {e}");
-                            }
-                            *trace = Trace::Bound {
-                                order,
-                                seen_rev: rev,
-                                followed: true,
-                            };
+                            let mut follow = Follow::new(order);
+                            follow.save(|order| who.audit_order(id, order));
+                            *trace = Trace::Bound(follow);
                         }
                         Ok(Bind::Ambiguous(n)) => {
                             *trace = Trace::Unresolved(format!(
                                 "{n} new orders appeared on this market and side; which one this operation created cannot be told"
                             ));
                         }
+                        Ok(Bind::Unproven) if expired => {
+                            *trace = Trace::Unresolved(
+                                "an order that was on this market and side before the dispatch is gone without a final state, so the one new order there may be that order again and not this operation's".into(),
+                            );
+                        }
                         Ok(Bind::Waiting) | Err(_) if expired => {
                             *trace = Trace::Unresolved(
                                 "no new order appeared on this market and side within two minutes of dispatch".into(),
                             );
                         }
-                        Ok(Bind::Waiting) | Err(_) => {}
+                        Ok(Bind::Waiting | Bind::Unproven) | Err(_) => {}
                     }
                 }
-                Trace::Bound {
-                    order,
-                    seen_rev,
-                    followed,
-                } if *followed && same_process && *seen_rev != rev => {
-                    *seen_rev = rev;
-                    match session.automation_order_follow(core, order) {
-                        Ok(Some((current, done))) => {
-                            if current != *order {
-                                if let Err(e) = operation.who.audit_order(id, &current) {
-                                    log::error!("traced order could not be saved: {e}");
-                                }
-                                *order = current;
-                            }
-                            *followed = !done;
-                        }
-                        Ok(None) => *followed = false,
-                        // A disconnected core: look again once its list moves.
-                        Err(_) => {}
-                    }
+                Trace::Bound(follow) => {
+                    follow.advance(session, core, |order| who.audit_order(id, order));
                 }
-                Trace::Bound { .. } | Trace::Unresolved(_) => {}
+                Trace::Unresolved(_) => {}
             }
         }
     }
 
     /// The local socket and MCP observe the same in-flight operations after each owner drain.
     fn tick_operations(&mut self, session: &SessionManager) {
-        self.operations
-            .retain(|_, operation| Instant::now() < operation.retain_until);
+        let now = Instant::now();
+        let expired: Vec<String> = self
+            .operations
+            .iter()
+            .filter(|(_, operation)| now >= operation.retain_until)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            self.retire(&id);
+        }
         let mut events = Vec::new();
         for (id, operation) in &mut self.operations {
             let core = operation.core;
@@ -1084,7 +1028,7 @@ impl Owner {
                         if let Ok(knowledge) = shared.knowledge.read() {
                             value["knowledge"] = knowledge.metadata();
                         }
-                        let core = read.scope.cores[0];
+                        let core = read.core();
                         let permit = shared.report_slots.clone().try_acquire_owned();
                         return Ok(OwnerReply::ScopedRead {
                             core,
@@ -1098,8 +1042,9 @@ impl Owner {
                                     .unwrap_or_else(|error| {
                                         json!({"status":"unknown","reason":format!("report read stopped: {error}")})
                                     }),
-                                    Err(_) => json!({"status":"unknown",
-                                        "reason":"report readers busy; read the operation again shortly"}),
+                                    Err(_) => read.answer(Err(anyhow::anyhow!(
+                                        "report readers busy; read the operation again shortly"
+                                    ))),
                                 };
                                 Ok(value)
                             }),
@@ -1315,7 +1260,7 @@ impl Owner {
                         .min_by_key(|(_, operation)| operation.retain_until)
                         .map(|(id, _)| id.clone());
                     if let Some(retired) = retired {
-                        self.operations.remove(&retired);
+                        self.retire(&retired);
                     }
                 }
                 ensure!(
@@ -1421,13 +1366,14 @@ impl Owner {
                     return Ok(match who.operation_receipt(id)? {
                         Some(receipt) => {
                             // The operation is gone from memory — a Station restart, or the
-                            // in-memory retention ran out. The process identity it was matched in
-                            // cannot be checked from here, so only the entry creation names the
-                            // order again.
+                            // in-memory retention ran out. An order still followed is known
+                            // better than its journal entry; both answer only this caller, whom
+                            // the receipt above was just checked for.
                             let deal = match (&receipt.order, receipt.cores.as_slice()) {
-                                (Some(order), [core]) => {
-                                    Some(deal_step(session, *core, order, false))
-                                }
+                                (Some(order), [core]) => Some(match self.past.get(id) {
+                                    Some(past) => deal::step(session, *core, &past.follow),
+                                    None => deal::step(session, *core, &Follow::new(order.clone())),
+                                }),
                                 (None, _) if receipt.action == "order_place" => {
                                     let reason = if receipt.outcome.starts_with("rejected") {
                                         "The order was refused before the core created it."
@@ -1474,13 +1420,11 @@ impl Owner {
                 }
                 let deal = operation.trace.as_ref().map(|trace| match trace {
                     Trace::Awaiting { .. } => DealStep::Done(json!({"status":"awaiting_order",
-                        "reason":"The created order has not appeared in the core's order list yet."})),
+                        "reason":"The created order is not matched yet: it is not in the core's order list, or it cannot be told there from an earlier order so far. Call operation_get again in a few seconds."})),
                     Trace::Unresolved(reason) => {
                         DealStep::Done(json!({"status":"unknown","reason":reason}))
                     }
-                    Trace::Bound { order, .. } => {
-                        deal_step(session, operation.core, order, same_incarnation)
-                    }
+                    Trace::Bound(follow) => deal::step(session, operation.core, follow),
                 });
                 (receipt, vec![operation.core], deal)
             }

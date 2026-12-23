@@ -607,26 +607,43 @@ pub(super) fn apply_schema(
     core_uid: u64,
     schema: Arc<ReportSchema>,
 ) -> rusqlite::Result<()> {
-    for f in schema.fields() {
-        let name = f.name.to_ascii_lowercase();
+    let columns = schema
+        .fields()
+        .iter()
+        .map(|f| (f.name.as_str(), f.sql_spec.as_str()));
+    add_columns(conn, st, core_uid, columns)?;
+    st.schemas.insert(core_uid, schema);
+    Ok(())
+}
+
+/// Add the announced columns the replica lacks, then the indexes they complete.
+///
+/// Apart from [`apply_schema`] because moonproto builds a `ReportSchema` only from the wire: a
+/// test replica takes its columns through here instead of a hand-written table, so it cannot hold
+/// a column no core announces.
+///
+/// Args:
+///     columns: `(name, sql_spec)` of every announced field, in the core's spelling.
+pub(super) fn add_columns<'a>(
+    conn: &Connection,
+    st: &mut RepState,
+    core_uid: u64,
+    columns: impl Iterator<Item = (&'a str, &'a str)>,
+) -> rusqlite::Result<()> {
+    for (announced, sql_spec) in columns {
+        let name = announced.to_ascii_lowercase();
         if name == "newrecid" || st.cols.contains(&name) {
             continue;
         }
         if !valid_ident(&name) {
-            log::warn!(
-                "reports(rep): rejecting invalid schema identifier '{}'",
-                f.name
-            );
+            log::warn!("reports(rep): rejecting invalid schema identifier '{announced}'");
             return Err(rusqlite::Error::InvalidParameterName(name));
         }
         conn.execute(
-            &format!("ALTER TABLE {TABLE} ADD COLUMN \"{name}\" {}", f.sql_spec),
+            &format!("ALTER TABLE {TABLE} ADD COLUMN \"{name}\" {sql_spec}"),
             [],
         )?;
-        log::info!(
-            "reports(rep): added column '{name}' {} for core schema {core_uid}",
-            f.sql_spec
-        );
+        log::info!("reports(rep): added column '{name}' {sql_spec} for core schema {core_uid}");
         st.cols.insert(name);
     }
     // Index columns arrive automatically from the core schema, so finish creating
@@ -634,7 +651,6 @@ pub(super) fn apply_schema(
     if !st.indexes_done {
         st.indexes_done = ensure_indexes(conn, &st.cols)?;
     }
-    st.schemas.insert(core_uid, schema);
     Ok(())
 }
 

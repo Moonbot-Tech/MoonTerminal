@@ -165,9 +165,14 @@ fn a_folded_stall_closes_the_same_orders_as_the_turns_it_replaced() {
     reference.apply(FeedMsg::Orders(coalesced_order_rows(
         snapshot.clone(),
         captured,
+        Vec::new(),
     )));
     let mut actual = CoreData::new();
-    actual.apply(FeedMsg::Orders(coalesced_order_rows(snapshot, folded)));
+    actual.apply(FeedMsg::Orders(coalesced_order_rows(
+        snapshot,
+        folded,
+        Vec::new(),
+    )));
 
     let closed_in = |core: &CoreData| core.order_lines.order_state(1).map(|state| state.active);
     assert_eq!(closed_in(&reference), Some(false), "the fixture is wrong");

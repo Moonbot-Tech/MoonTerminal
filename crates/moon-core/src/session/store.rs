@@ -1566,12 +1566,14 @@ impl CoreData {
                 // table, while only render-affecting order-line changes matter to the chart.
                 let mut changed = self.ingest_captured_turns(&mut payload.captured_turns);
                 changed |= self.ingest_order_rows(&mut payload.rows);
+                self.order_lines.note_finals(&payload.finals);
                 if let Some(fee) = payload.round_trip_fee_pct {
                     self.round_trip_fee_pct = Some(fee);
                 }
                 let retired = crate::feed::OrderRows {
                     rows: std::mem::replace(&mut self.orders, payload.rows),
                     captured_turns: payload.captured_turns,
+                    finals: Vec::new(),
                     round_trip_fee_pct: None,
                 };
                 self.order_index = OrderIndex::new(&self.orders);
@@ -1585,6 +1587,7 @@ impl CoreData {
             FeedMsg::OrderLines(mut payload) => {
                 let mut changed = self.ingest_captured_turns(&mut payload.captured_turns);
                 changed |= self.ingest_order_rows(&mut payload.rows);
+                self.order_lines.note_finals(&payload.finals);
                 if changed {
                     self.order_lines_rev = self.order_lines_rev.wrapping_add(1);
                     self.order_lines_rev_ms = now_unix_ms_i64();

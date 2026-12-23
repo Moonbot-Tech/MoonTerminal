@@ -1018,3 +1018,87 @@ fn durable_receipts_qualify_saved_state_and_unknown_dispatch_after_restart() {
         }
     }
 }
+
+/// A store at `path` with one grant holding `scopes` on core 11 and a token that stays valid, for
+/// tests that ask the tools as an authorized client.
+pub(in crate::mcp) fn signed_in(path: std::path::PathBuf, scopes: &[Scope]) -> (Auth, Principal) {
+    let mut auth = Auth::open(path).unwrap();
+    let who = Principal {
+        token_hash: "token".into(),
+        grant_id: "grant".into(),
+    };
+    let mut disk = auth.disk.clone();
+    disk.enabled = true;
+    disk.grants.insert(
+        who.grant_id.clone(),
+        Grant {
+            client_id: "client".into(),
+            refresh_key: "refresh".into(),
+            refresh_hash: None,
+            info: GrantInfo {
+                id: who.grant_id.clone(),
+                client_name: "Test AI".into(),
+                access: vec![CoreAccess {
+                    core: 11,
+                    scopes: scopes.to_vec(),
+                }],
+                created_ms: 1,
+                last_access_ms: None,
+                requested: None,
+            },
+        },
+    );
+    disk.tokens.insert(
+        who.token_hash.clone(),
+        Token {
+            grant: who.grant_id.clone(),
+            expires_ms: i64::MAX,
+        },
+    );
+    auth.save(disk).unwrap();
+    (auth, who)
+}
+
+/// Following an order again after a restart starts from its journal entry: only a matched order
+/// without an end, and none of a client the owner revoked.
+#[test]
+fn unfinished_orders_come_back_only_for_a_living_grant() {
+    use moon_core::station_api::mcp::{OrderEnd, OrderEndKind};
+    let path = std::env::temp_dir().join(format!("moon-mcp-auth-{}.json", random().unwrap()));
+    let (mut auth, who) = signed_in(path.clone(), &[Scope::Read, Scope::Trading]);
+    let order = |end| TracedOrder {
+        market: "ACE".into(),
+        short: false,
+        uid: 7,
+        entry_created_ms: Some(1),
+        core_offset_secs: None,
+        entry: None,
+        end,
+    };
+    let ended = OrderEnd {
+        how: OrderEndKind::Cancelled,
+        fill_resolved: true,
+        seen_ms: 9,
+    };
+    for (operation, matched) in [
+        ("resting", Some(order(None))),
+        ("ended", Some(order(Some(ended)))),
+        ("unmatched", None),
+    ] {
+        auth.audit(journal_entry(operation, &who.grant_id)).unwrap();
+        if let Some(matched) = matched {
+            assert_eq!(auth.audit_order(operation, &matched).unwrap(), Kept::Saved);
+        }
+    }
+    assert_eq!(
+        auth.audit_order("aged-out", &order(None)).unwrap(),
+        Kept::Gone
+    );
+    let mut auth = Auth::open(path.clone()).unwrap();
+    let open = auth.open_orders();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].operation, "resting");
+    auth.revoke(&who.grant_id).unwrap();
+    assert!(auth.open_orders().is_empty());
+    let _ = std::fs::remove_file(path);
+}

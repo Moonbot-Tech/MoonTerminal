@@ -278,6 +278,29 @@ fn narrowing_arguments_are_bounded() {
     }
 }
 
+/// The orders page is continued with the parameters the tool really takes: `next_page` is a field of
+/// the answer, and a call passing it as an argument is refused.
+#[test]
+fn the_orders_page_names_the_parameters_it_accepts() {
+    let (tool, validator) = catalog()
+        .iter()
+        .find(|(tool, _)| tool.name == "core_state")
+        .unwrap();
+    let page = |extra: Value| {
+        let mut arguments = json!({"core":"1","section":"orders","limit":50});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        validator.is_valid(&arguments)
+    };
+    assert!(page(json!({"offset":50})));
+    assert!(!page(json!({"next_page":50})));
+    let description = tool.description.as_deref().unwrap();
+    assert!(description.contains("Section orders accepts limit (1–100) and offset"));
+    assert!(description.contains("pass next_offset from the answer as offset"));
+}
+
 /// The real order interface accepts a balance-currency amount and excludes the old incorrect unit.
 #[test]
 fn order_amount_schema_agrees_with_the_typed_action() {

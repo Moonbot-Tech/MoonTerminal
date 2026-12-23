@@ -9,10 +9,15 @@
 use super::{ReadResult, rep};
 
 /// One report row whose entry order was created at the instant asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TracedEntryRow {
-    /// The replica's record id, which `reports_query` returns as `record_id`.
-    pub record_id: i64,
+    /// The row's address in the core's database, which `reports_query` returns as `new_rec_id`.
+    pub new_rec_id: i64,
+    /// The row's signed identity across copies of that database, which `reports_query` returns as
+    /// `report_uid`; `None` from a core that files none.
+    pub report_uid: Option<i64>,
+    /// What the entry bought.
+    pub bought_quantity: Option<f64>,
     /// Entry fill, core-local seconds.
     pub buy_s: i64,
     /// Entry fill, core-local milliseconds, when the row carries them.
@@ -66,16 +71,16 @@ fn read_rows(
     {
         return Ok(None);
     }
-    let buy_ms = if cols.contains("buydatems") {
-        "buydatems"
-    } else {
-        "NULL"
-    };
+    // Columns an older core does not announce.
+    let optional = |name: &'static str| if cols.contains(name) { name } else { "NULL" };
+    let (uid, bought, buy_ms) = (
+        optional("reportuid"),
+        optional("boughtq"),
+        optional("buydatems"),
+    );
     let coin_slots = vec!["?"; coins.len()].join(", ");
-    // `id` is the replica row id, the column `reports_query` prints as `record_id`
-    // (`automation::reports::trade::COLUMNS`) — not the chart's `newrecid`-first identity.
     let sql = format!(
-        "SELECT id, buydate, {buy_ms}, closedate FROM {table}
+        "SELECT newrecid, {uid}, {bought}, buydate, {buy_ms}, closedate FROM {table}
          WHERE core_uid = ?1 AND buydate > 0 AND buydate >= ?2
            AND buysetdatems BETWEEN ?3 AND ?4 AND isshort = ?5
            AND coin COLLATE NOCASE IN ({coin_slots})",
@@ -98,10 +103,12 @@ fn read_rows(
     let rows = stmt
         .query_map(rusqlite::params_from_iter(params.iter()), |r| {
             Ok(TracedEntryRow {
-                record_id: r.get(0)?,
-                buy_s: r.get(1)?,
-                buy_ms: r.get::<_, Option<i64>>(2)?.filter(|ms| *ms > 0),
-                closed: r.get::<_, Option<i64>>(3)?.is_some_and(|close| close > 0),
+                new_rec_id: r.get(0)?,
+                report_uid: r.get::<_, Option<i64>>(1)?.filter(|uid| *uid != 0),
+                bought_quantity: r.get(2)?,
+                buy_s: r.get(3)?,
+                buy_ms: r.get::<_, Option<i64>>(4)?.filter(|ms| *ms > 0),
+                closed: r.get::<_, Option<i64>>(5)?.is_some_and(|close| close > 0),
             })
         })
         .map_err(fail)?

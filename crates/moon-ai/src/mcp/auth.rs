@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use super::Kept;
+
 /// A live grant or per-core permission check refused the tool call.
 #[derive(Debug)]
 pub struct Denied(pub String);
@@ -972,7 +974,7 @@ impl Auth {
     /// Store the order an `order_place` created on its operation's journal entry, so the
     /// operation ID still finds its trade after a Station restart. An entry aged out of the
     /// bounded journal is simply gone.
-    pub fn audit_order(&mut self, operation: &str, order: &TracedOrder) -> Result<()> {
+    pub fn audit_order(&mut self, operation: &str, order: &TracedOrder) -> Result<Kept> {
         let mut next = self.disk.clone();
         let Some(entry) = next
             .audit
@@ -980,10 +982,24 @@ impl Auth {
             .rev()
             .find(|entry| entry.operation == operation)
         else {
-            return Ok(());
+            return Ok(Kept::Gone);
         };
         entry.order = Some(order.clone());
-        self.save(next)
+        self.save(next)?;
+        Ok(Kept::Saved)
+    }
+
+    /// The placements whose order was matched and not seen to end, for the owner to follow again
+    /// after a restart. A revoked grant's are left out: nobody can ask about them any more.
+    pub fn open_orders(&self) -> Vec<AuditEntry> {
+        self.disk
+            .audit
+            .iter()
+            .filter(|entry| {
+                entry.awaits_order_end() && self.disk.grants.contains_key(&entry.grant_id)
+            })
+            .cloned()
+            .collect()
     }
 }
 
@@ -1007,4 +1023,4 @@ fn validate_redirect(value: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

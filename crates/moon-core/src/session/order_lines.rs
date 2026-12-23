@@ -13,6 +13,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::automation::order_trace::OrderFinal;
 use crate::feed::{OrderRow, OrderTrace};
 use crate::util::now_unix_ms;
 
@@ -448,6 +449,10 @@ pub struct RetainedOrder {
     /// Local time when the store recorded the closure, including after the backstop grace period.
     pub closed_store_ms: Option<f64>,
     pub closed_rev: Option<u64>,
+    /// What the core's final state said of the entry's fill and of how the order ended. The row
+    /// this order is built from carries neither. `None` while the order lives, and when it went
+    /// without a final state.
+    pub final_state: Option<OrderFinal>,
     /// Last time the order appeared in a snapshot, used by the closure grace period.
     last_seen_ms: f64,
     /// Update generation in which this order last appeared.
@@ -574,6 +579,7 @@ impl RetainedOrder {
             closed_reason: None,
             closed_store_ms: None,
             closed_rev: None,
+            final_state: None,
             last_seen_ms: now_ms,
             seen_generation: 0,
             correction_gen,
@@ -810,6 +816,7 @@ impl OrderLineStore {
                 order.closed_reason = None;
                 order.closed_store_ms = None;
                 order.closed_rev = None;
+                order.final_state = None;
                 // Closure cleanup is deferred, so a UID revived within this batch may still be
                 // indexed. Keep that reservation instead of appending a duplicate open UID.
                 became_open = !self.open_uids.contains(&r.uid);
@@ -1519,6 +1526,39 @@ impl OrderLineStore {
             closed_rev: order.closed_rev,
             active: order.closed_ms.is_none(),
         })
+    }
+
+    /// Keep final states with the closed orders they belong to. Runs after the batch's rows, which
+    /// put every ended order into the store; one listed again by them has not ended.
+    pub fn note_finals(&mut self, finals: &[OrderFinal]) {
+        for last in finals {
+            if let Some(order) = self.orders.get_mut(&last.uid) {
+                if order.closed_ms.is_some() {
+                    order.final_state = Some(*last);
+                }
+            }
+        }
+    }
+
+    /// The final state the core sent for this order.
+    pub fn final_state(&self, uid: u64) -> Option<&OrderFinal> {
+        self.orders.get(&uid)?.final_state.as_ref()
+    }
+
+    /// The market's retained orders the core sent a final state for. Reads only that market's
+    /// closed queue, which its keep bounds.
+    pub fn market_finals<'a>(
+        &'a self,
+        market: &str,
+    ) -> impl Iterator<Item = (&'a RetainedOrder, &'a OrderFinal)> + use<'a> {
+        self.closed_per_market
+            .get(market)
+            .into_iter()
+            .flatten()
+            .filter_map(|uid| {
+                let order = self.orders.get(uid)?;
+                Some((order, order.final_state.as_ref()?))
+            })
     }
 
     /// Returns the current price of one order line for UI optimistic-preview reconciliation.

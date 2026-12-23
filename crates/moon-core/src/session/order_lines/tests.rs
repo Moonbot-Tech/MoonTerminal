@@ -1686,7 +1686,7 @@ fn coalesced_terminal_turns_keep_the_same_newest_lines_as_sequential_publishes()
     }
     for table in [false, true] {
         let mut coalesced = core();
-        let payload = crate::feed::live::coalesced_order_rows(vec![], turns.clone());
+        let payload = crate::feed::live::coalesced_order_rows(vec![], turns.clone(), Vec::new());
         assert_eq!(
             payload.rows.iter().map(|row| row.uid).collect::<Vec<_>>(),
             [1001]
@@ -1731,7 +1731,8 @@ fn a_single_oversized_terminal_turn_matches_an_uncoalesced_publish() {
             closed_keep: 1000,
             ..Default::default()
         };
-        let payload = crate::feed::live::coalesced_order_rows(vec![], vec![rows.clone()]);
+        let payload =
+            crate::feed::live::coalesced_order_rows(vec![], vec![rows.clone()], Vec::new());
         assert!(payload.captured_turns.is_empty());
         core.apply(if table {
             crate::feed::FeedMsg::Orders(payload)
@@ -1774,6 +1775,7 @@ fn coalesced_snapshot_only_turn_keeps_the_newest_snapshot_row() {
         let payload = crate::feed::live::coalesced_order_rows(
             vec![current.clone()],
             vec![vec![older.clone(), terminal.clone()], vec![]],
+            Vec::new(),
         );
         assert_eq!(payload.rows.len(), 1);
         assert_eq!(payload.rows[0].buy_price, 102.0);
@@ -2069,7 +2071,8 @@ fn bench_ten_core_publication() {
                     captured.buy_trace.as_mut().unwrap().points[25].price =
                         201.0 + (iteration * 2 + pass) as f32;
                     let start = std::time::Instant::now();
-                    let payload = coalesced_order_rows(rows.clone(), vec![vec![captured]]);
+                    let payload =
+                        coalesced_order_rows(rows.clone(), vec![vec![captured]], Vec::new());
                     publication_samples.push(start.elapsed().as_secs_f64() * 1000.0);
                     deliveries.push(if table {
                         FeedMsg::Orders(payload)

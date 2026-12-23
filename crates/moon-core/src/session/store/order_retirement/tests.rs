@@ -9,6 +9,7 @@ fn batch() -> OrderRows {
         rows: Vec::new(),
         round_trip_fee_pct: None,
         captured_turns: vec![Vec::new()],
+        finals: Vec::new(),
     }
 }
 

@@ -72,6 +72,7 @@ fn saturated_disposal_defers_the_next_feed_message_without_replaying_orders() {
         rows: Vec::new(),
         round_trip_fee_pct: None,
         captured_turns: vec![Vec::new()],
+        finals: Vec::new(),
     }))
     .unwrap();
     tx.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();

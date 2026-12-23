@@ -6,6 +6,7 @@
 pub mod candles;
 pub mod ids;
 pub mod journal;
+mod order_sizing;
 pub mod order_trace;
 mod origin;
 pub use origin::ConnectionOrigin;
@@ -662,7 +663,8 @@ impl SessionManager {
     ///
     /// Returns the preview and the connection proof it was taken on. Per-venue trading needs the
     /// proof; any other action is bound to it when the feed holds one and previewed unbound on a
-    /// core without one (no reported exchange code), as before proofs existed.
+    /// core without one (no reported exchange code), as before proofs existed. An order the
+    /// emulator will or may raise also carries `amount_warning`, which `automation_submit` takes off.
     pub fn automation_preview(
         &self,
         core: CoreId,
@@ -684,6 +686,7 @@ impl SessionManager {
             );
         }
         let value = preview(&client, action, self.automation_strategy_proofs(core))?;
+        let value = order_sizing::with_amount_warning(&client, action, value)?;
         ensure!(
             origin.as_ref().is_none_or(|origin| origin.current(&client)),
             "core connection or market changed during preview"
@@ -692,8 +695,12 @@ impl SessionManager {
     }
 
     /// Return a receipt channel without blocking the SessionManager owner on the feed.
-    pub fn automation_submit(&self, core: CoreId, submission: Submission) -> Result<()> {
+    ///
+    /// The amount warning leaves the preview here: its figures follow the price, and the feed
+    /// refuses a submission whose expected facts differ from the core's present ones.
+    pub fn automation_submit(&self, core: CoreId, mut submission: Submission) -> Result<()> {
         self.automation_client(core)?;
+        order_sizing::drop_amount_warning(&mut submission.expected);
         self.send_core_cmd(
             core,
             CoreCmd::Automation(Box::new(submission)),
@@ -941,7 +948,7 @@ pub(crate) fn preview(
                 "order quantity cannot be represented"
             );
             check_price(*price, &limits)?;
-            let sizing = order_sizing(
+            let sizing = order_sizing::catalogue(
                 exchange,
                 currency,
                 *balance_amount,
@@ -958,7 +965,7 @@ pub(crate) fn preview(
                 "total_balance_amount":null,
                 "multiplicity":"A selected strategy can create multiple orders and scale their size (OrdersCount, OrderSizeStep and grid settings). This estimate covers the initial order, not total exposure; read the strategy and MoonDoc before applying.",
                 "quantity_unit":if inverse { "contracts" } else { "base_asset" },
-                "size_semantics":"Linear futures amount is not margin and is not multiplied by leverage. The core applies exchange-specific rounding, minimums, available balance and position limits.",
+                "size_semantics":"Linear futures amount is not margin and is not multiplied by leverage. The core applies exchange-specific rounding, minimums, available balance and position limits. initial_order_quantity_estimate is the initial amount at the requested price, before any of that; when amount_warning is present, read it for the size the core will or can place instead.",
                 "delivery":"submission is not exchange execution","manual_strategy":"absent strategy_id requests no strategy; older cores may attach Manual and change size/emulator behavior. Use an explicit strategy_id when exact strategy behavior is required."}),
             )
         }
@@ -1079,42 +1086,6 @@ pub(crate) fn require_strategy_edit_base(action: &Action, current: bool) -> Resu
         "saved strategy state is unverified on this connection; await a current saved snapshot, then read strategy_list or strategy_read before preparing a write"
     );
     Ok(())
-}
-
-/// Order sizing in the preview is arithmetic over the request and advertised market metadata.
-/// The SDK supplies no guarded native-effective size or executable upper bound. Only label a
-/// catalogue minimum when its venue's filter denomination and the native quote are known.
-fn order_sizing(
-    exchange: moonproto::ExchangeCode,
-    currency: &str,
-    requested: f64,
-    initial: f64,
-    unrounded_quantity: f64,
-    limits: &Value,
-    quote_currency: &str,
-) -> Value {
-    let hl = matches!(
-        exchange,
-        moonproto::ExchangeCode::Hyper | moonproto::ExchangeCode::FHyper
-    );
-    let min_notional = limits["min_notional"].as_f64().filter(|v| *v > 0.0);
-    // The verified Binance USDⓈ-M filter is a quote amount. Other venues' native floors
-    // and inverse settlement are separate, and the SDK carries no filter-specific unit.
-    let notional_currency = (exchange == moonproto::ExchangeCode::FBinance
-        && min_notional.is_some()
-        && !quote_currency.trim().is_empty())
-    .then_some(quote_currency);
-    let min_qty = limits["min_quantity"].as_f64().filter(|v| *v > 0.0);
-    let qty_step = limits["quantity_step"].as_f64().filter(|v| *v > 0.0);
-    json!({"requested_balance_amount":requested,"balance_currency":currency,
-        "initial_balance_amount_estimate":initial,"unrounded_quantity_estimate":unrounded_quantity,
-        "catalogue_constraints":{"source":"SDK native market row","minimum_quantity":min_qty,
-            "quantity_step":qty_step,"minimum_notional":min_notional,"notional_currency":notional_currency,
-            "unrounded_below_minimum_quantity":min_qty.map(|min| unrounded_quantity < min)},
-        "effective_rounded_quantity":null,"effective_balance_amount":null,"native_execution_floor":null,
-        "executable_upper_bound":null,"native_floor_coverage":if hl {
-            "Hyperliquid native minimum and emulator size can exceed a zero or missing catalogue minimum. This SDK does not supply the effective size; treat the request as unbounded by this preview."
-        } else { "Catalogue constraints and request arithmetic do not specify the final native rounding and size." }})
 }
 
 /// Read stable preview constraints together with the SDK's historically named quote field.
@@ -1241,6 +1212,3 @@ pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<
 }
 
 pub(crate) use strategies::{apply as apply_strategy, require_deletable};
-
-#[cfg(test)]
-mod order_sizing_tests;

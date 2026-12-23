@@ -5,7 +5,7 @@
 //! trade does in every other report answer.
 
 use anyhow::Result;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::Scope;
 use super::filter::{DateField, Side, TradeFilter};
@@ -15,13 +15,27 @@ use crate::station_api::mcp::TracedOrder;
 /// What the replica says about a traced order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReportDeal {
-    /// One row is this order's trade; the value carries its status (`closed` or `open`).
-    Found(Value),
+    /// One row is this order's trade.
+    Found(ReportTrade),
     /// No row carries this entry creation: the entry never filled, or the replica has not caught
     /// up with the trade yet.
     NotFound,
     /// The key cannot decide, for the reason given.
     Unknown(String),
+}
+
+/// The report row of a traced order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportTrade {
+    /// `new_rec_id` and `report_uid` of `reports_query`.
+    pub new_rec_id: i64,
+    pub report_uid: Option<i64>,
+    /// Whether the trade has closed; an open row is a position the core still holds.
+    pub closed: bool,
+    pub bought_quantity: Option<f64>,
+    /// The closed trade as `reports_query` shows it; `None` for an open row, and for a closed one
+    /// the report leaves out.
+    pub trade: Option<Map<String, Value>>,
 }
 
 /// Find the report row of `trace` on `scope`'s single core.
@@ -70,18 +84,22 @@ pub fn traced(scope: &Scope, trace: &TracedOrder, coins: &[String]) -> Result<Re
             )));
         }
     };
-    let record_id = row.record_id.to_string();
+    let mut found = ReportTrade {
+        new_rec_id: row.new_rec_id,
+        report_uid: row.report_uid,
+        closed: row.closed,
+        bought_quantity: row.bought_quantity,
+        trade: None,
+    };
     if !row.closed {
-        return Ok(ReportDeal::Found(
-            json!({"status":"open","source":"report","record_id":record_id}),
-        ));
+        return Ok(ReportDeal::Found(found));
     }
     let entry_utc_ms = row.buy_ms.unwrap_or(row.buy_s * 1000) - offset_ms;
     let mut fields: Vec<String> = super::rows::DEFAULT_FIELDS
         .iter()
         .map(|field| field.to_string())
         .collect();
-    fields.extend(["record_id", "report_uid", "sellreason"].map(String::from));
+    fields.extend(["new_rec_id", "report_uid", "sellreason"].map(String::from));
     let args = super::rows::Args {
         filter: TradeFilter {
             cores: vec![core.to_string()],
@@ -99,14 +117,15 @@ pub fn traced(scope: &Scope, trace: &TracedOrder, coins: &[String]) -> Result<Re
         offset: 0,
     };
     let page = super::rows::run(scope, args)?;
-    let trade = page["rows"]
+    let new_rec_id = row.new_rec_id.to_string();
+    found.trade = page["rows"]
         .as_array()
         .into_iter()
         .flatten()
         .find_map(|cells| {
             let columns = page["columns"].as_array()?;
-            let position = columns.iter().position(|c| c == "record_id")?;
-            (cells[position].as_str() == Some(&record_id)).then(|| {
+            let position = columns.iter().position(|c| c == "new_rec_id")?;
+            (cells[position].as_str() == Some(&new_rec_id)).then(|| {
                 columns
                     .iter()
                     .zip(cells.as_array()?)
@@ -114,11 +133,8 @@ pub fn traced(scope: &Scope, trace: &TracedOrder, coins: &[String]) -> Result<Re
                     .collect::<Option<Map<String, Value>>>()
             })?
         });
-    Ok(ReportDeal::Found(match trade {
-        Some(trade) => {
-            json!({"status":"closed","source":"report","record_id":record_id,"trade":trade})
-        }
-        None => json!({"status":"closed","source":"report","record_id":record_id,"trade":null,
-            "trade_read":"The row was found but not projected inside its entry second; read it with reports_query by record_id."}),
-    }))
+    Ok(ReportDeal::Found(found))
 }
+
+#[cfg(test)]
+mod tests;

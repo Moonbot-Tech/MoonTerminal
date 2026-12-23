@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use moon_ai::mcp::local::{LocalServer, Peer};
-use moon_ai::mcp::{ActionAccess, ActionIdentity, Denied, LocalAccess, LocalClient};
+use moon_ai::mcp::{ActionAccess, ActionIdentity, Denied, Kept, LocalAccess, LocalClient};
 use moon_core::config::paths;
 use moon_core::station_api::mcp::{AuditEntry, CoreAccess, Scope, TracedOrder};
 use serde::Deserialize;
@@ -198,9 +198,14 @@ impl ActionAccess for Binding {
         })
     }
 
-    /// Store the matched order on the admitted record, so a later restart can still find it.
-    fn audit_order(&self, operation: &str, order: &TracedOrder) -> Result<()> {
+    /// Store the matched order on the admitted record, so a later restart can still find it. A
+    /// read-only binding leaves the file alone.
+    fn audit_order(&self, operation: &str, order: &TracedOrder) -> Result<Kept> {
+        if !self.config.can_act() {
+            return Ok(Kept::ReadOnly);
+        }
         let identity = self.grant_id();
+        let mut kept = Kept::Gone;
         self.journal()?.change(|entries| {
             let Some(entry) = entries
                 .iter_mut()
@@ -210,8 +215,31 @@ impl ActionAccess for Binding {
                 return false;
             };
             entry.order = Some(order.clone());
+            kept = Kept::Saved;
             true
-        })
+        })?;
+        Ok(kept)
+    }
+
+    /// The peer's placements on currently readable cores whose order was not seen to end.
+    fn open_orders(&self) -> Vec<AuditEntry> {
+        let identity = self.grant_id();
+        let Ok(journal) = self.journal() else {
+            return Vec::new();
+        };
+        journal
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.awaits_order_end()
+                    && entry.grant_id == identity
+                    && entry
+                        .cores
+                        .iter()
+                        .all(|core| self.check(Scope::Read, *core).is_ok())
+            })
+            .cloned()
+            .collect()
     }
 }
 
@@ -421,3 +449,6 @@ impl Drop for LocalAgent {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+#[cfg(test)]
+mod journal_tests;
