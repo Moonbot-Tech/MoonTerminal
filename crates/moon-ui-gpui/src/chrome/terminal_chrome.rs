@@ -162,12 +162,8 @@ pub fn header(
                 cx,
             )
         })
-        .flatten()
-        // Lite may hide the cluster. Filtered here rather than folded into the Overview gate above
-        // only because that gate's exact shape is pinned by a contract test; in Lite the cluster
-        // is therefore built at the header's own (gated) cadence and dropped.
-        .filter(|_| lite.shows(LiteControl::ManualStrategy))
-        .map(|ms| lite.mark(LiteControl::ManualStrategy, ms, cx));
+        .flatten();
+    let manual_width = manual.as_ref().map_or(0., |(_, width)| *width);
     let room_shell = shell.clone();
     let show_gear = lite.shows(LiteControl::CoreGear);
     let base = h_flex()
@@ -225,7 +221,7 @@ pub fn header(
         cx,
     );
     let market = crate::chrome::market_badge::badge_face(scoped, backend.read(cx), cx);
-    let needs = HeaderNeeds::measure(
+    let mut needs = HeaderNeeds::measure(
         fixed,
         market,
         (!overview).then_some(balance),
@@ -234,7 +230,11 @@ pub fn header(
         window,
         cx,
     );
+    needs.manual = manual_width;
     let fit = needs.fit(chrome_width, lite, cx);
+    let manual = manual
+        .filter(|_| fit.manual)
+        .map(|(ms, _)| lite.mark(LiteControl::ManualStrategy, ms, cx));
     let brand = header_brand(
         MoonWindowFrame::main("terminal-header-brand-drag", 0.0).drag_handle(),
         fit.wordmark,
@@ -340,39 +340,34 @@ pub fn header(
                 cx,
             ))
         });
-    let room = h_flex()
-        .flex_1()
-        .min_w_0()
-        .overflow_x_hidden()
-        .h_full()
-        .child(strat_room_row(
-            manual.map(|ms| {
-                h_flex()
-                    .min_w_0()
-                    .gap(design::ui_px(cx, design::CHROME_GAP))
-                    .items_center()
-                    .child(design::chrome_divider(cx, p))
-                    .child(ms)
-                    .into_any_element()
-            }),
-            // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
-            // after it (ticker, clock, window buttons) to the right edge, AND the region that
-            // drags the window by the empty part of the header. Swapping it for a plain
-            // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
-            MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
-                .drag_handle()
-                .h_full()
-                .flex_1()
+    let room = strategy_stretch(&needs, &fit).child(strat_room_row(
+        manual.map(|ms| {
+            h_flex()
                 .min_w_0()
-                .flex(),
-            move |room, window, cx| {
-                if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
-                    let shell = room_shell.clone();
-                    window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
-                }
-            },
-            cx,
-        ));
+                .gap(design::ui_px(cx, design::CHROME_GAP))
+                .items_center()
+                .child(design::chrome_divider(cx, p))
+                .child(ms)
+                .into_any_element()
+        }),
+        // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
+        // after it (ticker, clock, window buttons) to the right edge, AND the region that
+        // drags the window by the empty part of the header. Swapping it for a plain
+        // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
+        MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
+            .drag_handle()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .flex(),
+        move |room, window, cx| {
+            if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
+                let shell = room_shell.clone();
+                window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
+            }
+        },
+        cx,
+    ));
     let update = update_button::update_cluster(&updater, p, cx, chrome_width);
     let ambient = ambient_readouts(
         group,
@@ -534,11 +529,21 @@ fn ambient_readouts(
     row
 }
 
-/// The header's one stretchable stretch: the manual-strategy cluster, then the drag spacer.
+/// Protect the strategy floor in layout too. Rounding the two edges of the flex space
+/// separately can otherwise take a fraction of a pixel back from the reserved width.
+pub(super) fn strategy_stretch(needs: &HeaderNeeds, fit: &HeaderFit) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w(px(if fit.manual { needs.manual } else { 0. }))
+        .overflow_x_hidden()
+        .h_full()
+}
+
+/// The manual-strategy cluster and the drag spacer share the remaining header width.
 ///
 /// Every other section of the header row is rigid (`flex_none`), so this `flex_1` box is laid out
 /// at exactly what they leave — a width that does not depend on its own content: a zero flex basis
-/// and a zero minimum width on the box, and a shrinkable holder around the cluster, so an
+/// and a minimum set only by the toggle and picker, with a shrinkable holder so an
 /// overflowing row overflows its holder instead of pushing the spacer out and being measured as
 /// room. After layout it reports that width through `on_room`, and the strategy buttons fit
 /// themselves against it on the next frame (`controls::manual_strat`).

@@ -99,6 +99,9 @@ impl Shell {
         if self.core_settings_open {
             preview.pin(LiteControl::CoreGear);
         }
+        if self.strat_slots_open || self.strat_slot_menu.is_some() {
+            preview.pin(LiteControl::ManualStrategy);
+        }
         if self.header_market_open {
             preview.pin(LiteControl::MarketBadge);
         }

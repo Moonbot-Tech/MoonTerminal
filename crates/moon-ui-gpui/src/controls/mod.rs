@@ -84,6 +84,8 @@ pub(crate) use core_quick::toggle_core_selection;
 pub use fmt::{ellipsize, fmt_adaptive, fmt_field2, fmt_field2_signed};
 pub(crate) use label_fields::{field_picker, row_display_name, row_title};
 pub use manual_strat::manual_strategy_controls;
+#[cfg(test)]
+pub(crate) use manual_strat::manual_strategy_min_width;
 pub(crate) use manual_strat::select_manual_strategy;
 pub use max_ceiling::MaxCeiling;
 pub use metric::{MetricTarget, OpenMetricPopup, TradeMetric, metric_popup_content};

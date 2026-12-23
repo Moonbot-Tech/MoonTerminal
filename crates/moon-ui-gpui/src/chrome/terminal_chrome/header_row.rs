@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Padding and inter-section gap shared by the two compact rows.
+pub(super) const COMPACT_PAD: f32 = 4.;
+
 /// The same production layout accepts controls backed by a session or by synthetic test facts.
 pub(in crate::chrome) struct HeaderRow {
     pub(in crate::chrome) brand: AnyElement,
@@ -36,8 +39,22 @@ impl HeaderRow {
                         .debug_selector(|| "window-controls".into()),
                 )
             });
-        let gap = design::ui_px(cx, if compact { 4. } else { design::CHROME_GAP });
-        let pad = design::ui_px(cx, if compact { 4. } else { design::HEADER_PAD_X });
+        let gap = design::ui_px(
+            cx,
+            if compact {
+                COMPACT_PAD
+            } else {
+                design::CHROME_GAP
+            },
+        );
+        let pad = design::ui_px(
+            cx,
+            if compact {
+                COMPACT_PAD
+            } else {
+                design::HEADER_PAD_X
+            },
+        );
         let base = base
             .items_center()
             .gap(gap)

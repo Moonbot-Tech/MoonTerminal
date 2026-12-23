@@ -351,6 +351,10 @@ impl Render for Shell {
             self.set_quiet_settings_open(false, window, cx);
             window.blur();
         }
+        if (self.strat_slots_open || self.strat_slot_menu.is_some()) && !fit.manual {
+            self.set_strat_slots_open(false);
+            window.blur();
+        }
         if self.header_market_open && !fit.badges {
             self.header_market_open = false;
             window.blur();

@@ -84,9 +84,8 @@ const SLOT_SETTINGS_W: f32 = 540.0;
 /// same reason as [`BTN_CHROME_W`]: `MoonButton` sizes its icon-only form itself.
 const SLOT_GEAR_W: f32 = 26.0;
 const BTN_TEXT_WEIGHT: f32 = 500.0;
-/// Estimated non-text chrome of the picker pill at design-reference scale: leading dot, padding,
-/// and border.
-const PILL_CHROME_W: f32 = 40.0;
+/// MoonSelectorPill reserves 9 + 23 padding, a 4 px dot, a 6 px gap and two borders.
+const PILL_CHROME_W: f32 = 44.0;
 /// Reduced picker-pill label cap used once the button row has already dropped to zero buttons.
 const REDUCED_PILL_MAX_W: f32 = 120.0;
 
@@ -100,6 +99,23 @@ fn ms_toggle_width(cx: &App) -> f32 {
         + design::ui_text_width_zoomed(cx, "MS", m.font_size, m.label_weight, true)
 }
 
+/// Minimum strategy stretch, independent of how many quick slots the previous frame drew.
+/// Include the leading rule and spacer gap, and leave the summary's text free to truncate.
+pub(crate) fn manual_strategy_min_width(pill: Option<&str>, summary: bool, cx: &App) -> f32 {
+    let gap = design::ui_value(cx, design::CHROME_GAP);
+    let toggle = 1. + 2. * gap + ms_toggle_width(cx).ceil();
+    let Some(name) = pill else { return toggle };
+    let label = design::fit_text(name, design::font_w(cx, REDUCED_PILL_MAX_W), |text| {
+        design::mono_body_text_width(cx, text, 500.)
+    })
+    .1
+    .ceil();
+    toggle
+        + design::ui_value(cx, SLOT_GEAR_W + PILL_CHROME_W)
+        + label
+        + if summary { 3. * gap } else { 2. * gap }
+}
+
 /// One quick-select button slot: `(slot index, strategy name, resolved strategy id, caption,
 /// numeric fallback caption)`.
 ///
@@ -109,7 +125,7 @@ fn ms_toggle_width(cx: &App) -> f32 {
 type StratButtonSlot = (usize, String, Option<u64>, String, String);
 
 /// Header "manual strategy" cluster: the MS toggle, the picker pill, and a summary of the
-/// selected strategy's parameters.
+/// selected strategy's parameters. Returns the element and its minimum stretch width.
 ///
 /// `None` when the group has no active trade core or that core has no Manual-kind strategies. The
 /// caller owns the separator that precedes the cluster and must drop it on `None`, otherwise the
@@ -139,7 +155,7 @@ pub fn manual_strategy_controls(
     room: Option<f32>,
     p: MoonPalette,
     cx: &App,
-) -> Option<AnyElement> {
+) -> Option<(AnyElement, f32)> {
     let b = backend.read(cx);
     let core = b.active_trade_core(group)?;
     let core_data = b.session.store().core(core)?;
@@ -163,13 +179,16 @@ pub fn manual_strategy_controls(
         None => t!("header.ms_none").to_string(),
     };
 
+    let minimum =
+        manual_strategy_min_width(on.then_some(full_pill_text.as_str()), summary.is_some(), cx);
+
     // Quick-select buttons. The SLOTS come from this terminal (`Backend::strat_slots`), which falls
     // back to the core's own `manual_strats_names` until a button is assigned here; the core's
     // config still decides which slots are ON SCREEN (`use_buttons` / `show_button[i]`), plus any
     // slot this terminal has assigned — that one must be reachable even if the core never showed
     // it, or an assignment could not be undone.
     let slots = b.strat_slots(core);
-    let buttons: Option<Vec<StratButtonSlot>> = (on && slots.is_some()).then(|| {
+    let buttons: Option<Vec<StratButtonSlot>> = on.then(|| {
         let slots = slots.as_deref().unwrap_or_default();
         (0..MANUAL_STRAT_SLOTS)
             .filter(|&i| slots.get(i).is_some_and(|slot| slot.show))
@@ -198,9 +217,8 @@ pub fn manual_strategy_controls(
 
     // Resolve the narrow-window clip once, from real measured widths, before building either the
     // button row or the pill text below — the two share one decision.
-    // No room yet (the header's first frame) resolves no fit at all: the picker alone at its normal
-    // cap, the cluster's plain no-buttons state, rather than the ladder's narrow-window floor —
-    // which would claim a reduced cap no measurement asked for. The next frame fits for real.
+    // Before the first measurement the header reserves only the reduced picker. Even when
+    // no quick slots exist, the picker itself must still fit the measured stretch.
     let fit = buttons.as_deref().zip(room).map(|(slots, room)| {
         let btn_chrome_w = design::ui_value(cx, BTN_CHROME_W);
         // The dashed hook frame is real width every slot spends, hooked or not — the row draws it
@@ -304,7 +322,7 @@ pub fn manual_strategy_controls(
     };
     let buttons_shown =
         assigned_shown && selection_on_a_button && b.manual_strat_unresolved(core).is_none();
-    let pill_cap = if fit.is_some_and(|f| f.pill_reduced) {
+    let pill_cap = if fit.is_none_or(|f| f.pill_reduced) {
         design::font_w(cx, REDUCED_PILL_MAX_W)
     } else {
         design::font_w(cx, design::HEADER_LABEL_MAX_W)
@@ -639,7 +657,7 @@ pub fn manual_strategy_controls(
                 .child(summary),
         );
     }
-    Some(row.into_any_element())
+    Some((row.into_any_element(), minimum))
 }
 
 /// The distinct strategy NAMES a quick-select slot can be assigned.

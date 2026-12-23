@@ -71,7 +71,8 @@ pub(crate) fn lite_preview(
                     group, backend, &shell, None, false, None, p, cx,
                 )
             })
-            .flatten(),
+            .flatten()
+            .map(|(row, _)| row),
         LiteControl::Ticker => Some({
             let sel = backend.read(cx).header_ticker();
             let ticker = Ticker::read(sel.as_ref(), backend.read(cx));

@@ -192,6 +192,7 @@ impl LiteControl {
     /// Share responsive visibility with the popup that reveals a chosen control.
     pub(crate) fn fits(self, fit: &crate::chrome::terminal_chrome::HeaderFit) -> bool {
         match self {
+            Self::ManualStrategy => fit.manual,
             Self::Ticker => fit.ticker,
             Self::Clock => fit.clock,
             Self::Quiet => fit.quiet,

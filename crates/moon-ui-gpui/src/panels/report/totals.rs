@@ -2,8 +2,8 @@
 //! clipped, and the tooltip that keeps every clipped one reachable.
 //!
 //! The facts must stay on one fixed-height line inside a dock the user may drag arbitrarily narrow,
-//! and a dock panel cannot measure itself (`design::ticker_visible` needs a window render root). So
-//! instead of breakpoints the facts are split in two: an essential head that never yields, and a
+//! so the window width alone cannot tell the panel how much space it has. The row has
+//! an essential head that never yields and a
 //! tail laid out left to right in descending priority. The tail clips at its right edge, so later
 //! facts disappear first. Assembling that split here rather than in the render file makes the order
 //! testable, and lets the tooltip be built from the very strings the

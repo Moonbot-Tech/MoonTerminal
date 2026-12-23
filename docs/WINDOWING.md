@@ -279,7 +279,7 @@ Moonbot lockup, baked into the component, and the product is called MoonTerminal
 the main window's header assembles the brand cluster itself (`chrome/terminal_chrome.rs`):
 the drag zone is still given by `MoonWindowFrame::drag_handle()`, and the logo by
 `design::header_logo` over the `assets/brand/` assets. Once the window is too narrow for the
-wordmark (`design::header_wordmark_visible`), the cluster draws `design::header_mark` instead — the
+wordmark (`HeaderNeeds::fit` in `chrome/terminal_chrome/fit.rs`), the cluster draws `design::header_mark` instead — the
 plane icon alone, cut from the same lockup — so the drag zone never shrinks to zero width and a
 narrow main window keeps a spot to grab. Cluster geometry is the same as
 `brand_cluster` (`CHROME_GAP`, a 16px rule), but the rule is drawn by `design::chrome_divider`:

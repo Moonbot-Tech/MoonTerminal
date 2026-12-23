@@ -68,7 +68,7 @@ impl gpui::Render for FundedHeader {
         let clock = design::mono_body_text_width(cx, "23:59:59", 600.)
             + 5.
             + design::mono_body_text_width(cx, "UTC", 400.);
-        let needs = chrome::HeaderNeeds::measure(
+        let mut needs = chrome::HeaderNeeds::measure(
             fixed,
             Some(market().into_any_element()),
             Some(balance),
@@ -77,6 +77,11 @@ impl gpui::Render for FundedHeader {
             window,
             cx,
         );
+        // Keep the 1300 px regression free of strategies. Exercise the strategy floor
+        // alongside an update on the other workspace.
+        if self.auto {
+            needs.manual = crate::controls::manual_strategy_min_width(Some("UNIT_01"), true, cx);
+        }
         let shown = needs.fit(width, &LiteView::default(), cx);
         let wrap = |id: &'static str, face: AnyElement| {
             h_flex()
@@ -170,7 +175,15 @@ impl gpui::Render for FundedHeader {
                 ))
                 .child(super::preset_trigger(preset, false, false, width, cx)),
             trading,
-            room: h_flex().flex_1().min_w_0(),
+            room: chrome::strategy_stretch(&needs, &shown)
+                .debug_selector(|| "stretch".into())
+                .children(shown.manual.then(|| {
+                    div()
+                        .debug_selector(|| "strategy".into())
+                        .flex_none()
+                        .h_full()
+                        .w(px(needs.manual))
+                })),
             update: chrome::update_button::update_button_label(&state).map(|label| {
                 chrome::update_button::cluster(
                     label,
@@ -226,6 +239,7 @@ fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
                 });
                 let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
                 let mut readouts = std::collections::HashMap::new();
+                let mut full_width = None;
                 for outer in [1300, 2600]
                     .into_iter()
                     .chain((GROUP_WINDOW_MIN_W as usize..=2600).step_by(20))
@@ -261,6 +275,7 @@ fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
                         "gear",
                         "balance",
                         "balance-full",
+                        "strategy",
                         "terminal-update",
                         "ticker",
                         "ticker-full",
@@ -314,11 +329,38 @@ fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
                     assert!(!has("clock") || has("balance") || has("balance-full"));
                     assert!(!has("balance") || has("market"));
                     assert_eq!(has("market"), has("quiet"));
+                    let stretch = visual.debug_bounds("stretch").expect("strategy space");
+                    let strategy = visual.debug_bounds("strategy");
+                    if auto && width >= GROUP_WINDOW_MIN_W {
+                        assert!(strategy.is_some(), "no strategy at {width}");
+                    }
+                    if let Some(ms) = strategy {
+                        assert!(
+                            ms.right() <= stretch.right(),
+                            "strategy clipped at {width}: {ms:?} in {stretch:?}"
+                        );
+                    }
+                    // Measure the full row once, independently of the fit calculation.
+                    // Even with both names at their ceiling it must remain complete
+                    // everywhere the wide layout's rigid children and strategy floor fit.
                     if outer == 2600 && zoom == 1. {
+                        full_width = Some(
+                            width - stretch.size.width.as_f32()
+                                + strategy.map_or(0., |ms| ms.size.width.as_f32())
+                                + 4.,
+                        );
+                    }
+                    if (outer == 2600 && zoom == 1.)
+                        || full_width.is_some_and(|minimum| width >= minimum)
+                    {
+                        let brand = visual.debug_bounds("plane").expect("brand");
+                        let extra =
+                            visual.update(|_, app| crate::design::header_wordmark_width(app));
+                        assert!(brand.size.width > px(extra), "wordmark missing at {width}");
                         for id in ["ticker-full", "balance-full", "clock"] {
                             assert!(
                                 visual.debug_bounds(id).is_some(),
-                                "missing {id} on wide window"
+                                "missing {id} at {width} with full row needing {full_width:?}"
                             );
                         }
                     }

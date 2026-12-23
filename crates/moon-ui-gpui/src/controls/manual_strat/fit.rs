@@ -1,11 +1,7 @@
 //! Priority-ordered width clip for the header's manual-strategy quick-select button row.
 //!
-//! The header has no shared row-fit budget the way the toolbar does
-//! (`controls::toolbar::row_fit`): this cluster is one section among several the header composes.
-//! Instead the header measures what its rigid sections leave for this cluster and the drag spacer
-//! (`chrome::terminal_chrome::strat_room_row`), and the caller resolves against that laid-out
-//! width minus this cluster's own non-button content. Pure and arg-taking, mirroring
-//! `toolbar::row_fit`'s shape, so it is unit-testable without an `App`.
+//! The header reserves the toggle and compact picker before fitting its readouts. This ladder
+//! spends the remaining measured stretch on quick selects and a longer picker label.
 
 /// How a button slot's label renders at the current clip level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

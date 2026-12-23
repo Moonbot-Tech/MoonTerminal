@@ -1,11 +1,13 @@
 //! Fit one header from its natural widths. No measurement depends on the previous frame.
 
+use super::header_row::COMPACT_PAD;
 use super::*;
 
 /// One frame's visibility, shared with every popup whose anchor can disappear.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HeaderFit {
     pub(crate) stacked: bool,
+    pub(crate) manual: bool,
     pub(crate) wordmark: bool,
     pub(crate) deltas: bool,
     pub(crate) ticker: bool,
@@ -50,35 +52,36 @@ pub(in crate::chrome) fn fixed_faces(
     state: &crate::update::UpdateState,
     width: f32,
     cx: &App,
-) -> Div {
+) -> [Div; 2] {
     let p = MoonPalette::active(cx);
     let update = update_button::update_button_label(state).map(|label| {
         update_button::cluster(label, state, String::new(), p, cx, width, |_, _, _| {})
             .ml(design::ui_px(cx, design::CHROME_GAP))
     });
-    h_flex()
+    let selectors = design::chrome_section(cx)
+        .child(workspace_pill("header-workspace-mode-pill", mode, p, cx))
+        .child(crate::chrome::lite::preset_trigger(
+            preset, false, false, width, cx,
+        ));
+    let trading = h_flex()
         .flex_none()
         .child(header_brand(div(), false, p, cx))
-        .child(
-            design::chrome_section(cx)
-                .child(workspace_pill("header-workspace-mode-pill", mode, p, cx))
-                .child(crate::chrome::lite::preset_trigger(
-                    preset, false, false, width, cx,
-                )),
-        )
         .child(
             design::chrome_section(cx)
                 .child(core)
                 .children(header_trade_mode_tag(trade_emu)),
         )
-        .children(update)
+        .children(update);
+    [selectors, trading]
 }
 
 /// Widths of the rigid sections, including both faces of the readouts that shorten.
 /// Lite can reveal a hidden control, so keep its width even when it is off this frame.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HeaderNeeds {
+    pub(crate) selectors: f32,
     pub(crate) fixed: f32,
+    pub(crate) manual: f32,
     pub(crate) gear: f32,
     pub(crate) market: f32,
     pub(crate) balance: [f32; 2],
@@ -90,7 +93,7 @@ impl HeaderNeeds {
     /// Measure alternative faces separately so neither a clipped row nor the previous
     /// form can influence the next decision. Overview has no balance, even a placeholder.
     pub(in crate::chrome) fn measure(
-        fixed: Div,
+        [selectors, fixed]: [Div; 2],
         market: Option<AnyElement>,
         balance: Option<Option<(BalanceState, f64, f64)>>,
         ticker: &Ticker,
@@ -141,7 +144,9 @@ impl HeaderNeeds {
             price
         };
         Self {
+            selectors: natural_width("measure-selectors", selectors, window, cx),
             fixed: natural_width("measure-fixed", fixed, window, cx),
+            manual: 0.,
             gear,
             market: market.map_or(0., |face| natural_width("measure-market", face, window, cx)),
             balance,
@@ -171,7 +176,10 @@ impl HeaderNeeds {
         } else {
             0.
         };
+        let manual = self.manual > 0. && lite.shows(LiteControl::ManualStrategy);
         let base = self.fixed
+            + self.selectors
+            + if manual { self.manual } else { 0. }
             + gear
             + controls
             + 5. * gap
@@ -180,10 +188,15 @@ impl HeaderNeeds {
         if design::header_stacked(cx, width) || base > width {
             return HeaderFit {
                 stacked: true,
+                // On the lower row there are two gaps and two insets, all compact.
+                manual: manual
+                    && self.fixed + gear + self.manual + 4. * design::ui_value(cx, COMPACT_PAD)
+                        <= width,
                 ..Default::default()
             };
         }
         let mut fit = HeaderFit {
+            manual,
             wordmark: true,
             deltas: true,
             ticker: lite.shows(LiteControl::Ticker),

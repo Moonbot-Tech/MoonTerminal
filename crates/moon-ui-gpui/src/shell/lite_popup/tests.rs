@@ -661,7 +661,9 @@ fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext
             app,
         );
         let needs = crate::chrome::terminal_chrome::HeaderNeeds {
-            fixed: 400.,
+            selectors: 160.,
+            fixed: 240.,
+            manual: 300.,
             gear: 26.,
             market: 60.,
             balance: [190., 320.],
@@ -672,6 +674,7 @@ fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext
         let wide = needs.fit(2090., &Default::default(), app);
         for control in [
             LiteControl::MarketBadge,
+            LiteControl::ManualStrategy,
             LiteControl::Quiet,
             LiteControl::Balance,
             LiteControl::Ticker,
