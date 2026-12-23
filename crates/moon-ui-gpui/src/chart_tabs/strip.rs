@@ -318,10 +318,7 @@ impl Render for ChartTabs {
         // Timeframes and drawing tools: buttons where the row has room beside its tabs, folded
         // where it has not.
         let strip = self.strip_room.lead(strip);
-        let tabs_width = |tabs: &[f32]| strip_fit::tabs_width(cx, tabs, TABS_PAD, TABS_GAP);
-        let first_tab = tab_widths.get(..1).unwrap_or_default();
-        let tabs = [&tab_widths, first_tab, &[]].map(tabs_width);
-        let needs = StripNeeds::beside_tabs(tabs, &lite, cx);
+        let needs = StripNeeds::beside_tabs(&tab_widths, TABS_PAD, TABS_GAP, &lite, cx);
         let fold = self.strip_room.fold(needs);
         strip_fit::note_drawn(&self.group, fold, cx);
 

@@ -99,18 +99,18 @@ pub(super) struct StripNeeds {
 }
 
 impl StripNeeds {
-    /// Needs of the docked strip. Its tabs scroll and have an overflow menu, so once the
-    /// timeframes are folded the dropdown keeps its full face for as long as one tab is left, and
-    /// its mark for as long as the overflow menu is.
-    ///
-    /// Args:
-    ///     tabs: Natural width of the tabs, see [`tabs_width`].
-    ///     first: The same with the first tab alone.
-    ///     menu: The same with no tab.
-    ///     lite: What this frame draws.
-    ///     cx: Application context supplying fonts and scales.
-    pub(super) fn beside_tabs([tabs, first, menu]: [f32; 3], lite: &LiteView, cx: &App) -> Self {
-        Self::new(tabs, first, menu, lite, cx)
+    /// Main and the add-tab shortcut are the two permanent tabs. Leave both beside
+    /// the overflow menu before spending room on a tool name or even its mark.
+    pub(super) fn beside_tabs(
+        tabs: &[f32],
+        padding: f32,
+        gap: f32,
+        lite: &LiteView,
+        cx: &App,
+    ) -> Self {
+        let width = |tabs: &[f32]| tabs_width(cx, tabs, padding, gap);
+        let floor = width(&tabs[..2]);
+        Self::new(width(tabs), floor, floor, lite, cx)
     }
 
     /// Needs of a detached window's header. Its title can only be cut, so the dropdown gives up
