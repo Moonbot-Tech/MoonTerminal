@@ -63,11 +63,8 @@ pub(crate) fn names_width<'a>(
 }
 
 /// At high zoom a narrow group needs the full line for its description.
-///
-/// Layout rounds an explicit width to the NEAREST device pixel. At a fractional scale that can
-/// land below the measured text and break a word, so the column is rounded up to a whole one here.
 pub(crate) fn name_column(room: Room, width: f32, cx: &App) -> Option<Pixels> {
-    (room.width >= design::font_w(cx, 360.)).then(|| px((width * room.scale).ceil() / room.scale))
+    (room.width >= design::font_w(cx, 360.)).then(|| design::whole_device_px(width, room.scale))
 }
 
 /// Keep the dismiss button beside the title even when the heading wraps.

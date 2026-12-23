@@ -141,6 +141,7 @@ impl gpui::Render for PickActionProbe {
             None,
             &acts,
             moon_ui::MoonPalette::active(cx),
+            1.0,
             cx,
         )
     }

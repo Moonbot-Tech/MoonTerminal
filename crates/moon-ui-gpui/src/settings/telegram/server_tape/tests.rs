@@ -812,7 +812,7 @@ struct TapeProbe {
 
 impl Render for TapeProbe {
     /// Stack the strip, tiles, switches and venue table as the block does.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let catchup = self.catchup.as_ref();
         let state = catchup_state(catchup);
         let tiles = catchup.map(|c| catchup_tiles(state, c)).unwrap_or_default();
@@ -827,6 +827,7 @@ impl Render for TapeProbe {
             .flex_col()
             .gap(px(10.0))
             .debug_selector(|| "probe-col".into())
+            .text_size(design::t_body(cx))
             .child(tape_status_strip(
                 state,
                 catchup_sentence(state, catchup, &TimeZone::UTC),
@@ -852,6 +853,7 @@ impl Render for TapeProbe {
                 &venue_caps::reach_table(),
                 self.width,
                 Rc::new(|_, _| {}),
+                window.scale_factor(),
                 cx,
             ))
     }
@@ -1468,6 +1470,7 @@ impl Render for FullTapeProbe {
             &venue_caps::reach_table(),
             self.width,
             Rc::new(|_, _| {}),
+            window.scale_factor(),
             cx,
         );
         let block = server_tape_block(
@@ -2127,4 +2130,34 @@ fn job_keep_strips_tuner_only_when_the_station_stops_reporting_it() {
         ..seen
     };
     assert_eq!(job_keep(Some(seen), Some(draft)), Some(seen));
+}
+
+/// The venue table's two measured columns keep every value on one line at every display scale.
+#[gpui::test]
+fn venue_columns_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    use crate::test_scale::{DISPLAY_SCALES, bounds_of, draw_at};
+    crate::test_locale::warm();
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for scale in DISPLAY_SCALES {
+            let probe = TapeProbe {
+                catchup: None,
+                width: 1400.0,
+            };
+            let mut visual = draw_at(cx, (1400.0, 4000.0), scale, probe);
+            let line = visual.update(|_, cx| design::t_body(cx));
+            let rows = (0..venue_caps::reach_table().len()).map(|index| index.to_string());
+            for row in std::iter::once("head".to_string()).chain(rows) {
+                for column in ["rest", "older"] {
+                    let cell = bounds_of(&mut visual, format!("server-tape-{column}-{row}"));
+                    assert!(
+                        cell.size.height < line * 2.0,
+                        "{column} {row} wrapped: {cell:?} ({} x{scale})",
+                        language.code()
+                    );
+                }
+            }
+            visual.update(|window, _| window.remove_window());
+        }
+    }
 }

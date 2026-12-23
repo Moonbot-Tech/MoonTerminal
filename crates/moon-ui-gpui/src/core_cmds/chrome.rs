@@ -118,7 +118,13 @@ pub(super) fn confirm_box(
 }
 
 /// Facts use a shared key column; values own the remaining width and can wrap independently.
-pub(super) fn kv_block(rows: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
+///
+/// `scale` is the window's scale factor: a key may wrap, so its column is whole device pixels.
+pub(super) fn kv_block(
+    rows: Vec<(&'static str, String)>,
+    scale: f32,
+    cx: &App,
+) -> impl IntoElement {
     let p = MoonPalette::active(cx);
     let key_width = rows
         .iter()
@@ -139,8 +145,9 @@ pub(super) fn kv_block(rows: Vec<(&'static str, String)>, cx: &App) -> impl Into
                 .gap(px(18.0))
                 .child(
                     div()
+                        .debug_selector(move || format!("cc-key-{key}"))
                         .flex_none()
-                        .w(px(key_width))
+                        .w(design::whole_device_px(key_width, scale))
                         .text_color(rgba_from(p.text_muted, 1.0))
                         .child(t!(key).to_string()),
                 )

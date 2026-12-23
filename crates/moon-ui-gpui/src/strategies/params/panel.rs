@@ -71,7 +71,13 @@ impl StrategiesView {
                         view.update(app, |view, cx| view.overview_click(click, window, cx));
                     }
                 });
-                let panel = overview::overview_panel(&overview, self.filter.quick, on_click, cx);
+                let panel = overview::overview_panel(
+                    &overview,
+                    self.filter.quick,
+                    on_click,
+                    window.scale_factor(),
+                    cx,
+                );
                 return col
                     .id("strat-overview-scroll")
                     .overflow_y_scroll()

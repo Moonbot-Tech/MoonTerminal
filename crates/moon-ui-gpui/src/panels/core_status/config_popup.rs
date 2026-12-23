@@ -43,11 +43,21 @@ const CAP_H: f32 = 12.0;
 const CTRL_H: f32 = 28.0;
 /// The most threshold columns any row has (the latency axes: yellow, red, window, hold).
 const MAX_PARAMS: usize = 4;
-/// One ROW: the eight columns (name, on, chart, four params, sound) plus the seven gaps between
-/// them. Derived from the column constants, never restated as a literal — the trailing controls
-/// ended up outside the box the last time two numbers had to agree and only one of them changed.
-const WARN_CFG_ROW_W: f32 =
-    NAME_W + ON_W + CHART_W + MAX_PARAMS as f32 * PARAM_W + SOUND_W + 7.0 * COL_GAP;
+/// Every column of one row at its least width, in order: name, on, chart, four params, sound.
+/// The row is these plus the seven gaps between them, derived and never restated as a literal —
+/// the trailing controls ended up outside the box the last time two numbers had to agree and only
+/// one of them changed.
+const BASE_COLS: [f32; COLS] = [
+    NAME_W, ON_W, CHART_W, PARAM_W, PARAM_W, PARAM_W, PARAM_W, SOUND_W,
+];
+/// Columns of one row.
+const COLS: usize = 4 + MAX_PARAMS;
+/// Positions in [`BASE_COLS`]; the thresholds start at `COL_PARAM`.
+const COL_NAME: usize = 0;
+const COL_ON: usize = 1;
+const COL_CHART: usize = 2;
+const COL_PARAM: usize = 3;
+const COL_SOUND: usize = COL_PARAM + MAX_PARAMS;
 /// Slack over the row width.
 ///
 /// The sound column's `MoonDropdown` resolves its trigger and menu as `(width * text_scale).max(
@@ -79,6 +89,8 @@ const LINE_BOX: f32 = 1.3;
 struct WarnCfgMetrics {
     /// The one scale every horizontal design-reference length is multiplied by.
     w_scale: f32,
+    /// Rendered column widths, in [`BASE_COLS`]' order.
+    cols: [f32; COLS],
     /// Rendered height of the caption band.
     cap_h: f32,
     /// Rendered height of the control band.
@@ -101,11 +113,24 @@ impl WarnCfgMetrics {
     /// Returns:
     ///     The resolved metrics.
     fn resolve(ui: f32, font_w: f32, cap_px: f32, body_px: f32, action_h: f32) -> Self {
+        let w_scale = ui.max(font_w).max(0.25);
         Self {
-            w_scale: ui.max(font_w).max(0.25),
+            w_scale,
+            cols: BASE_COLS.map(|base| base * w_scale),
             cap_h: (CAP_H * ui).max(cap_px * LINE_BOX),
             ctrl_h: (CTRL_H * ui).max(body_px * LINE_BOX).max(action_h),
         }
+    }
+
+    /// Widen every column whose caption needs more than its base width.
+    ///
+    /// Args:
+    ///     captions: Rendered width of each column's widest caption, in [`BASE_COLS`]' order.
+    fn follow(mut self, captions: [f32; COLS]) -> Self {
+        for (col, caption) in self.cols.iter_mut().zip(captions) {
+            *col = col.max(caption);
+        }
+        self
     }
 
     /// Scale one design-reference horizontal length into rendered pixels.
@@ -115,7 +140,7 @@ impl WarnCfgMetrics {
 
     /// The rendered width one row occupies: its eight columns and the seven gaps between them.
     fn row_w(self) -> f32 {
-        WARN_CFG_ROW_W * self.w_scale
+        self.cols.iter().sum::<f32>() + (COLS - 1) as f32 * COL_GAP * self.w_scale
     }
 
     /// The rendered CONTENT width the popover is told to paint: the row plus [`ROW_SLACK`].
@@ -143,7 +168,76 @@ fn warn_cfg_metrics(cx: &App) -> WarnCfgMetrics {
         f32::from(design::t_body(cx)),
         design::action_control_h_value(cx),
     )
+    .follow(caption_widths(cx))
 }
+
+/// The rendered width of every column's widest caption, over all the rows; the name column's is
+/// its widest row name.
+fn caption_widths(cx: &App) -> [f32; COLS] {
+    let caption = |text: &str| design::ui_caption_text_width(cx, text, 400.0).ceil() + 1.0;
+    let mut widths = [0.0_f32; COLS];
+    widths[COL_ON] = caption(&t!("core_status.warn_cfg.col.on"));
+    widths[COL_CHART] = caption(&t!("core_status.warn_cfg.col.chart"));
+    widths[COL_SOUND] = caption(&t!("core_status.warn_cfg.col.sound"));
+    for row in &WARN_ROWS {
+        let name = design::mono_body_text_width(cx, &t!(row.name), 400.0).ceil() + 1.0;
+        widths[COL_NAME] = widths[COL_NAME].max(name);
+        for (i, param) in (row.params)().iter().enumerate() {
+            let col = &mut widths[COL_PARAM + i];
+            *col = col.max(caption(&caption_for(&param.cap, param.unit)));
+        }
+    }
+    widths
+}
+
+/// One row of the table: what its geometry and its captions are made of.
+struct WarnRow {
+    /// Prefix of the row's element ids.
+    id: &'static str,
+    /// Locale key of its name.
+    name: &'static str,
+    /// Its thresholds, left to right.
+    params: fn() -> Vec<Param>,
+}
+
+/// Every row of the table, top to bottom: the rows drawn and the rows measured.
+const WARN_ROWS: [WarnRow; 7] = [
+    WarnRow {
+        id: "cpu",
+        name: "core_status.warn_cfg.cpu",
+        params: cpu_params,
+    },
+    WarnRow {
+        id: "mem",
+        name: "core_status.warn_cfg.mem",
+        params: mem_params,
+    },
+    WarnRow {
+        id: "conn",
+        name: "core_status.warn_cfg.conn",
+        params: Vec::new,
+    },
+    WarnRow {
+        id: "ping",
+        name: "core_status.warn_cfg.ping",
+        params: ping_params,
+    },
+    WarnRow {
+        id: "exch",
+        name: "core_status.warn_cfg.exch",
+        params: exch_params,
+    },
+    WarnRow {
+        id: "api",
+        name: "core_status.warn_cfg.api",
+        params: api_params,
+    },
+    WarnRow {
+        id: "api_quota",
+        name: "core_status.warn_cfg.api_quota",
+        params: quota_params,
+    },
+];
 
 /// One row's "show on chart" state and its writer, or `None` for an axis that cannot be drawn on a
 /// chart at all — which leaves that column EMPTY rather than showing a checkbox whose state would
@@ -202,10 +296,6 @@ impl CoreStatusView {
             // position asks for: it sits on the tab strip at the TOP of the panel, so a popup above
             // it covered the chrome and read as detached from the control that opened it.
             .placement(MoonPopoverPlacement::BottomEnd)
-            // Already-rendered pixels, resolved from the same metrics the rows lay themselves out
-            // with — see `WarnCfgMetrics` for why neither `content_width_ui` nor
-            // `content_width_font` can bound this row on its own.
-            .content_width(warn_cfg_metrics(cx).content_w())
             .close_on_content_click(false)
             // A `MoonDropdown` menu inside this popover paints in its OWN deferred layer, outside
             // this popover's box, and `on_mouse_down_out` is bounds-based and runs in the CAPTURE
@@ -226,7 +316,13 @@ impl CoreStatusView {
         // otherwise rebuild six warning rows — their steppers, sound dropdowns and locale lookups —
         // on every render of a panel that repaints on the ping cadence, and throw the tree away.
         if self.warn_cfg_open {
-            popover = popover.content(self.warn_cfg_content(cx));
+            let m = warn_cfg_metrics(cx);
+            // Already-rendered pixels, resolved from the same metrics the rows lay themselves out
+            // with — see `WarnCfgMetrics` for why neither `content_width_ui` nor
+            // `content_width_font` can bound this row on its own.
+            popover = popover
+                .content_width(m.content_w())
+                .content(self.warn_cfg_content(m, cx));
         }
         popover
     }
@@ -236,11 +332,12 @@ impl CoreStatusView {
     /// Split from [`Self::warn_gear`] so it is only called while the popover is open.
     ///
     /// Args:
+    ///     m: The table's geometry.
     ///     cx: Core Status view context.
     ///
     /// Returns:
     ///     The popover content tree.
-    fn warn_cfg_content(&self, cx: &Context<Self>) -> AnyElement {
+    fn warn_cfg_content(&self, m: WarnCfgMetrics, cx: &Context<Self>) -> AnyElement {
         let axes = self.backend.read(cx).warn_axes();
         let params = self.backend.read(cx).warn_params();
 
@@ -271,147 +368,69 @@ impl CoreStatusView {
             .gap(design::ui_px(cx, 2.0))
             .child(head)
             .child(self.warn_row(
-                "cpu",
-                t!("core_status.warn_cfg.cpu").to_string(),
-                true,
+                m,
+                0,
                 axes.cpu,
                 |a, on| a.cpu = on,
                 Some((params.cpu.chart, |p, on| p.cpu.chart = on)),
                 params.cpu.sound.clone(),
                 |p, s| p.cpu.sound = s,
-                vec![
-                    Param {
-                        cap: t!("core_status.warn_cfg.p.threshold").into(),
-                        get: |p| u16::from(p.cpu.pct),
-                        set: |p, v| p.cpu.pct = v as u8,
-                        min: 40,
-                        max: 100,
-                        step: 5,
-                        unit: Unit::Pct,
-                    },
-                    Param {
-                        cap: t!("core_status.warn_cfg.p.hold").into(),
-                        get: |p| u16::from(p.cpu.hold),
-                        set: |p, v| p.cpu.hold = v as u8,
-                        min: 1,
-                        max: 30,
-                        step: 1,
-                        unit: Unit::Sec,
-                    },
-                ],
                 cx,
             ))
             .child(self.warn_row(
-                "mem",
-                t!("core_status.warn_cfg.mem").to_string(),
-                false,
+                m,
+                1,
                 axes.mem,
                 |a, on| a.mem = on,
                 Some((params.mem.chart, |p, on| p.mem.chart = on)),
                 params.mem.sound.clone(),
                 |p, s| p.mem.sound = s,
-                vec![
-                    Param {
-                        cap: t!("core_status.warn_cfg.p.growth").into(),
-                        get: |p| u16::from(p.mem.pct),
-                        set: |p, v| p.mem.pct = v as u8,
-                        min: 2,
-                        max: 50,
-                        step: 1,
-                        // A rise above the window minimum — a relative delta, like the ping bands.
-                        unit: Unit::PctRel,
-                    },
-                    Param {
-                        cap: t!("core_status.warn_cfg.p.window").into(),
-                        get: |p| p.mem.window,
-                        set: |p, v| p.mem.window = v,
-                        min: 10,
-                        max: 120,
-                        step: 5,
-                        unit: Unit::Sec,
-                    },
-                ],
                 cx,
             ))
             .child(self.warn_row(
-                "conn",
-                t!("core_status.warn_cfg.conn").to_string(),
-                false,
+                m,
+                2,
                 axes.conn,
                 |a, on| a.conn = on,
                 Some((params.conn.chart, |p, on| p.conn.chart = on)),
                 params.conn.sound.clone(),
                 |p, s| p.conn.sound = s,
-                vec![],
                 cx,
             ))
             .child(self.warn_row(
-                "ping",
-                t!("core_status.warn_cfg.ping").to_string(),
-                false,
+                m,
+                3,
                 axes.ping,
                 |a, on| a.ping = on,
                 Some((params.ping.chart, |p, on| p.ping.chart = on)),
                 params.ping.sound.clone(),
                 |p, s| p.ping.sound = s,
-                lat_params(
-                    |p| u16::from(p.ping.yellow),
-                    |p, v| p.ping.yellow = v as u8,
-                    |p| u16::from(p.ping.red),
-                    |p, v| p.ping.red = v as u8,
-                    |p| p.ping.window,
-                    |p, v| p.ping.window = v,
-                    |p| u16::from(p.ping.hold),
-                    |p, v| p.ping.hold = v as u8,
-                ),
                 cx,
             ))
             .child(self.warn_row(
-                "exch",
-                t!("core_status.warn_cfg.exch").to_string(),
-                false,
+                m,
+                4,
                 axes.exch,
                 |a, on| a.exch = on,
                 Some((params.exch.chart, |p, on| p.exch.chart = on)),
                 params.exch.sound.clone(),
                 |p, s| p.exch.sound = s,
-                lat_params(
-                    |p| u16::from(p.exch.yellow),
-                    |p, v| p.exch.yellow = v as u8,
-                    |p| u16::from(p.exch.red),
-                    |p, v| p.exch.red = v as u8,
-                    |p| p.exch.window,
-                    |p, v| p.exch.window = v,
-                    |p| u16::from(p.exch.hold),
-                    |p, v| p.exch.hold = v as u8,
-                ),
                 cx,
             ))
             .child(self.warn_row(
-                "api",
-                t!("core_status.warn_cfg.api").to_string(),
-                false,
+                m,
+                5,
                 axes.api,
                 |a, on| a.api = on,
                 // No chart column: this axis has no per-second history to draw.
                 None,
                 params.api.sound.clone(),
                 |p, s| p.api.sound = s,
-                vec![Param {
-                    cap: t!("core_status.warn_cfg.p.days").into(),
-                    get: |p| p.api.days,
-                    set: |p, v| p.api.days = v,
-                    min: 0,
-                    max: moon_core::config::layout::API_WARN_MAX_DAYS,
-                    step: 1,
-                    unit: Unit::Day,
-                }],
                 cx,
             ))
             .child(self.warn_row(
-                "api_quota",
-                t!("core_status.warn_cfg.api_quota").to_string(),
-                false,
+                m,
+                6,
                 axes.api_quota,
                 |a, on| a.api_quota = on,
                 // No chart column, for the same reason as the key above: a standing number the core
@@ -419,164 +438,55 @@ impl CoreStatusView {
                 None,
                 params.api_quota.sound.clone(),
                 |p, s| p.api_quota.sound = s,
-                vec![Param {
-                    cap: t!("core_status.warn_cfg.p.min_requests").into(),
-                    get: |p| p.api_quota.min,
-                    set: |p, v| p.api_quota.min = v,
-                    // A floor of 0 disarms the axis without turning it off: no quota can sit below
-                    // zero, so nothing ever warns. The step is coarse because the numbers are in
-                    // the thousands — a stepper of 1 would need 5000 clicks to reach the default.
-                    min: 0,
-                    max: moon_core::config::layout::API_QUOTA_WARN_MAX,
-                    step: 500,
-                    unit: Unit::Count,
-                }],
                 cx,
             ))
             .into_any_element()
     }
 
-    /// One warning row laid out as fixed table columns: name · Вкл · Чарт · up to four thresholds ·
+    /// The [`WARN_ROWS`] entry `row` as fixed table columns: name · Вкл · Чарт · up to four thresholds ·
     /// sound. Each column is a fixed width, so the controls line up vertically down the rows; a row
     /// with fewer thresholds pads empty slots so its sound column still aligns.
     #[allow(clippy::too_many_arguments)]
     fn warn_row(
         &self,
-        id: &'static str,
-        name: String,
-        first: bool,
+        m: WarnCfgMetrics,
+        row: usize,
         enabled: bool,
         set_enabled: fn(&mut WarnAxesCfg, bool),
         chart: ChartToggle,
         sound: Option<String>,
         set_sound: fn(&mut WarnParams, Option<String>),
-        params: Vec<Param>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let p = MoonPalette::active(cx);
-        let n_params = params.len();
-        // Name column: an empty caption spacer keeps its control band level with the others, and the
-        // name centres in that band (so it lines up with the checkboxes and steppers, not above them).
-        let name_col = self.cell(
-            NAME_W,
-            div()
-                .w_full()
-                .truncate()
-                .text_size(design::t_body(cx))
-                .text_color(rgb(p.text))
-                .child(name),
-            String::new(),
-            cx,
-        );
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap(warn_cfg_metrics(cx).w(COL_GAP))
-            .py(design::ui_px(cx, 5.0))
-            // Only a separator BETWEEN rows — the first row has no line above it. Under the
-            // Facet skin it fades toward the popup's edges.
-            .when(!first, |el| {
-                let el = el.border_t_1().border_color(rgb(p.border));
-                if design::is_facet(cx) {
-                    design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
-                } else {
-                    el
-                }
-            })
-            .child(name_col)
-            .child(self.cell(
-                ON_W,
-                enable_checkbox(
-                    format!("cs-warn-{id}-on"),
-                    enabled,
-                    &self.backend,
-                    set_enabled,
-                ),
-                t!("core_status.warn_cfg.col.on").to_string(),
-                cx,
-            ))
-            .child(
-                self.cell(
-                    CHART_W,
-                    // The checkbox itself, NOT wrapped in a container: the cell already centres its
-                    // control, and an extra flex box here would re-lay out the five rows that had this
-                    // column before the option existed.
-                    match chart {
-                        Some((on, set_chart)) => chart_checkbox(
-                            format!("cs-warn-{id}-chart"),
-                            on,
-                            &self.backend,
-                            set_chart,
-                        )
-                        .into_any_element(),
-                        None => div().into_any_element(),
-                    },
-                    t!("core_status.warn_cfg.col.chart").to_string(),
-                    cx,
-                ),
+        let first = row == 0;
+        let WarnRow { id, name, params } = &WARN_ROWS[row];
+        let id = *id;
+        let controls = RowControls {
+            on: enable_checkbox(
+                format!("cs-warn-{id}-on"),
+                enabled,
+                &self.backend,
+                set_enabled,
             )
-            .children(params.into_iter().enumerate().map(|(i, param)| {
-                let caption = caption_for(&param.cap, param.unit);
-                self.cell(
-                    PARAM_W,
-                    self.stepper(format!("cs-warn-{id}-p{i}"), param, cx),
-                    caption,
-                    cx,
-                )
-            }))
-            // Pad the missing threshold columns so the sound column lines up across every row.
-            .children((n_params..MAX_PARAMS).map(|_| {
-                div()
-                    .w(warn_cfg_metrics(cx).w(PARAM_W))
-                    .flex_none()
+            .into_any_element(),
+            chart: chart.map(|(on, set_chart)| {
+                chart_checkbox(format!("cs-warn-{id}-chart"), on, &self.backend, set_chart)
                     .into_any_element()
-            }))
-            .child(self.cell(
-                SOUND_W,
-                self.sound_cell(id, sound, set_sound, cx),
-                t!("core_status.warn_cfg.col.sound").to_string(),
-                cx,
-            ))
-    }
-
-    /// A fixed-width column: a centred caption on a fixed-height row above its control, which centres
-    /// in a fixed-height band. The two fixed heights make every caption and every control share the
-    /// same two baselines down the whole table.
-    fn cell(
-        &self,
-        width: f32,
-        control: impl IntoElement,
-        caption: String,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let p = MoonPalette::active(cx);
-        let m = warn_cfg_metrics(cx);
-        v_flex()
-            .w(m.w(width))
-            .flex_none()
-            .gap(design::ui_px(cx, 3.0))
-            .child(
-                div()
-                    .h(px(m.cap_h))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(design::t_caption(cx))
-                    .text_color(rgb(p.text_muted))
-                    .font_family(design::ui_font())
-                    .whitespace_nowrap()
-                    .child(caption),
-            )
-            .child(
-                div()
-                    .h(px(m.ctrl_h))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(control),
-            )
+            }),
+            params: params()
+                .into_iter()
+                .enumerate()
+                .map(|(i, param)| {
+                    let caption = caption_for(&param.cap, param.unit);
+                    let stepper = self.stepper(format!("cs-warn-{id}-p{i}"), param, cx);
+                    (caption, stepper.into_any_element())
+                })
+                .collect(),
+            sound: self
+                .sound_cell(m, id, sound, set_sound, cx)
+                .into_any_element(),
+        };
+        warn_row_el(m, id, t!(*name).to_string(), first, controls, cx)
     }
 
     /// A `− value +` stepper writing one threshold through the backend on each click.
@@ -640,6 +550,7 @@ impl CoreStatusView {
     /// A sound dropdown (embedded stems + "none") with a preview ▶ button.
     fn sound_cell(
         &self,
+        m: WarnCfgMetrics,
         id: &'static str,
         sound: Option<String>,
         set_sound: fn(&mut WarnParams, Option<String>),
@@ -679,7 +590,6 @@ impl CoreStatusView {
             });
         });
         let p = MoonPalette::active(cx);
-        let m = warn_cfg_metrics(cx);
         h_flex()
             .w_full()
             .items_center()
@@ -709,6 +619,245 @@ impl CoreStatusView {
                 cx,
             ))
     }
+}
+
+/// The controls of one row, in the table's order.
+struct RowControls {
+    on: AnyElement,
+    /// `None` for an axis no chart draws: its cell stays empty, caption included.
+    chart: Option<AnyElement>,
+    /// Each threshold's caption and stepper.
+    params: Vec<(String, AnyElement)>,
+    sound: AnyElement,
+}
+
+/// Lay one row out in the table's columns.
+///
+/// Args:
+///     m: The table's geometry.
+///     id: The row's id, for its cells' debug selectors.
+///     name: The localized row name.
+///     first: Whether this is the first row, which has no rule above it.
+///     controls: The row's controls.
+///     cx: Application context for palette and scale.
+///
+/// Returns:
+///     The row.
+fn warn_row_el(
+    m: WarnCfgMetrics,
+    id: &'static str,
+    name: String,
+    first: bool,
+    controls: RowControls,
+    cx: &App,
+) -> AnyElement {
+    let p = MoonPalette::active(cx);
+    let n_params = controls.params.len();
+    // Name column: an empty caption spacer keeps its control band level with the others, and the
+    // name centres in that band (so it lines up with the checkboxes and steppers, not above them).
+    let name = div()
+        .w_full()
+        .truncate()
+        .text_size(design::t_body(cx))
+        .text_color(rgb(p.text))
+        .child(name)
+        .into_any_element();
+    let (chart_caption, chart) = match controls.chart {
+        Some(chart) => (t!("core_status.warn_cfg.col.chart").to_string(), chart),
+        None => (String::new(), div().into_any_element()),
+    };
+    let cell = |col, control, caption| cell_el(m, id, col, control, caption, cx);
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(m.w(COL_GAP))
+        .py(design::ui_px(cx, 5.0))
+        // Only a separator BETWEEN rows — the first row has no line above it. Under the
+        // Facet skin it fades toward the popup's edges.
+        .when(!first, |el| {
+            let el = el.border_t_1().border_color(rgb(p.border));
+            if design::is_facet(cx) {
+                design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
+            } else {
+                el
+            }
+        })
+        .child(cell(COL_NAME, name, String::new()))
+        .child(cell(
+            COL_ON,
+            controls.on,
+            t!("core_status.warn_cfg.col.on").to_string(),
+        ))
+        .child(cell(COL_CHART, chart, chart_caption))
+        .children(
+            controls
+                .params
+                .into_iter()
+                .enumerate()
+                .map(|(i, (caption, stepper))| cell(COL_PARAM + i, stepper, caption)),
+        )
+        // Pad the missing threshold columns so the sound column lines up across every row.
+        .children((n_params..MAX_PARAMS).map(|i| div().w(px(m.cols[COL_PARAM + i])).flex_none()))
+        .child(cell(
+            COL_SOUND,
+            controls.sound,
+            t!("core_status.warn_cfg.col.sound").to_string(),
+        ))
+        .into_any_element()
+}
+
+/// A fixed-width column: a centred caption on a fixed-height row above its control, which centres
+/// in a fixed-height band. The two fixed heights make every caption and every control share the
+/// same two baselines down the whole table.
+fn cell_el(
+    m: WarnCfgMetrics,
+    id: &'static str,
+    col: usize,
+    control: AnyElement,
+    caption: String,
+    cx: &App,
+) -> Div {
+    let p = MoonPalette::active(cx);
+    v_flex()
+        .w(px(m.cols[col]))
+        .flex_none()
+        .gap(design::ui_px(cx, 3.0))
+        .child(
+            div()
+                .h(px(m.cap_h))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(design::t_caption(cx))
+                .text_color(rgb(p.text_muted))
+                .font_family(design::ui_font())
+                .whitespace_nowrap()
+                .when(!caption.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .debug_selector(move || format!("cs-warn-{id}-cap{col}"))
+                            .flex_none()
+                            .child(caption),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("cs-warn-{id}-ctl{col}"))
+                .h(px(m.ctrl_h))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(control),
+        )
+}
+
+/// The CPU axis' thresholds.
+fn cpu_params() -> Vec<Param> {
+    vec![
+        Param {
+            cap: t!("core_status.warn_cfg.p.threshold").into(),
+            get: |p| u16::from(p.cpu.pct),
+            set: |p, v| p.cpu.pct = v as u8,
+            min: 40,
+            max: 100,
+            step: 5,
+            unit: Unit::Pct,
+        },
+        Param {
+            cap: t!("core_status.warn_cfg.p.hold").into(),
+            get: |p| u16::from(p.cpu.hold),
+            set: |p, v| p.cpu.hold = v as u8,
+            min: 1,
+            max: 30,
+            step: 1,
+            unit: Unit::Sec,
+        },
+    ]
+}
+
+/// The memory axis' thresholds.
+fn mem_params() -> Vec<Param> {
+    vec![
+        Param {
+            cap: t!("core_status.warn_cfg.p.growth").into(),
+            get: |p| u16::from(p.mem.pct),
+            set: |p, v| p.mem.pct = v as u8,
+            min: 2,
+            max: 50,
+            step: 1,
+            // A rise above the window minimum — a relative delta, like the ping bands.
+            unit: Unit::PctRel,
+        },
+        Param {
+            cap: t!("core_status.warn_cfg.p.window").into(),
+            get: |p| p.mem.window,
+            set: |p, v| p.mem.window = v,
+            min: 10,
+            max: 120,
+            step: 5,
+            unit: Unit::Sec,
+        },
+    ]
+}
+
+/// The core ping axis' thresholds.
+fn ping_params() -> Vec<Param> {
+    lat_params(
+        |p| u16::from(p.ping.yellow),
+        |p, v| p.ping.yellow = v as u8,
+        |p| u16::from(p.ping.red),
+        |p, v| p.ping.red = v as u8,
+        |p| p.ping.window,
+        |p, v| p.ping.window = v,
+        |p| u16::from(p.ping.hold),
+        |p, v| p.ping.hold = v as u8,
+    )
+}
+
+/// The exchange latency axis' thresholds.
+fn exch_params() -> Vec<Param> {
+    lat_params(
+        |p| u16::from(p.exch.yellow),
+        |p, v| p.exch.yellow = v as u8,
+        |p| u16::from(p.exch.red),
+        |p, v| p.exch.red = v as u8,
+        |p| p.exch.window,
+        |p, v| p.exch.window = v,
+        |p| u16::from(p.exch.hold),
+        |p, v| p.exch.hold = v as u8,
+    )
+}
+
+/// The API key axis' threshold.
+fn api_params() -> Vec<Param> {
+    vec![Param {
+        cap: t!("core_status.warn_cfg.p.days").into(),
+        get: |p| p.api.days,
+        set: |p, v| p.api.days = v,
+        min: 0,
+        max: moon_core::config::layout::API_WARN_MAX_DAYS,
+        step: 1,
+        unit: Unit::Day,
+    }]
+}
+
+/// The API quota axis' threshold.
+fn quota_params() -> Vec<Param> {
+    vec![Param {
+        cap: t!("core_status.warn_cfg.p.min_requests").into(),
+        get: |p| p.api_quota.min,
+        set: |p, v| p.api_quota.min = v,
+        // A floor of 0 disarms the axis without turning it off: no quota can sit below
+        // zero, so nothing ever warns. The step is coarse because the numbers are in
+        // the thousands — a stepper of 1 would need 5000 clicks to reach the default.
+        min: 0,
+        max: moon_core::config::layout::API_QUOTA_WARN_MAX,
+        step: 500,
+        unit: Unit::Count,
+    }]
 }
 
 /// Build the four latency-axis threshold controls (yellow ×, red × of baseline, baseline window,

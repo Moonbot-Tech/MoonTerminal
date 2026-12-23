@@ -196,7 +196,7 @@ impl gpui::Render for ActionProbe {
     /// Render unselected, running and finished states with observable action callbacks.
     fn render(
         &mut self,
-        _: &mut gpui::Window,
+        window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use std::rc::Rc;
@@ -237,6 +237,7 @@ impl gpui::Render for ActionProbe {
             None,
             &acts,
             moon_ui::MoonPalette::active(cx),
+            window.scale_factor(),
             cx,
         )
     }

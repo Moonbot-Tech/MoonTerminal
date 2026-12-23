@@ -105,11 +105,12 @@ struct Host {
 }
 
 impl Render for Host {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div().w(px(PANE_W)).px(px(24.0)).child(overview_panel(
             &self.model,
             Some(QuickFilter::Disabled),
             Rc::new(|_, _, _| {}),
+            window.scale_factor(),
             cx,
         ))
     }
@@ -256,7 +257,7 @@ struct LineHost {
 
 impl Render for LineHost {
     /// Draw the real row and full-text oracles in the same font and available content width.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reference = |id: &'static str, text: &str| {
             let natural = crate::design::mono_body_text_width(cx, text, 400.0).ceil();
             div()
@@ -275,6 +276,7 @@ impl Render for LineHost {
                 self.meta.clone(),
                 OverviewClick::Core(1),
                 Rc::new(|_, _, _| {}),
+                window.scale_factor(),
                 cx,
             ))
             .child(reference("name-reference", &self.name))
@@ -342,6 +344,36 @@ fn list_names_and_facts_remain_complete(cx: &mut gpui::TestAppContext) {
                         assert!(name.size.height > px(20.0), "long name did not wrap ({at})");
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A core name and its fact that fit on one line stay on it at every display scale: rounding their
+/// width down to a device pixel drops the last letter to a second line.
+#[gpui::test]
+fn short_names_and_facts_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    for language in Language::ALL {
+        let _locale = force(language.code());
+        for scale in crate::test_scale::DISPLAY_SCALES {
+            for letters in 1..=12 {
+                let host = LineHost {
+                    width: 800.0,
+                    name: "X".repeat(letters),
+                    meta: rust_i18n::t!("strat.overview_core_empty").to_string(),
+                };
+                let mut visual = crate::test_scale::draw_at(cx, (800.0, 300.0), scale, host);
+                let at = format!("{} x{scale} {letters} letters", language.code());
+                let line = visual.update(|_, cx| crate::design::t_body(cx));
+                for selector in ["ov-test-name", "ov-test-meta"] {
+                    let cell = bounds(&mut visual, selector, &at);
+                    assert!(
+                        cell.size.height < line * 2.0,
+                        "{selector} wrapped: {cell:?} ({at})"
+                    );
+                }
+                visual.update(|window, _| window.remove_window());
             }
         }
     }

@@ -659,6 +659,7 @@ impl CoreCmdsView {
         facts: &CoreFacts,
         state: &ViewState,
         narrow: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match block {
@@ -680,7 +681,7 @@ impl CoreCmdsView {
             Block::State(tone, title, why) => {
                 chrome::state_box(tone, title, why, cx).into_any_element()
             }
-            Block::Kv(rows) => chrome::kv_block(rows, cx).into_any_element(),
+            Block::Kv(rows) => chrome::kv_block(rows, window.scale_factor(), cx).into_any_element(),
             Block::Log(lines) => chrome::mono_block(lines, cx).into_any_element(),
             Block::LogControls { enabled } => h_flex()
                 .w_full()
@@ -1076,7 +1077,7 @@ impl CoreCmdsView {
                         div()
                             .w_full()
                             .flex_none()
-                            .child(self.block(block, i, facts, &state, narrow, cx))
+                            .child(self.block(block, i, facts, &state, narrow, window, cx))
                     })
                     .collect::<Vec<_>>(),
             );

@@ -86,8 +86,9 @@ impl ColumnNeeds {
     /// Args:
     ///     on: The blocks that are switched on, in any order.
     ///     places: Where each block is anchored.
+    ///     scale: The window's scale factor, for the hint's wrapping text.
     ///     cx: Application context supplying the theme's scaled metrics.
-    pub(crate) fn of(on: &[EmptyBlock], places: EmptyPlaces, cx: &App) -> Self {
+    pub(crate) fn of(on: &[EmptyBlock], places: EmptyPlaces, scale: f32, cx: &App) -> Self {
         let look = Look::of(cx);
         let gap = design::ui_px(cx, BLOCK_GAP);
         let mut needs = Self {
@@ -97,7 +98,7 @@ impl ColumnNeeds {
             fixed: look.edge_x * 2.0 + gap * 2.0,
         };
         for block in on {
-            let width = block_width(*block, &look, cx);
+            let width = block_width(*block, &look, scale, cx);
             let column = match places.slot(*block).column() {
                 0 => &mut needs.start,
                 1 => &mut needs.center,
@@ -150,10 +151,10 @@ impl ColumnNeeds {
 /// its own, with or without the mark — and it WRAPS, so what it asks is the narrowest column it can
 /// still fold into: its longest word. Charging it the full width it may spread to would collapse
 /// the whole grid for a sentence that would have folded onto one more line.
-fn block_width(block: EmptyBlock, look: &Look, cx: &App) -> Pixels {
+fn block_width(block: EmptyBlock, look: &Look, scale: f32, cx: &App) -> Pixels {
     match block {
         EmptyBlock::Logo => design::logo_glow_frame_w(cx, design::EMPTY_STACK_LOGO_W),
-        EmptyBlock::Hint => hint_min_width(cx),
+        EmptyBlock::Hint => hint_min_width(scale, cx),
         EmptyBlock::Minute => look.w_minute(),
         EmptyBlock::Traders => look.w_day_traders(),
         EmptyBlock::Coins => look.w_day_coins() + look.rank_indent(),
@@ -164,12 +165,13 @@ fn block_width(block: EmptyBlock, look: &Look, cx: &App) -> Pixels {
 /// any further. Measured through the face and size the screen draws it in — `t_body` in the mono
 /// family, which the hint sets nowhere and inherits from the shell root — through the glyph cache,
 /// so it is not a constant somebody tuned for one locale.
-fn hint_min_width(cx: &App) -> Pixels {
+fn hint_min_width(scale: f32, cx: &App) -> Pixels {
     let hint = t!("chart.empty.hint");
-    px(hint
+    let widest = hint
         .split_whitespace()
         .map(|word| design::mono_body_text_width(cx, word, 400.0))
-        .fold(0.0, f32::max))
+        .fold(0.0, f32::max);
+    design::whole_device_px(widest, scale)
 }
 
 /// Outer Main widths needed by each full board, independently of the three-column threshold.

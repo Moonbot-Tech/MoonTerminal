@@ -208,6 +208,7 @@ pub(super) fn toggle_quick(
 ///     model: What to draw.
 ///     quick: Quick filter in force, drawn as the active chip.
 ///     on_click: Shared handler every clickable element calls.
+///     scale: The window's scale factor, for widths measured from wrapping text.
 ///     cx: Application context used for palette and scaled geometry.
 ///
 /// Returns:
@@ -216,6 +217,7 @@ pub(super) fn overview_panel(
     model: &OverviewModel,
     quick: Option<QuickFilter>,
     on_click: OverviewHandler,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
@@ -285,6 +287,7 @@ pub(super) fn overview_panel(
                 meta,
                 OverviewClick::Core(core.core),
                 on_click.clone(),
+                scale,
                 cx,
             )
         })
@@ -546,6 +549,7 @@ fn block(
 ///     meta: Muted trailing fact.
 ///     click: What clicking the line asks for.
 ///     on_click: Shared overview handler.
+///     scale: The window's scale factor, for widths measured from wrapping text.
 ///     cx: Application context used for palette and scaled geometry.
 ///
 /// Returns:
@@ -556,13 +560,14 @@ fn line(
     meta: String,
     click: OverviewClick,
     on_click: OverviewHandler,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
     // Explicit preferred widths keep intrinsic flex probes from leaving the text laid out at
     // near-zero width inside the wrapping overview blocks. Oversized cells can still shrink.
-    let name_width = px(design::mono_body_text_width(cx, &name, 400.0).ceil());
-    let meta_width = px(design::mono_body_text_width(cx, &meta, 400.0).ceil());
+    let name_width = design::whole_device_px(design::mono_body_text_width(cx, &name, 400.0), scale);
+    let meta_width = design::whole_device_px(design::mono_body_text_width(cx, &meta, 400.0), scale);
     let name_id = format!("{id}-name");
     let meta_id = format!("{id}-meta");
     h_flex()

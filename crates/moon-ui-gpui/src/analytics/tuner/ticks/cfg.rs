@@ -36,6 +36,12 @@ const POPUP_W: f32 = 270.0;
 /// Width of a settings row's caption, font-scaled px.
 const LABEL_W: f32 = 150.0;
 
+/// Width of a settings row's number box, font-scaled px.
+const FIELD_W: f32 = 76.0;
+
+/// Width of the seed's box, font-scaled px: what the caption and the gap leave of [`POPUP_W`].
+const SEED_W: f32 = 115.0;
+
 /// The input-box cache key of one model setting.
 fn model_input_id(field: &ModelField) -> String {
     format!("m:{}", field.id)
@@ -370,21 +376,21 @@ impl AnalyticsView {
             .child(popup_row(
                 t!("analytics.tuner.min_trades").to_string(),
                 None,
-                box_of("tun-cfg-mn-x", &mn_input, 76.0),
+                box_of("tun-cfg-mn-x", &mn_input, FIELD_W),
                 p,
                 cx,
             ))
             .child(popup_row(
                 t!("analytics.ticks.cfg_passes").to_string(),
                 Some(t!("analytics.ticks.cfg_passes_tip").to_string()),
-                box_of("tun-cfg-passes-x", &passes_input, 76.0),
+                box_of("tun-cfg-passes-x", &passes_input, FIELD_W),
                 p,
                 cx,
             ))
             .child(popup_row(
                 t!("analytics.ticks.cfg_gate").to_string(),
                 Some(t!("analytics.ticks.cfg_gate_tip").to_string()),
-                box_of("tun-cfg-gate-x", &gate_input, 76.0),
+                box_of("tun-cfg-gate-x", &gate_input, FIELD_W),
                 p,
                 cx,
             ))
@@ -398,7 +404,7 @@ impl AnalyticsView {
                     )
                     .to_string(),
                 ),
-                box_of("tun-cfg-steps-x", &steps_input, 76.0),
+                box_of("tun-cfg-steps-x", &steps_input, FIELD_W),
                 p,
                 cx,
             ))
@@ -479,7 +485,7 @@ impl AnalyticsView {
             .child(popup_row(
                 t!("analytics.tuner.seed").to_string(),
                 None,
-                box_of("tun-cfg-seed-x", &seed_input, 126.0),
+                box_of("tun-cfg-seed-x", &seed_input, SEED_W),
                 p,
                 cx,
             ));
@@ -592,7 +598,7 @@ impl AnalyticsView {
                 t!(field.label).to_string(),
                 Some(t!(field.tip).to_string()),
                 div()
-                    .w(design::font_w_px(cx, 76.0))
+                    .w(design::font_w_px(cx, FIELD_W))
                     .flex_none()
                     .font_family(design::mono())
                     .child(
@@ -867,18 +873,22 @@ pub(super) fn popup_section(
 }
 
 /// One setting: its caption (with a tooltip when it needs explaining) and its control.
+///
+/// The caption wraps between words rather than being cut: many end in the value's unit.
 pub(super) fn popup_row(
     caption: String,
     tip: Option<String>,
     body: AnyElement,
     p: MoonPalette,
-    cx: &Context<AnalyticsView>,
+    cx: &App,
 ) -> AnyElement {
+    let id = SharedString::from(format!("tun-cfg-lbl-{caption}"));
     let label = div()
-        .id(SharedString::from(format!("tun-cfg-lbl-{caption}")))
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .w(design::font_w_px(cx, LABEL_W))
         .flex_none()
-        .truncate()
+        .whitespace_normal()
         .text_color(moon(p.text_muted))
         .child(caption)
         .when_some(tip, |el, tip| {
@@ -892,3 +902,6 @@ pub(super) fn popup_row(
         .child(body)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;

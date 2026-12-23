@@ -26,7 +26,12 @@ impl Render for MainChartStack {
             // changes, including a full-board/record transition within the one-column layout. The
             // form is resolved from what is ON and WHERE, so the render and its probe read one
             // answer: two copies of that comparison would repaint on every resize frame or on none.
-            let needs = crate::crowd::place::ColumnNeeds::of(&screen.blocks_on(), places, cx);
+            let needs = crate::crowd::place::ColumnNeeds::of(
+                &screen.blocks_on(),
+                places,
+                window.scale_factor(),
+                cx,
+            );
             let board_thresholds = crate::crowd::place::board_thresholds(cx);
             let width_mode = move |width| {
                 needs.form(width).mode()

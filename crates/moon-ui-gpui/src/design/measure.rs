@@ -226,6 +226,22 @@ pub fn ui_text_width(cx: &App, text: &str, base_font_size: f32, weight: f32, mon
     glyph_advance_width(cx, text, measure_font(cx, base_font_size, weight, mono))
 }
 
+/// Round a measured text width up to a whole device pixel.
+///
+/// Layout rounds an explicit width to the NEAREST device pixel. At a fractional scale that can
+/// land below the measured text, and text that may wrap then breaks its last letter off. Every
+/// explicit width measured from wrapping text goes through here.
+///
+/// Args:
+///     width: Measured width in layout pixels.
+///     scale: The window's scale factor, content zoom included (`Window::scale_factor`).
+///
+/// Returns:
+///     The narrowest width of whole device pixels that holds `width`.
+pub fn whole_device_px(width: f32, scale: f32) -> Pixels {
+    px((width * scale).ceil() / scale)
+}
+
 /// Estimate text width for text that follows only the UI zoom, not the legacy font-delta channel.
 ///
 /// For MoonUI controls whose tiers fix their text size, such as the `Sm`/`Md` `MoonCheckbox`

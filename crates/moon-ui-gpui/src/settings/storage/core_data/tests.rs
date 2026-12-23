@@ -5,7 +5,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::super::super::connections::ConnEntry;
-use super::{CoreCounts, CoreLine, Group, Kind, Kinds, Line, deletion_pairs, lines, merge};
+use super::{
+    COUNT_HEADS, CoreCounts, CoreLine, Group, Kind, Kinds, Line, core_row, count_widths,
+    deletion_pairs, head_row, lines, merge,
+};
 
 fn line(uid: u64, name: &str, group: Group) -> CoreLine {
     CoreLine {
@@ -249,4 +252,80 @@ fn delete_request_is_the_selected_cores_crossed_with_the_kinds() {
             (3, Kind::Traces),
         ]
     );
+}
+
+/// The list's heading row over one core, in the page's body box.
+struct ListProbe {
+    width: f32,
+}
+
+impl gpui::Render for ListProbe {
+    /// Draw the production rows in the settings pages' face.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement, Styled, div, px};
+        let p = moon_ui::MoonPalette::active(cx);
+        let widths = count_widths(cx);
+        let mut core = line(1, "CORE_A", Group::Archive);
+        core.counts.reports = 123_456;
+        core.counts.traces = 123_456;
+        core.counts.warnings = 123_456;
+        div()
+            .debug_selector(|| "list".into())
+            .w(px(self.width))
+            .font_family(crate::design::ui_font())
+            .text_size(crate::design::t_body(cx))
+            .child(head_row(div(), widths, p, cx))
+            .child(div().h(px(32.0)).child(core_row(
+                &gpui::WeakEntity::new_invalid(),
+                &core,
+                false,
+                widths,
+                p,
+                cx,
+            )))
+    }
+}
+
+/// Every count heading keeps clear of the column before it, as wide as its own numbers' column,
+/// inside the narrowest Settings window.
+#[gpui::test]
+fn count_headings_do_not_touch_in_any_language(cx: &mut gpui::TestAppContext) {
+    use super::super::super::layout_probe::{SIZES, body_box};
+    use crate::test_scale::{DISPLAY_SCALES, bounds_of, draw_at};
+    crate::test_locale::warm();
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for scale in DISPLAY_SCALES {
+            for size in SIZES {
+                let width = cx.update(|cx| body_box(size, cx).0);
+                let mut visual = draw_at(cx, size, scale, ListProbe { width });
+                let at = format!("{} x{scale} {size:?}", language.code());
+                let list = bounds_of(&mut visual, "list".into());
+                for (i, key) in COUNT_HEADS.into_iter().enumerate() {
+                    let head = bounds_of(&mut visual, format!("core-data-head-{i}"));
+                    let cell = bounds_of(&mut visual, format!("core-data-row-{i}"));
+                    let text = visual.update(|_, cx| {
+                        crate::design::ui_caption_text_width(cx, &rust_i18n::t!(key), 400.0)
+                    });
+                    assert!(
+                        text + 4.0 <= f32::from(head.size.width),
+                        "{key} runs into its neighbour: {text} in {head:?} ({at})"
+                    );
+                    assert_eq!(
+                        head.size.width, cell.size.width,
+                        "{key} is not as wide as its numbers' column ({at})"
+                    );
+                    assert!(
+                        head.origin.x >= list.origin.x && head.right() <= list.right(),
+                        "{key} left the page ({at})"
+                    );
+                }
+                visual.update(|window, _| window.remove_window());
+            }
+        }
+    }
 }

@@ -54,6 +54,27 @@ pub(super) fn sl_toggle_width(cx: &App) -> f32 {
         + design::ui_text_width_zoomed(cx, "SL", m.font_size, m.label_weight, true)
 }
 
+/// Width of the Live / Pause button: [`LIVE_W`], or what the longer of its two labels needs.
+///
+/// Sized by BOTH labels, so the button keeps its width when it is switched. The labels are
+/// measured in the mono family the toolbar inherits from the shell root, each segment rounded up as
+/// layout rounds it.
+///
+/// Args:
+///     cx: Application context supplying the active font and UI scales.
+///
+/// Returns:
+///     Button width in logical pixels, for the row, its budget and the Lite preview alike.
+pub(super) fn live_button_width(cx: &App) -> f32 {
+    let label = [t!("toolbar.live"), t!("toolbar.pause")]
+        .iter()
+        .map(|label| design::ui_text_width_zoomed(cx, label, design::BODY_TEXT, 500.0, true).ceil())
+        .fold(0.0, f32::max);
+    let dot = design::ui_text_width_zoomed(cx, "●", LIVE_DOT_FONT, 700.0, true).ceil();
+    let need = dot + label + design::ui_value(cx, LIVE_CHROME_W) + LIVE_BORDER_W;
+    design::font_w(cx, LIVE_W).max(need.ceil())
+}
+
 /// Width of the unlabeled own-trade toggle track at the density-default tier.
 ///
 /// Args:
@@ -558,7 +579,7 @@ pub(super) fn row_fit(
         // chart is addressed, and re-widen only after the clipping had already happened. Only Lite
         // hiding it outright, or the tail pass omitting it, takes it out.
         + when(own_drawn, own_trade_toggle_width(cx))
-        + when(live_drawn, fw(LIVE_W))
+        + when(live_drawn, live_button_width(cx))
         + design::glyph_btn_w(cx) * 5.0
         - design::glyph_btn_w(cx) * hidden_launchers
         // The exchange max-order VALUE is permanent on a row that fits — outcome 4 asks for a

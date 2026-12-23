@@ -62,6 +62,12 @@ const SL_W: f32 = 58.0;
 const TP_W: f32 = 74.6;
 /// Base width of the Live/Pause button.
 const LIVE_W: f32 = 62.0;
+/// Font size of the Live/Pause button's state dot.
+const LIVE_DOT_FONT: f32 = 9.0;
+/// The Live/Pause button's side insets and the gap between its dot and label, unscaled.
+const LIVE_CHROME_W: f32 = 24.0;
+/// The Live/Pause button's two border pixels, and one for what a fractional scale rounds them up by.
+const LIVE_BORDER_W: f32 = 3.0;
 /// Unused width constant kept because a theme-contract test pins this name. Live icon-only
 /// buttons use [`design::glyph_btn_w`].
 #[allow(dead_code)]
