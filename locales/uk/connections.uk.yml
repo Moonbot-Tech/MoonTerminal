@@ -36,8 +36,8 @@ conn.endpoint_no_address: "У ключі немає адреси, для від�
 
 
 # Tooltips.
-conn.tip.key: "Скопіюйте ключ після налаштування ядра в Moonbot."
-conn.key_ph: "Copy Key у Moonbot"
+conn.tip.key: "Скопіюйте ключ після налаштування ядра: у Moonbot Classic це кнопка «Copy Key»."
+conn.key_ph: "Copy Key у MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "назва або типове значення"
@@ -109,10 +109,10 @@ conn.card.delete_title: "Видалити ядро?"
 conn.card.delete_body: "Ядро «%{name}» зникне з налаштувань після збереження. Його графіки та звіти залишаться."
 conn.card.delete_confirm: "Видалити"
 conn.card.cancel: "Скасувати"
-conn.card.bad_key: "Ключ не читається або відхилений — вставте його знову з Moonbot."
+conn.card.bad_key: "Ключ не читається або відхилений — скопіюйте ключ ядра знову і вставте."
 conn.empty.title: "Ядер поки немає"
 conn.empty.body: "Натисніть «Підключити ядро…» — майстер проведе кроками: порт, вікно Moon Proto, ключ."
-conn.empty.import: "Імпорт з Moonbot…"
+conn.empty.import: "Імпорт з Moonbot Classic…"
 conn.add_core_btn: "Додати ядро"
 conn.connect_core_btn: "Підключити ядро…"
 conn.card.compact_on: "Увімкнути Compact…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "Увага: у білих списках %{n} моне�
 conn.compact.warn_unknown: "Стратегії ядра ще не надійшли (або їх отримання вимкнено), перевірити білі списки не можна. Якщо позначені стратегії не мають білих списків, ядро завантажить лише BTC."
 conn.compact.loads: "Завантажаться монети з білих списків: %{n} (стратегій зі списком: %{strategies})."
 conn.compact.loads_masks: "Плюс масок: %{masks}."
-conn.compact.restart_note: "Перемикається лише Linux-ядро, запущене як служба: воно збереже режим і перезапуститься, зазвичай за хвилину-дві, — на цей час стратегії зупиняться. Ядро на Windows відмовить; у MoonBot з вікнами цей режим є в його системних налаштуваннях."
+conn.compact.restart_note: "Перемикається лише Linux-ядро, запущене як служба: воно збереже режим і перезапуститься, зазвичай за хвилину-дві, — на цей час стратегії зупиняться. Ядро на Windows відмовить; у Moonbot Classic цей режим є в системних налаштуваннях."
 conn.compact.no: "Ні"
 conn.compact.yes: "Так, перемкнути"
 conn.compact.not_sent: "Перемикання не надіслано: %{error}"

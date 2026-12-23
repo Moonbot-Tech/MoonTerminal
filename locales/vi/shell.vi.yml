@@ -35,20 +35,20 @@ header.trade_real_tip: "Chế độ thật. Đổi trong cài đặt core (bánh
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
-header.market.tip: "Thị trường và đồng tiền mà lõi giao dịch. Được thay đổi trong cửa sổ MoonBot; với thị trường khác, một lõi riêng giữ lịch sử giao dịch tách biệt."
+header.market.tip: "Thị trường và đồng tiền mà lõi giao dịch. Được thay đổi trong cửa sổ Moonbot Classic; với thị trường khác, một lõi riêng giữ lịch sử giao dịch tách biệt."
 # Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
 # tooltip, confirmation, refusal.
 header.market.switch_tip: "Đồng tiền của lõi. Nhấp để đổi."
 header.market.switch_title: "Đổi đồng tiền sang %{to}?"
 header.market.switch_question: "Lõi \"%{core}\" sẽ chuyển từ %{from} sang %{to}."
-header.market.switch_note: "Lõi tải lại danh sách thị trường và bộ chiến lược (MoonBot giữ một bộ cho mỗi đồng tiền), và các biểu đồ của lõi này sẽ đóng."
+header.market.switch_note: "Lõi tải lại danh sách thị trường và bộ chiến lược (lõi giữ một bộ cho mỗi đồng tiền), và các biểu đồ của lõi này sẽ đóng."
 header.market.switch_not_sent: "Chưa gửi lệnh đổi đồng tiền: %{error}"
 # Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
 header.market.dex_switch_tip: "Deployer Hyperliquid mà lõi đang giao dịch. Nhấp để đổi."
 header.market.dex_switch_title: "Chuyển sang deployer %{to}?"
 header.market.dex_switch_question: "Lõi \"%{core}\" sẽ chuyển từ %{from} sang %{to}."
 header.market.dex_switch_note: "Lõi sẽ từ chối khi còn lệnh hoặc vị thế trên deployer hiện tại. Nếu không, lõi kết nối lại mọi terminal trên deployer mới và các biểu đồ của lõi này sẽ đóng."
-header.market.dex_switch_report_warning: "Báo cáo của MoonBot không lưu deployer: các deployer thanh toán cùng một đồng tiền dùng chung một lịch sử giao dịch."
+header.market.dex_switch_report_warning: "Báo cáo của lõi Moonbot không lưu deployer: các deployer thanh toán cùng một đồng tiền dùng chung một lịch sử giao dịch."
 header.market.dex_switch_not_sent: "Chưa gửi lệnh đổi deployer: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Nhấp đúp mở Tài sản"
@@ -100,8 +100,8 @@ header.ms_slot_clear: "Xóa ô"
 header.ms_slots_gear: "Cài đặt nút chiến lược"
 header.ms_slots_hint: "Ô chọn hiện nút. Các danh sách là chiến lược của nút và hook của chiến lược đó (ghi vào core). Robot mở chúng trong cửa sổ Chiến lược"
 # The per-core switch that decides whether the terminal touches a manual order's stop at all.
-header.ms_mb_logic: "Logic riêng của Moonbot"
-header.ms_mb_logic_hint: "Cắt lỗ lấy từ chiến lược (hoặc hook của nó), như Moonbot: SL trên thanh bị khóa và không gửi gì sau lệnh. Bỏ ô để tự ghi cắt lỗ sau khi lệnh đã đặt"
+header.ms_mb_logic: "Logic riêng của Moonbot Classic"
+header.ms_mb_logic_hint: "Cắt lỗ lấy từ chiến lược (hoặc hook của nó), như Moonbot Classic: SL trên thanh bị khóa và không gửi gì sau lệnh. Bỏ ô để tự ghi cắt lỗ sau khi lệnh đã đặt"
 # Link out of the popup to where the bindings listed in it are actually edited.
 header.ms_slots_hotkeys: "Hotkeys"
 header.ms_slots_hotkeys_tip: "Mở Cài đặt ở tab Hotkeys"
@@ -169,7 +169,7 @@ toolbar.max_order: "Lệnh tối đa"
 toolbar.max_order_short: "MAX"
 # Row label for the coin's maximum leverage as stated by the exchange.
 toolbar.lev_max: "Đòn bẩy tối đa"
-# Row label for the exchange's cap on the whole position at the current leverage (Moonbot's <max. N>).
+# Row label for the exchange's cap on the whole position at the current leverage (Moonbot Classic's <max. N>).
 toolbar.position_cap: "Trần vị thế"
 # Hover text for the position cap row.
 toolbar.position_cap_tip: "Trần của sàn trên CẢ vị thế coin này ở đòn bẩy ĐÃ ÁP DỤNG (cập nhật sau Áp dụng). Đòn bẩy thấp hơn thì trần cao hơn. Lệnh tối đa là trần riêng cho từng lệnh."
@@ -234,10 +234,10 @@ core_settings.cancel_all: "Hủy mọi lệnh"
 core_settings.cancel_all_confirm: "Chắc chứ? Hủy tất cả"
 core_settings.exch_cancel: "Hủy lệnh vào trên sàn"
 core_settings.exch_cancel_confirm: "Chắc chứ? Gửi lên sàn"
-core_settings.exch_cancel_hint: "Lệnh hủy từ Markets Table của MoonBot: core tự lấy các lệnh đang mở từ sàn và hủy những lệnh mà bộ lọc sàn của nó coi là lệnh vào, kể cả lệnh đặt ngoài MoonBot. Với futures, điều này có thể gồm lệnh ở cả hai phía. Các lệnh chờ chỉ có trong core không bị ảnh hưởng."
-core_settings.exch_cancel_needs_core: "Cần MoonBot 7.73 N1 trở lên trên core này"
+core_settings.exch_cancel_hint: "Lệnh hủy từ Markets Table của Moonbot Classic: core tự lấy các lệnh đang mở từ sàn và hủy những lệnh mà bộ lọc sàn của nó coi là lệnh vào, kể cả lệnh đặt ngoài core. Với futures, điều này có thể gồm lệnh ở cả hai phía. Các lệnh chờ chỉ có trong core không bị ảnh hưởng."
+core_settings.exch_cancel_needs_core: "Cần core Moonbot 7.73 N1 trở lên"
 core_settings.exch_cancel_offline: "Core chưa kết nối"
-core_settings.exch_cancel_armed: "Hủy các lệnh vào trên sàn cho %{core}? Core tự đọc các lệnh đang mở từ sàn và áp dụng bộ lọc lệnh vào của nó, kể cả lệnh đặt ngoài MoonBot; với futures có thể gồm cả hai phía. Các lệnh chờ chỉ có trong core vẫn giữ nguyên. Bấm nút lần nữa để gửi."
+core_settings.exch_cancel_armed: "Hủy các lệnh vào trên sàn cho %{core}? Core tự đọc các lệnh đang mở từ sàn và áp dụng bộ lọc lệnh vào của nó, kể cả lệnh đặt ngoài core; với futures có thể gồm cả hai phía. Các lệnh chờ chỉ có trong core vẫn giữ nguyên. Bấm nút lần nữa để gửi."
 core_settings.exch_cancel_sent: "Đã gửi lệnh hủy lệnh vào trên sàn tới %{core}. Danh sách lệnh sẽ cho thấy core đã hủy gì."
 core_settings.exch_cancel_failed: "Chưa gửi lệnh hủy lệnh vào trên sàn tới %{core}; xem nhật ký ứng dụng."
 core_settings.auto_fix_lev: "Đòn bẩy tự động"
@@ -249,7 +249,7 @@ core_settings.gen_vstop_line: "V-Stop: bán khi khối lượng BID tại [buy] 
 core_settings.tab_general: "Chung"
 core_settings.tab_autostart: "Tự khởi động"
 core_settings.expert: "Chế độ chuyên gia"
-core_settings.expert_hint: "bánh răng mở cửa sổ cài đặt Moonbot đầy đủ"
+core_settings.expert_hint: "bánh răng mở cửa sổ cài đặt core Moonbot đầy đủ"
 core_settings.ok: "OK"
 core_settings.cancel: "Hủy"
 core_settings.as_waiting: "Đang chờ cấu hình core…"
@@ -308,7 +308,7 @@ chart.order_menu.cancel: "Cancel"
 chart.order_menu.join_sells: "Join all sells"
 chart.order_menu.split: "Split order (%{n})"
 chart.order_menu.force_cancel: "Hủy cưỡng bức…"
-chart.order_menu.force_cancel_needs_core: "Hủy cưỡng bức: cần MoonBot 7.73 N2 trở lên"
+chart.order_menu.force_cancel_needs_core: "Hủy cưỡng bức: cần lõi 7.73 N2 trở lên"
 chart.order_menu.force_cancel_title: "Hủy cưỡng bức lệnh"
 chart.order_menu.force_cancel_body: "%{market} trên %{core}. Core sẽ thử hủy lệnh này và kiểm tra sàn. Sau ba lần kiểm tra không được xác nhận, core ngừng theo dõi lệnh và tiếp tục hủy trong nền, nên lệnh có thể vẫn mở trên sàn. Sau đó hãy kiểm tra lệnh trên sàn. Core từ chối khi lệnh đang được gộp hoặc chia."
 chart.order_menu.force_cancel_keep: "Giữ lệnh"
@@ -349,7 +349,7 @@ coin_menu.bl_ban_stale: "chặn ~%{left}"
 coin_menu.target_core: "Core «%{core}»"
 coin_menu.target_cores: "Core đã chọn (%{n})"
 coin_menu.target_strategy: "Chiến lược «%{name}»"
-# Ban lengths, matching the presets Moonbot's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
+# Ban lengths, matching the presets Moonbot Classic's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
 coin_menu.tbl_hours: "%{n} giờ"
 coin_menu.tbl_days: "%{n} ngày"
 coin_menu.tbl_minutes: "%{n} phút"
@@ -428,7 +428,7 @@ chart.graphics.title: "Đồ họa biểu đồ"
 chart.graphics.frame_history: "Lịch sử giao dịch"
 chart.graphics.trade_style: "Giao dịch"
 chart.graphics.trade_style_marks: "Dấu"
-chart.graphics.trade_style_lines: "Đường Moonbot"
+chart.graphics.trade_style_lines: "Đường MBC"
 chart.graphics.frame_lines: "Đường"
 chart.graphics.last_price_line: "Đường giá cuối"
 chart.graphics.mark_price_line: "Đường Mark price"
@@ -495,7 +495,7 @@ chart.graphics.trade_bubbles_hint: "Một bong bóng là các giao dịch cùng 
 chart.graphics.marker_scale: "Cỡ khớp lệnh"
 chart.graphics.trade_volume_alpha: "Cột khối lượng từng lệnh khớp"
 chart.graphics.trade_volume_alpha_hint: "Cột mỏng dọc đáy, một cột mỗi giao dịch trong vùng giao dịch; 0% thì ẩn. Chỉ vẽ khi khối lượng tắt"
-# The one switch of the vertical volumes: on, the band is Moonbot's `Vol` drawn as hills — bought
+# The one switch of the vertical volumes: on, the band is Moonbot Classic's `Vol` drawn as hills — bought
 # and sold as rolling sums where the trade history reaches, the candle turnover before that.
 # One word: the frame's own caption already says which volumes.
 chart.volumes.band_enabled: "Hiện"
@@ -668,21 +668,21 @@ alerts.col.time: "Giờ"
 alerts.col.strategy: "Chiến lược"
 # Header of the checkbox column that ARMS a figure as a core alert.
 alerts.col.alert: "Cảnh báo"
-# The figure's TYPE, not where it was drawn: whether Moonbot has a chart-object type for this tool,
+# The figure's TYPE, not where it was drawn: whether Moonbot Classic has a chart-object type for this tool,
 # and therefore whether an alert can be put on it at all.
 alerts.col.kind: "Loại"
-alerts.kind.moonbot: "Moonbot"
+alerts.kind.moonbot: "MBC"
 alerts.kind.terminal: "Terminal"
 alerts.all_cores: "Mọi core"
 alerts.cores_n: "Core: %{n}"
 alerts.filter.kind.all: "Mọi loại"
-alerts.filter.kind.moonbot: "Chỉ loại Moonbot"
+alerts.filter.kind.moonbot: "Chỉ loại MBC"
 alerts.filter.kind.terminal: "Chỉ loại Terminal"
 alerts.filter.arm.all: "Có cảnh báo và không"
 alerts.filter.arm.on: "Chỉ có cảnh báo"
 alerts.filter.arm.off: "Chỉ không có"
 # Short words for the scope field's trigger, which shows both filters side by side.
-alerts.short.moonbot: "MB"
+alerts.short.moonbot: "MBC"
 alerts.short.terminal: "term."
 alerts.short.armed: "có CB"
 alerts.short.unarmed: "không CB"
@@ -692,9 +692,9 @@ alerts.count: "Hình: %{n}"
 alerts.settings: "Cài đặt hình"
 alerts.delete: "Xóa hình"
 alerts.delete_armed: "Xóa hình và gỡ cảnh báo khỏi core"
-alerts.delete_core: "Xóa hình, cả trong Moonbot"
+alerts.delete_core: "Xóa hình, cả trong Moonbot Classic"
 alerts.arm.hint: "Gửi hình vào core như một cảnh báo"
-alerts.arm.from_core: "Vẽ trong Moonbot. Chỉ xóa mới gỡ được"
+alerts.arm.from_core: "Vẽ trong Moonbot Classic. Chỉ xóa mới gỡ được"
 alerts.arm.disarm_hint: "Gỡ cảnh báo khỏi core"
 alerts.arm.shared: "Dùng chung mọi core — cảnh báo thuộc một core"
 alerts.arm.offline: "Core đang ngoại tuyến — lệnh sẽ không tới"
@@ -707,9 +707,9 @@ alerts.fig.line: "Đoạn"
 alerts.fig.triangle: "Tam giác"
 alerts.fig.channel: "Vùng"
 alerts.fig.fib_retracement: "Fibonacci"
-# Moonbot's own Fibonacci object, drawn here on Moonbot's terms and also received from a core.
+# Moonbot Classic's own Fibonacci object, drawn here on its terms and also received from a core.
 # Kept short — the alerts list's figure column is a fixed width and shares it with the price.
-alerts.fig.mb_fib: "Fibonacci MB"
+alerts.fig.mb_fib: "Fibonacci MBC"
 alerts.fig.rect: "Hình chữ nhật"
 # Entry, target and stop with the two zones between them: a planned trade, long or short.
 alerts.fig.position: "Vị thế"
@@ -1010,13 +1010,13 @@ chart.layout.min_slot_height: "Cao tối thiểu"
 chart.layout.min_slot_width: "Rộng tối thiểu"
 chart.layout.min_slot_hint: "chiều cao mà từ đó thêm một cột"
 chart.layout.min_slot_hint_width: "chiều rộng mà từ đó thêm một hàng"
-# The horizontal-volume zone's corner captions: Moonbot prints `TimeFrame: 6 hours` and
+# The horizontal-volume zone's corner captions: Moonbot Classic prints `TimeFrame: 6 hours` and
 # `PriceFrame: 0.45%` there, and it is how a reader checks what `Auto` picked.
 chart.hvol.caption_tf: "Khung giờ: %{tf}"
 chart.hvol.caption_pf: "Khung giá: %{pf}%"
 chart.hvol.caption_max: "Max"
 # The "Volumes" popup (the V button): the chart's two volume indicators — the bottom band
-# (vertical) and Moonbot's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
+# (vertical) and Moonbot Classic's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
 # keys from the popup they came out of.
 chart.volumes.tip: "Khối lượng"
 chart.volumes.title: "Khối lượng"
@@ -1050,10 +1050,10 @@ shell.engine_action.delete_strategy_stop_first: "lõi chưa xác nhận chiến 
 shell.compact_restart.title: "%{core}: thị trường được giữ đến khi khởi động lại"
 shell.compact_restart.body: "Các coin này không còn trong danh sách trắng của các chiến lược đã chọn, nhưng core Compact vẫn giữ thị trường của chúng cho đến khi khởi động lại: %{coins}"
 shell.compact_restart.action: "Khởi động lại…"
-shell.engine_action.extreme_memory_needs_linux: "lõi này không chuyển chế độ từ xa; chỉ lõi Linux chạy dưới dạng dịch vụ mới làm được. Trên Windows, hãy bật tiết kiệm RAM tối đa trong cài đặt hệ thống của MoonBot rồi khởi động lại lõi."
+shell.engine_action.extreme_memory_needs_linux: "lõi này không chuyển chế độ từ xa; chỉ lõi Linux chạy dưới dạng dịch vụ mới làm được. Trên Windows, hãy bật tiết kiệm RAM tối đa trong cài đặt hệ thống của Moonbot Classic rồi khởi động lại lõi."
 shell.engine_action.extreme_memory_no_answer: "Lõi không phản hồi: có thể nó đang khởi động lại. Sau khi kết nối lại, nhãn Compact sẽ cho thấy chế độ mới."
 shell.engine_action.spot_currency_no_answer: "Lõi không phản hồi: lệnh đổi đồng tiền được chấp nhận sẽ đóng mọi kết nối. Sau khi kết nối lại, nhãn thị trường trên thanh đầu sẽ cho thấy đồng tiền mới."
-shell.engine_action.dex_switch_no_answer: "Lõi không đổi deployer và cũng không gửi lời từ chối mà terminal đọc được. MoonBot chỉ ghi lý do vào nhật ký của nó: hãy bật \"Nhận nhật ký từ core\" cho lõi này trong Kết nối để xem tại đây."
+shell.engine_action.dex_switch_no_answer: "Lõi không đổi deployer và cũng không gửi lời từ chối mà terminal đọc được. Lõi chỉ ghi lý do vào nhật ký của nó: hãy bật \"Nhận nhật ký từ core\" cho lõi này trong Kết nối để xem tại đây."
 shell.engine_action.moon_streamer_refresh: "Moon Streamer: làm mới"
 shell.engine_action.moon_streamer_source_common: "Moon Streamer: streamer chung"
 shell.engine_action.moon_streamer_source_custom: "Moon Streamer: máy chủ %{ip}"

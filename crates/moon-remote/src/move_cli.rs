@@ -52,7 +52,7 @@ use super::{Args, read_key};
 const STOP_RETRY: Duration = Duration::from_secs(60);
 /// What a failed snapshot transfer can fall back on: the snapshot MoonBot saves by hand works on
 /// any build. Said here, not by the transfer, because only this command takes a ZIP.
-const ZIP_HINT: &str = "save the snapshot in Moonbot (VPS setup -> Get settings) and pass it with \
+const ZIP_HINT: &str = "save the snapshot in Moonbot Classic (VPS setup -> Get settings) and pass it with \
                         --zip";
 
 /// What an exchange the snapshot cannot settle falls back on: the name given by hand. Said here,
@@ -262,7 +262,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
                 break;
             };
             println!(
-                "The old core keeps running ({} unfinished deals). Stop it in Moonbot; asking \
+                "The old core keeps running ({} unfinished deals). Stop it in Moonbot Classic; asking \
                  again in {} s. Ctrl+C leaves the new core installed, not started.",
                 open_deals.map_or("?".to_owned(), |n| n.to_string()),
                 STOP_RETRY.as_secs()

@@ -208,7 +208,7 @@ strat.tree_counts_tip: "Çekirdek hangi stratejilerin çalıştığını henüz 
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Tür ve yön filtrelerine göre bu çekirdekte çalışan stratejiler."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "Bu çekirdekteki tüm stratejiler durduruldu."
 strat.tree_engine_stopped_tag: "durdu"
@@ -982,7 +982,7 @@ strat.quick_stopped: "durdurulanlar"
 strat.quick_with_orders: "açık emirli"
 strat.quick_disabled: "kapalı stratejiler"
 strat.quick_chip_remove_tip: "Filtreyi kaldır"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Bölümü kopyala"
 strat.section_menu_add: "Bölümü kopyalananlara ekle"
 strat.section_menu_paste: "Bölümü yapıştır"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Bölümün yapıştırılacağı stratejileri 
 strat.section_note_no_schema: "Çekirdek seçili stratejilerin alan listesini göndermedi — yapıştırılacak yer yok"
 strat.reason_clip_is_section: "panoda strateji değil bölüm var"
 strat.reason_clip_unrecognized: "panoda strateji yok"
-strat.note_clip_unrecognized: "Panoda strateji yok: burada ya da MoonBot'ta kopyalanmış bir strateji, klasör veya bölüm yapıştırılabilir"
+strat.note_clip_unrecognized: "Panoda strateji yok: burada ya da Moonbot Classic'te kopyalanmış bir strateji, klasör veya bölüm yapıştırılabilir"
 strat.reason_clip_not_for_core: "strateji bu çekirdeğe uymuyor"
 strat.tab_triggers: "Tetikleyiciler"
 strat.tab_triggers_tip: "Tetik anahtarı haritası: hangi numarayı kim koyuyor, kim onunla başlıyor ya da kara listeye giriyor, hangi numaralar boş. Gösterilecekleri soldaki ağaçtan seçin."

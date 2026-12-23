@@ -1473,7 +1473,7 @@ pub(super) fn drain_commands(
                         .check_test_update()
                         .map_err(|error| error.to_string())
                 } else {
-                    Err("the core reported no test-build state (needs MoonBot 7.73 N8)".into())
+                    Err("the core reported no test-build state (needs Moonbot core 7.73 N8)".into())
                 };
                 match sent {
                     Ok(()) => log::info!(

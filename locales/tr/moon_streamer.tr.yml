@@ -2,7 +2,7 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 moon_streamer.switch_only: "7.73 N1 çekirdeği yalnızca alım anahtarını bildirir. Sunucu adresi, dağıtım ve bağlantı durumu N2 ile gelir; alım, çekirdekte kayıtlı adresi kullanır."
-moon_streamer.locked: "Çekirdek Moon Streamer ayarlarının değiştirilmesine izin vermiyor. Modül Moonbot'un kendisinde açılır."
+moon_streamer.locked: "Çekirdek Moon Streamer ayarlarının değiştirilmesine izin vermiyor. Modül çekirdeğin kendisinde açılır."
 moon_streamer.receive: "İşlemleri yayıncıdan al"
 moon_streamer.receive_hint: "Alım açıkken çekirdek borsadan işlem almaz. Yayıncı susarsa çekirdek kendiliğinden borsaya dönmez."
 moon_streamer.source_common: "Moonbot ortak yayıncısı"

@@ -46,7 +46,7 @@ orders.footer_shown: "显示 %{shown} / %{total}"
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the
 # exchange»: the count is `!OrderRow::emulator` alone, and a real order that is still
 # `OrderRow::pending` (`moon-core/src/feed/types.rs:250`) has not reached the exchange yet.
-orders.footer_total_tip: "总计：%{total}——所选内核的挂单（启用该过滤器时仅限当前市场）。\n真实：%{real}——真实账户上的订单，不是模拟器。\n模拟：%{emu}——Moonbot 模拟器的订单。"
+orders.footer_total_tip: "总计：%{total}——所选内核的挂单（启用该过滤器时仅限当前市场）。\n真实：%{real}——真实账户上的订单，不是模拟器。\n模拟：%{emu}——Moonbot 内核模拟器的订单。"
 # Appended to the footer tooltip while the origin filter is on; %{origin} is its label.
 orders.footer_origin_tip: "仅统计“%{origin}”订单：已启用“自动 / 手动”过滤器。"
 # Appended to the footer tooltip while the strategy mask is non-empty; %{mask} is its text.

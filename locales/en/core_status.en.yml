@@ -80,7 +80,7 @@ core_status.health.chip_alarms: "Alarms in 24 h"
 core_status.same.title: "Same for all:"
 core_status.same.tz_off: "UTC"
 core_status.same.cpus: "Logical CPUs"
-core_status.same.version: "Moonbot"
+core_status.same.version: "Moonbot core"
 # Warnings-list columns.
 core_status.col.time: "Time"
 core_status.col.dur: "Duration"
@@ -111,11 +111,11 @@ core_status.col.ping_exch: "Exch. ping"
 # Exchange API-key lifetime column (flat table). The unit is in the heading, so the cells hold a
 # bare number.
 # Moonbot build the core reported. The product noun IS the heading, so the cells hold
-# a bare number; it is a proper name and is not translated. BOTH views read this one key --
+# a bare number. Moonbot is a proper name and is not translated. BOTH views read this one key --
 # they would never legitimately differ, and two identical values are one translator edit away
 # from disagreeing. `core_status.col.startup` is shared the same way.
-core_status.col.version: "Moonbot"
-# Hover on a Moonbot cell whose core offers a newer release of its own: the package its own
+core_status.col.version: "Moonbot core"
+# Hover on a version cell whose core offers a newer release of its own: the package its own
 # updater prepared is newer than the build it runs. Never another core's number. Both numbers
 # arrive as typed builds and are dotted by `util::fmt::core_build` at the call site.
 core_status.version_prepared: "Release %{prepared} is downloaded for this core; currently %{have}"
@@ -288,7 +288,7 @@ core_status.fault.short.stalled: "stalled at a step"
 core_status.fault.short.aborted: "stopped"
 core_status.fault.short.unknown: "undetermined"
 core_status.fault.short.key_empty: "no key pasted"
-core_status.fault.short.key_unparsable: "not a Moonbot key"
+core_status.fault.short.key_unparsable: "not a core key"
 core_status.fault.short.endpoint_invalid: "invalid address"
 core_status.fault.short.endpoint_unresolved: "host not found"
 core_status.fault.reason.local_port: "The terminal could not bind its own UDP port (%{n} attempts)"
@@ -305,7 +305,7 @@ core_status.fault.reason.stalled: "Initialization stopped at step %{step} (%{don
 core_status.fault.reason.aborted: "The terminal stopped the attempt itself"
 core_status.fault.reason.unknown: "The cause could not be determined"
 core_status.fault.reason.key_empty: "The Key field is empty — there is nothing to connect with"
-core_status.fault.reason.key_unparsable: "What is in the Key field is not a Moonbot key — the terminal could not read it"
+core_status.fault.reason.key_unparsable: "What is in the Key field is not a core key — the terminal could not read it"
 core_status.fault.reason.endpoint_invalid: "What is in the Address field is not an address — the terminal does not know where to connect"
 core_status.fault.reason.endpoint_unresolved: "The host name in the Address field did not resolve to an address"
 core_status.fault.next.local_port: "Something on THIS machine holds the port: a VPN or a local firewall"
@@ -313,12 +313,12 @@ core_status.fault.next.no_response: "Open the core UDP port both in the hoster p
 core_status.fault.next.unparsed: "Packets reached the terminal: this is not a closed port. Send the log and these counters to support"
 core_status.fault.next.try_mode: "Other cores on this terminal connected fine on mode %{mode} — try switching this one to %{mode}"
 core_status.fault.next.access: "Paste the key exported from THIS bot, and check that Kernel (VPS) mode is on at the core. It stays inactive while the exchange account is not under the MoonBonus referral"
-core_status.fault.next.unidentified: "The core replies but does not pass the compatibility check. Check, in order: whether Kernel (VPS) mode is on, whether the core is overloaded, and update Moonbot on its host"
+core_status.fault.next.unidentified: "The core replies but does not pass the compatibility check. Check, in order: whether Kernel (VPS) mode is on, whether the core is overloaded, and update the Moonbot core on its host"
 core_status.fault.next.syncing: "Wait. If the figure stops moving, hover the startup column: it shows the channel loss"
 core_status.fault.next.stalled: "The attempt repeats by itself. If the same step keeps failing, hover the startup column and send the log"
 core_status.fault.next.aborted: "Nothing to do"
 core_status.fault.next.unknown: "Send this line and the log to support"
-core_status.fault.next.key: "The key is made in Moonbot, not on the website. In Moonbot: the green dot at the bottom left (the Info window) → the Moon Kernel row → Settings → the Moon Proto window, Settings tab → Key: → Copy Key (no key yet — New Key, then Apply). Paste the whole of it into the Key field with the Paste button and press Save — the core connects by itself"
+core_status.fault.next.key: "The key is made on the core, not on the website. In Moonbot Classic: the green dot at the bottom left (the Info window) → the Moon Kernel row → Settings → the Moon Proto window, Settings tab → Key: → Copy Key (no key yet — New Key, then Apply). Paste the whole of it into the Key field with the Paste button and press Save — the core connects by itself"
 core_status.fault.next.endpoint_invalid: "Fix the Address field in Settings → Connections → Cores (address, address:port or :port), or clear it to use the key's address, and press Save"
 core_status.fault.next.endpoint_unresolved: "Check the name for a typo and that this computer has working internet and DNS — the terminal retries by itself. Or type the IP instead of the name"
 core_status.fault.core.legacy_named: "The core reports Moonbot %{server} and no protocol version: it predates this terminal"
@@ -353,13 +353,13 @@ core_status.problem_cat.network: "Network"
 core_status.problem_cat.other: "Other"
 
 # --- Problems mode: the three diagnostic actions ---
-# The reset and the re-read mirror Moonbot's own Problems window; the test is ours.
+# The reset and the re-read mirror Moonbot Classic's own Problems window; the test is ours.
 #
 # A test publishes a `test` fact through the core's own detector worker (~2 s) and PROVES the
 # channel end to end. It leaves a row behind that only the reset removes, which is why that pair
 # ships together.
 core_status.problems_test: "Test the channel"
-# Deliberately NOT Moonbot's "reset all", though it is the same command on the wire. Moonbot's
+# Deliberately NOT Moonbot Classic's "reset all", though it is the same command on the wire. Its
 # window belongs to one core, so "all" there means all of that core's findings; this panel spans a
 # fleet, where the same word reads as "all cores" and would be a lie the moment the operator has
 # picked one. The button acts on the panel's scope, and the tooltip and the confirm both say how

@@ -94,12 +94,12 @@ assets.market_sell_q: "Really market-sell %{coin}?"
 assets.market_sell_scope_changed: "Sale cancelled: the core is no longer in the current Assets scope."
 assets.order: "Order"
 # Tooltip of the Order button on a position row: the core cancels its own sells on the market and
-# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot's
+# re-places a limit close for the WHOLE position at its own offset from the price — Moonbot Classic's
 # `Order` gesture for a limit that was left behind by the market.
-assets.order_hint: "Re-place the sell: cancel own %{coin} orders and place a limit close for the whole position (Moonbot's Order)"
-# Tooltip of the same button on a spot holding: Moonbot's Pending Order window in SELL mode.
-assets.order_hint_spot: "Place a limit sell of %{coin}: the order window with price and size (Moonbot's Order on spot)"
-# --- The spot Order dialog (Moonbot's Pending Order window, SELL type) ---
+assets.order_hint: "Re-place the sell: cancel own %{coin} orders and place a limit close for the whole position (Moonbot Classic's Order)"
+# Tooltip of the same button on a spot holding: Moonbot Classic's Pending Order window in SELL mode.
+assets.order_hint_spot: "Place a limit sell of %{coin}: the order window with price and size (Moonbot Classic's Order on spot)"
+# --- The spot Order dialog (Moonbot Classic's Pending Order window, SELL type) ---
 assets.order_dialog.title: "Sell %{coin}"
 assets.order_dialog.side: "Order"
 assets.order_dialog.size: "Size, %{coin}"

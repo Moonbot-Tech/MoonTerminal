@@ -1,9 +1,9 @@
-# Importing settings from Moonbot (Settings → General): button, preview dialog, and statuses.
+# Importing settings from Moonbot Classic (Settings → General): button, preview dialog, and statuses.
 _version: 1
 
-import.button: "从 Moonbot 导入"
-import.hint: "在 Moonbot 中依次打开“设置 → 常规 → 复制设置”（Settings → General → Copy settings），然后点击此按钮——预览会显示具体将导入哪些内容。"
-import.title: "导入 Moonbot 设置"
+import.button: "从 Moonbot Classic 导入"
+import.hint: "在 Moonbot Classic 中依次打开“设置 → 常规 → 复制设置”（Settings → General → Copy settings），然后点击此按钮——预览会显示具体将导入哪些内容。"
+import.title: "导入 Moonbot Classic 设置"
 import.loading: "加载中…"
 import.group.terminal: "终端"
 import.group.chart: "图表与线条"
@@ -15,13 +15,13 @@ import.col_light: "浅色主题"
 import.col_dark: "深色主题"
 import.group.hotkeys: "快捷键"
 import.same: "一致"
-import.hotkeys_empty_note: "Moonbot 中还有 %{n} 个槽位未分配——空槽位不导入（保留你现有的）。"
+import.hotkeys_empty_note: "Moonbot Classic 中还有 %{n} 个槽位未分配——空槽位不导入（保留你现有的）。"
 import.not_transferred_label: "未导入："
 import.nothing: "没有可导入的内容——所有可对应的值都已一致。"
 import.apply: "应用"
 import.cancel: "取消"
 import.applied: "已导入 %{n} 项。请检查后点击“保存”。"
-import.clipboard_empty: "剪贴板为空——请先在 Moonbot 中复制设置。"
+import.clipboard_empty: "剪贴板为空——请先在 Moonbot Classic 中复制设置。"
 
 import.preview.caption.ui_theme: "界面主题"
 import.preview.caption.split_parts: "Split Order X：份数"

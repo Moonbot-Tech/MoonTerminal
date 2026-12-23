@@ -48,7 +48,7 @@ fn settings(launch: &mut Launch) -> Result<AppConfig> {
     );
     let mut server: ServerConfig = toml::from_str("id = 0")?;
     server.uid = 1;
-    server.name = "MoonBot Classic".into();
+    server.name = "Moonbot Classic".into();
     server.key = Secret::new(std::mem::take(&mut launch.key));
     let mut cfg = AppConfig::headless(vec![server]);
     cores::set_feed(&mut cfg, Profile::Account, true);
@@ -63,9 +63,9 @@ fn program(peer: &Peer) -> Result<Program> {
     Ok(Program {
         name: "MoonBotAI",
         endpoint: paths::classic_ai_endpoint(sid),
-        absent: "Open MoonBot Classic and enable AI access.",
-        outdated: "Update MoonBotAI and restart Classic.",
-        about: "MoonBot Classic on this computer. Station refers to this bot. Only one core is attached. Check its state and granted permissions before acting.",
+        absent: "Open Moonbot Classic and enable AI access.",
+        outdated: "Update MoonBotAI and restart Moonbot Classic.",
+        about: "Moonbot Classic on this computer. Station refers to this bot. Only one core is attached. Check its state and granted permissions before acting.",
     })
 }
 

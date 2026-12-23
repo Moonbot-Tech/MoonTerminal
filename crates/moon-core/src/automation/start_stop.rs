@@ -41,7 +41,7 @@ impl AwaitedStartStop {
                 "reason":"A later automation Start/Stop on this connection replaced this request before the core's receipt for it; its execution is unknown. Read strategy_list; never retry automatically."}).into()));
         }
         json!({"status":"submitted","pending":true,"execution_confirmed":false,
-            "confirmation":"Awaiting the core's receipt for this Start/Stop request on this connection (MoonBot 7.74 F6+). An older core sends none, and the result then stays submitted and unconfirmed. Read strategy_list for what is running."})
+            "confirmation":"Awaiting the core's receipt for this Start/Stop request on this connection (Moonbot core 7.74 F6+). An older core sends none, and the result then stays submitted and unconfirmed. Read strategy_list for what is running."})
         .into()
     }
 

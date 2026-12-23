@@ -1,8 +1,8 @@
-# Expert core-settings window: Moonbot's own Settings dialog reproduced over the wire.
-# Tab labels deliberately repeat Moonbot's own wording, so a trader reads the same strip here —
-# including `tab_hotkeys`, which Moonbot itself writes in Latin script in every language.
+# Expert core-settings window: Moonbot Classic's own Settings dialog reproduced over the wire.
+# Tab labels deliberately repeat Moonbot Classic's own wording, so a trader reads the same strip here —
+# including `tab_hotkeys`, which Moonbot Classic itself writes in Latin script in every language.
 # The two pages the compact gear popup also draws (Основные, Автостарт), and the OK/Cancel pair,
-# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot page cannot
+# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot Classic page cannot
 # end up named differently by the two faces of the same gear.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
@@ -16,7 +16,7 @@ core_expert.tab_interface: "Интерфейс"
 core_expert.tab_hotkeys: "Hotkeys"
 core_expert.no_core: "Выберите ядро в списке слева. Ctrl+клик добавляет ядро к выбору, Shift+клик выбирает диапазон — OK запишет изменённые параметры во все выбранные ядра."
 core_expert.waiting: "Ждём настройки ядра — ядро присылает их фоном сразу после подключения."
-core_expert.replaced: "На этом подключении отвечает уже другой процесс Moonbot. Прежняя страница отброшена, чтобы не записать её в новый процесс; изменения сохранены и лягут на новую страницу, когда она придёт."
+core_expert.replaced: "На этом подключении отвечает уже другой процесс ядра Moonbot. Прежняя страница отброшена, чтобы не записать её в новый процесс; изменения сохранены и лягут на новую страницу, когда она придёт."
 core_expert.stale: "Связь с ядром не готова: страница показана по сохранённому снимку и отправлена не будет, пока ядро не ответит заново."
 core_expert.write_refused: "Отправлено в %{sent} из %{total} ядер: остальные без страницы или отказали в приёме. Окно оставлено открытым, изменения сохранены — сузьте выбор или повторите."
 
@@ -37,7 +37,7 @@ core_expert.plan_skipped: "без страницы: %{n} — будут проп
 core_expert.page_todo: "Страница ещё не перенесена. Каркас окна готов: вкладки, экспертный режим и отправка по OK."
 core_expert.page_absent: "Ключ API показан только для чтения. Секрет, пароль и лицензия по проводу не приходят: в безопасное подмножество они не входят. Остальные контролы страницы заблокированы; OK отправляет остальную страницу настроек ядра, как и раньше."
 
-# --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
+# --- "Основные" page: rows Moonbot Classic draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Анализ монет при запуске"
 core_expert.gen_stop_loss: "Стоп-лосс: продать если цена < [покупка] %{v}%"
 core_expert.gen_trailing_add: "Добавить к трейлингу +%{v}% за каждый % цены"
@@ -56,8 +56,8 @@ core_expert.gen_deltas_use_trades: "Дельты учитывают трейды
 core_expert.gen_manual_mode: "Ручной режим: ядро не входит само"
 core_expert.gen_dont_buy_delisted: "НЕ покупать delisted"
 core_expert.as_cancel_buys_on_exit: "Снимать ордера на вход при выходе"
-core_expert.as_cancel_buys_on_exit_hint: "При штатном завершении, в том числе при остановке Linux-ядра, ядро само снимает свои ордера на вход — ручные и стратегий, остатки частично налитых — и не восстанавливает отложенные входы после перезапуска. Позиции остаются открытыми. Закрытие терминала не в счёт. Не действует, если бот сам работает клиентом MoonProto. Moonbot 7.73 N2 и новее."
-core_expert.as_cancel_buys_on_exit_absent: "Ядро не прислало эту настройку. Нужна Moonbot 7.73 N2 или новее; на более старом ядре галка недоступна."
+core_expert.as_cancel_buys_on_exit_hint: "При штатном завершении, в том числе при остановке Linux-ядра, ядро само снимает свои ордера на вход — ручные и стратегий, остатки частично налитых — и не восстанавливает отложенные входы после перезапуска. Позиции остаются открытыми. Закрытие терминала не в счёт. Не действует, если бот сам работает клиентом MoonProto. Ядро Moonbot 7.73 N2 и новее."
+core_expert.as_cancel_buys_on_exit_absent: "Ядро не прислало эту настройку. Нужно ядро Moonbot 7.73 N2 или новее; на более старом галка недоступна."
 core_expert.gen_entry_frame: "Вход по умолчанию"
 core_expert.gen_entry_hint: "Для входов без своего размера и цены — автобай из Telegram и буфера. Ручные ордера терминала идут своим размером."
 core_expert.gen_fixed_balance: "Фиксированная сумма входа"
@@ -351,7 +351,7 @@ core_expert.sp_report_to_telegram: "Report to Telegram"
 core_expert.sp_autosell: "AutoSell"
 core_expert.sp_skip_balances: "Не контролировать балансы:"
 core_expert.sp_open_udp_port: "Откройте UDP порт 2704 на VDS со следящим ботом."
-core_expert.wd_absent: "Ядро не прислало состояние наблюдателей. Нужна Moonbot 7.72 L6 с поддержкой service settings; на более старом ядре этот блок недоступен."
+core_expert.wd_absent: "Ядро не прислало состояние наблюдателей. Нужно ядро Moonbot 7.72 L6 с поддержкой service settings; на более старом этот блок недоступен."
 core_expert.svc_stale: "Связь с ядром прервана: показано последнее известное состояние, правка недоступна до нового ответа ядра."
 core_expert.wd_no_controller: "Контроллер наблюдателей на ядре не запущен: таблица только для чтения."
 core_expert.wd_unsupported: "Платформа или биржа ядра не поддерживает наблюдателей: таблица только для чтения."
@@ -400,7 +400,7 @@ core_expert.wd_duplicate: "дубликат"
 core_expert.wd_heartbeat: "Сигнал ботов (IP)"
 core_expert.wd_price: "Цена, %"
 core_expert.wd_time: "Время, с"
-core_expert.remote_absent: "Ядро не сообщает настройки исходящего бота. Нужна Moonbot 7.72 L6 с поддержкой service settings; на более старом ядре канал и свой бот отсюда недоступны."
+core_expert.remote_absent: "Ядро не сообщает настройки исходящего бота. Нужно ядро Moonbot 7.72 L6 с поддержкой service settings; на более старом канал и свой бот отсюда недоступны."
 core_expert.remote_anchor_only: "Канал, PIN и токен бота принадлежат только ядру «%{core}». OK окна их не отправляет — у блока свои кнопки."
 core_expert.remote_save_bot: "Сохранить бота"
 core_expert.remote_token_keep: "Токен сохранён. Пусто — оставить"
@@ -414,14 +414,14 @@ core_expert.remote_waiting: "Ждём состояние Telegram от ядра.
 core_expert.sp_udp_server: "UDP сервер: %{v}"
 core_expert.as_restart_after_min: "Рестарт через %{v} минут"
 
-# --- Moonbot's own appearance (pages/view.rs). ---
-core_expert.view_frame: "Вид самого Moonbot — на терминал не влияет"
+# --- Moonbot Classic's own appearance (pages/view.rs). ---
+core_expert.view_frame: "Вид самого Moonbot Classic — на терминал не влияет"
 core_expert.view_sec_volumes: "Объёмы на чарте"
 core_expert.view_sec_candles: "Свечи и цена"
 core_expert.view_sec_overlays: "Наложения"
 core_expert.view_sec_annotations: "Аннотации, рисование, тепловая карта"
 core_expert.view_sec_orders: "Ордера и алерты"
-core_expert.view_sec_windows: "Окна Moonbot"
+core_expert.view_sec_windows: "Окна Moonbot Classic"
 core_expert.view_sec_news: "Новости и AI-карточка"
 core_expert.view_opt_overlay: "Наложением"
 core_expert.view_opt_stack: "Стопкой"

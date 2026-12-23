@@ -3,7 +3,7 @@ _version: 1
 presets.skipped: "Пропущено: %{names} — немає в цій версії"
 
 presets.name.style_moonbot: "Класика"
-presets.description.style_moonbot: "Як у MoonBot, з монетами й BTC ліворуч, графіком зі своїм стаканом і стрічкою детектів угорі."
+presets.description.style_moonbot: "Як у Moonbot Classic, з монетами й BTC ліворуч, графіком зі своїм стаканом і стрічкою детектів угорі."
 presets.name.arbitrage: "Арбітраж"
 presets.description.arbitrage: "Класика зі стаканами інших бірж на рівні графіка — видно, де ціна краща."
 presets.name.scalping: "Скальпінг"

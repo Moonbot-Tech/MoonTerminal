@@ -80,7 +80,7 @@ pub(super) fn request(
 fn unsupported(args: &CoreInterval, status: &str) -> Value {
     json!({"core":args.core,"strategy_id":args.strategy_id,"source":"core_saved_edits",
         "from_ms":args.from_ms,"to_ms":args.to_ms,"status":status,"changes":null,
-        "meaning":"Not requested: the core's saved edit history needs MoonBot 7.73 N11 or later. build_unknown passes once the core reports its build. Nothing here says the strategy was or was not edited."})
+        "meaning":"Not requested: the core's saved edit history needs Moonbot core 7.73 N11 or later. build_unknown passes once the core reports its build. Nothing here says the strategy was or was not edited."})
 }
 
 impl Read {

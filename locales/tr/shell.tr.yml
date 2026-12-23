@@ -35,20 +35,20 @@ header.trade_real_tip: "Gerçek kip. Çekirdek ayarlarından değişir (dişli).
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
-header.market.tip: "Çekirdeğin işlem yaptığı piyasa ve para birimi. Bir MoonBot penceresinde değiştirilir; başka bir piyasa için ayrı bir çekirdek işlem geçmişini ayrı tutar."
+header.market.tip: "Çekirdeğin işlem yaptığı piyasa ve para birimi. Bir Moonbot Classic penceresinde değiştirilir; başka bir piyasa için ayrı bir çekirdek işlem geçmişini ayrı tutar."
 # Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
 # tooltip, confirmation, refusal.
 header.market.switch_tip: "Çekirdeğin para birimi. Değiştirmek için tıklayın."
 header.market.switch_title: "Para birimi %{to} olarak değiştirilsin mi?"
 header.market.switch_question: "\"%{core}\" çekirdeği %{from} biriminden %{to} birimine geçecek."
-header.market.switch_note: "Çekirdek piyasa listesini ve strateji setini yeniden yükler (MoonBot her para birimi için ayrı bir set tutar) ve bu çekirdeğin grafikleri kapanır."
+header.market.switch_note: "Çekirdek piyasa listesini ve strateji setini yeniden yükler (çekirdek her para birimi için ayrı bir set tutar) ve bu çekirdeğin grafikleri kapanır."
 header.market.switch_not_sent: "Para birimi değişikliği gönderilmedi: %{error}"
 # Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
 header.market.dex_switch_tip: "Çekirdeğin işlem yaptığı Hyperliquid deployer'ı. Değiştirmek için tıklayın."
 header.market.dex_switch_title: "%{to} deployer'ına geçilsin mi?"
 header.market.dex_switch_question: "\"%{core}\" çekirdeği %{from} konumundan %{to} konumuna geçecek."
 header.market.dex_switch_note: "Mevcut deployer'da emir veya pozisyon kaldıkça çekirdek reddeder. Aksi halde tüm terminalleri yeni deployer'da yeniden bağlar ve bu çekirdeğin grafikleri kapanır."
-header.market.dex_switch_report_warning: "MoonBot raporu deployer'ı kaydetmez: aynı para biriminde uzlaşan deployer'lar tek bir işlem geçmişini paylaşır."
+header.market.dex_switch_report_warning: "Moonbot çekirdeğinin raporu deployer'ı kaydetmez: aynı para biriminde uzlaşan deployer'lar tek bir işlem geçmişini paylaşır."
 header.market.dex_switch_not_sent: "Deployer değişikliği gönderilmedi: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Çift tıklama Varlıkları açar"
@@ -100,8 +100,8 @@ header.ms_slot_clear: "Yuvayı temizle"
 header.ms_slots_gear: "Strateji düğmesi ayarları"
 header.ms_slots_hint: "Kutu düğmeyi gösterir. Listeler onun stratejisi ve o stratejinin kancasıdır (çekirdeğe yazılır). Robotlar onları Stratejiler penceresinde açar"
 # The per-core switch that decides whether the terminal touches a manual order's stop at all.
-header.ms_mb_logic: "Moonbot'un kendi mantığı"
-header.ms_mb_logic_hint: "Stop stratejiden (ya da kancasından) gelir, Moonbot'un yaptığı gibi: araç çubuğundaki SL kilitlidir ve emirden sonra bir şey gönderilmez. Emir yerleşince kendi stopunuzu göndermek için işareti kaldırın"
+header.ms_mb_logic: "Moonbot Classic'in kendi mantığı"
+header.ms_mb_logic_hint: "Stop stratejiden (ya da kancasından) gelir, Moonbot Classic'in yaptığı gibi: araç çubuğundaki SL kilitlidir ve emirden sonra bir şey gönderilmez. Emir yerleşince kendi stopunuzu göndermek için işareti kaldırın"
 # Link out of the popup to where the bindings listed in it are actually edited.
 header.ms_slots_hotkeys: "Kısayollar"
 header.ms_slots_hotkeys_tip: "Ayarları Kısayollar sekmesinde aç"
@@ -169,7 +169,7 @@ toolbar.max_order: "Maks. emir"
 toolbar.max_order_short: "MAX"
 # Row label for the coin's maximum leverage as stated by the exchange.
 toolbar.lev_max: "Maks. kaldıraç"
-# Row label for the exchange's cap on the whole position at the current leverage (Moonbot's <max. N>).
+# Row label for the exchange's cap on the whole position at the current leverage (Moonbot Classic's <max. N>).
 toolbar.position_cap: "Pozisyon tavanı"
 # Hover text for the position cap row.
 toolbar.position_cap_tip: "UYGULANMIŞ kaldıraçta bu coindeki TÜM pozisyon için borsa tavanı (Uygula'dan sonra güncellenir). Kaldıraç düştükçe tavan yükselir. Maks. emir, emir başına ayrı bir sınırdır."
@@ -234,10 +234,10 @@ core_settings.cancel_all: "Tüm emirleri iptal et"
 core_settings.cancel_all_confirm: "Emin misiniz? Tümünü iptal et"
 core_settings.exch_cancel: "Borsadaki girişleri iptal et"
 core_settings.exch_cancel_confirm: "Emin misiniz? Borsaya gönder"
-core_settings.exch_cancel_hint: "MoonBot Markets Table iptali: çekirdek açık emirleri borsadan kendisi alır ve borsa filtresinin giriş saydığı emirleri iptal eder, MoonBot dışında verilen emirler dahil. Vadelide bu, her iki yöndeki emirleri kapsayabilir. Yalnızca çekirdekte bekleyen emirler etkilenmez."
-core_settings.exch_cancel_needs_core: "Bu çekirdekte MoonBot 7.73 N1 veya daha yenisi gerekir"
+core_settings.exch_cancel_hint: "Moonbot Classic'in Markets Table iptali: çekirdek açık emirleri borsadan kendisi alır ve borsa filtresinin giriş saydığı emirleri iptal eder, çekirdek dışında verilen emirler dahil. Vadelide bu, her iki yöndeki emirleri kapsayabilir. Yalnızca çekirdekte bekleyen emirler etkilenmez."
+core_settings.exch_cancel_needs_core: "Moonbot çekirdeği 7.73 N1 veya daha yenisi gerekir"
 core_settings.exch_cancel_offline: "Çekirdek bağlı değil"
-core_settings.exch_cancel_armed: "%{core} için borsadaki giriş emirleri iptal edilsin mi? Çekirdek açık emirleri borsadan kendisi okur ve kendi giriş filtresini uygular, MoonBot dışında verilen emirler dahil; vadelide bu her iki yönü kapsayabilir. Yalnızca çekirdekte bekleyen emirler kalır. Göndermek için düğmeye tekrar basın."
+core_settings.exch_cancel_armed: "%{core} için borsadaki giriş emirleri iptal edilsin mi? Çekirdek açık emirleri borsadan kendisi okur ve kendi giriş filtresini uygular, çekirdek dışında verilen emirler dahil; vadelide bu her iki yönü kapsayabilir. Yalnızca çekirdekte bekleyen emirler kalır. Göndermek için düğmeye tekrar basın."
 core_settings.exch_cancel_sent: "Borsadaki girişlerin iptali %{core} çekirdeğine gönderildi. Çekirdeğin neyi iptal ettiğini emir listesi gösterir."
 core_settings.exch_cancel_failed: "Borsadaki girişlerin iptali %{core} çekirdeğine gönderilmedi; uygulama günlüğüne bakın."
 core_settings.auto_fix_lev: "Otomatik kaldıraç"
@@ -249,7 +249,7 @@ core_settings.gen_vstop_line: "V-Stop: [alış] seviyesindeki BID hacmi %{v}% d�
 core_settings.tab_general: "Genel"
 core_settings.tab_autostart: "OtoBaşlat"
 core_settings.expert: "Uzman kipi"
-core_settings.expert_hint: "dişli, Moonbot ayarlarının tam penceresini açar"
+core_settings.expert_hint: "dişli, Moonbot çekirdeği ayarlarının tam penceresini açar"
 core_settings.ok: "OK"
 core_settings.cancel: "İptal"
 core_settings.as_waiting: "Çekirdek ayarları bekleniyor…"
@@ -308,7 +308,7 @@ chart.order_menu.cancel: "Cancel"
 chart.order_menu.join_sells: "Join all sells"
 chart.order_menu.split: "Split order (%{n})"
 chart.order_menu.force_cancel: "Zorla iptal…"
-chart.order_menu.force_cancel_needs_core: "Zorla iptal: MoonBot 7.73 N2 veya daha yenisi gerekir"
+chart.order_menu.force_cancel_needs_core: "Zorla iptal: çekirdek 7.73 N2 veya daha yenisi gerekir"
 chart.order_menu.force_cancel_title: "Emri zorla iptal et"
 chart.order_menu.force_cancel_body: "%{core} üzerinde %{market}. Çekirdek bu emri iptal etmeyi deneyecek ve borsayı kontrol edecek. Onaylanmayan üç kontrolden sonra emri takip etmeyi bırakır ve arka planda iptal etmeye devam eder, bu yüzden emir borsada açık kalabilir. Sonra emri borsada kontrol edin. Emir birleştirilirken veya bölünürken çekirdek isteği reddeder."
 chart.order_menu.force_cancel_keep: "Emri koru"
@@ -349,7 +349,7 @@ coin_menu.bl_ban_stale: "yasak ~%{left}"
 coin_menu.target_core: "Çekirdek «%{core}»"
 coin_menu.target_cores: "Seçili çekirdek (%{n})"
 coin_menu.target_strategy: "Strateji «%{name}»"
-# Ban lengths, matching the presets Moonbot's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
+# Ban lengths, matching the presets Moonbot Classic's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
 coin_menu.tbl_hours: "%{n} sa"
 coin_menu.tbl_days: "%{n} g"
 coin_menu.tbl_minutes: "%{n} dk"
@@ -428,7 +428,7 @@ chart.graphics.title: "Grafik çizimi"
 chart.graphics.frame_history: "İşlem geçmişi"
 chart.graphics.trade_style: "İşlemler"
 chart.graphics.trade_style_marks: "İşaretler"
-chart.graphics.trade_style_lines: "Moonbot çizgileri"
+chart.graphics.trade_style_lines: "MBC çizgileri"
 chart.graphics.frame_lines: "Çizgiler"
 chart.graphics.last_price_line: "Son fiyat çizgisi"
 chart.graphics.mark_price_line: "Mark Price çizgisi"
@@ -495,7 +495,7 @@ chart.graphics.trade_bubbles_hint: "Bir kabarcık, birleştirme penceresi içind
 chart.graphics.marker_scale: "Piyasa işlemleri boyutu"
 chart.graphics.trade_volume_alpha: "Piyasa işlemi hacim çubukları"
 chart.graphics.trade_volume_alpha_hint: "Altta ince çubuklar, piyasa işlemleri bölgesinde her piyasa işlemi için bir tane; %0 gizler. Yalnız hacimler kapalıyken çizilir"
-# The one switch of the vertical volumes: on, the band is Moonbot's `Vol` drawn as hills — bought
+# The one switch of the vertical volumes: on, the band is Moonbot Classic's `Vol` drawn as hills — bought
 # and sold as rolling sums where the trade history reaches, the candle turnover before that.
 # One word: the frame's own caption already says which volumes.
 chart.volumes.band_enabled: "Göster"
@@ -668,21 +668,21 @@ alerts.col.time: "Zaman"
 alerts.col.strategy: "Strateji"
 # Header of the checkbox column that ARMS a figure as a core alert.
 alerts.col.alert: "Uyarı"
-# The figure's TYPE, not where it was drawn: whether Moonbot has a chart-object type for this tool,
+# The figure's TYPE, not where it was drawn: whether Moonbot Classic has a chart-object type for this tool,
 # and therefore whether an alert can be put on it at all.
 alerts.col.kind: "Tür"
-alerts.kind.moonbot: "Moonbot"
+alerts.kind.moonbot: "MBC"
 alerts.kind.terminal: "Terminal"
 alerts.all_cores: "Tüm çekirdekler"
 alerts.cores_n: "Çekirdek: %{n}"
 alerts.filter.kind.all: "Her tür"
-alerts.filter.kind.moonbot: "Yalnız Moonbot türleri"
+alerts.filter.kind.moonbot: "Yalnız MBC türleri"
 alerts.filter.kind.terminal: "Yalnız Terminal türleri"
 alerts.filter.arm.all: "Kurulu ve kurulu olmayan"
 alerts.filter.arm.on: "Yalnız kurulu"
 alerts.filter.arm.off: "Yalnız kurulu olmayan"
 # Short words for the scope field's trigger, which shows both filters side by side.
-alerts.short.moonbot: "MB"
+alerts.short.moonbot: "MBC"
 alerts.short.terminal: "term."
 alerts.short.armed: "kurulu"
 alerts.short.unarmed: "kurulu değil"
@@ -692,9 +692,9 @@ alerts.count: "Şekil: %{n}"
 alerts.settings: "Şekil ayarları"
 alerts.delete: "Şekli sil"
 alerts.delete_armed: "Şekli sil ve uyarısını çekirdekten kaldır"
-alerts.delete_core: "Şekli sil, Moonbot'ta da"
+alerts.delete_core: "Şekli sil, Moonbot Classic'te da"
 alerts.arm.hint: "Şekli çekirdeğe uyarı olarak gönder"
-alerts.arm.from_core: "Moonbot'ta çizildi. Kaldırmanın tek yolu silmek"
+alerts.arm.from_core: "Moonbot Classic'te çizildi. Kaldırmanın tek yolu silmek"
 alerts.arm.disarm_hint: "Uyarıyı çekirdekten kaldır"
 alerts.arm.shared: "Her çekirdekle ortak — uyarı tek birine aittir"
 alerts.arm.offline: "Çekirdek çevrimdışı — komut varmaz"
@@ -707,9 +707,9 @@ alerts.fig.line: "Doğru parçası"
 alerts.fig.triangle: "Üçgen"
 alerts.fig.channel: "Bölge"
 alerts.fig.fib_retracement: "Fibonacci"
-# Moonbot's own Fibonacci object, drawn here on Moonbot's terms and also received from a core.
+# Moonbot Classic's own Fibonacci object, drawn here on its terms and also received from a core.
 # Kept short — the alerts list's figure column is a fixed width and shares it with the price.
-alerts.fig.mb_fib: "Fibonacci MB"
+alerts.fig.mb_fib: "Fibonacci MBC"
 alerts.fig.rect: "Dikdörtgen"
 # Entry, target and stop with the two zones between them: a planned trade, long or short.
 alerts.fig.position: "Pozisyon"
@@ -1010,13 +1010,13 @@ chart.layout.min_slot_height: "En az yükseklik"
 chart.layout.min_slot_width: "En az genişlik"
 chart.layout.min_slot_hint: "sütun eklenen yükseklik"
 chart.layout.min_slot_hint_width: "satır eklenen genişlik"
-# The horizontal-volume zone's corner captions: Moonbot prints `TimeFrame: 6 hours` and
+# The horizontal-volume zone's corner captions: Moonbot Classic prints `TimeFrame: 6 hours` and
 # `PriceFrame: 0.45%` there, and it is how a reader checks what `Auto` picked.
 chart.hvol.caption_tf: "Zaman dilimi: %{tf}"
 chart.hvol.caption_pf: "Fiyat dilimi: %{pf}%"
 chart.hvol.caption_max: "Max"
 # The "Volumes" popup (the V button): the chart's two volume indicators — the bottom band
-# (vertical) and Moonbot's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
+# (vertical) and Moonbot Classic's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
 # keys from the popup they came out of.
 chart.volumes.tip: "Hacimler"
 chart.volumes.title: "Hacimler"
@@ -1050,10 +1050,10 @@ shell.engine_action.delete_strategy_stop_first: "çekirdek stratejinin durduruld
 shell.compact_restart.title: "%{core}: piyasalar yeniden başlatmaya kadar tutuluyor"
 shell.compact_restart.body: "Bu coinler artık işaretli stratejilerin beyaz listelerinde yok, ancak Compact çekirdek yeniden başlatılana kadar piyasalarını tutuyor: %{coins}"
 shell.compact_restart.action: "Yeniden başlat…"
-shell.engine_action.extreme_memory_needs_linux: "bu çekirdek modu uzaktan değiştirmez; bunu yalnızca hizmet olarak çalışan bir Linux çekirdeği yapar. Windows'ta MoonBot'un sistem ayarlarından aşırı RAM tasarrufunu açın ve çekirdeği yeniden başlatın."
+shell.engine_action.extreme_memory_needs_linux: "bu çekirdek modu uzaktan değiştirmez; bunu yalnızca hizmet olarak çalışan bir Linux çekirdeği yapar. Windows'ta Moonbot Classic'in sistem ayarlarından aşırı RAM tasarrufunu açın ve çekirdeği yeniden başlatın."
 shell.engine_action.extreme_memory_no_answer: "Çekirdek yanıt vermedi: zaten yeniden başlıyor olabilir. Yeniden bağlandıktan sonra Compact rozeti yeni modu gösterir."
 shell.engine_action.spot_currency_no_answer: "Çekirdek yanıt vermedi: kabul edilen bir para birimi değişikliği tüm bağlantıları kapatır. Yeniden bağlandıktan sonra başlıktaki piyasa rozeti yeni para birimini gösterir."
-shell.engine_action.dex_switch_no_answer: "Çekirdek deployer'ı değiştirmedi ve terminalin okuyabileceği bir ret de göndermedi. MoonBot nedeni yalnızca kendi günlüğüne yazar: burada görmek için Bağlantılar'da bu çekirdek için \"Çekirdek günlüğünü al\" seçeneğini açın."
+shell.engine_action.dex_switch_no_answer: "Çekirdek deployer'ı değiştirmedi ve terminalin okuyabileceği bir ret de göndermedi. Çekirdek nedeni yalnızca kendi günlüğüne yazar: burada görmek için Bağlantılar'da bu çekirdek için \"Çekirdek günlüğünü al\" seçeneğini açın."
 shell.engine_action.moon_streamer_refresh: "Moon Streamer: yenileme"
 shell.engine_action.moon_streamer_source_common: "Moon Streamer: ortak yayıncı"
 shell.engine_action.moon_streamer_source_custom: "Moon Streamer: sunucu %{ip}"

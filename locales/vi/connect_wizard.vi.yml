@@ -1,4 +1,4 @@
-# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot for Windows.
+# The connect wizard: a new core on a Linux server, a Moonbot core by its key, Moonbot Classic for Windows.
 _version: 1
 
 connect_wizard.window_title: "Kết nối lõi"
@@ -17,9 +17,9 @@ connect_wizard.install_failed: "Lõi chưa được cài và không còn gì tr�
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Đã đăng nhập máy chủ với tên %{user}"
-connect_wizard.line.downloading: "Đang tải Moonbot và cài dịch vụ…"
-connect_wizard.line.downloading_demo: "Đang tải Moonbot, thêm cài đặt demo và cài dịch vụ…"
-connect_wizard.line.downloading_archive: "Đang tải Moonbot, thêm cài đặt từ tệp lưu và cài dịch vụ…"
+connect_wizard.line.downloading: "Đang tải lõi Moonbot và cài dịch vụ…"
+connect_wizard.line.downloading_demo: "Đang tải lõi Moonbot, thêm cài đặt demo và cài dịch vụ…"
+connect_wizard.line.downloading_archive: "Đang tải lõi Moonbot, thêm cài đặt từ tệp lưu và cài dịch vụ…"
 connect_wizard.line.installed: "Lõi đã được cài vào %{dir} và đang chạy"
 connect_wizard.line.swap_made: "Máy chủ có từ 1 GB bộ nhớ trở xuống và chưa có swap: đã tạo tệp swap %{mb} MB, vẫn bật sau khi khởi động lại"
 connect_wizard.line.swap_no_room: "Chưa tạo swap: đĩa chỉ trống %{free} MB, thêm tệp swap sẽ không còn đủ chỗ. Việc cài đặt vẫn tiếp tục"
@@ -57,7 +57,7 @@ connect_wizard.start.theme: "Giao diện"
 connect_wizard.start.look_failed: "Chưa lưu được ngôn ngữ và giao diện: %{reason}"
 connect_wizard.start.look_in_settings: "Khi Cài đặt đang mở, hãy đổi ngôn ngữ và giao diện ở đó."
 connect_wizard.start.first_title: "Chưa có lõi nào — hãy kết nối lõi đầu tiên"
-connect_wizard.start.first_sub: "Terminal hoạt động thông qua một lõi Moonbot. Cài lõi mới trên máy chủ của bạn hoặc kết nối lõi của Moonbot bạn đang có."
+connect_wizard.start.first_sub: "Terminal hoạt động thông qua một lõi Moonbot. Cài lõi mới trên máy chủ của bạn hoặc kết nối lõi Moonbot bạn đang có."
 connect_wizard.start.title: "Chúng ta sẽ làm gì?"
 connect_wizard.start.sub: "Số lõi đã kết nối: %{n}. Bạn có thể cài lõi mới, chuyển một lõi hiện có sang máy chủ khác hoặc kết nối tới một lõi Moonbot."
 connect_wizard.start.new_title: "Lõi mới trên máy chủ Linux"
@@ -65,8 +65,8 @@ connect_wizard.start.new_desc: "Chạy suốt ngày đêm. Cần một VPS thuê
 connect_wizard.start.recommended: "khuyên dùng"
 connect_wizard.start.demo: "Chế độ demo"
 connect_wizard.start.demo_desc: "Tài khoản demo của Moonbot, giao dịch giả lập. Không cần khóa sàn."
-connect_wizard.start.archive: "Từ tệp lưu cài đặt Moonbot…"
-connect_wizard.start.archive_desc: "Lõi khởi động với cài đặt từ tệp lưu trong Moonbot và đăng nhập sàn bằng khóa trong đó. Đây là cách lõi trở lại máy chủ sau khi cài lại hệ thống — hãy nhập cổng cũ."
+connect_wizard.start.archive: "Từ tệp lưu cài đặt Moonbot Classic…"
+connect_wizard.start.archive_desc: "Lõi khởi động với cài đặt từ tệp lưu trong Moonbot Classic và đăng nhập sàn bằng khóa trong đó. Đây là cách lõi trở lại máy chủ sau khi cài lại hệ thống — hãy nhập cổng cũ."
 connect_wizard.start.archive_picked: "Tệp lưu: %{file}. Lõi khởi động với cài đặt này và đăng nhập bằng khóa trong đó."
 connect_wizard.start.archive_clear: "Bỏ tệp lưu"
 connect_wizard.start.move_title: "Chuyển lõi sang máy chủ Linux"
@@ -74,7 +74,7 @@ connect_wizard.start.move_desc: "Từ Windows hoặc từ máy chủ Linux khác
 connect_wizard.start.connect_title: "Kết nối lõi đang chạy"
 connect_wizard.start.connect_desc: "Lõi đã chạy trên Windows, Linux hoặc máy tính này."
 
-# --- Download Moonbot for Windows ---
+# --- Download Moonbot Classic for Windows ---
 connect_wizard.download.or: "hoặc"
 connect_wizard.download.title: "Tải Moonbot Classic cho Windows"
 connect_wizard.download.desc: "Terminal sẽ tải, khởi chạy nó rồi tự đóng."
@@ -150,7 +150,7 @@ connect_wizard.eula.save_failed: "Chưa lưu được sự chấp nhận: %{reas
 # --- The install ---
 connect_wizard.install.title: "Đang cài lõi"
 connect_wizard.install.sub: "Thường mất 1–2 phút. Bạn có thể đóng cửa sổ — việc cài đặt vẫn tiếp tục."
-connect_wizard.install.running: "Đang tải Moonbot, kiểm tra và khởi động lõi…"
+connect_wizard.install.running: "Đang tải lõi Moonbot, kiểm tra và khởi động…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Sàn và khóa"
@@ -229,9 +229,9 @@ connect_wizard.by_key.key: "Khóa"
 connect_wizard.by_key.connect: "Kết nối"
 connect_wizard.by_key.bad_key: "Đây không phải khóa lõi: hãy sao chép bằng nút “Copy Key” trong Moonbot Classic."
 connect_wizard.by_key.drop: "Xóa lõi"
-connect_wizard.by_key.port_title: "Mở cổng trên máy chủ chạy Moonbot"
-connect_wizard.by_key.port_sub: "Terminal kết nối với Moonbot qua UDP. Khi cổng còn đóng, sẽ không thể kết nối."
-connect_wizard.by_key.where: "Moonbot chạy ở đâu"
+connect_wizard.by_key.port_title: "Mở cổng trên máy chủ chạy lõi Moonbot"
+connect_wizard.by_key.port_sub: "Terminal kết nối với lõi qua UDP. Khi cổng còn đóng, sẽ không thể kết nối."
+connect_wizard.by_key.where: "Lõi chạy ở đâu"
 connect_wizard.by_key.where_server: "Máy chủ Windows"
 connect_wizard.by_key.where_linux: "Máy chủ Linux"
 connect_wizard.by_key.where_local: "Máy tính này"
@@ -248,7 +248,7 @@ connect_wizard.by_key.command_where: "Trên máy chủ: Start → cmd → nhấp
 connect_wizard.by_key.hoster_title: "Tường lửa của nhà cung cấp"
 connect_wizard.by_key.hoster_body: "Amazon và Lightsail: cho phép thêm UDP %{port} chiều vào trong bảng điều khiển. Vultr, Hetzner: chỉ khi máy chủ được gắn nhóm Firewall."
 connect_wizard.by_key.local_title: "Không cần mở cổng"
-connect_wizard.by_key.local_body: "Moonbot và terminal trên cùng máy tính nên không cần cổng truy cập từ bên ngoài."
+connect_wizard.by_key.local_body: "Lõi và terminal trên cùng máy tính nên không cần cổng truy cập từ bên ngoài."
 connect_wizard.by_key.moonbot_title: "Bật lõi trong Moonbot Classic"
 connect_wizard.by_key.moonbot_sub: "Đúng thứ tự: khóa mới, ô đánh dấu và cổng, áp dụng, kiểm tra, rồi mới sao chép."
 connect_wizard.by_key.path: "Chấm tròn xanh ở góc dưới bên trái (cửa sổ “Info”) → Moon Kernel → Settings → cửa sổ Moon Proto"
@@ -360,7 +360,7 @@ connect_wizard.move.note.keys: "Sàn và khóa"
 connect_wizard.move.note.strategies: "chiến lược: %{n}"
 connect_wizard.move.note.history: "lịch sử giao dịch"
 connect_wizard.move.note.checking: "Đang xem máy chủ có phù hợp không…"
-connect_wizard.move.note.server_fits: "Phù hợp với Moonbot, cổng %{port} còn trống"
+connect_wizard.move.note.server_fits: "Phù hợp với lõi Moonbot, cổng %{port} còn trống"
 connect_wizard.move.note.installing: "Đang tải cài đặt lên và cài lõi…"
 connect_wizard.move.note.installed: "Đã cài vào thư mục %{dir}, chưa khởi động"
 connect_wizard.move.note.removed: "Đã xóa khỏi máy chủ"
@@ -386,7 +386,7 @@ connect_wizard.state.login_error: "lỗi đăng nhập"
 connect_wizard.state.registration_error: "lỗi đăng ký"
 connect_wizard.state.action_required: "cần thao tác trên sàn"
 connect_wizard.attach.pick: "Chọn một lõi đang chạy"
-connect_wizard.attach.empty: "Không tìm thấy dịch vụ MoonBot đang chạy trên máy chủ này."
+connect_wizard.attach.empty: "Không tìm thấy dịch vụ lõi Moonbot đang chạy trên máy chủ này."
 connect_wizard.by_key.inactive: "Trong Cài đặt - Kết nối, bật lõi %{core} và nhóm %{group}, rồi thử lại."
 
 # --- A core on this computer ---
@@ -418,7 +418,7 @@ connect_wizard.local.mode_real: "Giao dịch thật, giao dịch được gửi 
 connect_wizard.local.mode_pending: "Đang đợi phản hồi của lõi"
 connect_wizard.local.mode_none: "Chưa kết nối sàn, lõi không giao dịch"
 connect_wizard.local.done_no_exchange: "Lõi đã được cài"
-connect_wizard.local.no_exchange: "Terminal chưa thể cấp khóa sàn cho lõi này. Để giao dịch bằng khóa của bạn, hãy bấm «Kết nối thêm một lõi» và chọn lõi trên máy chủ Linux hoặc lõi của Moonbot bạn đang có. Để thử mà không cần khóa, hãy cài lõi ở chế độ demo."
+connect_wizard.local.no_exchange: "Terminal chưa thể cấp khóa sàn cho lõi này. Để giao dịch bằng khóa của bạn, hãy bấm «Kết nối thêm một lõi» và chọn lõi trên máy chủ Linux hoặc lõi của Moonbot Classic bạn đang có. Để thử mà không cần khóa, hãy cài lõi ở chế độ demo."
 connect_wizard.local.manage: "Dừng hoặc xóa lõi: Cài đặt → Lõi."
 
 # --- An AI application connected after the core ---

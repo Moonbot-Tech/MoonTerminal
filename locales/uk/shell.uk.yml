@@ -35,20 +35,20 @@ header.trade_real_tip: "Реальний режим. Змінюється в н�
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
-header.market.tip: "Ринок і валюта, на яких торгує ядро. Змінюються у вікні MoonBot; для іншого ринку краще окреме ядро — історія угод не змішається."
+header.market.tip: "Ринок і валюта, на яких торгує ядро. Змінюються у вікні Moonbot Classic; для іншого ринку краще окреме ядро — історія угод не змішається."
 # Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
 # tooltip, confirmation, refusal.
 header.market.switch_tip: "Валюта ядра. Натисніть, щоб змінити."
 header.market.switch_title: "Змінити валюту на %{to}?"
 header.market.switch_question: "Ядро «%{core}» перейде з %{from} на %{to}."
-header.market.switch_note: "Ядро перезавантажить список ринків і набір стратегій (у MoonBot він свій для кожної валюти), а графіки цього ядра закриються."
+header.market.switch_note: "Ядро перезавантажить список ринків і набір стратегій (у ядра він свій для кожної валюти), а графіки цього ядра закриються."
 header.market.switch_not_sent: "Зміну валюти не надіслано: %{error}"
 # Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
 header.market.dex_switch_tip: "Деплоєр Hyperliquid, на якому торгує ядро. Натисніть, щоб змінити."
 header.market.dex_switch_title: "Перейти на деплоєр %{to}?"
 header.market.dex_switch_question: "Ядро «%{core}» перейде з %{from} на %{to}."
 header.market.dex_switch_note: "Якщо на поточному деплоєрі лишилися заявки або позиція, ядро відмовить. Інакше воно перепідключить усі термінали вже на новому деплоєрі, а графіки цього ядра закриються."
-header.market.dex_switch_report_warning: "У звіті MoonBot деплоєр не зберігається: деплоєри з однією валютою розрахунку мають спільну історію угод."
+header.market.dex_switch_report_warning: "У звіті ядра Moonbot деплоєр не зберігається: деплоєри з однією валютою розрахунку мають спільну історію угод."
 header.market.dex_switch_not_sent: "Зміну деплоєра не надіслано: %{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "Подвійний клік — відкрити Активи"
@@ -100,8 +100,8 @@ header.ms_slot_clear: "Очистити комірку"
 header.ms_slots_gear: "Налаштування кнопок стратегій"
 header.ms_slots_hint: "Прапорець — показувати кнопку. Списки: стратегія кнопки та її хук-стратегія (записується в ядро). Роботи відкривають їх у вікні «Стратегії»"
 # The per-core switch that decides whether the terminal touches a manual order's stop at all.
-header.ms_mb_logic: "Логіка МБ"
-header.ms_mb_logic_hint: "Стоп береться зі стратегії (або її хука), як у Moonbot: SL на панелі заблоковано і нічого не досилається. Зніміть прапорець, щоб досилати свій стоп після виставлення ордера"
+header.ms_mb_logic: "Логіка Moonbot Classic"
+header.ms_mb_logic_hint: "Стоп береться зі стратегії (або її хука), як у Moonbot Classic: SL на панелі заблоковано і нічого не досилається. Зніміть прапорець, щоб досилати свій стоп після виставлення ордера"
 # Link out of the popup to where the bindings listed in it are actually edited.
 header.ms_slots_hotkeys: "Гарячі клавіші"
 header.ms_slots_hotkeys_tip: "Відкрити налаштування на вкладці гарячих клавіш"
@@ -169,7 +169,7 @@ toolbar.max_order: "Макс. ордер"
 toolbar.max_order_short: "MAX"
 # Row label for the coin's maximum leverage as stated by the exchange.
 toolbar.lev_max: "Макс. плече"
-# Row label for the exchange's cap on the whole position at the current leverage (Moonbot's <max. N>).
+# Row label for the exchange's cap on the whole position at the current leverage (Moonbot Classic's <max. N>).
 toolbar.position_cap: "Ліміт позиції"
 # Hover text for the position cap row.
 toolbar.position_cap_tip: "Межа біржі на ВСЮ позицію в цій монеті за ЗАСТОСОВАНОГО плеча (оновлюється після «Застосувати»). Менше плече — вища межа. Макс. ордер — окремий ліміт на один ордер."
@@ -234,10 +234,10 @@ core_settings.cancel_all: "Скасувати всі ордери"
 core_settings.cancel_all_confirm: "Точно? Скасувати всі"
 core_settings.exch_cancel: "Зняти входи на біржі"
 core_settings.exch_cancel_confirm: "Точно? Надіслати на біржу"
-core_settings.exch_cancel_hint: "Скасування з Markets Table MoonBot: ядро саме отримує відкриті ордери з біржі й знімає ті, які його біржовий фільтр вважає входами, зокрема ордери, виставлені не з MoonBot. На ф'ючерсах це можуть бути ордери будь-якої сторони. Відкладені ордери всередині ядра не зачіпаються."
-core_settings.exch_cancel_needs_core: "Потрібен MoonBot 7.73 N1 або новіший на цьому ядрі"
+core_settings.exch_cancel_hint: "Скасування з Markets Table у Moonbot Classic: ядро саме отримує відкриті ордери з біржі й знімає ті, які його біржовий фільтр вважає входами, зокрема ордери, виставлені не через ядро. На ф'ючерсах це можуть бути ордери будь-якої сторони. Відкладені ордери всередині ядра не зачіпаються."
+core_settings.exch_cancel_needs_core: "Потрібне ядро Moonbot 7.73 N1 або новіше"
 core_settings.exch_cancel_offline: "Ядро не підключене"
-core_settings.exch_cancel_armed: "Зняти вхідні ордери на біржі для %{core}? Ядро саме читає відкриті ордери з біржі й застосовує свій фільтр входів, зокрема ордери, виставлені не з MoonBot; на ф'ючерсах це може бути будь-яка сторона. Відкладені ордери всередині ядра залишаться. Натисніть кнопку ще раз, щоб надіслати."
+core_settings.exch_cancel_armed: "Зняти вхідні ордери на біржі для %{core}? Ядро саме читає відкриті ордери з біржі й застосовує свій фільтр входів, зокрема ордери, виставлені не через ядро; на ф'ючерсах це може бути будь-яка сторона. Відкладені ордери всередині ядра залишаться. Натисніть кнопку ще раз, щоб надіслати."
 core_settings.exch_cancel_sent: "Зняття входів на біржі надіслано на %{core}. Що зняло ядро, покаже список ордерів."
 core_settings.exch_cancel_failed: "Зняття входів на біржі не надіслано на %{core}, подробиці в журналі."
 core_settings.auto_fix_lev: "Авто плече"
@@ -249,7 +249,7 @@ core_settings.gen_vstop_line: "V-Stop: продати, якщо обсяг BID �
 core_settings.tab_general: "Основні"
 core_settings.tab_autostart: "Автостарт"
 core_settings.expert: "Експертний режим"
-core_settings.expert_hint: "шестірня відкриє повне вікно налаштувань Moonbot"
+core_settings.expert_hint: "шестірня відкриє повне вікно налаштувань ядра Moonbot"
 core_settings.ok: "OK"
 core_settings.cancel: "Скасувати"
 core_settings.as_waiting: "Чекаємо налаштувань ядра…"
@@ -308,7 +308,7 @@ chart.order_menu.cancel: "Cancel"
 chart.order_menu.join_sells: "Join all sells"
 chart.order_menu.split: "Split order (%{n})"
 chart.order_menu.force_cancel: "Примусове скасування…"
-chart.order_menu.force_cancel_needs_core: "Примусове скасування: потрібен MoonBot 7.73 N2 або новіший"
+chart.order_menu.force_cancel_needs_core: "Примусове скасування: потрібне ядро 7.73 N2 або новіше"
 chart.order_menu.force_cancel_title: "Примусове скасування ордера"
 chart.order_menu.force_cancel_body: "%{market} на %{core}. Ядро спробує скасувати ордер і перевірить біржу. Після трьох непідтверджених перевірок бот зніме ордер з обліку й продовжить скасовувати його у фоні, тому на біржі ордер може залишитися активним. Потім перевірте його на біржі. Поки ордер об'єднується чи ділиться, ядро відмовить."
 chart.order_menu.force_cancel_keep: "Залишити ордер"
@@ -349,7 +349,7 @@ coin_menu.bl_ban_stale: "бан ~%{left}"
 coin_menu.target_core: "Ядро «%{core}»"
 coin_menu.target_cores: "Вибрані ядра (%{n})"
 coin_menu.target_strategy: "Стратегія «%{name}»"
-# Ban lengths, matching the presets Moonbot's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
+# Ban lengths, matching the presets Moonbot Classic's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
 coin_menu.tbl_hours: "%{n} год"
 coin_menu.tbl_days: "%{n} д"
 coin_menu.tbl_minutes: "%{n} хв"
@@ -428,7 +428,7 @@ chart.graphics.title: "Оформлення графіка"
 chart.graphics.frame_history: "Історія угод"
 chart.graphics.trade_style: "Угоди"
 chart.graphics.trade_style_marks: "Мітки"
-chart.graphics.trade_style_lines: "Лінії Moonbot"
+chart.graphics.trade_style_lines: "Лінії MBC"
 chart.graphics.frame_lines: "Лінії"
 chart.graphics.last_price_line: "Лінія Last price"
 chart.graphics.mark_price_line: "Лінія Mark price"
@@ -495,7 +495,7 @@ chart.graphics.trade_bubbles_hint: "Кружечок — угоди однієї
 chart.graphics.marker_scale: "Розмір трейдів"
 chart.graphics.trade_volume_alpha: "Стовпчики обсягу трейдів"
 chart.graphics.trade_volume_alpha_hint: "Тонкі стовпчики знизу, по одному на трейд у зоні трейдів; 0% приховує їх. Малюються лише коли обсяги вимкнено"
-# The one switch of the vertical volumes: on, the band is Moonbot's `Vol` drawn as hills — bought
+# The one switch of the vertical volumes: on, the band is Moonbot Classic's `Vol` drawn as hills — bought
 # and sold as rolling sums where the trade history reaches, the candle turnover before that.
 # One word: the frame's own caption already says which volumes.
 chart.volumes.band_enabled: "Показати"
@@ -668,21 +668,21 @@ alerts.col.time: "Час"
 alerts.col.strategy: "Стратегія"
 # Header of the checkbox column that ARMS a figure as a core alert.
 alerts.col.alert: "Алерт"
-# The figure's TYPE, not where it was drawn: whether Moonbot has a chart-object type for this tool,
+# The figure's TYPE, not where it was drawn: whether Moonbot Classic has a chart-object type for this tool,
 # and therefore whether an alert can be put on it at all.
 alerts.col.kind: "Тип"
-alerts.kind.moonbot: "МБ"
+alerts.kind.moonbot: "MBC"
 alerts.kind.terminal: "Термінал"
 alerts.all_cores: "Усі ядра"
 alerts.cores_n: "Ядер: %{n}"
 alerts.filter.kind.all: "Будь-який тип"
-alerts.filter.kind.moonbot: "Лише тип МБ"
+alerts.filter.kind.moonbot: "Лише тип MBC"
 alerts.filter.kind.terminal: "Лише тип Термінал"
 alerts.filter.arm.all: "З алертом і без"
 alerts.filter.arm.on: "Лише з алертом"
 alerts.filter.arm.off: "Лише без алерту"
 # Short words for the scope field's trigger, which shows both filters side by side.
-alerts.short.moonbot: "МБ"
+alerts.short.moonbot: "MBC"
 alerts.short.terminal: "терм."
 alerts.short.armed: "алерти"
 alerts.short.unarmed: "без алерту"
@@ -692,9 +692,9 @@ alerts.count: "Фігур: %{n}"
 alerts.settings: "Налаштування фігури"
 alerts.delete: "Видалити фігуру"
 alerts.delete_armed: "Видалити фігуру і зняти її алерт з ядра"
-alerts.delete_core: "Видалити фігуру — і в Moonbot теж"
+alerts.delete_core: "Видалити фігуру — і в Moonbot Classic теж"
 alerts.arm.hint: "Надіслати фігуру в ядро як алерт"
-alerts.arm.from_core: "Намальовано в Moonbot. Зняти можна лише видаленням"
+alerts.arm.from_core: "Намальовано в Moonbot Classic. Зняти можна лише видаленням"
 alerts.arm.disarm_hint: "Зняти алерт на ядрі"
 alerts.arm.shared: "Фігура спільна для всіх ядер — алерт ставиться на одне"
 alerts.arm.offline: "Ядро не на зв'язку — команда не дійде"
@@ -707,9 +707,9 @@ alerts.fig.line: "Відрізок"
 alerts.fig.triangle: "Трикутник"
 alerts.fig.channel: "Зона"
 alerts.fig.fib_retracement: "Фібоначчі"
-# Moonbot's own Fibonacci object, drawn here on Moonbot's terms and also received from a core.
+# Moonbot Classic's own Fibonacci object, drawn here on its terms and also received from a core.
 # Kept short — the alerts list's figure column is a fixed width and shares it with the price.
-alerts.fig.mb_fib: "Фібоначчі MB"
+alerts.fig.mb_fib: "Фібоначчі MBC"
 alerts.fig.rect: "Прямокутник"
 # Entry, target and stop with the two zones between them: a planned trade, long or short.
 alerts.fig.position: "Позиція"
@@ -1010,13 +1010,13 @@ chart.layout.min_slot_height: "Мін. висота"
 chart.layout.min_slot_width: "Мін. ширина"
 chart.layout.min_slot_hint: "з якої висоти додавати стовпець"
 chart.layout.min_slot_hint_width: "з якої ширини додавати ряд"
-# The horizontal-volume zone's corner captions: Moonbot prints `TimeFrame: 6 hours` and
+# The horizontal-volume zone's corner captions: Moonbot Classic prints `TimeFrame: 6 hours` and
 # `PriceFrame: 0.45%` there, and it is how a reader checks what `Auto` picked.
 chart.hvol.caption_tf: "Вікно: %{tf}"
 chart.hvol.caption_pf: "Вікно ціни: %{pf}%"
 chart.hvol.caption_max: "Макс"
 # The "Volumes" popup (the V button): the chart's two volume indicators — the bottom band
-# (vertical) and Moonbot's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
+# (vertical) and Moonbot Classic's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
 # keys from the popup they came out of.
 chart.volumes.tip: "Обсяги"
 chart.volumes.title: "Обсяги"
@@ -1050,10 +1050,10 @@ shell.engine_action.delete_strategy_stop_first: "ядро не підтверд�
 shell.compact_restart.title: "%{core}: ринки залишаються до перезапуску"
 shell.compact_restart.body: "Цих монет більше немає в білих списках позначених стратегій, але Compact-ядро тримає їхні ринки до перезапуску: %{coins}"
 shell.compact_restart.action: "Перезапустити…"
-shell.engine_action.extreme_memory_needs_linux: "це ядро не перемикає режим віддалено — лише Linux-ядро, запущене як служба. На Windows увімкніть екстремальну економію RAM у системних налаштуваннях MoonBot і перезапустіть ядро."
+shell.engine_action.extreme_memory_needs_linux: "це ядро не перемикає режим віддалено — лише Linux-ядро, запущене як служба. На Windows увімкніть екстремальну економію RAM у системних налаштуваннях Moonbot Classic і перезапустіть ядро."
 shell.engine_action.extreme_memory_no_answer: "Ядро не відповіло: можливо, воно вже перезапускається. Після перепідключення новий режим покаже значок Compact."
 shell.engine_action.spot_currency_no_answer: "Ядро не відповіло: прийнята зміна валюти закриває всі підключення. Після перепідключення нову валюту покаже мітка ринку в шапці."
-shell.engine_action.dex_switch_no_answer: "Ядро не змінило деплоєр і не надіслало відмову, яку термінал зміг би прочитати. Причину MoonBot пише лише у свій лог: увімкніть «Отримувати лог від ядра» для цього ядра в «Підключеннях», щоб бачити її тут."
+shell.engine_action.dex_switch_no_answer: "Ядро не змінило деплоєр і не надіслало відмову, яку термінал зміг би прочитати. Причину ядро пише лише у свій лог: увімкніть «Отримувати лог від ядра» для цього ядра в «Підключеннях», щоб бачити її тут."
 shell.engine_action.moon_streamer_refresh: "Moon Streamer: оновлення"
 shell.engine_action.moon_streamer_source_common: "Moon Streamer: спільний стример"
 shell.engine_action.moon_streamer_source_custom: "Moon Streamer: сервер %{ip}"

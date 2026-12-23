@@ -208,7 +208,7 @@ strat.tree_counts_tip: "The core has not reported which strategies are running."
 # is actually working. The neutral key above is what an unconfirmed or never-reported core gets.
 strat.tree_counts_tip_running: "Strategies running on this core, within the selected kind and side."
 # Shown instead of the tooltip above while the core reported its global strategy engine
-# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot's
+# STOPPED: no strategy runs then, whatever is ticked, so the counter reads 0 like Moonbot Classic's
 # own Strategies window does. %{n} is how many are still ticked and will start with the engine.
 strat.tree_counts_tip_stopped: "All strategies on this core are stopped."
 strat.tree_engine_stopped_tag: "stopped"
@@ -982,7 +982,7 @@ strat.quick_stopped: "stopped"
 strat.quick_with_orders: "with open orders"
 strat.quick_disabled: "disabled strategies"
 strat.quick_chip_remove_tip: "Remove the filter"
-# Section copy / paste between strategies (#543): MoonBot's chapter clipboard.
+# Section copy / paste between strategies (#543): Moonbot Classic's chapter clipboard.
 strat.section_menu_copy: "Copy section"
 strat.section_menu_add: "Add section to the copied ones"
 strat.section_menu_paste: "Paste section"
@@ -1005,7 +1005,7 @@ strat.section_note_no_selection: "Select the strategies to paste the section int
 strat.section_note_no_schema: "The core has not sent the field list for the selected strategies — nowhere to paste"
 strat.reason_clip_is_section: "the clipboard holds a section, not a strategy"
 strat.reason_clip_unrecognized: "the clipboard holds no strategy"
-strat.note_clip_unrecognized: "The clipboard holds no strategy: you can paste a strategy, a folder or a section copied here or in MoonBot"
+strat.note_clip_unrecognized: "The clipboard holds no strategy: you can paste a strategy, a folder or a section copied here or in Moonbot Classic"
 strat.reason_clip_not_for_core: "the strategy does not fit this core"
 strat.tab_triggers: "Triggers"
 strat.tab_triggers_tip: "Trigger-key map: who sets which number, who starts on it or is blacklisted by it, which numbers are free. Pick what to show in the tree on the left."

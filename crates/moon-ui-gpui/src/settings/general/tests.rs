@@ -91,7 +91,7 @@ fn general_page_fits_the_body(cx: &mut gpui::TestAppContext) {
         host(|_, cx| {
             let controls = GeneralControls {
                 language: stub("probe-language", 220.0, 28.0),
-                notation: stub("probe-notation", 260.0, 28.0),
+                notation: stub("probe-notation", 330.0, 28.0),
                 valuation: stub("probe-valuation", 260.0, 28.0),
                 tab_per_core: stub("probe-split", 18.0, 18.0),
                 book_pan: stub("probe-pan", 18.0, 18.0),
@@ -176,7 +176,7 @@ fn general_labels_fit_one_line_in_a_wide_window(cx: &mut gpui::TestAppContext) {
     let make = host(|_, cx| {
         let controls = GeneralControls {
             language: stub("probe-language", 220.0, 28.0),
-            notation: stub("probe-notation", 260.0, 28.0),
+            notation: stub("probe-notation", 330.0, 28.0),
             valuation: stub("probe-valuation", 260.0, 28.0),
             tab_per_core: stub("probe-split", 18.0, 18.0),
             book_pan: stub("probe-pan", 18.0, 18.0),

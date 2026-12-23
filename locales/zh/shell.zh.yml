@@ -35,20 +35,20 @@ header.trade_real_tip: "实盘模式。可在内核设置（齿轮）中更改�
 header.market.main_book: "crypto"
 header.market.spot_crypto: "Crypto"
 header.market.spot_predict: "Predict"
-header.market.tip: "该内核交易的市场与币种。在 MoonBot 窗口中更改；如需其他市场，单独的内核可使交易历史互不混淆。"
+header.market.tip: "该内核交易的市场与币种。在 Moonbot Classic 窗口中更改；如需其他市场，单独的内核可使交易历史互不混淆。"
 # Currency picker on the market badge (MoonBot 7.73 N11: a spot core, or Binance futures USDT/USDC):
 # tooltip, confirmation, refusal.
 header.market.switch_tip: "内核的计价币种。点击可更改。"
 header.market.switch_title: "将币种切换为 %{to}？"
 header.market.switch_question: "内核“%{core}”将从 %{from} 切换到 %{to}。"
-header.market.switch_note: "内核会重新加载市场列表和策略集（MoonBot 为每个币种保存一套），该内核的图表将关闭。"
+header.market.switch_note: "内核会重新加载市场列表和策略集（内核为每个币种保存一套），该内核的图表将关闭。"
 header.market.switch_not_sent: "币种切换未发送：%{error}"
 # Hyperliquid deployer picker on the market badge (MoonBot 7.73 N13): tooltip, confirmation, refusal.
 header.market.dex_switch_tip: "该内核交易所在的 Hyperliquid 部署者。点击可更改。"
 header.market.dex_switch_title: "切换到部署者 %{to}？"
 header.market.dex_switch_question: "内核“%{core}”将从 %{from} 切换到 %{to}。"
 header.market.dex_switch_note: "若当前部署者上仍有挂单或持仓，内核会拒绝。否则它会让所有终端重新连接到新的部署者，该内核的图表将关闭。"
-header.market.dex_switch_report_warning: "MoonBot 的报告不记录部署者：以同一币种结算的部署者共用一份交易历史。"
+header.market.dex_switch_report_warning: "Moonbot 内核的报告不记录部署者：以同一币种结算的部署者共用一份交易历史。"
 header.market.dex_switch_not_sent: "部署者切换未发送：%{error}"
 # Header balance double-click: Auto reveals the group Assets surface; Classic opens the window.
 header.balance_tip: "双击打开“资产”"
@@ -100,8 +100,8 @@ header.ms_slot_clear: "清空槽位"
 header.ms_slots_gear: "策略按钮设置"
 header.ms_slots_hint: "勾选框决定是否显示按钮。列表：按钮的策略及其钩子策略（写入内核）。机器人按钮会在“策略”窗口中打开它们"
 # The per-core switch that decides whether the terminal touches a manual order's stop at all.
-header.ms_mb_logic: "Moonbot 逻辑"
-header.ms_mb_logic_hint: "止损取自策略（或其钩子），与 Moonbot 一致：工具栏的 SL 被锁定，下单后不再补发任何内容。取消勾选后，会在下单后补发自己的止损"
+header.ms_mb_logic: "Moonbot Classic 逻辑"
+header.ms_mb_logic_hint: "止损取自策略（或其钩子），与 Moonbot Classic 一致：工具栏的 SL 被锁定，下单后不再补发任何内容。取消勾选后，会在下单后补发自己的止损"
 # Link out of the popup to where the bindings listed in it are actually edited.
 header.ms_slots_hotkeys: "快捷键"
 header.ms_slots_hotkeys_tip: "打开设置的快捷键标签页"
@@ -169,7 +169,7 @@ toolbar.max_order: "最大订单"
 toolbar.max_order_short: "MAX"
 # Row label for the coin's maximum leverage as stated by the exchange.
 toolbar.lev_max: "最大杠杆"
-# Row label for the exchange's cap on the whole position at the current leverage (Moonbot's <max. N>).
+# Row label for the exchange's cap on the whole position at the current leverage (Moonbot Classic's <max. N>).
 toolbar.position_cap: "仓位上限"
 # Hover text for the position cap row.
 toolbar.position_cap_tip: "交易所对该币种在已应用杠杆下的整个仓位设定的上限。杠杆越低，上限越高。最大订单是针对单笔订单的另一项限制。"
@@ -234,10 +234,10 @@ core_settings.cancel_all: "撤销所有订单"
 core_settings.cancel_all_confirm: "确定？全部撤销"
 core_settings.exch_cancel: "撤销交易所上的入场单"
 core_settings.exch_cancel_confirm: "确定？发送到交易所"
-core_settings.exch_cancel_hint: "MoonBot Markets Table 中的撤单：内核自行从交易所获取挂单，并撤销其交易所过滤规则认定为入场的订单，包括在 MoonBot 之外下的订单。在合约上，这可能包括任一方向的订单。仅存在于内核中的待定订单不受影响。"
-core_settings.exch_cancel_needs_core: "此内核需要 MoonBot 7.73 N1 或更高版本"
+core_settings.exch_cancel_hint: "Moonbot Classic Markets Table 中的撤单：内核自行从交易所获取挂单，并撤销其交易所过滤规则认定为入场的订单，包括在内核之外下的订单。在合约上，这可能包括任一方向的订单。仅存在于内核中的待定订单不受影响。"
+core_settings.exch_cancel_needs_core: "需要 Moonbot 内核 7.73 N1 或更高版本"
 core_settings.exch_cancel_offline: "内核未连接"
-core_settings.exch_cancel_armed: "要撤销 %{core} 在交易所上的入场单吗？内核会自行读取交易所的挂单并应用自己的入场过滤规则，包括在 MoonBot 之外下的订单；在合约上可能包括任一方向。仅存在于内核中的待定订单会保留。再次点击按钮即可发送。"
+core_settings.exch_cancel_armed: "要撤销 %{core} 在交易所上的入场单吗？内核会自行读取交易所的挂单并应用自己的入场过滤规则，包括在内核之外下的订单；在合约上可能包括任一方向。仅存在于内核中的待定订单会保留。再次点击按钮即可发送。"
 core_settings.exch_cancel_sent: "交易所入场单撤销已发送到 %{core}。内核撤销了什么，见订单列表。"
 core_settings.exch_cancel_failed: "交易所入场单撤销未发送到 %{core}，详见应用日志。"
 core_settings.auto_fix_lev: "自动杠杆"
@@ -249,7 +249,7 @@ core_settings.gen_vstop_line: "V-Stop：[buy] 处的 BID 量下降 %{v}% 时卖�
 core_settings.tab_general: "常规"
 core_settings.tab_autostart: "自动启动"
 core_settings.expert: "专家模式"
-core_settings.expert_hint: "齿轮可打开完整的 Moonbot 设置窗口"
+core_settings.expert_hint: "齿轮可打开完整的 Moonbot 内核设置窗口"
 core_settings.ok: "OK"
 core_settings.cancel: "取消"
 core_settings.as_waiting: "正在等待内核配置…"
@@ -308,7 +308,7 @@ chart.order_menu.cancel: "Cancel"
 chart.order_menu.join_sells: "Join all sells"
 chart.order_menu.split: "Split order (%{n})"
 chart.order_menu.force_cancel: "强制撤单…"
-chart.order_menu.force_cancel_needs_core: "强制撤单：需要 MoonBot 7.73 N2 或更高版本"
+chart.order_menu.force_cancel_needs_core: "强制撤单：需要内核 7.73 N2 或更高版本"
 chart.order_menu.force_cancel_title: "强制撤销订单"
 chart.order_menu.force_cancel_body: "%{core} 上的 %{market}。内核会尝试撤销该订单并检查交易所。连续三次检查未获确认后，内核停止跟踪该订单并在后台继续撤销，因此订单可能仍在交易所挂着。之后请在交易所核实。订单正在合并或拆分时，内核会拒绝该请求。"
 chart.order_menu.force_cancel_keep: "保留订单"
@@ -349,7 +349,7 @@ coin_menu.bl_ban_stale: "封禁 ~%{left}"
 coin_menu.target_core: "内核“%{core}”"
 coin_menu.target_cores: "所选内核（%{n}）"
 coin_menu.target_strategy: "策略“%{name}”"
-# Ban lengths, matching the presets Moonbot's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
+# Ban lengths, matching the presets Moonbot Classic's own TempBL menu offers: 1 h, 4 h, 24 h, 3 days.
 coin_menu.tbl_hours: "%{n} h"
 coin_menu.tbl_days: "%{n} d"
 coin_menu.tbl_minutes: "%{n} 分钟"
@@ -428,7 +428,7 @@ chart.graphics.title: "图表图形"
 chart.graphics.frame_history: "交易历史"
 chart.graphics.trade_style: "交易"
 chart.graphics.trade_style_marks: "标记"
-chart.graphics.trade_style_lines: "Moonbot 线条"
+chart.graphics.trade_style_lines: "MBC 线条"
 chart.graphics.frame_lines: "线条"
 chart.graphics.last_price_line: "最新价线"
 chart.graphics.mark_price_line: "标记价格线"
@@ -495,7 +495,7 @@ chart.graphics.trade_bubbles_hint: "一个气泡代表合并窗口内同一价�
 chart.graphics.marker_scale: "成交标记大小"
 chart.graphics.trade_volume_alpha: "逐笔成交量柱"
 chart.graphics.trade_volume_alpha_hint: "底部的细柱，成交区内每笔成交一根；0% 为隐藏。仅在成交量关闭时绘制"
-# The one switch of the vertical volumes: on, the band is Moonbot's `Vol` drawn as hills — bought
+# The one switch of the vertical volumes: on, the band is Moonbot Classic's `Vol` drawn as hills — bought
 # and sold as rolling sums where the trade history reaches, the candle turnover before that.
 # One word: the frame's own caption already says which volumes.
 chart.volumes.band_enabled: "显示"
@@ -668,21 +668,21 @@ alerts.col.time: "时间"
 alerts.col.strategy: "策略"
 # Header of the checkbox column that ARMS a figure as a core alert.
 alerts.col.alert: "预警"
-# The figure's TYPE, not where it was drawn: whether Moonbot has a chart-object type for this tool,
+# The figure's TYPE, not where it was drawn: whether Moonbot Classic has a chart-object type for this tool,
 # and therefore whether an alert can be put on it at all.
 alerts.col.kind: "类型"
-alerts.kind.moonbot: "Moonbot"
+alerts.kind.moonbot: "MBC"
 alerts.kind.terminal: "终端"
 alerts.all_cores: "全部内核"
 alerts.cores_n: "内核：%{n}"
 alerts.filter.kind.all: "任意类型"
-alerts.filter.kind.moonbot: "仅 Moonbot 类型"
+alerts.filter.kind.moonbot: "仅 MBC 类型"
 alerts.filter.kind.terminal: "仅终端类型"
 alerts.filter.arm.all: "有无预警均可"
 alerts.filter.arm.on: "仅有预警"
 alerts.filter.arm.off: "仅无预警"
 # Short words for the scope field's trigger, which shows both filters side by side.
-alerts.short.moonbot: "MB"
+alerts.short.moonbot: "MBC"
 alerts.short.terminal: "终端"
 alerts.short.armed: "有预警"
 alerts.short.unarmed: "无预警"
@@ -692,9 +692,9 @@ alerts.count: "图形：%{n}"
 alerts.settings: "图形设置"
 alerts.delete: "删除图形"
 alerts.delete_armed: "删除图形并撤下内核上的预警"
-alerts.delete_core: "删除图形，Moonbot 中也一并删除"
+alerts.delete_core: "删除图形，Moonbot Classic 中也一并删除"
 alerts.arm.hint: "将图形作为预警发送到内核"
-alerts.arm.from_core: "该预警绘制于 Moonbot。只能通过删除来撤下"
+alerts.arm.from_core: "该预警绘制于 Moonbot Classic。只能通过删除来撤下"
 alerts.arm.disarm_hint: "撤下内核上的预警"
 alerts.arm.shared: "图形为所有内核共用 — 预警只能设在一个内核上"
 alerts.arm.offline: "内核离线 — 命令无法送达"
@@ -707,9 +707,9 @@ alerts.fig.line: "线段"
 alerts.fig.triangle: "三角形"
 alerts.fig.channel: "区域"
 alerts.fig.fib_retracement: "斐波那契"
-# Moonbot's own Fibonacci object, drawn here on Moonbot's terms and also received from a core.
+# Moonbot Classic's own Fibonacci object, drawn here on its terms and also received from a core.
 # Kept short — the alerts list's figure column is a fixed width and shares it with the price.
-alerts.fig.mb_fib: "斐波那契 MB"
+alerts.fig.mb_fib: "斐波那契 MBC"
 alerts.fig.rect: "矩形"
 # Entry, target and stop with the two zones between them: a planned trade, long or short.
 alerts.fig.position: "仓位"
@@ -1010,13 +1010,13 @@ chart.layout.min_slot_height: "最小高度"
 chart.layout.min_slot_width: "最小宽度"
 chart.layout.min_slot_hint: "达到该高度时增加一列"
 chart.layout.min_slot_hint_width: "达到该宽度时增加一行"
-# The horizontal-volume zone's corner captions: Moonbot prints `TimeFrame: 6 hours` and
+# The horizontal-volume zone's corner captions: Moonbot Classic prints `TimeFrame: 6 hours` and
 # `PriceFrame: 0.45%` there, and it is how a reader checks what `Auto` picked.
 chart.hvol.caption_tf: "时间窗：%{tf}"
 chart.hvol.caption_pf: "价格窗：%{pf}%"
 chart.hvol.caption_max: "最大"
 # The "Volumes" popup (the V button): the chart's two volume indicators — the bottom band
-# (vertical) and Moonbot's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
+# (vertical) and Moonbot Classic's `HVol` (horizontal). The band's rows keep their `chart.graphics.*`
 # keys from the popup they came out of.
 chart.volumes.tip: "成交量"
 chart.volumes.title: "成交量"
@@ -1050,10 +1050,10 @@ shell.engine_action.delete_strategy_stop_first: "内核尚未确认该策略已�
 shell.compact_restart.title: "%{core}：市场保留到重启"
 shell.compact_restart.body: "这些币已不在已勾选策略的白名单中，但 Compact 内核会保留它们的市场直到重启：%{coins}"
 shell.compact_restart.action: "重启…"
-shell.engine_action.extreme_memory_needs_linux: "此内核不能远程切换模式，只有以服务方式运行的 Linux 内核可以。在 Windows 上，请在 MoonBot 的系统设置中开启极限节省内存并重启内核。"
+shell.engine_action.extreme_memory_needs_linux: "此内核不能远程切换模式，只有以服务方式运行的 Linux 内核可以。在 Windows 上，请在 Moonbot Classic 的系统设置中开启极限节省内存并重启内核。"
 shell.engine_action.extreme_memory_no_answer: "内核没有响应：可能已在重启。重新连接后，Compact 标记会显示新模式。"
 shell.engine_action.spot_currency_no_answer: "内核没有响应：被接受的币种切换会关闭所有连接。重新连接后，标题栏的市场标记会显示新币种。"
-shell.engine_action.dex_switch_no_answer: "内核既没有切换部署者，也没有发来终端能读取的拒绝。MoonBot 只把原因写入自己的日志：在“连接”中为该内核打开“接收内核的日志”，即可在此看到。"
+shell.engine_action.dex_switch_no_answer: "内核既没有切换部署者，也没有发来终端能读取的拒绝。内核只把原因写入自己的日志：在“连接”中为该内核打开“接收内核的日志”，即可在此看到。"
 shell.engine_action.moon_streamer_refresh: "Moon Streamer：刷新"
 shell.engine_action.moon_streamer_source_common: "Moon Streamer：公共推流服务器"
 shell.engine_action.moon_streamer_source_custom: "Moon Streamer：服务器 %{ip}"

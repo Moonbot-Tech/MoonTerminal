@@ -36,8 +36,8 @@ conn.endpoint_no_address: "A chave não contém endereço, informe o endereço d
 
 
 # Tooltips.
-conn.tip.key: "Copie a chave após configurar o núcleo no Moonbot."
-conn.key_ph: "Copy Key no Moonbot"
+conn.tip.key: "Copie a chave após configurar o núcleo: no Moonbot Classic é o botão «Copy Key»."
+conn.key_ph: "Copy Key no MBC"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "nome do conjunto ou padrão"
@@ -109,10 +109,10 @@ conn.card.delete_title: "Excluir o núcleo?"
 conn.card.delete_body: "O núcleo «%{name}» sai das configurações ao salvar. Seus gráficos e relatórios ficam."
 conn.card.delete_confirm: "Excluir"
 conn.card.cancel: "Cancelar"
-conn.card.bad_key: "Chave ilegível ou rejeitada, cole-a novamente do Moonbot."
+conn.card.bad_key: "Chave ilegível ou rejeitada, copie de novo a chave do núcleo e cole-a."
 conn.empty.title: "Ainda não há núcleos"
 conn.empty.body: "Clique em «Conectar um núcleo…»: o assistente orienta você nas etapas: porta, janela Moon Proto e chave."
-conn.empty.import: "Importar do Moonbot…"
+conn.empty.import: "Importar do Moonbot Classic…"
 conn.add_core_btn: "Adicionar núcleo"
 conn.connect_core_btn: "Conectar um núcleo…"
 conn.card.compact_on: "Ativar Compact…"
@@ -129,7 +129,7 @@ conn.compact.warn_over: "Atenção: as listas brancas citam %{n} moedas, mas o n
 conn.compact.warn_unknown: "As estratégias do núcleo ainda não chegaram (ou o recebimento está desligado), então as listas brancas não podem ser verificadas. Se as estratégias marcadas não tiverem listas brancas, o núcleo carregará apenas BTC."
 conn.compact.loads: "Moedas das listas brancas a carregar: %{n} (estratégias com lista: %{strategies})."
 conn.compact.loads_masks: "Mais máscaras: %{masks}."
-conn.compact.restart_note: "Só troca um núcleo Linux executado como serviço: ele salva o modo e reinicia, geralmente em um ou dois minutos, e as estratégias param nesse tempo. Um núcleo no Windows recusa; um MoonBot com janelas tem esse modo nas suas próprias configurações de sistema."
+conn.compact.restart_note: "Só troca um núcleo Linux executado como serviço: ele salva o modo e reinicia, geralmente em um ou dois minutos, e as estratégias param nesse tempo. Um núcleo no Windows recusa; o Moonbot Classic tem esse modo nas suas próprias configurações de sistema."
 conn.compact.no: "Não"
 conn.compact.yes: "Sim, trocar"
 conn.compact.not_sent: "A troca não foi enviada: %{error}"

@@ -57,7 +57,7 @@ impl SessionManager {
             | (MoonStreamerReport::Switch(_), MoonStreamerCmd::SetReceive(_)) => {}
             (MoonStreamerReport::Switch(_), _) | (MoonStreamerReport::Unknown, _) => {
                 return Err(anyhow!(
-                    "core build does not report Moon Streamer settings (needs MoonBot 7.73 N2)"
+                    "core build does not report Moon Streamer settings (needs Moonbot core 7.73 N2)"
                 ));
             }
         }

@@ -1,8 +1,8 @@
-# Expert core-settings window: Moonbot's own Settings dialog reproduced over the wire.
-# Tab labels deliberately repeat Moonbot's own wording, so a trader reads the same strip here —
-# including `tab_hotkeys`, which Moonbot itself writes in Latin script in every language.
+# Expert core-settings window: Moonbot Classic's own Settings dialog reproduced over the wire.
+# Tab labels deliberately repeat Moonbot Classic's own wording, so a trader reads the same strip here —
+# including `tab_hotkeys`, which Moonbot Classic itself writes in Latin script in every language.
 # The two pages the compact gear popup also draws (Основные, Автостарт), and the OK/Cancel pair,
-# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot page cannot
+# are NOT repeated here: the window reads `core_settings.*` for those, so one Moonbot Classic page cannot
 # end up named differently by the two faces of the same gear.
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
@@ -16,7 +16,7 @@ core_expert.tab_interface: "Arayüz"
 core_expert.tab_hotkeys: "Hotkeys"
 core_expert.no_core: "Soldaki listeden bir çekirdek seçin. Ctrl+tıklama seçime çekirdek ekler, Shift+tıklama bir aralık seçer — OK değişen parametreleri seçili her çekirdeğe yazar."
 core_expert.waiting: "Çekirdek ayarları bekleniyor — çekirdek bağlantıdan sonra onları arka planda gönderir."
-core_expert.replaced: "Bu bağlantıda artık başka bir Moonbot süreci yanıt veriyor. Önceki sayfa yeni sürece yazılmasın diye atıldı; hazırlanan değişiklikler duruyor ve yeni sayfa gelince onun üzerine oturacak."
+core_expert.replaced: "Bu bağlantıda artık başka bir Moonbot çekirdeği süreci yanıt veriyor. Önceki sayfa yeni sürece yazılmasın diye atıldı; hazırlanan değişiklikler duruyor ve yeni sayfa gelince onun üzerine oturacak."
 core_expert.stale: "Çekirdek bağlantısı hazır değil: bu sayfa saklanan bir görüntü ve çekirdek yeniden yanıtlayana kadar gönderilmeyecek."
 core_expert.write_refused: "%{total} çekirdekten %{sent} tanesine gönderildi: kalanların sayfası yok veya kabul etmedi. Pencere açık kalır, değişiklikler durur — seçimi daraltın veya yeniden deneyin."
 
@@ -37,7 +37,7 @@ core_expert.plan_skipped: "sayfası olmayan: %{n} — atlanacak"
 core_expert.page_todo: "Bu sayfa henüz taşınmadı. Çerçeve hazır: sekmeler, uzman kipi ve OK ile gönderme."
 core_expert.page_absent: "API anahtarı yalnızca okunur gösterilir. Gizli anahtar, parola ve lisans hattan geçmez: güvenli alt kümenin dışındadır. Bu sayfanın diğer kontrolleri kilitli; OK çekirdek ayar sayfasının kalanını eskisi gibi gönderir."
 
-# --- "Основные" page: rows Moonbot draws that the compact popup has no counterpart for. ---
+# --- "Основные" page: rows Moonbot Classic draws that the compact popup has no counterpart for. ---
 core_expert.gen_analyze_on_start: "Başlangıçta coinleri incele"
 core_expert.gen_stop_loss: "Zarar durdur: fiyat < [giriş] %{v}% ise sat"
 core_expert.gen_trailing_add: "Fiyatın her %'si için iz süren stopa +%{v}% ekle"
@@ -56,8 +56,8 @@ core_expert.gen_deltas_use_trades: "Deltalar piyasa işlemlerini hesaba katar"
 core_expert.gen_manual_mode: "Manuel mod: çekirdek kendiliğinden girmez"
 core_expert.gen_dont_buy_delisted: "Delist edilen coinleri ALMA"
 core_expert.as_cancel_buys_on_exit: "Çıkışta giriş emirlerini iptal et"
-core_expert.as_cancel_buys_on_exit_hint: "Normal kapanışta, Linux çekirdeğinin durdurulması dahil, çekirdek kendi giriş emirlerini — manuel ve strateji emirlerini, kısmen dolmuş emirlerin kalanlarını — iptal eder ve yeniden başlatmadan sonra bekleyen girişleri geri yüklemez. Pozisyonlar açık kalır. Terminali kapatmak sayılmaz. Botun kendisi MoonProto istemcisi olarak çalışıyorsa etkisizdir. Moonbot 7.73 N2 ve üzeri."
-core_expert.as_cancel_buys_on_exit_absent: "Çekirdek bu ayarı göndermedi. Moonbot 7.73 N2 veya daha yenisi gerekir; daha eski bir çekirdekte bu seçenek kullanılamaz."
+core_expert.as_cancel_buys_on_exit_hint: "Normal kapanışta, Linux çekirdeğinin durdurulması dahil, çekirdek kendi giriş emirlerini — manuel ve strateji emirlerini, kısmen dolmuş emirlerin kalanlarını — iptal eder ve yeniden başlatmadan sonra bekleyen girişleri geri yüklemez. Pozisyonlar açık kalır. Terminali kapatmak sayılmaz. Botun kendisi MoonProto istemcisi olarak çalışıyorsa etkisizdir. Moonbot çekirdeği 7.73 N2 ve üzeri."
+core_expert.as_cancel_buys_on_exit_absent: "Çekirdek bu ayarı göndermedi. Moonbot çekirdeği 7.73 N2 veya daha yenisi gerekir; daha eski bir çekirdekte bu seçenek kullanılamaz."
 core_expert.gen_entry_frame: "Varsayılan giriş"
 core_expert.gen_entry_hint: "Kendi miktarı ve fiyatı olmayan girişler için — Telegram ve pano otomatik alımı. Terminalin manuel emirleri kendi miktarını korur."
 core_expert.gen_fixed_balance: "Sabit giriş tutarı"
@@ -351,7 +351,7 @@ core_expert.sp_report_to_telegram: "Report to Telegram"
 core_expert.sp_autosell: "AutoSell"
 core_expert.sp_skip_balances: "Bu bakiyeleri denetleme:"
 core_expert.sp_open_udp_port: "Takipçi botun çalıştığı VDS'te 2704 numaralı UDP portunu açın."
-core_expert.wd_absent: "Çekirdek gözlemci durumunu göndermedi. Service settings destekli Moonbot 7.72 L6 gerekir; daha eski bir çekirdekte bu blok kullanılamaz."
+core_expert.wd_absent: "Çekirdek gözlemci durumunu göndermedi. Service settings destekli Moonbot çekirdeği 7.72 L6 gerekir; daha eski bir çekirdekte bu blok kullanılamaz."
 core_expert.svc_stale: "Çekirdekle bağlantı koptu: bilinen son durum gösteriliyor, çekirdek yeniden yanıt verene kadar düzenleme yapılamaz."
 core_expert.wd_no_controller: "Çekirdekte gözlemci denetleyicisi çalışmıyor: tablo salt okunur."
 core_expert.wd_unsupported: "Çekirdeğin platformu veya borsası gözlemcileri desteklemiyor: tablo salt okunur."
@@ -400,7 +400,7 @@ core_expert.wd_duplicate: "yinelenen"
 core_expert.wd_heartbeat: "Bot sinyali (IP)"
 core_expert.wd_price: "Fiyat, %"
 core_expert.wd_time: "Süre, sn"
-core_expert.remote_absent: "Çekirdek giden bot ayarlarını bildirmiyor. Service settings destekli Moonbot 7.72 L6 gerekir; daha eski bir çekirdekte kanal ve kendi bot buradan kullanılamaz."
+core_expert.remote_absent: "Çekirdek giden bot ayarlarını bildirmiyor. Service settings destekli Moonbot çekirdeği 7.72 L6 gerekir; daha eski bir çekirdekte kanal ve kendi bot buradan kullanılamaz."
 core_expert.remote_anchor_only: "Kanal, PIN ve bot tokeni yalnızca \"%{core}\" çekirdeğine aittir. Pencerenin OK düğmesi bunları göndermez — bloğun kendi düğmeleri var."
 core_expert.remote_save_bot: "Botu kaydet"
 core_expert.remote_token_keep: "Token kayıtlı. Boş bırakılırsa korunur"
@@ -414,14 +414,14 @@ core_expert.remote_waiting: "Çekirdeğin Telegram durumu bekleniyor. Hiç gelme
 core_expert.sp_udp_server: "UDP sunucusu: %{v}"
 core_expert.as_restart_after_min: "%{v} dakika sonra yeniden başlat"
 
-# --- Moonbot's own appearance (pages/view.rs). ---
-core_expert.view_frame: "Moonbot'un kendi görünümü — bu terminali değiştirmez"
+# --- Moonbot Classic's own appearance (pages/view.rs). ---
+core_expert.view_frame: "Moonbot Classic'in kendi görünümü — bu terminali değiştirmez"
 core_expert.view_sec_volumes: "Grafikteki hacimler"
 core_expert.view_sec_candles: "Mumlar ve fiyat"
 core_expert.view_sec_overlays: "Katmanlar"
 core_expert.view_sec_annotations: "Notlar, çizimler, ısı haritası"
 core_expert.view_sec_orders: "Emirler ve uyarılar"
-core_expert.view_sec_windows: "Moonbot pencereleri"
+core_expert.view_sec_windows: "Moonbot Classic pencereleri"
 core_expert.view_sec_news: "Haberler ve AI kartı"
 core_expert.view_opt_overlay: "Üst üste"
 core_expert.view_opt_stack: "Yığılmış"

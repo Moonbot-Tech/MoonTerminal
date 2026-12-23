@@ -265,7 +265,7 @@ pub fn unsupported(args: &Selection, status: &str) -> Value {
     json!({"core":args.core,"report_uid":args.report_uid,"view":args.view,
         "source":"core_saved_report_chart","status":status,
         "requested_utc_ms":args.from_ms.zip(args.to_ms),
-        "detail":"Not requested: saved charts need MoonBot 7.73 N12 or later and a core that is not in Compact mode. build_unknown passes once the core reports its build.",
+        "detail":"Not requested: saved charts need Moonbot core 7.73 N12 or later, not in Compact mode. build_unknown passes once the core reports its build.",
         "coverage":"Unknown. Nothing was asked of the core."})
 }
 
