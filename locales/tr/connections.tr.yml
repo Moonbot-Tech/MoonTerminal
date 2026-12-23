@@ -41,7 +41,7 @@ conn.key_ph: "MBC'te Copy Key"
 # Placeholder of the "Charts" cell. The field holds a bundle NAME, not a count (see
 # `conn.tip.bundle` and `ServerConfig::chart_bundle`), so the placeholder has to say "name".
 conn.bundle_ph: "bağ adı veya varsayılan"
-conn.tip.proto: "Çekirdekteki protokol sürümünü seçin."
+conn.tip.proto: "Çekirdektekiyle aynı protokol sürümünü seçin."
 conn.tip.preset: "Gizli çekirdekler bağlı kalır."
 conn.tip.total: "Otomatik modda her borsa hesabı bir kez sayılır."
 conn.preset.both: "İkisi"
