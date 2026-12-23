@@ -59,7 +59,7 @@ function presetGroups(repaint) {
             prefWrite(SIZES_KEY, JSON.stringify(chartSizes));
             hapticSelection();
             repaint();
-        }, function () { editPreset("size", i, paintTradePanel); }));
+        }, function () { editPreset("size", i, paintTradePanel); }, repaint));
     });
     var takes = el("div", "bar-group");
     takes.setAttribute("role", "group");
@@ -75,7 +75,7 @@ function presetGroups(repaint) {
             // Where a take of that size would sit, for a moment.
             if (chartTakeSel >= 0 && viewChart) viewChart.flashTake(chartTakes[chartTakeSel]);
             repaint();
-        }, function () { editPreset("take", i, paintTradePanel); }));
+        }, function () { editPreset("take", i, paintTradePanel); }, repaint));
     });
     return { sizes: sizes, takes: takes };
 }
