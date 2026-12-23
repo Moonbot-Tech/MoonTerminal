@@ -601,8 +601,7 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) ladder_max_notional: f32,
     /// The tab's ladder highlight threshold, percent of `ladder_max_notional`; `0` is off.
     pub(in crate::chartdx) ladder_big_pct: u8,
-    /// The tab's own colour for those highlighted volumes; `None` follows the theme's price line
-    /// (`RenderState::price_line_ink`). Copied from the tab's graphics like the threshold.
+    /// The tab's own highlight colour. An unset tab uses the ladder's theme accent.
     pub(in crate::chartdx) ladder_big_color: Option<[u8; 3]>,
     /// Right end, in logical pixels, of the widest row volume the ladder printed THIS present;
     /// `None` when it printed none. The crosshair's "past the volumes" home clears it.

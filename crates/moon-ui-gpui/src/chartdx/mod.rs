@@ -84,6 +84,7 @@ pub use ruler::RulerSpan;
 pub mod side_volume;
 pub(crate) use render_state::{ARRIVAL_BORDER_PX, arrival_alpha, arrival_flash_enabled};
 mod text;
+pub(crate) use text::ladder_highlight;
 /// The caption editor formats its sample line with the chart's OWN formatter, never a second
 /// spelling of it.
 pub(crate) use text::{FilterLineTarget, READOUT_PAD_X, READOUT_PAD_Y, notch_steps, preview_row};

@@ -32,12 +32,41 @@ pub(in crate::chartdx) fn format_ladder_labels(
     );
 }
 
+/// Derive the default once per theme, against the least forgiving ladder background.
+/// The GPU blends a row-height level directly in sRGB, sometimes across the spread.
+pub(crate) fn ladder_highlight(theme: &ChartTheme) -> [u8; 3] {
+    use crate::contrast::{contrast_ratio, lift_to_contrast, pole};
+
+    let target = pole(theme.book_bg);
+    let mut limiting = theme.book_bg;
+    for (bid, side) in [(true, theme.book_bg_bid), (false, theme.book_bg_ask)] {
+        let level = theme.resolved_book_level(bid);
+        let alpha = theme.book_level_alpha.clamp(0., 1.);
+        for bg in [side, theme.book_bg] {
+            let bar = std::array::from_fn(|i| {
+                (level[i] * 255. * alpha + f32::from(bg[i]) * (1. - alpha)).round() as u8
+            });
+            for ground in [bg, bar] {
+                if contrast_ratio(target, ground) < contrast_ratio(target, limiting) {
+                    limiting = ground;
+                }
+            }
+        }
+    }
+    lift_to_contrast(theme.price_line, limiting, 4.5)
+}
+
 impl RenderState {
+    /// Resolve a picked volume colour or the theme default used on the ladder.
+    pub(super) fn ladder_volume_ink(&self, picked: Option<[u8; 3]>) -> u32 {
+        picked.map_or(self.ladder_highlight_ink, crate::design::rgb_to_u32)
+    }
+
     /// Print each volume and price that fits clear of the book's captions and controls.
     ///
     /// Rows too thin for a line print nothing — the bars still show the grid. A row whose notional
     /// reaches the tab's highlight threshold of the biggest visible row prints its volume in the
-    /// tab's own highlight colour, or the last-price line's colour while the tab has picked none.
+    /// tab's own highlight colour or the theme's contrast-adjusted accent.
     ///
     /// The text goes through the pane's own run pool, a row's two runs fixed by its grid index, so
     /// it never moves the shared cursor the chart's other labels are cached on.
@@ -86,10 +115,7 @@ impl RenderState {
         let big_at =
             (big_pct > 0 && max_notional > 0.0).then(|| max_notional * f32::from(big_pct) / 100.0);
         let ink = color(self.axis_label);
-        // The tab's own colour once picked; until then the theme's price line, as before it existed.
-        let big_ink = color(big_color.map_or(self.price_line_ink, |[r, g, b]| {
-            (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
-        }));
+        let big_ink = color(self.ladder_volume_ink(big_color));
         let delta = self.label_font_delta;
         let pr = &mut self.panes[idx];
         let [pane_x, pane_y, pane_w, _] = pr.pane_bounds;

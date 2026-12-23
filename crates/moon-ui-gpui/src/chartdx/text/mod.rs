@@ -775,6 +775,7 @@ pub(in crate::chartdx) use clusters::{
 };
 mod ladder;
 pub(in crate::chartdx) use ladder::format_ladder_labels;
+pub(crate) use ladder::ladder_highlight;
 mod prepare;
 mod price_level_caption;
 mod ruler;

@@ -213,9 +213,8 @@ struct BookToggles<'a> {
     width_input: &'a Entity<MoonInputState>,
     /// The tab spec the popup edits, so a colour picked after the target moved writes nowhere.
     target: (u32, ChartBucket),
-    /// The active chart theme's last-price line colour: what the ladder highlight prints in, and
-    /// what its swatch shows, until the tab stores a colour of its own.
-    price_line: [u8; 3],
+    /// The same default accent as the ladder text, including a live theme preview.
+    ladder_highlight: [u8; 3],
 }
 
 /// Render popup content by reading the stored values on every render for the stateless controls.
@@ -527,7 +526,7 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
             )
             .child(crate::controls::color_picker::ColorPicker::new(
                 format!("{id}-ladder-big-color-{target:?}"),
-                cfg.ladder_big_color.unwrap_or(book.price_line),
+                cfg.ladder_big_color.unwrap_or(book.ladder_highlight),
                 move |color, app| {
                     if entity.read(app).spec_key() == target {
                         write_cfg(&entity, app, |c| c.ladder_big_color = Some(color));
@@ -917,20 +916,16 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
     );
     let row = crate::chart_tabs::apply_row::render_apply_row(this, id_prefix, values, None, p, cx);
     // The theme the chart draws with: the Settings draft while one is open, as the chart reads it.
-    let price_line = {
+    let ladder_highlight = {
         let b = this.backend().read(cx);
-        b.preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .chart_theme()
-            .price_line
+        crate::chartdx::ladder_highlight(b.preview.as_ref().unwrap_or(&b.config).chart_theme())
     };
     let book = BookToggles {
         shown: snap.orderbook,
         zone: snap.show_zone,
         width_input: this.book_width_input(),
         target: this.spec_key(),
-        price_line,
+        ladder_highlight,
     };
     popover = popover.content(
         v_flex()
