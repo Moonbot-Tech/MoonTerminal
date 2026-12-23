@@ -354,9 +354,9 @@ impl Catalog {
     }
 }
 
-/// A view-only core contributes its book, so its mode hides nothing from this panel.
+/// Read the current membership for a core whose book is missing from the panel.
 fn hidden_by_mode(b: &Backend, group: &str, core: CoreId) -> bool {
-    !b.core_displayed_in_group(group, core) && CoreAccess::of(b, group, core) == CoreAccess::None
+    CoreAccess::of(b, group, core).hides(b.core_displayed_in_group(group, core))
 }
 
 /// Only a connected core in this group can be restored by changing visibility.

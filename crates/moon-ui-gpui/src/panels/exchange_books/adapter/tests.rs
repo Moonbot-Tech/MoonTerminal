@@ -579,7 +579,7 @@ fn hidden_book_requires_a_connected_other_venue_in_the_group() {
                     .expect("configured")
                     .workspace_membership
                     .displays_in(mode);
-                !shown && CoreAccess::decide(shown, mode, true, shown) == CoreAccess::None
+                CoreAccess::decide(shown, mode, true, shown).hides(shown)
             },
         )
     };

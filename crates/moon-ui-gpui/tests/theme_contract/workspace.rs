@@ -714,6 +714,15 @@ fn view_only_books_never_widen_the_dispatch_check() {
         send.contains("workspace_action_allows_core"),
         "a book order must be authorized again at dispatch"
     );
+    let hotkeys = code_only(&read_src("hotkeys.rs"));
+    let market = braced_body(&hotkeys, "fn market_entry(");
+    let guard = market
+        .find("if !b.workspace_action_allows_core(workspace_group, core)")
+        .expect("a market order must be authorized again at dispatch");
+    let send = market
+        .find("send_manual_limit(")
+        .expect("the market entry must send through the shared step");
+    assert!(guard < send, "the refusal must precede the send");
 }
 
 /// Inventory every workspace-scoped query/cache/menu/action adapter and the three deliberate

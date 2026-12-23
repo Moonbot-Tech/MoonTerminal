@@ -1249,7 +1249,14 @@ fn check_view_only_header(cx: &mut TestAppContext) {
             title.size.width >= text.min(px(48.)),
             "{caption}: {title:?}"
         );
-        if offline && visual.debug_bounds("books-offline-2").is_some() {
+        let warned = visual.debug_bounds("books-offline-2").is_some();
+        if width == 264. && *rust_i18n::locale() == *"en" {
+            assert_eq!(
+                warned, offline,
+                "a short warning has room at the usual width"
+            );
+        }
+        if warned {
             let warning = fits(
                 visual,
                 "books-offline-2",

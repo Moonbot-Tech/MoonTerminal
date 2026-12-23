@@ -37,4 +37,10 @@ impl CoreAccess {
             Self::None
         }
     }
+
+    /// Whether the mode keeps a core that it does not show out of this panel. A view-only core
+    /// contributes its book, so there the mode hides nothing.
+    pub(super) fn hides(self, shown: bool) -> bool {
+        !shown && self == Self::None
+    }
 }
