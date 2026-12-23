@@ -13,7 +13,8 @@ import { clear, el } from "../core/dom.js";
 import { hapticImpact, hapticSelection } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
 import { current, setCurrent } from "../core/nav.js";
-import { forgetData, forgetRead, hasData, lastRaw, setPayload, storeRead } from "../core/store.js";
+import { forgetData, forgetRead, hasData, lastRaw, payloads, setPayload, storeRead } from "../core/store.js";
+import { afterPress } from "../core/press.js";
 import { pageVisible, webapp } from "../core/telegram.js";
 import { reportRead } from "../ui/cmd-line.js";
 import { openMore } from "../ui/more.js";
@@ -89,6 +90,7 @@ export function restoreScroll(y) {
  * - `dropped()` runs when the pane loses its data; `liveFeed` keeps asking through a
  *   transient failure;
  * - `repaintSame()` asks for a paint although the bytes did not change;
+ * - `patches`: the paint keeps the rows it has, so it never waits for a press inside the pane;
  * - `afterRead()` follows every good read, `shown()` every selection, `refresh()` precedes an
  *   explicit refresh, `left()` runs when another tab is selected.
  */
@@ -199,6 +201,18 @@ export function refreshCurrent() {
     reloadPane(current, !!hasData[current]);
 }
 
+/** Paint `name`'s new read `data`, once no finger is down inside the pane it rebuilds. */
+function paintRead(name, spec, data, raw) {
+    if (spec.patches) return spec.paint();
+    // Until it is painted the read counts as unseen, so a pane left meanwhile paints the next one.
+    storeRead(name, data, null);
+    afterPress(sections[name], function () {
+        if (name !== current || !hasData[name] || payloads[name] !== data) return;
+        storeRead(name, data, raw);
+        spec.paint();
+    });
+}
+
 /** Read `name` for the current `token`, preserving good background data and Settings edits. */
 function loadTab(name, token, silent) {
     if (name !== current || token !== loadToken) return;
@@ -273,7 +287,7 @@ function loadTab(name, token, silent) {
         var same = !!(hasData[name] && raw && raw === lastRaw[name]);
         storeRead(name, res.data, raw);
         if (holdsReads(spec)) return;
-        if (!same || (spec.repaintSame && spec.repaintSame())) spec.paint();
+        if (!same || (spec.repaintSame && spec.repaintSame())) paintRead(name, spec, res.data, raw);
         if (spec.afterRead) spec.afterRead();
         schedulePoll(name, token, res.data.age_ms >= REPORT_POLL_MS);
     });

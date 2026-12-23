@@ -244,6 +244,7 @@ export const DETECTS_TAB = {
     afterRead: paintDetectsEmpty,
     body: function () { return { show_add_to_chart: detectsAddToChart }; },
     liveFeed: true,
+    patches: true,
     missing: paintDetectsMissing,
     dropped: dropDetectCards
 };

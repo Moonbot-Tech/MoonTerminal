@@ -9,6 +9,7 @@ import { clear, el } from "../core/dom.js";
 import { hapticSelection } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
+import { afterPress } from "../core/press.js";
 import { hasData, payloads } from "../core/store.js";
 import { headerBackAvailable } from "../core/telegram.js";
 import { button, chartIcon } from "../ui/button.js";
@@ -453,11 +454,12 @@ function ensureCoresToday() {
         coresTodayFlight = false;
         if (res.cancelled) return;
         coresToday = { phase: "ready", line: res.ok && res.data?.total, at: Date.now() };
-        var hero = sections.cores.querySelector(".cores-hero");
-        if (current === "cores" && hero && hasData.cores) {
-            var data = payloads.cores;
-            hero.replaceWith(coresHero(data, data.cores));
-        }
+        var shown = sections.cores.querySelector(".cores-hero");
+        if (shown) afterPress(shown, function () {
+            var hero = sections.cores.querySelector(".cores-hero");
+            if (current !== "cores" || !hero || !hasData.cores) return;
+            hero.replaceWith(coresHero(payloads.cores, payloads.cores.cores));
+        });
     });
 }
 
