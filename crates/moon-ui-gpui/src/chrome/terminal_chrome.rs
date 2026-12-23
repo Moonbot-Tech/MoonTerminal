@@ -7,7 +7,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonMenuItem, MoonPalette, MoonPopover,
+    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonMenuItem, MoonPalette,
+    MoonPopover,
     MoonPopoverPlacement, MoonPopupMenu, MoonRect, MoonSelectorPill, MoonSelectorSegment, MoonSize,
     MoonTag, MoonWindowFrame, h_flex,
 };
@@ -987,7 +988,7 @@ pub(super) fn fit_header_core_trigger(
     chrome_w: f32,
     measure: impl Fn(&str) -> f32,
 ) -> (String, f32) {
-    let (label, label_w) = design::fit_text(text, max_label_w, measure);
+    let (label, label_w) = design::fit_text_middle(text, max_label_w, measure);
     (label, (label_w + chrome_w).ceil())
 }
 
@@ -1024,7 +1025,13 @@ pub(super) fn header_core_pill(
     // otherwise the radius is scaled twice and the pill stops being a stadium at any `ui_scale`
     // other than the default 1.0, where the double multiply is invisible.
     let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
-    div()
+    // Same glyph and size as the workspace pills (`workspace_pill`). MoonUI's own caret is 8px
+    // and pinned 5px from the top, so it sits high and thin beside those controls. The pill's
+    // right pad (23) already reserves the caret's slot; center this glyph in that pad.
+    let caret_size = MoonButtonSize::tier_icon_size(MoonSize::Xs);
+    let caret_inset = (23.0 - caret_size) / 2.0;
+    let caret_top = (trigger_h - design::ui_value(cx, caret_size)) / 2.0;
+    let mut pill = div()
         .debug_selector(|| "core".into())
         .relative()
         .flex_none()
@@ -1037,7 +1044,7 @@ pub(super) fn header_core_pill(
                 .radius(trigger_h_units / 2.0)
                 .leading_dot(dot_color)
                 .disabled(auto)
-                .caret(!auto)
+                .caret(false)
                 .segment(
                     MoonSelectorSegment::new(active_name)
                         .color(p.text)
@@ -1045,7 +1052,21 @@ pub(super) fn header_core_pill(
                         .font_size(design::body_font_base(cx, 0.0)),
                 )
                 .render(),
-        )
+        );
+    if !auto {
+        pill = pill.child(
+            div()
+                .absolute()
+                .right(design::ui_px(cx, caret_inset))
+                .top(px(caret_top))
+                .child(
+                    moon_ui::MoonDisclosure::glyph(false)
+                        .direction(moon_ui::MoonDisclosureDirection::DownUp)
+                        .size(caret_size),
+                ),
+        );
+    }
+    pill
 }
 
 /// Build the active-core control for Classic or the passive Auto workspace scope indicator.

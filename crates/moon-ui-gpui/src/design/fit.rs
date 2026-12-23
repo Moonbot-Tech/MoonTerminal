@@ -49,6 +49,63 @@ pub fn fit_text(text: &str, max_w: f32, measure: impl Fn(&str) -> f32) -> (Strin
     (out, width)
 }
 
+/// Truncate `text` in the middle, keeping at least the last eight characters.
+///
+/// The header core pill needs a plain string, so it cannot use [`core_name`]'s layout ellipsis.
+/// A name that already fits is returned unchanged. A name of eight characters or fewer that does
+/// not fit falls back to [`fit_text`]: there is no earlier tail to protect. A longer name keeps
+/// its last eight characters even when the ellipsis plus that tail is wider than `max_w`.
+///
+/// Args:
+///     text: Full label, arbitrary Unicode.
+///     max_w: Maximum rendered width of the returned string.
+///     measure: Rendered width of a fragment at the caller's font.
+///
+/// Returns:
+///     The fitted label and its measured width.
+pub(crate) fn fit_text_middle(
+    text: &str,
+    max_w: f32,
+    measure: impl Fn(&str) -> f32,
+) -> (String, f32) {
+    const ELLIPSIS: &str = "\u{2026}";
+    const TAIL: usize = 8;
+    let full = measure(text);
+    if full <= max_w {
+        return (text.to_string(), full);
+    }
+    let count = text.chars().count();
+    if count <= TAIL {
+        return fit_text(text, max_w, measure);
+    }
+    let tail: String = text.chars().skip(count - TAIL).collect();
+    let mark_w = measure(ELLIPSIS);
+    let tail_w = measure(&tail);
+    let mut head = String::new();
+    let budget = max_w - mark_w - tail_w;
+    if budget > 0.0 {
+        let mut used = 0.0f32;
+        let mut buf = [0u8; 4];
+        for ch in text.chars().take(count - TAIL) {
+            let w = measure(ch.encode_utf8(&mut buf));
+            if used + w > budget {
+                break;
+            }
+            used += w;
+            head.push(ch);
+        }
+        let trimmed = head.trim_end().len();
+        head.truncate(trimmed);
+    }
+    let out = if head.is_empty() {
+        format!("{ELLIPSIS}{tail}")
+    } else {
+        format!("{head}{ELLIPSIS}{tail}")
+    };
+    let width = measure(&out);
+    (out, width)
+}
+
 /// Whether `c` belongs to a CJK script, which writes no spaces between words.
 ///
 /// Han ideographs, kana, and the CJK and fullwidth punctuation blocks. A line may break beside
