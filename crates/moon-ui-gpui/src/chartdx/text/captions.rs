@@ -234,7 +234,7 @@ impl RenderState {
         Ok(changed)
     }
 
-    /// Draw every zone that has captions in it.
+    /// Lay out the top captions before spending the remaining height on the venue list.
     #[allow(clippy::too_many_arguments)]
     fn draw_all_zones(
         &mut self,
@@ -271,6 +271,21 @@ impl RenderState {
             &geom,
             &corner,
         );
+        // The eye needs a place even when an expanded filter column could fill the plot.
+        let eye_height = working
+            .iter()
+            .flatten()
+            .flatten()
+            .flat_map(|row| &row.cells)
+            .flat_map(|cell| &cell.items)
+            .find(|item| {
+                let module = &cfg.rows[item.row];
+                module.zone == LabelZone::ChartBottom
+                    && module.align == LabelAlign::Left
+                    && item.is_eye(texts)
+            })
+            .map(|item| item.line_h() + f32::from(cfg.rows[item.row].gap));
+        let mut venue_top = zone_start_y(LabelZone::ChartTop, LabelAlign::Left, &geom, &corner);
         for (zone, rows) in LabelZone::ALL.into_iter().zip(working) {
             // Every band of the zone is gathered before ANY of them is drawn. Three passes that
             // each spent the whole zone are exactly what printed a centred detect line over the
@@ -393,6 +408,17 @@ impl RenderState {
                     taken,
                     inset: anchor_inset,
                 });
+                let limit_y = match (zone, align) {
+                    (LabelZone::ChartTop, LabelAlign::Left) if !trading[n] => {
+                        eye_height.map_or(limit_y, |height| {
+                            zone_start_y(LabelZone::ChartBottom, align, &geom, &corner)
+                                - height
+                                - model::CAPTION_GAP
+                        })
+                    }
+                    (LabelZone::ChartBottom, LabelAlign::Left) if !trading[n] => venue_top,
+                    _ => limit_y,
+                };
                 let (module_plates, used_w, used_h) = self.draw_stack(
                     ctx,
                     idx,
@@ -410,6 +436,9 @@ impl RenderState {
                     hungry_budget,
                 )?;
                 if used_w > 0. {
+                    if zone == LabelZone::ChartTop && align == LabelAlign::Left {
+                        venue_top = start_y + used_h + model::CAPTION_GAP;
+                    }
                     // Depth is relative to the zone start. Only a left corner strip
                     // offsets one band from its neighbours. Volumes lift all of them.
                     let offset_y = start_y - zone_start_y(zone, LabelAlign::Right, &geom, &corner);

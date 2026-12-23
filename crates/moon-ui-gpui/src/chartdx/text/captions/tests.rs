@@ -376,6 +376,97 @@ fn book_frame(
     Ok(state.panes.pop().expect("prepared pane"))
 }
 
+/// Bottom anchoring must leave the eye and the first actionable prices below the top captions.
+#[test]
+fn short_pane_fits_venues_below_captions_and_keeps_the_eye() {
+    check_overlay(|ctx| {
+        use super::super::labels::{ActionMark, LabelAction};
+        use crate::chartdx::{ChartEngine, PaneRender};
+        use moon_core::config::{ARB_PART_BASE, ChartLabelField as Field, FILTER_HEADER_PART};
+
+        let chart = ChartEngine::new(0., Default::default());
+        let mut state = chart.state.borrow_mut();
+        let mut pane = PaneRender::new();
+        let mut cfg = ChartLabelsCfg::default();
+        for (row, module) in cfg.rows.iter_mut().enumerate() {
+            let field = module.parts[0].field;
+            let count = match field {
+                Field::ArbColumn => 11,
+                Field::StrategyFilters | Field::SessionPnl | Field::ActAutoFigures => 1,
+                _ => continue,
+            };
+            module.plate = true;
+            for code in 0..count {
+                let venue = field == Field::ArbColumn;
+                pane.labels.texts.push(LabelText {
+                    row,
+                    part: match field {
+                        Field::ArbColumn => ARB_PART_BASE + usize::from(code),
+                        Field::StrategyFilters => FILTER_HEADER_PART,
+                        _ => 0,
+                    },
+                    text: "100.25".into(),
+                    prefix: if venue {
+                        format!("EX-{code} ")
+                    } else {
+                        String::new()
+                    },
+                    venue: venue.then(|| (code, String::new())),
+                    reachable: matches!(code, 8 | 10),
+                    action: field
+                        .action()
+                        .map(|action| LabelAction::Market(ActionMark { action })),
+                    sign: None,
+                    color: None,
+                    bar: None,
+                    volume_menu: false,
+                });
+            }
+        }
+        state.chart_labels = std::rc::Rc::new(cfg);
+        state.panes.push(pane);
+        for height in [206., 92., 470.] {
+            let geom = CaptionGeomInput {
+                plot_bottom: plot_geom().plot_top + height,
+                corner_strip_h: 12.,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, geom, gpui::black())?;
+            let pane = &state.panes[0];
+            let bottom = [Field::StrategyFilters, Field::SessionPnl]
+                .map(|field| {
+                    let row = state
+                        .chart_labels
+                        .rows
+                        .iter()
+                        .position(|r| r.parts[0].field == field)
+                        .unwrap();
+                    let [_, y, w, h] = pane.caption_plates[row];
+                    assert!(w > 0. && h > 0.);
+                    y + h
+                })
+                .into_iter()
+                .fold(0., f32::max);
+            let eye = pane.action_rects.first().expect("reachable eye");
+            assert!(eye.y >= bottom && eye.y + eye.h <= geom.plot_bottom);
+            let codes: Vec<_> = pane.arb_hits.iter().map(|hit| hit.code).collect();
+            for hit in &pane.arb_hits {
+                assert!(hit.y >= bottom && hit.y >= eye.y + eye.h);
+                assert!(hit.y + hit.h <= geom.plot_bottom);
+            }
+            if height == 206. {
+                assert!((2..11).contains(&codes.len()));
+                assert_eq!(&codes[..2], &[8, 10]);
+            } else if height == 92. {
+                assert!(codes.is_empty());
+            } else {
+                assert_eq!(codes, (0..11).collect::<Vec<_>>());
+            }
+        }
+        Ok(())
+    });
+}
+
 /// A soft plate lets vertical candles and grid lines cut through names and digits.
 #[test]
 fn venue_list_blocks_rules_across_the_whole_column() {

@@ -4,7 +4,7 @@ use super::*;
 use super::fit::{fit_caption, grow_column_band};
 
 impl RenderState {
-    /// Draw rows stacked in one column, downward for a top zone and upward for a bottom one.
+    /// Stack rows from their anchor, fitting columns before resolving their final positions.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_stack(
         &mut self,
@@ -30,25 +30,15 @@ impl RenderState {
         // Whether anything has actually been PUT on the pane. Not the loop index: the first line
         // of a band is exempt from the clamp below, and "first" means first DRAWN.
         let mut any_drawn = false;
-        for row in rows.iter_mut() {
+        let mut remaining = rows.iter_mut().peekable();
+        while let Some(row) = remaining.next() {
+            let previous_y = y;
             // The module's own spacing, in the direction the band runs: below the previous line in
             // a band that fills downward, above it in one that fills upward. On the FIRST line it
             // is the indent from the band's own edge, which is the case an "after this module"
             // reading cannot express at all.
-            // A stacked icon (the eye above the venue list) extends past its line box.
-            // Clear the previous plate as well as the text, even with zero configured gap.
-            let gap = if any_drawn
-                && row.cells.iter().flat_map(|cell| &cell.items).any(|item| {
-                    texts[item.pos]
-                        .action
-                        .and_then(LabelAction::market)
-                        .is_some_and(|mark| mark.action.square())
-                }) {
-                row.gap
-                    .max(super::super::caption::ACTION_PAD_Y + super::super::caption::PLATE_PAD_Y)
-            } else {
-                row.gap
-            };
+            let gap = row.stack_gap(texts, !any_drawn);
+            let venues = row.has_venues(texts);
             let mut travelled = if downward {
                 (y - start_y).abs() + gap
             } else {
@@ -59,13 +49,7 @@ impl RenderState {
                 // Squeezing the first sentence into the leftover next to a one-line caption wraps
                 // it in half and still reads as printing through the name.
                 // Venue prices also need an intact line above the market buttons.
-                if row.cells.iter().any(|cell| {
-                    cell.has_wrap()
-                        || cell
-                            .items
-                            .iter()
-                            .any(|item| texts[item.pos].venue.is_some())
-                }) {
+                if venues || row.cells.iter().any(Cell::has_wrap) {
                     let clear_at = budget.taken.blocking_height(budget.align) + CAPTION_GAP;
                     if clear_at > travelled {
                         let extra = clear_at - travelled;
@@ -80,6 +64,23 @@ impl RenderState {
             } else {
                 y - gap - limit_y
             };
+            if !downward && venues {
+                let eye = remaining.peek().filter(|next| {
+                    next.cells
+                        .iter()
+                        .flat_map(|cell| &cell.items)
+                        .any(|item| item.is_eye(texts))
+                });
+                let reserve = eye.map_or(0., |next| next.height() + next.stack_gap(texts, false));
+                for cell in &mut row.cells {
+                    cell.fit_venues(texts, available_h - reserve);
+                }
+                row.cells.retain(|cell| !cell.items.is_empty());
+                if row.cells.is_empty() {
+                    y = previous_y;
+                    continue;
+                }
+            }
             loop {
                 let mut trimmed = false;
                 for cell in &mut row.cells {
