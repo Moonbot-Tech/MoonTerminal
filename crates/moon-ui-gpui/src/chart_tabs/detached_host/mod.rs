@@ -106,6 +106,21 @@ pub(crate) struct DetachedChartHost {
     strip_room: super::strip_fit::StripRoom,
 }
 
+/// The one chart a detached window's trading keys may address.
+///
+/// The target is the locked comparison anchor or the window's sole market. A multi-panel window
+/// without an anchor returns `None`, so trading hotkeys skip an ambiguous target.
+pub(super) fn stack_target(stack: &AddChartStack, cx: &App) -> Option<(CoreId, String)> {
+    if let Some(anchor) = stack.compare_anchor() {
+        return Some(anchor);
+    }
+    let mut coins = stack.coins(cx);
+    if coins.len() == 1 {
+        return coins.pop();
+    }
+    None
+}
+
 impl DetachedChartHost {
     /// Construct a detached chart host and attach its window and persistence observers.
     ///
@@ -441,20 +456,9 @@ impl DetachedChartHost {
         }
     }
 
-    /// Return the detached chart window's unambiguous trading target.
-    ///
-    /// The target is the locked comparison anchor or the window's sole market. A multi-panel window
-    /// without an anchor returns `None`, so trading hotkeys skip an ambiguous target.
+    /// Return the detached chart window's unambiguous trading target, by [`stack_target`].
     fn window_target(&self, cx: &App) -> Option<(CoreId, String)> {
-        let p = self.panel.read(cx);
-        if let Some(anchor) = p.compare_anchor() {
-            return Some(anchor);
-        }
-        let mut coins = p.coins(cx);
-        if coins.len() == 1 {
-            return coins.pop();
-        }
-        None
+        stack_target(self.panel.read(cx), cx)
     }
 
     /// Handle a detached chart window hotkey through the single [`crate::hotkeys`] recognizer.

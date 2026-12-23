@@ -10,6 +10,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use gpui::*;
@@ -158,6 +160,105 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
             cfg.report_valuation_mode == moon_core::db::valuation::ValuationMode::Current,
         );
     }
+    // A run that is not a person watching the market gets the seeded stand-in: `--fixture` is a
+    // bench on recorded data and `--debug-script` is FireTest, and both assert that nothing reaches
+    // the network.
+    let crowd_live = moon_core::fixture::active().is_none() && !crate::firetest::scripted();
+    let (backend, feed_wake_rx) = new_backend(
+        BackendParts {
+            cfg: cfg.clone(),
+            layout: layout.clone(),
+            layout_dirty: layout.is_first_run_profile() || policy_changed || report_migrated,
+            epoch,
+            persistence: persistence.clone(),
+            reports,
+            valuation,
+            crowd_live,
+            detects_view,
+            presets,
+            presets_dirty,
+            presets_writable,
+            dock_states,
+            auto_dock_startup,
+            firetest: firetest_config.clone(),
+            detached,
+            chart_specs,
+            figures,
+        },
+        cx,
+    );
+    run(
+        backend,
+        RunInput {
+            cfg,
+            layout,
+            epoch,
+            persistence,
+            group_list,
+            feed_wake_rx,
+            report_immediate_dirty,
+            report_background_dirty,
+            valuation_dirty,
+            valuation_status_dirty,
+            firetest_config,
+            update_recovered,
+            instance,
+        },
+        cx,
+    );
+}
+
+/// What [`new_backend`] takes: the state already read from disk and the writers already started.
+pub(crate) struct BackendParts {
+    pub cfg: AppConfig,
+    pub layout: WindowLayout,
+    /// Whether the layout has to be saved although nobody has edited it yet.
+    pub layout_dirty: bool,
+    pub epoch: f64,
+    pub persistence: Rc<RefCell<PersistenceCoordinator>>,
+    pub reports: Option<moon_core::db::ReportsHandle>,
+    pub valuation: Option<moon_core::db::valuation::ValuationHandle>,
+    /// Whether the crowd service may reach the network.
+    pub crowd_live: bool,
+    pub detects_view: moon_core::config::DetectViewFile,
+    pub presets: moon_core::config::presets::PresetState,
+    pub presets_dirty: bool,
+    pub presets_writable: bool,
+    pub dock_states: dock_persist::DockMap,
+    pub auto_dock_startup: crate::persistence::auto_dock_persist::AutoDockStartupState,
+    pub firetest: Option<firetest::Config>,
+    pub detached: Vec<detached::DetachedSpec>,
+    pub chart_specs: Vec<chart_persist::ChartTabSpec>,
+    pub figures: moon_core::figures::FigureStore,
+}
+
+/// Build the shared application state and start its sessions.
+///
+/// Opens no window and runs no coordination loop, so a test can hold the real state too.
+pub(crate) fn new_backend(
+    parts: BackendParts,
+    cx: &mut App,
+) -> (Entity<Backend>, moon_core::feed::FeedWakeRx) {
+    let BackendParts {
+        cfg,
+        layout,
+        layout_dirty,
+        epoch,
+        persistence,
+        reports,
+        valuation,
+        crowd_live,
+        detects_view,
+        presets,
+        presets_dirty,
+        presets_writable,
+        dock_states,
+        auto_dock_startup,
+        firetest: firetest_config,
+        detached,
+        chart_specs,
+        figures,
+    } = parts;
     let report_revision = cx.new(|_| crate::ReportRevision);
     let core_status_revision = cx.new(|_| crate::CoreStatusRevision);
     let market_data_revision = cx.new(|_| crate::MarketDataRevision);
@@ -170,11 +271,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let traces_revision = cx.new(|_| crate::backend::traces::TracesRevision);
     let price_imports = cx.new(|_| crate::backend::station::prices_pull::PriceImports);
     let station_tape = cx.new(|_| crate::backend::station::StationTape);
-    // A run that is not a person watching the market gets the seeded stand-in: `--fixture` is a
-    // bench on recorded data and `--debug-script` is FireTest, and both assert that nothing reaches
-    // the network. The saved rule is handed over at construction, so a profile that opted in is
-    // watching from the first second rather than from whenever a window first draws an empty Main.
-    let crowd_live = moon_core::fixture::active().is_none() && !crate::firetest::scripted();
+    // The saved rule is handed over at construction, so a profile that opted in is watching from
+    // the first second rather than from whenever a window first draws an empty Main.
     // `_for_run` applies the same guard to the rule: a bench invents trades, and a profile that had
     // switched the rule on would see invented crowd cards in a panel measuring something else.
     let crowd_rule = crate::chart_tabs::crowd_rule_for_run(&layout);
@@ -283,7 +381,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         debug_main_chart_handles: HashMap::new(),
         layout: layout.clone(),
         // Persist first-run workspace geometry even when the user makes no edits.
-        layout_dirty: layout.is_first_run_profile() || policy_changed || report_migrated,
+        layout_dirty,
         layout_save_failed: false,
         coin_suggest: HashMap::new(),
         ui_session: UiSessionState::default(),
@@ -422,6 +520,48 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         strategy_edit_watches: Vec::new(),
         strategy_edit_note_cursor: HashMap::new(),
     });
+    (backend, feed_wake_rx)
+}
+
+/// What [`run`] takes beside the application state.
+struct RunInput {
+    cfg: AppConfig,
+    layout: WindowLayout,
+    epoch: f64,
+    persistence: Rc<RefCell<PersistenceCoordinator>>,
+    group_list: Vec<String>,
+    feed_wake_rx: moon_core::feed::FeedWakeRx,
+    report_immediate_dirty: Option<Arc<AtomicBool>>,
+    report_background_dirty: Option<Arc<AtomicBool>>,
+    valuation_dirty: Option<Arc<AtomicBool>>,
+    valuation_status_dirty: Option<Arc<AtomicBool>>,
+    firetest_config: Option<firetest::Config>,
+    update_recovered: bool,
+    instance: Option<super::instance::InstanceGuard>,
+}
+
+/// Start everything that lives on the built state: recovery jobs, key interceptors, the
+/// coordination loops and the windows.
+fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
+    let RunInput {
+        cfg,
+        layout,
+        epoch,
+        persistence,
+        group_list,
+        feed_wake_rx,
+        report_immediate_dirty,
+        report_background_dirty,
+        valuation_dirty,
+        valuation_status_dirty,
+        firetest_config,
+        update_recovered,
+        instance,
+    } = input;
+    let (updater, report_revision) = {
+        let b = backend.read(cx);
+        (b.updater.clone(), b.report_revision.clone())
+    };
     #[cfg(uidoc)]
     crate::uidoc::note_backend(backend.clone());
     backend.update(cx, |b, cx| b.station_recover(cx));

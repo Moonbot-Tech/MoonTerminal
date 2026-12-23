@@ -1756,11 +1756,12 @@ fn every_main_chart_removal_goes_through_the_shared_teardown() {
         );
     }
 
-    // `close_all` drains the whole stack rather than removing one entry, so it clears the same
-    // state inline; what it must not do is forget it.
+    // `close_all` drains the whole stack rather than removing one entry, so it settles the same
+    // state itself; what it must not do is forget it. `sync_compare` ends a comparison whose
+    // anchor chart is gone.
     let close_all = braced_body(&main_stack, "fn close_all(");
     assert!(
-        close_all.contains("self.compare_anchor = None")
+        close_all.contains("self.sync_compare(cx)")
             && close_all.contains("sync_backend_open_markets("),
         "close_all must drop the comparison anchor and republish the open-market list"
     );

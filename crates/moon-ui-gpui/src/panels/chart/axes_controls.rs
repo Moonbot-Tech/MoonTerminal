@@ -116,6 +116,13 @@ impl ChartPanel {
         self.chart.y_window()
     }
 
+    /// Whether a comparison shapes this chart now: a price window imposed on it, or the order book
+    /// drawn in place of the whole chart.
+    #[cfg(test)]
+    pub(crate) fn follows_comparison(&self) -> bool {
+        self.locked_y.is_some() || self.orderbook_only
+    }
+
     /// Applies or clears the comparison anchor's locked Y window. Rendering reapplies a lock each
     /// frame; clearing it once restores this panel's configured or automatic price scale.
     pub fn set_locked_y(&mut self, window: Option<(f32, f32)>, cx: &mut Context<Self>) {

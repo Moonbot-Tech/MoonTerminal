@@ -228,7 +228,8 @@ impl ChartTabs {
                 self.theme.clone(),
             )
         });
-        // Restore this tab's saved per-tab display and comparison settings from charts.json.
+        // Restore this tab's saved per-tab display settings from charts.json. Not a comparison: its
+        // charts come from detects, so there is no anchor chart to restore one around.
         let (
             saved_scale,
             saved_layout,
@@ -247,7 +248,6 @@ impl ChartTabs {
             saved_candle_view,
             saved_chart_graphics,
             saved_chart_labels,
-            saved_compare,
         ) = {
             let specs = &self.backend.read(cx).chart_specs;
             let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
@@ -273,9 +273,6 @@ impl ChartTabs {
                 spec.and_then(|s| s.candle_view),
                 spec.and_then(|s| s.chart_graphics),
                 spec.and_then(|s| s.chart_labels.clone()),
-                spec.map_or((None, false), |s| {
-                    (s.compare_anchor.clone(), s.compare_orderbook_only)
-                }),
             )
         };
         if saved_scale.is_some() {
@@ -339,12 +336,6 @@ impl ChartTabs {
         if saved_chart_labels.is_some() {
             panel.update(cx, |p, pcx| p.set_chart_labels(saved_chart_labels, pcx));
         }
-        if saved_compare.0.is_some() || saved_compare.1 {
-            panel.update(cx, |p, pcx| {
-                p.restore_compare(saved_compare.0.clone(), saved_compare.1, pcx)
-            });
-        }
-
         panel
     }
 

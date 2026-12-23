@@ -270,8 +270,10 @@ impl ChartTabs {
         cx: &mut Context<Self>,
     ) {
         let key = (core, market);
-        if !self.coin_selected.remove(&key) {
-            self.coin_selected.insert(key);
+        if let Some(at) = self.coin_selected.iter().position(|ticked| *ticked == key) {
+            self.coin_selected.remove(at);
+        } else {
+            self.coin_selected.push(key);
         }
         cx.notify();
     }
@@ -295,7 +297,7 @@ impl ChartTabs {
         if self.coin_selected.is_empty() {
             return;
         }
-        let coins: Vec<(CoreId, String)> = self.coin_selected.iter().cloned().collect();
+        let coins = std::mem::take(&mut self.coin_selected);
         let num = self.next_custom_num;
         self.next_custom_num += 1;
         let label = t!("chart.tab.custom", n = num - CUSTOM_NUM_BASE + 1).to_string();
@@ -332,8 +334,7 @@ impl ChartTabs {
         self.persist_custom(cx, num, &bucket, &coins, &label);
         // Watch composition and re-persist whenever a chart is closed or added.
         self.watch_custom_stack(num, &bucket, &stack, cx);
-        // Clear the selection, field, and popup.
-        self.coin_selected.clear();
+        // Clear the field and popup; the selection went into the tab.
         self.coin_query.clear();
         self.coin_expanded.clear();
         self.close_chart_popup(ChartPopup::Coin, cx);
@@ -350,7 +351,8 @@ impl ChartTabs {
     /// as the screener does and taking the first core in session order. The tab receives the coin
     /// name, horizontal orientation (the only orientation supporting comparison), an anchor lock,
     /// and broom mode, so neighbors show only their order books. Right-clicking the same coin again
-    /// focuses the existing tab by name instead of creating a duplicate.
+    /// focuses the tab already showing the clicked chart instead of creating a duplicate; see
+    /// [`Self::coin_tab`].
     /// Compare two charts: the one a click came FROM, and the one it asked for.
     ///
     /// Two shapes, and which one applies is the difference between "start comparing" and "keep
@@ -446,19 +448,16 @@ impl ChartTabs {
             .market_label(core, &market)
             .display_coin()
             .to_string();
-        // If a tab already has this coin's name, switch to it. Compared through the shared match
-        // key so a tab saved under an older spelling still counts as the same coin instead of
-        // silently gaining a duplicate.
-        let open = self
-            .tabs_named(&label)
-            .next()
-            .map(|(n, b, _)| (*n, b.clone()));
-        if let Some((n, b)) = open {
+        let clicked = (core, market);
+        // Shown as it stands, so it has to hold the clicked chart itself.
+        if let Some((n, b, stack)) = self.coin_tab(&label, &clicked, cx)
+            && stack.read(cx).coins(cx).contains(&clicked)
+        {
             self.show_custom_tab(n, b, cx);
             return;
         }
-        let coins = self.coins_across_exchanges(core, &market, None, cx);
-        self.create_compare_tab(label, coins, (core, market), true, cx);
+        let coins = self.coins_across_exchanges(clicked.0, &clicked.1, None, cx);
+        self.create_compare_tab(label, coins, clicked, true, cx);
     }
 
     /// Open a coin on the exchanges a Screener click's setting names, the clicked chart first.
@@ -470,8 +469,7 @@ impl ChartTabs {
     ///   their cores are outside this group — opens it on Main, as a plain click does;
     /// - a tab already open for the coin is brought to exactly these charts. It may have been
     ///   built before the setting was changed, and showing it as it stands would answer the click
-    ///   with the old choice. A tab that merely bears the coin's name and holds other coins is the
-    ///   reader's own set: it is neither shown nor touched, and a tab of its own is opened.
+    ///   with the old choice. Which tab counts as the coin's is [`Self::coin_tab`]'s to say.
     ///
     /// Args:
     ///     core: Core of the clicked row.
@@ -498,22 +496,15 @@ impl ChartTabs {
             return;
         }
         let anchor = (core, market);
-        let (label, open) = {
-            let ms = self.backend.read(cx).session.market_source();
-            let clicked = ms.market_label(anchor.0, &anchor.1);
-            let label = clicked.display_coin().to_string();
-            let wanted = clicked.identity();
-            let open = self
-                .tabs_named(&label)
-                .find(|(_, _, stack)| {
-                    let held = stack.read(cx).coins(cx);
-                    held.iter()
-                        .all(|(c, m)| ms.market_label(*c, m).identity() == wanted)
-                })
-                .map(|(n, b, stack)| (*n, b.clone(), stack.clone()));
-            (label, open)
-        };
-        let Some((num, bucket, stack)) = open else {
+        let label = self
+            .backend
+            .read(cx)
+            .session
+            .market_source()
+            .market_label(anchor.0, &anchor.1)
+            .display_coin()
+            .to_string();
+        let Some((num, bucket, stack)) = self.coin_tab(&label, &anchor, cx) else {
             self.create_compare_tab(label, coins, anchor, true, cx);
             self.reveal_after_click(cx);
             return;
@@ -544,6 +535,36 @@ impl ChartTabs {
             b.request_chart_tabs_after_main_open(&group);
             bcx.notify();
         });
+    }
+
+    /// The open tab that is this coin's: it bears the coin's name and holds no other coin. A tab
+    /// that merely bears the name and holds other coins is the reader's own set, neither shown nor
+    /// touched by a click on the coin. One already holding the clicked chart comes first.
+    ///
+    /// Args:
+    ///     label: The coin's display name.
+    ///     clicked: The chart the click named.
+    ///     cx: Application context used to read the tabs and the market labels.
+    ///
+    /// Returns:
+    ///     The tab; it may lack the clicked chart, or hold no chart at all.
+    fn coin_tab(
+        &self,
+        label: &str,
+        clicked: &(CoreId, String),
+        cx: &App,
+    ) -> Option<(u32, ChartBucket, Entity<AddChartStack>)> {
+        let ms = self.backend.read(cx).session.market_source();
+        let wanted = ms.market_label(clicked.0, &clicked.1).identity();
+        self.tabs_named(label)
+            .filter_map(|tab| {
+                let held = tab.2.read(cx).coins(cx);
+                held.iter()
+                    .all(|(c, m)| ms.market_label(*c, m).identity() == wanted)
+                    .then(|| (!held.contains(clicked), tab))
+            })
+            .min_by_key(|(lacks_clicked, _)| *lacks_clicked)
+            .map(|(_, tab)| tab.clone())
     }
 
     /// The strip's custom tabs that bear this coin's name, through the shared match key so a tab
@@ -1030,12 +1051,12 @@ fn same_charts(open: &[(CoreId, String)], wanted: &[(CoreId, String)]) -> bool {
 /// Resolve a single click or Enter before the bulk command consumes the new tab's membership.
 pub(super) fn open_picked_coin(
     slot: super::popup_slot::PopupSlot,
-    selected: &mut HashSet<(CoreId, String)>,
+    selected: &mut Vec<(CoreId, String)>,
     coin: (CoreId, String),
 ) -> Option<(CoreId, String)> {
     if slot.picking_for_new_tab() {
         selected.clear();
-        selected.insert(coin);
+        selected.push(coin);
         None
     } else {
         Some(coin)

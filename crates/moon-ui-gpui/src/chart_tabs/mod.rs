@@ -133,7 +133,7 @@ fn coin_search_bucket(active: &Tab, auto_core: Option<CoreId>) -> Option<ChartBu
 /// Returns:
 ///     `true` when at least one pair was dropped; an unscoped search never drops any.
 fn prune_coin_selection_to_scope(
-    selected: &mut std::collections::HashSet<(CoreId, String)>,
+    selected: &mut Vec<(CoreId, String)>,
     scope_core: Option<CoreId>,
 ) -> bool {
     let Some(scope_core) = scope_core else {
@@ -307,8 +307,9 @@ pub struct ChartTabs {
     custom_labels: HashMap<u32, String>,
     /// Next custom-tab number.
     next_custom_num: u32,
-    /// Markets checked in the search dropdown for Open in New Tab.
-    coin_selected: std::collections::HashSet<(CoreId, String)>,
+    /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
+    /// were checked: the new tab places its charts in that order and saves it.
+    coin_selected: Vec<(CoreId, String)>,
     /// Coin rows of the search dropdown whose core list the user has flipped open or shut.
     ///
     /// Holds what was TOGGLED away from the default, not what is open, so a freshly opened list
@@ -798,7 +799,7 @@ impl ChartTabs {
             custom: Vec::new(),
             custom_labels: HashMap::new(),
             next_custom_num: CUSTOM_NUM_BASE,
-            coin_selected: std::collections::HashSet::new(),
+            coin_selected: Vec::new(),
             coin_expanded: std::collections::HashSet::new(),
             custom_gate_gen: HashMap::new(),
             detached: Vec::new(),
@@ -1409,8 +1410,10 @@ impl ChartTabs {
     }
 
     /// Close Main's active chart on a larger `close_active_chart_rev` for this group.
-    /// This works in fullscreen and tiled-stack presentation and does not alter drawing mode. When
-    /// Escape empties an Auto Main stack, publish an ordered request for Shell to reveal Report.
+    /// This works in fullscreen and tiled-stack presentation and does not alter drawing mode. While
+    /// another tab is shown, or another panel covers the charts, it closes nothing: Main's chart is
+    /// not on screen then. When Escape empties an Auto Main stack, publish an ordered request for
+    /// Shell to reveal Report.
     ///
     /// Args:
     ///     cx: Tab context used to read the addressed revision and update Main.
@@ -1430,8 +1433,8 @@ impl ChartTabs {
         }
         self.last_close_active_chart_rev = rev;
         if ours {
-            let main_surface_active = matches!(self.active, Tab::Main);
-            let closed = self.main.update(cx, |s, scx| s.close_active(scx));
+            let main_surface_active = self.host_visible && matches!(self.active, Tab::Main);
+            let closed = main_surface_active && self.main.update(cx, |s, scx| s.close_active(scx));
             let group = self.group.clone();
             self.backend.update(cx, |backend, backend_cx| {
                 if backend.request_report_after_main_close(&group, closed, main_surface_active) {

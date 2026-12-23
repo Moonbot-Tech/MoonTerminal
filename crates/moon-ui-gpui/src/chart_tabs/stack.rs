@@ -129,7 +129,7 @@ pub(super) const COMPARE_ANCHOR_MIN_W: f32 =
     moon_core::config::book_width::DEFAULT * 2.5 + moon_chart::PRICE_AXIS_W;
 
 /// Slot role for comparison-mode sizing; `Normal` uses ordinary sizing.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CompareRole {
     Normal,
     Anchor,
@@ -649,9 +649,11 @@ pub(super) fn compare_role(
 /// Synchronize stack comparison mode for Main and AddToChart.
 ///
 /// Vertical layout clears the anchor. Drain panel lock and broom clicks to change or clear the
-/// anchor, move it left, and toggle order-book-only mode. Disable that mode without an anchor, then
-/// impose the shared Y window and flags on panels. Returns `true` when anchor or order changes and
-/// the stack needs notification.
+/// anchor, move it left, and toggle order-book-only mode. An anchor whose chart has left the stack
+/// ends the comparison: trading hotkeys address the anchor, so it must never name a closed chart.
+/// Every path that removes a chart calls this afterwards. Disable order-book-only mode without an
+/// anchor, then impose the shared Y window and flags on panels. Returns `true` when anchor or order
+/// changes and the stack needs notification.
 pub(super) fn sync_compare<S: 'static>(
     entries: &mut Vec<ChartStackEntry>,
     anchor: &mut Option<(CoreId, String)>,
@@ -668,6 +670,13 @@ pub(super) fn sync_compare<S: 'static>(
     }
     let mut changed = handle_compare_lock_requests(entries, anchor, cx);
     changed |= handle_compare_broom_requests(entries, orderbook_only, cx);
+    let anchor_left = anchor
+        .as_ref()
+        .is_some_and(|key| !entries.iter().any(|e| e.is(key) && e.is_live(cx)));
+    if anchor_left {
+        *anchor = None;
+        changed = true;
+    }
     if anchor.is_none() {
         *orderbook_only = false;
     }
