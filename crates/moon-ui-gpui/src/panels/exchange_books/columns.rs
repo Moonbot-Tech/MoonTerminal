@@ -154,7 +154,11 @@ pub(crate) fn build_columns(
         PanelState::Columns
     } else if chart_only {
         PanelState::OneCore
-    } else if beside_other_charts(chart, at_charts) {
+    } else if columns.is_empty()
+        && beside_other_charts(chart, at_charts)
+        && excluded.iter().all(|(_, why)| *why == Exclusion::Workspace)
+    {
+        // Cores outside this workspace are no exchanges of this window.
         PanelState::AllAtCharts
     } else if !excluded.is_empty() {
         PanelState::NoneFit { excluded }
@@ -166,7 +170,7 @@ pub(crate) fn build_columns(
     (columns, state)
 }
 
-/// A chart on another venue already shows this coin, so its absence here is not a missing market.
+/// Whether a chart on another venue than the main one draws its book of this coin too.
 pub(super) fn beside_other_charts(chart: &ChartMarket, at_charts: &HashSet<VenueKey>) -> bool {
     at_charts.iter().any(|venue| *venue != chart.venue)
 }

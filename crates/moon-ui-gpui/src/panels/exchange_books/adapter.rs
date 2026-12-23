@@ -387,7 +387,10 @@ impl Catalog {
                 |core| hidden_by_mode(b, group, core),
             ) {
                 state = PanelState::HiddenByMode;
-            } else if !outside.is_empty() && !columns::beside_other_charts(chart, &at_charts) {
+            } else if !outside.is_empty()
+                && !(state == PanelState::AllAtCharts
+                    && columns::beside_other_charts(chart, &at_charts))
+            {
                 if let PanelState::NoneFit { excluded } = &mut state {
                     excluded.append(&mut outside);
                 } else {

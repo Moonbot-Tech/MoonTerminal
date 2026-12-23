@@ -4,6 +4,39 @@ use std::path::Path;
 
 use super::support::*;
 
+/// Exchange books leaves out the venues that `chart_tabs/books.rs` publishes. A tab, visibility or
+/// book toggle missing from that chain repeats a book or hides one nobody draws.
+#[test]
+fn published_chart_books_follow_the_visible_tab_and_the_book_toggle() {
+    let books = code_only(&read_src("chart_tabs/books.rs"));
+    let collect = braced_body(&books, "fn drawn_books(");
+    for part in [
+        "!self.host_visible",
+        "self.active_stack()",
+        ".shown_panels()",
+    ] {
+        assert!(collect.contains(part), "drawn_books must consult {part}");
+    }
+    assert_eq!(collect.matches(".drawn_book()").count(), 2);
+    assert!(braced_body(&books, "fn sync_chart_books(").contains("set_chart_books(&self.group"));
+
+    let geom = code_only(&read_src("panels/chart/geom.rs"));
+    let drawn = braced_body(&geom, "fn drawn_book(");
+    assert!(drawn.contains("!self.historical && self.orderbook_drawn()"));
+
+    let tabs = code_only(&read_src("chart_tabs/mod.rs"));
+    for caller in [
+        "fn initialize_main_chart_target(",
+        "fn sync_main_chart_target(",
+        "fn set_active(",
+    ] {
+        assert!(
+            braced_body(&tabs, caller).contains("self.sync_chart_books(cx)"),
+            "{caller} must republish the drawn books"
+        );
+    }
+}
+
 /// A missing candle interval must not become a filled volume trapezoid on any backend.
 #[test]
 fn volume_hills_never_bridge_missing_candle_intervals() {
