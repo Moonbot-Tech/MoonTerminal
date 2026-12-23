@@ -48,7 +48,7 @@ connect_wizard.rail.install: "安装"
 connect_wizard.rail.keys: "交易所与密钥"
 connect_wizard.rail.key: "密钥"
 connect_wizard.rail.port: "端口"
-connect_wizard.rail.moonbot: "在 Moonbot Classic 中"
+connect_wizard.rail.moonbot: "Moonbot Classic"
 connect_wizard.rail.done: "完成"
 
 # --- The start screen ---
