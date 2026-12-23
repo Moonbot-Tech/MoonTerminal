@@ -78,7 +78,7 @@ pub(in crate::shell) fn install(
         if !requested.contains(name)
             && let Some(panel) = dock.take_panel_by_name(name, window, cx)
         {
-            hidden.push(panel);
+            crate::shell::docks::park_panel(hidden, panel, cx);
         }
     }
     let mut extra = Vec::new();

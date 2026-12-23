@@ -2145,6 +2145,8 @@ fn arbitrage_strip_stays_over_main_at_the_dock_minimum() {
             "ExchangeBooks",
             "Orders",
             "Report",
+            "Assets",
+            "CoreStatus",
             "Log"
         ]
     );

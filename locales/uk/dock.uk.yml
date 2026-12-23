@@ -68,10 +68,12 @@ dock.ctl.zoom_in: "Розгорнути панель на весь док"
 dock.ctl.zoom_out: "Повернути звичайне розташування"
 dock.ctl.close: "Закрити: повернути панель на її місце"
 dock.ctl.overflow: "Інші вкладки"
+dock.ctl.add_tab: "Додати вкладку"
 
-# --- Tab right-click menu (unread counters) ---
+# --- Tab right-click menu (unread counters, removal) ---
 dock.tab_menu.counters: "Відображати лічильники"
 dock.tab_menu.no_colour_split: "Не розділяти за кольором"
+dock.tab_menu.remove: "Прибрати вкладку"
 
 # --- Log ---
 log.source.local: "Локальний"

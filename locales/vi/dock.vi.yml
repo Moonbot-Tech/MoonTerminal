@@ -68,10 +68,12 @@ dock.ctl.zoom_in: "Phóng bảng cho đầy dock"
 dock.ctl.zoom_out: "Trở lại bố cục thường"
 dock.ctl.close: "Đóng: trả bảng về dải gốc"
 dock.ctl.overflow: "Thêm tab"
+dock.ctl.add_tab: "Thêm một tab"
 
-# --- Tab right-click menu (unread counters) ---
+# --- Tab right-click menu (unread counters, removal) ---
 dock.tab_menu.counters: "Hiện bộ đếm"
 dock.tab_menu.no_colour_split: "Không tách theo màu"
+dock.tab_menu.remove: "Gỡ tab"
 
 # --- Log ---
 log.source.local: "Cục bộ"

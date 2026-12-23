@@ -357,6 +357,7 @@ fn dock_header_controls_and_reset_labels_keep_localized_tooltips() {
         "dock.ctl.zoom_out",
         "dock.ctl.close",
         "dock.ctl.overflow",
+        "dock.ctl.add_tab",
     ] {
         assert!(
             tooltips.contains(key),
@@ -381,6 +382,7 @@ fn dock_header_controls_and_reset_labels_keep_localized_tooltips() {
         "dock.ctl.zoom_out",
         "dock.ctl.close",
         "dock.ctl.overflow",
+        "dock.ctl.add_tab",
     ] {
         assert_locale_key_in_every_language("dock", key);
     }

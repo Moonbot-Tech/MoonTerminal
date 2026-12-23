@@ -130,10 +130,69 @@ fn tab_menu_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
             let labels = vec![
                 t!("dock.tab_menu.counters").to_string(),
                 t!("dock.tab_menu.no_colour_split").to_string(),
+                t!("dock.tab_menu.remove").to_string(),
             ];
             assert_menu_fits(cx, "tab-menu-report", labels, |items, at, window, app| {
                 super::open_items("report", at, items, window, app);
             });
+            let labels = crate::panels::registry::home_ordered_names()
+                .iter()
+                .map(|name| super::panel_title(name).to_string())
+                .collect();
+            assert_menu_fits(cx, "tab-menu-add", labels, |items, at, window, app| {
+                super::open_items("add", at, items, window, app);
+            });
         }
+    }
+}
+
+/// The removal ends the menu behind its own separator, and one click runs it and closes the menu.
+#[gpui::test]
+fn removal_ends_the_tab_menu_and_runs_once(cx: &mut gpui::TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        );
+    });
+    assert!(
+        super::with_removal(Vec::new(), "Orders", None).is_empty(),
+        "a tab with nothing to offer opens no menu"
+    );
+    let switches = || vec![MoonMenuItem::new("switch")];
+    assert_eq!(super::with_removal(switches(), "News", None).len(), 1);
+
+    // The row index counts the separator, so a missing one moves the click off the removal.
+    for (items, row) in [
+        (Vec::new(), "tab-menu-tab:menu:popup:item:0"),
+        (switches(), "tab-menu-tab:menu:popup:item:2"),
+    ] {
+        let (_, visual) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| MenuHost);
+            Root::new(view, window, cx).bordered(false)
+        });
+        let removed = Rc::new(Cell::new(0));
+        let count = removed.clone();
+        visual.update(|window, app| {
+            let remove: super::RemoveTab = Rc::new(move |_, _| count.set(count.get() + 1));
+            let items = super::with_removal(items, "News", Some(remove));
+            super::open_items("tab", gpui::point(px(10.0), px(10.0)), items, window, app);
+        });
+        let mut bounds = || {
+            visual.update(|window, _| window.refresh());
+            visual.run_until_parked();
+            visual.debug_bounds(row)
+        };
+        let at = (0..8).find_map(|_| bounds()).expect("removal row").center();
+        visual.simulate_click(at, gpui::Modifiers::default());
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        assert_eq!(removed.get(), 1, "{row}");
+        assert!(visual.debug_bounds(row).is_none(), "{row}: the menu closes");
     }
 }

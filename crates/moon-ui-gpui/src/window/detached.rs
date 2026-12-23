@@ -205,7 +205,7 @@ pub(crate) fn take_windows(
 /// queue until some later window for that group NAME appears and replays it out of context —
 /// repinning a panel nobody asked to repin, and deleting its spec.
 pub(crate) fn prune_requests(b: &mut Backend, gone: impl Fn(&str) -> bool) {
-    b.dock_open_requests.retain(|(group, _)| !gone(group));
+    b.dock_open_requests.retain(|request| !gone(&request.group));
     b.repin_request.retain(|(group, _)| !gone(group));
     b.panel_detach_request.retain(|(group, _)| !gone(group));
 }

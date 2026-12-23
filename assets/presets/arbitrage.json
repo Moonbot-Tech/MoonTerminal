@@ -85,6 +85,8 @@
                     "panels": [
                       "Orders",
                       "Report",
+                      "Assets",
+                      "CoreStatus",
                       "Log"
                     ],
                     "active": "Orders"

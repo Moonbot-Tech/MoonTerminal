@@ -68,10 +68,12 @@ dock.ctl.zoom_in: "Ampliar o painel para preencher o dock"
 dock.ctl.zoom_out: "Restaurar o layout normal"
 dock.ctl.close: "Fechar: devolver o painel à faixa de origem"
 dock.ctl.overflow: "Mais abas"
+dock.ctl.add_tab: "Adicionar uma aba"
 
-# --- Tab right-click menu (unread counters) ---
+# --- Tab right-click menu (unread counters, removal) ---
 dock.tab_menu.counters: "Mostrar contadores"
 dock.tab_menu.no_colour_split: "Não separar por cor"
+dock.tab_menu.remove: "Remover aba"
 
 # --- Log ---
 log.source.local: "Local"

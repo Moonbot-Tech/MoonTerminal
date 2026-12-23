@@ -335,7 +335,7 @@ fn a_slip_of_the_divider_leaves_the_strip_at_its_height(cx: &mut TestAppContext)
 fn the_strip_stays_fixed_over_a_lone_chart(cx: &mut TestAppContext) {
     for name in PRESETS {
         let mut tree = shipped(name);
-        tree.retain_panels(|panel| !matches!(panel, "Orders" | "Report" | "Log"));
+        tree.retain_panels(|panel| !crate::panels::registry::home_ordered_names().contains(&panel));
         let mut stage = Stage::open(cx, &tree, HOST);
         stage.drag_strip(1.);
         stage.assert_strip(STRIP, name);

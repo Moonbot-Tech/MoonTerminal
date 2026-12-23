@@ -35,7 +35,7 @@ pub(crate) use core_settings::{
     BlacklistReveal, CoinHighlight, CoreSettingsReveal, coin_blacklist_remove_button,
 };
 pub(crate) mod core_settings_popup;
-mod docks;
+pub(crate) mod docks;
 mod fleet_model;
 mod header;
 mod init;
@@ -75,7 +75,7 @@ pub(crate) struct Shell {
     updater: Entity<crate::update::UpdateController>,
     group: String,
     dock: Entity<DockArea>,
-    /// Retain the identity and panel state of temporarily hidden preset slots.
+    /// Retain the identity and panel state of slots a preset hides and of tabs the user removed.
     preset_hidden: Vec<Rc<dyn PanelView>>,
     /// Multiple sync notifications may arrive before the first deferred apply.
     first_preset_scheduled: bool,
@@ -140,7 +140,7 @@ pub(crate) struct Shell {
     /// Locale the dock header control tooltips were last resolved against.
     ///
     /// A language save reaches every open Shell only as a plain repaint (`cx.refresh_windows()`):
-    /// MoonUI stores these five strings once and clones them into controls on render, so unlike
+    /// MoonUI stores these strings once and clones them into controls on render, so unlike
     /// every other label here, nothing re-resolves them without this compare.
     dock_control_tooltips_locale: SharedString,
     /// Handle for this Shell's OS window, used by callbacks that lack `&mut Window`.

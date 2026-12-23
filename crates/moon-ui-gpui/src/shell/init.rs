@@ -56,6 +56,12 @@ impl Shell {
                 .background_policy(MoonBackgroundPolicy::NoFill)
                 .tab_background_policy(MoonBackgroundPolicy::NoFill);
             area.set_panel_control_tooltips(Self::resolved_dock_control_tooltips(), cx);
+            let add_tab = super::docks::tabs::add_tab_predicate(
+                backend.clone(),
+                group.clone(),
+                cx.entity().downgrade(),
+            );
+            area.set_add_tab_predicate(Some(add_tab), cx);
             area
         });
         let weak = dock.downgrade();
@@ -335,13 +341,19 @@ impl Shell {
                         // The dock carries no menu of its own; display policy for a tab lives here.
                         // Returns early: a right-click moved no panel, so re-dumping the dock tree and
                         // rewriting `docks.json` below would be work for nothing.
+                        let remove = this.tab_removal(panel_name, cx);
                         crate::panels::tab_menu::open(
                             panel_name,
                             *position,
                             &this.backend.clone(),
+                            remove,
                             window,
                             cx,
                         );
+                        return;
+                    }
+                    DockEvent::AddTabRequested { panels, position } => {
+                        this.open_add_tab_menu(panels, *position, window, cx);
                         return;
                     }
                     DockEvent::LayoutChanged => {
@@ -808,7 +820,7 @@ impl Shell {
         let _ = lev_input;
     }
 
-    /// Resolve the five dock-header control tooltips against the current global locale.
+    /// Resolve the dock-header control tooltips against the current global locale.
     ///
     /// Shared by construction and by `render`'s locale compare (`dock_control_tooltips_locale`) so
     /// a language change re-pushes exactly what a fresh Shell would have built.
@@ -819,6 +831,7 @@ impl Shell {
             zoom_out: Some(t!("dock.ctl.zoom_out").into()),
             close: Some(t!("dock.ctl.close").into()),
             overflow: Some(t!("dock.ctl.overflow").into()),
+            add_tab: Some(t!("dock.ctl.add_tab").into()),
         }
     }
 }
