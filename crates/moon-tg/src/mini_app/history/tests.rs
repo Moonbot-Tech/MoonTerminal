@@ -419,3 +419,51 @@ fn only_a_market_the_catalog_lists_is_admitted() {
     assert!(host.job.is_some(), "a listed market must queue its read");
     assert_eq!(host.state.mini_live_pending, 1);
 }
+
+/// A day the terminal was closed for most of must not stay blank after its first hours: nothing
+/// else ever asks for that stretch.
+///
+/// Breakage: asking an older page for its head only.
+#[test]
+fn a_page_ending_in_a_hole_asks_for_the_rest_of_the_day() {
+    let venue = FakeVenue {
+        takes: true,
+        ..FakeVenue::default()
+    };
+    let before = FROM - 5 * 86_400_000;
+    let page = history_window(NOW, Some((CoinTfDto::M5, before)));
+    let ran_until = page.from + 3 * 3_600_000;
+    let held: Vec<_> = (0..36).map(|i| bar(page.from + i * 300_000)).collect();
+    let answer = compose(Some(&venue), || held, page);
+    assert!(
+        answer.pending,
+        "21 of 24 hours are missing and nothing was asked"
+    );
+    let asked = venue.asked.borrow();
+    assert_eq!(asked.len(), 1);
+    assert_eq!((asked[0].from_ms, asked[0].to_ms), (ran_until, before));
+    assert_eq!(asked[0].kind_min, 5);
+}
+
+/// The hours the terminal ran for may lie in the middle of the day, and 15-minute bars are built
+/// from the five-minute rows the venue is asked for; a full page asks nothing.
+///
+/// Breakage: asking only one side of the held stretch, measuring holes at the row width instead of
+/// the bar's (every 15-minute bar then leaves ten minutes "missing"), or reaching below the
+/// retention floor.
+#[test]
+fn a_page_asks_one_window_over_all_its_holes() {
+    const BAR: i64 = 900_000;
+    let before = FROM - 5 * 86_400_000;
+    let page = history_window(NOW, Some((CoinTfDto::M15, before)));
+    let middle: Vec<_> = (40..52).map(|i| bar(page.from + i * BAR)).collect();
+    let window = missing_window(&middle, page, 0).expect("both sides are missing");
+    assert_eq!((window.from_ms, window.to_ms), (page.from, before));
+    assert_eq!((window.kind_min, window.min_ms), (5, 300_000));
+    let floor = page.from + 10 * BAR;
+    let window = missing_window(&middle, page, floor).expect("both sides are missing");
+    assert_eq!((window.from_ms, window.to_ms), (floor, before));
+
+    let full: Vec<_> = (0..96).map(|i| bar(page.from + i * BAR)).collect();
+    assert_eq!(missing_window(&full, page, 0), None);
+}
