@@ -96,30 +96,20 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let detects_view = moon_core::config::DetectViewFile::load();
     let report_migrated =
         crate::panels::ReportPanel::migrate_ctx_visible(&mut layout, "report-table-v2");
-    // The journal owns both selections. An existing account or settings file
-    // cannot turn an absent journal into a personal layout.
-    let (mut presets, presets_dirty, presets_writable) = crate::shell::presets::boot_state(
-        moon_core::config::presets::PresetState::load(),
-        moon_core::config::ProfileAge::FirstRun,
+    let StartupPresets {
+        state: presets,
+        dirty: presets_dirty,
+        writable: presets_writable,
+        policy_changed,
+    } = load_presets(
         &group_list,
-        &layout,
+        &mut layout,
         &dock_states,
         auto_dock_startup.topology.as_ref().map(|s| &s.topology),
         &detects_view,
+        &saved_chart_specs,
+        firetest_config.is_none(),
     );
-
-    let reconciled =
-        presets_writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
-    let charts_migrated = presets_writable
-        && crate::shell::presets::seed_charts(&mut presets, &layout, &saved_chart_specs);
-    // Freeze original dock data before building any Shell. The worker retries a failed save.
-    // FireTest uses throwaway session state and must never freeze it into the saved profile.
-    let presets_dirty = (presets_dirty || charts_migrated || reconciled)
-        && presets_writable
-        && firetest_config.is_none()
-        && !presets.save();
-    let policy_changed =
-        presets_writable && crate::shell::presets::seed_policies(&presets, &mut layout);
 
     // One-time charts.json remap: before schema v11, tabs stored POSITIONAL CoreId values;
     // CoreId is now a stable uid. Rebind while server order still matches the order recorded
@@ -206,6 +196,61 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         },
         cx,
     );
+}
+
+/// The preset journal as startup leaves it.
+pub(crate) struct StartupPresets {
+    pub state: moon_core::config::presets::PresetState,
+    /// The journal still has to be written.
+    pub dirty: bool,
+    pub writable: bool,
+    /// The layout received its first shortcut policy and has to be saved.
+    pub policy_changed: bool,
+}
+
+/// Load the preset journal, or start one from what the profile already has.
+///
+/// Without a journal the profile's age decides. A profile that was used before the presets
+/// keeps its window as "Mine", and only a new one opens on the ready presets.
+///
+/// Args:
+///     groups: Workspace groups of the active cores.
+///     layout: Saved layout, which receives the shortcut policy of each captured window.
+///     docks: Saved MANUAL docks.
+///     auto: Saved shared AUTO dock.
+///     detects: Saved detect card settings.
+///     charts: Saved chart tabs.
+///     persist: Whether the journal may be written. FireTest runs on a throwaway state.
+pub(crate) fn load_presets(
+    groups: &[String],
+    layout: &mut WindowLayout,
+    docks: &dock_persist::DockMap,
+    auto: Option<&moon_ui::DockTopologyByName>,
+    detects: &moon_core::config::DetectViewFile,
+    charts: &[chart_persist::ChartTabSpec],
+    persist: bool,
+) -> StartupPresets {
+    let (mut presets, dirty, writable) = crate::shell::presets::boot_state(
+        moon_core::config::presets::PresetState::load(),
+        moon_core::config::profile_age(),
+        groups,
+        layout,
+        docks,
+        auto,
+        detects,
+    );
+    let reconciled = writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
+    let charts_migrated =
+        writable && crate::shell::presets::seed_charts(&mut presets, layout, charts);
+    // Freeze original dock data before building any Shell. The worker retries a failed save.
+    let dirty = (dirty || charts_migrated || reconciled) && writable && persist && !presets.save();
+    let policy_changed = writable && crate::shell::presets::seed_policies(&presets, layout);
+    StartupPresets {
+        state: presets,
+        dirty,
+        writable,
+        policy_changed,
+    }
 }
 
 /// What [`new_backend`] takes: the state already read from disk and the writers already started.

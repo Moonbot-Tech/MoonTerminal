@@ -22,6 +22,7 @@ use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 mod keep_choice;
 mod restart;
 mod strip;
+mod upgrade;
 
 /// A retired built-in cannot leave the picker without an active row after restart.
 #[test]
@@ -819,18 +820,9 @@ fn regression_fixed_column_with_one_surviving_tab() {
     assert_eq!(sizes[1], Some(340.));
 }
 
-/// Erasing the preset journal starts a fresh selection even when app settings survive.
+/// A new profile starts on the ready presets of both modes.
 #[test]
-fn live4_missing_journal_uses_factory_selections() {
-    let source = include_str!("../../startup/boot.rs");
-    let boot = source
-        .split_once("presets::boot_state(")
-        .expect("preset startup")
-        .1
-        .split_once(");")
-        .expect("arguments")
-        .0;
-    assert!(!boot.contains("config::profile_age()"));
+fn live4_new_profile_uses_factory_selections() {
     let (state, dirty, writable) = boot_state(
         LoadResult::Absent,
         ProfileAge::FirstRun,
@@ -1356,12 +1348,13 @@ fn boot_preserves_upgrade_and_queues_only_fresh_profiles() {
         Some(&auto),
         &detects,
     );
-    assert!(changed);
+    // A group younger than the journal is new, however old the profile is.
+    assert!(changed && extended.groups["GROUP_C"].pending_manual_apply);
     assert_eq!(
         extended.active("GROUP_C", PresetMode::Manual).0,
-        MINE_MANUAL
+        "builtin.style_moonbot"
     );
-    assert!(extended.baselines.contains_key("GROUP_C"));
+    assert!(!extended.baselines.contains_key("GROUP_C"));
     let restored = boot(
         LoadResult::Loaded(Box::new(state.clone())),
         ProfileAge::Established,

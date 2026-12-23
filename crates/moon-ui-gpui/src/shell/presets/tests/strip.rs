@@ -125,7 +125,7 @@ impl Stage {
     }
 
     /// Replace the installed layout.
-    fn install(&mut self, tree: &PresetTopology) {
+    pub(super) fn install(&mut self, tree: &PresetTopology) {
         let mut tree = tree.clone();
         manual_dock::available(&mut tree, &[], false);
         let mut hidden = stand_ins(tree.panel_names());

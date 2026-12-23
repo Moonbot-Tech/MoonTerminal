@@ -35,6 +35,7 @@ pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bo
 }
 
 /// Select the requested tab in every strip even when its topology stayed unchanged.
+/// A strip without a request keeps the tab it shows.
 fn activate(
     node: &PresetNode,
     dock: &mut DockArea,
@@ -42,8 +43,8 @@ fn activate(
     cx: &mut Context<DockArea>,
 ) {
     match node {
-        PresetNode::Tabs { panels, active } => {
-            if let Some(name) = active.as_ref().or_else(|| panels.first()) {
+        PresetNode::Tabs { active, .. } => {
+            if let Some(name) = active {
                 dock.activate_panel_by_name(name, window, cx);
             }
         }

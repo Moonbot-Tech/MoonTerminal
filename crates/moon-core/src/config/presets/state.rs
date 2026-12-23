@@ -268,7 +268,7 @@ impl PresetState {
                     if let Ok(mut tree) =
                         serde_json::from_value::<super::PresetTopology>(value.clone())
                     {
-                        tree.center.select_tab(name);
+                        tree.select_tab(name);
                         *value = serde_json::json!(tree);
                     }
                 }

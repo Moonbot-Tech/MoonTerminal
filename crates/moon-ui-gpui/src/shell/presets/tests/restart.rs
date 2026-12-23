@@ -101,10 +101,20 @@ pub(super) fn reopened(
     stored: &StoredDock,
     host: [f32; 2],
 ) -> Stage {
-    let mut stage = Stage::open(cx, &shipped(name), host);
+    reopened_tree(cx, &shipped(name), stored, host)
+}
+
+/// Restore the saved dock of a layout that no preset ships.
+pub(super) fn reopened_tree(
+    cx: &mut TestAppContext,
+    tree: &PresetTopology,
+    stored: &StoredDock,
+    host: [f32; 2],
+) -> Stage {
+    let mut stage = Stage::open(cx, tree, host);
     let area = stage.area.clone();
     stage.visual.update(|window, app| {
-        for panel in shipped(name).panel_names() {
+        for panel in tree.panel_names() {
             let key = panel.clone();
             register_panel(app, &key, move |_, _, _, _| {
                 stand_ins(vec![panel.clone()]).remove(0)
