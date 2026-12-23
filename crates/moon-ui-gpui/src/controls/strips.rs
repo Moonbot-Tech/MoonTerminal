@@ -4,7 +4,9 @@
 use gpui::*;
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::util::fmt::{Form, short};
-use moon_ui::{MoonAccent, MoonInput, MoonInputState, MoonSegmentItem, MoonSegmentedControl};
+use moon_ui::{
+    MoonAccent, MoonInput, MoonInputState, MoonSegmentDensity, MoonSegmentItem, MoonSegmentedControl,
+};
 use rust_i18n::t;
 
 use super::fmt::{fmt_sell_pct, scroll_dy, wheel_step};
@@ -123,10 +125,12 @@ pub(super) struct FittedCells {
     items: [MoonSegmentItem; 6],
     /// How many leading cells the strip draws, `0..=6`.
     count: usize,
+    /// Density the items were fitted at. The control must use the same one.
+    density: MoonSegmentDensity,
 }
 
 impl FittedCells {
-    /// Fit the preset labels through MoonUI at the current theme and font size.
+    /// Fit the preset labels through MoonUI at regular density.
     ///
     /// Args:
     ///     cx: Application context used by MoonUI for theme-aware measurement.
@@ -136,11 +140,78 @@ impl FittedCells {
     /// Returns:
     ///     Fitted items with stable, pre-render resolved widths.
     pub(super) fn fit(cx: &App, labels: [String; 6], count: usize) -> Self {
+        Self::fit_density(cx, labels, count, MoonSegmentDensity::Regular)
+    }
+
+    /// Fit the preset labels at one segment density.
+    ///
+    /// Density is applied before [`MoonSegmentItem::fit_width`], so the resolved width includes
+    /// the chrome the control will draw.
+    ///
+    /// Args:
+    ///     cx: Application context used by MoonUI for theme-aware measurement.
+    ///     labels: The six complete preset values.
+    ///     count: How many leading cells the strip draws; clamped to six.
+    ///     density: Cell density. Compact drops the inter-cell gap and the side padding.
+    ///
+    /// Returns:
+    ///     Fitted items with stable, pre-render resolved widths.
+    pub(super) fn fit_density(
+        cx: &App,
+        labels: [String; 6],
+        count: usize,
+        density: MoonSegmentDensity,
+    ) -> Self {
         Self {
-            items: labels
-                .map(|label| MoonSegmentItem::new("", label).fit_width(cx, MIN_CELL_W, MAX_CELL_W)),
+            items: labels.map(|label| {
+                MoonSegmentItem::new("", label)
+                    .density(density)
+                    .fit_width(cx, MIN_CELL_W, MAX_CELL_W)
+            }),
             count: count.min(6),
+            density,
         }
+    }
+
+    /// Keep the fitted widths and draw fewer leading cells.
+    ///
+    /// Dropping the tail does not measure again: the cells were fitted once for this density.
+    ///
+    /// Args:
+    ///     count: How many leading cells to keep, clamped to the cells already drawn.
+    ///
+    /// Returns:
+    ///     The same fitted items with a shorter drawn prefix.
+    pub(super) fn with_count(&self, count: usize) -> Self {
+        Self {
+            items: self.items.clone(),
+            count: count.min(self.count),
+            density: self.density,
+        }
+    }
+
+    /// Density the items were fitted at.
+    ///
+    /// Returns:
+    ///     The density the segmented control must use.
+    pub(super) fn density(&self) -> MoonSegmentDensity {
+        self.density
+    }
+
+    /// How many leading cells are drawn.
+    ///
+    /// Returns:
+    ///     The drawn prefix length, `0..=6`.
+    pub(super) fn count(&self) -> usize {
+        self.count
+    }
+
+    /// The drawn cells, in order.
+    ///
+    /// Returns:
+    ///     Cloned items for the drawn prefix.
+    pub(super) fn drawn_items(&self) -> impl Iterator<Item = MoonSegmentItem> + '_ {
+        self.items[..self.count].iter().cloned()
     }
 
     /// Return the exact total width consumed by the drawn cells.
@@ -233,6 +304,7 @@ pub(super) fn size_strip(
     let click_group = group.clone();
     let mut segment = MoonSegmentedControl::new("toolbar-size-presets")
         .accent(MoonAccent::Amber)
+        .density(cells.density)
         .items(items)
         .on_click(move |index, event, _, app| {
             let Some(click_group) = click_group.as_deref() else {
@@ -326,6 +398,7 @@ pub(super) fn sell_strip(
     let click_group = group.clone();
     let mut segment = MoonSegmentedControl::new("toolbar-sell-presets")
         .accent(MoonAccent::Blue)
+        .density(cells.density)
         .items(items)
         .on_click(move |index, event, _, app| {
             let Some(group) = click_group.as_deref() else {
