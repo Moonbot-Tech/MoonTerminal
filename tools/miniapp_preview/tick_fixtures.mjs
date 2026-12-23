@@ -20,6 +20,12 @@ const STOP = 0.07038;
 const WINDOW_MS = 300000;
 const VOLUME_BUCKET_MS = 2000;
 
+/** A moment as the host prints it in the report zone, UTC here: dated unless it is today. */
+function reportClock(ms) {
+    const [day, clock] = [new Date(ms).toISOString().slice(0, 10), new Date(ms).toISOString().slice(11, 19)];
+    return day === new Date().toISOString().slice(0, 10) ? clock : `${day.slice(8)}.${day.slice(5, 7)} ${clock}`;
+}
+
 export const CHART_TRADE = {
     core: 1001,
     core_name: "CORE_A",
@@ -35,6 +41,8 @@ export const CHART_TRADE = {
     closed_at: Math.floor(T1 / 1000),
     closed_text: "16.10.2026 12:39",
     closed_short_text: "12:39",
+    opened_clock_text: reportClock(T0),
+    closed_clock_text: reportClock(T1),
     entry_text: "0.071240",
     exit_text: "0.071810",
     qty_text: "4210",
@@ -162,6 +170,8 @@ function closedTrade(closeMs) {
         closed_at: Math.floor(closeMs / 1000),
         closed_text: "16.10.2026 12:43",
         closed_short_text: "12:43",
+        opened_clock_text: reportClock(closeMs - 130000),
+        closed_clock_text: reportClock(closeMs),
         entry_text: "2.4185",
         exit_text: "2.4390",
         qty_text: "124",
@@ -232,6 +242,7 @@ export function liveFeed({ mode = "live", perPoll = 3, seedCount = null, closeAf
             now_ms: now,
             last_tick_ms: ring.length ? ring[ring.length - 1][0] : mode === "quiet" ? now - 1000 : null,
             entry_ms: openedAt || now - 130000,
+            entry_clock_text: reportClock(openedAt || now - 130000),
             entry_price: LIVE_ENTRY,
             mark_price: mark,
             // A resting buy order: its entry alone, as the pending `buy` kind (no exit, no stop yet).
@@ -263,18 +274,20 @@ export const COIN_PRICE = 0.07124;
 const COIN_CORES = ["CORE_A", "CORE_B", "CORE_C", "CORE_D", "CORE_E", "CORE_F"];
 const coinPos = (n, isShort, pending, entry, take, stop, pnl) => ({
     core: String(2001 + n), core_name: COIN_CORES[n], is_short: isShort, pending,
-    entry, take, stop, strategy: `DROPS_0${n + 1}`, volume_usd: 150 + n * 25, pnl_pct: pnl,
+    qty: pending ? null : 2100, entry, take, stop, strategy: `DROPS_0${n + 1}`, volume_usd: 150 + n * 25, pnl_pct: pnl,
 });
 const COIN_POSITIONS = [
     coinPos(0, false, false, 0.07098, 0.07165, 0.07012, 0.37),
     coinPos(1, true, false, 0.07151, 0.07088, 0.07230, 0.38),
     // A plain limit buy: no buy condition, nothing filled — the solid unfilled entry line.
-    { ...coinPos(2, false, false, 0.07071, null, null, null), placed: true },
+    { ...coinPos(2, false, false, 0.07071, null, null, null), placed: true, qty: null },
     coinPos(3, false, false, 0.07110, 0.07158, 0.07040, 0.20),
     // A pending entry the host sends with a stop: the chart must not draw that stop.
     coinPos(4, false, true, 0.07060, null, 0.06990, null),
     { ...coinPos(5, true, false, 0.07140, 0.07095, 0.07210, 0.22), trail: 0.07080 },
 ];
+/** The chart core's own filled order, for a check that moves its position. */
+export const COIN_HELD = COIN_POSITIONS[0];
 function coinLevelsOf(positions) {
     const out = [];
     for (const p of positions) {
