@@ -495,8 +495,8 @@ impl SettingsView {
     }
 
     /// The station's trade tape page.
-    pub(super) fn st_tape_page(&self, width: f32, cx: &Context<Self>) -> PageParts {
-        let body = self.page_column(width, vec![self.station_tape_section(width, cx)], cx);
+    pub(super) fn st_tape_page(&self, width: f32, scale: f32, cx: &Context<Self>) -> PageParts {
+        let body = self.page_column(width, vec![self.station_tape_section(width, scale, cx)], cx);
         let mut parts = self.page_parts(Tab::StTape, body, Vec::new(), cx);
         parts.bar = self.station_tape_bar(cx);
         parts

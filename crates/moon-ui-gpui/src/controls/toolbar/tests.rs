@@ -1,10 +1,10 @@
 //! Adaptive-fit and manual-strategy target regressions for the trading toolbar.
 
 use super::{
-    ICON_BTN_W, LAUNCHER_FOLD_ORDER, LEV_W, LIVE_W, LabelLadder, LabelWidths, Launcher,
-    LauncherFoldWidths, LauncherLabels, RowShape, SL_W, TOOLBAR_LAUNCHER_BORDER_W,
-    TOOLBAR_LAUNCHER_PAD_X, TP_W, TailHide, captioned_strip, gap_counts, label_ladder,
-    launcher_fold, launcher_label_width, manual_strategy_core, own_trade_toggle_width,
+    ICON_BTN_W, LAUNCHER_FOLD_ORDER, LEV_W, LabelLadder, LabelWidths, Launcher, LauncherFoldWidths,
+    LauncherLabels, RowShape, SL_W, TOOLBAR_LAUNCHER_BORDER_W, TOOLBAR_LAUNCHER_PAD_X, TP_W,
+    TailHide, captioned_strip, gap_counts, label_ladder, launcher_fold, launcher_label_width,
+    live_button_face, live_button_width, manual_strategy_core, own_trade_toggle_width,
     pin_overflow_section, resolve_row, sl_toggle_width, strip_caption,
 };
 use gpui::{App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, px};
@@ -525,7 +525,7 @@ fn live9_row_stand_in(width: f32, manual: bool, shape: RowShape, cx: &App) -> im
     if resolved.draws_live() {
         row = row
             .child(design::chrome_divider(cx, p))
-            .child(section().child(mark("trade-live", design::font_w(cx, LIVE_W))));
+            .child(section().child(mark("trade-live", live_button_width(cx))));
     }
     row = row.child(div().flex_1());
     let folds = fit.launchers;
@@ -560,7 +560,7 @@ fn live9_row_stand_in(width: f32, manual: bool, shape: RowShape, cx: &App) -> im
     row
 }
 
-/// At the minimum window the full trading set is on the row, in Russian and English.
+/// At the minimum window the full trading set is on the row, in every language.
 ///
 /// Wider UI scale may omit whole tail controls. No width from the minimum to 1700 leaves a
 /// control partly outside the row or under the overflow button.
@@ -585,7 +585,7 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
             shape: FULL_ROW,
         });
         let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-        for language in [Language::Ru, Language::En] {
+        for language in Language::ALL {
             let _locale = crate::test_locale::force(language.code());
             for manual in [false, true] {
                 for width in live9_row_widths() {
@@ -772,4 +772,52 @@ fn live9_overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
         && b.origin.x + px(0.5) < a.right()
         && a.origin.y + px(0.5) < b.bottom()
         && b.origin.y + px(0.5) < a.bottom()
+}
+
+/// Both states of the Live / Pause button at the width their text takes.
+struct LiveFaces;
+
+impl gpui::Render for LiveFaces {
+    /// Draw each face in the mono family the toolbar inherits from the shell root.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let p = moon_ui::MoonPalette::active(cx);
+        let face = |id: &'static str, follow| {
+            div()
+                .debug_selector(move || id.into())
+                .flex_none()
+                .child(live_button_face(follow, p).render())
+        };
+        h_flex()
+            .items_start()
+            .font_family(design::mono())
+            .child(face("live-face", true))
+            .child(face("pause-face", false))
+    }
+}
+
+/// One width holds both labels whole, so the button neither cuts one nor moves when switched.
+#[gpui::test]
+fn live_button_holds_both_labels_in_every_language(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for scale in crate::test_scale::DISPLAY_SCALES {
+            let mut visual = crate::test_scale::draw_at(cx, (600.0, 80.0), scale, LiveFaces);
+            let width = visual.update(|_, cx| live_button_width(cx));
+            for id in ["live-face", "pause-face"] {
+                let face = crate::test_scale::bounds_of(&mut visual, id.into());
+                assert!(
+                    f32::from(face.size.width) <= width + 0.01,
+                    "{id} needs {:?} of {width} ({} x{scale})",
+                    face.size.width,
+                    language.code()
+                );
+            }
+            visual.update(|window, _| window.remove_window());
+        }
+    }
 }

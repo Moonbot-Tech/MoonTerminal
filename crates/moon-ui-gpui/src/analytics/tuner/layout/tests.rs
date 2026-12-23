@@ -80,6 +80,7 @@ impl Probe {
                     on_white: Rc::new(|_, _, _| {}),
                 },
                 p,
+                1.0,
                 cx,
             ),
             TunerKind::Ticks => cfg::pick_bar_el(

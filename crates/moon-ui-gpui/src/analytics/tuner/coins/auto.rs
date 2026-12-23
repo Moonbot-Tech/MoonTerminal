@@ -256,6 +256,7 @@ fn btn(
 ///     inputs: The minimum-trades and holdout inputs; `None` in a probe without a window.
 ///     acts: The card's handlers.
 ///     p: Theme palette.
+///     scale: The window's scale factor, for widths measured from wrapping text.
 ///     cx: App, for scale.
 ///
 /// Returns:
@@ -265,6 +266,7 @@ pub(in crate::analytics::tuner) fn auto_card_el(
     inputs: Option<(&Entity<MoonInputState>, &Entity<MoonInputState>)>,
     acts: &AutoCardActs,
     p: MoonPalette,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let caption = |id: &'static str, text: String, color: u32| {
@@ -291,7 +293,7 @@ pub(in crate::analytics::tuner) fn auto_card_el(
         .when_some(m.hint.clone(), |el, hint| {
             el.child(caption("an-pick-hint", hint, p.text_muted))
         });
-    body = body.child(settings_el(m, inputs, acts, cx));
+    body = body.child(settings_el(m, inputs, acts, scale, cx));
     body = match &m.view {
         AutoView::NoStrategy { strategies } => body.child(
             caption(
@@ -389,6 +391,7 @@ fn settings_el(
     m: &AutoCardModel,
     inputs: Option<(&Entity<MoonInputState>, &Entity<MoonInputState>)>,
     acts: &AutoCardActs,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let enabled = !matches!(m.view, AutoView::Running { .. });
@@ -411,7 +414,11 @@ fn settings_el(
             .tooltip(crate::panels::common::text_tooltip(tip))
             .child(
                 div()
-                    .w(px(design::ui_caption_text_width(cx, &lead, 400.0).ceil()))
+                    .debug_selector(move || format!("{id}-lead"))
+                    .w(design::whole_device_px(
+                        design::ui_caption_text_width(cx, &lead, 400.0),
+                        scale,
+                    ))
                     .max_w_full()
                     .flex_none()
                     .whitespace_normal()
@@ -908,7 +915,14 @@ impl AnalyticsView {
                 cx.notify();
             }),
         };
-        auto_card_el(&model, Some((&min_in, &hold_in)), &acts, p, cx)
+        auto_card_el(
+            &model,
+            Some((&min_in, &hold_in)),
+            &acts,
+            p,
+            window.scale_factor(),
+            cx,
+        )
     }
 }
 

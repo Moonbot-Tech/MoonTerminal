@@ -1382,13 +1382,14 @@ impl SettingsView {
     pub(in crate::settings) fn station_tape_section(
         &self,
         width: f32,
+        scale: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         self.station_page_box(
             width,
             "station-tape-page",
             "settings.page.st_tape.title",
-            |target| vec![self.server_tape_block(target, width, cx).into_any_element()],
+            |target| vec![self.server_tape_block(target, width, scale, cx)],
             cx,
         )
     }

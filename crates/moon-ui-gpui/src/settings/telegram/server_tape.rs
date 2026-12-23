@@ -782,12 +782,13 @@ fn venue_fits(width: f32, venue: f32, rest: f32, older: f32, gaps: f32) -> bool 
 
 /// "How long exchanges keep trades": a caret line and, open, one row per venue from the core's
 /// own reach facts — a three-column table where it fits `width`, otherwise each venue stacked
-/// over its reach.
+/// over its reach. `scale` is the window's scale factor.
 pub(super) fn venue_reach_table(
     open: bool,
     rows: &[VenueReach],
     width: f32,
     on_toggle: Rc<dyn Fn(&mut Window, &mut App)>,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
@@ -847,10 +848,11 @@ pub(super) fn venue_reach_table(
     let col_rest = t!("telegram.server.catchup_venues_col_rest").to_string();
     let col_older = t!("telegram.server.catchup_venues_col_older").to_string();
     let widest = |head: &str, cell: &dyn Fn(&(String, String, String)) -> f32| {
-        rows.iter()
+        let need = rows
+            .iter()
             .map(cell)
-            .fold(design::ui_caption_text_width(cx, head, 400.0), f32::max)
-            .ceil()
+            .fold(design::ui_caption_text_width(cx, head, 400.0), f32::max);
+        f32::from(design::whole_device_px(need, scale))
     };
     let venue_need = widest(&col_venue, &|row| {
         design::ui_body_text_width(cx, &row.0, 400.0)
@@ -871,42 +873,53 @@ pub(super) fn venue_reach_table(
         .pl(px(indent))
         .debug_selector(|| "server-tape-venue-table".into());
     let table = if wide {
-        let line = |venue: String, rest: String, older: String, rest_font: SharedString| {
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_start()
-                .gap(px(gap))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(design::ui_font())
-                        .child(venue),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(rest_need))
-                        .font_family(rest_font)
-                        .child(rest),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(older_need))
-                        .font_family(design::ui_font())
-                        .child(older),
-                )
-        };
-        let head = line(col_venue, col_rest, col_older, design::ui_font())
-            .text_size(design::t_caption(cx))
-            .text_color(muted);
-        table
-            .child(head)
-            .children(rows.into_iter().map(|(venue, rest, older)| {
-                line(venue, rest, older, design::mono()).text_color(rgba_from(p.text, 1.0))
-            }))
+        let line =
+            |row: String, venue: String, rest: String, older: String, rest_font: SharedString| {
+                let older_row = row.clone();
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(px(gap))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(design::ui_font())
+                            .child(venue),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .debug_selector(move || format!("server-tape-rest-{row}"))
+                            .w(px(rest_need))
+                            .font_family(rest_font)
+                            .child(rest),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .debug_selector(move || format!("server-tape-older-{older_row}"))
+                            .w(px(older_need))
+                            .font_family(design::ui_font())
+                            .child(older),
+                    )
+            };
+        let head = line(
+            "head".into(),
+            col_venue,
+            col_rest,
+            col_older,
+            design::ui_font(),
+        )
+        .text_size(design::t_caption(cx))
+        .text_color(muted);
+        table.child(head).children(rows.into_iter().enumerate().map(
+            |(index, (venue, rest, older))| {
+                line(index.to_string(), venue, rest, older, design::mono())
+                    .text_color(rgba_from(p.text, 1.0))
+            },
+        ))
     } else {
         // Too narrow for three columns: the venue on one line, its reach under it, each value
         // named by its column's word.
@@ -1295,6 +1308,7 @@ impl SettingsView {
         &self,
         target: &Target,
         width: f32,
+        scale: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let backend = self.backend.read(cx);
@@ -1353,6 +1367,7 @@ impl SettingsView {
                     cx.notify();
                 })
             }),
+            scale,
             cx,
         );
 

@@ -758,3 +758,18 @@ fn hsla_to_rgb8_round_trips_bytes_drops_alpha_and_rounds_half_up() {
     assert_eq!(hsla_to_rgb8(black), [0, 0, 0]);
     assert_eq!(hsla_to_rgb8(white), [255, 255, 255]);
 }
+
+/// An explicit width is laid out on the nearest device pixel, so the helper's answer must already
+/// be a whole one and never less than the text it was measured from.
+#[test]
+fn whole_device_px_never_rounds_below_the_measured_width() {
+    for scale in crate::test_scale::DISPLAY_SCALES {
+        for step in 0..400 {
+            let width = 30.0 + step as f32 * 0.13;
+            let device = f32::from(super::whole_device_px(width, scale)) * scale;
+            assert!((device - device.round()).abs() < 0.01, "{width} x{scale}");
+            assert!(device.round() + 0.01 >= width * scale, "{width} x{scale}");
+            assert!(device < width * scale + 1.01, "{width} x{scale}");
+        }
+    }
+}

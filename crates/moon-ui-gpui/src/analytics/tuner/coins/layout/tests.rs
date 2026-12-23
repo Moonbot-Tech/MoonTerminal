@@ -41,7 +41,7 @@ struct AutoLayoutProbe(usize);
 
 impl Render for AutoLayoutProbe {
     /// Render the production card with synthetic state and inert handlers.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let noop: super::super::fields::Act = Rc::new(|_, _| {});
         let acts = AutoCardActs {
             on_pick: noop.clone(),
@@ -59,6 +59,7 @@ impl Render for AutoLayoutProbe {
             None,
             &acts,
             MoonPalette::active(cx),
+            window.scale_factor(),
             cx,
         );
         v_flex().w_full().child(card).child(
@@ -399,7 +400,14 @@ impl Render for IntegratedPickProbe {
                     },
                     cx,
                 ))
-                .child(auto_card_el(&auto_model(12), None, &acts, p, cx))
+                .child(auto_card_el(
+                    &auto_model(12),
+                    None,
+                    &acts,
+                    p,
+                    window.scale_factor(),
+                    cx,
+                ))
                 .into_any_element(),
             v_flex()
                 .w_full()
@@ -678,7 +686,7 @@ struct CoinsLayoutProbe {
 
 impl Render for CoinsLayoutProbe {
     /// Stack every coin control of the right column, as the view does, in one column.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let noop: Rc<dyn Fn(&mut Window, &mut gpui::App)> = Rc::new(|_, _| {});
         let field_acts = ListFieldActs {
@@ -739,6 +747,7 @@ impl Render for CoinsLayoutProbe {
                 Some((&self.pick_min, &self.pick_hold)),
                 &auto_acts,
                 p,
+                window.scale_factor(),
                 cx,
             ),
             toolbar_el(
@@ -1050,6 +1059,30 @@ fn the_right_column_fits_every_language_theme_and_zoom(cx: &mut gpui::TestAppCon
                     }
                 }
             }
+        }
+    }
+}
+
+/// The leads of the pick's two boxes stay on one line at every display scale: their width is
+/// measured from the text, and rounding it down to a device pixel wraps the last letter.
+#[gpui::test]
+fn pick_setting_leads_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for scale in crate::test_scale::DISPLAY_SCALES {
+            let mut visual =
+                crate::test_scale::draw_at(cx, (800.0, 900.0), scale, AutoLayoutProbe(0));
+            let line = visual.update(|_, cx| design::t_caption(cx));
+            for id in ["an-pick-min-lead", "an-pick-hold-lead"] {
+                let lead = crate::test_scale::bounds_of(&mut visual, id.into());
+                assert!(
+                    lead.size.height < line * 2.0,
+                    "{id} wrapped: {lead:?} ({} x{scale})",
+                    language.code()
+                );
+            }
+            visual.update(|window, _| window.remove_window());
         }
     }
 }

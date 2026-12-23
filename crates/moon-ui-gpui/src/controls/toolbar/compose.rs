@@ -627,18 +627,6 @@ pub(super) fn live_button(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let live_tone = if follow {
-        design::positive_color(p)
-    } else {
-        p.text_muted
-    };
-    let live_label = if follow {
-        t!("toolbar.live").to_string()
-    } else {
-        t!("toolbar.pause").to_string()
-    };
-    // Under the per-chart Live scope the segment shows the clock alone, not any one chart's
-    // state, and its tooltip says so (#688).
     let live_tip = {
         let b = backend.read(cx);
         if b.preview
@@ -653,22 +641,10 @@ pub(super) fn live_button(
         }
     };
     let backend_live = backend.clone();
-    MoonButton::new("live")
-        .width(design::font_w(cx, LIVE_W))
-        .variant(MoonButtonVariant::Soft)
+    live_button_face(follow, p)
+        .width(live_button_width(cx))
         // Keep the localized interaction hint reachable without adding another row label.
         .tooltip(live_tip)
-        .segment(
-            MoonButtonSegment::new("●")
-                .color(live_tone)
-                .font_size(9.0)
-                .weight(700.0),
-        )
-        .segment(
-            MoonButtonSegment::new(live_label)
-                .color(live_tone)
-                .weight(500.0),
-        )
         .on_click(move |_, _, cx| {
             backend_live.update(cx, |b, bcx| {
                 b.toggle_follow();
@@ -677,6 +653,36 @@ pub(super) fn live_button(
         })
         .render()
         .into_any_element()
+}
+
+/// The Live / Pause button's dot and label, at the width its text takes: [`live_button_width`]
+/// sizes the button for both states of this face.
+pub(super) fn live_button_face(follow: bool, p: MoonPalette) -> MoonButton {
+    let live_tone = if follow {
+        design::positive_color(p)
+    } else {
+        p.text_muted
+    };
+    let live_label = if follow {
+        t!("toolbar.live").to_string()
+    } else {
+        t!("toolbar.pause").to_string()
+    };
+    // Under the per-chart Live scope the segment shows the clock alone, not any one chart's
+    // state, and its tooltip says so (#688).
+    MoonButton::new("live")
+        .variant(MoonButtonVariant::Soft)
+        .segment(
+            MoonButtonSegment::new("●")
+                .color(live_tone)
+                .font_size(LIVE_DOT_FONT)
+                .weight(700.0),
+        )
+        .segment(
+            MoonButtonSegment::new(live_label)
+                .color(live_tone)
+                .weight(500.0),
+        )
 }
 
 /// Describe one trailing launcher — the same description on the row, in the overflow menu and in

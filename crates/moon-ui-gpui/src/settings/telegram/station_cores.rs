@@ -676,6 +676,8 @@ pub(super) fn table_el(
                 div()
                     .w(px(layout.address))
                     .flex_none()
+                    // One line, like the address cells under it.
+                    .whitespace_nowrap()
                     .child(t!("telegram.server.cores_col_address").to_string()),
             )
             .child(

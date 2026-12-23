@@ -618,3 +618,60 @@ fn scenario_facts(
     }
     (cmd, facts, confirm, revealed)
 }
+
+/// Every key the command pages list facts under, by locale key.
+const FACT_KEYS: [&str; 8] = [
+    "core_cmds.status.kv_exchange",
+    "core_cmds.status.kv_service",
+    "core_cmds.status.kv_memory",
+    "core_cmds.status.kv_moonproto",
+    "core_cmds.status.kv_version",
+    "core_cmds.status.kv_dir",
+    "core_cmds.egress.now",
+    "core_cmds.egress.connections",
+];
+
+/// One facts block holding a single key, so the key's own width sets the column.
+struct KeyProbe(&'static str);
+
+impl gpui::Render for KeyProbe {
+    /// Draw the production block in the command window's face.
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        gpui::div()
+            .font_family(crate::design::ui_font())
+            .text_size(crate::design::t_body(cx))
+            .child(super::chrome::kv_block(
+                vec![(self.0, "CORE_A".into())],
+                window.scale_factor(),
+                cx,
+            ))
+    }
+}
+
+/// A fact's key stays on one line at every display scale.
+#[gpui::test]
+fn fact_keys_stay_on_one_line_at_every_scale(cx: &mut gpui::TestAppContext) {
+    use crate::test_scale::{DISPLAY_SCALES, bounds_of, draw_at};
+    crate::test_locale::warm();
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for scale in DISPLAY_SCALES {
+            for key in FACT_KEYS {
+                let mut visual = draw_at(cx, (900.0, 200.0), scale, KeyProbe(key));
+                let line = visual.update(|_, cx| crate::design::t_body(cx));
+                let cell = bounds_of(&mut visual, format!("cc-key-{key}"));
+                assert!(
+                    cell.size.height < line * 2.0,
+                    "{key} wrapped: {cell:?} ({} x{scale})",
+                    language.code()
+                );
+                visual.update(|window, _| window.remove_window());
+            }
+        }
+    }
+}

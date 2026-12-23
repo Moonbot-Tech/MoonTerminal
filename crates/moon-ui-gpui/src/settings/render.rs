@@ -105,7 +105,7 @@ impl Render for SettingsView {
             Tab::TgNotify => self.tg_notify_page(body_width, cx),
             Tab::TgMessages => self.tg_messages_page(body_width, cx),
             Tab::StCores => self.st_cores_page(body_width, cx),
-            Tab::StTape => self.st_tape_page(body_width, cx),
+            Tab::StTape => self.st_tape_page(body_width, window.scale_factor(), cx),
             Tab::StMaint => self.st_maint_page(body_width, cx),
         };
         let frame::PageParts {

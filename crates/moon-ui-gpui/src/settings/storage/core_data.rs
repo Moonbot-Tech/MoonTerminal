@@ -38,7 +38,19 @@ mod tests;
 const WRITER_WAIT: Duration = Duration::from_secs(30);
 
 /// Widths of the count columns, in unscaled pixels: reports, strategies, traces, warnings, sync.
+///
+/// The least each takes: [`count_widths`] widens a column whose heading needs more.
 const COUNT_COLS: [f32; 5] = [90.0, 110.0, 80.0, 80.0, 80.0];
+/// The count columns' headings, in the same order.
+const COUNT_HEADS: [&str; 5] = [
+    "storage.core_data_col_reports",
+    "storage.core_data_col_strategies",
+    "storage.core_data_col_traces",
+    "storage.core_data_col_warnings",
+    "storage.core_data_col_sync",
+];
+/// The least space between a heading and the column before it, unscaled.
+const COUNT_GAP: f32 = 8.0;
 
 /// What the local stores hold for one core.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -273,20 +285,32 @@ fn count_text(n: u64) -> String {
     if n == 0 { String::new() } else { n.to_string() }
 }
 
+/// The count columns' widths in layout pixels: [`COUNT_COLS`], or the heading and [`COUNT_GAP`]
+/// where the language needs more. The heading row and the rows under it share them.
+fn count_widths(cx: &App) -> [f32; 5] {
+    let gap = design::ui_value(cx, COUNT_GAP);
+    std::array::from_fn(|i| {
+        let head = design::ui_caption_text_width(cx, &t!(COUNT_HEADS[i]), 400.0);
+        design::ui_value(cx, COUNT_COLS[i]).max((head + gap).ceil())
+    })
+}
+
 /// The count cells of one row, or the column captions: right-aligned, fixed widths.
-fn count_cells(texts: [String; 5], color: u32, cx: &App) -> Div {
-    let mut row = h_flex().flex_shrink_0().items_center();
-    for (text, w) in texts.into_iter().zip(COUNT_COLS) {
-        row = row.child(
+fn count_cells(row: &str, texts: [String; 5], widths: [f32; 5], color: u32) -> Div {
+    let mut cells = h_flex().flex_shrink_0().items_center();
+    for (i, (text, w)) in texts.into_iter().zip(widths).enumerate() {
+        let selector = format!("core-data-{row}-{i}");
+        cells = cells.child(
             div()
-                .w(design::ui_px(cx, w))
+                .debug_selector(move || selector.clone())
+                .w(px(w))
                 .flex()
                 .justify_end()
                 .text_color(rgb(color))
                 .child(text),
         );
     }
-    row
+    cells
 }
 
 /// The column captions above the list, aligned with the rows below.
@@ -294,12 +318,18 @@ fn count_cells(texts: [String; 5], color: u32, cx: &App) -> Div {
 /// Args:
 ///     select_all: Header checkbox that selects every selectable core. Its label is the short
 ///         "All" string, so the caption row stays one line.
+///     widths: The count columns from [`count_widths`].
 ///     p: Active palette.
 ///     cx: Application context for scale.
 ///
 /// Returns:
 ///     The caption row.
-fn head_row(select_all: impl IntoElement, p: MoonPalette, cx: &App) -> impl IntoElement {
+fn head_row(
+    select_all: impl IntoElement,
+    widths: [f32; 5],
+    p: MoonPalette,
+    cx: &App,
+) -> impl IntoElement {
     h_flex()
         .w_full()
         .items_center()
@@ -317,15 +347,10 @@ fn head_row(select_all: impl IntoElement, p: MoonPalette, cx: &App) -> impl Into
                 .child(t!("storage.core_data_col_core").to_string()),
         )
         .child(count_cells(
-            [
-                t!("storage.core_data_col_reports").to_string(),
-                t!("storage.core_data_col_strategies").to_string(),
-                t!("storage.core_data_col_traces").to_string(),
-                t!("storage.core_data_col_warnings").to_string(),
-                t!("storage.core_data_col_sync").to_string(),
-            ],
+            "head",
+            COUNT_HEADS.map(|key| t!(key).to_string()),
+            widths,
             p.text_muted,
-            cx,
         ))
 }
 
@@ -364,6 +389,7 @@ fn core_row(
     weak: &WeakEntity<SettingsView>,
     core: &CoreLine,
     selected: bool,
+    widths: [f32; 5],
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
@@ -404,6 +430,7 @@ fn core_row(
                 ),
         )
         .child(count_cells(
+            "row",
             [
                 count_text(c.reports),
                 strategies,
@@ -411,12 +438,12 @@ fn core_row(
                 count_text(c.warnings),
                 core.syncing.clone().unwrap_or_default(),
             ],
+            widths,
             if core.syncing.is_some() {
                 p.amber
             } else {
                 p.text
             },
-            cx,
         ));
     // The Connections tab's branch guide, so the two lists read as one.
     div()
@@ -835,7 +862,8 @@ pub(super) fn core_section_el(core: &CoreView, s: &super::StorageCtx, cx: &App) 
                 }))
                 .render(),
         );
-    let header = head_row(select_all, p, cx);
+    let widths = count_widths(cx);
+    let header = head_row(select_all, widths, p, cx);
 
     // Every line at full height, scrolled by the page: GPUI hands a wheel event to EVERY
     // scrolling hitbox under the pointer (`should_handle_scroll` is a hit test, not "topmost"),
@@ -879,9 +907,14 @@ pub(super) fn core_section_el(core: &CoreView, s: &super::StorageCtx, cx: &App) 
                     subsection_header_row(id.clone(), caption.clone(), *count, *highlighted, p, app)
                         .into_any_element()
                 }
-                Line::Core(core) => {
-                    core_row(&weak, core, selected.contains(&core.counts.uid), p, app)
-                }
+                Line::Core(core) => core_row(
+                    &weak,
+                    core,
+                    selected.contains(&core.counts.uid),
+                    widths,
+                    p,
+                    app,
+                ),
             };
             // Clipped like a virtual-list item: a narrow window cuts the count columns at the
             // row's edge rather than letting them spill past it.

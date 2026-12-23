@@ -53,6 +53,8 @@ mod strategies;
 #[cfg(test)]
 mod test_locale;
 #[cfg(test)]
+mod test_scale;
+#[cfg(test)]
 mod test_support;
 mod tour;
 mod trade_window;
