@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
+use moon_ui::DockTopologyByName;
+
 use super::*;
 
 /// Complete synthetic settings authority identified by the edited card width.
@@ -151,15 +153,15 @@ impl PersistenceSink for RecordingSink {
     /// Record one shared Auto topology write.
     ///
     /// Args:
-    ///     topology: Topology whose stable panel names identify the request.
+    ///     stored: Topology whose stable panel names identify the request.
     ///
     /// Returns:
     ///     Always `true` for these coordinator-order tests.
-    fn save_auto(&mut self, topology: &DockTopologyByName) -> bool {
+    fn save_auto(&mut self, stored: &StoredAutoDock) -> bool {
         self.writes
             .lock()
             .unwrap()
-            .push(format!("auto:{}", topology.panel_names().join(",")));
+            .push(format!("auto:{}", stored.topology.panel_names().join(",")));
         true
     }
 
@@ -414,7 +416,7 @@ fn shutdown_writes_the_final_full_snapshot_after_in_flight_work() {
             PersistenceSnapshot::empty()
                 .with_layout(layout(300.0))
                 .with_classic(DockMap::new(), vec![detached("final")])
-                .with_auto(DockTopologyByName::tab_preset(["Report", "Log"])),
+                .with_auto(DockTopologyByName::tab_preset(["Report", "Log"]).into()),
         )
     });
     release.wait();
@@ -628,14 +630,14 @@ fn presets_reach_the_serial_writer_and_quit() {
 #[test]
 fn preset_quit_preserves_auto_bytes_unless_dirty_or_unacknowledged() {
     let bytes = br#"{ "center" : { "kind":"tabs", "names":["ChartTabs","Orders"] } }"#;
-    let auto: DockTopologyByName = serde_json::from_slice(bytes).expect("Auto fixture");
+    let auto: StoredAutoDock = serde_json::from_slice(bytes).expect("Auto fixture");
     let (presets, dirty, writable) = crate::shell::presets::boot_state(
         moon_core::config::presets::LoadResult::Absent,
         moon_core::config::ProfileAge::Established,
         &["GROUP_A".into()],
         &WindowLayout::default(),
         &DockMap::new(),
-        Some(&auto),
+        Some(&auto.topology),
         &DetectViewFile::default(),
     );
     assert!(dirty && writable);

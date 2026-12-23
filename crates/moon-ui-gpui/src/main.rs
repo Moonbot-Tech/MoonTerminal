@@ -83,7 +83,7 @@ use persistence::chart_persist;
 use ui_session::UiSessionState;
 use window::detached;
 
-use moon_ui::{DockTopologyByName, Root};
+use moon_ui::Root;
 
 use moon_core::config::{AppConfig, WindowLayout};
 use moon_core::metrics::{MetricsSampler, MetricsSnapshot};
@@ -340,15 +340,16 @@ struct Backend {
     /// Dock layouts mapped from group to `DockAreaState`, loaded at startup and saved to
     /// `docks.json` after `DockEvent::LayoutChanged` through the same debounce loop.
     dock_states: persistence::dock_persist::DockMap,
-    /// Window-local fit corrections shared by every Classic dump writer, never serialized.
+    /// Window-local fit corrections shared by every Classic dump writer. Only the slot shares
+    /// are saved, beside the pixels they belong to.
     manual_fits: HashMap<String, shell::presets::DockFit>,
     dock_dirty: bool,
     /// Runtime generation for an in-app dock-layout reset. Not persisted: a restart must not replay it.
     dock_layout_reset_generation: u64,
     /// One-shot Classic panel requests, served by the addressed group's Shell.
     dock_open_requests: Vec<shell::docks::DockOpenRequest>,
-    /// Process-wide topology-only Auto dock authority loaded from `auto_dock.json`.
-    auto_dock_topology: Option<DockTopologyByName>,
+    /// Process-wide name-only Auto dock authority loaded from `auto_dock.json`.
+    auto_dock_topology: Option<persistence::auto_dock_persist::StoredAutoDock>,
     /// Whether programmatic Auto seed and repair transitions may persist the current topology.
     /// Invalid or unreadable startup data keeps this false until a user changes the topology.
     auto_dock_automatic_persistence_allowed: bool,

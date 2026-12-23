@@ -900,25 +900,25 @@ fn panel_payload_persistence_cannot_overwrite_classic_from_auto() {
         helper.contains("if self.workspace_mode(&group) == WorkspaceMode::AutoTrading {")
             && helper.contains("return false;")
             && helper.find("WorkspaceMode::AutoTrading").unwrap()
-                < helper
-                    .find("self.dock_states.entry(group).or_default().dock = state;")
-                    .unwrap()
+                < helper.find("self.dock_states.entry(").unwrap()
     );
 
-    let restore = helper
-        .find("fit.restore(&mut state)")
-        .expect("undo temporary fit");
+    let store = helper
+        .find("stored.store(state, self.manual_fits.get(&group))")
+        .expect("persist the dump with its fit");
     assert!(
-        restore
+        store
             < helper
-                .find("fingerprint(&state)")
+                .find("fingerprint(&stored.dock)")
                 .expect("manual signature")
     );
+    let persist = code_only(&read_src("persistence/dock_persist.rs"));
+    let writer = braced_body(&persist, "pub(crate) fn store(");
     assert!(
-        restore
-            < helper
-                .find("self.dock_states.entry(group)")
-                .expect("persist dump")
+        writer
+            .find("fit.restore(&mut dump)")
+            .expect("undo temporary fit")
+            < writer.find("self.dock = dump;").expect("persist dump")
     );
     for path in ["panels/orders/persist.rs", "panels/alerts/mod.rs"] {
         let source = code_only(&read_src(path));

@@ -35,7 +35,7 @@ impl PersistenceSink for SlowFigures {
         FilePersistenceSink.save_classic(docks, detached)
     }
     /// Preserve the production topology writer.
-    fn save_auto(&mut self, value: &DockTopologyByName) -> bool {
+    fn save_auto(&mut self, value: &StoredAutoDock) -> bool {
         FilePersistenceSink.save_auto(value)
     }
     /// Preserve the production detection writer.

@@ -22,15 +22,15 @@ const HOST: [f32; 2] = [1800., 960.];
 const STRIP: f32 = 26.;
 
 /// One window's live dock with the refit order of the Shell's layout listener.
-struct Stage {
-    area: Entity<DockArea>,
-    visual: VisualTestContext,
-    fit: DockFit,
-    host: [f32; 2],
+pub(super) struct Stage {
+    pub(super) area: Entity<DockArea>,
+    pub(super) visual: VisualTestContext,
+    pub(super) fit: DockFit,
+    pub(super) host: [f32; 2],
 }
 
 /// Stand-ins expose their painted slot and, like the real strip, draw no header.
-fn stand_ins(names: Vec<String>) -> Vec<Rc<dyn PanelView>> {
+pub(super) fn stand_ins(names: Vec<String>) -> Vec<Rc<dyn PanelView>> {
     names
         .into_iter()
         .map(|name| {
@@ -49,7 +49,7 @@ fn stand_ins(names: Vec<String>) -> Vec<Rc<dyn PanelView>> {
 }
 
 /// The shipped dock of a built-in preset.
-fn shipped(name: &str) -> PresetTopology {
+pub(super) fn shipped(name: &str) -> PresetTopology {
     let sections = factory(PresetMode::Manual, &PresetId::builtin(name));
     serde_json::from_value(sections["manual_dock"].clone()).expect("dock")
 }
@@ -106,7 +106,7 @@ fn edit_strip(node: &mut PresetNode, height: Option<f32>, fraction: f32) {
 
 impl Stage {
     /// Open a window and install one layout as the preset picker does.
-    fn open(cx: &mut TestAppContext, tree: &PresetTopology, host: [f32; 2]) -> Self {
+    pub(super) fn open(cx: &mut TestAppContext, tree: &PresetTopology, host: [f32; 2]) -> Self {
         cx.update(moon_ui::init);
         let mut area = None;
         let window = cx.open_window(size(px(host[0]), px(host[1])), |window, cx| {
@@ -143,7 +143,7 @@ impl Stage {
     }
 
     /// Repeat the refit that follows every measured size and every finished drag.
-    fn refit(&mut self) {
+    pub(super) fn refit(&mut self) {
         let (area, host, fit) = (self.area.clone(), self.host, &mut self.fit);
         self.visual.update(|window, app| {
             area.update(app, |dock, cx| {
@@ -154,7 +154,7 @@ impl Stage {
     }
 
     /// Resize the native window.
-    fn resize(&mut self, host: [f32; 2]) {
+    pub(super) fn resize(&mut self, host: [f32; 2]) {
         self.host = host;
         self.visual.simulate_resize(size(px(host[0]), px(host[1])));
         self.refit();
@@ -173,8 +173,13 @@ impl Stage {
 
     /// Drag the divider right below the strip.
     fn drag_strip(&mut self, by: f32) {
-        let strip = self.visual.debug_bounds("DetectsStrip").expect("strip");
-        let handle = point(strip.center().x, strip.bottom() + px(4.));
+        self.drag_below("DetectsStrip", by);
+    }
+
+    /// Drag the divider right below a headerless panel, then refit as the Shell does.
+    pub(super) fn drag_below(&mut self, panel: &'static str, by: f32) {
+        let slot = self.visual.debug_bounds(panel).expect("panel");
+        let handle = point(slot.center().x, slot.bottom() + px(4.));
         let (button, keys) = (MouseButton::Left, Modifiers::none());
         self.visual.simulate_mouse_down(handle, button, keys);
         self.visual.simulate_frame();
@@ -187,14 +192,14 @@ impl Stage {
     }
 
     /// The live layout by panel name.
-    fn topology(&mut self) -> DockTopologyByName {
+    pub(super) fn topology(&mut self) -> DockTopologyByName {
         let area = self.area.clone();
         self.visual
             .update(|_, app| area.read(app).topology_by_name(app))
     }
 
     /// Capture the dock for the preset memory.
-    fn capture(&mut self, name: &str) -> PresetTopology {
+    pub(super) fn capture(&mut self, name: &str) -> PresetTopology {
         let mut state = PresetState::default();
         state.group_mut("GROUP_A").active_manual = PresetId::builtin(name);
         let (area, host, fit) = (self.area.clone(), self.host, &self.fit);
@@ -298,11 +303,11 @@ fn fixed_slots_survive_every_automatic_path(cx: &mut TestAppContext) {
         stage.assert_strip(STRIP, "AUTO and back");
         stage.assert_fixed(name, "AUTO and back");
 
-        // A restart restores plain pixels and starts without any remembered fit.
+        // A restart restores plain pixels and the saved shares.
         let saved = stage.topology();
         let mut restarted = Stage::open(cx, &shipped(name), HOST);
         restarted.apply(&saved);
-        restarted.fit = DockFit::default();
+        restarted.fit = DockFit::restored(&stage.fit.shares());
         restarted.refit();
         restarted.assert_strip(STRIP, "restart");
         restarted.resize([1300., 700.]);
@@ -372,7 +377,7 @@ fn the_strip_never_flexes_when_every_slot_has_a_size(cx: &mut TestAppContext) {
     // The same split saved on a small screen and first opened in a taller window.
     let mut opened = Stage::open(cx, &shipped("arbitrage"), [1800., 1300.]);
     opened.apply(&layout);
-    opened.fit = DockFit::default();
+    opened.fit = DockFit::restored(&stage.fit.shares());
     opened.refit();
     opened.assert_strip(STRIP, "restart in a taller window");
 }

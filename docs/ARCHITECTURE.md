@@ -428,8 +428,8 @@ detached specs. On Auto entry, Shell retains the local Classic `DockNamedLayout`
 topology plus active-tab, zoom, and split-size metadata. It does not store opaque panel `Rc`
 identities; ordinary exact identities survive in the live `DockArea` while the name-only layout is
 transformed. Auto applies the shared topology from `auto_dock.json` to those live instances. The
-shared file contains only split structure, sides, sizes, and tab order: it never transfers group
-IDs, panel payload, active tabs, zoom, or `Rc`s between windows.
+shared file contains only split structure, sides, sizes, slot shares, and tab order: it never
+transfers group IDs, panel payload, active tabs, zoom, or `Rc`s between windows.
 
 Auto entry selection is a third, deliberately narrow authority. `auto_workspace_tab_by_group` in
 `layout.toml` remembers the last activated eligible top surface per group: `ChartTabs`, `Report`,
@@ -449,6 +449,11 @@ operational surfaces, while the single lower `Orders` surface receives four extr
 height. Auto entry activates the saved eligible per-group tab after installing the topology, with
 `Report` as the deterministic fallback. The first user reorder, split, or resize replaces the
 preset with the shared topology; the Classic layout never participates in that update.
+
+Both dock files keep each sized slot's `shares` entry (fraction and whether it follows the window
+height) beside its pixels. A restart seeds `DockFit` from it, so a preset's untouched row keeps its
+part of the window and a dragged one its pixels. A share is void once its slot's pixels or panels
+change; a file without shares loads as plain pixels.
 
 Auto permits reorder, split, and resize. `ChartTabs` is pinned first, visually separated from the
 operational tabs, and cannot be moved or bypassed by a drop. Ordinary panel detach and chart

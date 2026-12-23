@@ -7,7 +7,7 @@ use moon_ui::{DockAreaState, DockTopologyByName, DockTopologyNode as Live, Panel
 use std::collections::HashMap;
 
 use super::topology::{Extent, MIN_SLOT_PX, node, raw_node, settled_strip};
-use crate::persistence::panel_meta;
+use crate::persistence::{dock_persist::SlotShare, panel_meta};
 
 /// Leave about 400px of plot beside the default depth and price axis.
 const CHART_WIDTH: f32 = 640.;
@@ -129,6 +129,50 @@ impl DockFit {
         }
         self.sizes = moved(&mut self.sizes, &rename);
         self.fractions = moved(&mut self.fractions, &rename);
+    }
+
+    /// Start from a saved layout's shares, so its first fit continues the last session's.
+    pub(crate) fn restored(shares: &[SlotShare]) -> Self {
+        let mut fit = Self::default();
+        fit.adopt(shares);
+        fit
+    }
+
+    /// Take over saved shares. Another window may have changed the shared Auto layout while
+    /// this one was in Classic, so its own memory of the same slots is stale.
+    pub(in crate::shell) fn adopt(&mut self, shares: &[SlotShare]) {
+        self.fractions.extend(shares.iter().map(|share| {
+            (
+                (share.horizontal, share.panels.clone()),
+                Basis {
+                    pixels: share.pixels,
+                    fraction: share.fraction,
+                    relative_height: share.relative_height,
+                },
+            )
+        }));
+    }
+
+    /// Shares to save beside the preferred pixels, in a stable order. A one-line strip has a
+    /// fixed height instead of a share, and [`Self::settle_strips`] reads a remembered strip as
+    /// one this window has already fitted.
+    pub(crate) fn shares(&self) -> Vec<SlotShare> {
+        let mut shares: Vec<_> = self
+            .fractions
+            .iter()
+            .filter(|((_, panels), _)| {
+                !matches!(panels.as_slice(), [name] if panel_meta::strip_height(name).is_some())
+            })
+            .map(|((horizontal, panels), basis)| SlotShare {
+                horizontal: *horizontal,
+                panels: panels.clone(),
+                pixels: basis.pixels,
+                fraction: basis.fraction,
+                relative_height: basis.relative_height,
+            })
+            .collect();
+        shares.sort_by(|a, b| (a.horizontal, &a.panels).cmp(&(b.horizontal, &b.panels)));
+        shares
     }
 
     /// Undo only sizes still equal to what the last fit actually installed.

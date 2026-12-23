@@ -79,11 +79,14 @@ impl Shell {
             .read(cx)
             .dock_states
             .get(&group)
-            .map(|s| &s.dock)
-            .filter(|s| is_compatible_version(s.version))
-            .cloned();
+            .filter(|s| is_compatible_version(s.dock.version))
+            .map(|s| {
+                let fit = super::presets::DockFit::restored(&s.shares);
+                (s.dock.clone(), fit)
+            });
 
-        if let Some(state) = saved {
+        if let Some((state, fit)) = saved {
+            backend.update(cx, |b, _| b.manual_fits.insert(group.clone(), fit));
             dock.update(cx, |area, cx| {
                 if let Err(e) = area.load(state, window, cx) {
                     log::warn!("failed to restore dock layout for group {group}: {e}");
@@ -283,6 +286,7 @@ impl Shell {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
                     this.sync_auto_dock_topology(None, window, cx);
                     this.auto_fit.remember_preset(&event.0);
+                    this.save_auto_shares(cx);
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
                             &event.0, dock, window, app,
@@ -384,6 +388,7 @@ impl Shell {
                         backend.set_auto_dock_topology(topology, backend_cx);
                     });
                     this.refit_dock(window, cx);
+                    this.save_auto_shares(cx);
                     return;
                 }
                 // Refit first: a strip dragged onto the divider floor is saved at its own height.

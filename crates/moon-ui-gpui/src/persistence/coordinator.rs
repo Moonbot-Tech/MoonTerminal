@@ -9,8 +9,8 @@ use moon_core::config::{
     ConfigSnapshot, CoreUpdateHistory, DetectViewFile, TabBadgeSettings, WindowLayout,
 };
 use moon_core::figures::FigureSnapshot;
-use moon_ui::DockTopologyByName;
 
+use crate::persistence::auto_dock_persist::StoredAutoDock;
 use crate::persistence::chart_persist::ChartTabSpec;
 use crate::persistence::dock_persist::DockMap;
 use crate::window::detached::DetachedSpec;
@@ -28,7 +28,7 @@ pub(crate) struct PersistenceSnapshot {
     /// Complete paired Classic dock and detached-window authority when either side was dirty.
     classic: Option<(DockMap, Vec<DetachedSpec>)>,
     /// Complete shared Auto topology when its persistence authority was dirty.
-    auto: Option<DockTopologyByName>,
+    auto: Option<StoredAutoDock>,
     /// Complete detection display authority when a popup control changed.
     detects: Option<DetectViewFile>,
     /// Complete preset snapshot, including frozen personal baselines.
@@ -100,7 +100,7 @@ impl PersistenceSnapshot {
     ///
     /// Returns:
     ///     This snapshot with Auto topology persistence selected.
-    pub(crate) fn with_auto(mut self, topology: DockTopologyByName) -> Self {
+    pub(crate) fn with_auto(mut self, topology: StoredAutoDock) -> Self {
         self.auto = Some(topology);
         self
     }
@@ -108,7 +108,7 @@ impl PersistenceSnapshot {
     /// Preserve the original Auto file byte-for-byte unless a write is owed at shutdown.
     pub(crate) fn with_quit_auto(
         self,
-        topology: Option<&DockTopologyByName>,
+        topology: Option<&StoredAutoDock>,
         writable: bool,
         dirty: bool,
         pending: bool,
@@ -329,7 +329,7 @@ trait PersistenceSink: Send + 'static {
     ///
     /// Returns:
     ///     `true` only when the atomic write succeeds.
-    fn save_auto(&mut self, topology: &DockTopologyByName) -> bool;
+    fn save_auto(&mut self, topology: &StoredAutoDock) -> bool;
 
     /// Persist selection and memory atomically on the worker.
     fn save_presets(&mut self, presets: &PresetState) -> bool;
@@ -386,7 +386,7 @@ impl PersistenceSink for FilePersistenceSink {
     }
 
     /// Persist `auto_dock.json` through its canonical atomic writer.
-    fn save_auto(&mut self, topology: &DockTopologyByName) -> bool {
+    fn save_auto(&mut self, topology: &StoredAutoDock) -> bool {
         super::auto_dock_persist::save(topology)
     }
 

@@ -19,6 +19,7 @@ use super::sections::{columns, manual_dock};
 use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
+mod restart;
 mod strip;
 
 /// A retired built-in cannot leave the picker without an active row after restart.
@@ -1105,7 +1106,7 @@ fn automatic_restore_keeps_unreadable_auto_dock_locked() {
             &["A".into()],
             &WindowLayout::default(),
             &Default::default(),
-            startup.topology.as_ref(),
+            startup.topology.as_ref().map(|s| &s.topology),
             &DetectViewFile::default(),
         );
         let restore = |mode, with_dock| {
@@ -1762,7 +1763,7 @@ fn migration_precedes_repair_and_pending_apply_uses_window_sync() {
     assert!(
         init.find("presets::migrate_group(").expect("late group")
             < init
-                .find("is_compatible_version(s.version)")
+                .find("is_compatible_version(s.dock.version)")
                 .expect("repair")
     );
     assert!(
