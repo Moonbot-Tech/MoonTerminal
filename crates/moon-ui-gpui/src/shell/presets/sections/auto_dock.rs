@@ -57,7 +57,10 @@ impl SectionGlue for AutoDock {
         if !tree.panel_names().is_empty() {
             cx.auto_applied = true;
             // Share preferred bases. Each receiver fits them to its own host before installation.
-            let dock = topology::pixels(tree.clone(), cx.extent());
+            let extent =
+                cx.shell
+                    .extent_beside_rail(cx.extent(), tree.auto_rail_width(), cx.window, cx.app);
+            let dock = topology::pixels(tree.clone(), extent);
             cx.shell.backend.update(cx.app, |b, app| {
                 if let Some(name) = selected_tab(&tree.center) {
                     let groups =

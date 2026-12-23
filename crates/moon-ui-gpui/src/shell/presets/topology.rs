@@ -355,6 +355,29 @@ pub(super) fn remeasure(
     serde_json::to_value(tree).ok()
 }
 
+/// Drop what a pixel size gains or loses on its way through the fractions of two extents, so
+/// that an unmoved divider compares equal. A hundredth of a pixel is not a choice.
+fn settle_rounding(tree: &mut PresetTopology) {
+    let round = |size: &mut f32| *size = (*size * 100.).round() / 100.;
+    /// Visit every size below this node.
+    fn visit(node: &mut Node, round: &impl Fn(&mut f32)) {
+        if let Node::Split { children, .. } = node {
+            for (child, size) in children {
+                size.iter_mut().for_each(round);
+                visit(child, round);
+            }
+        }
+    }
+    visit(&mut tree.center, &round);
+    for (node, size) in [&mut tree.left, &mut tree.right, &mut tree.bottom]
+        .into_iter()
+        .flatten()
+    {
+        round(size);
+        visit(node, &round);
+    }
+}
+
 /// Compare the layout the window can install, preserving tab choices through the size round trip.
 pub(in crate::shell) fn effective(
     value: &mut serde_json::Value,
@@ -368,6 +391,7 @@ pub(in crate::shell) fn effective(
             tree.rail_width = None;
         }
         scale(&mut tree, extent, false);
+        settle_rounding(&mut tree);
         scale(&mut tree, extent, true);
         *value = serde_json::json!(tree);
     }

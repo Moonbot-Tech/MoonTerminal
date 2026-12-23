@@ -69,6 +69,9 @@ struct Basis {
     pixels: f32,
     fraction: f32,
     relative_height: bool,
+    /// The fraction belongs to a preset or to the dock's own extent. A fraction of the window
+    /// that stood in for an unmeasured dock is replaced by the next fit and never saved.
+    measured: bool,
 }
 
 /// A temporary fitted basis belongs to this window only. Match on the contents of the
@@ -148,6 +151,7 @@ impl DockFit {
                     pixels: share.pixels,
                     fraction: share.fraction,
                     relative_height: share.relative_height,
+                    measured: true,
                 },
             )
         }));
@@ -160,8 +164,8 @@ impl DockFit {
         let mut shares: Vec<_> = self
             .fractions
             .iter()
-            .filter(|((_, panels), _)| {
-                !matches!(panels.as_slice(), [name] if panel_meta::strip_height(name).is_some())
+            .filter(|((_, panels), basis)| {
+                basis.measured && !matches!(panels.as_slice(), [name] if panel_meta::strip_height(name).is_some())
             })
             .map(|((horizontal, panels), basis)| SlotShare {
                 horizontal: *horizontal,
@@ -315,6 +319,7 @@ impl DockFit {
                     .get_mut(&(horizontal, slot_names(&node(item.clone()))))
                 {
                     value.fraction = *fraction;
+                    value.measured = true;
                 }
                 self.remember_node(item);
             }
@@ -342,6 +347,7 @@ impl DockFit {
                 {
                     value.fraction = *fraction;
                     value.relative_height = *axis == Axis::Vertical;
+                    value.measured = true;
                 }
                 self.remember_node(child);
             }
@@ -361,6 +367,7 @@ impl DockFit {
                 if let Some(basis) = self
                     .fractions
                     .get(&(horizontal, slot_names(&node(raw_node(&raw.panel)))))
+                    && basis.measured
                     && basis.pixels == raw.size
                 {
                     *size = basis.fraction;
@@ -394,6 +401,7 @@ impl DockFit {
                 && let Some(expected) = self
                     .fractions
                     .get(&(*axis == Axis::Horizontal, slot_names(&node(raw_node(raw)))))
+                && expected.measured
                 && *basis == expected.pixels
             {
                 *value = expected.fraction;
@@ -416,6 +424,26 @@ impl DockFit {
         self.fit(tree, extent);
     }
 
+    /// Fit a shared layout to its dock, or to the whole window while the dock has no size yet.
+    pub(in crate::shell) fn fit_host(
+        &mut self,
+        tree: &mut DockTopologyByName,
+        dock: Extent,
+        window: Extent,
+    ) {
+        if dock.iter().all(|side| *side > 0.) {
+            self.fit_shared(tree, dock);
+            return;
+        }
+        let known = self.fractions.clone();
+        self.fit_shared(tree, window);
+        for (slot, basis) in &mut self.fractions {
+            basis.measured = known
+                .get(slot)
+                .is_some_and(|old| old.measured && old.pixels == basis.pixels);
+        }
+    }
+
     /// Keep a preferred pixel size paired with the denominator of its last edit.
     fn basis(
         &mut self,
@@ -430,12 +458,13 @@ impl DockFit {
         let basis = previous
             .fractions
             .get(&key)
-            .filter(|basis| basis.pixels == px)
+            .filter(|basis| basis.measured && basis.pixels == px)
             .copied()
             .unwrap_or_else(|| Basis {
                 pixels: px,
                 fraction: frac_from_px(px, extent),
                 relative_height: false,
+                measured: true,
             });
         self.fractions.insert(key, basis);
         px

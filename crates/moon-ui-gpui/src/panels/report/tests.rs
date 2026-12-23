@@ -17,9 +17,9 @@ use std::path::PathBuf;
 
 /// Exercise the same transitions that publish a new selection, a first visit and a reset.
 #[test]
-fn live5_autopilot_shows_open_positions_on_apply_and_reset() {
+fn live5_autopilot_keeps_the_open_positions_choice_until_reset() {
     use moon_core::config::WindowLayout;
-    use moon_core::config::presets::{PresetId, PresetMode, PresetState, Sections};
+    use moon_core::config::presets::{MINE_AUTO, PresetId, PresetMode, PresetState, Sections};
     let mut layout = WindowLayout::default();
     let dock = super::filters_ctx_id(false);
     layout
@@ -42,6 +42,19 @@ fn live5_autopilot_shows_open_positions_on_apply_and_reset() {
     let key = super::AUTOPILOT_FILTERS;
     assert_eq!(layout.report_filters[key].show_open, Some(true));
     layout.report_filters.get_mut(key).expect("Auto").show_open = Some(false);
+    // Leaving for another preset and coming back is not a reset, nor is a first application.
+    let before = state.clone();
+    state.switch_plan("A", mode, &MINE_AUTO.into(), Sections::new(), factory);
+    assert!(!apply(&mut layout, &before, &mut state, None));
+    let before = state.clone();
+    state.switch_plan("A", mode, &id, Sections::new(), factory);
+    assert!(apply(&mut layout, &before, &mut state, None));
+    assert_eq!(layout.report_filters[key].show_open, Some(false));
+    state.pending_auto_apply = true;
+    let before = state.clone();
+    state.pending_auto_apply = false;
+    assert!(apply(&mut layout, &before, &mut state, None));
+    assert_eq!(layout.report_filters[key].show_open, Some(false));
     let before = state.clone();
     state.reset("A", &PresetId::builtin("arbitrage"), |_| Sections::new());
     assert!(!apply(&mut layout, &before, &mut state, None));

@@ -10,7 +10,7 @@ use moon_ui::{DockTopologyByName, DockTopologyNode};
 use serde_json::json;
 
 use super::{
-    sections::{chart_tabs, chart_view, columns},
+    sections::{auto_dock, chart_tabs, chart_view, columns},
     topology,
 };
 use crate::persistence::dock_persist::DockMap;
@@ -115,10 +115,9 @@ pub(crate) fn boot_state(
                     let dock = auto
                         .cloned()
                         .unwrap_or_else(default_auto_workspace_topology);
-                    sections.insert(
-                        "auto_dock".into(),
-                        json!(topology::capture(&dock, extent(group))),
-                    );
+                    let mut tree = json!(topology::capture(&dock, extent(group)));
+                    auto_dock::capture_rail(&mut tree, layout.auto_workspace_rail_width());
+                    sections.insert("auto_dock".into(), tree);
                 }
             }
         }
