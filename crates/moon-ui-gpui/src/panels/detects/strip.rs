@@ -87,10 +87,10 @@ pub(super) fn render<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
                     .whitespace_nowrap()
                     .text_color(rgb(p.text_muted))
                     .tooltip(|_window, cx| {
-                        cx.new(|_| MoonTooltipView::new(t!("dock.detects_strip.empty").to_string()))
+                        cx.new(|_| MoonTooltipView::new(t!("detects.empty").to_string()))
                             .into()
                     })
-                    .child(t!("dock.detects_strip.empty").to_string()),
+                    .child(t!("detects.empty").to_string()),
             )
             .into_any_element();
     }

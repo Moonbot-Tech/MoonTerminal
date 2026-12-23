@@ -31,6 +31,14 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "panels::assets::table::tests::roster_keeps_wallet_amount_whole",
+    "panels::assets::table::tests::roster_wraps_before_wallets_disappear",
+    "panels::core_status::tests::graph_values_have_separate_lines",
+    "panels::core_status::table::tests::core_name_uses_numeric_slack_before_truncating",
+    "panels::core_status::table::tests::core_name_survives_a_problem_reason",
+    "analytics::profit_monitor::tests::win_rate_fits_sorted_heading",
+    "analytics::summary::layout::tests::profit_scope_is_whole_or_absent",
+    "strategies::tree::moon::tests::core_row_layout::core_caption_preserves_the_identifying_tail",
     "panels::assets::table::tests::dock_assets_coin_holds_icon_sale_and_order_count",
     "panels::assets::table::tests::dock_assets_wallet_header_and_missing_action_are_quiet",
     "panels::detects::tests::dock_detects_empty_is_one_short_line",
@@ -68,6 +76,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::lite_popup::tests::narrow_picker_has_wrapping_rows_and_disjoint_actions",
     "shell::lite_popup::tests::picker_upgrade_labels_fit_every_locale",
     "shell::lite_popup::tests::p3_fix_shared_personal_selection_is_listed",
+    "shell::lite_popup::tests::compact_header_preview_tracks_rendered_controls",
     "strategies::triggers::tests::free_keys_leave_a_scrollable_matrix_in_a_short_window",
     "strategies::tree::moon::tests::core_row_layout::trigger_headings_keep_the_run_button_in_bounds",
     "strategies::tree::pane_cache::tests::footer_folds_before_stop_is_clipped",

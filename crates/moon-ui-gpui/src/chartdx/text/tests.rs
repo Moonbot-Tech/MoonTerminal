@@ -6,6 +6,38 @@ use crate::chartdx::text::{
     cursor_ref_price, fmt_prospective_order_size, hvol_value_caption, volume_scale_label,
 };
 
+/// The price-line colour alone can disappear against a pink or green ladder bar.
+#[test]
+fn ladder_highlight_reads_on_both_sides_in_every_chart_palette() {
+    use crate::chartdx::ChartEngine;
+    use crate::contrast::contrast_ratio;
+    use moon_core::config::ChartThemeSet;
+
+    let themes = ChartThemeSet::default();
+    let mut chart = ChartEngine::new(0., themes.light.clone());
+    for theme in [themes.light, themes.dark, themes.obsidian] {
+        chart.set_theme(theme.clone());
+        let state = chart.state.borrow();
+        assert_eq!(state.ladder_volume_ink(Some([12, 34, 56])), 0x0c2238);
+        let [_, r, g, b] = state.ladder_volume_ink(None).to_be_bytes();
+        let ink = [r, g, b];
+        assert_ne!(ink, theme.axis_label);
+        for (bid, side) in [(true, theme.book_bg_bid), (false, theme.book_bg_ask)] {
+            let level = theme.resolved_book_level(bid);
+            for bg in [side, theme.book_bg] {
+                let bar = std::array::from_fn(|i| {
+                    let base = f32::from(bg[i]);
+                    (base + (level[i] * 255. - base) * theme.book_level_alpha).round() as u8
+                });
+                for ground in [bg, bar] {
+                    let ratio = contrast_ratio(ink, ground);
+                    assert!(ratio >= 4.5, "{ink:?} on {ground:?}: {ratio}");
+                }
+            }
+        }
+    }
+}
+
 /// A second duration formatter or a hover-only rectangle label would lose the persisted
 /// measurement, whole-second rounding, or the ruler's localized two-unit spelling.
 #[test]

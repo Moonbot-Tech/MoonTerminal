@@ -168,6 +168,14 @@ pub(super) struct Item {
 }
 
 impl Item {
+    /// The auto-figures eye must stay reachable above a bottom-anchored venue list.
+    pub(super) fn is_eye(&self, texts: &[LabelText]) -> bool {
+        texts[self.pos]
+            .action
+            .and_then(LabelAction::market)
+            .is_some_and(|mark| mark.action == moon_core::config::ChartAction::AutoFigures)
+    }
+
     /// Only the two trading controls must reserve a share before laying out other bands.
     pub(super) fn trading_button(&self, texts: &[LabelText]) -> bool {
         texts[self.pos]
@@ -206,6 +214,22 @@ pub(super) struct Cell {
 }
 
 impl Cell {
+    /// Shorten only the working copy. Keep the roster order within each reachability group.
+    pub(super) fn fit_venues(&mut self, texts: &[LabelText], room: f32) {
+        let Some(venue) = self.items.iter().find(|it| texts[it.pos].venue.is_some()) else {
+            return;
+        };
+        let count = (room / venue.line_h()).floor() as usize;
+        if count < 2 {
+            self.items.clear();
+        } else if count < self.items.len() {
+            // Scroll indicators belong to the full window and cannot displace a real price.
+            self.items.retain(|it| texts[it.pos].venue.is_some());
+            self.items.sort_by_key(|it| !texts[it.pos].reachable);
+            self.items.truncate(count);
+        }
+    }
+
     /// Keep a filters header and the complete entries that fit below it in the available height.
     /// Trimming before bottom anchoring prevents a tall list from placing its control offscreen.
     /// Returns whether entries were removed and their remaining wrap positions need recalculation.
@@ -281,6 +305,41 @@ pub(super) struct Row {
 }
 
 impl Row {
+    /// The venue roster needs room above any controls that share the bottom edge.
+    pub(super) fn has_venues(&self, texts: &[LabelText]) -> bool {
+        self.cells
+            .iter()
+            .flat_map(|cell| &cell.items)
+            .any(|it| texts[it.pos].venue.is_some())
+    }
+
+    /// A stacked square button extends beyond its line box and must clear the previous plate.
+    pub(super) fn stack_gap(&self, texts: &[LabelText], first: bool) -> f32 {
+        if !first
+            && self
+                .cells
+                .iter()
+                .flat_map(|cell| &cell.items)
+                .any(|it| it.is_eye(texts))
+        {
+            // In a saved layout another button can sit immediately below the eye.
+            return self.gap.max(2. * super::super::caption::ACTION_PAD_Y);
+        }
+        if !first
+            && self.cells.iter().flat_map(|cell| &cell.items).any(|item| {
+                texts[item.pos]
+                    .action
+                    .and_then(LabelAction::market)
+                    .is_some_and(|mark| mark.action.square())
+            })
+        {
+            self.gap
+                .max(super::super::caption::ACTION_PAD_Y + super::super::caption::PLATE_PAD_Y)
+        } else {
+            self.gap
+        }
+    }
+
     /// Height of the line: the tallest cell on it.
     ///
     /// Known before anything is DRAWN — which is what lets a bottom-anchored band place its first

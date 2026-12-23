@@ -337,7 +337,7 @@ pub(in crate::analytics) fn profit_chart_el(
         .when(design::is_facet(cx), |el| {
             design::facet_surface(el, moon_ui::MoonFacetKind::Card, cx)
         })
-        .child(header_el(m, acts, p, cx))
+        .child(header_el(m, content, acts, p, cx))
         .child(plot_el(m, hover, acts, p, cx))
         .child(legend_el(m, content, p, cx))
         // The plot takes the extra height in a stretched slot.
@@ -346,7 +346,7 @@ pub(in crate::analytics) fn profit_chart_el(
 }
 
 /// Title, unit caption, scope marker, and the line-mode control on the right.
-fn header_el(m: &ProfitChartModel, acts: &ChartActs, p: MoonPalette, cx: &App) -> Div {
+fn header_el(m: &ProfitChartModel, width: f32, acts: &ChartActs, p: MoonPalette, cx: &App) -> Div {
     let on_lines = acts.on_lines.clone();
     let items = [
         (CoreLines::None, "analytics.sum.chart.lines_none"),
@@ -357,6 +357,21 @@ fn header_el(m: &ProfitChartModel, acts: &ChartActs, p: MoonPalette, cx: &App) -
         MoonSegmentItem::new("", t!(key).to_string())
             .fit_width(cx, 40.0, 120.0)
             .selected(m.lines == mode)
+    });
+    let marker = m.marker.as_ref().filter(|(line, _)| {
+        if line.is_empty() {
+            return false;
+        }
+        let title = design::ui_text_width_zoomed(
+            cx,
+            &m.title,
+            design::BODY_TEXT + 3.0,
+            FontWeight::SEMIBOLD.0,
+            false,
+        );
+        let caption = design::ui_caption_text_width(cx, &m.sub, FontWeight::NORMAL.0);
+        let scope = design::ui_caption_text_width(cx, line, FontWeight::NORMAL.0);
+        title.ceil() + caption.ceil() + scope.ceil() + design::ui_value(cx, 20.0) <= width
     });
     let seg = MoonSegmentedControl::new("an-sum-lines")
         .items(items)
@@ -391,12 +406,13 @@ fn header_el(m: &ProfitChartModel, acts: &ChartActs, p: MoonPalette, cx: &App) -
                 .text_color(moon(p.text_muted))
                 .child(m.sub.clone()),
         )
-        .children(m.marker.clone().map(|(line, tip)| {
+        .children(marker.cloned().map(|(line, tip)| {
             div()
                 .id("an-summary-scope-marker")
                 .debug_selector(|| "sum-chart-marker".into())
-                .min_w_0()
-                .truncate()
+                .flex_none()
+                .whitespace_nowrap()
+                .font_family(design::ui_font())
                 .text_size(design::t_caption(cx))
                 .text_color(moon(p.text_muted))
                 .tooltip(crate::panels::common::text_tooltip(tip))

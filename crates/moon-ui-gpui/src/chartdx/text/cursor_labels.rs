@@ -53,7 +53,7 @@ pub(super) struct CursorLabelFrame {
 }
 
 impl RenderState {
-    /// Draw the crosshair's figures at the tab's stored places.
+    /// Draw the crosshair's figures and publish their plates with the other readouts.
     ///
     /// Each figure gets the same opaque plate it always had (`placed`), and figures sharing a
     /// column and a side stack outward one plate-height apart, so their plates touch but never
@@ -77,9 +77,20 @@ impl RenderState {
         texts: &CursorLabelTexts,
         placed: &mut Vec<PlacedLabel>,
     ) -> anyhow::Result<()> {
-        let (cfg, volumes_right) = {
-            let pr = &self.panes[idx];
-            (pr.cursor_labels, pr.ladder_volumes_right)
+        let cfg = self.panes[idx].cursor_labels;
+        // Resolve this home against the unmasked rows, so a moving plate cannot move its
+        // own anchor. All other configurations still walk the ladder just once.
+        let volumes_right = if cfg.order.iter().any(|&label| {
+            texts.get(label).is_some()
+                && matches!(
+                    cfg.spot(label).place(),
+                    Some((CursorLabelAnchor::AfterVolumes, _))
+                )
+        }) {
+            let sf = (ctx.scale_factor() / ctx.content_zoom().max(0.1)).max(0.1);
+            self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::MeasureVolumes)?
+        } else {
+            None
         };
         let homes = CursorLabelHomes {
             row_volumes: volumes_right.is_some(),

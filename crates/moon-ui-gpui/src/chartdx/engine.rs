@@ -20,6 +20,7 @@ impl ChartEngine {
         Self::new_kind(epoch, theme, ContainerKind::Main)
     }
 
+    /// Initialise a chart and its retained theme colours for the requested container.
     pub fn new_kind(epoch: f64, theme: ChartTheme, kind: ContainerKind) -> Self {
         let container = Rc::new(RefCell::new(Container::new(kind)));
         let state = Rc::new(RefCell::new(RenderState {
@@ -83,6 +84,7 @@ impl ChartEngine {
             caption_label: hex3(theme.caption_label),
             readout_label: hex3(theme.readout_label),
             price_line_ink: hex3(theme.price_line),
+            ladder_highlight_ink: hex3(ladder_highlight(&theme)),
             label_font_delta: theme.label_font_delta,
             line_labels: true,
             cursor_labels: true,

@@ -101,6 +101,23 @@ pub(super) struct RosterDragAnchor {
     pub(super) base_w: f32,
 }
 
+/// The preferred width is saved in drag units. The live floor only protects the
+/// figures and a short identifying tail, without rewriting the user's preference.
+#[derive(Clone, Copy)]
+pub(super) struct RosterWidths {
+    auto_base: f32,
+    minimum: Pixels,
+}
+
+impl RosterWidths {
+    /// Apply the live floor to both the drag origin and the stored result of an actual drag.
+    fn visible_base(self, requested: f32, scale: f32) -> f32 {
+        requested
+            .max(f32::from(self.minimum) / scale)
+            .min(roster_width::MAX_BASE_W)
+    }
+}
+
 /// Presentation inputs the roster's measured width depends on, beside the aggregates themselves.
 ///
 /// Mirrors `panels::report::widths`'s `NaturalWidthsEnvironment`, which exists for exactly this
@@ -485,58 +502,9 @@ impl AssetsView {
     ) -> AnyElement {
         let cid = agg.id;
         let active = selected == Some(cid);
-        let core_name = agg.name.clone();
         let marker = self.idle_marker(cid, p, cx);
-        let marked = marker.is_some();
-        let mut item = h_flex()
-            .id(SharedString::from(format!("asset-core-{cid}")))
-            .w_full()
-            .h(design::fit_h_px(cx, 24.0, 13.0, 5.0))
-            .px(design::ui_px(cx, Self::ROSTER_ROW_PAD))
-            .items_center()
-            .justify_between()
-            .gap(design::ui_px(cx, Self::ROSTER_ROW_GAP))
-            .cursor_pointer()
-            .text_color(rgb(p.text))
-            // The figure never yields: the roster is sized to show the whole row
-            // (`roster_width::auto_base`), but a user drag or a genuinely narrow dock can still
-            // undercut that, and a half-drawn balance is worse than a shortened label — a clipped
-            // number reads as a different number. Hence `flex_none` on the figure below. Of the
-            // two labels the idle-money mark yields first (it repeats in its hover): beside a mark
-            // the name keeps its width, so a squeezed row shortens the mark alone, and only once
-            // the mark is gone does the box clip the name. A name with no mark shortens with an
-            // ellipsis. Either way the hover carries the full name.
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .items_center()
-                    .gap(design::ui_px(cx, Self::ROSTER_MARK_GAP))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("asset-core-name-{cid}")))
-                            .min_w_0()
-                            .when(marked, |name| name.flex_shrink_0())
-                            .truncate()
-                            // No `occlude`, unlike the resize handle: the click belongs to the
-                            // row, and this cell only needs a hover target for the tooltip.
-                            .tooltip(crate::panels::common::text_tooltip_value(core_name.clone()))
-                            .child(core_name),
-                    )
-                    // Money the bots cannot trade with — in a wallet this core's account does not
-                    // trade from — tagged right after the name: the one thing a user scans this
-                    // list for before moving funds by hand. Absent otherwise.
-                    .when_some(marker, |name, marker| name.child(marker)),
-            )
-            // Per-core trust, rendered by the module that owns the vocabulary — so a core
-            // shown as current here cannot be one the footer total counts as stale.
-            .child(
-                div()
-                    .flex_none()
-                    .child(super::balances::figure(Some(agg), p, cx)),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
+        let mut item = Self::roster_line(agg, agg.name.clone(), marker, p, cx).on_click(
+            cx.listener(move |this, _, window, cx| {
                 if let AssetsScope::Group(_) = &this.scope
                     && let Some(scope) = this.effective_scope(this.backend.read(cx))
                 {
@@ -575,7 +543,8 @@ impl AssetsView {
                     this.rebuild_cache(backend.read(cx));
                     cx.notify();
                 }
-            }));
+            }),
+        );
         if active {
             item = item.bg(rgb(p.panel)).text_color(rgb(p.blue));
         } else {
@@ -623,20 +592,84 @@ impl AssetsView {
             lines.push(t!("assets.wallet.idle_as_of", t = at).to_string());
         }
         let tip = lines.join("\n");
-        Some(
-            div()
-                .id(SharedString::from(format!("asset-core-idle-{cid}")))
-                .min_w_0()
-                .truncate()
-                .text_size(design::t_caption(cx))
-                .text_color(rgb(p.amber))
-                .tooltip(crate::panels::common::text_tooltip_with_detail(
-                    tip,
-                    t!("assets.wallet.idle_scope").to_string(),
-                ))
-                .child(idle_mark_text(mark, brand))
-                .into_any_element(),
-        )
+        Some(Self::idle_label(
+            cid,
+            idle_mark_text(mark, brand),
+            tip,
+            p,
+            cx,
+        ))
+    }
+
+    /// Keep the name, wallet mark and balance in one row for either grouping mode.
+    fn roster_line(
+        agg: &CoreAgg,
+        name: impl IntoElement + 'static,
+        marker: Option<AnyElement>,
+        p: MoonPalette,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let cid = agg.id;
+        let core_name = &agg.name;
+        h_flex()
+            .id(SharedString::from(format!("asset-core-{cid}")))
+            .debug_selector(|| "asset-roster-line".into())
+            .w_full()
+            .h(design::fit_h_px(cx, 24.0, 13.0, 5.0))
+            .px(design::ui_px(cx, Self::ROSTER_ROW_PAD))
+            .items_center()
+            .justify_between()
+            .gap(design::ui_px(cx, Self::ROSTER_ROW_GAP))
+            .cursor_pointer()
+            .text_color(rgb(p.text))
+            .whitespace_nowrap()
+            // Both the wallet amount and the balance must remain readable after a drag.
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .gap(design::ui_px(cx, Self::ROSTER_MARK_GAP))
+                    .child(
+                        design::core_name()
+                            .id(SharedString::from(format!("asset-core-name-{cid}")))
+                            .debug_selector(|| "asset-roster-name".into())
+                            // No `occlude`, unlike the resize handle: the click belongs to the
+                            // row, and this cell only needs a hover target for the tooltip.
+                            .tooltip(crate::panels::common::text_tooltip_value(core_name.clone()))
+                            .child(name),
+                    )
+                    // Money the bots cannot trade with — in a wallet this core's account does not
+                    // trade from — tagged right after the name: the one thing a user scans this
+                    // list for before moving funds by hand. Absent otherwise.
+                    .when_some(marker, |name, marker| name.child(marker)),
+            )
+            // Per-core trust, rendered by the module that owns the vocabulary — so a core
+            // shown as current here cannot be one the footer total counts as stale.
+            .child(
+                div()
+                    .flex_none()
+                    .debug_selector(|| "asset-roster-figure".into())
+                    .child(super::balances::figure(Some(agg), p, cx)),
+            )
+    }
+
+    /// Paint the translated wallet amount with its coin breakdown on hover.
+    fn idle_label(cid: CoreId, text: String, tip: String, p: MoonPalette, cx: &App) -> AnyElement {
+        div()
+            .id(SharedString::from(format!("asset-core-idle-{cid}")))
+            .debug_selector(|| "asset-roster-idle".into())
+            .flex_none()
+            .whitespace_nowrap()
+            .text_size(design::t_caption(cx))
+            .text_color(rgb(p.amber))
+            .tooltip(crate::panels::common::text_tooltip_with_detail(
+                tip,
+                t!("assets.wallet.idle_scope").to_string(),
+            ))
+            .child(text)
+            .into_any_element()
     }
 
     /// Record where a roster-column divider drag began.
@@ -670,6 +703,10 @@ impl AssetsView {
         let Some(w) = roster_width::dragged(anchor.base_w, anchor.mouse_x, pointer_x, scale) else {
             return;
         };
+        let w = self
+            .cached_roster_auto_w
+            .as_ref()
+            .map_or(w, |(widths, _)| widths.visible_base(w, scale));
         self.roster_widths.update(cx, |state, cx| {
             if state.column_widths.get(roster_width::WIDTH_KEY).copied() == Some(w) {
                 return;
@@ -743,6 +780,18 @@ impl AssetsView {
         {
             return;
         }
+        let rows = self
+            .cached_aggs
+            .iter()
+            .map(|agg| (agg, self.idle_text(agg.id, cx)));
+        self.cached_roster_auto_w = Some((Self::roster_widths_for(rows, cx), env));
+    }
+
+    /// Keep a full figure pair and at least eight name glyphs in the narrowest roster.
+    fn roster_widths_for<'a>(
+        rows: impl Iterator<Item = (&'a CoreAgg, Option<String>)>,
+        cx: &App,
+    ) -> RosterWidths {
         // Everything on the row that is neither the name nor the figure: its horizontal padding,
         // twice, and the scaled shared gap between the two cells. The resize strip is deliberately NOT
         // added — it is absolutely positioned over the column's right edge, so it consumes no
@@ -750,22 +799,22 @@ impl AssetsView {
         let chrome = 2.0 * f32::from(design::ui_px(cx, Self::ROSTER_ROW_PAD))
             + f32::from(design::ui_px(cx, Self::ROSTER_ROW_GAP));
         let gap = f32::from(design::ui_px(cx, Self::ROSTER_MARK_GAP));
-        let widest_row = self
-            .cached_aggs
-            .iter()
-            .map(|agg| {
-                let marker = self.idle_text(agg.id, cx).map_or(0.0, |text| {
-                    gap + design::mono_caption_text_width(cx, &text, FontWeight::NORMAL.0)
-                });
-                design::mono_body_text_width(cx, &agg.name, FontWeight::NORMAL.0)
-                    + marker
-                    + super::balances::figure_width(Some(agg), cx)
-            })
-            .fold(0.0f32, f32::max);
-        self.cached_roster_auto_w = Some((
-            roster_width::auto_base(widest_row, chrome, design::font_scale(cx)),
-            env,
-        ));
+        let tail = design::mono_body_text_width(cx, "0000…000", FontWeight::NORMAL.0).ceil();
+        let mut widest = 0.0_f32;
+        let mut minimum = design::font_w_px(cx, roster_width::MIN_BASE_W);
+        for (agg, mark) in rows {
+            let marker = mark.map_or(0.0, |text| {
+                gap + design::mono_caption_text_width(cx, &text, FontWeight::NORMAL.0).ceil()
+            });
+            let figures = marker + super::balances::figure_width(Some(agg), cx).ceil();
+            let name = design::mono_body_text_width(cx, &agg.name, FontWeight::NORMAL.0).ceil();
+            widest = widest.max(name + figures);
+            minimum = minimum.max(px(name.min(tail) + figures + chrome + 1.0));
+        }
+        RosterWidths {
+            auto_base: roster_width::auto_base(widest, chrome + 1.0, design::font_scale(cx)),
+            minimum: minimum.min(design::font_w_px(cx, roster_width::MAX_BASE_W)),
+        }
     }
 
     /// Collapsible Wallets section: a selectable balance-aware core list plus the selected core's
@@ -1008,18 +1057,16 @@ impl AssetsView {
         // Measured once per aggregate rebuild by `ensure_roster_auto_w`, which `render` calls
         // before it reaches this section; an empty slot here means the section is being drawn
         // outside that path, and the shipped default is the honest answer rather than a guess.
-        let auto_w = self
-            .cached_roster_auto_w
-            .as_ref()
-            .map_or(roster_width::DEFAULT_BASE_W, |(width, _)| *width);
-        let base_w = roster_width::resolved(&self.roster_widths.read(cx).column_widths, auto_w);
+        let widths = self.cached_roster_auto_w.as_ref().map_or_else(
+            || Self::roster_widths_for(std::iter::empty(), cx),
+            |(widths, _)| *widths,
+        );
+        let base_w =
+            roster_width::resolved(&self.roster_widths.read(cx).column_widths, widths.auto_base);
+        let base_w = widths.visible_base(base_w, design::font_scale(cx));
         let left = v_flex()
-            .relative()
-            .w(design::font_w_px(cx, base_w))
-            .min_w(design::font_w_px(cx, roster_width::MIN_BASE_W))
-            .h_full()
-            .flex_grow_0()
-            .flex_shrink_1()
+            .absolute()
+            .size_full()
             .border_r_1()
             .border_color(rgb(p.border))
             // Facet skin: the rule between the roster and the wallets fades toward its ends.
@@ -1073,19 +1120,49 @@ impl AssetsView {
             .min_h(px(240.0))
             .child(header)
             .child(
-                h_flex()
-                    .w_full()
-                    .flex_1()
-                    .min_h(px(0.0))
+                wallet_panes(left.into_any_element(), right, base_w, widths.minimum, cx)
                     .border_t_1()
                     .border_color(rgb(p.border))
                     .when(facet, |row| {
                         design::facet_top_rule(row, design::facet_ink(p, design::FACET_PANEL_RULE))
-                    })
-                    .child(left)
-                    .child(div().flex_1().h_full().min_w_0().child(right)),
+                    }),
             )
     }
+}
+
+/// Wrap the wallet containers below the roster when the two would collide.
+/// Absolute contents give both scrolling panes equal height when they share two lines.
+fn wallet_panes(
+    left: AnyElement,
+    right: AnyElement,
+    base_w: f32,
+    minimum: Pixels,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .flex_wrap()
+        .items_stretch()
+        .child(
+            div()
+                .relative()
+                .debug_selector(|| "asset-roster-pane".into())
+                .w(design::font_w_px(cx, base_w))
+                .min_w(minimum)
+                .flex_grow_0()
+                .flex_shrink_1()
+                .child(left),
+        )
+        .child(
+            div()
+                .relative()
+                .debug_selector(|| "asset-wallet-pane".into())
+                .flex_1()
+                .min_w(design::font_w_px(cx, roster_width::MIN_BASE_W))
+                .child(div().absolute().size_full().child(right)),
+        )
 }
 
 /// Resolve the wallet host from the cache, visible aggregates, and full panel scope.

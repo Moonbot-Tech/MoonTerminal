@@ -108,19 +108,15 @@ pub(super) fn core_folder_row(
             s.hover(move |s| s.bg(moon_alpha(p.panel, 0.74)))
         })
         .child(
-            div()
-                .relative()
-                .flex_none()
-                .size(edge)
-                .when_some(caret, |slot, expanded| {
-                    slot.child(
-                        div().absolute().left(caret_left).top_0().child(
-                            MoonDisclosure::glyph(expanded)
-                                .size(design::DISCLOSURE_GLYPH_MARKER + step)
-                                .box_size(design::DISCLOSURE_BOX + step),
-                        ),
-                    )
-                }),
+            disclosure_slot(edge, compact, app).when_some(caret, |slot, expanded| {
+                slot.child(
+                    div().absolute().left(caret_left).top_0().child(
+                        MoonDisclosure::glyph(expanded)
+                            .size(design::DISCLOSURE_GLYPH_MARKER + step)
+                            .box_size(design::DISCLOSURE_BOX + step),
+                    ),
+                )
+            }),
         )
         .child(match check_target.filter(|_| fill.has_contents()) {
             Some((core, path, checked)) => {
@@ -150,16 +146,23 @@ pub(super) fn core_folder_row(
             row.child(
                 div()
                     .flex_none()
+                    .when(compact, |slot| {
+                        slot.mx(design::ui_px(app, HEADING_GAP - COMPACT_HEADING_GAP))
+                    })
                     .child(svg().path(path).size(edge).text_color(rgb(color))),
             )
         })
         .child(
-            heading_caption(label.clone(), color, weight, step, app)
-                // Keep short names at their natural width. A long name must
-                // leave the run control on screen even in the smallest tree.
-                .when(keys.is_some(), trigger_caption)
-                .id(caption_id)
-                .tooltip(crate::panels::common::text_tooltip_value(label)),
+            if matches!(target, ToggleTarget::Core(_)) {
+                core_caption(color, weight, step, app).child(label.clone())
+            } else {
+                heading_caption(label.clone(), color, weight, step, app)
+            }
+            // Keep short names at their natural width. A long name must
+            // leave the run control on screen even in the smallest tree.
+            .when(keys.is_some(), trigger_caption)
+            .id(caption_id)
+            .tooltip(crate::panels::common::text_tooltip_value(label)),
         )
         .children(badge)
         // The counter tooltip keeps the default passive hitbox so clicks still reach this row.
@@ -262,6 +265,17 @@ pub(super) fn core_folder_row(
         .into_any_element()
 }
 
+/// Keep the checkbox aligned with rows that reserve a full disclosure run.
+pub(super) fn disclosure_slot(edge: Pixels, compact: bool, app: &App) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .size(edge)
+        .when(compact, |slot| {
+            slot.mr(design::ui_px(app, HEADING_GAP - COMPACT_HEADING_GAP))
+        })
+}
+
 /// Shared frame so each counted heading ends at the same run-slot edge.
 pub(super) fn heading_row(indent: Pixels, compact: bool, step: f32, app: &App) -> Div {
     let end_inset = if compact { 2.0 } else { 6.0 };
@@ -271,12 +285,30 @@ pub(super) fn heading_row(indent: Pixels, compact: bool, step: f32, app: &App) -
         .pl(indent)
         .pr(design::ui_px(app, end_inset))
         .items_center()
-        .gap(design::ui_px(app, HEADING_GAP))
+        .gap(design::ui_px(
+            app,
+            if compact {
+                COMPACT_HEADING_GAP
+            } else {
+                HEADING_GAP
+            },
+        ))
 }
 
 /// Reserve space for the key count, letting the tooltip carry a long name.
 pub(super) fn trigger_caption(caption: Div) -> Div {
     caption.flex_initial().max_w(relative(0.6))
+}
+
+/// Let GPUI shorten the direct text child against the space left by the fixed controls.
+pub(super) fn core_caption(color: u32, weight: f32, step: f32, app: &App) -> Div {
+    let metrics = design::text_metrics(app, step, ROW_LINE_BASE + step);
+    design::core_name()
+        .flex_1()
+        .text_size(px(metrics.font_size))
+        .line_height(px(metrics.line_height))
+        .font_weight(FontWeight(weight))
+        .text_color(rgb(color))
 }
 
 /// The caption is the flexible cell that can give way to fixed controls and numbers.

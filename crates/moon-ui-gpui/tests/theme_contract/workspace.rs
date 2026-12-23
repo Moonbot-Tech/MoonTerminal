@@ -1030,7 +1030,7 @@ fn auto_header_core_is_a_passive_overview_aware_indicator() {
             )
             && braced_body(&chrome, "fn header_core_pill(").contains(".disabled(auto)")
             && braced_body(&chrome, "fn header_core_pill(").contains(".caret(!auto)")
-            && selector.contains("if auto {\n        return pill.into_any_element();"),
+            && selector.contains("if auto {\n        return (pill.into_any_element(), sample);"),
         "Auto must render a passive scope pill from its own selected core or Overview"
     );
 }

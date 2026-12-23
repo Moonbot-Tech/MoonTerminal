@@ -376,6 +376,183 @@ fn book_frame(
     Ok(state.panes.pop().expect("prepared pane"))
 }
 
+/// A roster with both actionable venues at the end and, optionally, the two live controls.
+fn venue_fixture(cfg: &mut ChartLabelsCfg, trading: bool) -> crate::chartdx::PaneRender {
+    use super::super::labels::{ActionMark, LabelAction};
+    use crate::chartdx::PaneRender;
+    use moon_core::config::{ARB_PART_BASE, ChartLabelField as Field, FILTER_HEADER_PART};
+
+    let mut pane = PaneRender::new();
+    for (row, module) in cfg.rows.iter_mut().enumerate() {
+        let field = module.parts[0].field;
+        let count = match field {
+            Field::ArbColumn => 11,
+            Field::ActCancelBuy | Field::ActPanicSell if trading => 1,
+            Field::StrategyFilters | Field::SessionPnl | Field::ActAutoFigures => 1,
+            _ => continue,
+        };
+        module.plate = true;
+        for code in 0..count {
+            let venue = field == Field::ArbColumn;
+            pane.labels.texts.push(LabelText {
+                row,
+                part: match field {
+                    Field::ArbColumn => ARB_PART_BASE + usize::from(code),
+                    Field::StrategyFilters => FILTER_HEADER_PART,
+                    _ => 0,
+                },
+                text: match field {
+                    Field::ActCancelBuy => "Cancel Buy",
+                    Field::ActPanicSell => "Panic Sell",
+                    Field::ActAutoFigures => "x",
+                    _ => "100.25",
+                }
+                .into(),
+                prefix: if venue {
+                    format!("EX-{code} ")
+                } else {
+                    String::new()
+                },
+                venue: venue.then(|| (code, String::new())),
+                reachable: matches!(code, 8 | 10),
+                action: field
+                    .action()
+                    .map(|action| LabelAction::Market(ActionMark { action })),
+                sign: None,
+                color: None,
+                bar: None,
+                volume_menu: false,
+            });
+        }
+    }
+    pane
+}
+
+/// Bottom anchoring must leave the eye and the first actionable prices below the top captions.
+#[test]
+fn short_pane_fits_venues_below_captions_and_keeps_the_eye() {
+    check_overlay(|ctx| {
+        use moon_core::config::ChartLabelField as Field;
+        let chart = crate::chartdx::ChartEngine::new(0., Default::default());
+        let mut state = chart.state.borrow_mut();
+        let mut cfg = ChartLabelsCfg::default();
+        state.panes.push(venue_fixture(&mut cfg, false));
+        state.chart_labels = std::rc::Rc::new(cfg);
+        for height in [206., 92., 470.] {
+            let geom = CaptionGeomInput {
+                plot_bottom: plot_geom().plot_top + height,
+                corner_strip_h: 12.,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, geom, gpui::black())?;
+            let pane = &state.panes[0];
+            let bottom = [Field::StrategyFilters, Field::SessionPnl]
+                .map(|field| {
+                    let row = state
+                        .chart_labels
+                        .rows
+                        .iter()
+                        .position(|r| r.parts[0].field == field)
+                        .unwrap();
+                    let [_, y, w, h] = pane.caption_plates[row];
+                    assert!(w > 0. && h > 0.);
+                    y + h
+                })
+                .into_iter()
+                .fold(0., f32::max);
+            let eye = pane.action_rects.first().expect("reachable eye");
+            assert!(eye.y >= bottom && eye.y + eye.h <= geom.plot_bottom);
+            let codes: Vec<_> = pane.arb_hits.iter().map(|hit| hit.code).collect();
+            for hit in &pane.arb_hits {
+                assert!(hit.y >= bottom && hit.y >= eye.y + eye.h);
+                assert!(hit.y + hit.h <= geom.plot_bottom);
+            }
+            if height == 206. {
+                assert!((2..11).contains(&codes.len()));
+                assert_eq!(&codes[..2], &[8, 10]);
+            } else if height == 92. {
+                assert!(codes.is_empty());
+            } else {
+                assert_eq!(codes, (0..11).collect::<Vec<_>>());
+            }
+        }
+        Ok(())
+    });
+}
+
+/// A short roster must leave the eye usable even with a trading pair in its own band or beside it.
+#[test]
+fn short_pane_fits_venues_around_controls_in_main_and_comparison() {
+    check_overlay(|ctx| {
+        use moon_core::config::{ChartAction, ChartLabelField as Field};
+        for (mut cfg, align, height) in [
+            (ChartLabelsCfg::default(), LabelAlign::Left, 200.),
+            (ChartLabelsCfg::default(), LabelAlign::Right, 130.),
+            (ChartLabelsCfg::compare_default(), LabelAlign::Right, 150.),
+        ] {
+            for row in &mut cfg.rows {
+                if matches!(
+                    row.parts[0].field,
+                    Field::ActCancelBuy | Field::ActPanicSell
+                ) {
+                    row.align = align;
+                }
+            }
+            let chart = crate::chartdx::ChartEngine::new(0., Default::default());
+            let mut state = chart.state.borrow_mut();
+            state.panes.push(venue_fixture(&mut cfg, true));
+            state.chart_labels = std::rc::Rc::new(cfg);
+            let geom = CaptionGeomInput {
+                plot_left: 56.,
+                plot_right: 268.,
+                pane_right: 444.,
+                orderbook_enabled: true,
+                orderbook_left: 268.,
+                plot_bottom: plot_geom().plot_top + height,
+                ..plot_geom()
+            };
+            state.draw_pane_captions(ctx, 0, geom, gpui::black())?;
+            let pane = &state.panes[0];
+            assert_eq!(pane.action_rects.len(), 3, "height {height}");
+            let eye = pane
+                .action_rects
+                .iter()
+                .find(|r| r.mark.action == ChartAction::AutoFigures)
+                .unwrap();
+            for button in pane
+                .action_rects
+                .iter()
+                .filter(|r| r.mark.action != ChartAction::AutoFigures)
+            {
+                assert!(
+                    eye.y + eye.h <= button.y
+                        || button.y + button.h <= eye.y
+                        || eye.x + eye.w <= button.x
+                );
+            }
+            let codes: Vec<_> = pane.arb_hits.iter().map(|hit| hit.code).collect();
+            if height == 130. {
+                assert!(codes.is_empty());
+            } else {
+                assert!(codes.starts_with(&[8, 10]), "{codes:?} at {height}");
+                for hit in &pane.arb_hits {
+                    assert!(hit.y + hit.h <= eye.y || hit.y >= eye.y + eye.h);
+                    for (row, module) in state.chart_labels.rows.iter().enumerate() {
+                        if matches!(
+                            module.parts[0].field,
+                            Field::StrategyFilters | Field::SessionPnl
+                        ) {
+                            let [_, y, w, h] = pane.caption_plates[row];
+                            assert!(w > 0. && y + h <= hit.y);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+}
+
 /// A soft plate lets vertical candles and grid lines cut through names and digits.
 #[test]
 fn venue_list_blocks_rules_across_the_whole_column() {
@@ -439,6 +616,128 @@ fn ladder_prices_clear_the_book_controls() {
             }
         }
         assert_eq!(shown, (3..=18).collect::<Vec<_>>(), "keep the clear rows");
+        Ok(())
+    });
+}
+
+/// A readout at the book edge must hide just the ladder text it covers, for its own frame.
+#[test]
+fn cursor_plates_mask_ladder_text_only_where_they_land() {
+    check_overlay(|ctx| {
+        use crate::chartdx::{ChartEngine, CursorState};
+        use moon_core::config::{CursorLabel, CursorLabelSpot};
+
+        let mut pane = book_frame(ctx, ChartLabelsCfg::default())?;
+        let chart = ChartEngine::new(0., Default::default());
+        let mut state = chart.state.borrow_mut();
+        let sf = ctx.scale_factor() / ctx.content_zoom();
+        state.pixel_scale = sf;
+        state.label_font_delta = 0.;
+        pane.view.price_to_px = pane.orderbook_view.price_to_px;
+        pane.view.view_price0 = pane.orderbook_view.view_price0;
+        pane.view.time_to_px = 1.;
+        pane.cached_last_price = Some(0.00009);
+        pane.prospective_usd = Some(1234.);
+        pane.orderbook_levels.push(moon_core::data::BookDepthPoint {
+            price: 0.0001,
+            qty: 100.,
+            cum_qty: 100.,
+            notional: 0.01,
+            cum_notional: 0.01,
+            is_ask: true,
+        });
+        state.panes.push(pane);
+        for label in CursorLabel::DEFAULT_ORDER {
+            for other in CursorLabel::DEFAULT_ORDER {
+                state.panes[0]
+                    .cursor_labels
+                    .set_spot(other, CursorLabelSpot::Hidden);
+            }
+            state.panes[0]
+                .cursor_labels
+                .set_spot(label, CursorLabelSpot::BookAbove);
+            for (x, y) in [(200., 260.), (470., 260.), (470., 340.)] {
+                state.cursor = Some(CursorState {
+                    pane: 0,
+                    local: [x * sf, y * sf],
+                });
+                // A fresh cache records only the slots drawn in this pass.
+                state.panes[0].ladder_runs.clear();
+                state.prepare_text(ctx)?;
+                let pane = &state.panes[0];
+                let cached = |slot: usize| pane.ladder_runs[slot].is_cached();
+                // The line at y=260 puts the plate over row 11 (centre y=240).
+                if y == 260. {
+                    assert!(
+                        pane.label_placed
+                            .iter()
+                            .any(|p| p.solid && p.x >= 410. && p.y < y)
+                    );
+                }
+                assert_eq!(cached(22), y != 260., "{label:?} at {x},{y}");
+                assert!(cached(23), "uncovered price");
+                assert!(cached(18), "uncovered volume");
+            }
+        }
+        // A plate following the pointer can also cover the opposite column.
+        state.panes[0].cursor_labels.percent = CursorLabelSpot::CrossLeftAbove;
+        state.cursor = Some(CursorState {
+            pane: 0,
+            local: [625. * sf, 260. * sf],
+        });
+        state.panes[0].ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        assert!(state.panes[0].ladder_runs[22].is_cached());
+        assert!(!state.panes[0].ladder_runs[23].is_cached());
+
+        // The optional after-volumes anchor must already know the width on its first frame.
+        state.panes[0].cursor_labels.percent = CursorLabelSpot::AfterVolumesAbove;
+        state.panes[0].ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        assert!(
+            state.panes[0]
+                .label_placed
+                .iter()
+                .any(|p| p.solid && p.x > 420.)
+        );
+
+        state.cursor = None;
+        // Without a cursor, the same column can still hold an order or current-price readout.
+        let pane = &mut state.panes[0];
+        pane.orderbook_labels.push(crate::chartdx::OrderBookLabel {
+            uid: 1,
+            interacting: false,
+            price: 0.0001,
+            short: false,
+            notional: Some(125.),
+        });
+        pane.price_level = Some(moon_chart::layers::LineInstance {
+            price: 0.00014,
+            color: [1.; 4],
+            style: 1.,
+            thickness: 1.,
+        });
+        pane.price_level_caption =
+            Some((moon_core::config::PriceLevelLabel::Book, "0.00014".into()));
+        pane.ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        let pane = &mut state.panes[0];
+        for index in [11, 15] {
+            assert!(!pane.ladder_runs[2 * index].is_cached());
+            assert!(pane.ladder_runs[2 * index + 1].is_cached());
+        }
+        pane.orderbook_labels.clear();
+        pane.price_level = None;
+        pane.price_level_caption = None;
+
+        // A collapsed comparison pane has no plot, but the ghost uses the same book labels.
+        state.ghost_price = Some(0.0001);
+        state.panes[0].view.bounds[2] = 0.;
+        state.panes[0].cursor_labels.percent = CursorLabelSpot::BookAbove;
+        state.panes[0].ladder_runs.clear();
+        state.prepare_text(ctx)?;
+        assert!(!state.panes[0].ladder_runs[22].is_cached());
+        assert!(state.panes[0].ladder_runs[23].is_cached());
         Ok(())
     });
 }

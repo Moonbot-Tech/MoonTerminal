@@ -234,7 +234,7 @@ impl RenderState {
         Ok(changed)
     }
 
-    /// Draw every zone that has captions in it.
+    /// Lay out the top captions before spending the remaining height on the venue list.
     #[allow(clippy::too_many_arguments)]
     fn draw_all_zones(
         &mut self,
@@ -271,6 +271,24 @@ impl RenderState {
             &geom,
             &corner,
         );
+        // The eye needs a place even when an expanded filter column could fill the plot.
+        let mut eye_height = None;
+        let mut controls_h = 0_f32;
+        for row in working.iter().flatten().flatten() {
+            for item in row.cells.iter().flat_map(|cell| &cell.items) {
+                let module = &cfg.rows[item.row];
+                if module.zone != LabelZone::ChartBottom {
+                    continue;
+                }
+                if module.align == LabelAlign::Left && item.is_eye(texts) {
+                    eye_height = Some(row.height() + row.gap);
+                } else if item.trading_button(texts) {
+                    // A narrow plot needs the eye on its own line above the pair.
+                    controls_h = controls_h.max(row.height() + row.gap + model::CAPTION_GAP);
+                }
+            }
+        }
+        let mut venue_top = zone_start_y(LabelZone::ChartTop, LabelAlign::Left, &geom, &corner);
         for (zone, rows) in LabelZone::ALL.into_iter().zip(working) {
             // Every band of the zone is gathered before ANY of them is drawn. Three passes that
             // each spent the whole zone are exactly what printed a centred detect line over the
@@ -387,12 +405,29 @@ impl RenderState {
                 // detect line in the centre is laid out last, so its height is not in `taken` yet
                 // and the figure cap has to keep the column off it. Without one, a short core name
                 // is already in `taken` and lines below it can run the width of the plot.
-                let hungry_budget = (hungry && !elastic && cap.is_none()).then_some(HungryBudget {
-                    total,
-                    align,
-                    taken,
-                    inset: anchor_inset,
-                });
+                // A comparison chart keeps the eye in a band of its own. Give it the same
+                // ability as a column to move above neighbours when it cannot fit beside them.
+                let lift_eye = (zone, align) == (LabelZone::ChartBottom, LabelAlign::Left)
+                    && eye_height.is_some_and(|h| max_w < h + model::ACTION_PLATE_W);
+                let hungry_budget =
+                    ((hungry || lift_eye) && !elastic && cap.is_none()).then_some(HungryBudget {
+                        total,
+                        align,
+                        taken,
+                        inset: anchor_inset,
+                    });
+                let limit_y = match (zone, align) {
+                    (LabelZone::ChartTop, LabelAlign::Left) if !trading[n] => {
+                        eye_height.map_or(limit_y, |height| {
+                            zone_start_y(LabelZone::ChartBottom, align, &geom, &corner)
+                                - height
+                                - controls_h
+                                - model::CAPTION_GAP
+                        })
+                    }
+                    (LabelZone::ChartBottom, LabelAlign::Left) if hungry => venue_top,
+                    _ => limit_y,
+                };
                 let (module_plates, used_w, used_h) = self.draw_stack(
                     ctx,
                     idx,
@@ -410,6 +445,9 @@ impl RenderState {
                     hungry_budget,
                 )?;
                 if used_w > 0. {
+                    if zone == LabelZone::ChartTop && align == LabelAlign::Left {
+                        venue_top = start_y + used_h + model::CAPTION_GAP;
+                    }
                     // Depth is relative to the zone start. Only a left corner strip
                     // offsets one band from its neighbours. Volumes lift all of them.
                     let offset_y = start_y - zone_start_y(zone, LabelAlign::Right, &geom, &corner);

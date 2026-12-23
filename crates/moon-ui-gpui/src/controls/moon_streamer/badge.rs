@@ -16,6 +16,19 @@ use moon_ui::{
 
 use super::text::{self, Tone};
 
+/// Share the exact localized badge wording with the Core Status width calculation.
+pub(crate) fn stream_label(report: &MoonStreamerReport) -> Option<(Tone, String)> {
+    if !report.in_use() {
+        return None;
+    }
+    let (tone, problem) = text::status_cell(report)?;
+    let label = match problem {
+        Some(status) => t!("core_status.stream.badge", status = status).to_string(),
+        None => t!("core_status.stream.badge_ok").to_string(),
+    };
+    Some((tone, label))
+}
+
 /// The badge for one core, or `None` when it uses no streamer or says nothing about it.
 ///
 /// Sized like the Compact badge beside it (`MoonSize::Xs`) and `flex_none`, so a truncating name
@@ -33,14 +46,7 @@ pub(crate) fn stream_badge(
     report: &MoonStreamerReport,
     cx: &App,
 ) -> Option<AnyElement> {
-    if !report.in_use() {
-        return None;
-    }
-    let (tone, problem) = text::status_cell(report)?;
-    let label = match problem {
-        Some(status) => t!("core_status.stream.badge", status = status).to_string(),
-        None => t!("core_status.stream.badge_ok").to_string(),
-    };
+    let (tone, label) = stream_label(report)?;
     let tip = text::status_tooltip(report).unwrap_or_default();
     let tone = match tone {
         Tone::Muted => MoonTone::Muted,

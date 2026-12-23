@@ -195,10 +195,8 @@ pub(super) fn chip_is_set(
 ///
 /// The presets are the ONLY thing that yields on this bar — the custom-range group and the trade
 /// counter never shrink, wrap, or clip, so `available` already excludes their own reserved width.
-/// Kept a pure function of two plain widths, with no `cx`/`App` dependency at all, mirroring the
-/// cx-free half of `design::ticker_visible`'s window-level threshold and
-/// `controls/toolbar.rs::label_ladder`'s decision split — so it is unit-testable with no window and
-/// no theme. Inclusive: the row stays a row at the exact pixel it still fits, the same convention
+/// The two widths are sufficient to test the decision without a window or a theme.
+/// At the exact pixel where the presets fit they stay inline, the same convention
 /// every other collapse threshold in this window uses.
 ///
 /// Args:
@@ -1319,8 +1317,7 @@ impl AnalyticsView {
     /// When the preset row fits `chrome_width` it stays a row — a user with room keeps the
     /// one-click strip. When it does not, the presets collapse into a single dropdown trigger
     /// instead of wrapping onto a second line or clipping, conditional on space rather than
-    /// unconditional. The custom-range group never yields — only the presets do, mirroring
-    /// `design::ticker_visible`'s "the ticker collapses, the clock does not" priority.
+    /// unconditional. The custom-range group stays visible when the presets collapse.
     ///
     /// `chrome_width` is a WINDOW-level value read once at `render()`'s entry
     /// (`crate::window::windowing::responsive_width`), and every width this function compares

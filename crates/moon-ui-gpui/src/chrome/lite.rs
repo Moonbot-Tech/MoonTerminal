@@ -190,12 +190,14 @@ pub(crate) enum LiteControl {
 
 impl LiteControl {
     /// Share responsive visibility with the popup that reveals a chosen control.
-    pub(crate) fn fits(self, width: f32, cx: &App) -> bool {
+    pub(crate) fn fits(self, fit: &crate::chrome::terminal_chrome::HeaderFit) -> bool {
         match self {
-            Self::Ticker => design::ticker_visible(cx, width),
-            Self::Clock => design::header_clock_visible(cx, width),
-            Self::Quiet | Self::MarketBadge => design::header_badges_visible(cx, width),
-            Self::Balance => design::header_balance_visible(cx, width),
+            Self::ManualStrategy => fit.manual,
+            Self::Ticker => fit.ticker,
+            Self::Clock => fit.clock,
+            Self::Quiet => fit.quiet,
+            Self::MarketBadge => fit.badges,
+            Self::Balance => fit.balance,
             _ => true,
         }
     }
@@ -627,7 +629,7 @@ impl LiteView {
 }
 
 /// Bound only the preset name. The shared pill supplies padding and the dropdown glyph.
-fn preset_trigger(
+pub(super) fn preset_trigger(
     name: String,
     highlight: bool,
     open: bool,

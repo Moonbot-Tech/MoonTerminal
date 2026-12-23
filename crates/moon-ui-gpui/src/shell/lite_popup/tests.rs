@@ -652,6 +652,7 @@ fn p3_fix_delete_undo_is_single_use() {
 /// A preview must report a narrow window instead of starting an invisible flash.
 #[gpui::test]
 fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
     cx.update(|app| {
         moon_ui::MoonTheme::install_config(
             crate::startup::moon_theme_config_for_presentation(
@@ -660,15 +661,30 @@ fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext
             ),
             app,
         );
+        let needs = crate::chrome::terminal_chrome::HeaderNeeds {
+            selectors: 160.,
+            fixed: 240.,
+            manual: 300.,
+            gear: 26.,
+            market: 60.,
+            balance: [190., 320.],
+            ticker: [130., 300.],
+            clock: 110.,
+        };
+        let narrow = needs.fit(COMPACT_HEADER_W, &Default::default(), app);
+        let wide = needs.fit(2090., &Default::default(), app);
         for control in [
             LiteControl::MarketBadge,
+            LiteControl::ManualStrategy,
             LiteControl::Quiet,
             LiteControl::Balance,
+            LiteControl::Ticker,
+            LiteControl::Clock,
         ] {
-            assert!(!control.fits(COMPACT_HEADER_W, app), "{control:?}");
-            assert!(control.fits(2090., app));
+            assert!(!control.fits(&narrow), "{control:?}");
+            assert!(control.fits(&wide));
         }
-        assert!(LiteControl::CoreGear.fits(COMPACT_HEADER_W, app));
+        assert!(LiteControl::CoreGear.fits(&narrow));
     });
 }
 

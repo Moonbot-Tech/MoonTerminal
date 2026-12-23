@@ -358,6 +358,7 @@ impl ChartEngine {
                 st.caption_label = hex3(theme.caption_label);
                 st.readout_label = hex3(theme.readout_label);
                 st.price_line_ink = hex3(theme.price_line);
+                st.ladder_highlight_ink = hex3(ladder_highlight(&theme));
                 st.label_font_delta = theme.label_font_delta;
             }
             self.theme = theme;

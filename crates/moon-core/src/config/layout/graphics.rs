@@ -451,11 +451,8 @@ pub struct ChartGraphicsCfg {
     /// turns the highlight off.
     #[serde(default = "def_ladder_big_pct", deserialize_with = "de_ladder_big_pct")]
     pub ladder_big_pct: u8,
-    /// The colour those highlighted volumes print in, solid. `None` until the user picks one: the
-    /// digits then follow the active chart theme's last-price line colour, which is what they
-    /// printed in before this setting existed, so an upgrade repaints nothing and a light theme
-    /// keeps its own darker amber. Once picked it is this tab's own colour, and editing the price
-    /// line no longer touches it. Kept while the highlight is off, so it can be chosen then.
+    /// Solid colour for highlighted volumes. An unset tab follows the chart's contrast-adjusted
+    /// ladder accent. A picked colour is used unchanged and kept while the highlight is off.
     #[serde(
         default,
         deserialize_with = "de_lenient",

@@ -21,6 +21,41 @@ use super::{
     duration_until_period_refresh, next_sort, retain_last_known_venues, sort_rows,
 };
 
+/// The localized win-rate and trade headings must fit even when selected as the sort key.
+#[gpui::test]
+fn win_rate_fits_sorted_heading(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            app,
+        );
+    });
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        cx.update(|app| {
+            let title = rust_i18n::t!("profit_monitor.column.win_rate");
+            let trades = rust_i18n::t!("profit_monitor.column.trades");
+            let trade_need =
+                crate::design::mono_body_text_width(app, &format!("{trades} ↑"), 400.0);
+            assert!(
+                super::table::trades_width(app) >= trade_need,
+                "{}",
+                language.code()
+            );
+            let needed = crate::design::mono_body_text_width(app, &format!("{title} ↓"), 400.0);
+            assert!(
+                super::table::win_rate_width(app) >= needed,
+                "{}",
+                language.code()
+            );
+        });
+    }
+}
+
 /// Every part printed: the form a column takes whenever the room allows it.
 const FULL: ProfitForm = ProfitForm {
     suffix: true,

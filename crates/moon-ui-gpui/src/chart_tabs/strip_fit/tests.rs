@@ -9,6 +9,129 @@ use moon_ui::{MoonTheme, h_flex};
 
 use super::{StripFold, StripNeeds, StripRoom, tab_width, tabs_width};
 
+/// At the minimum chart width the tool name must yield before the add-tab shortcut.
+#[gpui::test]
+fn minimum_strip_keeps_add_tab(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        );
+        let tabs = [
+            tab_width(app, "Main", None, false),
+            tab_width(app, "+", None, false),
+        ];
+        let total = |tabs: &[f32]| tabs_width(app, tabs, 8., 4.);
+        let needs = StripNeeds::beside_tabs(&tabs, 8., 4., &Default::default(), app);
+        let width = crate::chart_tabs::CHART_SLOT_SIZE.0;
+        // At the minimum chart width, vary the rigid neighbours as Lite does. Cover the
+        // narrow band where Main alone fits beside the name, and the same edge for the mark.
+        let pair = total(&tabs);
+        for (face, expected) in [
+            (needs.picker, StripFold::Mark),
+            (needs.mark, StripFold::Neither),
+        ] {
+            let fixed = width - pair - face + 1.;
+            let room = width - fixed;
+            assert!(room >= total(&tabs[..1]) + face);
+            assert_eq!(needs.fold(room), expected, "room={room}, needs={needs:?}");
+        }
+        assert_eq!(needs.fold(pair + needs.picker), StripFold::Both);
+        assert_eq!(needs.fold(pair + needs.mark), StripFold::Mark);
+    });
+}
+
+/// Render the real tabs with enough neighbouring chrome for Main and the named
+/// tool to fit by themselves. A missing shortcut reservation sends the click to overflow.
+struct AddTabProbe {
+    room: StripRoom,
+    clicked: Option<usize>,
+}
+
+impl Render for AddTabProbe {
+    /// Hold the right section fixed while the production fold settles.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui::InteractiveElement;
+        use moon_ui::{MoonPalette, MoonTabItem, MoonTabStrip};
+        let tabs = [
+            tab_width(cx, "Main", None, false),
+            tab_width(cx, "+", None, false),
+        ];
+        let needs = StripNeeds::beside_tabs(&tabs, 8., 4., &Default::default(), cx);
+        let width = crate::chart_tabs::CHART_SLOT_SIZE.0;
+        let right = width - tabs_width(cx, &tabs[..1], 8., 4.) - needs.picker - 2.;
+        let fold = self.room.fold(needs);
+        let tool = match fold {
+            StripFold::Mark => needs.mark,
+            StripFold::Neither => 0.,
+            _ => needs.picker,
+        };
+        let target = cx.entity();
+        let strip = MoonTabStrip::new("tab-probe")
+            .padding_left(8.)
+            .gap(4.)
+            .overflow_menu(true)
+            .items(vec![
+                MoonTabItem::new("Main").selected(true).closable(false),
+                MoonTabItem::new("+").closable(false),
+            ])
+            .on_click(move |ix, _, _, app| target.update(app, |probe, _| probe.clicked = Some(ix)));
+        let strip = crate::design::chrome_tab_strip(strip, MoonPalette::active(cx), window, cx);
+        h_flex()
+            .w(px(width))
+            .h(crate::design::tab_strip_h(cx))
+            .child(
+                div()
+                    .debug_selector(|| "tab-slot".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.room.lead(strip)),
+            )
+            .child(self.room.foldable(
+                vec![div().flex_none().w(px(tool)).h_full().into_any_element()],
+                fold,
+                needs,
+                cx.entity(),
+                cx,
+            ))
+            .child(div().flex_none().w(px(right)).h_full())
+    }
+}
+
+/// Check the actual shortcut hit target alongside Main at the minimum slot width.
+#[gpui::test]
+fn minimum_strip_keeps_add_tab_clickable(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let (probe, visual) = cx.add_window_view(|_, _| AddTabProbe {
+        room: StripRoom::default(),
+        clicked: None,
+    });
+    let slot = visual.debug_bounds("tab-slot").expect("visible tabs");
+    let offset = visual.update(|_, app| {
+        let main = tab_width(app, "Main", None, false);
+        let add = tab_width(app, "+", None, false);
+        assert!(
+            slot.size.width >= px(tabs_width(app, &[main, add], 8., 4.)),
+            "{slot:?}"
+        );
+        px(8. + main + 4. + add / 2.)
+    });
+    visual.simulate_click(
+        gpui::point(slot.left() + offset, slot.center().y),
+        gpui::Modifiers::none(),
+    );
+    assert_eq!(probe.read_with(visual, |probe, _| probe.clicked), Some(1));
+}
+
 /// A title of 200 px beside groups that take 500 px as buttons and 60 px at their narrowest.
 const NEEDS: StripNeeds = StripNeeds {
     lead: 200.0,

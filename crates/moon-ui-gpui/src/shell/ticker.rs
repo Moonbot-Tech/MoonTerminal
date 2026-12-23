@@ -59,17 +59,13 @@ impl Shell {
     /// Facet, where the result list inside it gives up its own frame.
     ///
     /// Both elements are `None` when the popup is closed or the header does not draw the ticker
-    /// trigger — `chrome_width` drops it, or Lite hides it.
+    /// trigger — the row ran out of room or Lite hid it.
     pub(super) fn ticker_popup_layers(
         &mut self,
-        chrome_width: f32,
-        lite: &crate::chrome::lite::LiteView,
+        shown: crate::chrome::terminal_chrome::HeaderFit,
         p: MoonPalette,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
-        // The header's own answer for its right-hand readouts, so this popup and the header cannot
-        // disagree about what stands beside the ticker.
-        let shown = crate::chrome::terminal_chrome::AmbientShown::of(lite, chrome_width, cx);
         // Narrowing past the threshold takes the trigger away, so the open state has to go with it:
         // returning the layers as `None` while leaving the flag set means widening the window later
         // resurrects the popup — full-window dismiss layer and all — with no user action.

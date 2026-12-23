@@ -306,7 +306,60 @@ impl Render for Shell {
 
         // Read the persisted header-ticker selection or its cached default without mutating Backend.
         let ticker_sel = self.backend.read(cx).header_ticker();
-        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(chrome_width, &lite, p, cx);
+        // The header, toolbar and dock have their own timers.
+        crate::diag::record_us(&crate::diag::SHELL_PRELUDE_US, prelude_us);
+        let (header, fit) = if chrome_stubbed() {
+            (
+                div()
+                    .w_full()
+                    .h(px(design::header_height(cx)))
+                    .into_any_element(),
+                terminal_chrome::HeaderFit::default(),
+            )
+        } else {
+            let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
+            let (header, needs, fit) = terminal_chrome::header(
+                &self.group,
+                self.backend.clone(),
+                self.updater.clone(),
+                cx.entity(),
+                ticker_sel,
+                self.header_workspace_mode_open,
+                self.header_core_selector_open,
+                self.header_market_open,
+                self.core_settings_open,
+                core_settings_content,
+                self.quiet_settings_open,
+                quiet_settings_content,
+                self.lite_settings_open,
+                lite_settings_content,
+                &lite,
+                self.strat_slot_menu,
+                self.strat_slots_open,
+                self.header_strat_room(),
+                chrome_width,
+                p,
+                window,
+                cx,
+            );
+            self.header_needs = Some(needs);
+            (header, fit)
+        };
+        // Pins are settled before measurement. If the badge step still had to go, dismiss
+        // its popovers now, before focus can be stranded on a removed trigger.
+        if self.quiet_settings_open && !fit.quiet {
+            self.set_quiet_settings_open(false, window, cx);
+            window.blur();
+        }
+        if (self.strat_slots_open || self.strat_slot_menu.is_some()) && !fit.manual {
+            self.set_strat_slots_open(false);
+            window.blur();
+        }
+        if self.header_market_open && !fit.badges {
+            self.header_market_open = false;
+            window.blur();
+        }
+        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(fit, p, cx);
 
         // Track Main activity with a window-level listener so movement over widgets, panels, and
         // the chart still counts even when they block the root hitbox. Record activity only for an
@@ -357,11 +410,6 @@ impl Render for Shell {
             )
         };
 
-        // Everything above is the prelude: Backend reads whose cost scales with the number
-        // of cores in the group rather than with what the frame shows. The three chrome rows
-        // and the dock frame are timed one by one below.
-        crate::diag::record_us(&crate::diag::SHELL_PRELUDE_US, prelude_us);
-
         if let Some(input) = self.pending_preset_selection.take() {
             super::actions::select_preset_editor_after_render(&input, window, cx);
         }
@@ -401,33 +449,7 @@ impl Render for Shell {
                 crate::hotkeys::release_cancel_key(&this.backend, &ev.keystroke, cx);
             }))
             // ── Header ──────────────────────────────────────────────
-            .children(chrome_stubbed().then(|| div().w_full().h(px(design::header_height(cx)))))
-            .children((!chrome_stubbed()).then(|| {
-                let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
-                terminal_chrome::header(
-                    &self.group,
-                    self.backend.clone(),
-                    self.updater.clone(),
-                    cx.entity(),
-                    ticker_sel,
-                    self.header_workspace_mode_open,
-                    self.header_core_selector_open,
-                    self.header_market_open,
-                    self.core_settings_open,
-                    core_settings_content,
-                    self.quiet_settings_open,
-                    quiet_settings_content,
-                    self.lite_settings_open,
-                    lite_settings_content,
-                    &lite,
-                    self.strat_slot_menu,
-                    self.strat_slots_open,
-                    self.header_strat_room(),
-                    chrome_width,
-                    p,
-                    cx,
-                )
-            }))
+            .child(header)
             .child({
                 let toolbar = if chrome_stubbed() {
                     div()

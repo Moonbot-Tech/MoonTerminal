@@ -539,7 +539,15 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
     let table = read_src("panels/assets/table.rs");
     let constructor = braced_body(&assets, "pub(super) fn new(");
     let section = braced_body(&table, "pub(super) fn bottom(");
-    let row = braced_body(&table, "fn wallet_core_row(");
+    let panes = braced_body(&table, "fn wallet_panes(");
+    let interactive = braced_body(&table, "fn wallet_core_row(");
+    let row = braced_body(&table, "fn roster_line(");
+    let selection = interactive.split_whitespace().collect::<String>();
+    assert!(
+        selection.contains("Self::roster_line(agg,agg.name.clone(),marker,p,cx)")
+            && selection.contains(".on_click(cx.listener(move|this,_,window,cx|"),
+        "the selectable row must draw the measured name and wallet figures"
+    );
     assert_eq!(
         section.matches("self.wallet_core_row(").count(),
         2,
@@ -557,7 +565,7 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
         row.contains(r#"format!("asset-core-{cid}")"#),
         "the shared row builder must own the core row identity"
     );
-    let bottom = format!("{section}\n{row}");
+    let bottom = format!("{section}\n{interactive}\n{row}\n{panes}");
 
     for needle in [
         "cx.background_spawn(async { crate::media::exchange_logos::prewarm() })",
@@ -580,12 +588,12 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
         ".id(SharedString::from(format!(\"asset-core-name-{cid}\")))",
         ".tooltip(crate::panels::common::text_tooltip_value(core_name.clone()))",
         ".flex_none()",
-        ".on_click(cx.listener(move |this",
         "this.overview_wallet_pick = Some(cid)",
         "this.selected_core = Some(cid)",
         ".cached_roster_auto_w",
-        "roster_width::resolved(&self.roster_widths.read(cx).column_widths, auto_w)",
-        ".min_w(design::font_w_px(cx, roster_width::MIN_BASE_W))",
+        "roster_width::resolved(&self.roster_widths.read(cx).column_widths, widths.auto_base)",
+        "wallet_panes(left.into_any_element(), right, base_w, widths.minimum, cx)",
+        ".min_w(minimum)",
         ".flex_shrink_1()",
     ] {
         assert!(
@@ -593,6 +601,12 @@ fn assets_wallet_roster_reuses_canonical_exchange_sections_and_logos() {
             "grouped Assets roster must retain {needle:?}"
         );
     }
+    let widths = braced_body(&table, "fn roster_widths_for");
+    assert!(
+        widths.contains("design::font_w_px(cx, roster_width::MIN_BASE_W)")
+            && widths.contains("minimum.max("),
+        "the live amount floor may only raise the original roster minimum"
+    );
     let figure_child = row
         .find(".child(super::balances::figure(Some(agg), p, cx))")
         .expect("wallet core rows must render a balance figure");

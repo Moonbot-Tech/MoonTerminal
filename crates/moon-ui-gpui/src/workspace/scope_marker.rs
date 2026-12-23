@@ -207,7 +207,7 @@ impl ScopeMarker {
 
 /// A fixed-height dock footer, split by what a narrow panel may take away.
 ///
-/// A dock panel cannot measure itself — `design::ticker_visible` needs a window render root — so
+/// A dock can be much narrower than its window, so
 /// instead of breakpoints the row is two boxes: a `flex_none` head that never yields, and one
 /// `min_w_0` + `overflow_hidden` tail laid out left to right in descending priority, clipping at
 /// its right edge. Assembling that split away from the render file is what makes the ORDER

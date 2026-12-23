@@ -136,6 +136,33 @@ pub(crate) fn picker_available(core: Option<CoreId>, backend: &Entity<Backend>, 
     core.is_some_and(|core| picker(core, &backend.read(cx).session).is_some())
 }
 
+/// Passive face for measuring the market without building or opening a menu.
+pub(super) fn badge_face(core: Option<CoreId>, backend: &Backend, cx: &App) -> Option<AnyElement> {
+    let core = core?;
+    let session = &backend.session;
+    let text = badge_text(
+        session.core_market(core).map(book_label),
+        session.core_base(core),
+    )?;
+    Some(if picker(core, session).is_some() {
+        div()
+            .flex_none()
+            .w(px(picker_width(&text, cx)))
+            .into_any_element()
+    } else {
+        MoonTag::new()
+            .outline()
+            .rounded_full()
+            .label(text)
+            .into_any_element()
+    })
+}
+
+/// The picker reserves its caret and padding outside the measured label.
+fn picker_width(text: &str, cx: &App) -> f32 {
+    design::mono_body_text_width(cx, text, 500.) + design::ui_value(cx, 34.)
+}
+
 /// Build the header's market badge for the group's active trade core.
 ///
 /// Args:
@@ -207,8 +234,7 @@ pub(crate) fn market_badge(
     // Same pill and geometry rules as the core selector beside it: `bounds` takes final pixels,
     // `height` and `radius` design units the pill scales itself. The width is the measured label
     // plus the padding and the caret's reservation.
-    let trigger_w = design::ui_text_width_zoomed(cx, &text, design::BODY_TEXT, 500.0, true)
-        + design::ui_value(cx, 34.0);
+    let trigger_w = picker_width(&text, cx);
     let trigger_h = design::action_control_h_value(cx);
     let trigger_h_units = trigger_h / design::ui_value(cx, 1.0);
     let pill = div()

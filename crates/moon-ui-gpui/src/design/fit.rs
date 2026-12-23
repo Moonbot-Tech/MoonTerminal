@@ -1,5 +1,17 @@
 //! Text truncation and fitting to a width budget.
 
+/// Keep both ends of a core name in the width left by its siblings.
+/// The name must be a direct text child for GPUI to measure it against this box.
+pub(crate) fn core_name() -> gpui::Div {
+    use gpui::Styled;
+    gpui::div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+        .font_family(super::mono())
+}
+
 /// Truncate `text` with an ellipsis to the available prefix budget, returning the result and width.
 ///
 /// Text is arbitrary Unicode and equal glyph width is not guaranteed outside Geist Mono, so the

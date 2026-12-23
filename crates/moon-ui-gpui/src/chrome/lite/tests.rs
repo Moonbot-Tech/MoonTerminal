@@ -7,6 +7,370 @@ use crate::Backend;
 
 use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
 
+/// Exercise both selector labels and a full account without opening a session.
+struct FundedHeader {
+    width: f32,
+    auto: bool,
+}
+
+impl gpui::Render for FundedHeader {
+    /// Build the same rigid sections as the shell with a long account and nine-digit amounts.
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use crate::chrome::terminal_chrome as chrome;
+        use crate::design;
+        use gpui::*;
+        use moon_ui::{MoonPalette, MoonTag, MoonWindowFrame, h_flex};
+        let width = self.width;
+        let p = MoonPalette::active(cx);
+        let mode = if self.auto {
+            "workspace.mode.auto"
+        } else {
+            "workspace.mode.classic"
+        };
+        let name = "CORE_A".repeat(12);
+        let preset = "UNIT_01".repeat(5);
+        let mode = rust_i18n::t!(mode).to_string();
+        let ticker = chrome::Ticker {
+            base: "XALPHA".into(),
+            quote: Some(moon_core::market::MarketTickerReadout {
+                last: 123456.,
+                delta_1h_pct: -12.3,
+                delta_24h_pct: 145.6,
+            }),
+        };
+        let balance = Some((
+            moon_core::session::BalanceState::Live,
+            123_456_789.12,
+            987_654_321.98,
+        ));
+        let market = || MoonTag::new().outline().rounded_full().label("USDT");
+        let state = if self.auto {
+            crate::update::UpdateState::Available(moon_core::update::ReleaseVersion {
+                major: 1,
+                minor: 2,
+                patch: 3,
+            })
+        } else {
+            crate::update::UpdateState::Hidden
+        };
+        let fixed = chrome::fixed_faces(
+            (mode.clone(), preset.clone()),
+            chrome::header_core_pill(&name, p.accent, self.auto, width, p, cx).into_any_element(),
+            Some(false),
+            &state,
+            width,
+            cx,
+        );
+        let clock = design::mono_body_text_width(cx, "23:59:59", 600.)
+            + 5.
+            + design::mono_body_text_width(cx, "UTC", 400.);
+        let mut needs = chrome::HeaderNeeds::measure(
+            fixed,
+            Some(market().into_any_element()),
+            Some(balance),
+            &ticker,
+            clock,
+            window,
+            cx,
+        );
+        // Keep the 1300 px regression free of strategies. Exercise the strategy floor
+        // alongside an update on the other workspace.
+        if self.auto {
+            needs.manual = crate::controls::manual_strategy_min_width(Some("UNIT_01"), true, cx);
+        }
+        let shown = needs.fit(width, &LiteView::default(), cx);
+        let wrap = |id: &'static str, face: AnyElement| {
+            h_flex()
+                .flex_none()
+                .debug_selector(move || id.into())
+                .child(face)
+        };
+        let mut trading = design::chrome_section(cx).child(chrome::header_core_pill(
+            &name, p.accent, self.auto, width, p, cx,
+        ));
+        if shown.badges {
+            trading = trading.child(wrap("market", market().into_any_element()));
+        }
+        trading = trading
+            .child(wrap(
+                "trade",
+                chrome::header_trade_mode_tag(Some(false)).unwrap(),
+            ))
+            .child(wrap(
+                "gear",
+                chrome::gear_trigger().render().into_any_element(),
+            ));
+        if shown.balance {
+            trading = trading.child(design::chrome_divider(cx, p)).child(wrap(
+                if shown.total {
+                    "balance-full"
+                } else {
+                    "balance"
+                },
+                chrome::balance_label(balance, shown.total, p, cx).into_any_element(),
+            ));
+        }
+        let mut ambient = Vec::new();
+        if shown.ticker {
+            ambient.push(
+                wrap(
+                    if shown.deltas {
+                        "ticker-full"
+                    } else {
+                        "ticker"
+                    },
+                    chrome::ticker_readout(&ticker, shown.deltas, p, cx).into_any_element(),
+                )
+                .into_any_element(),
+            );
+        }
+        if shown.quiet {
+            if !ambient.is_empty() {
+                ambient.push(design::chrome_divider(cx, p).into_any_element());
+            }
+            ambient.push(
+                div()
+                    .debug_selector(|| "quiet".into())
+                    .flex_none()
+                    .w(px(crate::chrome::quiet::header_quiet_width(cx)))
+                    .h_full()
+                    .into_any_element(),
+            );
+        }
+        if shown.clock {
+            if !ambient.is_empty() {
+                ambient.push(design::chrome_divider(cx, p).into_any_element());
+            }
+            ambient.push(
+                div()
+                    .debug_selector(|| "clock".into())
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .flex()
+                    .gap(px(5.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("23:59:59"))
+                    .child("UTC")
+                    .into_any_element(),
+            );
+        }
+        let row = chrome::HeaderRow {
+            brand: chrome::header_brand(
+                MoonWindowFrame::main("header-brand", 0.).drag_handle(),
+                shown.wordmark,
+                p,
+                cx,
+            )
+            .debug_selector(|| "plane".into())
+            .into_any_element(),
+            selectors: design::chrome_section(cx)
+                .child(chrome::workspace_pill(
+                    "header-workspace-mode-pill",
+                    mode,
+                    p,
+                    cx,
+                ))
+                .child(super::preset_trigger(preset, false, false, width, cx)),
+            trading,
+            room: chrome::strategy_stretch(&needs, &shown)
+                .debug_selector(|| "stretch".into())
+                .children(shown.manual.then(|| {
+                    div()
+                        .debug_selector(|| "strategy".into())
+                        .flex_none()
+                        .h_full()
+                        .w(px(needs.manual))
+                })),
+            update: chrome::update_button::update_button_label(&state).map(|label| {
+                chrome::update_button::cluster(
+                    label,
+                    &state,
+                    String::new(),
+                    p,
+                    cx,
+                    width,
+                    |_, _, _| {},
+                )
+            }),
+            ambient,
+        }
+        .render(
+            h_flex()
+                .w(px(width))
+                .font_family(design::mono())
+                .text_size(design::t_body(cx))
+                .h(design::header_height_px(cx))
+                .flex_none(),
+            shown.stacked,
+            p,
+            cx,
+        );
+        // The lower row in a stacked header takes the shell's full width.
+        moon_ui::v_flex().w(px(width)).child(row)
+    }
+}
+
+/// A fixed window breakpoint lets the preset and a long balance push Close off screen.
+#[gpui::test]
+fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
+    use crate::window::group_window::GROUP_WINDOW_MIN_W;
+    use gpui::{px, size};
+    use moon_core::config::{Language, UiThemeMode};
+    crate::test_locale::warm();
+    for zoom in [1., 2.] {
+        cx.update(|app| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, zoom),
+                app,
+            )
+        });
+        for language in Language::ALL {
+            if zoom == 2. && !matches!(language.code(), "ru" | "en") {
+                continue;
+            }
+            let _locale = crate::test_locale::force(language.code());
+            for auto in [false, true] {
+                let win = cx.open_window(size(px(2600.), px(110.)), |_, _| FundedHeader {
+                    width: 1300.,
+                    auto,
+                });
+                let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
+                let mut readouts = std::collections::HashMap::new();
+                let mut full_width = None;
+                for outer in [1300, 2600]
+                    .into_iter()
+                    .chain((GROUP_WINDOW_MIN_W as usize..=2600).step_by(20))
+                {
+                    let width = outer as f32 / zoom;
+                    win.update(cx, |probe, _, cx| {
+                        probe.width = width;
+                        cx.notify();
+                    })
+                    .unwrap();
+                    visual.update(|window, app| {
+                        let _ = window.draw(app);
+                    });
+                    let controls = visual.debug_bounds("window-controls").expect("frame");
+                    assert!(
+                        controls.right() <= px(width),
+                        "{outer} {zoom} {} {auto} {controls:?}",
+                        language.code()
+                    );
+                    if crate::design::show_custom_window_controls() {
+                        let group =
+                            moon_ui::MoonWindowFrame::main("test-frame", 0.).show_controls(true);
+                        assert_eq!(controls.size.width, px(group.controls_width()));
+                    }
+                    let mut visible = Vec::new();
+                    for id in [
+                        "plane",
+                        "header-workspace-mode-pill",
+                        "header-preset-pill",
+                        "core",
+                        "market",
+                        "trade",
+                        "gear",
+                        "balance",
+                        "balance-full",
+                        "strategy",
+                        "terminal-update",
+                        "ticker",
+                        "ticker-full",
+                        "quiet",
+                        "clock",
+                        "window-controls",
+                    ] {
+                        let Some(rect) = visual.debug_bounds(id) else {
+                            assert!(
+                                !matches!(
+                                    id,
+                                    "plane"
+                                        | "header-workspace-mode-pill"
+                                        | "header-preset-pill"
+                                        | "core"
+                                        | "gear"
+                                        | "trade"
+                                ),
+                                "missing {id}"
+                            );
+                            continue;
+                        };
+                        assert!(
+                            rect.left() >= px(0.) && rect.right() <= px(width),
+                            "{outer} {zoom} {id} {rect:?}"
+                        );
+                        // A readout can switch faces, but neither face can shrink or wrap.
+                        if matches!(
+                            id,
+                            "clock" | "ticker" | "ticker-full" | "balance" | "balance-full"
+                        ) {
+                            let reference = readouts.entry(id).or_insert(rect.size);
+                            assert!(
+                                (reference.width - rect.size.width).abs() <= px(1.)
+                                    && (reference.height - rect.size.height).abs() <= px(1.),
+                                "{outer} {zoom} {id} {rect:?} vs {reference:?}"
+                            );
+                        }
+                        for (other, prior) in &visible {
+                            assert!(
+                                !rect.intersects(prior),
+                                "{outer} {zoom} {id} {rect:?} overlaps {other} {prior:?}"
+                            );
+                        }
+                        visible.push((id, rect));
+                    }
+                    let has = |name| visible.iter().any(|(id, _)| *id == name);
+                    assert!(!has("ticker-full") || has("balance-full"));
+                    assert!(!has("ticker") || has("balance-full"));
+                    assert!(!has("balance-full") || has("clock"));
+                    assert!(!has("clock") || has("balance") || has("balance-full"));
+                    assert!(!has("balance") || has("market"));
+                    assert_eq!(has("market"), has("quiet"));
+                    let stretch = visual.debug_bounds("stretch").expect("strategy space");
+                    let strategy = visual.debug_bounds("strategy");
+                    if auto && width >= GROUP_WINDOW_MIN_W {
+                        assert!(strategy.is_some(), "no strategy at {width}");
+                    }
+                    if let Some(ms) = strategy {
+                        assert!(
+                            ms.right() <= stretch.right(),
+                            "strategy clipped at {width}: {ms:?} in {stretch:?}"
+                        );
+                    }
+                    // Measure the full row once, independently of the fit calculation.
+                    // Even with both names at their ceiling it must remain complete
+                    // everywhere the wide layout's rigid children and strategy floor fit.
+                    if outer == 2600 && zoom == 1. {
+                        full_width = Some(
+                            width - stretch.size.width.as_f32()
+                                + strategy.map_or(0., |ms| ms.size.width.as_f32())
+                                + 4.,
+                        );
+                    }
+                    if (outer == 2600 && zoom == 1.)
+                        || full_width.is_some_and(|minimum| width >= minimum)
+                    {
+                        let brand = visual.debug_bounds("plane").expect("brand");
+                        let extra =
+                            visual.update(|_, app| crate::design::header_wordmark_width(app));
+                        assert!(brand.size.width > px(extra), "wordmark missing at {width}");
+                        for id in ["ticker-full", "balance-full", "clock"] {
+                            assert!(
+                                visual.debug_bounds(id).is_some(),
+                                "missing {id} at {width} with full row needing {full_width:?}"
+                            );
+                        }
+                    }
+                }
+                visual.update(|window, _| window.remove_window());
+            }
+        }
+    }
+}
+
 /// Feed synthetic names and a failed update into the production header layout.
 struct PresetHeader(f32, String, bool);
 
@@ -33,7 +397,7 @@ impl gpui::Render for PresetHeader {
         let row = chrome::HeaderRow {
             brand: chrome::header_brand(
                 MoonWindowFrame::main("header-brand", 0.).drag_handle(),
-                self.0,
+                !design::header_stacked(cx, self.0),
                 p,
                 cx,
             )
@@ -75,7 +439,7 @@ impl gpui::Render for PresetHeader {
                 .w(px(self.0))
                 .h(design::header_height_px(cx))
                 .flex_none(),
-            self.0,
+            design::header_stacked(cx, self.0),
             p,
             cx,
         )

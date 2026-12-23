@@ -71,20 +71,20 @@ pub(crate) fn lite_preview(
                     group, backend, &shell, None, false, None, p, cx,
                 )
             })
-            .flatten(),
-        LiteControl::Ticker => Some(
-            ticker_readout(
+            .flatten()
+            .map(|(row, _)| row),
+        LiteControl::Ticker => Some({
+            let sel = backend.read(cx).header_ticker();
+            let ticker = Ticker::read(sel.as_ref(), backend.read(cx));
+            ticker_trigger(
                 group.to_string(),
-                backend.read(cx).header_ticker(),
-                // The price alone: the popup's preview column has no room for the deltas.
-                false,
+                sel,
+                ticker_readout(&ticker, false, p, cx),
                 backend,
                 shell,
-                p,
-                cx,
             )
-            .into_any_element(),
-        ),
+            .into_any_element()
+        }),
         LiteControl::Quiet => Some(crate::chrome::quiet::header_quiet_cluster(
             backend, shell, false, None, p, cx,
         )),

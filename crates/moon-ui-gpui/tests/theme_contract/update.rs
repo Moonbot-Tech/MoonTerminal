@@ -146,9 +146,7 @@ fn update_button_and_divider_share_the_pre_ticker_header_cluster() {
     let button = chrome
         .find("update_button::update_cluster(&updater, p, cx, chrome_width)")
         .unwrap();
-    let ticker = chrome
-        .find("design::ticker_visible(cx, chrome_width)")
-        .unwrap();
+    let ticker = chrome.find("let ambient = ambient_readouts(").unwrap();
     let cluster = braced_body(&slot, "fn cluster(");
     assert!(
         spacer < button

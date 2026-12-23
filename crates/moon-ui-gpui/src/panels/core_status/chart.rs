@@ -23,8 +23,8 @@ use crate::design;
 const PLOT_H: f32 = 110.0;
 /// Left gutter for the percent scale.
 const AXIS_W: f32 = 26.0;
-/// Right gutter for the current-value labels.
-const VAL_W: f32 = 44.0;
+/// Space between the last sample and its current value.
+const VALUE_GAP: f32 = 4.0;
 /// Horizontal grid lines on the percent axis.
 const GRID: [u8; 5] = [0, 25, 50, 75, 100];
 /// Vertical grid divisions across the whole window (same count for 5 min and 1 hour, so 5 min → a
@@ -184,25 +184,82 @@ pub(super) fn server_chart(
     )
     .size_full();
 
+    let percent = |value: u8| (f32::from(value), format!("{value}%"));
+    let latency = |ms: u16, scale: f32| {
+        (
+            f32::from(ms) / scale * 100.0,
+            format!("{} {}", ms, t!("core_status.ms")),
+        )
+    };
+    let mut labels: Vec<_> = [
+        (cur_cpu.map(percent), cpu_line, "cpu"),
+        (cur_mem.map(percent), mem_line, "mem"),
+        (
+            cur_ping.map(|ms| latency(ms, ping_scale)),
+            ping_line,
+            "ping",
+        ),
+        (
+            cur_exch.map(|ms| latency(ms, exch_scale)),
+            exch_line,
+            "exch",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(value, color, id)| {
+        let (pct, text) = value?;
+        Some((pct, text, color, id))
+    })
+    .collect();
+    labels.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let value_width = labels
+        .iter()
+        .map(|(_, text, _, _)| {
+            design::mono_caption_text_width(cx, text, FontWeight::NORMAL.0).ceil()
+        })
+        .fold(0.0_f32, f32::max);
+    let gutter = px(value_width) + design::ui_px(cx, VALUE_GAP);
+    let height = design::ui_px(cx, PLOT_H);
+    let line = design::t_caption(cx).ceil() + design::ui_px(cx, 3.0);
+    let mut next = px(0.0);
+    let mut remaining = labels.len();
+    // Bound each label by the preceding one and leave room below for every later label.
+    let values = labels.into_iter().map(|(pct, text, color, id)| {
+        let ideal = height * (1.0 - pct / 100.0) - line / 2.0;
+        let top = ideal.max(next).min(height - line * remaining);
+        remaining -= 1;
+        next = top + line;
+        div()
+            .debug_selector(move || format!("cs-value-{id}"))
+            .absolute()
+            .right_0()
+            .top(top)
+            .w(px(value_width))
+            .h(line)
+            .line_height(line)
+            .whitespace_nowrap()
+            .font_family(design::mono())
+            .text_size(design::t_caption(cx))
+            .text_color(color)
+            .child(text)
+    });
+
     // Plot area: canvas inset by the axis gutters, with overlay labels aligned to the same Y map.
     let plot_area = div()
         .relative()
         .w_full()
-        .h(design::ui_px(cx, PLOT_H))
+        .h(height)
         .child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(design::ui_px(cx, AXIS_W))
-                .right(design::ui_px(cx, VAL_W))
+                .right(gutter)
                 .child(plot),
         )
         .children(GRID.iter().rev().map(|&v| axis_label(v, p, cx)))
-        .children(cur_cpu.map(|v| value_label(v, cpu_line, cx)))
-        .children(cur_mem.map(|v| value_label(v, mem_line, cx)))
-        .children(cur_ping.map(|ms| ping_value_label(ms, ping_scale, ping_line, cx)))
-        .children(cur_exch.map(|ms| ping_value_label(ms, exch_scale, exch_line, cx)));
+        .children(values);
 
     v_flex()
         .flex_none()
@@ -215,7 +272,7 @@ pub(super) fn server_chart(
             title, window, &view, cpu_line, mem_line, ping_line, exch_line, p,
         ))
         .child(plot_area)
-        .child(x_axis_row(now_sec, window, p, cx))
+        .child(x_axis_row(now_sec, window, gutter, p, cx))
         .into_any_element()
 }
 
@@ -277,35 +334,6 @@ fn axis_label(value: u8, p: MoonPalette, cx: &App) -> impl IntoElement {
         .text_size(design::t_caption(cx))
         .text_color(rgb(p.text_muted))
         .child(value.to_string())
-}
-
-/// One right-gutter current-value label at the series' latest point.
-fn value_label(value: u8, color: Hsla, cx: &App) -> impl IntoElement {
-    let top = (100.0 - f32::from(value)) / 100.0 * PLOT_H;
-    div()
-        .absolute()
-        .right_0()
-        .top(design::ui_px(cx, top - 6.0))
-        .w(design::ui_px(cx, VAL_W))
-        .pl_1()
-        .text_size(design::t_caption(cx))
-        .text_color(color)
-        .child(format!("{value}%"))
-}
-
-/// Right-gutter current-ping label, placed on the ping line's own ms scale (`ping_scale` = 100 %).
-fn ping_value_label(ms: u16, ping_scale: f32, color: Hsla, cx: &App) -> impl IntoElement {
-    let pct = (f32::from(ms) / ping_scale * 100.0).clamp(0.0, 100.0);
-    let top = (100.0 - pct) / 100.0 * PLOT_H;
-    div()
-        .absolute()
-        .right_0()
-        .top(design::ui_px(cx, top - 6.0))
-        .w(design::ui_px(cx, VAL_W))
-        .pl_1()
-        .text_size(design::t_caption(cx))
-        .text_color(color)
-        .child(format!("{} {}", ms, t!("core_status.ms")))
 }
 
 /// Legend row: server title, window buttons, and the two server series color chips.
@@ -394,13 +422,19 @@ fn legend_chip(label: String, color: Hsla, p: MoonPalette) -> impl IntoElement {
 }
 
 /// X-axis time labels in the selected display zone, placed under the vertical grid divisions.
-fn x_axis_row(now_sec: i64, window: ChartWindow, p: MoonPalette, cx: &App) -> impl IntoElement {
+fn x_axis_row(
+    now_sec: i64,
+    window: ChartWindow,
+    gutter: Pixels,
+    p: MoonPalette,
+    cx: &App,
+) -> impl IntoElement {
     let span = window.secs() as i64;
     // Reserve the gutters so labels line up with the plot, then place them by fraction inside.
     h_flex()
         .w_full()
         .pl(design::ui_px(cx, AXIS_W))
-        .pr(design::ui_px(cx, VAL_W))
+        .pr(gutter)
         .child(
             div()
                 .relative()

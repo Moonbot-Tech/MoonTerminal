@@ -147,6 +147,108 @@ fn cell_text_for_keeps_numbers_while_the_core_is_connecting() {
     assert_eq!(cell_text_for(&connecting, "ping"), "12 ms");
 }
 
+/// A fixed name budget leaves numeric padding while cutting the only differing digits.
+#[gpui::test]
+fn core_name_uses_numeric_slack_before_truncating(cx: &mut gpui::TestAppContext) {
+    layout_fixture::install_light(cx);
+    for locale in LOCALES {
+        let _locale = crate::test_locale::force(locale);
+        for length in [25, 36] {
+            let rows = ["12", "32"].map(|suffix| {
+                let mut row = sample_row(ConnStatus::Ready);
+                row.name = format!("CORE_{}{suffix}", "X".repeat(length - 7));
+                row
+            });
+            let (floors, needed) = cx.update(|app| {
+                let name = design::ui_text_width(app, &rows[0].name, 10.5, 400.0, true);
+                (super::content_floors(&rows, app), name + 20.0 + 16.0)
+            });
+            let keys = [
+                "core",
+                "cpu_proc",
+                "cpu_sys",
+                "mem_used",
+                "free_phys",
+                "ping",
+            ];
+            let state = MoonDataTableState::new();
+            let (_, columns) = cx.update(|app| super::filled_columns(&keys, &state, &floors, app));
+            assert!(columns[0].width >= needed, "{length} chars need {needed}");
+            assert!(columns[1..].iter().all(|c| c.width >= c.min_width));
+            if needed > default_column_width("core") {
+                assert!(
+                    columns[1..]
+                        .iter()
+                        .any(|c| c.width < default_column_width(&c.key))
+                );
+            }
+            assert_eq!(columns[0].min_width, super::CORE_MIN);
+            let mut saved = MoonDataTableState::new();
+            saved.set_column_width("core", 144.0);
+            let (_, restored) = cx.update(|app| super::filled_columns(&keys, &saved, &floors, app));
+            assert_eq!(saved.column_widths["core"], 144.0);
+            assert_eq!(restored[1].width, default_column_width("cpu_proc"));
+            cx.update(|app| {
+                for col in &columns[1..] {
+                    let title = design::ui_text_width(app, &col.title, 9.5, 400.0, true) + 18.0;
+                    assert!(col.width + 0.5 >= title.min(default_column_width(&col.key)));
+                }
+                let mut compact = rows[0].clone();
+                compact.sys.extreme_memory_mode = Some(true);
+                let marked = super::content_floors(&[compact], app);
+                assert!(marked["core"] > floors["core"] + 30.0);
+            });
+        }
+    }
+}
+
+/// An offline reason must still leave the distinguishing digits in the minimum name cell.
+#[gpui::test]
+fn core_name_survives_a_problem_reason(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    for (width, length) in [(120.0, 25), (120.0, 36), (360.0, 36)] {
+        for suffix in ["12", "32"] {
+            let layout = Rc::new(RefCell::new(gpui::TextLayout::default()));
+            let painted = layout.clone();
+            crate::controls::trigger_fit::probe::at_width(
+                cx,
+                width,
+                move |_, app| {
+                    let mut row = sample_row(ConnStatus::Disconnected);
+                    row.name = format!("CORE_{}{suffix}", "X".repeat(length - 7));
+                    let text = gpui::StyledText::new(row.name.clone());
+                    painted.replace(text.layout().clone());
+                    div()
+                        .w_full()
+                        .h(px(26.0))
+                        .pl(px(12.0))
+                        .pr(px(8.0))
+                        .text_size(px(design::font_value(app, super::CELL_FONT)))
+                        .child(super::name_cell(
+                            &row,
+                            text,
+                            None,
+                            &[],
+                            true,
+                            MoonPalette::active(app),
+                            app,
+                        ))
+                        .into_any_element()
+                },
+                |frame| {
+                    let shown = layout.borrow().text();
+                    assert!(
+                        shown.starts_with('C') && shown.ends_with(suffix),
+                        "{} {shown}",
+                        frame.at
+                    );
+                    frame.assert_inside("cs-core-reason-1", "cs-core-cell-1");
+                },
+            );
+        }
+    }
+}
+
 /// Columns shrink before any of them leaves: a width below the declared sum but above the sum
 /// of the columns' minimums keeps every column. Below the minimums the drop tiers go in order;
 /// ping and the name stay. Width 0 has not been measured and removes nothing.
@@ -256,7 +358,7 @@ impl Render for ProductionProbe {
         let rows = self.rows.clone();
         let names: HashMap<ServerKey, String> = HashMap::new();
         let (_, columns) =
-            super::filled_columns(&self.keys, &MoonDataTableState::new(), &self.floors);
+            super::filled_columns(&self.keys, &MoonDataTableState::new(), &self.floors, cx);
         let width = self.width;
         let table = MoonDataTable::new("cs-flat-layout", rows.len(), move |index, _, app| {
             super::core_status_row(&rows[index], &keys, &names, None, false, palette, app)
@@ -619,7 +721,8 @@ impl Render for DockProbe {
         let p = MoonPalette::active(cx);
         let rows = self.rows.clone();
         let lines = self.lines.clone();
-        let (keys, columns) = super::filled_columns(&self.keys, self.state.read(cx), &self.floors);
+        let (keys, columns) =
+            super::filled_columns(&self.keys, self.state.read(cx), &self.floors, cx);
         let count = keys.len();
         let names: HashMap<ServerKey, String> = HashMap::new();
         let table = MoonDataTable::new(
@@ -1119,8 +1222,8 @@ fn a_width_change_moves_only_the_columns_right_of_the_divider(cx: &mut gpui::Tes
 /// minimum: one more pixel on a neighbour overflows the table and fit mode shrinks every
 /// column, the ones left of the divider too), when the strip removes another column's width, or
 /// when the filler gets a resize handle back.
-#[test]
-fn the_filler_keeps_no_width_and_no_resize_handle() {
+#[gpui::test]
+fn the_filler_keeps_no_width_and_no_resize_handle(cx: &mut gpui::TestAppContext) {
     // `filled_columns` translates the column titles; the first lookup must not run on the
     // 2 MiB test stack (nextest runs this test in a process of its own, with nothing warmed).
     crate::test_locale::warm();
@@ -1140,7 +1243,7 @@ fn the_filler_keeps_no_width_and_no_resize_handle() {
     );
     assert!(!super::strip_fill_width(&mut state.column_widths, None));
 
-    let (_, columns) = super::filled_columns(&keys, &state, &HashMap::new());
+    let (_, columns) = cx.update(|app| super::filled_columns(&keys, &state, &HashMap::new(), app));
     for column in &columns {
         let is_fill = column.key.as_ref() == "tz_off";
         assert_eq!(column.fill, is_fill, "{} fill", column.key);

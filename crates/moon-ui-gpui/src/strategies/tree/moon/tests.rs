@@ -546,9 +546,12 @@ mod core_row_layout {
     struct Host {
         heading: Heading,
         width: f32,
+        name: String,
+        layout: gpui::TextLayout,
     }
 
     impl Render for Host {
+        /// Retain the shaped caption so the test can read the text that survived truncation.
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let step = 0.0;
             let columns = HeadingColumns::measure(
@@ -574,6 +577,8 @@ mod core_row_layout {
                 Heading::Stopped => (0., RowCounts::single(2), None),
             };
             let compact = compact_headings(self.width);
+            let name = gpui::StyledText::new(self.name.clone());
+            self.layout = name.layout().clone();
             let edge = design::ui_px(cx, design::DISCLOSURE_BOX);
             div()
                 .w(px(self.width))
@@ -582,12 +587,17 @@ mod core_row_layout {
                 .child(
                     heading_row(design::ui_px(cx, tree_row_indent(depth)), compact, step, cx)
                         .debug_selector(|| "heading-row".into())
-                        .child(div().flex_none().size(edge))
+                        .child(super::super::disclosure_slot(edge, compact, cx))
                         .when(!matches!(self.heading, Heading::Stopped), |row| {
                             row.child(super::super::checks::bulk_check_slot(&"fixture".into()))
                         })
                         .when(matches!(self.heading, Heading::Folder), |row| {
-                            row.child(div().flex_none().size(edge))
+                            row.child(div().flex_none().size(edge).when(compact, |slot| {
+                                slot.mx(design::ui_px(
+                                    cx,
+                                    super::super::HEADING_GAP - super::super::COMPACT_HEADING_GAP,
+                                ))
+                            }))
                         })
                         .when_some(pill, |row, pill| {
                             row.child(
@@ -598,13 +608,11 @@ mod core_row_layout {
                             )
                         })
                         .child(
-                            heading_caption(
-                                "CORE_A with a long synthetic name".into(),
-                                0,
-                                600.0,
-                                step,
-                                cx,
-                            )
+                            if pill.is_some() {
+                                super::super::core_caption(0, 600.0, step, cx).child(name)
+                            } else {
+                                heading_caption(self.name.clone(), 0, 600.0, step, cx)
+                            }
                             .debug_selector(|| "heading-name".into()),
                         )
                         // Both core fixtures have the badge enabled, including at the tight widths.
@@ -659,18 +667,19 @@ mod core_row_layout {
                 summary.keys = 9;
                 summary.strategies = 20;
             }
-            let caption = heading_caption("A long core name ".repeat(6), 0, 600.0, 0.0, cx);
+            let caption =
+                super::super::core_caption(0, 600.0, 0.0, cx).child("A long core name ".repeat(6));
             div()
                 .size_full()
                 .border_r_1()
                 .px(tree_field_inline_padding(width))
                 .child(
                     heading_row(design::ui_px(cx, tree_row_indent(1.0)), compact, 0.0, cx)
-                        .child(
-                            div()
-                                .flex_none()
-                                .size(design::ui_px(cx, design::DISCLOSURE_BOX)),
-                        )
+                        .child(super::super::disclosure_slot(
+                            design::ui_px(cx, design::DISCLOSURE_BOX),
+                            compact,
+                            cx,
+                        ))
                         .child(super::super::checks::bulk_check_slot(
                             &"trigger-test".into(),
                         ))
@@ -717,6 +726,49 @@ mod core_row_layout {
         }
     }
 
+    /// End clipping makes two otherwise identical core names indistinguishable.
+    #[gpui::test]
+    fn core_caption_preserves_the_identifying_tail(cx: &mut gpui::TestAppContext) {
+        crate::test_locale::warm();
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+                app,
+            );
+        });
+        for language in Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for width in [240.0, 420.0] {
+                for length in [25, 36] {
+                    for tail in ["12", "32"] {
+                        let name = format!("CORE_{}{tail}", "X".repeat(length - 7));
+                        let window =
+                            cx.open_window(gpui::size(px(width), px(120.0)), |_, _| Host {
+                                heading: Heading::CoreWide,
+                                width,
+                                name,
+                                layout: Default::default(),
+                            });
+                        let mut visual = VisualTestContext::from_window(window.into(), cx);
+                        visual.update(|window, app| {
+                            let _ = window.draw(app);
+                        });
+                        let shown =
+                            cx.update(|app| window.read(app).expect("heading").layout.text());
+                        assert!(
+                            shown.starts_with('C') && shown.ends_with(tail),
+                            "{width} {shown}"
+                        );
+                        if shown.len() < length {
+                            assert!(shown.contains('…'));
+                        }
+                        visual.update(|window, _| window.remove_window());
+                    }
+                }
+            }
+        }
+    }
+
     /// A width regression moves the column edges or crushes one heading into its neighbours.
     #[gpui::test]
     fn counted_headings_align_in_every_locale(cx: &mut gpui::TestAppContext) {
@@ -743,6 +795,8 @@ mod core_row_layout {
                     let window = cx.open_window(gpui::size(px(width), px(120.0)), |_, _| Host {
                         heading,
                         width,
+                        name: "CORE_A with a long synthetic name".into(),
+                        layout: Default::default(),
                     });
                     let mut visual = VisualTestContext::from_window(window.into(), cx);
                     for _ in 0..3 {

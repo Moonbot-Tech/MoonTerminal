@@ -1061,7 +1061,7 @@ impl gpui::Render for StripProbe {
     }
 }
 
-/// The empty sentence fits one row. An overflowing feed keeps every chip whole on that same row.
+/// The strip reuses the panel's short empty sentence and keeps every chip whole on one line.
 #[gpui::test]
 fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
@@ -1093,6 +1093,14 @@ fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
                 assert_eq!(strip.size.height, px(26.));
                 if empty {
                     let text = view.debug_bounds("detects-strip-empty").expect("empty");
+                    let sentence = view.update(|_, app| {
+                        crate::design::ui_body_text_width(app, &t!("detects.empty"), 400.0)
+                    });
+                    assert!(
+                        f32::from(text.size.width) <= sentence.ceil() + 1.0,
+                        "strip repeats the panel title in {}",
+                        language.code()
+                    );
                     assert!(text.bottom() <= strip.bottom() && text.right() <= strip.right());
                     assert!(view.debug_bounds("strip-row").is_none());
                     continue;
@@ -1210,10 +1218,10 @@ fn strip_one_line_states_light_and_dark(cx: &mut gpui::TestAppContext) {
         });
         for language in moon_core::config::Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            for key in ["dock.detects_strip.empty", "dock.detects_strip.crowd"] {
+            for key in ["detects.empty", "dock.detects_strip.crowd"] {
                 let text = t!(key).to_string();
                 assert!(
-                    !text.starts_with("dock."),
+                    text != key && !text.is_empty(),
                     "{key} missing in {}",
                     language.code()
                 );
