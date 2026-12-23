@@ -379,7 +379,7 @@ export function openOrderSheet(order, data, frozen) {
         // The list can prove an unfilled order before the first tape, but never a posted limit.
         var unfilled = pending || (!live.okAt && order.to_entry_text);
         if (!live.frozen && pending?.kind === "buy_placed") entry += " · " + tr("mini_limit_placed");
-        if (!unfilled && finiteNumber(d.entry_ms) && d.entry_ms > 0) entry += " · " + clockAt(d.entry_ms);
+        if (!unfilled && d.entry_clock_text) entry += " · " + d.entry_clock_text;
         liveDetail(details, tr(unfilled ? "mini_chart_buy_order" : "mini_trade_entry"), entry);
         var mark = finiteNumber(d.mark_price) ? d.mark_price.toFixed(dp) : order.mark_text;
         var label = live.frozen ? tr("mini_last_price") : tr("mini_chart_now");
@@ -558,15 +558,14 @@ export function openOrderSheet(order, data, frozen) {
             return;
         }
         var closeMs = finiteNumber(trade.close_ms) ? trade.close_ms : finiteNumber(trade.closed_at) ? trade.closed_at * 1000 : null;
-        banner.textContent = closeMs != null ? trf("mini_chart_closed", { time: clockAt(closeMs) }) : tr("mini_chart_closing_late");
+        banner.textContent = trade.closed_clock_text ? trf("mini_chart_closed", { time: trade.closed_clock_text }) : tr("mini_chart_closing_late");
         applyMoney(pnl, "hero-value num", trade.profit_text, trade.profit);
         change.replaceWith(tradePct(trade, "num"));
         tag.hidden = true;
         compact.textContent = pnl.textContent;
         compact.className = "compact-result " + signClass(trade.profit);
-        // The live reply knows when the position opened; the trade knows when it closed.
-        var times = finiteNumber(d.entry_ms) && d.entry_ms > 0 && closeMs != null ? { open_ms: d.entry_ms, close_ms: closeMs } : null;
-        tradeDetails(details, trade, times, true);
+        // A report row without its entry time leaves it to the live reply.
+        tradeDetails(details, { ...trade, opened_clock_text: trade.opened_clock_text || d.entry_clock_text }, null, true);
         if (closeMs != null && live.ring.length) {
             // Prints after the close are not this position's; the closing second stays.
             while (live.ring.length && live.ring[live.ring.length - 1][0] > closeMs + 1000) live.ring.pop();

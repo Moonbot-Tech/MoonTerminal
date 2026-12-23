@@ -1367,6 +1367,21 @@ fn chart_report_lookup_uses_display_id_and_carries_recorder_identity() {
     let local = super::dto::trade_row_dto(&execution, &west, 300, String::new(), None, true);
     assert_eq!(local.closed_day, "1969-12-31");
     assert_eq!(local.closed_time_text, "19:03");
+    // The sheet's clocks follow the list's zone, and carry a date on any day but today.
+    assert_eq!(
+        (&*dto.opened_clock_text, &*dto.closed_clock_text),
+        ("00:01:40", "00:03:20")
+    );
+    assert_eq!(local.closed_clock_text, "19:03:20");
+    let later = super::dto::trade_row_dto(&execution, &west, 200_000, String::new(), None, true);
+    assert_eq!(
+        (&*later.opened_clock_text, &*later.closed_clock_text),
+        ("31.12 19:01:40", "31.12 19:03:20")
+    );
+    execution.buy_utc = None;
+    let unknown = super::dto::trade_row_dto(&execution, &west, 300, String::new(), None, true);
+    assert!(unknown.opened_clock_text.is_empty());
+    assert!(super::dto::deal_clock(0, &west, 300_000).is_empty());
     let replay = |slots| {
         super::charts::trade_ok(
             moon_core::telegram::web::dto::TradeTicksDto::default(),
