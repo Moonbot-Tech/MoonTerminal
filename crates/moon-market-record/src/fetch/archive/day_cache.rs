@@ -117,8 +117,13 @@ impl Drop for InFlight {
             .get_or_init(Mutex::default)
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        // A new user cannot clone between this count and removal while the map lock is held.
-        if Arc::strong_count(&self.key) == 2 {
+        // Fields drop after this method returns, outside the map lock. Release our reference
+        // here so the last two users cannot each count the other and leave the entry behind.
+        drop(std::mem::take(&mut self.key));
+        if keys
+            .get(&self.path)
+            .is_some_and(|key| Arc::strong_count(key) == 1)
+        {
             keys.remove(&self.path);
         }
     }

@@ -97,13 +97,21 @@ fn day_lock_leaves_with_its_last_user() {
 /// strong-count race leaving an unused archive path behind.
 #[test]
 fn day_lock_leaves_after_concurrent_users() {
+    const USERS: usize = 16;
     let path = std::env::temp_dir().join(format!("archive-lock-concurrent-{}", std::process::id()));
-    std::thread::scope(|scope| {
-        for _ in 0..16 {
-            scope.spawn(|| drop(day_cache::in_flight(&path)));
-        }
-    });
-    assert!(!day_cache::contains_key(&path));
+    let ready = std::sync::Barrier::new(USERS);
+    for round in 1..=200 {
+        std::thread::scope(|scope| {
+            for _ in 0..USERS {
+                scope.spawn(|| {
+                    let user = day_cache::in_flight(&path);
+                    ready.wait();
+                    drop(user);
+                });
+            }
+        });
+        assert!(!day_cache::contains_key(&path), "round {round}");
+    }
 }
 
 /// Releasing a disk latch must preserve the failed-body allowance exactly as transfer recovery
