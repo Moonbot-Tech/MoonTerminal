@@ -141,6 +141,7 @@ pub(crate) fn entry(
         ..
     } = row;
     let stacked = row.name_width.is_none();
+    let press = activate.clone();
     let select = h_flex()
         .id(("preset-select", index))
         .when(!blocked, |el| {
@@ -163,11 +164,27 @@ pub(crate) fn entry(
         .gap(design::ui_px(cx, COLUMN_GAP))
         .text_size(row.text_size)
         .child(
-            div().flex_none().mt(design::ui_px(cx, 2.)).child(
-                MoonRadio::new(row.radio_id)
-                    .checked(row.active)
-                    .disabled(blocked),
-            ),
+            div()
+                .relative()
+                .flex_none()
+                .mt(design::ui_px(cx, 2.))
+                .child(
+                    MoonRadio::new(row.radio_id)
+                        .checked(row.active)
+                        .disabled(blocked),
+                )
+                // The radio stops the press before it reaches the row. A handler on the radio
+                // would make it a second keyboard stop, so the press is taken above it instead.
+                .when(!blocked, |el| {
+                    el.child(
+                        div()
+                            .id(("preset-circle", index))
+                            .absolute()
+                            .inset_0()
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| press(window, cx)),
+                    )
+                }),
         )
         .child(
             h_flex()

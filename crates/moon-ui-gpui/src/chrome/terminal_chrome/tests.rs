@@ -95,6 +95,7 @@ fn header_callbacks_cannot_bypass_auto_rail_authority() {
 struct ModeProbe {
     mode: WorkspaceMode,
     open: bool,
+    picks: usize,
     root: gpui::FocusHandle,
 }
 
@@ -129,6 +130,7 @@ impl gpui::Render for ModeProbe {
                 move |mode, app| {
                     target.update(app, |probe, cx| {
                         probe.mode = mode;
+                        probe.picks += 1;
                         cx.notify();
                     })
                 },
@@ -282,6 +284,7 @@ fn exercise_mode_picker(cx: &mut gpui::TestAppContext, width: f32) {
     let win = cx.open_window(size(px(width), px(480.)), |_, cx| ModeProbe {
         mode: WorkspaceMode::Classic,
         open: false,
+        picks: 0,
         root: cx.focus_handle(),
     });
     let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
@@ -371,6 +374,7 @@ fn open_mode_picker(
     let win = cx.open_window(size(px(width * zoom), px(480. * zoom)), |_, cx| ModeProbe {
         mode: WorkspaceMode::Classic,
         open: true,
+        picks: 0,
         root: cx.focus_handle(),
     });
     let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
@@ -378,6 +382,38 @@ fn open_mode_picker(
     visual.simulate_frame();
     visual.simulate_frame();
     (win, visual)
+}
+
+/// The circle is part of its row: a press on it picks the mode once and closes the list, and it
+/// adds no keyboard stop of its own.
+#[gpui::test]
+fn mode_circle_switches_exactly_once(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    let (win, mut visual) = open_mode_picker(cx, 1280., 1.);
+    let stops = visual.update(|window, app| {
+        let mut seen = Vec::new();
+        loop {
+            window.focus_next(app);
+            let focused = window.focused(app).expect("a keyboard stop");
+            if seen.contains(&focused) {
+                break seen.len();
+            }
+            seen.push(focused);
+        }
+    });
+    assert_eq!(stops, 3, "both rows and the dismiss button");
+    let circle = visual
+        .debug_bounds("header-workspace-mode-auto:box")
+        .expect("circle");
+    visual.simulate_click(circle.center(), gpui::Modifiers::none());
+    visual.simulate_frame();
+    assert!(visual.debug_bounds("header-workspace-mode:popup").is_none());
+    win.update(&mut visual, |probe, window, _| {
+        assert_eq!((probe.mode, probe.picks), (WorkspaceMode::AutoTrading, 1));
+        assert!(probe.root.is_focused(window));
+    })
+    .expect("mode host");
 }
 
 /// A fractional scale must not shave the name column below the word it was measured for.

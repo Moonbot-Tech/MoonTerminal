@@ -894,6 +894,37 @@ fn names_window(
     visual
 }
 
+/// A press on the circle selects its preset once. A locked catalogue ignores it.
+#[gpui::test]
+fn preset_circle_selects_exactly_once(cx: &mut gpui::TestAppContext) {
+    use moon_core::config::presets::PresetMode;
+    crate::test_locale::warm();
+    for writable in [true, false] {
+        let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = NamesProbe {
+            mode: PresetMode::Manual,
+            writable,
+            actions: actions.clone(),
+        };
+        let mut visual = names_window(cx, probe, 1280., 1.);
+        let circle = visual
+            .debug_bounds("preset-radio-builtin.scalping:box")
+            .expect("circle");
+        visual.simulate_click(circle.center(), gpui::Modifiers::none());
+        if writable {
+            assert!(
+                matches!(actions.borrow().as_slice(),
+                    [presets::Action::Select(id)] if *id == PresetId::builtin("scalping")),
+                "{} actions",
+                actions.borrow().len()
+            );
+        } else {
+            assert!(actions.borrow().is_empty());
+        }
+        visual.update(|w, _| w.remove_window());
+    }
+}
+
 /// Every shipped name takes one line. In the narrowest window a name of several words may wrap
 /// between them, and a single word still stays whole.
 #[gpui::test]
