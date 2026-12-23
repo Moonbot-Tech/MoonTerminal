@@ -441,6 +441,7 @@ fn header_el(m: &ProfitChartModel, width: f32, acts: &ChartActs, p: MoonPalette,
 /// the plot and its hover popup keep every selected line in snapshot order.
 fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div {
     const MAX_NAMES: usize = 3;
+    const MAX_DOTS: usize = 3;
     let gap = design::ui_value(cx, 14.0);
     let inner = design::ui_value(cx, 5.0);
     let swatch = design::ui_value(cx, 10.0);
@@ -483,12 +484,13 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
     ranked.sort_by(|a, b| b.total.total_cmp(&a.total));
     let mut left = width - fixed_labels;
     let mut named = 0;
-    // One dot per unnamed core, the word, and the summed result, plus the row gap in front.
+    // A few dots for the unnamed cores, the word, and the summed result, plus the row gap in
+    // front. A dot per core would outgrow the row on a large fleet and take the sum with it.
     let folded_width = |rest: &[&ShownCore]| -> f32 {
         if rest.is_empty() {
             return 0.0;
         }
-        let n = rest.len() as f32;
+        let n = rest.len().min(MAX_DOTS) as f32;
         let sum: f64 = rest.iter().map(|core| core.total).sum();
         let value = fmt_signed(sum);
         gap + n * swatch + (n + 1.0) * inner + measure(&others) + measure(&value)
@@ -552,7 +554,7 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                 .whitespace_nowrap()
                 .items_center()
                 .gap(px(inner));
-            for core in unnamed {
+            for core in unnamed.iter().take(MAX_DOTS) {
                 let ix = core.ix;
                 entry = entry.child(
                     dot(core.color).debug_selector(move || format!("sum-chart-others-dot-{ix}")),
