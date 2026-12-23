@@ -397,6 +397,11 @@ fn append_group_branches(
         // `OpenIfCurrent` is emitted by its own path, so zero branches here means no predicate
         // to apply.
         0 => {}
+        // One closed branch with a lower bound of its own: the positivity test beside it would be
+        // the bound SQLite picks, and the read would walk the history the window leaves out.
+        1 if parts[0].open.is_none() && parts[0].shifted_from.is_some() => {
+            sql.push_str(&format!(" AND {}", close_test_off_index(&branches[0])));
+        }
         1 => sql.push_str(&format!(" AND {}", branches[0])),
         // A one-sided or unbounded window with two or more groups: the branches keep their own
         // window bounds on the index, but not the shared positivity test (Mini App's "any row past

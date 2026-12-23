@@ -106,11 +106,14 @@ impl<'a> ClosedPass<'a> {
     }
 
     /// Run the grouped statement and feed every group to `sink`.
+    ///
+    /// Returns:
+    ///     Whether the pass admitted any row at all.
     pub(super) fn run_grouped(
         &self,
         conn: &Connection,
         sink: &mut TotalsSink,
-    ) -> rusqlite::Result<()> {
+    ) -> rusqlite::Result<bool> {
         let sql = format!(
             "SELECT {}, {} FROM {} r{}{}{}",
             self.quote,
@@ -124,14 +127,17 @@ impl<'a> ClosedPass<'a> {
         let mut rows = stmt.query(self.refs().as_slice())?;
         let width = 1 + self.columns.len();
         let mut values = Vec::with_capacity(width);
+        let mut admitted = false;
         while let Some(row) = rows.next()? {
             values.clear();
             for index in 0..width {
                 values.push(row.get::<_, Value>(index)?);
             }
+            // Without a trusted quote column there is no GROUP BY, and no rows still give a group.
+            admitted |= !matches!(values[2], Value::Integer(0));
             sink.add_group(&values, self.valued)?;
         }
-        Ok(())
+        Ok(admitted)
     }
 
     /// The row-pass statement: quote key, core, close date, then every column's per-row value,

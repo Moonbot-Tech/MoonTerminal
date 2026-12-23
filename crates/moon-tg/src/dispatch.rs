@@ -98,6 +98,7 @@ pub fn tick(host: &mut dyn TgHost) {
     }
     if host.state().service.is_some() {
         drain_work(host);
+        mini_app::warm_trades(host);
     }
     crate::menu::control_tick(host);
     crate::control::tick_trade_stops(host);

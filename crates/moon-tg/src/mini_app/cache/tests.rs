@@ -54,18 +54,18 @@ fn another_grant_always_drops() {
 #[test]
 fn past_the_ttl_only_unchanged_inputs_answer() {
     assert_eq!(reuse(true, LATE, true, Some(&1), Some(&1)), Reuse::Rebuild);
-    assert_eq!(reuse(true, LATE, true, Some(&1), Some(&2)), Reuse::Read);
+    assert_eq!(reuse(true, LATE, true, Some(&1), Some(&2)), Reuse::Refresh);
     assert_eq!(
         reuse(true, REPORT_CACHE_TTL, true, Some(&1), Some(&2)),
-        Reuse::Read
+        Reuse::Refresh
     );
 }
 
 #[test]
 fn past_the_ttl_an_unknown_revision_reads_as_before() {
-    assert_eq!(reuse(true, LATE, true, None, Some(&1)), Reuse::Read);
-    assert_eq!(reuse(true, LATE, true, Some(&1), None), Reuse::Read);
-    assert_eq!(reuse::<u8>(true, LATE, true, None, None), Reuse::Read);
+    assert_eq!(reuse(true, LATE, true, None, Some(&1)), Reuse::Refresh);
+    assert_eq!(reuse(true, LATE, true, Some(&1), None), Reuse::Refresh);
+    assert_eq!(reuse::<u8>(true, LATE, true, None, None), Reuse::Refresh);
 }
 
 #[test]

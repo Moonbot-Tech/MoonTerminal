@@ -1,5 +1,7 @@
 //! inventory items for report reads.
 
+use rusqlite::OptionalExtension;
+
 use super::*;
 
 /// Convert one generic Report value to its stored text identity.
@@ -195,6 +197,51 @@ pub fn distinct_cores(conn: &Connection) -> ReadResult<Vec<(u64, String)>> {
         }
     }
     Ok(out)
+}
+
+/// Raw close stamp of the replica's `n`-th newest closed row, counted from zero over every core.
+///
+/// The floor of a newest-first read: the rows at or above it are few, and once a read bounded by
+/// it fills its limit, no older row could have entered the answer. Walks only the first `n`
+/// entries of `idx_rep_closedate`, no table row.
+///
+/// Args:
+///     conn: Open report reader or snapshot.
+///     n: How many newer rows to pass over.
+///
+/// Returns:
+///     The core-local stamp in seconds, or `None` when the replica holds no more than `n` closed
+///     rows, does not have the column yet, or keeps something other than a number there.
+///
+/// Errors:
+///     Returns `Failed` for source, SQL, or row conversion errors.
+pub fn nth_newest_close(conn: &Connection, n: usize) -> ReadResult<Option<i64>> {
+    const CTX: &str = "reports: newest closes";
+    for src in read_sources_res(conn)? {
+        if src.legacy || !src.cols.contains("closedate") {
+            continue;
+        }
+        let found = conn
+            .query_row(&nth_newest_close_sql(src.table), [n as i64], |row| {
+                row.get::<_, Value>(0)
+            })
+            .optional()
+            .map_err(|e| read_fail(CTX, e))?;
+        return Ok(match found {
+            Some(Value::Integer(secs)) => Some(secs),
+            // Rounded down, so the stamp's own row stays above the floor.
+            Some(Value::Real(secs)) => Some(secs.floor() as i64),
+            _ => None,
+        });
+    }
+    Ok(None)
+}
+
+/// The statement of [`nth_newest_close`]; apart, so its plan is pinned as it runs.
+pub(super) fn nth_newest_close_sql(table: &str) -> String {
+    format!(
+        "SELECT closedate FROM {table} WHERE closedate > 0 ORDER BY closedate DESC LIMIT 1 OFFSET ?1"
+    )
 }
 
 /// Load exact strategy identities present in report sources within the active Report scope.

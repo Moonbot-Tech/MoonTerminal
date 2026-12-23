@@ -1699,6 +1699,7 @@ fn mini_app_coin_window_filters_before_limit() {
             from: 100,
             to: 2000,
         }),
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     assert_eq!(
@@ -1736,11 +1737,133 @@ fn mini_app_coin_window_overreads_before_utc_sorting() {
             from: 8000,
             to: 10000,
         }),
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     assert_eq!(trades.len(), 50);
     assert_eq!((trades[0].core_uid, trades[0].close_utc), (2, 9000));
     assert_eq!(trades.last().unwrap().close_utc, 8401);
+}
+
+/// SQLite instructions between two calls of [`count_work`]'s counter.
+const WORK_STEP: i32 = 100;
+
+/// Count the work `conn` does from now on, in steps of [`WORK_STEP`] instructions.
+fn count_work(conn: &mut rusqlite::Connection) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+    let work = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let counted = work.clone();
+    conn.progress_handler(
+        WORK_STEP,
+        Some(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            false
+        }),
+    )
+    .unwrap();
+    work
+}
+
+/// The newest trades of many cores must not cost a read of every trade they ever closed, and the
+/// bound that saves it must not change a row: not among closes of one second, not for a chat whose
+/// cores last traded long before everyone else's.
+#[test]
+fn mini_app_newest_trades_do_not_read_the_whole_history() {
+    use std::sync::atomic::Ordering;
+
+    let mut conn = scale::source_on(
+        rusqlite::Connection::open_in_memory().unwrap(),
+        20_000,
+        1_700_000_000,
+        // Two closes a second, so a cut at 50 rows and the floors land inside ties.
+        1_700_010_031,
+    );
+    conn.execute_batch(
+        "UPDATE orders_rep SET emulator = 1 WHERE newrecid % 3 = 0;
+         INSERT INTO orders_rep SELECT 99, 'CORE_Z', newrecid, coin, buydate - 90000,
+             closedate - 90000, channelname, 0, buyprice, sellprice, profitbtc, spentbtc, 0
+             FROM orders_rep WHERE newrecid < 60;",
+    )
+    .unwrap();
+    let work = count_work(&mut conn);
+    let all = super::TelegramReportAccess::Owner;
+    let quiet = super::TelegramReportAccess::Viewer(vec![99]);
+    for (access, scope, most) in [(all, "1=1", 1_000), (quiet, "core_uid = 99", u64::MAX)] {
+        let expected: Vec<(u64, i64)> = conn
+            .prepare(&format!(
+                "SELECT core_uid, newrecid FROM orders_rep WHERE emulator = 0 AND {scope}
+                 ORDER BY closedate DESC, core_uid DESC, newrecid DESC LIMIT 50"
+            ))
+            .unwrap()
+            .query_map([], |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(expected.len(), 50);
+        work.store(0, Ordering::Relaxed);
+        let trades = super::read_mini_trades_on(
+            &conn,
+            &TimeZone::UTC,
+            access,
+            Default::default(),
+            50,
+            None,
+            &mut crate::mini_app::read_clock::ReadClock::start("test"),
+        )
+        .unwrap();
+        let steps = work.load(Ordering::Relaxed);
+        assert_eq!(
+            trades
+                .iter()
+                .map(|trade| (trade.core_uid, trade.new_rec_id))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            steps <= most,
+            "{steps} x {WORK_STEP} instructions for 50 rows"
+        );
+    }
+}
+
+/// Asking whether any row lies past the end of the period must not cost a read of every trade the
+/// replica holds, and least of all when there is none.
+#[test]
+fn mini_app_report_of_a_day_does_not_read_the_whole_history() {
+    use std::sync::atomic::Ordering;
+
+    const DAY: i64 = 86_400;
+    let from = 1_700_000_000;
+    let to = from + 100 * DAY;
+    let mut conn = scale::source(20_000, from, to);
+    conn.execute_batch(
+        // No row counts towards the volume, or its core, without a sell reason column.
+        "ALTER TABLE orders_rep ADD COLUMN sellreason TEXT;
+         CREATE TABLE core_time_offset (core_uid INTEGER, from_utc INTEGER, offset_secs INTEGER,
+             observed_at INTEGER, source TEXT);
+         INSERT INTO core_time_offset SELECT DISTINCT core_uid, 0, 3600, 0, 'fixture'
+             FROM orders_rep;",
+    )
+    .unwrap();
+    let work = count_work(&mut conn);
+    let report = super::read_mini_report_on(
+        &conn,
+        to - DAY,
+        to,
+        &TimeZone::UTC,
+        &Default::default(),
+        Default::default(),
+        super::TelegramReportAccess::Owner,
+        true,
+        |rows| rows.sort_by_key(|(id, _)| *id),
+    )
+    .unwrap();
+    assert!(report.total.orders > 0);
+    assert_eq!(report.rows_after_to, Some(false));
+    let steps = work.load(Ordering::Relaxed);
+    assert!(
+        steps <= 1_000,
+        "{steps} x {WORK_STEP} instructions for a day"
+    );
 }
 
 /// Mini App core rows and trades name a renamed core by its configured name on every trade.
@@ -1777,6 +1900,7 @@ fn mini_app_names_a_renamed_core_by_its_configured_name() {
         names,
         10,
         None,
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     let mut named: Vec<(u64, &str)> = trades
@@ -1826,6 +1950,7 @@ fn mini_app_trades_keep_safe_entry_inputs_separate_from_exit_quantity() {
         Default::default(),
         10,
         None,
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     assert_eq!(trades.len(), 3);
@@ -1873,6 +1998,7 @@ fn mini_app_trades_carry_millisecond_fills() {
         Default::default(),
         10,
         None,
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     let mut fills: Vec<(i64, Option<i64>, i64)> = trades
@@ -3498,6 +3624,7 @@ fn mini_app_utc_top_n_segment_merge() {
         Default::default(),
         50,
         None,
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
 

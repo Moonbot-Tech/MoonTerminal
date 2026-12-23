@@ -34,6 +34,7 @@ use super::dto::{core_quotes, order_at_mark, order_quote, pnl_sign, pnl_text, tr
 use super::order_handoff::{
     begin_order_handoff, finish_order_handoff, order_snapshot, remember_order,
 };
+use super::read_clock::ReadClock;
 use super::{mini_access, visible_cores};
 use crate::TgHost;
 use crate::report::MiniTrade;
@@ -975,13 +976,17 @@ pub(super) fn mini_coin_ticks(
                 coin_overlays(&source, *id, name, row, mark, control, &mut dto);
             }
             let window_from = coin_deal_from(tf, now);
+            let mut clock = ReadClock::start("/api/coin/ticks deals");
             let trades = crate::report::read_mini_trades(
                 &zone, TelegramReportAccess::Viewer(deal_ids), names, 50,
                 Some(crate::report::MiniTradeWindow {
                     coin: coin.clone(), from: window_from.saturating_add(999).div_euclid(1000),
                     to: now.div_euclid(1000),
                 }),
-            ).or_else(|error| match error {
+                &mut clock,
+            );
+            clock.finish();
+            let trades = trades.or_else(|error| match error {
                 moon_core::db::ReadFail::NotReady => Ok(Vec::new()),
                 _ => Err(MiniAppApiError::ReadFailed),
             })?;
@@ -1566,6 +1571,7 @@ fn session_usd(
     {
         return value;
     }
+    let mut clock = ReadClock::start("/api/coin/ticks session");
     let trades = crate::report::read_mini_trades(
         zone,
         TelegramReportAccess::Viewer(vec![core]),
@@ -1576,8 +1582,10 @@ fn session_usd(
             from: from_ms.div_euclid(1000),
             to: now_ms.div_euclid(1000),
         }),
+        &mut clock,
     )
     .ok();
+    clock.finish();
     let value = trades.and_then(|trades| {
         let valued: Vec<f64> = trades
             .iter()

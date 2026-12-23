@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::db::CoreNames;
@@ -29,6 +29,7 @@ use super::dto::{
     STRATEGY_CONFIRM_WINDOW, balance_state_dto, balance_text, conn_of, core_quotes, order_draft,
     order_quote, report_dto, report_period, strategy_pending, trade_dto,
 };
+use super::read_clock::ReadClock;
 use super::{mini_access, visible_cores};
 
 use super::cache::{
@@ -36,8 +37,8 @@ use super::cache::{
     OrdersInputs, ReportInputs, Reuse, StrategiesInputs, StrategyCoreInputs, StrategyWaitInputs,
     TradesInputs, Window, report_scope, reuse, valid_until_ms,
 };
-use crate::TgHost;
 use crate::labels::section_label;
+use crate::{HostKind, TgHost};
 
 /// Read one period off the owner thread, then re-check the grant before replying.
 ///
@@ -112,7 +113,7 @@ pub(super) fn mini_report(
             return;
         }
         Reuse::Drop => host.state_mut().mini_report_last = None,
-        Reuse::Read => {}
+        Reuse::Refresh | Reuse::Read => {}
     }
     if host.state().mini_report_pending {
         let _ = reply.try_send(Err(MiniAppApiError::Busy));
@@ -125,7 +126,9 @@ pub(super) fn mini_report(
     let read_access = access.clone();
     let ends_now = window.is_some_and(Window::ends_now);
     host.state_mut().mini_report_pending = true;
+    let mut clock = ReadClock::start("/api/report");
     host.spawn(Box::new(move || {
+        clock.step("queue");
         let result = crate::report::read_mini_report(
             from,
             to,
@@ -135,8 +138,11 @@ pub(super) fn mini_report(
             venues,
             read_access,
             ends_now,
+            &mut clock,
         );
         Box::new(move |host: &mut dyn TgHost| {
+            clock.step("owner");
+            clock.finish();
             host.state_mut().mini_report_pending = false;
             if mini_access(host, chat_id).as_ref() != Some(&access) {
                 host.state_mut().mini_report_last = None;
@@ -176,97 +182,193 @@ pub(super) fn mini_report(
     }));
 }
 
-/// Read the latest closed trades off the owner thread, then re-check the grant before replying.
+/// One read of the latest closed trades: whose it is, and everything it is computed from.
+struct TradesRead {
+    chat: i64,
+    access: TelegramReportAccess,
+    zone: jiff::tz::TimeZone,
+    names: CoreNames,
+    inputs: Option<TradesInputs>,
+}
+
+impl TradesRead {
+    /// The read `chat` is admitted to now, `None` when it is admitted to none.
+    fn of(host: &dyn TgHost, chat: i64) -> Option<Self> {
+        let access = mini_access(host, chat)?;
+        // Before the read, for the same reason as in `mini_report`.
+        let revision = host.report_revision();
+        let zone = host.report_zone();
+        let names = CoreNames::from_servers(&host.config().servers);
+        let inputs = revision.map(|revision| TradesInputs {
+            revision,
+            zone: zone.clone(),
+            names: names.clone(),
+        });
+        Some(Self {
+            chat,
+            access,
+            zone,
+            names,
+            inputs,
+        })
+    }
+
+    /// Read off the owner thread, then re-check the grant before keeping or answering the rows.
+    ///
+    /// Args:
+    ///     reply: The request waiting for this read; `None` when its page already has an answer,
+    ///         or nobody asked yet.
+    fn start(self, host: &mut dyn TgHost, reply: Option<SyncSender<TradesAnswer>>) {
+        let Self {
+            chat,
+            access,
+            zone,
+            names,
+            inputs,
+        } = self;
+        let answer = move |result: TradesAnswer| {
+            if let Some(reply) = &reply {
+                let _ = reply.try_send(result);
+            }
+        };
+        let read_access = access.clone();
+        host.state_mut().mini_trades_pending = true;
+        let mut clock = ReadClock::start("/api/trades");
+        host.spawn(Box::new(move || {
+            clock.step("queue");
+            let read_at = Instant::now();
+            let result = crate::report::read_mini_trades(
+                &zone,
+                read_access,
+                names,
+                crate::report::MINI_TRADES_LIMIT,
+                None,
+                &mut clock,
+            );
+            Box::new(move |host: &mut dyn TgHost| {
+                clock.step("owner");
+                clock.finish();
+                host.state_mut().mini_trades_pending = false;
+                if mini_access(host, chat).as_ref() != Some(&access) {
+                    host.state_mut().mini_trades_last = None;
+                    answer(Err(MiniAppApiError::Rejected));
+                    return;
+                }
+                match result {
+                    Ok(trades) => {
+                        let dto = trades_dto(&*host, &zone, &trades, read_at.elapsed());
+                        host.state_mut().mini_trades_last = Some(CachedTrades {
+                            chat,
+                            access,
+                            at: Instant::now(),
+                            read_at,
+                            refresh_failed: false,
+                            inputs,
+                            trades,
+                            dto: dto.clone(),
+                        });
+                        answer(Ok(dto));
+                    }
+                    Err(_) => {
+                        if let Some(cached) = &mut host.state_mut().mini_trades_last {
+                            cached.refresh_failed = true;
+                        }
+                        answer(Err(MiniAppApiError::ReadFailed));
+                    }
+                }
+            })
+        }));
+    }
+}
+
+/// What the Trades tab is answered with.
+type TradesAnswer = Result<TradesDto, MiniAppApiError>;
+
+/// Answer the Trades tab from the last finished read, reading again when it may have moved.
 ///
-/// Same cache and busy rules as [`mini_report`]: a finished read answers the same chat and grant
-/// within the cache TTL, and past it while its inputs are unchanged, and a request without a cache
-/// hit while a read is in flight is `Busy`. A read failure is `ReadFailed`, never an empty list.
-pub(super) fn mini_trades(
-    host: &mut dyn TgHost,
-    chat_id: i64,
-    reply: SyncSender<Result<TradesDto, MiniAppApiError>>,
-) {
-    let Some(access) = mini_access(host, chat_id) else {
+/// Within the cache TTL, and past it while its inputs are unchanged, the held list is the answer.
+/// Past that it still answers the same chat and grant at once, with its age, and one read runs
+/// behind it for the page's next poll. A request waits for a read only when there is no list of
+/// its own to show, or when the read behind that list failed: a failure is `ReadFailed`, never an
+/// empty list. Such a request is `Busy` while another read is in flight.
+pub(super) fn mini_trades(host: &mut dyn TgHost, chat_id: i64, reply: SyncSender<TradesAnswer>) {
+    let Some(read) = TradesRead::of(host, chat_id) else {
         let _ = reply.try_send(Err(MiniAppApiError::Rejected));
         return;
     };
-    // Before the read, for the same reason as in `mini_report`.
-    let revision = host.report_revision();
-    let zone = host.report_zone();
-    let names = CoreNames::from_servers(&host.config().servers);
-    let inputs = revision.map(|revision| TradesInputs {
-        revision,
-        zone: zone.clone(),
-        names: names.clone(),
-    });
-    let verdict = match &host.state().mini_trades_last {
-        Some(cached) => reuse(
+    let mut refresh = false;
+    if let Some(cached) = &host.state().mini_trades_last {
+        let verdict = reuse(
             cached.chat == chat_id,
             cached.at.elapsed(),
-            cached.access == access,
+            cached.access == read.access,
             cached.inputs.as_ref(),
-            inputs.as_ref(),
-        ),
-        None => Reuse::Read,
-    };
-    match verdict {
-        Reuse::Serve => {
-            if let Some(cached) = &host.state().mini_trades_last {
-                let _ = reply.try_send(Ok(cached.dto.clone()));
+            read.inputs.as_ref(),
+        );
+        // The same rows built again: their strategy names, exchanges and "today" are read from
+        // live state, as a new read would read them.
+        let rebuilt = |age| trades_dto(&*host, &read.zone, &cached.trades, age);
+        let held = match verdict {
+            Reuse::Serve => Some(TradesDto {
+                age_ms: age_ms(cached.read_at.elapsed()),
+                ..cached.dto.clone()
+            }),
+            // Nothing moved since the read, so these are the rows as of now.
+            Reuse::Rebuild => Some(rebuilt(Duration::ZERO)),
+            Reuse::Refresh if !cached.refresh_failed => {
+                refresh = true;
+                Some(rebuilt(cached.read_at.elapsed()))
+            }
+            Reuse::Refresh | Reuse::Drop | Reuse::Read => None,
+        };
+        if let Some(dto) = held {
+            let _ = reply.try_send(Ok(dto));
+            if refresh && !host.state().mini_trades_pending {
+                read.start(host, None);
             }
             return;
         }
-        Reuse::Rebuild => {
-            if let Some(cached) = &host.state().mini_trades_last {
-                // The same rows built again: their strategy names, exchanges and "today" are read
-                // from live state, as a new read would read them.
-                let _ = reply.try_send(Ok(trades_dto(&*host, &zone, &cached.trades)));
-            }
-            return;
+        if verdict == Reuse::Drop {
+            host.state_mut().mini_trades_last = None;
         }
-        Reuse::Drop => host.state_mut().mini_trades_last = None,
-        Reuse::Read => {}
     }
     if host.state().mini_trades_pending {
         let _ = reply.try_send(Err(MiniAppApiError::Busy));
         return;
     }
-    let read_access = access.clone();
-    host.state_mut().mini_trades_pending = true;
-    host.spawn(Box::new(move || {
-        let result = crate::report::read_mini_trades(
-            &zone,
-            read_access,
-            names,
-            crate::report::MINI_TRADES_LIMIT,
-            None,
-        );
-        Box::new(move |host: &mut dyn TgHost| {
-            host.state_mut().mini_trades_pending = false;
-            if mini_access(host, chat_id).as_ref() != Some(&access) {
-                host.state_mut().mini_trades_last = None;
-                let _ = reply.try_send(Err(MiniAppApiError::Rejected));
-                return;
-            }
-            match result {
-                Ok(trades) => {
-                    let dto = trades_dto(&*host, &zone, &trades);
-                    host.state_mut().mini_trades_last = Some(CachedTrades {
-                        chat: chat_id,
-                        access,
-                        at: Instant::now(),
-                        inputs,
-                        trades,
-                        dto: dto.clone(),
-                    });
-                    let _ = reply.try_send(Ok(dto));
-                }
-                Err(_) => {
-                    let _ = reply.try_send(Err(MiniAppApiError::ReadFailed));
-                }
-            }
-        })
-    }));
+    read.start(host, Some(reply));
+}
+
+/// Read the trades once per start of the station's bot, so the first opening of the tab after a
+/// restart already has an answer. The list held is one chat's: the owner's, or the first paired
+/// chat's when there is no owner.
+///
+/// Waits, tick by tick, for the cores, the Mini App switch and a paired chat; an opening that came
+/// first has done the same read, and a failed one is left to the first opening.
+pub(crate) fn warm_trades(host: &mut dyn TgHost) {
+    if host.state().mini_trades_warmed
+        || host.state().mini_trades_pending
+        || host.kind() != HostKind::Station
+        || host.config().servers.is_empty()
+    {
+        return;
+    }
+    let telegram = &host.config().telegram;
+    let chat = telegram
+        .owner()
+        .or_else(|| telegram.authorized_chat_ids.first().copied());
+    let Some(read) = chat.and_then(|chat| TradesRead::of(host, chat)) else {
+        return;
+    };
+    host.state_mut().mini_trades_warmed = true;
+    if host.state().mini_trades_last.is_none() {
+        read.start(host, None);
+    }
+}
+
+/// An age as the page is sent it.
+fn age_ms(age: Duration) -> u64 {
+    u64::try_from(age.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The Trades tab's answer for rows read from the report, with the page's fields from live state.
@@ -274,6 +376,7 @@ fn trades_dto(
     host: &dyn TgHost,
     zone: &jiff::tz::TimeZone,
     trades: &[crate::report::MiniTrade],
+    age: Duration,
 ) -> TradesDto {
     let now_secs = moon_core::util::now_unix_ms_i64() / 1000;
     let quotes = core_quotes(&host.config().servers);
@@ -284,6 +387,7 @@ fn trades_dto(
             .map(|trade| trade_dto(host, &quotes, &mut markets, zone, now_secs, trade))
             .collect(),
         limit: u32::try_from(crate::report::MINI_TRADES_LIMIT).unwrap_or(u32::MAX),
+        age_ms: age_ms(age),
     }
 }
 

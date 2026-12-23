@@ -657,6 +657,8 @@ pub struct TradeDto {
 pub struct TradesDto {
     pub trades: Vec<TradeDto>,
     pub limit: u32,
+    /// How old the list is, milliseconds since its read began; `0` when it is known to be current.
+    pub age_ms: u64,
 }
 
 /// Unconfirmed state of a strategy toggle. Serialized as snake_case.

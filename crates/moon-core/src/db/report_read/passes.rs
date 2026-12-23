@@ -54,8 +54,10 @@ pub(super) fn query_totals_attempt(
     // realized pass's scope choice lives in `totals::ClosedPass::new`.
     for src in sources {
         let pass = totals::ClosedPass::new(src, f, include_valuation, meta);
-        pass.run_grouped(conn, &mut sink)?;
-        if count_cores {
+        let admitted = pass.run_grouped(conn, &mut sink)?;
+        // An empty pass counts no core, and asking would cost the most just then: SQLite answers
+        // DISTINCT by walking every row the replica holds in core order.
+        if count_cores && admitted {
             pass.collect_counted_cores(conn, &mut counted_cores)?;
         }
     }
@@ -591,7 +593,7 @@ fn mini_trade_table_by(
     conn: &Connection,
     key: RowKey,
 ) -> ReadResult<ReportTable> {
-    let mut cols = display_columns(conn)?;
+    let mut cols = bot_columns(conn)?;
     cols.extend(
         [
             MINI_ENTRY_VOLUME_RATE_COLUMN,
@@ -657,14 +659,25 @@ pub fn query_notify_trades(
     )
 }
 
-/// Closed rows, newest close first, with the display columns plus `extra`.
+/// The display columns of a bot or Mini App read: all but the absolute return.
+///
+/// Neither shows it, and it alone needs every core's spend basis, which is measured by scanning the
+/// whole replica (`analytics::basis::margin_cores`) — seconds on a small server, paid again every
+/// quarter of an hour, with every other reader of the basis waiting on the same lock.
+fn bot_columns(conn: &Connection) -> ReadResult<Vec<String>> {
+    let mut cols = display_columns(conn)?;
+    cols.retain(|col| col != PROFIT_ABS_COLUMN);
+    Ok(cols)
+}
+
+/// Closed rows, newest close first, with the [`bot_columns`] plus `extra`.
 fn query_closed_with(
     conn: &Connection,
     f: &ReportFilter,
     limit: usize,
     extra: &[&str],
 ) -> ReadResult<ReportTable> {
-    let mut cols = display_columns(conn)?;
+    let mut cols = bot_columns(conn)?;
     cols.extend(extra.iter().map(|col| (*col).to_string()));
     let closed = ReportFilter {
         rows: RowScope::Closed,
