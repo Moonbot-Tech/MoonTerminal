@@ -68,13 +68,15 @@ pub(super) const BADGE_TINY_MIN_W: f32 = 16.0;
 /// units. Read by [`disclosure_run`] as well, so the markerless rows reserve exactly what the
 /// heading spends.
 pub(super) const HEADING_GAP: f32 = 5.0;
+/// Save space for the identifying suffix between the dot-only pill and compact counts.
+pub(super) const COMPACT_HEADING_GAP: f32 = 1.0;
 
 /// Status pill dot diameter in design units.
 pub(super) const PILL_DOT: f32 = 6.0;
 /// Horizontal inset on each side of the status pill.
 pub(super) const PILL_PAD_X: f32 = 6.0;
 /// Dot-only pills need less horizontal inset.
-pub(super) const COMPACT_PILL_PAD_X: f32 = 4.0;
+pub(super) const COMPACT_PILL_PAD_X: f32 = 2.0;
 /// Gap from the status dot to its word.
 pub(super) const PILL_GAP: f32 = 4.0;
 /// The status word uses 10.5 design pixels at the default body-text step.
@@ -130,7 +132,7 @@ pub(in crate::strategies::tree) fn tree_field_inline_padding(tree_w: f32) -> Pix
 /// Separates the strategy-count phrase from open orders, in design units.
 pub(super) const COUNTS_GAP: f32 = 10.0;
 /// Compact numbers need less separation once the labels have gone.
-pub(super) const COMPACT_COUNTS_GAP: f32 = 6.0;
+pub(super) const COMPACT_COUNTS_GAP: f32 = 4.0;
 
 /// Headings with counters reserve the same trading control at their right edge.
 pub(super) const HEADING_RUN_SLOTS: RunSlots = RunSlots {
